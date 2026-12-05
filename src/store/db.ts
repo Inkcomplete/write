@@ -14,8 +14,11 @@ export interface FileRow {
   path: string;
   text: string;
   localRev: number;
-  remoteRev: number | null;
+  /** The provider's revision of the copy last pushed or pulled; null if never synced. */
+  remoteRev: string | null;
   dirty: boolean;
+  /** Last synced text, kept for project.json only (the base of a three-way manifest merge). */
+  baseText: string | null;
 }
 
 export interface SceneIndexRow {
@@ -28,10 +31,38 @@ export interface SceneIndexRow {
   words: number;
 }
 
+export type ProviderId = 'gdrive' | 'onedrive' | 'local';
+
+/** A synced file that no longer exists locally at its path; the remote copy is still to be deleted. */
+export interface TombstoneRow {
+  projectId: string;
+  path: string;
+  remoteRev: string;
+}
+
+/** The remote side of a conflict; the local side is the live file row. */
+export interface ConflictRow {
+  projectId: string;
+  path: string;
+  remoteText: string;
+  remoteRev: string;
+  detectedAt: string;
+}
+
+export interface BindingRow {
+  projectId: string;
+  provider: ProviderId;
+  /** The provider's ProjectRef, opaque here. */
+  ref: unknown;
+}
+
 export class InkDb extends Dexie {
   projects!: EntityTable<ProjectRow, 'id'>;
   files!: Dexie.Table<FileRow, [string, string]>;
   sceneIndex!: Dexie.Table<SceneIndexRow, [string, string]>;
+  tombstones!: Dexie.Table<TombstoneRow, [string, string]>;
+  conflicts!: Dexie.Table<ConflictRow, [string, string]>;
+  bindings!: EntityTable<BindingRow, 'projectId'>;
 
   constructor(name: string) {
     super(name);
@@ -40,5 +71,19 @@ export class InkDb extends Dexie {
       files: '[projectId+path], projectId',
       sceneIndex: '[projectId+id], projectId',
     });
+    this.version(2)
+      .stores({
+        tombstones: '[projectId+path], projectId',
+        conflicts: '[projectId+path], projectId',
+        bindings: 'projectId',
+      })
+      .upgrade((tx) =>
+        tx
+          .table('files')
+          .toCollection()
+          .modify((row: Partial<FileRow>) => {
+            row.baseText = null;
+          }),
+      );
   }
 }
