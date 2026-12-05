@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest';
+import type { BinderNode } from './types';
+import { findNode, insertNode, moveNode, removeNode, sceneIds, sceneNumber } from './binder';
+import { countWords } from './wordCount';
+
+const s = (id: string): BinderNode => ({ id, type: 'scene' });
+const f = (id: string, level: 'act' | 'chapter', children: BinderNode[]): BinderNode =>
+  ({ id, type: 'folder', title: id, level, children });
+const make = (): BinderNode[] => [
+  f('act1', 'act', [f('ch1', 'chapter', [s('s1'), s('s2')]), f('ch2', 'chapter', [s('s3')])]),
+  f('act2', 'act', [f('ch3', 'chapter', [s('s4')])]),
+  s('s5'),
+];
+const tree = make();
+
+function deepFreeze<T>(o: T): T {
+  if (o && typeof o === 'object') {
+    Object.values(o).forEach(deepFreeze);
+    Object.freeze(o);
+  }
+  return o;
+}
+
+describe('binder', () => {
+  it('findNode locates nodes with parent and index', () => {
+    expect(findNode(tree, 's2')).toMatchObject({ parentId: 'ch1', index: 1 });
+    expect(findNode(tree, 's5')).toMatchObject({ parentId: null, index: 2 });
+    expect(findNode(tree, 'nope')).toBeNull();
+  });
+  it('sceneIds is depth-first', () => expect(sceneIds(tree)).toEqual(['s1', 's2', 's3', 's4', 's5']));
+  it('sceneNumber counts chapters across acts', () => {
+    expect(sceneNumber(tree, 's2')).toEqual({ chapter: 1, scene: 2 });
+    expect(sceneNumber(tree, 's3')).toEqual({ chapter: 2, scene: 1 });
+    expect(sceneNumber(tree, 's4')).toEqual({ chapter: 3, scene: 1 });
+    expect(sceneNumber(tree, 's5')).toEqual({ chapter: null, scene: 1 });
+    expect(sceneNumber(tree, 'nope')).toBeNull();
+    expect(sceneNumber(tree, 'ch1')).toBeNull();
+  });
+  it('moveNode moves between parents', () =>
+    expect(sceneIds(moveNode(tree, 's1', 'ch2', 1))).toEqual(['s2', 's3', 's1', 's4', 's5']));
+  it('moveNode index is relative to the destination after removal', () => {
+    expect(sceneIds(moveNode(tree, 's1', 'ch1', 1))).toEqual(['s2', 's1', 's3', 's4', 's5']);
+    expect(sceneIds(moveNode(tree, 's1', null, 0))).toEqual(['s1', 's2', 's3', 's4', 's5']);
+  });
+  it('moveNode past the end appends', () =>
+    expect(sceneIds(moveNode(tree, 's1', 'ch2', 99))).toEqual(['s2', 's3', 's1', 's4', 's5']));
+  it('moveNode rejects invalid moves with the same tree', () => {
+    expect(moveNode(tree, 'act1', 'ch1', 0)).toBe(tree);
+    expect(moveNode(tree, 'act1', 'act1', 0)).toBe(tree);
+    expect(moveNode(tree, 's1', 's2', 0)).toBe(tree);
+    expect(moveNode(tree, 'nope', 'ch1', 0)).toBe(tree);
+    expect(moveNode(tree, 's1', 'nope', 0)).toBe(tree);
+  });
+  it('removeNode returns the removed subtree', () => {
+    const r = removeNode(tree, 'ch1');
+    expect(sceneIds([r.removed!])).toEqual(['s1', 's2']);
+    expect(sceneIds(r.tree)).toEqual(['s3', 's4', 's5']);
+    expect(removeNode(tree, 'nope')).toEqual({ tree, removed: null });
+  });
+  it('insertNode inserts, appends past the end, and ignores bad parents', () => {
+    expect(sceneIds(insertNode(tree, 'ch1', 1, s('new')))).toEqual(['s1', 'new', 's2', 's3', 's4', 's5']);
+    expect(sceneIds(insertNode(tree, 'ch1', 99, s('new')))).toEqual(['s1', 's2', 'new', 's3', 's4', 's5']);
+    expect(sceneIds(insertNode(tree, null, 0, s('new')))[0]).toBe('new');
+    expect(insertNode(tree, 'nope', 0, s('new'))).toBe(tree);
+    expect(insertNode(tree, 's1', 0, s('new'))).toBe(tree);
+  });
+  it('never mutates its input', () => {
+    const t = deepFreeze(make());
+    expect(() => {
+      insertNode(t, 'ch1', 0, s('n'));
+      removeNode(t, 'ch1');
+      moveNode(t, 's1', 'ch2', 0);
+      findNode(t, 's1');
+      sceneIds(t);
+      sceneNumber(t, 's3');
+    }).not.toThrow();
+  });
+});
+
+describe('countWords', () => {
+  it('counts words', () => {
+    expect(countWords("Mara's eyes — grey.")).toBe(3);
+    expect(countWords('A **well-known** *thing*')).toBe(3);
+    expect(countWords('')).toBe(0);
+  });
+});
