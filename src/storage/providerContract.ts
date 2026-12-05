@@ -1,22 +1,30 @@
 // Reusable contract suite: every StorageProvider must pass it. Not a test file
 // itself (no .test suffix); call it from a provider's own *.test.ts.
 import { describe, expect, it } from 'vitest';
-import { ConflictError, type StorageProvider } from './types';
+import {
+  ConflictError,
+  FileMissingError,
+  RemoteGoneError,
+  type ProjectRef,
+  type StorageProvider,
+} from './types';
 
 /** Two providers over the same backing storage, as two devices would see it. */
 export interface ProviderPair {
   a: StorageProvider;
   b: StorageProvider;
+  /** Test-only: make the project vanish from the backing storage. */
+  deleteProject(ref: ProjectRef): Promise<void>;
 }
 
 export function providerContract(name: string, make: () => Promise<ProviderPair>): void {
   describe(`${name} storage provider contract`, () => {
     async function fresh() {
-      const { a, b } = await make();
+      const { a, b, deleteProject } = await make();
       await a.connect();
       await b.connect();
       const project = await a.createProject('My Book');
-      return { a, b, project };
+      return { a, b, project, deleteProject };
     }
 
     it('creates and lists projects', async () => {
@@ -30,6 +38,17 @@ export function providerContract(name: string, make: () => Promise<ProviderPair>
       const text = 'é — 😀 日本';
       const { revision } = await a.write(project, 'manuscript/abc.md', text, null);
       expect(await a.read(project, 'manuscript/abc.md')).toEqual({ text, revision });
+    });
+
+    it.each([
+      ['empty text', ''],
+      ['a trailing newline', 'line\n'],
+      ['CRLF line endings', 'a\r\nb\r\n'],
+      ['NFD text', 'e\u0301'],
+    ])('keeps %s byte for byte', async (_label, text) => {
+      const { a, project } = await fresh();
+      await a.write(project, 'manuscript/t.md', text, null);
+      expect((await a.read(project, 'manuscript/t.md')).text).toBe(text);
     });
 
     it('lists paths including sub-folders, with the revision write returned', async () => {
@@ -105,7 +124,58 @@ export function providerContract(name: string, make: () => Promise<ProviderPair>
     it('lists all 250 files', async () => {
       const { a, project } = await fresh();
       for (let i = 0; i < 250; i++) await a.write(project, `manuscript/s${i}.md`, `t${i}`, null);
-      expect(await a.list(project)).toHaveLength(250);
+      const expected = Array.from({ length: 250 }, (_, i) => `manuscript/s${i}.md`).sort();
+      expect((await a.list(project)).map((f) => f.path).sort()).toEqual(expected);
+    });
+
+    it('rejects read of a missing path', async () => {
+      const { a, project } = await fresh();
+      await expect(a.read(project, 'manuscript/nope.md')).rejects.toBeInstanceOf(FileMissingError);
+    });
+
+    it('rejects write with a revision on a missing path and creates nothing', async () => {
+      const { a, project } = await fresh();
+      await expect(a.write(project, 'manuscript/nope.md', 'x', 'some-rev')).rejects.toBeInstanceOf(
+        ConflictError,
+      );
+      expect(await a.list(project)).toEqual([]);
+    });
+
+    it('rejects every file operation on a missing project', async () => {
+      const { a, project, deleteProject } = await fresh();
+      await a.write(project, 'project.json', '{}', null);
+      const unknown: ProjectRef = { id: 'does-not-exist', title: 'Nope' };
+      for (const ref of [unknown, project]) {
+        if (ref === project) await deleteProject(project);
+        await expect(a.list(ref)).rejects.toBeInstanceOf(RemoteGoneError);
+        await expect(a.read(ref, 'project.json')).rejects.toBeInstanceOf(RemoteGoneError);
+        await expect(a.write(ref, 'project.json', 'x', null)).rejects.toBeInstanceOf(
+          RemoteGoneError,
+        );
+        await expect(a.remove(ref, 'project.json', 'rev')).rejects.toBeInstanceOf(RemoteGoneError);
+      }
+    });
+
+    it('gives projects with the same title distinct ids', async () => {
+      const { a, project } = await fresh();
+      const twin = await a.createProject('My Book');
+      expect(twin.id).not.toBe(project.id);
+      const listed = await a.listProjects();
+      expect(listed.map((p) => p.id).sort()).toEqual([project.id, twin.id].sort());
+    });
+
+    it('agrees on one revision across write, read and list, from either instance', async () => {
+      const { a, b, project } = await fresh();
+      const w1 = await a.write(project, 'project.json', 'one', null);
+      const w2 = await b.write(project, 'project.json', 'two', w1.revision);
+      for (const p of [a, b]) {
+        expect((await p.read(project, 'project.json')).revision).toBe(w2.revision);
+        expect((await p.list(project)).find((f) => f.path === 'project.json')?.revision).toBe(
+          w2.revision,
+        );
+      }
+      const { revision } = await a.read(project, 'project.json');
+      await expect(a.write(project, 'project.json', 'three', revision)).resolves.toBeDefined();
     });
 
     it('lets two instances over the same storage see each other', async () => {

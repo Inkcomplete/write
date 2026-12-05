@@ -5,7 +5,11 @@ import { AuthRequiredError, OfflineError } from './types';
 
 providerContract('MemoryProvider', async () => {
   const backing: MemoryBacking = new Map();
-  return { a: new MemoryProvider(backing), b: new MemoryProvider(backing) };
+  return {
+    a: new MemoryProvider(backing),
+    b: new MemoryProvider(backing),
+    deleteProject: async (ref) => void backing.delete(ref.id),
+  };
 });
 
 describe('MemoryProvider test hooks', () => {
@@ -26,6 +30,15 @@ describe('MemoryProvider test hooks', () => {
     p.failNext(new AuthRequiredError('sign in'));
     await expect(p.listProjects()).rejects.toBeInstanceOf(AuthRequiredError);
     await expect(p.listProjects()).resolves.toEqual([]);
+  });
+
+  it('failAfterNext applies the change, then rejects once', async () => {
+    const p = new MemoryProvider(new Map());
+    const project = await p.createProject('B');
+    p.failAfterNext(new OfflineError('response lost'));
+    await expect(p.write(project, 'project.json', 'x', null)).rejects.toBeInstanceOf(OfflineError);
+    expect((await p.read(project, 'project.json')).text).toBe('x');
+    await expect(p.write(project, 'other.json', 'y', null)).resolves.toBeDefined();
   });
 
   it('setOffline makes every call throw OfflineError until cleared', async () => {

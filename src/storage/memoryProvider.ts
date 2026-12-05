@@ -1,6 +1,7 @@
 import type { ProviderId } from '../store/projectStore';
 import {
   ConflictError,
+  FileMissingError,
   OfflineError,
   RemoteGoneError,
   type ProjectRef,
@@ -26,7 +27,7 @@ export class MemoryProvider implements StorageProvider {
   private connected = false;
   private offline = false;
   private nextError: Error | null = null;
-  private nextProjectNumber = 1;
+  private afterError: Error | null = null;
 
   constructor(
     private readonly backing: MemoryBacking,
@@ -36,6 +37,11 @@ export class MemoryProvider implements StorageProvider {
   /** Test hook: the next call (of any kind) rejects with `error`. */
   failNext(error: Error): void {
     this.nextError = error;
+  }
+
+  /** Test hook: the next mutating call applies its change, then rejects with `error` (lost response). */
+  failAfterNext(error: Error): void {
+    this.afterError = error;
   }
 
   /** Test hook: while true, every call rejects with OfflineError. */
@@ -50,6 +56,13 @@ export class MemoryProvider implements StorageProvider {
       this.nextError = null;
       throw error;
     }
+  }
+
+  private finish(): void {
+    if (!this.afterError) return;
+    const error = this.afterError;
+    this.afterError = null;
+    throw error;
   }
 
   private project(ref: ProjectRef): MemoryProject {
@@ -74,10 +87,9 @@ export class MemoryProvider implements StorageProvider {
 
   async createProject(title: string): Promise<ProjectRef> {
     this.gate();
-    let id: string;
-    do id = `mem-${this.nextProjectNumber++}-${crypto.randomUUID().slice(0, 8)}`;
-    while (this.backing.has(id));
+    const id = `mem-${crypto.randomUUID()}`;
     this.backing.set(id, { title, files: new Map() });
+    this.finish();
     return { id, title };
   }
 
@@ -93,7 +105,7 @@ export class MemoryProvider implements StorageProvider {
   async read(project: ProjectRef, path: string): Promise<{ text: string; revision: string }> {
     this.gate();
     const file = this.project(project).files.get(path);
-    if (!file) throw new Error(`No such file: ${path}`);
+    if (!file) throw new FileMissingError(`No such file: ${path}`);
     return { text: file.text, revision: file.revision };
   }
 
@@ -111,6 +123,7 @@ export class MemoryProvider implements StorageProvider {
     }
     const revision = crypto.randomUUID();
     files.set(path, { text, revision, modified: new Date().toISOString() });
+    this.finish();
     return { revision };
   }
 
@@ -121,5 +134,6 @@ export class MemoryProvider implements StorageProvider {
     if (!current) return;
     if (current.revision !== ifRevision) throw new ConflictError(`Revision mismatch for ${path}`);
     files.delete(path);
+    this.finish();
   }
 }

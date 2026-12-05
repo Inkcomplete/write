@@ -21,6 +21,8 @@ export class AuthRequiredError extends Error {}
 export class OfflineError extends Error {}
 /** The project folder no longer exists. */
 export class RemoteGoneError extends Error {}
+/** `read` of a path that does not exist. */
+export class FileMissingError extends Error {}
 
 export interface StorageProvider {
   id: ProviderId;
@@ -29,8 +31,12 @@ export interface StorageProvider {
   listProjects(): Promise<ProjectRef[]>;
   createProject(title: string): Promise<ProjectRef>;
   list(project: ProjectRef): Promise<RemoteFile[]>;
+  /** Throws FileMissingError for a missing path. Every method throws RemoteGoneError for a missing project. */
   read(project: ProjectRef, path: string): Promise<{ text: string; revision: string }>;
-  /** `ifRevision: null` creates and throws ConflictError if the path already exists. */
+  /**
+   * `ifRevision: null` creates and throws ConflictError if the path already exists;
+   * a revision on a missing path also throws ConflictError and creates nothing.
+   */
   write(
     project: ProjectRef,
     path: string,
