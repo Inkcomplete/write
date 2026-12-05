@@ -32,5 +32,7 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
+    // Shared CI runners are several times slower; one zip test compresses 201 MB.
+    testTimeout: 30_000,
   },
 });
