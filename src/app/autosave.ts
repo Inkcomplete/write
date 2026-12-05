@@ -24,6 +24,13 @@ const pending = new Map<string, QueuedSave>();
 /** Highest seq ever scheduled per scene, including saves already taken out of `pending`. */
 const latestSeq = new Map<string, number>();
 let seqCounter = 0;
+/** Saves per scene taken out of `pending` whose write has not finished (queued or running). */
+const outstanding = new Map<string, number>();
+const bump = (key: string, by: number) => {
+  const n = (outstanding.get(key) ?? 0) + by;
+  if (n > 0) outstanding.set(key, n);
+  else outstanding.delete(key);
+};
 const keyOf = (projectId: string, sceneId: string) => `${projectId}/${sceneId}`;
 let timer: ReturnType<typeof setTimeout> | null = null;
 /** Writes run one after another, so an older save can never land after a newer one. */
@@ -32,6 +39,7 @@ let queue: Promise<void> = Promise.resolve();
 export const useSaveStatus = create<{ failed: boolean }>()(() => ({ failed: false }));
 
 async function write(save: QueuedSave): Promise<void> {
+  const key = keyOf(save.projectId, save.meta.id);
   try {
     const written = await useProject.getState().saveScene(save.meta, save.body, save.projectId);
     if (written) journalSaved(save.projectId, save.meta.id, save.seq);
@@ -42,8 +50,9 @@ async function write(save: QueuedSave): Promise<void> {
     useSaveStatus.setState({ failed: true });
     // Keep it for the next flush only if it is still the newest text for its
     // scene: a newer save may be pending or already queued behind this one.
-    const key = keyOf(save.projectId, save.meta.id);
     if (latestSeq.get(key) === save.seq) pending.set(key, save);
+  } finally {
+    bump(key, -1);
   }
 }
 
@@ -53,7 +62,10 @@ export function flushPendingSave(): Promise<void> {
   timer = null;
   const saves = [...pending.values()];
   pending.clear();
-  for (const save of saves) queue = queue.then(() => write(save));
+  for (const save of saves) {
+    bump(keyOf(save.projectId, save.meta.id), 1);
+    queue = queue.then(() => write(save));
+  }
   return queue;
 }
 
@@ -64,7 +76,9 @@ export function scheduleSave(save: PendingSave): void {
   latestSeq.set(key, seq);
   pending.set(key, { ...save, seq });
   // Survives a tab closing before the IndexedDB write lands; see unsavedJournal.
-  journalEdit(save.projectId, save.meta, save.body, seq);
+  // An edit made while an earlier save of the scene is unfinished may be dated
+  // before that save's stamp; the journal marks it so recovery still applies it.
+  journalEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key));
   if (timer !== null) clearTimeout(timer);
   timer = setTimeout(() => void flushPendingSave(), SAVE_DELAY_MS);
 }
@@ -81,6 +95,7 @@ export function resetAutosave(): void {
   timer = null;
   pending.clear();
   latestSeq.clear();
+  outstanding.clear();
   queue = Promise.resolve();
   useSaveStatus.setState({ failed: false });
 }
@@ -96,11 +111,9 @@ export function useFlushOnLeave(): void {
       if (document.visibilityState === 'hidden') void flushPendingSave();
     };
     window.addEventListener('pagehide', onLeave);
-    window.addEventListener('beforeunload', onLeave);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.removeEventListener('pagehide', onLeave);
-      window.removeEventListener('beforeunload', onLeave);
       document.removeEventListener('visibilitychange', onVisibility);
       void flushPendingSave();
     };

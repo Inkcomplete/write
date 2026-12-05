@@ -16,6 +16,12 @@ interface Entry {
   at: string;
   /** Which edit wrote the entry: this tab's id plus the save's seq. */
   token: string;
+  /**
+   * Typed while a write of this scene was in flight. That write is stamped
+   * when it runs, possibly after `at`, so `at` alone cannot show this edit is
+   * newer; recovery applies it whenever its text differs from what is stored.
+   */
+  duringWrite?: boolean;
 }
 
 const TAB = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
@@ -54,6 +60,8 @@ function parseEntry(raw: string | null, sceneId: string): Entry | null {
   if (!v || typeof v !== 'object') return null;
   const { meta, body, at, token } = v as Record<string, unknown>;
   if (!isString(body) || !isString(at) || Number.isNaN(Date.parse(at)) || !isString(token)) return null;
+  const { duringWrite } = v as Record<string, unknown>;
+  if (duringWrite !== undefined && typeof duringWrite !== 'boolean') return null;
   if (!meta || typeof meta !== 'object') return null;
   const m = meta as Record<string, unknown>;
   const valid =
@@ -64,26 +72,42 @@ function parseEntry(raw: string | null, sceneId: string): Entry | null {
     Array.isArray(m.facts) &&
     m.facts.every(isString) &&
     (m.extra === undefined || (typeof m.extra === 'object' && m.extra !== null));
-  return valid ? { meta: meta as SceneMeta, body, at, token } : null;
+  return valid ? { meta: meta as SceneMeta, body, at, token, ...(duringWrite ? { duringWrite } : {}) } : null;
 }
 
-/** Records an edit; called synchronously for every scheduled save. */
-export function journalEdit(projectId: string, meta: SceneMeta, body: string, seq: number): void {
-  const entry: Entry = { meta, body, at: new Date().toISOString(), token: tokenOf(seq) };
-  attempt((s) => s.setItem(keyOf(projectId, meta.id), JSON.stringify(entry)));
+/** The seq of an entry written by this tab, or null for another tab's entry. */
+function ownSeq(token: string): number | null {
+  const [tab, seq] = token.split(':');
+  return tab === TAB && seq !== undefined && /^\d+$/.test(seq) ? Number(seq) : null;
 }
 
 /**
- * The save with this seq has landed. Removes the entry if that save wrote it.
- * Otherwise a newer edit owns the entry: it stays, re-dated after the save
- * that just landed so recovery still sees it as newer than the stored scene.
+ * Records an edit; called synchronously for every scheduled save. If the entry
+ * cannot be written (quota), the scene's older entry is removed rather than
+ * left to stand for text it no longer matches.
+ */
+export function journalEdit(projectId: string, meta: SceneMeta, body: string, seq: number, duringWrite = false): void {
+  const entry: Entry = { meta, body, at: new Date().toISOString(), token: tokenOf(seq) };
+  if (duringWrite) entry.duringWrite = true;
+  const key = keyOf(projectId, meta.id);
+  if (attempt((s) => s.setItem(key, JSON.stringify(entry))) === null) attempt((s) => s.removeItem(key));
+}
+
+/**
+ * The save with this seq has landed. An entry from this tab with that seq or
+ * older is now stored, so it is removed. A newer edit of this tab keeps its
+ * entry, re-dated after the save that just landed so recovery still sees it as
+ * newer than the stored scene. Another tab's entry is left as it is.
  */
 export function journalSaved(projectId: string, sceneId: string, seq: number): void {
   attempt((s) => {
     const key = keyOf(projectId, sceneId);
-    const entry = parseEntry(s.getItem(key), sceneId);
-    if (!entry || entry.token === tokenOf(seq)) s.removeItem(key);
-    else s.setItem(key, JSON.stringify({ ...entry, at: new Date(Date.now() + 1).toISOString() }));
+    const raw = s.getItem(key);
+    if (raw === null) return;
+    const entry = parseEntry(raw, sceneId);
+    const own = entry && ownSeq(entry.token);
+    if (!entry || (own !== null && own <= seq)) s.removeItem(key);
+    else if (own !== null) s.setItem(key, JSON.stringify({ ...entry, at: new Date(Date.now() + 1).toISOString() }));
   });
 }
 
@@ -113,7 +137,11 @@ export async function recoverUnsaved(store: ProjectStore): Promise<number> {
     try {
       if (entry) {
         const stored = await store.readScene(projectId!, sceneId!);
-        if (Date.parse(entry.at) > Date.parse(stored.meta.updated)) {
+        const newer = Date.parse(entry.at) > Date.parse(stored.meta.updated);
+        const card = (m: SceneMeta) =>
+          JSON.stringify([m.title, m.synopsis, m.status, m.pov, m.place, m.wordTarget, m.facts]);
+        const differs = entry.body !== stored.body || card(entry.meta) !== card(stored.meta);
+        if (newer || (entry.duringWrite && differs)) {
           await store.writeScene(projectId!, entry.meta, entry.body);
           recovered++;
         }

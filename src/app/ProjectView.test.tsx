@@ -393,9 +393,11 @@ describe('unsaved journal', () => {
       return real(...args);
     });
     typeAtEnd(editor, ' One.');
+    expect(journal(id).duringWrite).toBeUndefined();
     const first = flushPendingSave();
     await vi.waitFor(() => expect(calls).toBe(1));
     typeAtEnd(editor, ' Two.');
+    expect(journal(id).duringWrite).toBe(true); // typed while save 1 was being written
     release();
     await act(() => first);
     expect(journal(id)?.body).toBe('Alpha. One. Two.');

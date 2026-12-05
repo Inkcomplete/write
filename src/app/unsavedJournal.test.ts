@@ -115,4 +115,47 @@ describe('unsaved journal', () => {
     expect(() => journalEdit(pid, meta, 'x', 1)).not.toThrow();
     await expect(recoverUnsaved(store)).resolves.toBe(0);
   });
+
+  it('a failed journal write clears the old entry, so a later save never revives stale text', async () => {
+    journalEdit(pid, meta, 'v1', 1);
+    const realSet = Storage.prototype.setItem;
+    let sets = 0;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k: string, v: string) {
+      if (++sets === 1) throw new DOMException('full', 'QuotaExceededError');
+      return realSet.call(this, k, v);
+    });
+    journalEdit(pid, meta, 'v2', 2); // quota: not journaled
+    expect(entry(meta.id)).toBeNull();
+    await store.writeScene(pid, meta, 'v2'); // save 2 lands
+    journalSaved(pid, meta.id, 2);
+    expect(await recoverUnsaved(store)).toBe(0);
+    expect((await store.readScene(pid, meta.id)).body).toBe('v2');
+  });
+
+  it('a landed save removes an older entry of this tab and leaves another tab\'s entry undated', () => {
+    journalEdit(pid, meta, 'v1', 1);
+    journalSaved(pid, meta.id, 3); // a later save of this tab landed: v1 is stale
+    expect(entry(meta.id)).toBeNull();
+
+    const foreign = { meta, body: 'theirs', at: '2026-01-01T00:00:00.000Z', token: 'othertab:9' };
+    localStorage.setItem(keyFor(meta.id), JSON.stringify(foreign));
+    journalSaved(pid, meta.id, 3);
+    expect(entry(meta.id)).toEqual(foreign);
+  });
+
+  it('an edit made while a write was in flight is recovered even if that write stamped later', async () => {
+    journalEdit(pid, meta, 'v1 v2', 2, true); // typed while save 1 was being written
+    await new Promise((r) => setTimeout(r, 5));
+    await store.writeScene(pid, meta, 'v1'); // save 1 commits, stamped after the edit; the tab dies here
+    expect(await recoverUnsaved(store)).toBe(1);
+    expect((await store.readScene(pid, meta.id)).body).toBe('v1 v2');
+  });
+
+  it('an in-flight edit whose text is already stored is not rewritten', async () => {
+    journalEdit(pid, meta, 'Stored.', 2, true);
+    await new Promise((r) => setTimeout(r, 5));
+    await store.writeScene(pid, meta, 'Stored.');
+    expect(await recoverUnsaved(store)).toBe(0);
+    expect(entry(meta.id)).toBeNull();
+  });
 });
