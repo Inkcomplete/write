@@ -532,3 +532,4 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
   .conflicts { padding: 20px 16px 40px; }
   .conflict-sides { grid-template-columns: minmax(0, 1fr); }
 }
+.conflict-fields { list-style: none; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: var(--warn-bg); color: var(--warn-fg); border-radius: var(--radius); overflow-wrap: anywhere; }

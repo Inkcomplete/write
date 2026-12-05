@@ -8,6 +8,7 @@ import { parseSceneFile } from '../project/sceneFile';
 import { countWords } from '../project/wordCount';
 import { dismissClash, requestSync, useSyncStatus } from '../sync/syncScheduler';
 import type { Conflict } from '../store/projectStore';
+import type { SceneMeta } from '../project/types';
 
 type Choice = 'local' | 'remote' | 'both';
 
@@ -30,7 +31,19 @@ interface Card {
   /** Paragraphs (by index) that differ, per side. */
   localChanged: Set<number>;
   remoteChanged: Set<number>;
+  /** Card fields (title, status, …) whose values differ, shown as "here" / "there". */
+  fields: { name: string; local: string; remote: string }[];
+  /** What the writer is shown, handed back to the store so a choice only applies to these versions. */
+  expected: { localText: string; remoteRev: string };
 }
+
+const FIELDS: { name: string; get: (m: SceneMeta) => string }[] = [
+  { name: 'Title', get: (m) => m.title },
+  { name: 'Status', get: (m) => m.status },
+  { name: 'Synopsis', get: (m) => m.synopsis },
+  { name: 'POV', get: (m) => m.pov },
+  { name: 'Place', get: (m) => m.place },
+];
 
 const paragraphsOf = (body: string): string[] =>
   body
@@ -43,10 +56,10 @@ function formatDate(iso: string): string | null {
   return iso && !Number.isNaN(d.getTime()) ? d.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : null;
 }
 
-function sideOf(text: string): Side & { title: string } {
+function sideOf(text: string): Side & { title: string; meta: SceneMeta } {
   const { meta, body } = parseSceneFile(text);
   const paragraphs = paragraphsOf(body);
-  return { text, paragraphs, words: countWords(body), changed: formatDate(meta.updated), title: meta.title };
+  return { text, paragraphs, words: countWords(body), changed: formatDate(meta.updated), title: meta.title, meta };
 }
 
 /** Indexes of the paragraphs in `a` and in `b` that are not in their longest common subsequence. */
@@ -84,6 +97,13 @@ function cardOf(c: Conflict): Card {
     remote,
     localChanged: diff.a,
     remoteChanged: diff.b,
+    fields:
+      c.localText === ''
+        ? []
+        : FIELDS.map((f) => ({ name: f.name, local: f.get(local.meta), remote: f.get(remote.meta) })).filter(
+            (f) => f.local !== f.remote,
+          ),
+    expected: { localText: c.localText, remoteRev: c.remoteRev },
   };
 }
 
@@ -109,16 +129,20 @@ function Version({ label, side, changed }: { label: string; side: Side; changed:
 
 function message(card: Card, choice: Choice): string {
   const t = `“${card.title}”`;
+  const differ = card.local.text !== card.remote.text;
   if (card.removedHere) {
     return choice === 'local' ? `Kept ${t} removed.` : `Restored the other device’s version of ${t}.`;
   }
   if (card.trashed) {
-    return choice === 'remote'
-      ? `Kept the other device’s version of ${t}; this device’s version is also in the trash.`
-      : `Kept this device’s version of ${t}; the other device’s version is also in the trash.`;
+    const kept = choice === 'remote' ? 'the other device’s' : 'this device’s';
+    const inTrash = choice === 'remote' ? 'This device’s' : 'The other device’s';
+    return `Kept ${kept} version of ${t}.${differ ? ` ${inTrash} version is also kept in the trash.` : ''}`;
   }
   if (choice === 'both') return `Added “${card.title} (other device)” after the scene.`;
-  return `Kept ${choice === 'local' ? 'this' : 'the other'} device’s version of ${t}.`;
+  if (choice === 'local') {
+    return `Kept this device’s version of ${t}.${differ ? ' The other device’s version is kept in the trash.' : ''}`;
+  }
+  return `Kept the other device’s version of ${t}.${differ ? ' This device’s version is kept in the trash.' : ''}`;
 }
 
 /**
@@ -132,22 +156,54 @@ export default function ConflictView({ projectId }: { projectId: string }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const clashes = useSyncStatus((s) => s.clashes);
+  const syncState = useSyncStatus((s) => s.state);
+  const waiting = useSyncStatus((s) => s.waiting);
   const pageHeading = useRef<HTMLHeadingElement>(null);
   const headings = useRef(new Map<string, HTMLHeadingElement>());
   /** Where focus goes after the next render: a card's heading (by path) or the page heading. */
   const focusNext = useRef<string | 'page' | null>('page');
+  /** Only the newest read of the list is applied, so an older one never puts stale versions back. */
+  const readToken = useRef(0);
+  const ready = useRef(false);
 
   const load = useCallback(async (): Promise<Card[]> => {
     const list = await getStore().listConflicts(projectId);
     return list.sort((a, b) => a.path.localeCompare(b.path)).map(cardOf);
   }, [projectId]);
 
+  /** Reads the list again; `then` runs in the same render as the new list. A read overtaken by a newer one is not shown. */
+  const refresh = useCallback(
+    async (then?: (fresh: Card[]) => void): Promise<void> => {
+      const token = ++readToken.current;
+      const fresh = await load();
+      then?.(fresh);
+      if (token === readToken.current) setCards(fresh);
+    },
+    [load],
+  );
+
   useEffect(() => {
-    load().then(setCards, (e: unknown) => {
-      console.error(e);
-      setFailed(true);
-    });
-  }, [load]);
+    let live = true;
+    // Typing still waiting to be saved reaches the store first, so the versions shown include it.
+    flushPendingSave()
+      .then(() => refresh())
+      .then(() => {
+        if (live) ready.current = true;
+      })
+      .catch((e: unknown) => {
+        console.error(e);
+        setFailed(true);
+      });
+    return () => {
+      live = false;
+      ready.current = false;
+    };
+  }, [refresh]);
+
+  // A pass may add, change or settle records while this screen is open.
+  useEffect(() => {
+    if (ready.current) refresh().catch((e: unknown) => console.error(e));
+  }, [syncState, waiting, clashes, refresh]);
 
   useEffect(() => {
     const target = focusNext.current;
@@ -161,10 +217,17 @@ export default function ConflictView({ projectId }: { projectId: string }) {
     setBusy(true);
     setFailed(false);
     try {
-      // Words typed into a scene are stored first, so nothing waits behind the choice.
+      // Words typed into a scene are stored first; the store refuses the choice if they differ from what was shown.
       await flushPendingSave();
       const store = getStore();
-      await store.resolveConflict(projectId, card.path, choice);
+      const result = await store.resolveConflict(projectId, card.path, choice, card.expected);
+      if (result === 'changed') {
+        await refresh((fresh) => {
+          focusNext.current = fresh.some((c) => c.path === card.path) ? card.path : (fresh[0]?.path ?? 'page');
+          setAnnouncement('This scene changed while you were looking. Check it again.');
+        });
+        return;
+      }
       const state = useProject.getState();
       await state.refreshBook(projectId);
       // The scene may be open: put the chosen text in the editor so no stale text is written back.
@@ -173,12 +236,12 @@ export default function ConflictView({ projectId }: { projectId: string }) {
         state.showPulledScene(projectId, sceneId, await store.readScene(projectId, sceneId));
       }
       requestSync('now');
-      const fresh = await load();
-      // The card that took the settled one's place, or the first left; the page heading when none is.
       const at = cards?.findIndex((c) => c.path === card.path) ?? 0;
-      focusNext.current = (fresh[at] ?? fresh[0])?.path ?? 'page';
-      setAnnouncement(message(card, choice));
-      setCards(fresh);
+      await refresh((fresh) => {
+        // The card that took the settled one's place, or the first left; the page heading when none is.
+        focusNext.current = (fresh[at] ?? fresh[0])?.path ?? 'page';
+        setAnnouncement(message(card, choice));
+      });
     } catch (e) {
       console.error(e);
       setFailed(true);
@@ -220,7 +283,7 @@ export default function ConflictView({ projectId }: { projectId: string }) {
           {clashes.map((sentence) => (
             <li key={sentence}>
               <span>{sentence}</span>
-              <button type="button" onClick={() => dismissClash(sentence)}>
+              <button type="button" onClick={() => void dismissClash(projectId, sentence)}>
                 Dismiss
               </button>
             </li>
@@ -252,7 +315,23 @@ export default function ConflictView({ projectId }: { projectId: string }) {
                 {card.title} (this device)” or “{card.title} (other device)”.
               </p>
             )}
+            {!card.trashed && !card.removedHere && (
+              <p className="conflict-note">
+                “Keep this device” and “Keep other device” keep the version you do not choose in the trash. “Keep both”
+                adds the other device’s version as a new scene.
+              </p>
+            )}
             {card.removedHere && <p className="conflict-note">This scene was removed on this device.</p>}
+            {card.fields.length > 0 && (
+              <ul className="conflict-fields" aria-label="Details that differ">
+                {card.fields.map((f) => (
+                  <li key={f.name}>
+                    <strong>{f.name}:</strong> {f.local === '' ? '(empty)' : `“${f.local}”`} on this device,{' '}
+                    {f.remote === '' ? '(empty)' : `“${f.remote}”`} on the other device.
+                  </li>
+                ))}
+              </ul>
+            )}
             <div className="conflict-sides">
               {card.removedHere ? (
                 <section className="conflict-side" aria-label="This device">

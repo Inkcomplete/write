@@ -127,11 +127,22 @@ export async function signIn(): Promise<void> {
   requestSync('now');
 }
 
-/** Drops a project.json clash sentence the writer has read; the next pass settles the status. */
-export function dismissClash(sentence: string): void {
-  const { clashes } = useSyncStatus.getState();
-  useSyncStatus.setState({ clashes: clashes.filter((c) => c !== sentence) });
-  requestSync('now');
+/**
+ * Drops a project.json clash sentence the writer has read. With the book synced, the next pass
+ * settles the status; otherwise it is worked out here from the clashes and conflicts left.
+ */
+export async function dismissClash(projectId: string, sentence: string): Promise<void> {
+  const clashes = useSyncStatus.getState().clashes.filter((c) => c !== sentence);
+  useSyncStatus.setState({ clashes });
+  const s = session;
+  if (s && !s.stopped && s.linked !== false) {
+    requestSync('now');
+    return;
+  }
+  if (clashes.length > 0 || useSyncStatus.getState().state !== 'attention') return;
+  const open = (await getStore().listConflicts(projectId)).length;
+  const { state, provider } = useSyncStatus.getState();
+  if (open === 0 && state === 'attention') useSyncStatus.setState({ state: provider ? 'saved' : 'device' });
 }
 
 /** Resolves once no pass is queued or running. */

@@ -7,6 +7,13 @@ import { moveNode, sceneIds } from '../project/binder';
 import type { SceneMeta } from '../project/types';
 import { AlreadyHereError, linkProject, openRemoteProject, syncOnce } from './syncEngine';
 
+/** Settles a conflict as the writer would, after being shown its current versions. */
+async function resolve(store: ProjectStore, projectId: string, path: string, choice: 'local' | 'remote' | 'both') {
+  const c = (await store.listConflicts(projectId)).find((x) => x.path === path)!;
+  return store.resolveConflict(projectId, path, choice, { localText: c.localText, remoteRev: c.remoteRev });
+}
+
+
 /**
  * A MemoryProvider that counts calls and can step in: `hook` runs before every call (1-based
  * `calls` already counts it), `onWrite` before the nth write, `onRead` after the first read of a path.
@@ -501,7 +508,7 @@ describe('syncEngine', () => {
     await A.store.writeScene(id, metas[0]!, 'A text.');
     await sync(A);
     await A.store.trash(id, metas[0]!.id);
-    await A.store.resolveConflict(id, path, 'local');
+    await resolve(A.store, id, path, 'local');
     await A.store.db.files.delete([id, `trash/${metas[0]!.id}.md`]);
     await sync(A);
     expect(remoteFiles().has(path)).toBe(false);
@@ -565,7 +572,7 @@ describe('syncEngine', () => {
     await sync(B);
     expect(await body(B, id, X.id)).toBe('T2 newer words.');
     // Whatever the writer picks for the trash conflict, T3 is kept.
-    await A.store.resolveConflict(id, trash, 'remote');
+    await resolve(A.store, id, trash, 'remote');
     for (let i = 0; i < 3; i++) {
       await sync(A);
       await sync(B);
@@ -923,7 +930,7 @@ async function convergeRun(seed: number): Promise<string | null> {
       for (const c of await d.store.listConflicts(id)) {
         const choice = c.path.startsWith('manuscript/') ? 'both' : pick(['local', 'remote', 'both'] as const);
         log.push(`${name(d)} resolve ${c.path} ${choice}`);
-        await d.store.resolveConflict(id, c.path, choice);
+        await resolve(d.store, id, c.path, choice);
         moved = true;
       }
       const r = await sync(d).catch((e: unknown) => String(e));

@@ -448,21 +448,31 @@ export class ProjectStore {
   }
 
   /**
+   * `expected` is what the writer was shown (the local text, empty when the file is gone, and the
+   * record's remote revision). If the live versions differ, nothing changes and 'changed' is returned
+   * (also when the conflict no longer exists), so a choice never discards text that was not seen.
    * local: keep the local text, adopt the remote revision so the next push overwrites it.
    * remote: take the remote text. both (manuscript scenes only, otherwise as local):
    * keep local, and add the remote text as a new scene right after the original. On a trash/
-   * path no choice drops text: the side not kept is added as another trash entry.
+   * path no choice drops text: the side not kept is added as another trash entry; on a manuscript
+   * path local and remote keep the replaced side as a trash entry too.
    * If the local file is gone (for example trashed): local accepts the deletion, so the
    * tombstone targets the conflict's remote revision; remote and both restore the remote
    * text at its path (appended to the binder root if a scene not in the binder).
-   * Unknown conflicts are a no-op.
    */
-  async resolveConflict(projectId: string, path: string, choice: 'local' | 'remote' | 'both'): Promise<void> {
+  async resolveConflict(
+    projectId: string,
+    path: string,
+    choice: 'local' | 'remote' | 'both',
+    expected: { localText: string; remoteRev: string },
+  ): Promise<'resolved' | 'changed'> {
     const { db } = this;
-    await this.tx('rw', [db.projects, db.files, db.sceneIndex, db.conflicts, db.tombstones], async () => {
+    return this.tx('rw', [db.projects, db.files, db.sceneIndex, db.conflicts, db.tombstones], async () => {
       const conflict = await db.conflicts.get([projectId, path]);
-      if (!conflict) return;
+      if (!conflict) return 'changed';
       const row = await db.files.get([projectId, path]);
+      if (conflict.remoteRev !== expected.remoteRev || (row?.text ?? '') !== expected.localText) return 'changed';
+      const trashed = path.startsWith(TRASH);
       if (!row) {
         if (choice === 'local') {
           await db.tombstones.put({ projectId, path, remoteRev: conflict.remoteRev });
@@ -471,15 +481,26 @@ export class ProjectStore {
         }
       } else if (choice === 'remote') {
         await this.putSynced(projectId, path, conflict.remoteText, conflict.remoteRev, row);
-        if (path.startsWith(TRASH) && row.text !== conflict.remoteText) await this.addTrashCopy(projectId, row.text, 'this device');
+        if (trashed && row.text !== conflict.remoteText) await this.addTrashCopy(projectId, row.text, 'this device');
+        else if (!trashed && sceneIdOf(path)) await this.keepReplaced(projectId, row.text, conflict.remoteText, 'this device');
       } else {
         await db.files.put({ ...row, localRev: row.localRev + 1, remoteRev: conflict.remoteRev, dirty: true });
         const sceneId = sceneIdOf(path);
-        if (choice === 'both' && sceneId) await this.addOtherDeviceCopy(projectId, sceneId, conflict.remoteText);
-        if (path.startsWith(TRASH) && row.text !== conflict.remoteText) await this.addTrashCopy(projectId, conflict.remoteText, 'other device');
+        if (choice === 'both' && sceneId && !trashed) await this.addOtherDeviceCopy(projectId, sceneId, conflict.remoteText);
+        if (trashed && row.text !== conflict.remoteText) await this.addTrashCopy(projectId, conflict.remoteText, 'other device');
+        else if (choice === 'local' && !trashed && sceneId) await this.keepReplaced(projectId, conflict.remoteText, row.text, 'other device');
       }
       await db.conflicts.delete([projectId, path]);
+      return 'resolved';
     });
+  }
+
+  /** Keeps text a choice replaced as a trash entry, unless it equals the kept text or a trash file already holds it. */
+  private async keepReplaced(projectId: string, replaced: string, kept: string, side: string): Promise<void> {
+    if (replaced === kept) return;
+    const rows = await this.db.files.where('projectId').equals(projectId).toArray();
+    if (rows.some((r) => r.path.startsWith(TRASH) && r.text === replaced)) return;
+    await this.addTrashCopy(projectId, replaced, side);
   }
 
   private async restoreRemote(projectId: string, path: string, text: string, remoteRev: string): Promise<void> {

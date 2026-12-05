@@ -2,8 +2,15 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import Dexie from 'dexie';
 import { ProjectStore, StorageUnavailableError, NotFoundError } from './projectStore';
 import { createManifest, serializeManifest } from '../project/manifest';
-import { serializeSceneFile } from '../project/sceneFile';
+import { parseSceneFile, serializeSceneFile } from '../project/sceneFile';
 import { sceneIds } from '../project/binder';
+
+/** Settles a conflict as the writer would, after being shown its current versions. */
+async function resolve(store: ProjectStore, projectId: string, path: string, choice: 'local' | 'remote' | 'both') {
+  const c = (await store.listConflicts(projectId)).find((x) => x.path === path)!;
+  return store.resolveConflict(projectId, path, choice, { localText: c.localText, remoteRev: c.remoteRev });
+}
+
 
 let n = 0;
 async function fresh(): Promise<{ store: ProjectStore; name: string }> {
@@ -400,7 +407,7 @@ describe('ProjectStore sync support', () => {
     await store.writeScene(m.id, s, 'local words');
     const before = (await fileRow(store, m.id, path))!;
     await store.recordConflict(m.id, path, serializeSceneFile(s, 'remote words'), 'r5');
-    await store.resolveConflict(m.id, path, 'local');
+    await resolve(store, m.id, path, 'local');
     expect(await fileRow(store, m.id, path)).toMatchObject({ text: before.text, remoteRev: 'r5', dirty: true });
     expect((await fileRow(store, m.id, path))!.localRev).toBeGreaterThan(before.localRev);
     expect(await store.listConflicts(m.id)).toEqual([]);
@@ -412,7 +419,7 @@ describe('ProjectStore sync support', () => {
     await store.writeScene(m.id, s, 'local words');
     const remote = serializeSceneFile({ ...s, title: 'Remote title' }, 'remote words here');
     await store.recordConflict(m.id, path, remote, 'r5');
-    await store.resolveConflict(m.id, path, 'remote');
+    await resolve(store, m.id, path, 'remote');
     expect(await fileRow(store, m.id, path)).toMatchObject({ text: remote, remoteRev: 'r5', dirty: false });
     expect(await store.sceneIndex(m.id)).toEqual([expect.objectContaining({ id: s.id, title: 'Remote title', words: 3 })]);
     expect(await store.listConflicts(m.id)).toEqual([]);
@@ -427,7 +434,7 @@ describe('ProjectStore sync support', () => {
     const path = scenePath(a.id);
     await store.writeScene(m.id, a, 'local words');
     await store.recordConflict(m.id, path, serializeSceneFile({ ...a, title: 'A remote' }, 'remote words'), 'r5');
-    await store.resolveConflict(m.id, path, 'both');
+    await resolve(store, m.id, path, 'both');
 
     const folder = (await store.loadManifest(m.id)).binder[0]!;
     if (folder.type !== 'folder') throw new Error('expected folder');
@@ -451,10 +458,70 @@ describe('ProjectStore sync support', () => {
     const before = (await fileRow(store, m.id, 'project.json'))!;
     const binder = (await store.loadManifest(m.id)).binder;
     await store.recordConflict(m.id, 'project.json', serializeManifest({ ...(await store.loadManifest(m.id)), title: 'Other' }), 'm5');
-    await store.resolveConflict(m.id, 'project.json', 'both');
+    await resolve(store, m.id, 'project.json', 'both');
     expect(await fileRow(store, m.id, 'project.json')).toMatchObject({ text: before.text, remoteRev: 'm5', dirty: true });
     expect((await store.loadManifest(m.id)).binder).toEqual(binder);
     expect(await store.listConflicts(m.id)).toEqual([]);
+  });
+
+  it('resolveConflict changes nothing and says so when the local text is not what the writer was shown', async () => {
+    const { store } = await fresh();
+    const { m, s, path } = await bookWithScene(store);
+    await store.writeScene(m.id, s, 'shown words');
+    await store.recordConflict(m.id, path, serializeSceneFile(s, 'remote words'), 'r5');
+    const shown = (await store.listConflicts(m.id))[0]!;
+    await store.writeScene(m.id, s, 'typed afterwards');
+    const result = await store.resolveConflict(m.id, path, 'remote', { localText: shown.localText, remoteRev: 'r5' });
+    expect(result).toBe('changed');
+    expect((await store.readScene(m.id, s.id)).body).toBe('typed afterwards');
+    expect(await store.listConflicts(m.id)).toHaveLength(1);
+  });
+
+  it('resolveConflict changes nothing when the record now holds another remote revision', async () => {
+    const { store } = await fresh();
+    const { m, s, path } = await bookWithScene(store);
+    await store.writeScene(m.id, s, 'local words');
+    await store.recordConflict(m.id, path, serializeSceneFile(s, 'first'), 'r5');
+    const shown = (await store.listConflicts(m.id))[0]!;
+    await store.recordConflict(m.id, path, serializeSceneFile(s, 'newer remote'), 'r6');
+    expect(await store.resolveConflict(m.id, path, 'local', { localText: shown.localText, remoteRev: 'r5' })).toBe('changed');
+    expect((await store.listConflicts(m.id))[0]).toMatchObject({ remoteRev: 'r6', remoteText: serializeSceneFile(s, 'newer remote') });
+  });
+
+  it('resolveConflict reports "changed" for a conflict that no longer exists', async () => {
+    const { store } = await fresh();
+    const { m, path } = await bookWithScene(store);
+    expect(await store.resolveConflict(m.id, path, 'local', { localText: '', remoteRev: 'x' })).toBe('changed');
+  });
+
+  for (const choice of ['local', 'remote'] as const) {
+    it(`resolveConflict ${choice} on a scene keeps the replaced text as a trash entry`, async () => {
+      const { store } = await fresh();
+      const { m, s, path } = await bookWithScene(store);
+      await store.writeScene(m.id, s, 'local words');
+      await store.recordConflict(m.id, path, serializeSceneFile(s, 'remote words'), 'r5');
+      await resolve(store, m.id, path, choice);
+      const copies = (await store.listFiles(m.id)).filter((f) => f.path.startsWith('trash/'));
+      expect(copies).toHaveLength(1);
+      expect(parseSceneFile(copies[0]!.text)).toMatchObject({
+        meta: { title: choice === 'remote' ? 'One (this device)' : 'One (other device)' },
+        body: choice === 'remote' ? 'local words' : 'remote words',
+      });
+    });
+  }
+
+  it('resolveConflict keeps no trash entry when the replaced text equals the kept text or is already in the trash', async () => {
+    const { store } = await fresh();
+    const { m, s, path } = await bookWithScene(store);
+    await store.writeScene(m.id, s, 'same words');
+    const same = (await fileRow(store, m.id, path))!.text;
+    await store.recordConflict(m.id, path, same, 'r5');
+    await resolve(store, m.id, path, 'remote');
+    expect((await store.listFiles(m.id)).filter((f) => f.path.startsWith('trash/'))).toEqual([]);
+    await store.writeRawFile(m.id, `trash/aaaaaaaaaaaa.md`, serializeSceneFile(s, 'other words'));
+    await store.recordConflict(m.id, path, serializeSceneFile(s, 'other words'), 'r6');
+    await resolve(store, m.id, path, 'local');
+    expect((await store.listFiles(m.id)).filter((f) => f.path.startsWith('trash/'))).toHaveLength(1);
   });
 
   for (const choice of ['local', 'remote', 'both'] as const) {
@@ -466,7 +533,7 @@ describe('ProjectStore sync support', () => {
       const remote = serializeSceneFile({ ...s, title: 'One' }, 'remote words');
       await store.writeRawFile(m.id, path, local);
       await store.recordConflict(m.id, path, remote, 'r7');
-      await store.resolveConflict(m.id, path, choice);
+      await resolve(store, m.id, path, choice);
       const kept = choice === 'remote' ? remote : local;
       const other = choice === 'remote' ? 'local words' : 'remote words';
       expect(await fileRow(store, m.id, path)).toMatchObject({ text: kept });
@@ -571,7 +638,7 @@ describe('ProjectStore sync support', () => {
   it('resolveConflict local on a trashed scene accepts the deletion against the remote revision', async () => {
     const { store } = await fresh();
     const { m, path } = await trashedConflict(store);
-    await store.resolveConflict(m.id, path, 'local');
+    await resolve(store, m.id, path, 'local');
     expect(await store.listConflicts(m.id)).toEqual([]);
     expect((await store.syncSnapshot(m.id)).tombstones).toEqual([{ path, remoteRev: 'r2' }]);
     expect(await fileRow(store, m.id, path)).toBeUndefined();
@@ -582,7 +649,7 @@ describe('ProjectStore sync support', () => {
     const m = await store.createProject('P', 'novel');
     const path = scenePath('zzzzzzzzzzzz');
     await store.recordConflict(m.id, path, 'remote', 'r3');
-    await store.resolveConflict(m.id, path, 'local');
+    await resolve(store, m.id, path, 'local');
     expect((await store.syncSnapshot(m.id)).tombstones).toEqual([{ path, remoteRev: 'r3' }]);
     expect(await store.listConflicts(m.id)).toEqual([]);
   });
@@ -712,7 +779,7 @@ describe('ProjectStore sync support', () => {
     it(`resolveConflict ${choice} on a trashed scene restores the remote text at its path`, async () => {
       const { store } = await fresh();
       const { m, s, path, remote } = await trashedConflict(store);
-      await store.resolveConflict(m.id, path, choice);
+      await resolve(store, m.id, path, choice);
       expect(await fileRow(store, m.id, path)).toMatchObject({ text: remote, remoteRev: 'r2', dirty: false });
       expect((await store.loadManifest(m.id)).binder).toEqual([{ id: s.id, type: 'scene' }]);
       expect(await store.sceneIndex(m.id)).toEqual([expect.objectContaining({ id: s.id, title: 'Remote' })]);

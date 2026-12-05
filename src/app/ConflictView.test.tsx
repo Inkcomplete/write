@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addScene, freshStore, openApp, findEditor, typeAtEnd } from './testing';
 import { parseHash } from './router';
@@ -67,7 +67,7 @@ describe('conflict screen', () => {
     await conflict('Other words.');
     openApp(`#/p/${pid}/conflicts`);
     const heading = await screen.findByRole('heading', { level: 1, name: 'Needs your attention' });
-    expect(heading).toHaveFocus();
+    await waitFor(() => expect(heading).toHaveFocus());
   });
 
   it('marks the paragraphs that differ', async () => {
@@ -91,7 +91,7 @@ describe('conflict screen', () => {
     expect(await screen.findByText('Nothing needs your attention.')).toBeVisible();
     expect(await store.listConflicts(pid)).toEqual([]);
     expect((await store.readScene(pid, sceneId)).body).toBe('The river dropped.\n\nShe waited.\n\nNight came.');
-    expect(screen.getByText('Kept this device’s version of “Low water”.')).toBeVisible();
+    expect(screen.getByText('Kept this device’s version of “Low water”. The other device’s version is kept in the trash.')).toBeVisible();
   });
 
   it('"Keep other device" resolves as remote; opening the scene shows that text', async () => {
@@ -184,17 +184,89 @@ describe('conflict screen', () => {
     expect(useSyncStatus.getState().clashes).toEqual([]);
   });
 
-  it('flushes unsaved typing in the open scene before resolving, and the reopened scene shows the chosen text', async () => {
+  it('shows words typed just before opening the screen, and a choice that replaces them keeps them in the trash', async () => {
     await conflict('Other words.');
     openApp(`#/p/${pid}/s/${sceneId}`);
     const { editor } = await findEditor();
     typeAtEnd(editor, ' Typed just now.');
     location.hash = `#/p/${pid}/conflicts`;
-    await userEvent.click(await screen.findByRole('button', { name: 'Keep other device' }));
+    const scene = await screen.findByRole('article', { name: 'Low water' });
+    expect(within(scene).getByText(/Typed just now\./)).toBeVisible();
+    await userEvent.click(within(scene).getByRole('button', { name: 'Keep other device' }));
     await screen.findByText('Nothing needs your attention.');
-    // The typed words were stored first, then replaced by the writer's choice: nothing stale is written back.
     await new Promise((r) => setTimeout(r, 700));
     expect((await store.readScene(pid, sceneId)).body).toBe('Other words.');
+    const trash = (await store.listFiles(pid)).filter((f) => f.path.startsWith('trash/'));
+    expect(trash.map((f) => parseSceneFile(f.text).body.includes('Typed just now.'))).toEqual([true]);
+    expect(screen.getByText(/This device’s version is kept in the trash\./)).toBeVisible();
+  });
+
+  it('refuses a choice when the scene changed after it was shown, refreshes the card and says so', async () => {
+    await conflict('Other words.');
+    openApp(`#/p/${pid}/conflicts`);
+    const scene = await screen.findByRole('article', { name: 'Low water' });
+    // Words reach the store after the card was built.
+    const meta = (await store.readScene(pid, sceneId)).meta;
+    await store.writeScene(pid, meta, 'Words nobody has seen yet.');
+    await userEvent.click(within(scene).getByRole('button', { name: 'Keep other device' }));
+    expect(await screen.findByText('This scene changed while you were looking. Check it again.')).toBeVisible();
+    const fresh = await screen.findByRole('article', { name: 'Low water' });
+    expect(within(fresh).getByText('Words nobody has seen yet.')).toBeVisible();
+    expect(within(fresh).getByRole('heading', { level: 2 })).toHaveFocus();
+    expect((await store.readScene(pid, sceneId)).body).toBe('Words nobody has seen yet.');
+    expect(await store.listConflicts(pid)).toHaveLength(1);
+  });
+
+  it('refuses a choice when a newer remote text replaced the record after it was shown', async () => {
+    await conflict('Other words.');
+    openApp(`#/p/${pid}/conflicts`);
+    const scene = await screen.findByRole('article', { name: 'Low water' });
+    await store.recordConflict(pid, scenePath(sceneId), await otherDeviceText('Newer other words.'), 'rev-2');
+    await userEvent.click(within(scene).getByRole('button', { name: 'Keep this device' }));
+    expect(await screen.findByText('This scene changed while you were looking. Check it again.')).toBeVisible();
+    expect(await screen.findByText('Newer other words.')).toBeVisible();
+    expect(await store.listConflicts(pid)).toHaveLength(1);
+  });
+
+  it('shows a record that arrives while the screen is open, and drops one settled elsewhere', async () => {
+    openApp(`#/p/${pid}/conflicts`);
+    await screen.findByText('Nothing needs your attention.');
+    await conflict('Other words.');
+    act(() => useSyncStatus.setState({ state: 'attention', waiting: 0, provider: 'gdrive', clashes: [] }));
+    expect(await screen.findByRole('article', { name: 'Low water' })).toBeVisible();
+    expect(screen.queryByText('Nothing needs your attention.')).toBeNull();
+    await store.clearConflict(pid, scenePath(sceneId));
+    act(() => useSyncStatus.setState({ state: 'saved', waiting: 0 }));
+    expect(await screen.findByText('Nothing needs your attention.')).toBeVisible();
+  });
+
+  it('lists the card fields that differ with both values', async () => {
+    const local = (await store.syncSnapshot(pid)).files.find((f) => f.path === scenePath(sceneId))!;
+    const { meta, body } = parseSceneFile(local.text);
+    await store.recordConflict(pid, scenePath(sceneId), serializeSceneFile({ ...meta, title: 'Low tide', status: 'final' }, body), 'rev-1');
+    openApp(`#/p/${pid}/conflicts`);
+    const scene = await screen.findByRole('article', { name: 'Low water' });
+    const list = within(scene).getByRole('list', { name: 'Details that differ' });
+    expect(list).toHaveTextContent('Title: “Low water” on this device, “Low tide” on the other device.');
+    expect(list).toHaveTextContent('Status: “to-write” on this device, “final” on the other device.');
+    expect(within(list).queryByText(/Synopsis/)).toBeNull();
+  });
+
+  it('does not claim a trash copy for a trashed scene whose two texts are identical', async () => {
+    await store.trash(pid, sceneId);
+    const path = `trash/${sceneId}.md`;
+    const local = (await store.syncSnapshot(pid)).files.find((f) => f.path === path)!;
+    await store.recordConflict(pid, path, local.text, 'rev-9');
+    openApp(`#/p/${pid}/conflicts`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Keep other device' }));
+    expect(await screen.findByText('Kept the other device’s version of “Low water”.')).toBeVisible();
+  });
+
+  it('Dismiss without a running sync leaves the status "Saved", not stuck on "Needs your attention"', async () => {
+    useSyncStatus.setState({ state: 'attention', waiting: 0, provider: 'gdrive', clashes: ['A clash.'] });
+    openApp(`#/p/${pid}/conflicts`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(useSyncStatus.getState().state).toBe('saved'));
   });
 });
 
