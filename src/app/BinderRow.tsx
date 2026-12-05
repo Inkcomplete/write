@@ -103,6 +103,7 @@ function BinderRow({ node, place, count, ctx }: { node: BinderNode; place: Place
             <a
               href={bookHref(ctx.projectId, node.id)}
               data-row={node.id}
+              title={title}
               aria-current={ctx.openSceneId === node.id ? 'page' : undefined}
               onClick={() => ctx.select(null)}
             >
@@ -119,6 +120,7 @@ function BinderRow({ node, place, count, ctx }: { node: BinderNode; place: Place
               type="button"
               className="binder-folder"
               data-row={node.id}
+              title={title}
               aria-pressed={ctx.selected === node.id}
               onClick={() => ctx.select(ctx.selected === node.id ? null : node.id)}
             >

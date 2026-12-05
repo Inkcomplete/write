@@ -181,7 +181,7 @@ export default function Binder({
   const total = index.reduce((sum, e) => sum + e.words, 0);
 
   return (
-    <nav aria-label="Binder" className="binder" ref={nav}>
+    <nav aria-label="Binder" id="binder" className="binder" ref={nav}>
       <div className="binder-actions">
         <button type="button" onClick={() => void actions().addFolder(null, 'chapter')}>
           Add chapter

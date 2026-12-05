@@ -68,23 +68,25 @@ export default function ProjectView({ projectId, sceneId }: BookProps) {
   const current = lock?.projectId === projectId ? lock : null;
   if (!current) {
     return (
-      <main className="home">
+      <main className="home notice">
         <p>Opening…</p>
       </main>
     );
   }
   if (!current.granted) {
     return (
-      <main className="home">
-        <h1>This book is open in another tab</h1>
-        <p>To keep your text safe, a book can be edited in one tab at a time. Close the other tab, then try again.</p>
-        <div className="dialog-actions">
-          <button type="button" onClick={() => setAttempt((n) => n + 1)}>
-            Try again
-          </button>
-          <button type="button" onClick={() => navigate('#/')}>
-            Back to books
-          </button>
+      <main className="home notice">
+        <div className="notice-card">
+          <h1>This book is open in another tab</h1>
+          <p>To keep your text safe, a book can be edited in one tab at a time. Close the other tab, then try again.</p>
+          <div className="dialog-actions">
+            <button type="button" className="btn-primary" onClick={() => setAttempt((n) => n + 1)}>
+              Try again
+            </button>
+            <button type="button" onClick={() => navigate('#/')}>
+              Back to books
+            </button>
+          </div>
         </div>
       </main>
     );
@@ -104,6 +106,14 @@ function Book({ projectId, sceneId }: BookProps) {
   const draft = anyDraft && anyDraft.meta.id === sceneId ? anyDraft : null;
   const loadedId = manifest?.id ?? null;
 
+  // On small screens the binder and scene card fold away; at most one is open.
+  const [panel, setPanel] = useState<'binder' | 'inspector' | null>(null);
+  useEffect(() => {
+    // Choosing a scene in the binder shows its text.
+    setPanel((p) => (p === 'binder' ? null : p));
+  }, [sceneId]);
+  const toggle = (which: 'binder' | 'inspector') => setPanel((p) => (p === which ? null : which));
+
   useFlushOnLeave();
 
   useEffect(() => {
@@ -120,17 +130,21 @@ function Book({ projectId, sceneId }: BookProps) {
 
   if (status === 'storage-unavailable') {
     return (
-      <main className="home">
-        <p role="alert">This browser is blocking on-device storage, so nothing you write here can be saved.</p>
-        <a href="#/">All books</a>
+      <main className="home notice">
+        <div className="notice-card">
+          <p role="alert">This browser is blocking on-device storage, so nothing you write here can be saved.</p>
+          <a href="#/">All books</a>
+        </div>
       </main>
     );
   }
   if (status === 'not-found') {
     return (
-      <main className="home">
-        <p>This book is not on this device.</p>
-        <a href="#/">All books</a>
+      <main className="home notice">
+        <div className="notice-card">
+          <p>This book is not on this device.</p>
+          <a href="#/">All books</a>
+        </div>
       </main>
     );
   }
@@ -141,15 +155,17 @@ function Book({ projectId, sceneId }: BookProps) {
   );
   if (status === 'error') {
     return (
-      <main className="home">
-        {readError}
-        <a href="#/">All books</a>
+      <main className="home notice">
+        <div className="notice-card">
+          {readError}
+          <a href="#/">All books</a>
+        </div>
       </main>
     );
   }
   if (!ready || !manifest) {
     return (
-      <main className="home">
+      <main className="home notice">
         <p>Opening…</p>
       </main>
     );
@@ -166,7 +182,25 @@ function Book({ projectId, sceneId }: BookProps) {
           Could not save your last changes on this device.
         </p>
       )}
-      <div className="book-body">
+      <div className="panel-toggles">
+        <button
+          type="button"
+          aria-expanded={panel === 'binder'}
+          aria-controls="binder"
+          onClick={() => toggle('binder')}
+        >
+          Binder
+        </button>
+        <button
+          type="button"
+          aria-expanded={panel === 'inspector'}
+          aria-controls="inspector"
+          onClick={() => toggle('inspector')}
+        >
+          Scene card
+        </button>
+      </div>
+      <div className={`book-body${panel ? ` show-${panel}` : ''}`}>
         <Binder projectId={projectId} binder={manifest.binder} index={index} openSceneId={openSceneId} />
         <main className="editor-pane">
           {draft ? (

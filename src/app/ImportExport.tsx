@@ -90,8 +90,10 @@ export function OpenBook({ onAdded }: { onAdded: () => Promise<void> }) {
   );
   return (
     <div className="open-book">
-      <label htmlFor="open-zip">Open a book from a zip file</label>{' '}
-      <input id="open-zip" type="file" accept=".zip" disabled={busy} onChange={onChange} />
+      <input id="open-zip" className="file-input" type="file" accept=".zip" disabled={busy} onChange={onChange} />
+      <label htmlFor="open-zip" className="file-button">
+        Open a book from a zip file
+      </label>
       <Notice message={message} />
     </div>
   );
@@ -168,8 +170,17 @@ export function ImportManuscript({ projectId }: { projectId: string }) {
   );
   return (
     <span className="topbar-tools">
-      <label htmlFor="import-manuscript">Import a manuscript</label>
-      <input id="import-manuscript" type="file" accept=".md,.markdown,.txt,.docx" disabled={busy} onChange={onChange} />
+      <input
+        id="import-manuscript"
+        className="file-input"
+        type="file"
+        accept=".md,.markdown,.txt,.docx"
+        disabled={busy}
+        onChange={onChange}
+      />
+      <label htmlFor="import-manuscript" className="file-button">
+        Import a manuscript
+      </label>
       <Notice message={message} />
     </span>
   );
