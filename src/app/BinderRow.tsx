@@ -1,0 +1,201 @@
+import { useRef } from 'react';
+import { useDraggable, useDroppable } from '@dnd-kit/core';
+import { bookHref } from './router';
+import type { BinderNode } from '../project/types';
+
+const levelLabel = (node: Extract<BinderNode, { type: 'folder' }>) =>
+  node.level ? node.level[0]!.toUpperCase() + node.level.slice(1) : 'Folder';
+
+export interface RowContext {
+  projectId: string;
+  openSceneId: string | null;
+  selected: string | null;
+  menu: string | null;
+  /** Whether the open menu shows its actions or the Move into… destinations. */
+  menuMode: 'actions' | 'move';
+  renaming: string | null;
+  titleOf(node: BinderNode): string;
+  select(id: string | null): void;
+  toggleMenu(id: string): void;
+  closeMenu(id: string): void;
+  moveBy(node: BinderNode, parentId: string | null, index: number, delta: number): void;
+  showDestinations(): void;
+  destinationsFor(node: BinderNode, parentId: string | null): Destination[];
+  moveInto(node: BinderNode, parentId: string | null): void;
+  startRename(id: string): void;
+  finishRename(id: string, title: string | null): void;
+  trash(node: BinderNode): void;
+}
+
+/** A Move into… target: a folder, or the top level (id null). */
+export interface Destination {
+  id: string | null;
+  title: string;
+  depth: number;
+}
+
+export interface Place {
+  parentId: string | null;
+  index: number;
+  folder: boolean;
+}
+
+function RenameField({ initial, label, onDone }: { initial: string; label: string; onDone(title: string | null): void }) {
+  const done = useRef(false);
+  const finish = (title: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(title);
+  };
+  return (
+    <input
+      aria-label={label}
+      defaultValue={initial}
+      autoFocus
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          finish(e.currentTarget.value);
+        } else if (e.key === 'Escape') {
+          e.stopPropagation();
+          finish(null);
+        }
+      }}
+      onBlur={(e) => finish(e.currentTarget.value)}
+    />
+  );
+}
+
+function BinderRow({ node, place, count, ctx }: { node: BinderNode; place: Place; count: number; ctx: RowContext }) {
+  const title = ctx.titleOf(node);
+  const drag = useDraggable({ id: node.id, disabled: ctx.renaming === node.id });
+  const drop = useDroppable({ id: node.id, data: place });
+  const menuOpen = ctx.menu === node.id;
+  const menuId = `menu-${node.id}`;
+  const rowClass = ['binder-row', drop.isOver && !drag.isDragging && 'drop-target', drag.isDragging && 'dragging']
+    .filter(Boolean)
+    .join(' ');
+  const style = drag.transform ? { transform: `translate(${drag.transform.x}px, ${drag.transform.y}px)` } : undefined;
+
+  return (
+    <li>
+      <div
+        className="binder-item"
+        data-menu-root={node.id}
+        onKeyDown={(e) => {
+          if (menuOpen && e.key === 'Escape') {
+            e.stopPropagation();
+            ctx.closeMenu(node.id);
+          }
+        }}
+      >
+        {/* Pointer drag only: keyboard users reorder with the row menu. */}
+        <div
+          ref={(el) => {
+            drag.setNodeRef(el);
+            drop.setNodeRef(el);
+          }}
+          className={rowClass}
+          style={style}
+          {...drag.listeners}
+        >
+          {node.type === 'scene' ? (
+            <a
+              href={bookHref(ctx.projectId, node.id)}
+              data-row={node.id}
+              aria-current={ctx.openSceneId === node.id ? 'page' : undefined}
+              onClick={() => ctx.select(null)}
+            >
+              {title}
+            </a>
+          ) : ctx.renaming === node.id ? (
+            <RenameField
+              initial={node.title}
+              label={`${levelLabel(node)} title`}
+              onDone={(t) => ctx.finishRename(node.id, t)}
+            />
+          ) : (
+            <button
+              type="button"
+              className="binder-folder"
+              data-row={node.id}
+              aria-pressed={ctx.selected === node.id}
+              onClick={() => ctx.select(ctx.selected === node.id ? null : node.id)}
+            >
+              {title}
+            </button>
+          )}
+          <button
+            type="button"
+            className="row-actions"
+            data-actions={node.id}
+            aria-label={`Actions for ${title}`}
+            aria-expanded={menuOpen}
+            aria-controls={menuOpen ? menuId : undefined}
+            onClick={() => ctx.toggleMenu(node.id)}
+          >
+            ⋯
+          </button>
+        </div>
+        {menuOpen && ctx.menuMode === 'move' && (
+          <div id={menuId} className="row-menu" role="group" aria-label={`Move ${title} into`}>
+            {ctx.destinationsFor(node, place.parentId).map((d, i) => (
+              <button
+                key={d.id ?? ''}
+                type="button"
+                autoFocus={i === 0}
+                style={{ paddingLeft: `${0.5 + d.depth}rem` }}
+                onClick={() => ctx.moveInto(node, d.id)}
+              >
+                {d.title}
+              </button>
+            ))}
+          </div>
+        )}
+        {menuOpen && ctx.menuMode === 'actions' && (
+          <div id={menuId} className="row-menu">
+            <button type="button" disabled={place.index === 0} onClick={() => ctx.moveBy(node, place.parentId, place.index, -1)}>
+              Move up
+            </button>
+            <button
+              type="button"
+              disabled={place.index === count - 1}
+              onClick={() => ctx.moveBy(node, place.parentId, place.index, 1)}
+            >
+              Move down
+            </button>
+            <button type="button" onClick={ctx.showDestinations}>
+              Move into…
+            </button>
+            {node.type === 'folder' && (
+              <button type="button" onClick={() => ctx.startRename(node.id)}>
+                Rename
+              </button>
+            )}
+            <button type="button" onClick={() => ctx.trash(node)}>
+              Move to trash
+            </button>
+          </div>
+        )}
+      </div>
+      {node.type === 'folder' && <BinderList nodes={node.children} parentId={node.id} ctx={ctx} />}
+    </li>
+  );
+}
+
+export function BinderList({ nodes, parentId, ctx }: { nodes: BinderNode[]; parentId: string | null; ctx: RowContext }) {
+  return (
+    <ul className="binder-tree">
+      {nodes.map((n, index) => (
+        <BinderRow
+          key={n.id}
+          node={n}
+          place={{ parentId, index, folder: n.type === 'folder' }}
+          count={nodes.length}
+          ctx={ctx}
+        />
+      ))}
+    </ul>
+  );
+}
+

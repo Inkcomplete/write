@@ -89,6 +89,65 @@ describe('Binder', () => {
     expect((await stored()).map((n) => n.id)).toEqual([c, a, b]);
   });
 
+  it('Move into… puts a scene last in another chapter and persists', async () => {
+    const one = await store.createFolder(pid, null, 'One', 'chapter');
+    const two = await store.createFolder(pid, null, 'Two', 'chapter');
+    const a = await addScene(store, pid, one, 'A');
+    const b = await addScene(store, pid, two, 'B');
+    await openApp(bookHref(pid));
+    const user = userEvent.setup();
+    await user.click(binder().getByRole('button', { name: 'Actions for A' }));
+    await user.click(binder().getByRole('button', { name: 'Move into…' }));
+    const options = binder().getByRole('group', { name: 'Move A into' });
+    // Its current parent is not offered.
+    expect(within(options).getAllByRole('button').map((o) => o.textContent)).toEqual(['Top level', 'Two']);
+    expect(within(options).getAllByRole('button')[0]).toHaveFocus();
+    await user.click(within(options).getByRole('button', { name: 'Two' }));
+    await waitFor(() => expect(outline()).toEqual([['One', []], ['Two', ['B', 'A']]]));
+    const tree = await stored();
+    expect(tree[1]).toMatchObject({ id: two, children: [{ id: b }, { id: a }] });
+    expect(binder().getByRole('button', { name: 'Actions for A' })).toHaveFocus();
+  });
+
+  it('Move into… never offers a folder itself or its descendants', async () => {
+    const one = await store.createFolder(pid, null, 'One', 'act');
+    const inner = await store.createFolder(pid, one, 'Inner', 'chapter');
+    await store.createFolder(pid, inner, 'Deep', 'chapter');
+    await store.createFolder(pid, null, 'Other', 'chapter');
+    await addScene(store, pid, null, 'Loose');
+    await openApp(bookHref(pid));
+    const user = userEvent.setup();
+    await user.click(binder().getByRole('button', { name: 'Actions for One' }));
+    await user.click(binder().getByRole('button', { name: 'Move into…' }));
+    const names = within(binder().getByRole('group', { name: 'Move One into' }))
+      .getAllByRole('button')
+      .map((o) => o.textContent);
+    expect(names).toEqual(['Other']); // not itself, its descendants, or Top level (its parent)
+
+    await user.keyboard('{Escape}');
+    await user.click(binder().getByRole('button', { name: 'Actions for Deep' }));
+    await user.click(binder().getByRole('button', { name: 'Move into…' }));
+    const options = within(binder().getByRole('group', { name: 'Move Deep into' })).getAllByRole('button');
+    expect(options.map((o) => o.textContent)).toEqual(['Top level', 'One', 'Other']);
+    // Indented by depth.
+    expect(options.map((o) => o.style.paddingLeft)).toEqual(['0.5rem', '1.5rem', '1.5rem']);
+  });
+
+  it('Escape closes Move into… without moving', async () => {
+    const one = await store.createFolder(pid, null, 'One', 'chapter');
+    await addScene(store, pid, one, 'A');
+    await openApp(bookHref(pid));
+    const before = await stored();
+    const user = userEvent.setup();
+    const trigger = binder().getByRole('button', { name: 'Actions for A' });
+    await user.click(trigger);
+    await user.click(binder().getByRole('button', { name: 'Move into…' }));
+    await user.keyboard('{Escape}');
+    expect(binder().queryByRole('group')).toBeNull();
+    expect(trigger).toHaveFocus();
+    expect(await stored()).toEqual(before);
+  });
+
   it('Escape closes a row menu and returns focus to its button', async () => {
     await addScene(store, pid, null, 'A');
     await openApp(bookHref(pid));
