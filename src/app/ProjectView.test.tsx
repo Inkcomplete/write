@@ -230,6 +230,23 @@ describe('scene editor in the book view', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('the top bar says "Not saved", not "Saved on this device", while saving fails', async () => {
+    const id = await addScene(store, pid, null, 'A', 'Alpha.');
+    openApp(bookHref(pid, id));
+    const { editor } = await findEditor();
+    const status = () => document.querySelector('.topbar-status')!;
+    expect(status()).toHaveTextContent('Saved on this device');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'writeScene').mockRejectedValueOnce(new Error('quota'));
+    typeAtEnd(editor, ' One.');
+    await flush();
+    expect(status()).toHaveTextContent('Not saved');
+    expect(status()).not.toHaveTextContent('Saved on this device');
+    typeAtEnd(editor, ' Two.');
+    await flush();
+    expect(status()).toHaveTextContent('Saved on this device');
+  });
+
   it('unsaved text survives a lasting save failure across scene switches, for every scene', async () => {
     const a = await addScene(store, pid, null, 'A', 'Alpha.');
     const b = await addScene(store, pid, null, 'B', 'Beta.');
