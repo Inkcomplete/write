@@ -34,7 +34,7 @@ Use Import a manuscript inside a book to bring in a .docx or Markdown file. Head
 
 ### Back up or move devices
 
-Choose Export book to download the book as a zip file. On the other device, choose Open a book from a zip file on the home screen. Until cloud storage arrives, the zip is the only backup: clearing your browser's data deletes your books, so export the ones you care about.
+Choose Export book to download the book as a zip file. On the other device, choose Open a book from a zip file on the home screen. Until cloud storage arrives, the zip is the only backup: clearing your browser's data deletes your books, and a browser may also clear them by itself if you have not visited for a while or the device runs low on space (Inkcomplete asks the browser to keep them, but the browser decides). Export the ones you care about. A book can be open for editing in one tab at a time.
 
 ### Run your own copy
 
