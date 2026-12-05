@@ -1,3 +1,4 @@
+import type { Table } from 'dexie';
 import { InkDb } from './db';
 import type { FileRow, SceneIndexRow } from './db';
 import { createManifest, parseManifest, serializeManifest } from '../project/manifest';
@@ -50,6 +51,16 @@ export class ProjectStore {
     this.db = new InkDb(dbName);
   }
 
+  /** Runs a transaction; Dexie wraps errors thrown inside it, so unwrap our own NotFoundError. */
+  private async tx(mode: 'rw', tables: Table[], fn: () => Promise<void>): Promise<void> {
+    try {
+      await this.db.transaction(mode, tables, fn);
+    } catch (e) {
+      const inner = (e as { inner?: unknown }).inner;
+      throw inner instanceof NotFoundError ? inner : e;
+    }
+  }
+
   async open(): Promise<void> {
     try {
       await this.db.open();
@@ -65,7 +76,7 @@ export class ProjectStore {
 
   async createProject(title: string, kind: ProjectKind): Promise<Manifest> {
     const m = createManifest(title, kind);
-    await this.db.transaction('rw', [this.db.projects, this.db.files], async () => {
+    await this.tx('rw', [this.db.projects, this.db.files], async () => {
       await this.putManifest(m.id, m);
     });
     return m;
@@ -73,7 +84,7 @@ export class ProjectStore {
 
   async deleteProject(projectId: string): Promise<void> {
     const { db } = this;
-    await db.transaction('rw', [db.projects, db.files, db.sceneIndex], async () => {
+    await this.tx('rw', [db.projects, db.files, db.sceneIndex], async () => {
       await db.files.where('projectId').equals(projectId).delete();
       await db.sceneIndex.where('projectId').equals(projectId).delete();
       await db.projects.delete(projectId);
@@ -88,7 +99,7 @@ export class ProjectStore {
 
   /** Upserts the project row as well as project.json. */
   async saveManifest(projectId: string, m: Manifest): Promise<void> {
-    await this.db.transaction('rw', [this.db.projects, this.db.files], async () => {
+    await this.tx('rw', [this.db.projects, this.db.files], async () => {
       await this.putManifest(projectId, m);
     });
   }
@@ -99,7 +110,7 @@ export class ProjectStore {
   }
 
   async writeRawFile(projectId: string, path: string, text: string): Promise<void> {
-    await this.db.transaction('rw', [this.db.files, this.db.sceneIndex], async () => {
+    await this.tx('rw', [this.db.files, this.db.sceneIndex], async () => {
       await this.putFile(projectId, path, text);
     });
   }
@@ -116,7 +127,7 @@ export class ProjectStore {
       updated: now(),
       facts: [],
     };
-    await this.db.transaction('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
+    await this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
       const m = await this.loadManifest(projectId);
       await this.putFile(projectId, manuscriptPath(meta.id), serializeSceneFile(meta, ''));
       await this.putManifest(projectId, this.appendNode(m, parentId, { id: meta.id, type: 'scene' }));
@@ -127,7 +138,7 @@ export class ProjectStore {
   async createFolder(projectId: string, parentId: string | null, title: string, level?: FolderLevel): Promise<string> {
     const id = newId();
     const node: BinderNode = level ? { id, type: 'folder', title, level, children: [] } : { id, type: 'folder', title, children: [] };
-    await this.db.transaction('rw', [this.db.projects, this.db.files], async () => {
+    await this.tx('rw', [this.db.projects, this.db.files], async () => {
       const m = await this.loadManifest(projectId);
       await this.putManifest(projectId, this.appendNode(m, parentId, node));
     });
@@ -144,7 +155,7 @@ export class ProjectStore {
 
   async writeScene(projectId: string, meta: SceneMeta, body: string): Promise<void> {
     const stamped = { ...meta, updated: now() };
-    await this.db.transaction('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
+    await this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
       // Refuse to resurrect a trashed scene or write into a deleted project.
       if (!(await this.db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
       if (!(await this.db.files.get([projectId, manuscriptPath(meta.id)]))) {
@@ -162,7 +173,7 @@ export class ProjectStore {
 
   async trash(projectId: string, nodeId: string): Promise<void> {
     const { db } = this;
-    await db.transaction('rw', [db.projects, db.files, db.sceneIndex], async () => {
+    await this.tx('rw', [db.projects, db.files, db.sceneIndex], async () => {
       const m = await this.loadManifest(projectId);
       const found = findNode(m.binder, nodeId);
       if (!found) return;
