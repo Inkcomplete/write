@@ -1,11 +1,132 @@
-import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, within, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import App from './App';
+import { setStore } from './store';
+import { resetProject } from './useProject';
+import { ProjectStore, StorageUnavailableError } from '../store/projectStore';
+
+let n = 0;
+let store: ProjectStore;
+
+beforeEach(async () => {
+  store = new ProjectStore(`app-test-${Date.now()}-${n++}`);
+  await store.open();
+  setStore(store);
+  location.hash = '';
+  resetProject();
+});
+
+afterEach(() => {
+  cleanup();
+  setStore(null);
+});
 
 describe('App', () => {
-  it('shows the name and tagline', () => {
+  it('shows the name and tagline', async () => {
     render(<App />);
+    expect(await screen.findByText('No books on this device yet.')).toBeVisible();
     expect(screen.getByRole('heading', { name: 'Inkcomplete' })).toBeVisible();
     expect(screen.getByText('Every book starts unfinished.')).toBeVisible();
+  });
+
+  it('creates a book and opens it', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.type(await screen.findByLabelText('Book title'), 'The Salt Road');
+    await user.click(screen.getByRole('button', { name: 'Create book' }));
+    expect(await screen.findByRole('navigation', { name: 'Binder' })).toBeVisible();
+    expect(screen.getByRole('main')).toBeVisible();
+    expect(screen.getByRole('complementary', { name: 'Inspector' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'The Salt Road' })).toBeVisible();
+    expect(screen.getByText('Saved on this device')).toBeVisible();
+    expect(location.hash).toMatch(/^#\/p\/[a-z0-9]{12}$/);
+  });
+
+  it('lists existing books with title and last-edited date', async () => {
+    const m = await store.createProject('The Salt Road', 'novel');
+    const [summary] = await store.listProjects();
+    render(<App />);
+    const link = await screen.findByRole('link', { name: /The Salt Road/ });
+    expect(link).toHaveAttribute('href', `#/p/${m.id}`);
+    expect(link).toHaveTextContent(`Edited ${new Date(summary!.updated).toLocaleDateString()}`);
+  });
+
+  it('refuses an empty title', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.type(await screen.findByLabelText('Book title'), '   ');
+    await user.click(screen.getByRole('button', { name: 'Create book' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Give the book a title first.');
+    expect(await store.listProjects()).toEqual([]);
+    expect(location.hash).toBe('');
+  });
+
+  it('deleting a book asks for confirmation in the page, then removes it', async () => {
+    const confirm = vi.spyOn(window, 'confirm');
+    await store.createProject('The Salt Road', 'novel');
+    await store.createProject('Other', 'novel');
+    const user = userEvent.setup();
+    render(<App />);
+    const trigger = await screen.findByRole('button', { name: 'Delete The Salt Road' });
+    await user.click(trigger);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog).toHaveTextContent('Delete “The Salt Road”? This removes it from this device and cannot be undone.');
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    await user.click(within(dialog).getByRole('button', { name: 'Delete book' }));
+    await waitFor(() => expect(screen.queryByRole('link', { name: /The Salt Road/ })).toBeNull());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('link', { name: /Other/ })).toBeVisible();
+    expect((await store.listProjects()).map((p) => p.title)).toEqual(['Other']);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('Escape cancels the dialog and returns focus to the trigger', async () => {
+    await store.createProject('The Salt Road', 'novel');
+    const user = userEvent.setup();
+    render(<App />);
+    const trigger = await screen.findByRole('button', { name: 'Delete The Salt Road' });
+    await user.click(trigger);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(trigger).toHaveFocus();
+    expect(await store.listProjects()).toHaveLength(1);
+  });
+
+  it('Cancel keeps the book', async () => {
+    await store.createProject('The Salt Road', 'novel');
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(await store.listProjects()).toHaveLength(1);
+  });
+
+  it('shows a storage message when the store cannot open', async () => {
+    vi.spyOn(store, 'open').mockRejectedValue(new StorageUnavailableError());
+    render(<App />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This browser is blocking on-device storage, so nothing you write here can be saved.',
+    );
+  });
+
+  it('says so when the book is not on this device, and links back', async () => {
+    location.hash = '#/p/aaaaaaaaaaaa';
+    render(<App />);
+    expect(await screen.findByText('This book is not on this device.')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'All books' })).toHaveAttribute('href', '#/');
+  });
+
+  it('follows back and forward through hash changes', async () => {
+    const m = await store.createProject('The Salt Road', 'novel');
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('link', { name: /The Salt Road/ }));
+    expect(await screen.findByRole('navigation', { name: 'Binder' })).toBeVisible();
+    expect(location.hash).toBe(`#/p/${m.id}`);
+    await user.click(screen.getByRole('link', { name: 'All books' }));
+    expect(await screen.findByLabelText('Book title')).toBeVisible();
   });
 });
