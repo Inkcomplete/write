@@ -27,6 +27,13 @@ const BOOK_FOLDERS = ['manuscript', 'bible', 'trash'];
 const META_FIELDS = 'id,name,mimeType,parents,headRevisionId,modifiedTime,trashed,size,md5Checksum';
 const LIST_FIELDS = `nextPageToken,files(${META_FIELDS})`;
 const MAX_RETRIES = 4;
+const RETRY_AFTER_CAP_MS = 60_000;
+const DEFAULT_TIMEOUT_MS = 30_000;
+/** A verified book or sub-folder id is trusted this long without asking Drive again. */
+const VERIFIED_TTL_MS = 30_000;
+/** Client-chosen ids are fetched this many at a time, and not kept longer than ID_POOL_MAX_AGE_MS. */
+const ID_BATCH = 100;
+const ID_POOL_MAX_AGE_MS = 10 * 60_000;
 const RATE_LIMIT_REASONS = ['userRateLimitExceeded', 'rateLimitExceeded'];
 const RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 
@@ -44,8 +51,18 @@ export interface DuplicateReport {
 export interface GDriveOptions {
   /** Called once per distinct set of duplicates (see DuplicateReport). */
   onDuplicate?: (report: DuplicateReport) => void;
+  /**
+   * Something worth knowing about but not an error. `generateIds-unavailable`: Drive's id
+   * generator (or creating with a chosen id) did not work, so creates fall back to name lookups.
+   * Called once per provider.
+   */
+  onDiagnostic?: (code: 'generateIds-unavailable') => void;
   /** Backoff wait; tests replace it. */
   sleep?: (ms: number) => Promise<void>;
+  /** Clock for the verified-folder cache; tests replace it. */
+  now?: () => number;
+  /** Per-request timeout (default 30 s); a request that takes longer is OfflineError. */
+  timeoutMs?: number;
 }
 
 interface DriveFile {
@@ -61,7 +78,18 @@ interface DriveFile {
 }
 
 /** A 429, a 5xx or a rate-limit 403: worth trying the whole operation again after a wait. */
-class RetryableError extends Error {}
+class RetryableError extends Error {
+  constructor(
+    reason: string,
+    /** From Retry-After, when Drive sent one. */
+    readonly delayMs?: number,
+  ) {
+    super(reason);
+  }
+}
+
+/** Something looked absent while trusting a cached folder id: verify afresh and run again. */
+class StaleCacheError extends Error {}
 
 /** Any other refusal. The message holds the status and Google's reason code, never the body. */
 export class DriveError extends Error {
@@ -149,6 +177,18 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function errorName(error: unknown): string {
+  return typeof error === 'object' && error !== null && 'name' in error
+    ? String((error as { name: unknown }).name)
+    : '';
+}
+
+/** Retry-After in whole seconds (the form Google sends), capped; undefined when absent. */
+function retryAfterMs(response: Response): number | undefined {
+  const raw = response.headers.get('Retry-After')?.trim() ?? '';
+  return /^\d+$/.test(raw) ? Math.min(Number(raw) * 1000, RETRY_AFTER_CAP_MS) : undefined;
+}
+
 /** What the last `list` (or lookup) saw for a book: per-pass cache, verified before use. */
 interface BookCache {
   /** Sub-folder name → ids of every folder with that name (usually one). */
@@ -157,14 +197,41 @@ interface BookCache {
   files: Map<string, string>;
 }
 
+/** One run of an operation. `trusted`: it relied on a cached folder verification. */
+interface Op {
+  trusted: boolean;
+}
+
+/** A create that may have reached Drive without this provider hearing back. */
+interface PendingCreate {
+  id: string;
+  /** Every text sent with this id. */
+  texts: string[];
+}
+
+interface SendInit {
+  headers?: Record<string, string>;
+  body?: string;
+}
+
 export class GDriveProvider implements StorageProvider {
   readonly id: ProviderId = 'gdrive';
   private connected = false;
   private rootId: string | null = null;
   private readonly books = new Map<string, BookCache>();
+  /** Folder id → when Drive last confirmed it exists and is not trashed. */
+  private readonly verified = new Map<string, number>();
   private readonly reported = new Set<string>();
+  private idPool: { ids: string[]; fetchedAt: number } = { ids: [], fetchedAt: 0 };
+  private idsUnavailable = false;
+  /** `<book id>\n<path>` → a create whose outcome is unknown. */
+  private readonly pendingCreates = new Map<string, PendingCreate>();
+  /** Safe folder name → the id of a createProject whose outcome is unknown. */
+  private readonly pendingProjects = new Map<string, string>();
   private readonly fetchImpl: typeof fetch;
   private readonly sleep: (ms: number) => Promise<void>;
+  private readonly now: () => number;
+  private readonly timeoutMs: number;
 
   constructor(
     private readonly auth: DriveAuth,
@@ -173,6 +240,8 @@ export class GDriveProvider implements StorageProvider {
   ) {
     this.fetchImpl = fetchImpl ?? ((input, init) => fetch(input, init));
     this.sleep = options.sleep ?? defaultSleep;
+    this.now = options.now ?? Date.now;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   }
 
   /** The only place that may show Google's sign-in (it needs the writer's click). */
@@ -186,7 +255,7 @@ export class GDriveProvider implements StorageProvider {
   }
 
   async listProjects(): Promise<ProjectRef[]> {
-    return this.retrying(async () => {
+    return this.retrying(null, async () => {
       const roots = await this.findRoots();
       if (roots.length === 0) return [];
       const folders = await this.search(
@@ -198,23 +267,53 @@ export class GDriveProvider implements StorageProvider {
   }
 
   /**
-   * Not idempotent: if Drive fails with a 5xx after making the folder, the retry makes a second,
-   * empty book folder. Drive's client-generated ids (files.generateIds) would close this; they
-   * are not used because the API could not be checked (see the Task 9 report).
+   * The folder is created with a client-chosen id. If the response is lost, a retry (within this
+   * call, or a later call with the same title before any other succeeds) sends the same id, and
+   * Drive's 409 means the folder was made: it is returned instead of making a second one.
    */
   async createProject(title: string): Promise<ProjectRef> {
-    return this.retrying(async () => {
+    const name = safeFolderName(title);
+    return this.retrying(null, async () => {
       const root = await this.ensureRoot();
-      const name = safeFolderName(title);
-      const folder = await this.createFolder(name, root, { [BOOK_PROPERTY]: '1' });
+      let folder: DriveFile | null = null;
+      for (let attempt = 0; !folder; attempt++) {
+        if (attempt > 1) throw new RetryableError('folder id unusable');
+        const id = this.pendingProjects.get(name) ?? (await this.newId());
+        if (id) this.pendingProjects.set(name, id);
+        const response = await this.createFolderRequest(name, root, { [BOOK_PROPERTY]: '1' }, id);
+        if (response.ok) {
+          folder = (await response.json()) as DriveFile;
+        } else if (response.status === 409 && id) {
+          const made = await this.metadata(id);
+          if (
+            made &&
+            !made.trashed &&
+            made.mimeType === FOLDER_MIME &&
+            made.parents?.includes(root)
+          ) {
+            folder = made;
+          } else {
+            this.pendingProjects.delete(name); // not ours to reuse: try again with a new id
+          }
+        } else if (response.status === 404) {
+          this.rootId = null; // "Inkcomplete" went away since it was looked up
+          throw new RetryableError('root folder gone');
+        } else {
+          await this.refusedClientId(response, id);
+          this.pendingProjects.delete(name);
+        }
+      }
+      this.pendingProjects.delete(name);
       this.books.set(folder.id, { folders: new Map(), files: new Map() });
+      this.verified.set(folder.id, this.now());
       return { id: folder.id, title: folder.name };
     });
   }
 
+  /** Always verifies the book folder afresh: a list showing nothing must mean nothing is there. */
   async list(project: ProjectRef): Promise<RemoteFile[]> {
-    return this.retrying(async () => {
-      await this.checkBook(project);
+    return this.retrying(project.id, async (op) => {
+      await this.checkBook(project, op, true);
       const cache: BookCache = { folders: new Map(), files: new Map() };
       const found = new Map<string, DriveFile[]>();
       const add = (path: string, file: DriveFile) =>
@@ -253,6 +352,9 @@ export class GDriveProvider implements StorageProvider {
         cache.files.set(path, file.id);
         files.push({ path, revision: revisionOf(file), modified: file.modifiedTime });
       }
+      for (const ids of cache.folders.values()) {
+        for (const id of ids.sort()) this.verified.set(id, this.now());
+      }
       this.books.set(project.id, cache);
       return files;
     });
@@ -264,21 +366,15 @@ export class GDriveProvider implements StorageProvider {
    */
   async read(project: ProjectRef, path: string): Promise<{ text: string; revision: string }> {
     const { dir, name } = parsePath(path);
-    return this.retrying(async () => {
-      await this.checkBook(project);
-      const file = await this.locate(project, path, dir, name);
+    return this.retrying(project.id, async (op) => {
+      await this.checkBook(project, op);
+      const file = await this.locate(project, path, dir, name, op, false);
       if (!file) throw new FileMissingError(`No such file: ${path}`);
-      if (file.size === '0') return { text: '', revision: revisionOf(file) };
-      const response = await this.send(
-        'GET',
-        fileUrl(API, file.id, { alt: 'media' }),
-        {},
-        { notFound: true },
-      );
-      if (!response) throw new FileMissingError(`No such file: ${path}`);
-      const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(
-        await response.arrayBuffer(),
-      );
+      const text = await this.download(file);
+      if (text === null) {
+        this.stale(op);
+        throw new FileMissingError(`No such file: ${path}`);
+      }
       return { text, revision: revisionOf(file) };
     });
   }
@@ -288,14 +384,20 @@ export class GDriveProvider implements StorageProvider {
    * read from Drive immediately before the upload (never taken from the last `list`), and the
    * revision returned is the one Drive reports for the new content. The window left open is the
    * time between that read and the upload being applied: a change saved by another device in
-   * that instant is overwritten in the head revision (Drive keeps it in the file's revision
-   * history). A retried operation re-runs the whole check, so an upload that went through but
-   * whose response was lost comes back as ConflictError, and the engine then compares texts.
+   * that instant is replaced as the file's current content. Drive normally keeps earlier
+   * versions of such files for 30 days or 100 versions, whichever comes first, so it can often
+   * be recovered there, but that is not a guarantee. A retried operation re-runs the whole
+   * check, so an update that went through but whose response was lost comes back as
+   * ConflictError, and the engine then compares texts.
    *
-   * A create first looks the name up in the folder (so a create whose response was lost is not
-   * made twice). Drive's search can lag behind a create made a moment ago on another device; if
-   * that ever lets two files with one name exist, `list` uses the most recent and reports the
-   * other (see DuplicateReport), so no text is lost.
+   * A create first looks the name up in the folder (which catches files made by other devices)
+   * and then creates with a client-chosen id, remembered until the outcome is known. If the
+   * response is lost, the next create of the same path sends the same id: Drive's 409 (or the
+   * lookup finding that id) means the file was made, and it is adopted if it still holds a text
+   * this provider sent; anything else there is a ConflictError. Without client ids (see
+   * onDiagnostic) only the name lookup protects against a repeat, and Drive's search can lag a
+   * moment behind a create; if two files with one name ever exist, `list` uses the most recent
+   * and reports the other (see DuplicateReport), so no text is lost.
    */
   async write(
     project: ProjectRef,
@@ -304,40 +406,37 @@ export class GDriveProvider implements StorageProvider {
     ifRevision: string | null,
   ): Promise<{ revision: string }> {
     const { dir, name } = parsePath(path);
-    return this.retrying(async () => {
-      await this.checkBook(project);
-      const current = await this.locate(project, path, dir, name);
-      if (
-        ifRevision === null
-          ? current !== null
-          : current === null || revisionOf(current) !== ifRevision
-      ) {
-        throw new ConflictError(`Revision mismatch for ${path}`);
-      }
+    const key = `${project.id}\n${path}`;
+    return this.retrying(project.id, async (op) => {
+      await this.checkBook(project, op);
+      const current = await this.locate(project, path, dir, name, op, ifRevision === null);
       let written: DriveFile;
-      if (current) {
-        const response = await this.send(
-          'PATCH',
-          fileUrl(UPLOAD, current.id, { uploadType: 'media', fields: META_FIELDS }),
-          { headers: { 'Content-Type': mediaType(name) }, body: text },
-          { notFound: true },
-        );
-        // Deleted since the check: the revision no longer matches.
-        if (!response) throw new ConflictError(`Revision mismatch for ${path}`);
-        written = (await response.json()) as DriveFile;
-      } else {
-        const parent = dir === null ? project.id : await this.ensureSubFolder(project, dir);
-        const created = await this.upload(name, parent, text);
-        if (!created) {
-          // The folder went away since it was looked up: forget it and run the whole write again.
-          this.books.delete(project.id);
-          throw new RetryableError('folder gone');
+      if (ifRevision !== null) {
+        if (!current || revisionOf(current) !== ifRevision) {
+          throw new ConflictError(`Revision mismatch for ${path}`);
         }
-        written = created;
+        const updated = await this.update(current.id, name, text);
+        // Deleted since the check: the revision no longer matches.
+        if (!updated) throw new ConflictError(`Revision mismatch for ${path}`);
+        written = updated;
+      } else if (current) {
+        const pending = this.pendingCreates.get(key);
+        if (!pending || current.id !== pending.id) {
+          throw new ConflictError(`Revision mismatch for ${path}`);
+        }
+        written = await this.adopt(key, path, name, current, text, pending);
+      } else {
+        const parent = dir === null ? project.id : await this.ensureSubFolder(project, dir, op);
+        written = await this.create(op, key, path, name, parent, text);
       }
-      if (!written.headRevisionId) {
-        written = (await this.metadata(written.id)) ?? written;
+      if (written.trashed) {
+        // Created or updated inside a folder that was trashed meanwhile.
+        this.stale(op);
+        this.forget(project.id);
+        throw new RetryableError('folder trashed');
       }
+      if (!written.headRevisionId) written = (await this.metadata(written.id)) ?? written;
+      this.pendingCreates.delete(key);
       this.cache(project.id).files.set(path, written.id);
       return { revision: revisionOf(written) };
     });
@@ -346,9 +445,9 @@ export class GDriveProvider implements StorageProvider {
   /** Moves the file to the Drive trash (recoverable there), after the same check as write. */
   async remove(project: ProjectRef, path: string, ifRevision: string): Promise<void> {
     const { dir, name } = parsePath(path);
-    return this.retrying(async () => {
-      await this.checkBook(project);
-      const current = await this.locate(project, path, dir, name);
+    return this.retrying(project.id, async (op) => {
+      await this.checkBook(project, op);
+      const current = await this.locate(project, path, dir, name, op, false);
       if (!current) return;
       if (revisionOf(current) !== ifRevision)
         throw new ConflictError(`Revision mismatch for ${path}`);
@@ -359,10 +458,114 @@ export class GDriveProvider implements StorageProvider {
           headers: { 'Content-Type': 'application/json; charset=UTF-8' },
           body: JSON.stringify({ trashed: true }),
         },
-        { notFound: true },
+        [404],
       );
       this.cache(project.id).files.delete(path);
     });
+  }
+
+  // ---------- creates ----------
+
+  /** files.create with a client-chosen id when possible; see `write`. */
+  private async create(
+    op: Op,
+    key: string,
+    path: string,
+    name: string,
+    parent: string,
+    text: string,
+  ): Promise<DriveFile> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const pending = this.pendingCreates.get(key);
+      const id = pending?.id ?? (await this.newId());
+      if (id) {
+        const entry = pending ?? { id, texts: [] };
+        if (!entry.texts.includes(text)) entry.texts.push(text);
+        this.pendingCreates.set(key, entry);
+      }
+      const response = await this.upload(name, parent, text, id);
+      if (response.ok) return (await response.json()) as DriveFile;
+      if (response.status === 404) {
+        // The folder went away since it was looked up: verify again (RemoteGone if the book went).
+        this.stale(op);
+        this.forget(key.slice(0, key.indexOf('\n')));
+        throw new RetryableError('folder gone');
+      }
+      if (response.status === 409 && id) {
+        const made = await this.metadata(id);
+        if (made && !made.trashed && made.parents?.includes(parent) && made.name === name) {
+          return this.adopt(key, path, name, made, text, this.pendingCreates.get(key)!);
+        }
+        this.pendingCreates.delete(key); // that id is taken by something else: use a new one
+        continue;
+      }
+      await this.refusedClientId(response, id);
+      this.pendingCreates.delete(key);
+    }
+    throw new RetryableError('file id unusable');
+  }
+
+  /**
+   * The file made by an earlier create whose response was lost. If it still holds the text being
+   * written, that is the result; if it holds an earlier text this provider sent, it is updated;
+   * otherwise someone else has written to it, which is a ConflictError.
+   */
+  private async adopt(
+    key: string,
+    path: string,
+    name: string,
+    file: DriveFile,
+    text: string,
+    pending: PendingCreate,
+  ): Promise<DriveFile> {
+    const remote = await this.download(file);
+    if (remote === text) return file;
+    if (remote !== null && pending.texts.includes(remote)) {
+      const updated = await this.update(file.id, name, text);
+      if (updated) return updated;
+    }
+    this.pendingCreates.delete(key);
+    throw new ConflictError(`Revision mismatch for ${path}`);
+  }
+
+  /** One id from Drive's generator, or null when it does not work here (see onDiagnostic). */
+  private async newId(): Promise<string | null> {
+    if (this.idsUnavailable) return null;
+    if (this.idPool.ids.length === 0 || this.now() - this.idPool.fetchedAt > ID_POOL_MAX_AGE_MS) {
+      let ids: unknown;
+      try {
+        ({ ids } = await this.json<{ ids?: unknown }>(
+          'GET',
+          `${API}/generateIds?${query({ count: String(ID_BATCH), space: 'drive' })}`,
+        ));
+      } catch (error) {
+        // Auth, offline and rate limits propagate; any other refusal means the API is not usable.
+        if (!(error instanceof DriveError)) throw error;
+        ids = null;
+      }
+      if (!Array.isArray(ids) || ids.length === 0 || !ids.every((i) => typeof i === 'string')) {
+        this.disableClientIds();
+        return null;
+      }
+      this.idPool = { ids: [...(ids as string[])], fetchedAt: this.now() };
+    }
+    return this.idPool.ids.shift()!;
+  }
+
+  /** A create carrying an id answered 400: stop using client ids. Other failures are thrown. */
+  private async refusedClientId(response: Response, id: string | null): Promise<void> {
+    if (response.status === 400 && id) {
+      this.disableClientIds();
+      return;
+    }
+    throw await this.failure(response);
+  }
+
+  private disableClientIds(): void {
+    this.idPool = { ids: [], fetchedAt: 0 };
+    if (this.idsUnavailable) return;
+    this.idsUnavailable = true;
+    this.options.onDiagnostic?.('generateIds-unavailable');
   }
 
   // ---------- folders ----------
@@ -382,74 +585,136 @@ export class GDriveProvider implements StorageProvider {
     }
     // Lowest id when there are several, so every device picks the same one; listProjects reads all.
     const [found] = await this.findRoots();
-    this.rootId = found ?? (await this.createFolder(ROOT_NAME, null)).id;
+    if (found) return (this.rootId = found);
+    const response = await this.createFolderRequest(ROOT_NAME, null, undefined, null);
+    if (!response.ok) throw await this.failure(response);
+    this.rootId = ((await response.json()) as DriveFile).id;
     return this.rootId;
   }
 
-  private async ensureSubFolder(project: ProjectRef, dir: string): Promise<string> {
-    const ids = await this.subFolderIds(project, dir);
+  private async ensureSubFolder(project: ProjectRef, dir: string, op: Op): Promise<string> {
+    const ids = await this.subFolderIds(project, dir, op);
     if (ids.length > 0) return ids[0]!;
-    const folder = await this.createFolder(dir, project.id);
+    const response = await this.createFolderRequest(dir, project.id, undefined, null);
+    if (response.status === 404) {
+      this.stale(op);
+      throw new RemoteGoneError(
+        `The book folder for ${project.title} is no longer in Google Drive.`,
+      );
+    }
+    if (!response.ok) throw await this.failure(response);
+    const folder = (await response.json()) as DriveFile;
     this.cache(project.id).folders.set(dir, [folder.id]);
+    this.verified.set(folder.id, this.now());
     return folder.id;
   }
 
-  private async subFolderIds(project: ProjectRef, dir: string): Promise<string[]> {
+  private async subFolderIds(project: ProjectRef, dir: string, op: Op): Promise<string[]> {
     const cached = this.cache(project.id).folders.get(dir);
     if (cached && cached.length > 0) {
-      const first = await this.metadata(cached[0]!);
-      if (first && !first.trashed && first.parents?.includes(project.id) && first.name === dir)
+      if (this.isVerified(cached[0]!)) {
+        op.trusted = true;
         return cached;
+      }
+      const first = await this.metadata(cached[0]!);
+      if (first && !first.trashed && first.parents?.includes(project.id) && first.name === dir) {
+        this.verified.set(first.id, this.now());
+        return cached;
+      }
     }
     const found = await this.search(
       `${quote(project.id)} in parents and name = ${quote(dir)} and mimeType = ${quote(FOLDER_MIME)} and trashed = false`,
     );
     const ids = found.map((f) => f.id).sort();
+    for (const id of ids) this.verified.set(id, this.now());
     this.cache(project.id).folders.set(dir, ids);
     return ids;
   }
 
-  private async createFolder(
+  private createFolderRequest(
     name: string,
     parent: string | null,
-    appProperties?: Record<string, string>,
-  ): Promise<DriveFile> {
+    appProperties: Record<string, string> | undefined,
+    id: string | null,
+  ): Promise<Response> {
     const metadata: Record<string, unknown> = { name, mimeType: FOLDER_MIME };
+    if (id) metadata.id = id;
     if (parent) metadata.parents = [parent];
     if (appProperties) metadata.appProperties = appProperties;
-    return this.json<DriveFile>('POST', `${API}?${query({ fields: META_FIELDS })}`, {
-      headers: { 'Content-Type': 'application/json; charset=UTF-8' },
-      body: JSON.stringify(metadata),
-    });
+    return this.send(
+      'POST',
+      `${API}?${query({ fields: META_FIELDS })}`,
+      {
+        headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+        body: JSON.stringify(metadata),
+      },
+      [400, 404, 409],
+    );
   }
 
   // ---------- files ----------
 
-  /** Throws RemoteGoneError unless the book folder exists and is not in the trash. */
-  private async checkBook(project: ProjectRef): Promise<void> {
+  /**
+   * Throws RemoteGoneError unless the book folder exists and is not in the trash. A confirmation
+   * less than 30 s old is trusted (the operation is then marked `trusted`, so anything that looks
+   * absent makes it verify afresh and run again); `fresh` always asks Drive.
+   */
+  private async checkBook(project: ProjectRef, op: Op, fresh = false): Promise<void> {
+    if (!fresh && this.isVerified(project.id)) {
+      op.trusted = true;
+      return;
+    }
     const folder = await this.metadata(project.id);
     if (!folder || folder.trashed || folder.mimeType !== FOLDER_MIME) {
-      this.books.delete(project.id);
+      this.forget(project.id);
       throw new RemoteGoneError(
         `The book folder for ${project.title} is no longer in Google Drive.`,
       );
     }
+    this.verified.set(project.id, this.now());
+  }
+
+  private isVerified(id: string): boolean {
+    const at = this.verified.get(id);
+    return at !== undefined && this.now() - at < VERIFIED_TTL_MS;
+  }
+
+  /** Drops what is cached for a book (or, with null, every folder verification). */
+  private forget(bookId: string | null): void {
+    if (bookId === null) {
+      this.verified.clear();
+      return;
+    }
+    for (const ids of this.books.get(bookId)?.folders.values() ?? []) {
+      for (const id of ids) this.verified.delete(id);
+    }
+    this.verified.delete(bookId);
+    this.books.delete(bookId);
+  }
+
+  /** While trusting a cached verification, absence may just mean the cache is out of date. */
+  private stale(op: Op): void {
+    if (op.trusted) throw new StaleCacheError();
   }
 
   /**
    * The current file at `path`, read fresh from Drive. A cached id is checked with files.get
-   * (which sees changes at once); otherwise the name is looked up in the folder(s).
+   * (which sees changes at once); otherwise the name is looked up in the folder(s). Unless the
+   * file is expected to be absent (a create), absence is first double-checked (see `stale`).
    */
   private async locate(
     project: ProjectRef,
     path: string,
     dir: string | null,
     name: string,
+    op: Op,
+    expectAbsent: boolean,
   ): Promise<DriveFile | null> {
     const cache = this.cache(project.id);
     const cachedId = cache.files.get(path);
-    const parents = dir === null ? [project.id] : await this.subFolderIds(project, dir);
+    const parents = dir === null ? [project.id] : await this.subFolderIds(project, dir, op);
     if (parents.length === 0) {
+      if (!expectAbsent) this.stale(op);
       cache.files.delete(path);
       return null;
     }
@@ -463,12 +728,16 @@ export class GDriveProvider implements StorageProvider {
       ) {
         return file;
       }
+      if (!expectAbsent) this.stale(op);
       cache.files.delete(path);
     }
     const candidates = (
       await this.search(`${inParents(parents)} and name = ${quote(name)} and trashed = false`)
     ).filter((f) => f.mimeType !== FOLDER_MIME && isContentFile(f));
-    if (candidates.length === 0) return null;
+    if (candidates.length === 0) {
+      if (!expectAbsent) this.stale(op);
+      return null;
+    }
     const file = this.pick(project, path, candidates);
     cache.files.set(path, file.id);
     return file;
@@ -488,34 +757,57 @@ export class GDriveProvider implements StorageProvider {
     return kept;
   }
 
-  /** files.create with media in one multipart/related request. */
-  private async upload(name: string, parent: string, text: string): Promise<DriveFile | null> {
+  /** The file's text, or null if it is gone. Zero-byte files are not downloaded. */
+  private async download(file: DriveFile): Promise<string | null> {
+    if (file.size === '0') return '';
+    const response = await this.send('GET', fileUrl(API, file.id, { alt: 'media' }), {}, [404]);
+    if (response.status === 404) return null;
+    return new TextDecoder('utf-8', { ignoreBOM: true }).decode(await response.arrayBuffer());
+  }
+
+  /** files.update with the new content (simple media upload); null if the file is gone. */
+  private async update(id: string, name: string, text: string): Promise<DriveFile | null> {
+    const response = await this.send(
+      'PATCH',
+      fileUrl(UPLOAD, id, { uploadType: 'media', fields: META_FIELDS }),
+      { headers: { 'Content-Type': mediaType(name) }, body: text },
+      [404],
+    );
+    return response.status === 404 ? null : ((await response.json()) as DriveFile);
+  }
+
+  /** files.create with media in one multipart/related request. 400/404/409 are returned. */
+  private async upload(
+    name: string,
+    parent: string,
+    text: string,
+    id: string | null,
+  ): Promise<Response> {
     let boundary = '';
     do {
       boundary = `inkcomplete_${crypto.randomUUID().replace(/-/g, '')}`;
     } while (text.includes(boundary));
     const type = mediaType(name);
-    const metadata = { name, parents: [parent], mimeType: type.split(';')[0] };
+    const metadata: Record<string, unknown> = {
+      name,
+      parents: [parent],
+      mimeType: type.split(';')[0],
+    };
+    if (id) metadata.id = id;
     const body =
       `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n` +
       `--${boundary}\r\nContent-Type: ${type}\r\n\r\n${text}\r\n--${boundary}--`;
-    const response = await this.send(
+    return this.send(
       'POST',
       `${UPLOAD}?${query({ uploadType: 'multipart', fields: META_FIELDS })}`,
       { headers: { 'Content-Type': `multipart/related; boundary=${boundary}` }, body },
-      { notFound: true },
+      [400, 404, 409],
     );
-    return response ? ((await response.json()) as DriveFile) : null;
   }
 
   private async metadata(id: string): Promise<DriveFile | null> {
-    const response = await this.send(
-      'GET',
-      fileUrl(API, id, { fields: META_FIELDS }),
-      {},
-      { notFound: true },
-    );
-    return response ? ((await response.json()) as DriveFile) : null;
+    const response = await this.send('GET', fileUrl(API, id, { fields: META_FIELDS }), {}, [404]);
+    return response.status === 404 ? null : ((await response.json()) as DriveFile);
   }
 
   /** Every page of a files.list query. */
@@ -547,77 +839,106 @@ export class GDriveProvider implements StorageProvider {
   // ---------- HTTP ----------
 
   /**
-   * Runs a whole operation again after a 429, 5xx or rate-limit 403, waiting 1 s, 2 s, 4 s, 8 s
-   * (plus a little jitter), then gives up with OfflineError. Re-running the whole operation,
-   * rather than the one request, means every write re-checks the revision first.
+   * Runs a whole operation again after a 429, 5xx or rate-limit 403, waiting as Retry-After says
+   * (capped at 60 s) or else 1 s, 2 s, 4 s, 8 s (plus a little jitter), then gives up with
+   * OfflineError. Re-running the whole operation, rather than the one request, means every write
+   * re-checks the revision first. A StaleCacheError re-runs it once at once, with the book's
+   * cached verifications dropped.
    */
-  private async retrying<T>(run: () => Promise<T>): Promise<T> {
-    for (let attempt = 0; ; attempt++) {
+  private async retrying<T>(bookId: string | null, run: (op: Op) => Promise<T>): Promise<T> {
+    let staleRerun = false;
+    for (let attempt = 0; ; ) {
       try {
-        return await run();
+        return await run({ trusted: false });
       } catch (error) {
+        if (error instanceof StaleCacheError && !staleRerun) {
+          staleRerun = true;
+          this.forget(bookId);
+          continue;
+        }
         if (!(error instanceof RetryableError)) throw error;
         if (attempt >= MAX_RETRIES)
           throw new OfflineError('Google Drive is not answering. Try again later.');
-        await this.sleep(1000 * 2 ** attempt + Math.floor(Math.random() * 250));
+        await this.sleep(error.delayMs ?? 1000 * 2 ** attempt + Math.floor(Math.random() * 250));
+        attempt++;
       }
     }
   }
 
-  private async json<T>(
-    method: string,
-    url: string,
-    init: { headers?: Record<string, string>; body?: string } = {},
-  ): Promise<T> {
-    const response = (await this.send(method, url, init))!;
+  private async json<T>(method: string, url: string, init: SendInit = {}): Promise<T> {
+    const response = await this.send(method, url, init);
     return (await response.json()) as T;
   }
 
   /**
-   * One request with the access token in the Authorization header (never in the URL). A 401
-   * invalidates the token and tries once more with a new one; a second 401 is AuthRequiredError.
-   * With `notFound`, a 404 returns null.
+   * One request with the access token in the Authorization header (never in the URL), aborted
+   * after the timeout (OfflineError). A 401 invalidates the token and tries once more with a new
+   * one; a second 401 is AuthRequiredError. Statuses in `allow` are returned to the caller;
+   * other failures are thrown as the provider's errors.
    */
   private async send(
     method: string,
     url: string,
-    init: { headers?: Record<string, string>; body?: string },
-    { notFound = false }: { notFound?: boolean } = {},
-  ): Promise<Response | null> {
+    init: SendInit,
+    allow: number[] = [],
+  ): Promise<Response> {
     for (let attempt = 0; ; attempt++) {
       const token = await this.auth.getToken(false);
-      let response: Response;
-      try {
-        response = await this.fetchImpl(url, {
-          method,
-          headers: { ...init.headers, Authorization: `Bearer ${token}` },
-          body: init.body,
-        });
-      } catch (error) {
-        if (error instanceof TypeError)
-          throw new OfflineError('Google Drive could not be reached.');
-        throw error;
-      }
-      if (response.ok) return response;
+      const response = await this.fetchWithTimeout(url, {
+        method,
+        headers: { ...init.headers, Authorization: `Bearer ${token}` },
+        body: init.body,
+      });
+      if (response.ok || allow.includes(response.status)) return response;
       if (response.status === 401) {
         this.auth.invalidate();
         if (attempt === 0) continue;
         throw new AuthRequiredError('Google Drive needs you to sign in again.');
       }
-      const reason = await reasonOf(response);
-      if (response.status === 404 && notFound) return null;
-      if (response.status === 429 || response.status >= 500)
-        throw new RetryableError(String(response.status));
-      if (response.status === 403 && RATE_LIMIT_REASONS.includes(reason))
-        throw new RetryableError(reason);
-      if (
-        response.status === 403 &&
-        (reason === 'insufficientPermissions' || reason === 'authError')
-      ) {
-        throw new AuthRequiredError('Google Drive needs permission to keep saving.');
-      }
-      throw new DriveError(response.status, reason);
+      throw await this.failure(response);
     }
+  }
+
+  private async fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new OfflineError('Google Drive did not answer in time.'));
+      }, this.timeoutMs);
+    });
+    const request = this.fetchImpl(url, { ...init, signal: controller.signal });
+    request.catch(() => undefined); // its rejection after a timeout is expected
+    try {
+      return await Promise.race([request, timedOut]);
+    } catch (error) {
+      if (error instanceof OfflineError) throw error;
+      if (error instanceof TypeError || errorName(error) === 'AbortError') {
+        throw new OfflineError('Google Drive could not be reached.');
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** The provider error for a failed response (401 is handled in `send`). */
+  private async failure(response: Response): Promise<Error> {
+    const reason = await reasonOf(response);
+    const status = response.status;
+    if (status === 429 || status >= 500)
+      return new RetryableError(String(status), retryAfterMs(response));
+    if (status === 403 && RATE_LIMIT_REASONS.includes(reason)) {
+      return new RetryableError(reason, retryAfterMs(response));
+    }
+    if (
+      status === 401 ||
+      (status === 403 && (reason === 'insufficientPermissions' || reason === 'authError'))
+    ) {
+      return new AuthRequiredError('Google Drive needs permission to keep saving.');
+    }
+    return new DriveError(status, reason);
   }
 }
 

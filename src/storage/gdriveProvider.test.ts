@@ -15,11 +15,31 @@ function setup(drive: FakeDrive = fakeDrive()) {
   const auth = drive.auth();
   const sleeps: number[] = [];
   const duplicates: DuplicateReport[] = [];
+  const diagnostics: string[] = [];
+  const clock = { now: 1_000_000 };
   const provider = new GDriveProvider(auth, drive.fetch, {
     sleep: async (ms) => void sleeps.push(ms),
     onDuplicate: (report) => void duplicates.push(report),
+    onDiagnostic: (code) => void diagnostics.push(code),
+    now: () => clock.now,
   });
-  return { drive, auth, provider, sleeps, duplicates };
+  return { drive, auth, provider, sleeps, duplicates, diagnostics, clock };
+}
+
+function loseNextResponse(drive: FakeDrive, method: string, urlPart: string) {
+  drive.afterRequest(method, urlPart, () => {
+    throw new TypeError('Failed to fetch');
+  });
+}
+
+/** Deletes a folder and everything in it, as Drive does when something is deleted for good. */
+function deleteTree(drive: FakeDrive, id: string) {
+  for (const [childId, f] of drive.files) if (f.parents.includes(id)) deleteTree(drive, childId);
+  drive.files.delete(id);
+}
+
+function count(drive: FakeDrive, test: (url: URL, method: string) => boolean): number {
+  return drive.requests.filter((r) => test(new URL(r.url), r.method)).length;
 }
 
 async function connected() {
@@ -267,7 +287,9 @@ describe('GDriveProvider', () => {
     await expect(provider.write(project, 'manuscript/b.md', 'b', null)).rejects.toBeInstanceOf(
       RemoteGoneError,
     );
-    expect(fileIn(drive, project, 'manuscript/b.md')).toBeUndefined();
+    // Inside the 30 s cache window the create may land in the trashed folder before the trash
+    // is noticed; it is reported as RemoteGone, so the text stays unsynced on the device.
+    expect(drive.isTrashed(fileIn(drive, project, 'manuscript/b.md') ?? book)).toBe(true);
     book.trashed = false;
 
     drive.files.get(book.parents[0]!)!.trashed = true; // the whole "Inkcomplete" folder
@@ -396,17 +418,14 @@ describe('GDriveProvider', () => {
     const { provider, drive, sleeps, project } = await connected();
     await provider.write(project, 'manuscript/a.md', 'a', null);
     const folder = childFolder(drive, project.id, 'manuscript')!;
-    const metadataUrl = `/files/${folder.id}?fields`;
-    // The folder is checked once to look the name up and once more just before the create.
-    drive.afterRequest('GET', metadataUrl, () =>
-      drive.afterRequest('GET', metadataUrl, () => {
-        for (const [id, f] of drive.files) {
-          if (id === folder.id || f.parents.includes(folder.id)) drive.files.delete(id);
-        }
-      }),
-    );
+    // The name lookup is the last request before the create.
+    drive.afterRequest('GET', `name%20%3D%20%27b.md%27`, () => {
+      for (const [id, f] of drive.files) {
+        if (id === folder.id || f.parents.includes(folder.id)) drive.files.delete(id);
+      }
+    });
     await provider.write(project, 'manuscript/b.md', 'b', null);
-    expect(sleeps).toHaveLength(1);
+    expect(sleeps).toHaveLength(0); // a cached folder found missing is re-verified at once
     expect((await provider.list(project)).map((f) => f.path)).toEqual(['manuscript/b.md']);
   });
 
@@ -428,12 +447,230 @@ describe('GDriveProvider', () => {
     await expect(provider.write(project, 'manuscript/a.md', 'text', null)).rejects.toBeInstanceOf(
       OfflineError,
     );
-    await expect(provider.write(project, 'manuscript/a.md', 'text', null)).rejects.toBeInstanceOf(
-      ConflictError,
-    );
+    const { revision } = await provider.write(project, 'manuscript/a.md', 'text', null);
     const copies = [...drive.files.values()].filter((f) => f.name === 'a.md');
     expect(copies).toHaveLength(1);
-    expect(await provider.read(project, 'manuscript/a.md')).toMatchObject({ text: 'text' });
+    expect(revision).toBe(copies[0]!.headRevisionId);
+    expect(await provider.read(project, 'manuscript/a.md')).toEqual({ text: 'text', revision });
+  });
+
+  describe('client-chosen ids for creates', () => {
+    it('a lost create is not made twice even when Drive search has not caught up', async () => {
+      const { provider, drive, project } = await connected();
+      await provider.write(project, 'manuscript/seed.md', 'seed', null);
+      drive.hideNewFilesFromSearch = true;
+      loseNextResponse(drive, 'POST', '/upload/drive/v3/files');
+      await expect(provider.write(project, 'manuscript/a.md', 'text', null)).rejects.toBeInstanceOf(
+        OfflineError,
+      );
+      const before = uploads(drive).length;
+      const { revision } = await provider.write(project, 'manuscript/a.md', 'text', null);
+      const copies = [...drive.files.values()].filter((f) => f.name === 'a.md');
+      expect(copies).toHaveLength(1);
+      expect(revision).toBe(copies[0]!.headRevisionId);
+      expect(uploads(drive).length).toBe(before + 1); // the create that answered 409; no re-upload
+      drive.catchUpSearch();
+      expect(
+        (await provider.list(project)).find((f) => f.path === 'manuscript/a.md')?.revision,
+      ).toBe(revision);
+    });
+
+    it('sends the generated id with the create and fetches ids in batches', async () => {
+      const { provider, drive, project } = await connected();
+      for (let i = 0; i < 5; i++) await provider.write(project, `manuscript/s${i}.md`, 'x', null);
+      const generated = count(drive, (u) => u.pathname === '/drive/v3/files/generateIds');
+      expect(generated).toBe(1);
+      for (let i = 0; i < 5; i++)
+        expect(fileIn(drive, project, `manuscript/s${i}.md`)!.id).toMatch(/^g/);
+      expect(drive.files.get(project.id)!.id).toMatch(/^g/);
+    });
+
+    it('a lost create retried with newer text updates the file it made', async () => {
+      const { provider, drive, project } = await connected();
+      await provider.write(project, 'manuscript/seed.md', 'seed', null);
+      drive.hideNewFilesFromSearch = true;
+      loseNextResponse(drive, 'POST', '/upload/drive/v3/files');
+      await expect(provider.write(project, 'manuscript/a.md', 'one', null)).rejects.toBeInstanceOf(
+        OfflineError,
+      );
+      const { revision } = await provider.write(project, 'manuscript/a.md', 'one two', null);
+      const copies = [...drive.files.values()].filter((f) => f.name === 'a.md');
+      expect(copies).toHaveLength(1);
+      expect(drive.textOf(copies[0]!.id)).toBe('one two');
+      expect(revision).toBe(copies[0]!.headRevisionId);
+    });
+
+    it('a lost create whose file was changed meanwhile by someone else is a conflict', async () => {
+      const { provider, drive, project } = await connected();
+      await provider.write(project, 'manuscript/seed.md', 'seed', null);
+      drive.hideNewFilesFromSearch = true;
+      loseNextResponse(drive, 'POST', '/upload/drive/v3/files');
+      await expect(provider.write(project, 'manuscript/a.md', 'mine', null)).rejects.toBeInstanceOf(
+        OfflineError,
+      );
+      const made = [...drive.files.values()].find((f) => f.name === 'a.md')!;
+      drive.setContent(made.id, 'theirs');
+      await expect(provider.write(project, 'manuscript/a.md', 'mine', null)).rejects.toBeInstanceOf(
+        ConflictError,
+      );
+      expect(drive.textOf(made.id)).toBe('theirs');
+      expect([...drive.files.values()].filter((f) => f.name === 'a.md')).toHaveLength(1);
+    });
+
+    it('a lost createProject retried with the same title gives the same folder', async () => {
+      const { provider, drive } = await connected();
+      drive.hideNewFilesFromSearch = true;
+      loseNextResponse(drive, 'POST', '/drive/v3/files?');
+      await expect(provider.createProject('Lost')).rejects.toBeInstanceOf(OfflineError);
+      const ref = await provider.createProject('Lost');
+      const books = [...drive.files.values()].filter((f) => f.name === 'Lost');
+      expect(books.map((b) => b.id)).toEqual([ref.id]);
+      // A later book with the same title is a new book.
+      const twin = await provider.createProject('Lost');
+      expect(twin.id).not.toBe(ref.id);
+    });
+
+    it('falls back to name lookups when generateIds is unavailable, and says so once', async () => {
+      const drive = fakeDrive();
+      drive.generateIdsStatus = 404;
+      const { provider, diagnostics } = setup(drive);
+      await provider.connect();
+      const project = await provider.createProject('Book');
+      for (let i = 0; i < 3; i++) await provider.write(project, `manuscript/n${i}.md`, 'x', null);
+      await provider.createProject('Another');
+      expect(diagnostics).toEqual(['generateIds-unavailable']);
+      expect((await provider.list(project)).map((f) => f.path).sort()).toEqual([
+        'manuscript/n0.md',
+        'manuscript/n1.md',
+        'manuscript/n2.md',
+      ]);
+    });
+
+    it('falls back when Drive refuses a create that carries an id', async () => {
+      const { provider, drive, diagnostics } = setup();
+      await provider.connect();
+      drive.rejectClientIds = true;
+      const project = await provider.createProject('Book');
+      await provider.write(project, 'project.json', '{}', null);
+      expect(diagnostics).toEqual(['generateIds-unavailable']);
+      expect((await provider.read(project, 'project.json')).text).toBe('{}');
+    });
+
+    it('does not fall back on rate limits from generateIds', async () => {
+      const { provider: first, drive, project } = await connected();
+      await first.write(project, 'manuscript/seed.md', 'seed', null);
+      const { provider, diagnostics, sleeps } = setup(drive); // an empty id pool
+      // The name lookup just before the create is the last files.list call; then come the ids.
+      drive.afterRequest('GET', `name%20%3D%20%27after.md%27`, () => drive.failWith(429, 1));
+      await provider.write(project, 'manuscript/after.md', 'x', null);
+      expect(diagnostics).toEqual([]);
+      expect(sleeps).toHaveLength(1);
+      expect(fileIn(drive, project, 'manuscript/after.md')!.id).toMatch(/^g/);
+    });
+  });
+
+  describe('verified-folder cache', () => {
+    it('the first upload of 250 scenes takes about two requests per scene', async () => {
+      const { provider, drive, project } = await connected();
+      drive.requests.length = 0;
+      await provider.list(project);
+      await provider.write(project, 'project.json', '{}', null);
+      for (let i = 0; i < 250; i++)
+        await provider.write(project, `manuscript/s${i}.md`, `t${i}`, null);
+      expect(drive.requests.length).toBeLessThanOrEqual(510);
+    });
+
+    it('verifies the book folder again after 30 seconds', async () => {
+      const { provider, drive, clock, project } = await connected();
+      const bookGets = () =>
+        count(drive, (u, m) => m === 'GET' && u.pathname === `/drive/v3/files/${project.id}`);
+      const { revision } = await provider.write(project, 'project.json', 'a', null);
+      const before = bookGets();
+      await provider.read(project, 'project.json');
+      expect(bookGets()).toBe(before);
+      clock.now += 30_001;
+      await provider.write(project, 'project.json', 'b', revision);
+      expect(bookGets()).toBe(before + 1);
+    });
+
+    it('list always verifies the book folder', async () => {
+      const { provider, drive, project } = await connected();
+      await provider.write(project, 'project.json', 'a', null);
+      drive.files.get(project.id)!.trashed = true;
+      await expect(provider.list(project)).rejects.toBeInstanceOf(RemoteGoneError);
+    });
+
+    it('a book deleted for good inside the cache window is still reported gone', async () => {
+      const { provider, drive, project } = await connected();
+      const { revision } = await provider.write(project, 'manuscript/a.md', 'a', null);
+      deleteTree(drive, project.id);
+      await expect(provider.read(project, 'manuscript/a.md')).rejects.toBeInstanceOf(
+        RemoteGoneError,
+      );
+      await expect(
+        provider.write(project, 'manuscript/a.md', 'b', revision),
+      ).rejects.toBeInstanceOf(RemoteGoneError);
+      await expect(provider.write(project, 'manuscript/new.md', 'n', null)).rejects.toBeInstanceOf(
+        RemoteGoneError,
+      );
+      await expect(provider.remove(project, 'manuscript/a.md', revision)).rejects.toBeInstanceOf(
+        RemoteGoneError,
+      );
+    });
+
+    it('a create into a book trashed inside the cache window is reported gone', async () => {
+      const { provider, drive, project } = await connected();
+      await provider.write(project, 'manuscript/a.md', 'a', null);
+      drive.files.get(project.id)!.trashed = true;
+      await expect(provider.write(project, 'manuscript/b.md', 'b', null)).rejects.toBeInstanceOf(
+        RemoteGoneError,
+      );
+    });
+  });
+
+  describe('timeouts and Retry-After', () => {
+    it('a request that does not answer in time is OfflineError, and is aborted', async () => {
+      const drive = fakeDrive();
+      let signal: AbortSignal | undefined;
+      const hanging = ((_input: RequestInfo | URL, init?: RequestInit) => {
+        signal = init?.signal ?? undefined;
+        return new Promise<Response>(() => {});
+      }) as typeof fetch;
+      const provider = new GDriveProvider(drive.auth(), hanging, { timeoutMs: 20 });
+      await expect(provider.listProjects()).rejects.toBeInstanceOf(OfflineError);
+      expect(signal?.aborted).toBe(true);
+    });
+
+    it('defaults to a 30 second timeout', async () => {
+      vi.useFakeTimers();
+      try {
+        const drive = fakeDrive();
+        const hanging = (() => new Promise<Response>(() => {})) as typeof fetch;
+        const provider = new GDriveProvider(drive.auth(), hanging);
+        const result = provider.listProjects().catch((e: unknown) => e);
+        await vi.advanceTimersByTimeAsync(29_999);
+        let settled = false;
+        void result.then(() => (settled = true));
+        await Promise.resolve();
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(2);
+        expect(await result).toBeInstanceOf(OfflineError);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each([
+      [429, undefined, 7, 7000],
+      [503, undefined, 2, 2000],
+      [403, 'rateLimitExceeded', 3, 3000],
+      [429, undefined, 600, 60_000],
+    ])('honours Retry-After on %i (%s): %i s', async (status, reason, seconds, expected) => {
+      const { provider, drive, sleeps, project } = await connected();
+      drive.failWith(status, 1, reason, seconds);
+      await provider.list(project);
+      expect(sleeps).toEqual([expected]);
+    });
   });
 
   it('an update whose response was lost is reported truthfully on the next read', async () => {

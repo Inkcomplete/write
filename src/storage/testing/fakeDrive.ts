@@ -9,6 +9,8 @@
 // - a file inside a trashed folder reads as trashed too;
 // - `files.list` returns at most 100 files per page here (fewer than `pageSize`), with
 //   `nextPageToken` while more remain; a page token only works with the same `q`;
+// - `files/generateIds?count=n&space=drive` hands out ids a create may use as `id`; a create
+//   with an id that already exists answers 409, one that was never handed out answers 400;
 // - errors carry `{ error: { code, message, errors: [{ domain, reason, message }] } }`.
 // It runs in Node and in the browser (no Node-only APIs), so Playwright can use it too.
 
@@ -358,14 +360,25 @@ export interface FakeDrive {
   requests: RecordedRequest[];
   /** Every token issued so far stops working (the next request with one gets 401). */
   expireTokens(): void;
-  /** The next `times` requests answer `status` (403 uses `reason`, default userRateLimitExceeded). */
-  failWith(status: number, times: number, reason?: string): void;
+  /**
+   * The next `times` requests answer `status` (403 uses `reason`, default userRateLimitExceeded),
+   * with a `Retry-After` header when `retryAfterSeconds` is given.
+   */
+  failWith(status: number, times: number, reason?: string, retryAfterSeconds?: number): void;
   /** The next `times` requests fail as a network error (fetch rejects with TypeError). */
   failNetwork(times: number): void;
   /** Runs once, after the next request of `method` to a URL containing `urlPart` has been handled. */
   afterRequest(method: string, urlPart: string, hook: () => void): void;
   /** When true, upload responses leave out headRevisionId (files.get still has it). */
   omitRevisionInUploadResponses: boolean;
+  /** When true, files and folders created through the API stay invisible to files.list (search lag). */
+  hideNewFilesFromSearch: boolean;
+  /** When set, files/generateIds answers this status (as if the endpoint were wrong). */
+  generateIdsStatus: number | null;
+  /** When true, a create that carries an `id` answers 400. */
+  rejectClientIds: boolean;
+  /** Ends the search lag: every file becomes visible to files.list. */
+  catchUpSearch(): void;
   /** A valid access token. */
   issueToken(): string;
   /** A GoogleAuth stand-in that caches one token until invalidate(). */
@@ -389,7 +402,10 @@ export function fakeDrive(): FakeDrive {
   let idCounter = 0;
   let revCounter = 0;
   let clock = Date.parse('2026-01-01T00:00:00.000Z');
-  let failures: { status: number; times: number; reason: string } | null = null;
+  let failures: { status: number; times: number; reason: string; retryAfter?: number } | null =
+    null;
+  const issuedIds = new Set<string>();
+  const hiddenFromSearch = new Set<string>();
   let networkFailures = 0;
   const hooks: Array<{ method: string; urlPart: string; hook: () => void }> = [];
 
@@ -510,6 +526,23 @@ export function fakeDrive(): FakeDrive {
     return meta;
   }
 
+  /** The `id` a create asked for, checked; undefined when none was given. */
+  function clientId(meta: Record<string, unknown>): string | undefined {
+    if (!('id' in meta)) return undefined;
+    const id = meta.id;
+    if (drive.rejectClientIds) bad('Client ids are not accepted');
+    if (typeof id !== 'string' || !issuedIds.has(id)) bad('The provided file ID is not usable.');
+    if (files.has(id)) {
+      throw new HttpError(409, 'duplicate', 'A file already exists with the provided ID.');
+    }
+    return id;
+  }
+
+  function created(file: FakeDriveFile): FakeDriveFile {
+    if (drive.hideNewFilesFromSearch) hiddenFromSearch.add(file.id);
+    return file;
+  }
+
   function list(url: URL): Response {
     allowParams(url, ['q', 'fields', 'pageSize', 'pageToken']);
     const q = url.searchParams.get('q');
@@ -532,7 +565,7 @@ export function fakeDrive(): FakeDrive {
       if (parsed.q !== q) bad('pageToken used with a different q');
       offset = parsed.offset;
     }
-    const matches = [...files.values()].filter(predicate);
+    const matches = [...files.values()].filter((f) => !hiddenFromSearch.has(f.id) && predicate(f));
     const page = matches.slice(offset, offset + Math.min(pageSize, PAGE_LIMIT));
     const end = offset + page.length;
     const body: Record<string, unknown> = {
@@ -564,8 +597,10 @@ export function fakeDrive(): FakeDrive {
     }
     if (failures && failures.times > 0) {
       failures.times--;
-      const { status, reason } = failures;
-      return errorResponse(status, reason, `Simulated ${status}`);
+      const { status, reason, retryAfter } = failures;
+      const response = errorResponse(status, reason, `Simulated ${status}`);
+      if (retryAfter !== undefined) response.headers.set('Retry-After', String(retryAfter));
+      return response;
     }
     if (url.protocol !== 'https:' || url.host !== 'www.googleapis.com')
       bad(`Unexpected host ${url.host}`);
@@ -586,6 +621,23 @@ export function fakeDrive(): FakeDrive {
 
     // files.list
     if (method === 'GET' && href === API) return list(url);
+
+    // files.generateIds
+    if (method === 'GET' && href === `${API}/generateIds`) {
+      if (drive.generateIdsStatus !== null) {
+        throw new HttpError(drive.generateIdsStatus, 'notFound', 'Simulated generateIds failure');
+      }
+      allowParams(url, ['count', 'space']);
+      const count = Number(url.searchParams.get('count') ?? '10');
+      if (!Number.isInteger(count) || count < 1 || count > 1000) bad('count must be 1..1000');
+      if (url.searchParams.get('space') !== 'drive') bad('space must be drive');
+      const ids = Array.from({ length: count }, () => {
+        const id = `g${newId()}`;
+        issuedIds.add(id);
+        return id;
+      });
+      return json({ kind: 'drive#generatedIds', space: 'drive', ids });
+    }
 
     // files.get (metadata or alt=media)
     const getId = fileId(API);
@@ -620,15 +672,18 @@ export function fakeDrive(): FakeDrive {
       } catch {
         bad('Body is not JSON');
       }
-      const meta = checkMetadata(raw, ['name', 'mimeType', 'parents', 'appProperties']);
+      const meta = checkMetadata(raw, ['id', 'name', 'mimeType', 'parents', 'appProperties']);
       if (meta.mimeType !== FOLDER_MIME) bad('This fake creates only folders without media');
       if (typeof meta.name !== 'string') bad('name is required');
+      const id = clientId(meta);
       const file = addFile({
+        ...(id ? { id } : {}),
         name: meta.name,
         mimeType: FOLDER_MIME,
         parents: (meta.parents as string[] | undefined) ?? [MY_DRIVE_ID],
         appProperties: (meta.appProperties as Record<string, string> | undefined) ?? {},
       });
+      created(file);
       return json(project(file, parseFields(url.searchParams.get('fields'), false)?.top ?? null));
     }
 
@@ -638,13 +693,21 @@ export function fakeDrive(): FakeDrive {
       if (url.searchParams.get('uploadType') !== 'multipart') bad('uploadType must be multipart');
       const type = checkContentType(request, /^multipart\/related;/i, 'multipart/related');
       const { metadata, media, mediaType } = parseMultipart(await bytesOf(request), type);
-      const meta = checkMetadata(metadata, ['name', 'mimeType', 'parents']);
+      const meta = checkMetadata(metadata, ['id', 'name', 'mimeType', 'parents']);
       if (typeof meta.name !== 'string') bad('name is required');
       if (!meta.parents) bad('This fake requires parents for uploads');
+      const id = clientId(meta);
       const mimeType = typeof meta.mimeType === 'string' ? meta.mimeType : mediaType.split(';')[0]!;
       if (mimeType.startsWith('application/vnd.google-apps.'))
         bad('Uploads must not convert to Google formats');
-      const file = addFile({ name: meta.name, mimeType, parents: meta.parents as string[] });
+      const file = created(
+        addFile({
+          ...(id ? { id } : {}),
+          name: meta.name,
+          mimeType,
+          parents: meta.parents as string[],
+        }),
+      );
       setBytes(file, media);
       file.createdTime = file.modifiedTime;
       const fields = parseFields(url.searchParams.get('fields'), false)?.top ?? null;
@@ -697,6 +760,12 @@ export function fakeDrive(): FakeDrive {
     files,
     requests,
     omitRevisionInUploadResponses: false,
+    hideNewFilesFromSearch: false,
+    generateIdsStatus: null,
+    rejectClientIds: false,
+    catchUpSearch() {
+      hiddenFromSearch.clear();
+    },
     async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
       const request = new Request(input, init);
       let response: Response;
@@ -716,10 +785,11 @@ export function fakeDrive(): FakeDrive {
     expireTokens() {
       validTokens.clear();
     },
-    failWith(status, times, reason) {
+    failWith(status, times, reason, retryAfterSeconds) {
       failures = {
         status,
         times,
+        retryAfter: retryAfterSeconds,
         reason: reason ?? (status === 403 ? 'userRateLimitExceeded' : 'backendError'),
       };
     },
