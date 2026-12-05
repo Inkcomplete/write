@@ -121,6 +121,11 @@ function index(tree: BinderNode[]): Map<string, Entry> {
   return map;
 }
 
+/** The shape of a binder: ids and nesting only, without names. */
+function layout(tree: BinderNode[]): unknown[] {
+  return tree.map((n) => (n.type === 'folder' ? [n.id, layout(n.children)] : n.id));
+}
+
 function preOrder(tree: BinderNode[]): BinderNode[] {
   return tree.flatMap((n) => (n.type === 'folder' ? [n, ...preOrder(n.children)] : [n]));
 }
@@ -170,17 +175,21 @@ function mergeBinder(
     return inL ? touched(L, id) : touched(R, id);
   };
 
-  const entry = (id: string) => (L.get(id) ?? R.get(id) ?? B.get(id))!;
-  /** How the writer knows the node: a folder by its title (as it was before either change), a scene by its folder. */
-  const describe = (id: string): string => {
-    const { node, parent } = entry(id);
-    if (node.type === 'folder') {
-      const was = B.get(id)?.node;
-      return `“${was?.type === 'folder' ? was.title : node.title}”`;
-    }
+  // Prefer how things were before either change: that is what both devices last showed.
+  const entry = (id: string) => (B.get(id) ?? L.get(id) ?? R.get(id))!;
+  /** ` in “Folder”` for a scene's folder, or nothing at the top level. */
+  const where = (sceneId: string): string => {
+    const { parent } = entry(sceneId);
     const folder = parent === null ? null : entry(parent).node;
-    return folder?.type === 'folder' ? `A scene in “${folder.title}”` : 'A scene';
+    return folder?.type === 'folder' ? ` in “${folder.title}”` : '';
   };
+  /** How the writer knows the node: a folder by its title, a scene by its folder. */
+  const describe = (id: string): string => {
+    const { node } = entry(id);
+    return node.type === 'folder' ? `“${node.title}”` : `A scene${where(id)}`;
+  };
+  /** Scenes moved on both devices, counted per folder phrase, so several become one plural sentence. */
+  const scenesMovedOnBoth = new Map<string, number>();
 
   // 1. Start from local: drop what remote removed and local left alone. A dropped
   //    folder's surviving contents take the folder's place.
@@ -274,7 +283,8 @@ function mergeBinder(
     if (!L.has(id) || !hasBase || !B.has(id) || !moved(R, id)) continue;
     if (moved(L, id)) {
       if (!samePlace(id))
-        clashes.push(`${describe(id)} was moved on both devices. It stays where this device put it.`);
+        if (existing.node.type === 'scene') scenesMovedOnBoth.set(where(id), (scenesMovedOnBoth.get(where(id)) ?? 0) + 1);
+        else clashes.push(`${describe(id)} was moved on both devices. It stays where this device put it.`);
       continue;
     }
     const { parent, via } = spot(id);
@@ -288,6 +298,15 @@ function mergeBinder(
     tree = without;
     tree = insertNode(tree, parent, indexFor(id, parent, via ?? id), removed!);
   }
+
+  for (const [folder, count] of scenesMovedOnBoth)
+    clashes.push(
+      count === 1
+        ? `A scene${folder} was moved on both devices. It stays where this device put it.`
+        : `Some scenes${folder} were moved on both devices. They stay where this device put them.`,
+    );
+  if (!hasBase && JSON.stringify(layout(localTree)) !== JSON.stringify(layout(remoteTree)))
+    clashes.push("This device's layout of the book was kept.");
 
   return tree;
 }

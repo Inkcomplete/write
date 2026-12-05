@@ -69,6 +69,22 @@ describe('mergeManifest', () => {
     expect(merged.binder[3]).toEqual(f('ch3', [s('n1'), s('n2')], 'Chapter 3'));
   });
 
+  it('a new empty folder added remotely is kept', () => {
+    const empty = deepFreeze(manifest([]));
+    const remote = manifest([f('fresh', [], 'Notes')]);
+    const { merged, clashes } = mergeManifest(empty, manifest([]), remote);
+    expect(merged.binder).toEqual([f('fresh', [], 'Notes')]);
+    expect(clashes).toEqual([]);
+  });
+
+  it('several scenes in one folder moved on both devices are reported once, in the plural', () => {
+    const b = deepFreeze(manifest([f('ch', [s('a'), s('b'), s('c')], 'Ch'), f('x', [], 'X'), f('y', [], 'Y')]));
+    const local = manifest(moveNode(moveNode(b.binder, 'a', 'x', 0), 'b', 'x', 1));
+    const remote = manifest(moveNode(moveNode(b.binder, 'a', 'y', 0), 'b', 'y', 1));
+    const { clashes } = mergeManifest(b, local, remote);
+    expect(clashes).toEqual(['Some scenes in “Ch” were moved on both devices. They stay where this device put them.']);
+  });
+
   it('a node removed remotely and untouched locally is removed', () => {
     const remote = manifest(removeNode(base.binder, 's2').tree);
     const { merged, clashes } = mergeManifest(base, base, remote);
@@ -211,8 +227,12 @@ describe('mergeManifest', () => {
   it('with no base, the result is local plus any remote nodes local does not have', () => {
     const local = manifest([f('ch1', [s('s1')], 'Chapter 1'), s('s4')]);
     const remote = manifest([f('ch1', [s('s1'), s('s2')], 'Chapter 1'), f('ch2', [s('s3'), s('s4')], 'Chapter 2')]);
-    const { merged } = mergeManifest(null, local, remote);
+    const { merged, clashes } = mergeManifest(null, local, remote);
     expect(merged.binder).toEqual([f('ch1', [s('s1'), s('s2')], 'Chapter 1'), s('s4'), f('ch2', [s('s3')], 'Chapter 2')]);
+    expect(clashes).toEqual(["This device's layout of the book was kept."]);
+    expect(mergeManifest(null, local, manifest(rename(local.binder, 'ch1', 'Other'))).clashes).not.toContain(
+      "This device's layout of the book was kept.",
+    );
   });
 
   it('does not mutate its inputs', () => {
@@ -303,10 +323,17 @@ describe('mergeManifest', () => {
       const fs = folders(tree);
       return fs.length === 0 || rand() < 0.3 ? null : pick(fs);
     };
-    const ops = 1 + Math.floor(rand() * 5);
+    // Weighted toward moving folders into folders so both sides often nest the same folders
+    // in opposite directions (the cycle case).
+    const weights = [2, 2, 1, 2, 6, 1]; // add scene, add folder, remove, move any, folder into folder, rename
+    const total = weights.reduce((a, b) => a + b, 0);
+    const ops = 3 + Math.floor(rand() * 6);
     for (let i = 0; i < ops; i++) {
-      const op = Math.floor(rand() * 5);
+      let roll = rand() * total;
+      let op = 0;
+      while (roll >= weights[op]!) roll -= weights[op++]!;
       const ids = allIds(tree);
+      const fs = folders(tree);
       if (op === 0 || op === 1) {
         const id = `${prefix}${counter++}`;
         const parent = parentChoice();
@@ -318,12 +345,12 @@ describe('mergeManifest', () => {
         const id = pick(ids);
         const parent = parentChoice();
         tree = moveNode(tree, id, parent, Math.floor(rand() * (childCount(tree, parent) + 1)));
-      } else if (op === 4) {
-        const fs = folders(tree);
-        if (fs.length > 0) {
-          const id = pick(fs);
-          tree = rename(tree, id, `Renamed ${prefix}${counter++}`);
-        }
+      } else if (op === 4 && fs.length > 1) {
+        const id = pick(fs);
+        const parent = pick(fs);
+        tree = moveNode(tree, id, parent, Math.floor(rand() * (childCount(tree, parent) + 1)));
+      } else if (op === 5 && fs.length > 0) {
+        tree = rename(tree, pick(fs), `Renamed ${prefix}${counter++}`);
       }
     }
     return { tree, touched: touchedSince(start, tree) };
@@ -332,19 +359,19 @@ describe('mergeManifest', () => {
   function randomBase(rand: () => number, seed: number): BinderNode[] {
     let n = 0;
     const build = (depth: number): BinderNode[] => {
-      const count = Math.floor(rand() * 4);
+      const count = 1 + Math.floor(rand() * 3);
       const out: BinderNode[] = [];
       for (let i = 0; i < count; i++) {
         const id = `b${seed}x${n++}`;
-        out.push(depth < 2 && rand() < 0.5 ? f(id, build(depth + 1), `Folder ${id}`) : s(id));
+        out.push(depth < 3 && rand() < 0.6 ? f(id, build(depth + 1), `Folder ${id}`) : s(id));
       }
       return out;
     };
     return build(0);
   }
 
-  function scenesOf(tree: BinderNode[]): Set<string> {
-    return new Set(sceneIds(tree));
+  function idsOf(tree: BinderNode[]): Set<string> {
+    return new Set(allIds(tree));
   }
 
   function isValidTree(nodes: BinderNode[]): boolean {
@@ -357,7 +384,8 @@ describe('mergeManifest', () => {
     );
   }
 
-  it('the result never contains a duplicate id and every scene of either side that was not deleted is present', () => {
+  it('the result never contains a duplicate id and every node of either side that was not deleted is present', () => {
+    let cycles = 0;
     for (let seed = 1; seed <= 400; seed++) {
       const rand = rng(seed);
       const b = deepFreeze(manifest(randomBase(rand, seed)));
@@ -367,24 +395,26 @@ describe('mergeManifest', () => {
       const remote = deepFreeze(manifest(R.tree));
       const ctx = `seed ${seed}`;
 
-      const { merged } = mergeManifest(b, local, remote);
+      const { merged, clashes } = mergeManifest(b, local, remote);
+      if (clashes.some((c) => c.includes('could not go where the other device moved it'))) cycles++;
       const ids = allIds(merged.binder);
       expect(new Set(ids).size, ctx).toBe(ids.length);
       expect(isValidTree(merged.binder), ctx).toBe(true);
 
-      const baseScenes = scenesOf(b.binder);
-      const localScenes = scenesOf(L.tree);
-      const remoteScenes = scenesOf(R.tree);
+      // Every node, folders included: gone only if deleted on one side and untouched on the other.
+      const baseIds = idsOf(b.binder);
+      const localIds = idsOf(L.tree);
+      const remoteIds = idsOf(R.tree);
       const result = new Set(ids);
-      for (const id of new Set([...localScenes, ...remoteScenes])) {
-        const deletedRemotely = baseScenes.has(id) && !remoteScenes.has(id);
-        const deletedLocally = baseScenes.has(id) && !localScenes.has(id);
+      for (const id of new Set([...localIds, ...remoteIds])) {
+        const deletedRemotely = baseIds.has(id) && !remoteIds.has(id);
+        const deletedLocally = baseIds.has(id) && !localIds.has(id);
         const mayGo =
           (deletedRemotely && !L.touched.has(id)) || (deletedLocally && !R.touched.has(id));
-        if (!mayGo) expect(result.has(id), `${ctx}: scene ${id} lost ${JSON.stringify([b.binder, L, R, merged.binder])}`).toBe(true);
+        if (!mayGo) expect(result.has(id), `${ctx}: ${id} lost ${JSON.stringify([b.binder, L, R, merged.binder])}`).toBe(true);
       }
-      for (const id of baseScenes) {
-        if (!localScenes.has(id) && !remoteScenes.has(id)) expect(result.has(id), ctx).toBe(false);
+      for (const id of baseIds) {
+        if (!localIds.has(id) && !remoteIds.has(id)) expect(result.has(id), ctx).toBe(false);
       }
 
       expect(mergeManifest(b, local, local), ctx).toEqual({ merged: local, clashes: [] });
@@ -394,7 +424,9 @@ describe('mergeManifest', () => {
       const noBase = mergeManifest(null, local, remote).merged;
       const noBaseIds = allIds(noBase.binder);
       expect(new Set(noBaseIds).size, ctx).toBe(noBaseIds.length);
-      for (const id of new Set([...localScenes, ...remoteScenes])) expect(noBaseIds, ctx).toContain(id);
+      for (const id of new Set([...localIds, ...remoteIds])) expect(noBaseIds, ctx).toContain(id);
     }
+    // The generator must actually exercise the cycle guard.
+    expect(cycles).toBeGreaterThanOrEqual(20);
   });
 });
