@@ -243,11 +243,41 @@ export function plotGaps(rows: ReturnType<typeof plotRows>, plotLines: PlotLine[
 
 ---
 
-### Task 10: End-to-end, README, screenshots
+### Task 10: Labels, a complete mark, sections and note pages in the Write view
+
+Asked for by the user after the plan was first written. Four small additions to the binder, all stored so that they sync and merge per item.
+
+**Files:** modify `src/project/types.ts`, `src/project/manifest.ts`, `src/project/sceneFile.ts`, `src/project/binder.ts`, `src/project/wordCount.ts`, `src/store/projectStore.ts`, `src/sync/mergeManifest.ts`, `src/app/Binder.tsx`, `src/app/BinderRow.tsx`, `src/app/Inspector.tsx`, `src/app/CorkCard.tsx`, `src/app/app.css`; create `src/app/LabelPicker.tsx`, `src/app/LabelManager.tsx`; tests alongside.
+
+**Format:**
+
+```ts
+export type FolderLevel = 'act' | 'part' | 'chapter' | 'section';
+export interface Label { id: string; title: string; colour: 'teal' | 'amber' | 'red' | 'blue' | 'violet' | 'grey'; }
+// Manifest gains: labels: Label[]                      (default: the three starters below)
+// Folder node gains: labels?: string[]; done?: boolean; note?: string   (note = free text, e.g. "sent to Anna 3 March")
+// SceneMeta gains:  labels: string[]; done: boolean; page: 'text' | 'note'   (front-matter keys omitted when empty/false/'text')
+```
+
+Starter labels in a new book: `Needs review` (amber), `Rework` (red), `Sent for proofreading` (blue). The writer can rename, recolour, add and delete labels.
+
+**Behaviour and strings:**
+
+- **Labels.** Each chapter, section and scene row has a menu item `Labels…` opening a list of checkboxes, with `Manage labels…` at the bottom (rename, colour, `Add a label`, `Delete`; deleting asks `Delete the label "<title>"? It is removed from <n> place(s).`). Labels show as small coloured pills after the title in the binder (title text always present; colour is never the only signal) and on corkboard cards. A label on a folder can carry a short note, field `Note for this label` — this is where "sent for proof regarding…" details go — shown as the pill's tooltip and in the inspector. A filter above the binder, `Show: All` / one label, dims rows without that label.
+- **Complete mark.** Menu item `Mark as complete` / `Mark as not complete` on chapters, sections and scenes. A complete row shows a check icon before the title with the accessible text `Complete`. A chapter is not marked automatically; when every scene in it is complete the row offers a one-press `Mark chapter as complete` hint. Group headers on the corkboard show `<k> of <n> complete`.
+- **Sections.** `Add section` appears next to `Add chapter` and inside a chapter's menu; it creates a folder with level `section`. Numbering stays computed; a section inside a chapter is numbered `<chapter>.<section>` and its scenes after it.
+- **Note pages.** `Add note page` in any folder's menu and at the top level creates a page with `page: 'note'`, titled `Untitled note`, shown with a pencil icon and the accessible text `Note page`. A note page opens in the same editor (same journal and autosave), and is **not part of the book**: left out of word counts, numbering, the corkboard, the plot grid, manuscript export (step 6 DOCX, step 5 PDF/FDX/Fountain) and the assistant's "other scenes" context; it is still in the zip and synced. Menu item `Turn into a scene` / `Turn into a note page` switches it. The inspector shows `Note page · not part of the book.`
+
+- [ ] **Step 1: Failing tests** — format: old files without the new keys parse with defaults and re-serialise to identical bytes (no churn for existing books); new keys round trip; an unknown label id on a row is kept in the file and not shown; an unknown colour reads as `grey`. Store: `setLabels`, `toggleDone`, `setFolderLabelNote`, `addLabel`, `renameLabel`, `removeLabel` (also strips the id from folders in the same transaction; scenes drop a dead id lazily on their next save), `setPageKind` — each read-modify-write. Merge: `labels` list merges per id (rename on one device and recolour on the other both land); a folder's `labels`, `done` and `note` merge per folder three-way, clash keeps this device's with the sentence `"<title>" was labelled differently on the other device. This device's labels are kept.`; a label deleted on one device and applied on the other is kept (never drop the writer's mark silently). Word count and `sceneNumber` skip note pages; corkboard and `plotRows` skip them. UI: every string above; all of it usable with the keyboard; pills meet contrast in both themes.
+- [ ] **Step 2: Run** — FAIL. **Step 3: Implement.** Colours come from six new token pairs (`--label-<colour>-bg` / `-fg`) defined for light and dark in `app.css`. **Step 4:** PASS. **Commit:** `feat: labels, complete marks, sections and note pages`.
+
+---
+
+### Task 11: End-to-end, README, screenshots
 
 **Files:** create `e2e/planning.spec.ts`; modify `README.md`, `docs/screenshots/`.
 
-- [ ] **Step 1: e2e** (`CI=1 PW_CHROMIUM_PATH=/opt/pw-browsers/chromium npm run e2e`) — (1) create a book with two chapters and four scenes, open Corkboard, move a card to the other chapter with the keyboard only, open Write and see the binder changed; (2) add a character with an alias, type, reload the page mid-typing, text is there; trash it, it is gone from the binder and present in the exported zip under `trash/`; (3) Plot grid: add two plot lines, fill cells with the keyboard, pick `Three acts`, set a beat, reload, everything is still there; leave one line empty for three scenes and see the `Noticed` sentence; (4) two tabs: the second tab cannot open the same book's corkboard (one-tab rule); (5) at 390 px wide neither view scrolls the page sideways; (6) no request leaves the origin during the whole run.
+- [ ] **Step 1: e2e** (`CI=1 PW_CHROMIUM_PATH=/opt/pw-browsers/chromium npm run e2e`) — (1) create a book with two chapters and four scenes, open Corkboard, move a card to the other chapter with the keyboard only, open Write and see the binder changed; (2) add a character with an alias, type, reload the page mid-typing, text is there; trash it, it is gone from the binder and present in the exported zip under `trash/`; (3) Plot grid: add two plot lines, fill cells with the keyboard, pick `Three acts`, set a beat, reload, everything is still there; leave one line empty for three scenes and see the `Noticed` sentence; (3b) label a chapter `Needs review`, mark a scene complete, add a section and a note page, reload, all still there, and the book's word count does not include the note page; (4) two tabs: the second tab cannot open the same book's corkboard (one-tab rule); (5) at 390 px wide neither view scrolls the page sideways; (6) no request leaves the origin during the whole run.
 - [ ] **Step 2: README** — move "Corkboard and plot grid" from "What's next" to "What it is"; add a short "Plan your book" part under "Get going" (story bible, corkboard, plot grid, one or two sentences each); new screenshots `corkboard.png` and `plot-grid.png` taken at deviceScaleFactor 2 in the light theme, with alt text.
 - [ ] **Step 3:** full suite, typecheck, build, e2e — PASS. **Commit:** `docs: planning tools in the README; e2e for corkboard, bible and plot grid`.
 
@@ -257,6 +287,7 @@ export function plotGaps(rows: ReturnType<typeof plotRows>, plotLines: PlotLine[
 
 - Screenplay mode and its tab (step 5). Corkboard and plot grid will work for screenplay projects without change, since they read only the binder and scene metadata.
 - Claude writing into the plot grid or the bible, and Claude-generated notes about plot (the gap note here is local arithmetic). The assistant only *reads* the bible (Task 5).
+- Filtering the corkboard or plot grid by label; due dates or assignees on labels; a history of when a label was set.
 - Hand-ordering bible entries, images in bible entries, custom entry types, custom beat templates, editing a template's beat names.
 - Restoring from trash in the UI (still a zip-level operation, as for scenes).
 - Printing or exporting the corkboard or grid.
