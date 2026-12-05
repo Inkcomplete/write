@@ -5,6 +5,7 @@ import { flushPendingSave } from './ProjectView';
 import { addScene, findEditor, freshStore, openApp, typeAtEnd, typeText } from './testing';
 import { bookHref } from './router';
 import { useProject } from './useProject';
+import { pendingSaveFor } from './autosave';
 import type { ProjectStore } from '../store/projectStore';
 
 let store: ProjectStore;
@@ -255,6 +256,65 @@ describe('scene editor in the book view', () => {
     expect((await store.readScene(pid, a)).body).toBe('Alpha. One. Three.');
     expect((await store.readScene(pid, b)).body).toBe('Beta. Two.');
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  describe('a newer save queued behind one still being written', () => {
+    /** Holds the first write open until `release`; later writes go through `next`. */
+    async function setupHeld(first: 'fail' | 'succeed', next: 'fail' | 'succeed') {
+      const a = await addScene(store, pid, null, 'A', 'Alpha.');
+      const b = await addScene(store, pid, null, 'B', 'Beta.');
+      openApp(bookHref(pid, a));
+      const { editor } = await findEditor();
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const real = store.writeScene.bind(store);
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      let calls = 0;
+      const write = vi.spyOn(store, 'writeScene').mockImplementation(async (...args) => {
+        const outcome = ++calls === 1 ? first : next;
+        if (calls === 1) await gate;
+        if (outcome === 'fail') throw new Error('quota');
+        return real(...args);
+      });
+      typeAtEnd(editor, ' One.');
+      const a1 = flushPendingSave(); // A1 is now being written, held open
+      await vi.waitFor(() => expect(calls).toBe(1));
+      typeAtEnd(editor, ' Two.');
+      const a2 = flushPendingSave(); // A2 waits behind A1
+      release();
+      await act(() => Promise.all([a1, a2]));
+      return { a, b, write };
+    }
+
+    it('both fail: A keeps the newer text, and reopening A shows it', async () => {
+      const { a, b } = await setupHeld('fail', 'fail');
+      expect(pendingSaveFor(pid, a)?.body).toBe('Alpha. One. Two.');
+      await act(async () => {
+        location.hash = bookHref(pid, b);
+      });
+      await screen.findByText('Beta.');
+      await act(async () => {
+        location.hash = bookHref(pid, a);
+      });
+      await screen.findByText('Alpha. One. Two.');
+      expect(pendingSaveFor(pid, a)?.body).toBe('Alpha. One. Two.');
+    });
+
+    it('the older fails and the newer succeeds: nothing is left to write', async () => {
+      const { a, write } = await setupHeld('fail', 'succeed');
+      expect(pendingSaveFor(pid, a)).toBeNull();
+      expect((await store.readScene(pid, a)).body).toBe('Alpha. One. Two.');
+      const before = write.mock.calls.length;
+      await flush();
+      expect(write.mock.calls.length).toBe(before);
+      expect((await store.readScene(pid, a)).body).toBe('Alpha. One. Two.');
+    });
+
+    it('the older succeeds late: the disk ends with the newer text', async () => {
+      const { a } = await setupHeld('succeed', 'succeed');
+      expect((await store.readScene(pid, a)).body).toBe('Alpha. One. Two.');
+      expect(pendingSaveFor(pid, a)).toBeNull();
+    });
   });
 
   it('a save into a scene trashed meanwhile is dropped quietly', async () => {

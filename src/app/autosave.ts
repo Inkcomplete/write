@@ -13,8 +13,16 @@ interface PendingSave {
   body: string;
 }
 
+interface QueuedSave extends PendingSave {
+  /** Increases with every scheduled save; the highest per scene is its newest text. */
+  seq: number;
+}
+
 /** One record per scene (keyed by project and scene id), so no scene's unsaved text is ever dropped. */
-const pending = new Map<string, PendingSave>();
+const pending = new Map<string, QueuedSave>();
+/** Highest seq ever scheduled per scene, including saves already taken out of `pending`. */
+const latestSeq = new Map<string, number>();
+let seqCounter = 0;
 const keyOf = (projectId: string, sceneId: string) => `${projectId}/${sceneId}`;
 let timer: ReturnType<typeof setTimeout> | null = null;
 /** Writes run one after another, so an older save can never land after a newer one. */
@@ -22,16 +30,17 @@ let queue: Promise<void> = Promise.resolve();
 
 export const useSaveStatus = create<{ failed: boolean }>()(() => ({ failed: false }));
 
-async function write(save: PendingSave): Promise<void> {
+async function write(save: QueuedSave): Promise<void> {
   try {
     await useProject.getState().saveScene(save.meta, save.body, save.projectId);
     useSaveStatus.setState({ failed: false });
   } catch (e) {
     console.error(e);
     useSaveStatus.setState({ failed: true });
-    // Keep it for the next flush unless a newer edit of that scene has replaced it.
+    // Keep it for the next flush only if it is still the newest text for its
+    // scene: a newer save may be pending or already queued behind this one.
     const key = keyOf(save.projectId, save.meta.id);
-    if (!pending.has(key)) pending.set(key, save);
+    if (latestSeq.get(key) === save.seq) pending.set(key, save);
   }
 }
 
@@ -47,14 +56,18 @@ export function flushPendingSave(): Promise<void> {
 
 /** Replaces the scene's pending save with this snapshot and restarts the delay. */
 export function scheduleSave(save: PendingSave): void {
-  pending.set(keyOf(save.projectId, save.meta.id), save);
+  const key = keyOf(save.projectId, save.meta.id);
+  const seq = ++seqCounter;
+  latestSeq.set(key, seq);
+  pending.set(key, { ...save, seq });
   if (timer !== null) clearTimeout(timer);
   timer = setTimeout(() => void flushPendingSave(), SAVE_DELAY_MS);
 }
 
 /** The unsaved snapshot of a scene, if a save for it is waiting (or has failed). */
 export function pendingSaveFor(projectId: string, sceneId: string): { meta: SceneMeta; body: string } | null {
-  return pending.get(keyOf(projectId, sceneId)) ?? null;
+  const save = pending.get(keyOf(projectId, sceneId));
+  return save ? { meta: save.meta, body: save.body } : null;
 }
 
 /** Test-only: forget pending work between tests. */
@@ -62,6 +75,7 @@ export function resetAutosave(): void {
   if (timer !== null) clearTimeout(timer);
   timer = null;
   pending.clear();
+  latestSeq.clear();
   queue = Promise.resolve();
   useSaveStatus.setState({ failed: false });
 }
