@@ -243,3 +243,7 @@ Centred → `<Paragraph Type="Action" Alignment="Center">`. Styles: `Italic`, `B
 - Beyond the spec's wording, by ruling: Fountain export and import (D7), `author` in `project.json` (D6), trash extension (D8).
 - Types are defined before use: paths (1), `Script`/`ScriptLine`/`LineType` (2), rules (3), layout `Page` (5), PDF (6).
 - Risk carried into the step: FDX is checked structurally only until the user opens a file in a real screenwriting app (Task 10 step 3).
+
+## Documentation rule (added for every step)
+
+The last task of this step also updates `docs/FEATURES.md` (move this step's row from "Planned" to "Available now", in plain words) and `docs/MANUAL.md` (a section for each new screen and action, using the exact on-screen wording, plus new rows in "If something looks wrong"), and the "Last updated" date in both. The reviewer checks every sentence in the two files against the built app.

@@ -177,3 +177,7 @@ export function buildBook(input, opts: { sceneTitles: boolean }): BookParts;
 - Shared work is done once: details (1), model (2) and XHTML (3) feed both formats.
 - Risks carried: EPUBCheck may not run in the build environment (constraint 4 makes that visible); print quality in Firefox and Safari is lower and the screen says so; real e-readers and a print service's previewer are user checks.
 - Types defined before use: `details` (1), `BookParts` (2), renderer (3), `buildEpub` (4), `printCss` options (6).
+
+## Documentation rule (added for every step)
+
+The last task of this step also updates `docs/FEATURES.md` (move this step's row from "Planned" to "Available now", in plain words) and `docs/MANUAL.md` (a section for each new screen and action, using the exact on-screen wording, plus new rows in "If something looks wrong"), and the "Last updated" date in both. The reviewer checks every sentence in the two files against the built app.

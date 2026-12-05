@@ -193,3 +193,7 @@ pictureUses(projectId, id): Promise<{ path: string; title: string }[]>;
 - Every user request is covered: more fonts and sizes (Task 1); a picture store (Tasks 2–4, 6); inserting pictures (Task 5); cover art (Task 6).
 - The one deep change is binary files through providers, store, sync and zip (Tasks 2–3); it is first so that everything visible is built on something already synced and tested.
 - Types defined before use: provider bytes (2), `Picture` and store methods (3), `intake` (4), picture node (5).
+
+## Documentation rule (added for every step)
+
+The last task of this step also updates `docs/FEATURES.md` (move this step's row from "Planned" to "Available now", in plain words) and `docs/MANUAL.md` (a section for each new screen and action, using the exact on-screen wording, plus new rows in "If something looks wrong"), and the "Last updated" date in both. The reviewer checks every sentence in the two files against the built app.

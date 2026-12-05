@@ -223,3 +223,7 @@ Parts: `[Content_Types].xml`, `_rels/.rels`, `word/document.xml`, `word/styles.x
 - Beyond the spec's wording, by ruling: the vault holds the S3 secret and must be unlocked to sync (D3); a new top-bar status `Unlock to keep saving`; export of a single chapter and paper size (D6, D8).
 - Risks carried: vendor differences in conditional requests (handled by the probe and fallback, confirmed only against a fake until the user connects a real bucket); Word acceptance of the hand-built file (structural and round-trip tests here, real Word check by the user).
 - Types defined before use: `S3Secret` (1), `signRequest` (2), `S3Client`/fake (3), provider (4), `Block` (6), `buildDocx` (7).
+
+## Documentation rule (added for every step)
+
+The last task of this step also updates `docs/FEATURES.md` (move this step's row from "Planned" to "Available now", in plain words) and `docs/MANUAL.md` (a section for each new screen and action, using the exact on-screen wording, plus new rows in "If something looks wrong"), and the "Last updated" date in both. The reviewer checks every sentence in the two files against the built app.

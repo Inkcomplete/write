@@ -297,3 +297,7 @@ Starter labels in a new book: `Needs review` (amber), `Rework` (red), `Sent for 
 - Spec §5.1: bible files with `type` and `aliases` (Task 2); plot grid as `plotLines[]` plus `cells` keyed `sceneId:plotLineId` (Task 7); beat template in `project.json` (Task 7). §5.4: bible entries by name or alias in context (Task 5); gap note from `project.json` only (Task 9). §6: binder shows manuscript tree and story bible (Task 4); corkboard grouped, drag rewrites the binder (Task 6); plot grid with the three templates labelling rows (Task 8).
 - One addition to the format beyond the spec's wording: `beats` (D2). The spec says a template "labels rows" without saying where a row's label is kept; this is the smallest place that syncs correctly.
 - Types used across tasks are defined before use: `BookView` (1), `BibleMeta` (2), `CorkGroup` (6), `BeatTemplate`/store methods (7), `plotRows` (8), `PlotGap` (9).
+
+## Documentation rule (added for every step)
+
+The last task of this step also updates `docs/FEATURES.md` (move this step's row from "Planned" to "Available now", in plain words) and `docs/MANUAL.md` (a section for each new screen and action, using the exact on-screen wording, plus new rows in "If something looks wrong"), and the "Last updated" date in both. The reviewer checks every sentence in the two files against the built app.

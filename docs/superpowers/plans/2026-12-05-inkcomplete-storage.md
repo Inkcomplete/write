@@ -454,3 +454,7 @@ it('the storage screen offers OneDrive and shows the not-set-up text without a c
 - Settings sync and the encrypted Claude key vault (passkey or passphrase): they arrive with the assistant in step 3, which is the first step that has a setting or a key to store. That plan adds the Drive `appdata` scope.
 - S3 provider (step 6); real-time co-writing; Google Picker for moving a book between different copies of the app (zip export covers it).
 - Sharing a book with another person.
+
+## Documentation rule (added for every step)
+
+The last task of this step also updates `docs/FEATURES.md` (move this step's row from "Planned" to "Available now", in plain words) and `docs/MANUAL.md` (a section for each new screen and action, using the exact on-screen wording, plus new rows in "If something looks wrong"), and the "Last updated" date in both. The reviewer checks every sentence in the two files against the built app.

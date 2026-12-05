@@ -185,3 +185,7 @@ emptyTrash(projectId): Promise<{ removed: number }>;
 - The user's choice "History and trash" is covered: earlier versions and restore (Tasks 1–4), restore from trash and empty it (Tasks 5–6), and the remaining sync limit — text overwritten by a pull after a hand deletion in the storage — is closed by keeping a version before every pull and remote delete (Task 2), tested by name.
 - The one sync-engine behaviour change is D6 (a clean, remotely absent trash file is removed instead of pushed back); it is safe only because Task 2 lands first, so Task 5 depends on Task 2.
 - Types defined before use: `Version`, `keep` (1), reasons used (2), `diffWords` (3), trash methods (5).
+
+## Documentation rule (added for every step)
+
+The last task of this step also updates `docs/FEATURES.md` (move this step's row from "Planned" to "Available now", in plain words) and `docs/MANUAL.md` (a section for each new screen and action, using the exact on-screen wording, plus new rows in "If something looks wrong"), and the "Last updated" date in both. The reviewer checks every sentence in the two files against the built app.

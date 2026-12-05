@@ -443,3 +443,7 @@ test('the stored vault file and all browser storage contain no plain API key', .
 - The story bible itself, corkboard and plot grid, and the plot-line gap note (step 4). The context builder already accepts bible entries.
 - Screenplay-aware assistance (step 5). Another model provider or a proxy: the `AssistantProvider` interface is the seam; none is built.
 - Saving notes or conversations to storage; sharing a key between people.
+
+## Documentation rule (added for every step)
+
+The last task of this step also updates `docs/FEATURES.md` (move this step's row from "Planned" to "Available now", in plain words) and `docs/MANUAL.md` (a section for each new screen and action, using the exact on-screen wording, plus new rows in "If something looks wrong"), and the "Last updated" date in both. The reviewer checks every sentence in the two files against the built app.
