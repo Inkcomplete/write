@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { flushPendingSave } from './autosave';
-import { getStore } from './store';
+import { askToKeepStorage, getStore } from './store';
 import { useProject } from './useProject';
 import { exportZip, importZip } from '../io/zip';
 import { importChapters } from '../io/importIntoProject';
@@ -76,6 +76,7 @@ export function OpenBook({ onAdded }: { onAdded: () => Promise<void> }) {
   const { busy, message, onChange } = useFileAction(
     async (file) => {
       const store = getStore();
+      askToKeepStorage();
       const id = await importZip(store, new Uint8Array(await file.arrayBuffer()));
       await onAdded();
       return `Added “${(await store.loadManifest(id)).title}”.`;
@@ -151,6 +152,7 @@ export function ImportManuscript({ projectId }: { projectId: string }) {
       const chapters = splitManuscript(blocks);
       if (chapters.length === 0) throw new NotImportable('empty');
       await flushPendingSave();
+      askToKeepStorage();
       const r = await importChapters(getStore(), projectId, chapters);
       await useProject.getState().refresh();
       return `Imported ${plural(r.chapters, 'chapter')}, ${plural(r.scenes, 'scene')}, ${plural(r.words, 'word')}.${dropped ? leftOut(dropped) : ''}`;

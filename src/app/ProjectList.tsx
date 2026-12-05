@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import ConfirmDialog from './ConfirmDialog';
-import { getStore } from './store';
+import { askToKeepStorage, getStore } from './store';
 import { OpenBook } from './ImportExport';
 import { bookHref, navigate } from './router';
 import type { ProjectSummary } from '../store/projectStore';
@@ -35,6 +35,7 @@ export default function ProjectList() {
       return;
     }
     setError(null);
+    askToKeepStorage();
     const m = await getStore().createProject(trimmed, 'novel');
     navigate(bookHref(m.id));
   };

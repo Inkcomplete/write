@@ -43,6 +43,34 @@ describe('App', () => {
     expect(location.hash).toMatch(/^#\/p\/[a-z0-9]{12}$/);
   });
 
+  it('asks the browser to keep this device\'s storage when a book is created', async () => {
+    const persist = vi.fn().mockResolvedValue(false);
+    Object.defineProperty(navigator, 'storage', { value: { persist }, configurable: true });
+    try {
+      const user = userEvent.setup();
+      render(<App />);
+      await user.type(await screen.findByLabelText('Book title'), 'Kept');
+      await user.click(screen.getByRole('button', { name: 'Create book' }));
+      await screen.findByRole('navigation', { name: 'Binder' });
+      expect(persist).toHaveBeenCalledTimes(1);
+    } finally {
+      delete (navigator as { storage?: unknown }).storage;
+    }
+  });
+
+  it('creates the book even where storage.persist is missing or fails', async () => {
+    Object.defineProperty(navigator, 'storage', { value: { persist: () => Promise.reject(new Error('no')) }, configurable: true });
+    try {
+      const user = userEvent.setup();
+      render(<App />);
+      await user.type(await screen.findByLabelText('Book title'), 'Kept');
+      await user.click(screen.getByRole('button', { name: 'Create book' }));
+      expect(await screen.findByRole('navigation', { name: 'Binder' })).toBeVisible();
+    } finally {
+      delete (navigator as { storage?: unknown }).storage;
+    }
+  });
+
   it('lists existing books with title and last-edited date', async () => {
     const m = await store.createProject('The Salt Road', 'novel');
     const [summary] = await store.listProjects();

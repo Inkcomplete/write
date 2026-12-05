@@ -62,6 +62,27 @@ describe('home screen', () => {
     );
   });
 
+  it('opening a zip, or importing a manuscript, asks the browser to keep this device\'s storage', async () => {
+    const persist = vi.fn().mockResolvedValue(true);
+    Object.defineProperty(navigator, 'storage', { value: { persist }, configurable: true });
+    try {
+      const f = await zipOf('Tidewrack');
+      openApp('#/');
+      await screen.findByText('The Salt Road');
+      upload('Open a book from a zip file', f);
+      await screen.findByText('Added “Tidewrack”.');
+      expect(persist).toHaveBeenCalledTimes(1);
+      cleanup();
+      openApp(bookHref(pid));
+      await screen.findByRole('navigation', { name: 'Binder' });
+      upload('Import a manuscript', file('# One\n\nText.', 'm.md'));
+      await screen.findByText(/^Imported 1 chapter/);
+      expect(persist).toHaveBeenCalledTimes(2);
+    } finally {
+      delete (navigator as { storage?: unknown }).storage;
+    }
+  });
+
   it('opening a zip adds the book to the list and says so', async () => {
     const f = await zipOf('Tidewrack');
     openApp('#/');

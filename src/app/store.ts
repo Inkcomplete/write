@@ -11,3 +11,15 @@ export function getStore(): ProjectStore {
 export function setStore(s: ProjectStore | null): void {
   store = s;
 }
+
+/**
+ * Asks the browser not to evict this site's storage under pressure. The answer
+ * is ignored: the app works either way, and some browsers never grant it.
+ */
+export function askToKeepStorage(): void {
+  try {
+    void navigator.storage?.persist?.().catch(() => {});
+  } catch {
+    // Not supported here.
+  }
+}
