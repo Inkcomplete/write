@@ -330,6 +330,14 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 .topbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .topbar-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .topbar-status { font-size: var(--text-sm); color: var(--muted); white-space: nowrap; }
+/* A status the writer can act on ("Sign in to keep saving", "Needs your attention"). */
+button.topbar-status-action {
+  font-size: var(--text-sm);
+  background: var(--accent-soft);
+  border-color: var(--accent-soft);
+  color: var(--accent-strong);
+}
+button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); }
 
 .banner { padding: 10px 20px; border-bottom: 1px solid var(--border); background: var(--danger-bg); color: var(--danger-strong); }
 
@@ -468,7 +476,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   .topbar-home { margin-left: -10px; padding: 0 10px; }
   .topbar-title { flex-basis: 0; }
   .topbar-actions { flex-basis: 100%; }
-  .topbar-status { margin-left: auto; }
+  .topbar-status, .topbar-status-action { margin-left: auto; }
 
   .panel-toggles {
     display: flex;

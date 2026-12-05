@@ -8,7 +8,11 @@ import { JOURNAL_PREFIX } from './unsavedJournal';
 import { bookHref } from './router';
 import { useProject } from './useProject';
 import { pendingSaveFor } from './autosave';
-import type { ProjectStore } from '../store/projectStore';
+import { ProjectStore } from '../store/projectStore';
+import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
+import type { ProjectRef } from '../storage/types';
+import { linkProject, openRemoteProject, syncOnce } from '../sync/syncEngine';
+import { requestSync, startSync, useSyncStatus, whenSyncIdle } from '../sync/syncScheduler';
 
 let store: ProjectStore;
 let pid: string;
@@ -710,5 +714,109 @@ describe('small screens: the binder folds away after a choice', () => {
     await user.click(link);
     await vi.waitFor(async () => expect((await findEditor()).box).toHaveTextContent('Two.'));
     expect(link).toHaveFocus();
+  });
+});
+
+describe('live updates from sync', () => {
+  let backing: MemoryBacking;
+  let provider: MemoryProvider;
+  let stop: (() => void) | null = null;
+  let id: string;
+
+  beforeEach(async () => {
+    backing = new Map();
+    provider = new MemoryProvider(backing, 'gdrive');
+    id = await addScene(store, pid, null, 'Low water', 'The river dropped.');
+    await linkProject(store, provider, pid);
+  });
+
+  afterEach(async () => {
+    stop?.();
+    stop = null;
+    await whenSyncIdle();
+  });
+
+  /** Another device rewrites the scene and pushes it. */
+  async function rewriteElsewhere(body: string) {
+    const other = new ProjectStore(`other-${Date.now()}-${Math.random()}`);
+    await other.open();
+    const otherProvider = new MemoryProvider(backing, 'gdrive');
+    await openRemoteProject(other, otherProvider, (await store.getBinding(pid))!.ref as ProjectRef);
+    const { meta } = await other.readScene(pid, id);
+    await other.writeScene(pid, meta, body);
+    await syncOnce(other, otherProvider, pid);
+  }
+
+  const remoteScene = async () =>
+    (await provider.read((await store.getBinding(pid))!.ref as ProjectRef, `manuscript/${id}.md`)).text;
+
+  async function openAndSync() {
+    openApp(bookHref(pid, id));
+    const found = await findEditor();
+    stop = startSync(pid, provider);
+    await act(() => whenSyncIdle());
+    return found;
+  }
+
+  async function pass() {
+    await act(async () => {
+      requestSync('now');
+      await whenSyncIdle();
+    });
+  }
+
+  it('a pull that changes the open scene, with no pending edit, reloads the editor with the new text', async () => {
+    await openAndSync();
+    await rewriteElsewhere('The river rose again.');
+    await pass();
+    await vi.waitFor(async () => expect((await findEditor()).box).toHaveTextContent('The river rose again.'));
+    expect(main().getByText('4 words')).toBeVisible();
+  });
+
+  it('a pull for the open scene while the writer has a pending edit does not touch the editor', async () => {
+    const { box, editor } = await openAndSync();
+    await rewriteElsewhere('The river rose again.');
+    typeAtEnd(editor, ' Mine.');
+    await pass();
+    expect(box).toHaveTextContent('The river dropped. Mine.');
+    expect((await findEditor()).box).toBe(box);
+    // The edit became a conflict: both texts are kept, and the writer is told.
+    const [conflict] = await store.listConflicts(pid);
+    expect(conflict!.remoteText).toContain('The river rose again.');
+    expect(conflict!.localText).toContain('The river dropped. Mine.');
+    expect(useSyncStatus.getState().state).toBe('attention');
+  });
+
+  it('a pull that lands while the writer types during the pass keeps both texts', async () => {
+    const { box, editor } = await openAndSync();
+    await rewriteElsewhere('The river rose again.');
+    const applyPull = store.applyPull.bind(store);
+    vi.spyOn(store, 'applyPull').mockImplementation(async (...a) => {
+      const done = await applyPull(...a);
+      if (a[1] === `manuscript/${id}.md`) typeAtEnd(editor, ' Mine.');
+      return done;
+    });
+    await pass();
+    expect(box).toHaveTextContent('The river dropped. Mine.');
+    vi.mocked(store.applyPull).mockRestore();
+    await pass();
+    expect(box).toHaveTextContent('The river dropped. Mine.');
+    const [conflict] = await store.listConflicts(pid);
+    expect(conflict!.remoteText).toContain('The river rose again.');
+    expect((await store.readScene(pid, id)).body).toBe('The river dropped. Mine.');
+    expect(await remoteScene()).toContain('The river rose again.');
+  });
+
+  it('a scene the binder names but that has no file here opens as not found, creating nothing', async () => {
+    const ghost = 'ghostghost12';
+    await store.updateBinder(pid, (b) => [...b, { id: ghost, type: 'scene' }]);
+    const read = vi.spyOn(store, 'readScene');
+    openApp(bookHref(pid, ghost));
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith(pid, ghost));
+    await act(() => (read.mock.results[0]!.value as Promise<unknown>).catch(() => {}));
+    expect(await screen.findByText('Choose a scene from the binder.')).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: 'Scene text' })).toBeNull();
+    await flush();
+    expect((await store.listFiles(pid)).map((f) => f.path)).not.toContain(`manuscript/${ghost}.md`);
   });
 });

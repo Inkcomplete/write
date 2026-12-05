@@ -4,6 +4,7 @@ import { useProject } from './useProject';
 import type { OpenScene } from './useProject';
 import type { SceneMeta } from '../project/types';
 import { journalDrop, journalEdit, journalSaved } from './unsavedJournal';
+import { requestSync } from '../sync/syncScheduler';
 
 export const SAVE_DELAY_MS = 500;
 
@@ -81,6 +82,13 @@ export function scheduleSave(save: PendingSave): void {
   journalEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key));
   if (timer !== null) clearTimeout(timer);
   timer = setTimeout(() => void flushPendingSave(), SAVE_DELAY_MS);
+  // A linked book pushes 5 s after the last edit (every pass first writes pending saves).
+  requestSync('edit');
+}
+
+/** Increases with every edit of the scene; compare two readings to see whether the writer typed in between. */
+export function lastEditSeq(projectId: string, sceneId: string): number {
+  return latestSeq.get(keyOf(projectId, sceneId)) ?? 0;
 }
 
 /** The unsaved snapshot of a scene, if a save for it is waiting (or has failed). */

@@ -112,6 +112,11 @@ export function journalSaved(projectId: string, sceneId: string, seq: number): v
   });
 }
 
+/** Whether the scene has journalled text not yet known to be stored. */
+export function journalHas(projectId: string, sceneId: string): boolean {
+  return attempt((s) => s.getItem(keyOf(projectId, sceneId)) !== null) ?? false;
+}
+
 /** The scene no longer exists, so its unsaved text has nowhere to go. */
 export function journalDrop(projectId: string, sceneId: string): void {
   attempt((s) => s.removeItem(keyOf(projectId, sceneId)));

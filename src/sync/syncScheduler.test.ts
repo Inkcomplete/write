@@ -1,0 +1,329 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act } from '@testing-library/react';
+import { addScene, freshStore } from '../app/testing';
+import { flushPendingSave, scheduleSave } from '../app/autosave';
+import { useProject } from '../app/useProject';
+import { ProjectStore } from '../store/projectStore';
+import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
+import { AuthRequiredError, type ProjectRef } from '../storage/types';
+import * as engine from './syncEngine';
+import { linkProject, openRemoteProject, syncOnce } from './syncEngine';
+import { PULL_EVERY_MS, PUSH_IDLE_MS, PUSH_MAX_MS, requestSync, startSync, useSyncStatus, whenSyncIdle } from './syncScheduler';
+
+vi.mock('./syncEngine', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./syncEngine')>();
+  return { ...real, syncOnce: vi.fn(real.syncOnce) };
+});
+
+let store: ProjectStore;
+let backing: MemoryBacking;
+let provider: MemoryProvider;
+let pid: string;
+let sceneId: string;
+let stop: (() => void) | null = null;
+let n = 0;
+
+beforeEach(async () => {
+  store = await freshStore();
+  backing = new Map();
+  provider = new MemoryProvider(backing, 'gdrive');
+  pid = (await store.createProject('The Salt Road', 'novel')).id;
+  sceneId = await addScene(store, pid, null, 'Low water', 'The river dropped.');
+});
+
+afterEach(async () => {
+  stop?.();
+  stop = null;
+  await whenSyncIdle();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+/** IndexedDB (fake-indexeddb) schedules with setImmediate, so only timeouts and intervals are faked. */
+const fakeTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+const advance = async (ms: number) => {
+  await vi.advanceTimersByTimeAsync(ms);
+  await whenSyncIdle();
+};
+const ref = async () => (await store.getBinding(pid))!.ref as ProjectRef;
+const remote = async (path: string) => (await provider.read(await ref(), path)).text;
+const scenePath = (id: string) => `manuscript/${id}.md`;
+
+async function link() {
+  await linkProject(store, provider, pid);
+}
+
+async function begin() {
+  stop = startSync(pid, provider);
+  await whenSyncIdle();
+}
+
+/** Writes in the scene as the editor would: a pending autosave, then a sync request. */
+async function edit(id: string, body: string) {
+  const { meta } = await store.readScene(pid, id);
+  scheduleSave({ projectId: pid, meta, body });
+}
+
+/** A second device with its own store, holding the linked book. */
+async function otherDevice() {
+  const other = new ProjectStore(`other-${Date.now()}-${n++}`);
+  await other.open();
+  const otherProvider = new MemoryProvider(backing, 'gdrive');
+  await openRemoteProject(other, otherProvider, await ref());
+  return {
+    async write(id: string, body: string) {
+      const { meta } = await other.readScene(pid, id);
+      await other.writeScene(pid, meta, body);
+      await syncOnce(other, otherProvider, pid);
+    },
+    async addScene(title: string) {
+      const id = await addScene(other, pid, null, title);
+      await syncOnce(other, otherProvider, pid);
+      return id;
+    },
+  };
+}
+
+describe('when a pass runs', () => {
+  it('an edit is pushed 5 s after typing stops', async () => {
+    await link();
+    fakeTimers();
+    await begin();
+    await edit(sceneId, 'Typed.');
+    await advance(PUSH_IDLE_MS - 1);
+    expect(await remote(scenePath(sceneId))).not.toContain('Typed.');
+    await advance(1);
+    expect(await remote(scenePath(sceneId))).toContain('Typed.');
+  });
+
+  it('continuous typing still pushes within 30 s', async () => {
+    await link();
+    fakeTimers();
+    await begin();
+    for (let s = 1; s <= 30; s++) {
+      await edit(sceneId, `Typed ${s}.`);
+      await advance(1_000);
+    }
+    expect(PUSH_MAX_MS).toBe(30_000);
+    expect(await remote(scenePath(sceneId))).toMatch(/Typed \d+\./);
+  });
+
+  it('pulls on start, on window focus, on the online event and every 2 minutes', async () => {
+    await link();
+    fakeTimers();
+    const list = vi.spyOn(provider, 'list');
+    await begin();
+    expect(list).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new Event('focus'));
+    await whenSyncIdle();
+    expect(list).toHaveBeenCalledTimes(2);
+    window.dispatchEvent(new Event('online'));
+    await whenSyncIdle();
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(PULL_EVERY_MS).toBe(120_000);
+    await advance(PULL_EVERY_MS);
+    expect(list).toHaveBeenCalledTimes(4);
+  });
+
+  it('never runs two passes at once; a request during a pass runs one more pass after it', async () => {
+    await link();
+    await begin();
+    let running = 0;
+    let most = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const real = provider.list.bind(provider);
+    const list = vi.spyOn(provider, 'list').mockImplementation(async (r) => {
+      running++;
+      most = Math.max(most, running);
+      if (list.mock.calls.length === 1) await gate;
+      running--;
+      return real(r);
+    });
+    requestSync('now');
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    requestSync('now');
+    requestSync('now');
+    window.dispatchEvent(new Event('focus'));
+    release();
+    await whenSyncIdle();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(most).toBe(1);
+  });
+
+  it('every pass starts by flushing pending autosaves', async () => {
+    await link();
+    fakeTimers();
+    await begin();
+    await edit(sceneId, 'Not yet saved here.');
+    requestSync('now');
+    await whenSyncIdle();
+    expect((await store.readScene(pid, sceneId)).body).toBe('Not yet saved here.');
+    expect(await remote(scenePath(sceneId))).toContain('Not yet saved here.');
+  });
+
+  it('a pull that changes project.json refreshes the binder', async () => {
+    await link();
+    await useProject.getState().load(pid);
+    await begin();
+    const added = await (await otherDevice()).addScene('From the other device');
+    requestSync('now');
+    await whenSyncIdle();
+    expect(useProject.getState().manifest!.binder.map((n) => n.id)).toContain(added);
+    expect(useProject.getState().index.find((e) => e.id === added)?.title).toBe('From the other device');
+  });
+});
+
+describe('status', () => {
+  it('a linked book is "saved" to its provider after a pass, and "saving" while an edit waits', async () => {
+    await link();
+    fakeTimers();
+    await begin();
+    expect(useSyncStatus.getState()).toMatchObject({ state: 'saved', provider: 'gdrive', waiting: 0 });
+    await edit(sceneId, 'More.');
+    expect(useSyncStatus.getState().state).toBe('saving');
+    await advance(PUSH_IDLE_MS);
+    expect(useSyncStatus.getState().state).toBe('saved');
+  });
+
+  it('offline counts the changes waiting', async () => {
+    await link();
+    const second = await addScene(store, pid, null, 'Second');
+    await begin();
+    provider.setOffline(true);
+    await edit(sceneId, 'Offline words.');
+    requestSync('now');
+    await whenSyncIdle();
+    expect(useSyncStatus.getState()).toMatchObject({ state: 'offline', waiting: 1 });
+    await edit(second, 'More offline words.');
+    requestSync('now');
+    await whenSyncIdle();
+    expect(useSyncStatus.getState()).toMatchObject({ state: 'offline', waiting: 2 });
+    provider.setOffline(false);
+    window.dispatchEvent(new Event('online'));
+    await whenSyncIdle();
+    expect(useSyncStatus.getState()).toMatchObject({ state: 'saved', waiting: 0 });
+  });
+
+  it('an expired sign-in shows "auth" and nothing is lost', async () => {
+    await link();
+    await begin();
+    await edit(sceneId, 'Kept.');
+    provider.failNext(new AuthRequiredError('expired'));
+    requestSync('now');
+    await whenSyncIdle();
+    expect(useSyncStatus.getState().state).toBe('auth');
+    expect((await store.readScene(pid, sceneId)).body).toBe('Kept.');
+  });
+
+  it('an unreadable remote project.json needs attention', async () => {
+    await link();
+    await begin();
+    const r = await ref();
+    const { revision } = await provider.read(r, 'project.json');
+    await provider.write(r, 'project.json', '{ not json', revision);
+    requestSync('now');
+    await whenSyncIdle();
+    expect(useSyncStatus.getState().state).toBe('attention');
+  });
+
+  it('any other failure of a pass needs attention', async () => {
+    await link();
+    await begin();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(syncOnce).mockRejectedValueOnce(new Error('disk on fire'));
+    requestSync('now');
+    await whenSyncIdle();
+    expect(useSyncStatus.getState().state).toBe('attention');
+    expect(error).toHaveBeenCalled();
+  });
+
+  it('an open conflict record needs attention even when the pass reports none', async () => {
+    await link();
+    await store.recordConflict(pid, scenePath(sceneId), 'The other device kept these words.', 'rev-x');
+    await begin();
+    expect(useSyncStatus.getState().state).toBe('attention');
+  });
+
+  it('clash sentences are kept across passes without repeats', async () => {
+    await link();
+    await begin();
+    const result = { pushed: 0, pulled: 0, conflicts: 0, outcome: 'ok' as const };
+    vi.mocked(engine.syncOnce)
+      .mockResolvedValueOnce({ ...result, clashes: ['Both devices renamed "One".'] })
+      .mockResolvedValueOnce({ ...result, clashes: ['Both devices renamed "One".', 'Both devices moved "Two".'] });
+    requestSync('now');
+    await whenSyncIdle();
+    requestSync('now');
+    await whenSyncIdle();
+    expect(useSyncStatus.getState()).toMatchObject({
+      state: 'attention',
+      clashes: ['Both devices renamed "One".', 'Both devices moved "Two".'],
+    });
+  });
+
+  it('an unlinked book shows "Saved on this device" and never calls a provider', async () => {
+    fakeTimers();
+    const calls = (['connect', 'listProjects', 'createProject', 'list', 'read', 'write', 'remove'] as const).map((m) =>
+      vi.spyOn(provider, m),
+    );
+    await begin();
+    await edit(sceneId, 'Only here.');
+    requestSync('edit');
+    requestSync('now');
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('online'));
+    await advance(PULL_EVERY_MS * 2);
+    expect(useSyncStatus.getState()).toMatchObject({ state: 'device', provider: null });
+    for (const call of calls) expect(call).not.toHaveBeenCalled();
+    await flushPendingSave();
+  });
+
+  it('stopping (leaving the book) cancels timers and listeners', async () => {
+    await link();
+    fakeTimers();
+    const list = vi.spyOn(provider, 'list');
+    await begin();
+    await edit(sceneId, 'Left behind.');
+    await act(() => flushPendingSave());
+    requestSync('edit');
+    stop!();
+    stop = null;
+    expect(vi.getTimerCount()).toBe(0);
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('online'));
+    requestSync('now');
+    await advance(PULL_EVERY_MS * 2);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(useSyncStatus.getState().state).toBe('device');
+  });
+});
+
+describe('the open scene', () => {
+  it('is not deleted by a remote trash while the writer types in it during the pass', async () => {
+    await link();
+    await useProject.getState().load(pid);
+    await useProject.getState().openScene(sceneId);
+    await begin();
+    const other = new ProjectStore(`other-${Date.now()}-${n++}`);
+    await other.open();
+    const otherProvider = new MemoryProvider(backing, 'gdrive');
+    await openRemoteProject(other, otherProvider, await ref());
+    await other.trash(pid, sceneId);
+    await syncOnce(other, otherProvider, pid);
+    // The writer types once the pass has started, after its flush.
+    const read = provider.read.bind(provider);
+    vi.spyOn(provider, 'read').mockImplementation(async (r, path) => {
+      const got = await read(r, path);
+      if (path === `trash/${sceneId}.md`) await edit(sceneId, 'Still writing this.');
+      return got;
+    });
+    requestSync('now');
+    await whenSyncIdle();
+    await flushPendingSave();
+    expect((await store.readScene(pid, sceneId)).body).toBe('Still writing this.');
+    requestSync('now');
+    await whenSyncIdle();
+    expect(await remote(scenePath(sceneId))).toContain('Still writing this.');
+  });
+});
