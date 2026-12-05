@@ -111,7 +111,8 @@ export function ExportButton({ projectId, title }: { projectId: string; title: s
       a.href = url;
       a.download = zipFileName(title);
       a.click();
-      URL.revokeObjectURL(url);
+      // Some browsers start the download after click() returns; revoking now could cancel it.
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch (e) {
       console.error(e);
       setFailed(true);

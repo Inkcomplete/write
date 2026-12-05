@@ -125,14 +125,20 @@ describe('home screen', () => {
 });
 
 describe('book view export', () => {
-  it('Export book downloads <title>.zip and revokes the URL', async () => {
+  it('Export book downloads <title>.zip and revokes the URL 10 seconds later', async () => {
     await addScene(store, pid, null, 'One', 'Hello there.');
+    const timeouts = vi.spyOn(window, 'setTimeout');
     openApp(bookHref(pid));
     await userEvent.click(await screen.findByRole('button', { name: 'Export book' }));
     await waitFor(() => expect(downloads).toHaveLength(1));
     expect(downloads[0].name).toBe('The Salt Road.zip');
     expect(downloads[0].blob.type).toBe('application/zip');
     expect(Object.keys(unzipSync(new Uint8Array(await downloads[0].blob.arrayBuffer())))).toContain('project.json');
+    // Revoking right after click() can cancel the download in some browsers.
+    expect(revoked).toEqual([]);
+    const revoke = timeouts.mock.calls.find(([, ms]) => ms === 10_000);
+    expect(revoke).toBeDefined();
+    (revoke![0] as () => void)();
     expect(revoked).toEqual(['blob:test/0']);
   });
 
