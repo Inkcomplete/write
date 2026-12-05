@@ -450,7 +450,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   .binder, .inspector { display: none; border: 0; border-bottom: 1px solid var(--border); }
   .book-body.show-binder .binder,
   .book-body.show-inspector .inspector { display: flex; }
-  .inspector { order: -1; flex-direction: column; }
+  .inspector { flex-direction: column; }
+  /* The open scene card takes the editor's place, so what is seen follows the tab order. */
+  .book-body.show-inspector .editor-pane { display: none; }
   .binder { padding: 16px; }
   .binder-row, .binder-row > a, .binder-folder { min-height: 40px; }
   .binder-row > a, .binder-folder { padding-top: 9px; padding-bottom: 9px; }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import TopBar from './TopBar';
 import Binder from './Binder';
 import Inspector from './Inspector';
@@ -26,6 +26,10 @@ function countLabel(body: string, meta: SceneMeta): string {
   const words = formatWords(countWords(body));
   return meta.wordTarget === null ? words : `${words} · target ${meta.wordTarget.toLocaleString('en-US')}`;
 }
+
+/** Matches the breakpoint in app.css below which the binder and scene card fold away. */
+const SMALL_SCREEN = '(max-width: 760px)';
+const isSmallScreen = () => typeof window.matchMedia === 'function' && window.matchMedia(SMALL_SCREEN).matches;
 
 const RELEASE_TIMEOUT_MS = 5_000;
 
@@ -108,11 +112,36 @@ function Book({ projectId, sceneId }: BookProps) {
 
   // On small screens the binder and scene card fold away; at most one is open.
   const [panel, setPanel] = useState<'binder' | 'inspector' | null>(null);
+  const panelNow = useRef(panel);
   useEffect(() => {
-    // Choosing a scene in the binder shows its text.
-    setPanel((p) => (p === 'binder' ? null : p));
-  }, [sceneId]);
+    panelNow.current = panel;
+  }, [panel]);
   const toggle = (which: 'binder' | 'inspector') => setPanel((p) => (p === which ? null : which));
+  const pane = useRef<HTMLElement>(null);
+  const binderToggle = useRef<HTMLButtonElement>(null);
+  // Where focus goes once the binder has folded away: a scene's text, or (null) the Binder button.
+  const focusAfterFold = useRef<{ sceneId: string | null } | null>(null);
+  useEffect(() => {
+    // Choosing, adding or trashing a scene in the binder shows the editor again.
+    if (panelNow.current !== 'binder') return;
+    setPanel(null);
+    // Focus was in the binder, which is now hidden: move it somewhere visible.
+    if (isSmallScreen()) focusAfterFold.current = { sceneId };
+  }, [sceneId]);
+  useEffect(() => {
+    const target = focusAfterFold.current;
+    if (!target) return;
+    if (target.sceneId === null) {
+      focusAfterFold.current = null;
+      binderToggle.current?.focus();
+    } else if (draft?.meta.id === target.sceneId) {
+      const text = pane.current?.querySelector<HTMLElement>('.manuscript');
+      if (text) {
+        focusAfterFold.current = null;
+        text.focus();
+      }
+    }
+  });
 
   useFlushOnLeave();
 
@@ -184,6 +213,7 @@ function Book({ projectId, sceneId }: BookProps) {
       )}
       <div className="panel-toggles">
         <button
+          ref={binderToggle}
           type="button"
           aria-expanded={panel === 'binder'}
           aria-controls="binder"
@@ -202,7 +232,7 @@ function Book({ projectId, sceneId }: BookProps) {
       </div>
       <div className={`book-body${panel ? ` show-${panel}` : ''}`}>
         <Binder projectId={projectId} binder={manifest.binder} index={index} openSceneId={openSceneId} />
-        <main className="editor-pane">
+        <main className="editor-pane" ref={pane}>
           {draft ? (
             <article className="scene">
               <header className="scene-header">
