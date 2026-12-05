@@ -21,6 +21,8 @@ export interface ProjectState {
   // Actions never reject: an unexpected failure sets `failed` (or status 'error'
   // for load) and the actions that return an id resolve to null.
   load(projectId: string): Promise<void>;
+  /** Re-reads the binder and scene index of the loaded project. */
+  refresh(): Promise<void>;
   openScene(id: string | null): Promise<void>;
   addScene(parentId: string | null): Promise<string | null>;
   addFolder(parentId: string | null, level: FolderLevel): Promise<string | null>;
@@ -97,6 +99,10 @@ export const useProject = create<ProjectState>()((set, get) => {
           set({ status: 'error' });
         }
       }
+    },
+
+    async refresh() {
+      await guard(() => refresh(pid()));
     },
 
     async openScene(id) {

@@ -1,0 +1,174 @@
+import { useState } from 'react';
+import type { ChangeEvent } from 'react';
+import { flushPendingSave } from './autosave';
+import { getStore } from './store';
+import { useProject } from './useProject';
+import { exportZip, importZip } from '../io/zip';
+import { importChapters } from '../io/importIntoProject';
+import { markdownToBlocks } from '../io/importMarkdown';
+import { splitManuscript } from '../io/splitManuscript';
+import type { Dropped } from '../io/importDocx';
+import { InvalidProjectError, UnsupportedVersionError } from '../project/manifest';
+
+type Message = { kind: 'status' | 'alert'; text: string } | null;
+
+class NotImportable extends Error {}
+class UnreadableDocx extends Error {}
+
+/** Replaces characters that file systems reject, trims, and falls back to "book". */
+export function zipFileName(title: string): string {
+  // eslint-disable-next-line no-control-regex
+  const safe = title.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '-').trim();
+  return `${safe || 'book'}.zip`;
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+
+function leftOut(d: Dropped): string {
+  const parts = [
+    d.comments && plural(d.comments, 'comment'),
+    d.trackedChanges && plural(d.trackedChanges, 'tracked change'),
+    d.footnotes && plural(d.footnotes, 'footnote'),
+    d.images && plural(d.images, 'image'),
+  ].filter(Boolean);
+  return parts.length ? ` Left out: ${parts.join(', ')}.` : '';
+}
+
+function Notice({ message }: { message: Message }) {
+  // The live region stays mounted so screen readers announce what is put into it.
+  return (
+    <>
+      <p role="status" className="io-status">{message?.kind === 'status' ? message.text : ''}</p>
+      {message?.kind === 'alert' && (
+        <p role="alert" className="io-status error">{message.text}</p>
+      )}
+    </>
+  );
+}
+
+/** Runs `work` for the chosen file, then clears the input so the same file can be chosen again. */
+function useFileAction(work: (file: File) => Promise<string>, explain: (e: unknown) => string) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<Message>(null);
+  const onChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    setBusy(true);
+    setMessage({ kind: 'status', text: 'Importing…' });
+    try {
+      setMessage({ kind: 'status', text: await work(file) });
+    } catch (err) {
+      if (!(err instanceof InvalidProjectError || err instanceof UnsupportedVersionError || err instanceof NotImportable || err instanceof UnreadableDocx)) {
+        console.error(err);
+      }
+      setMessage({ kind: 'alert', text: explain(err) });
+    } finally {
+      input.value = '';
+      setBusy(false);
+    }
+  };
+  return { busy, message, onChange };
+}
+
+/** Home screen: opens a zip as a new book. */
+export function OpenBook({ onAdded }: { onAdded: () => Promise<void> }) {
+  const { busy, message, onChange } = useFileAction(
+    async (file) => {
+      const store = getStore();
+      const id = await importZip(store, new Uint8Array(await file.arrayBuffer()));
+      await onAdded();
+      return `Added “${(await store.loadManifest(id)).title}”.`;
+    },
+    (e) =>
+      e instanceof UnsupportedVersionError
+        ? 'This book was saved by a newer version of Inkcomplete. Update the app to open it.'
+        : e instanceof InvalidProjectError
+          ? 'That file is not an Inkcomplete book.'
+          : 'Something went wrong. Nothing was imported.',
+  );
+  return (
+    <div className="open-book">
+      <label htmlFor="open-zip">Open a book from a zip file</label>{' '}
+      <input id="open-zip" type="file" accept=".zip" disabled={busy} onChange={onChange} />
+      <Notice message={message} />
+    </div>
+  );
+}
+
+export function ExportButton({ projectId, title }: { projectId: string; title: string }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const click = async () => {
+    setBusy(true);
+    setFailed(false);
+    try {
+      await flushPendingSave();
+      const bytes = await exportZip(getStore(), projectId);
+      const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/zip' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = zipFileName(title);
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      console.error(e);
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <button type="button" onClick={click} disabled={busy}>Export book</button>
+      {failed && <p role="alert" className="io-status error">Could not export the book.</p>}
+    </>
+  );
+}
+
+async function readBlocks(file: File) {
+  const ext = /\.([^.]*)$/.exec(file.name)?.[1].toLowerCase();
+  if (ext === 'md' || ext === 'markdown' || ext === 'txt') {
+    return { blocks: markdownToBlocks(await file.text()), dropped: null };
+  }
+  if (ext === 'docx') {
+    const data = await file.arrayBuffer();
+    const { docxToBlocks } = await import('../io/importDocx');
+    try {
+      return await docxToBlocks(data);
+    } catch {
+      throw new UnreadableDocx();
+    }
+  }
+  throw new NotImportable('unsupported');
+}
+
+/** Book view: appends a manuscript file to the open book. */
+export function ImportManuscript({ projectId }: { projectId: string }) {
+  const { busy, message, onChange } = useFileAction(
+    async (file) => {
+      const { blocks, dropped } = await readBlocks(file);
+      const chapters = splitManuscript(blocks);
+      if (chapters.length === 0) throw new NotImportable('empty');
+      await flushPendingSave();
+      const r = await importChapters(getStore(), projectId, chapters);
+      await useProject.getState().refresh();
+      return `Imported ${plural(r.chapters, 'chapter')}, ${plural(r.scenes, 'scene')}, ${plural(r.words, 'word')}.${dropped ? leftOut(dropped) : ''}`;
+    },
+    (e) =>
+      e instanceof UnreadableDocx
+        ? 'That Word file could not be read.'
+        : e instanceof NotImportable
+          ? e.message === 'empty'
+            ? 'Nothing to import was found in that file.'
+            : 'That file type is not supported. Use .md, .markdown, .txt or .docx.'
+          : 'Something went wrong. Nothing was imported.',
+  );
+  return (
+    <span className="topbar-tools">
+      <label htmlFor="import-manuscript">Import a manuscript</label>
+      <input id="import-manuscript" type="file" accept=".md,.markdown,.txt,.docx" disabled={busy} onChange={onChange} />
+      <Notice message={message} />
+    </span>
+  );
+}

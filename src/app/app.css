@@ -93,3 +93,8 @@ button:disabled { cursor: default; opacity: 0.5; }
   .book-body { grid-template-columns: 1fr; }
   .binder, .inspector { border: 0; border-bottom: 1px solid var(--border); }
 }
+
+.topbar-tools { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; }
+.io-status { margin: 0.5rem 0; font-size: 0.9rem; }
+.topbar .io-status { margin: 0; }
+.home-footer { margin-top: 3rem; color: var(--muted); font-size: 0.8rem; }

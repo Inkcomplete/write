@@ -21,3 +21,17 @@ Range.prototype.getBoundingClientRect = emptyRect;
 Range.prototype.getClientRects = emptyRects;
 Element.prototype.scrollIntoView = () => {};
 document.elementFromPoint = () => null;
+
+// jsdom's Blob (and File) lack text() and arrayBuffer(); the app reads uploads with them.
+function readBlob<T>(read: (r: FileReader) => void): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result as T);
+    r.onerror = () => reject(r.error);
+    read(r);
+  });
+}
+if (!Blob.prototype.text) Blob.prototype.text = function (this: Blob) { return readBlob<string>((r) => r.readAsText(this)); };
+if (!Blob.prototype.arrayBuffer) {
+  Blob.prototype.arrayBuffer = function (this: Blob) { return readBlob<ArrayBuffer>((r) => r.readAsArrayBuffer(this)); };
+}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import ConfirmDialog from './ConfirmDialog';
 import { getStore } from './store';
+import { OpenBook } from './ImportExport';
 import { bookHref, navigate } from './router';
 import type { ProjectSummary } from '../store/projectStore';
 
@@ -65,6 +66,7 @@ export default function ProjectList() {
         />
         <button type="submit">Create book</button>
       </form>
+      <OpenBook onAdded={refresh} />
       {error && (
         <p role="alert" id="book-title-error" className="error">
           {error}
@@ -101,6 +103,7 @@ export default function ProjectList() {
           onCancel={closeDialog}
         />
       )}
+      <footer className="home-footer">Claude built this. Claude built himself in. If you don't write, Claude might.</footer>
     </main>
   );
 }

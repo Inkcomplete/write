@@ -88,7 +88,7 @@ export default function ProjectView({ projectId, sceneId }: { projectId: string;
   const position = draft && positionLabel(manifest.binder, draft.meta.id);
   return (
     <div className="book">
-      <TopBar title={manifest.title} />
+      <TopBar title={manifest.title} projectId={projectId} />
       {failed && readError}
       {saveFailed && (
         <p role="alert" className="banner error">

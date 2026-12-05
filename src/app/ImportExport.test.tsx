@@ -1,0 +1,226 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
+import { unzipSync, strFromU8, zipSync, strToU8 } from 'fflate';
+import { addScene, findEditor, freshStore, openApp, typeAtEnd } from './testing';
+import { bookHref } from './router';
+import { exportZip } from '../io/zip';
+import { SAVE_DELAY_MS } from './autosave';
+import type { ProjectStore } from '../store/projectStore';
+
+let store: ProjectStore;
+let pid: string;
+let downloads: { name: string; blob: Blob }[];
+let revoked: string[];
+let blobs: Map<string, Blob>;
+
+beforeEach(async () => {
+  store = await freshStore();
+  pid = (await store.createProject('The Salt Road', 'novel')).id;
+  downloads = [];
+  revoked = [];
+  blobs = new Map();
+  let n = 0;
+  URL.createObjectURL = vi.fn((b: Blob | MediaSource) => {
+    const url = `blob:test/${n++}`;
+    blobs.set(url, b as Blob);
+    return url;
+  });
+  URL.revokeObjectURL = vi.fn((u: string) => void revoked.push(u));
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    downloads.push({ name: this.download, blob: blobs.get(this.href)! });
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const file = (content: BlobPart, name: string) => new File([content], name);
+async function zipOf(title: string, version = 1): Promise<File> {
+  const other = await store.createProject(title, 'novel');
+  let bytes = await exportZip(store, other.id);
+  await store.deleteProject(other.id);
+  if (version !== 1) {
+    const files = unzipSync(bytes);
+    const m = JSON.parse(strFromU8(files['project.json']));
+    files['project.json'] = strToU8(JSON.stringify({ ...m, formatVersion: version }));
+    bytes = zipSync(files);
+  }
+  return file(bytes as BlobPart, 'book.zip');
+}
+const upload = (label: string, f: File) => fireEvent.change(screen.getByLabelText(label), { target: { files: [f] } });
+
+describe('home screen', () => {
+  it('shows the footer', async () => {
+    openApp('#/');
+    expect(await screen.findByRole('contentinfo')).toHaveTextContent(
+      "Claude built this. Claude built himself in. If you don't write, Claude might.",
+    );
+  });
+
+  it('opening a zip adds the book to the list and says so', async () => {
+    const f = await zipOf('Tidewrack');
+    openApp('#/');
+    await screen.findByText('The Salt Road');
+    upload('Open a book from a zip file', f);
+    expect(await screen.findByText('Added “Tidewrack”.')).toBeVisible();
+    expect(screen.getByRole('status')).toHaveTextContent('Added “Tidewrack”.');
+    expect(screen.getByRole('link', { name: /Tidewrack/ })).toBeVisible();
+    expect(location.hash).toBe('#/');
+  });
+
+  it('a bad zip shows an error and adds nothing', async () => {
+    openApp('#/');
+    await screen.findByText('The Salt Road');
+    upload('Open a book from a zip file', file('not a zip', 'x.zip'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('That file is not an Inkcomplete book.');
+    expect(await store.listProjects()).toHaveLength(1);
+  });
+
+  it('a newer-format zip is refused with an update message', async () => {
+    const f = await zipOf('Future', 2);
+    openApp('#/');
+    await screen.findByText('The Salt Road');
+    upload('Open a book from a zip file', f);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This book was saved by a newer version of Inkcomplete. Update the app to open it.',
+    );
+    expect(await store.listProjects()).toHaveLength(1);
+  });
+
+  it('choosing the same file again fires change again', async () => {
+    const f = await zipOf('Again');
+    openApp('#/');
+    await screen.findByText('The Salt Road');
+    const input = screen.getByLabelText('Open a book from a zip file') as HTMLInputElement;
+    upload('Open a book from a zip file', f);
+    await screen.findByText('Added “Again”.');
+    expect(input.value).toBe('');
+  });
+});
+
+describe('book view export', () => {
+  it('Export book downloads <title>.zip and revokes the URL', async () => {
+    await addScene(store, pid, null, 'One', 'Hello there.');
+    openApp(bookHref(pid));
+    await userEvent.click(await screen.findByRole('button', { name: 'Export book' }));
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    expect(downloads[0].name).toBe('The Salt Road.zip');
+    expect(downloads[0].blob.type).toBe('application/zip');
+    expect(Object.keys(unzipSync(new Uint8Array(await downloads[0].blob.arrayBuffer())))).toContain('project.json');
+    expect(revoked).toEqual(['blob:test/0']);
+  });
+
+  it('replaces unsafe characters in the file name', async () => {
+    const p = await store.createProject('A/B: "C"?', 'novel');
+    openApp(bookHref(p.id));
+    await userEvent.click(await screen.findByRole('button', { name: 'Export book' }));
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    expect(downloads[0].name).toBe('A-B- -C--.zip');
+  });
+
+  it('falls back to "book" for an empty name', async () => {
+    const p = await store.createProject('  ', 'novel');
+    openApp(bookHref(p.id));
+    await userEvent.click(await screen.findByRole('button', { name: 'Export book' }));
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    expect(downloads[0].name).toBe('book.zip');
+  });
+
+  it('includes text typed less than 500 ms before clicking Export', async () => {
+    const id = await addScene(store, pid, null, 'One', 'Start.');
+    openApp(bookHref(pid, id));
+    const { editor } = await findEditor();
+    const button = await screen.findByRole('button', { name: 'Export book' });
+    typeAtEnd(editor, ' Fresh words.');
+    expect(SAVE_DELAY_MS).toBe(500);
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    const files = unzipSync(new Uint8Array(await downloads[0].blob.arrayBuffer()));
+    expect(strFromU8(files[`manuscript/${id}.md`])).toContain('Fresh words.');
+  });
+});
+
+describe('manuscript import', () => {
+  const open = async () => {
+    openApp(bookHref(pid));
+    await screen.findByRole('button', { name: 'Export book' });
+  };
+
+  it('importing a .md file adds chapters and reports the result', async () => {
+    await open();
+    upload('Import a manuscript', file('# One\n\nA b c.', 'draft.md'));
+    expect(await screen.findByText('Imported 1 chapter, 1 scene, 3 words.')).toBeVisible();
+    expect(screen.getByText('Imported 1 chapter, 1 scene, 3 words.')).toHaveAttribute('role', 'status');
+    expect(await screen.findByText('One')).toBeVisible(); // the binder refreshed
+    expect((await store.loadManifest(pid)).binder).toHaveLength(1);
+  });
+
+  it('uses plurals and thousands separators', async () => {
+    const words = Array(1200).fill('w').join(' ');
+    await open();
+    upload('Import a manuscript', file(`# A\n\n${words}\n\n# B\n\nx y.\n\n***\n\nz`, 'big.TXT'));
+    expect(await screen.findByText('Imported 2 chapters, 3 scenes, 1,203 words.')).toBeVisible();
+  });
+
+  it('importing a .docx reports what was left out', async () => {
+    await open();
+    const data = readFileSync('src/io/fixtures/sample.docx');
+    upload('Import a manuscript', new File([data], 'sample.docx'));
+    const status = await screen.findByText(/^Imported /);
+    expect(status).toHaveTextContent('Left out: 1 comment, 1 tracked change, 1 footnote, 1 image.');
+  });
+
+  it('an unreadable .docx is reported', async () => {
+    await open();
+    upload('Import a manuscript', file('nope', 'bad.docx'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('That Word file could not be read.');
+  });
+
+  it('an unsupported file type is refused with the accepted types named', async () => {
+    await open();
+    upload('Import a manuscript', file('x', 'pic.png'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'That file type is not supported. Use .md, .markdown, .txt or .docx.',
+    );
+  });
+
+  it('a file with nothing to import adds nothing', async () => {
+    await open();
+    upload('Import a manuscript', file('\n\n', 'empty.md'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nothing to import was found in that file.');
+    expect((await store.loadManifest(pid)).binder).toHaveLength(0);
+  });
+
+  it('shows Importing… and disables the input while it runs', async () => {
+    await open();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const f = file('# One\n\nA.', 'a.md');
+    f.text = async () => {
+      await gate;
+      return '# One\n\nA.';
+    };
+    upload('Import a manuscript', f);
+    expect(await screen.findByText('Importing…')).toBeVisible();
+    expect(screen.getByLabelText('Import a manuscript')).toBeDisabled();
+    release();
+    expect(await screen.findByText('Imported 1 chapter, 1 scene, 1 word.')).toBeVisible();
+    expect(screen.getByLabelText('Import a manuscript')).toBeEnabled();
+  });
+
+  it('reports an unexpected failure', async () => {
+    await open();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const f = file('# One\n\nA.', 'a.md');
+    f.text = () => Promise.reject(new Error('boom'));
+    upload('Import a manuscript', f);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong. Nothing was imported.');
+  });
+});
