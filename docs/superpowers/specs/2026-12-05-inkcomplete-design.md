@@ -185,6 +185,20 @@ Each step is usable on its own and gets its own implementation plan.
 
 Markdown and DOCX files are imported into a new or existing project. Heading level 1 starts a chapter folder, level 2 starts a scene, and a line of `***` or `#` alone also starts a scene; with no level-2 headings each chapter becomes one scene. Italic, bold and scene breaks survive. Comments, tracked changes, footnotes and images are dropped, and the import summary says how many. *(Author's call.)*
 
+### Settings and key sync (steps 2 and 3)
+
+Decided by the owner on 2026-12-05. A new device should need only a sign-in to the writer's storage.
+
+- App settings are saved as a small file in the connected storage (on Google Drive, the hidden per-app folder) and loaded after sign-in.
+- The Claude API key is saved in the same place, always encrypted in the browser before it leaves the device.
+- The writer chooses how the key is unlocked on a device: a **passkey** or a **passphrase**. Setting up a passkey always also sets a passphrase, which is the backup where passkeys are unavailable or lost.
+- Once unlocked, the device remembers the key locally. Forgetting the passphrase means entering the key again; nothing else is lost.
+- Local-disk storage has no sign-in, so settings travel with the zip export; the key is never written into a zip.
+
+### Stand-alone desktop version (later)
+
+The same static build can be wrapped as a desktop app (Electron or similar). Step 1 already makes the web app installable from the browser as an offline window, so a wrapper is a packaging step with no change to the core. It is not scheduled.
+
 ## 8. Left to the builder
 
 - Component structure, state management, styling approach.
