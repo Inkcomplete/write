@@ -6,26 +6,37 @@ import { OpenBook } from './ImportExport';
 import { bookHref, navigate } from './router';
 import type { ProjectSummary } from '../store/projectStore';
 
+const SAVE_FAILED = 'Could not save on this device. Your browser may be out of space or blocking storage.';
+const READ_FAILED = 'Could not read your books from this device.';
+
 export default function ProjectList() {
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [title, setTitle] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<ProjectSummary | null>(null);
+  const [storageError, setStorageError] = useState<string | null>(null);
   const trigger = useRef<HTMLElement | null>(null);
 
-  const refresh = useCallback(async () => {
-    setProjects(await getStore().listProjects());
+  /** Reads the list; on failure shows why instead of an empty or stale list. */
+  const load = useCallback(async (isLive: () => boolean = () => true) => {
+    try {
+      const p = await getStore().listProjects();
+      if (isLive()) setProjects(p);
+    } catch (e) {
+      console.error(e);
+      if (!isLive()) return;
+      setProjects(null);
+      setStorageError(READ_FAILED);
+    }
   }, []);
 
   useEffect(() => {
     let live = true;
-    getStore()
-      .listProjects()
-      .then((p) => live && setProjects(p));
+    void load(() => live);
     return () => {
       live = false;
     };
-  }, []);
+  }, [load]);
 
   const create = async (e: FormEvent) => {
     e.preventDefault();
@@ -35,9 +46,15 @@ export default function ProjectList() {
       return;
     }
     setError(null);
+    setStorageError(null);
     askToKeepStorage();
-    const m = await getStore().createProject(trimmed, 'novel');
-    navigate(bookHref(m.id));
+    try {
+      const m = await getStore().createProject(trimmed, 'novel');
+      navigate(bookHref(m.id));
+    } catch (err) {
+      console.error(err);
+      setStorageError(SAVE_FAILED);
+    }
   };
 
   const closeDialog = () => {
@@ -47,9 +64,17 @@ export default function ProjectList() {
 
   const confirmDelete = async () => {
     if (!pending) return;
-    await getStore().deleteProject(pending.id);
+    setStorageError(null);
+    try {
+      await getStore().deleteProject(pending.id);
+    } catch (err) {
+      console.error(err);
+      setStorageError(SAVE_FAILED);
+      closeDialog();
+      return;
+    }
     setPending(null);
-    await refresh();
+    await load();
     document.getElementById('book-title')?.focus();
   };
 
@@ -67,10 +92,15 @@ export default function ProjectList() {
         />
         <button type="submit">Create book</button>
       </form>
-      <OpenBook onAdded={refresh} />
+      <OpenBook onAdded={load} />
       {error && (
         <p role="alert" id="book-title-error" className="error">
           {error}
+        </p>
+      )}
+      {storageError && (
+        <p role="alert" className="error">
+          {storageError}
         </p>
       )}
       {projects && projects.length === 0 && <p>No books on this device yet.</p>}

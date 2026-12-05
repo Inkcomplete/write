@@ -20,6 +20,7 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   setStore(null);
+  vi.restoreAllMocks();
 });
 
 describe('App', () => {
@@ -108,6 +109,43 @@ describe('App', () => {
     expect(screen.getByRole('link', { name: /Other/ })).toBeVisible();
     expect((await store.listProjects()).map((p) => p.title)).toEqual(['Other']);
     expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('says so when the books cannot be read, instead of claiming there are none', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'listProjects').mockRejectedValue(new Error('broken'));
+    render(<App />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not read your books from this device.');
+    expect(screen.queryByText('No books on this device yet.')).toBeNull();
+  });
+
+  it('says so when a book cannot be created, and stays on the home screen', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'createProject').mockRejectedValue(new Error('QuotaExceededError'));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.type(await screen.findByLabelText('Book title'), 'Too Big');
+    await user.click(screen.getByRole('button', { name: 'Create book' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not save on this device. Your browser may be out of space or blocking storage.',
+    );
+    expect(location.hash).toBe('');
+    expect(screen.getByText('No books on this device yet.')).toBeVisible();
+  });
+
+  it('says so when a book cannot be deleted, closes the dialog and keeps the book listed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await store.createProject('The Salt Road', 'novel');
+    vi.spyOn(store, 'deleteProject').mockRejectedValue(new Error('blocked'));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete book' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not save on this device. Your browser may be out of space or blocking storage.',
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('link', { name: /The Salt Road/ })).toBeVisible();
   });
 
   it('Escape cancels the dialog and returns focus to the trigger', async () => {
