@@ -58,15 +58,46 @@ function loadGisScript(): Promise<GisApi> {
   return scriptPromise;
 }
 
-/** Google access token for Drive via the token model. The token is kept in memory only. */
+/** An AuthRequiredError that says why Google sign-in failed, so the UI can word it. */
+export class GoogleAuthRequiredError extends AuthRequiredError {
+  constructor(
+    message: string,
+    /** Google's error_callback type (popup_failed_to_open, popup_closed, unknown), or a short code. */
+    readonly reason: string,
+  ) {
+    super(message);
+  }
+}
+
+interface InFlight {
+  promise: Promise<string>;
+  interactive: boolean;
+  generation: number;
+}
+
+const SIGN_OUT_TIMEOUT_MS = 5_000;
+
+/**
+ * Google access token for Drive via the token model. The token is kept in memory only.
+ *
+ * The token model has no true silent refresh; a token lasts about an hour, after which the writer may
+ * need to press Sign in once. Edits keep saving on the device meanwhile.
+ *
+ * `getToken(false)` and `getToken(true)` ask Google the same way (prompt ''): no account chooser or
+ * consent when already granted, the needed screens otherwise. The difference is only that
+ * `getToken(false)` may be blocked by the popup blocker when it is not called from a user gesture.
+ * Any failure of it is an AuthRequiredError, and callers then show the sign-in button.
+ */
 export class GoogleAuth {
   private token: string | null = null;
-  private expiresAt = 0;
+  private expiry = 0;
   private scopes: string[] = [];
   private client: GisTokenClient | null = null;
   private api: GisApi | null = null;
-  private inFlight: Promise<string> | null = null;
-  private waiter: Waiter | null = null;
+  private inFlight: InFlight | null = null;
+  private waiter: (Waiter & { generation: number }) | null = null;
+  private generation = 0;
+  private needConsent = false;
 
   constructor(
     private readonly clientId: string,
@@ -82,22 +113,48 @@ export class GoogleAuth {
     return [...this.scopes];
   }
 
+  /** When the current token lapses (ms since epoch), or null without a token. */
+  expiresAt(): number | null {
+    return this.token ? this.expiry : null;
+  }
+
   getToken(interactive: boolean): Promise<string> {
     if (!this.isConfigured()) {
       return Promise.reject(new AuthRequiredError('Google Drive is not set up on this copy of Inkcomplete.'));
     }
-    if (this.token && Date.now() < this.expiresAt - EXPIRY_MARGIN_MS) {
+    if (this.token && Date.now() < this.expiry - EXPIRY_MARGIN_MS) {
       return Promise.resolve(this.token);
     }
-    this.inFlight ??= this.request(interactive).finally(() => {
-      this.inFlight = null;
-    });
-    return this.inFlight;
+    const current = this.inFlight;
+    if (current && current.generation !== this.generation) {
+      // Invalidated while in flight: that response will be discarded, so wait for it and ask again.
+      return current.promise.catch(() => undefined).then(() => this.getToken(interactive));
+    }
+    if (current) {
+      if (interactive && !current.interactive) {
+        // Do not inherit a failure of a non-interactive attempt; try again interactively.
+        return current.promise.catch((error: unknown) => {
+          if (error instanceof AuthRequiredError) return this.getToken(true);
+          throw error;
+        });
+      }
+      return current.promise;
+    }
+    const entry: InFlight = {
+      interactive,
+      generation: this.generation,
+      promise: this.request(this.generation).finally(() => {
+        if (this.inFlight === entry) this.inFlight = null;
+      }),
+    };
+    this.inFlight = entry;
+    return entry.promise;
   }
 
   invalidate(): void {
+    this.generation += 1;
     this.token = null;
-    this.expiresAt = 0;
+    this.expiry = 0;
     this.scopes = [];
   }
 
@@ -106,37 +163,52 @@ export class GoogleAuth {
     this.invalidate();
     if (token && this.api) {
       const api = this.api;
-      await new Promise<void>((resolve) => api.revoke(token, resolve));
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, SIGN_OUT_TIMEOUT_MS);
+        api.revoke(token, () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
     }
   }
 
-  private async request(interactive: boolean): Promise<string> {
+  private async request(generation: number): Promise<string> {
     const api = (this.api ??= await this.loadScript());
     this.client ??= api.initTokenClient({
       client_id: this.clientId,
       scope: `${DRIVE_FILE_SCOPE} ${DRIVE_APPDATA_SCOPE}`,
       callback: (response) => this.onResponse(api, response),
-      error_callback: () =>
-        this.settle(new AuthRequiredError('Google sign-in was closed or blocked. Sign in to keep saving.')),
+      error_callback: (error) =>
+        this.settle(
+          new GoogleAuthRequiredError('Google sign-in was closed or blocked. Sign in to keep saving.', error.type),
+        ),
     });
     const client = this.client;
+    const prompt = this.needConsent ? 'consent' : '';
     return new Promise<string>((resolve, reject) => {
-      this.waiter = { resolve, reject };
-      client.requestAccessToken({ prompt: interactive ? 'consent' : '' });
+      this.waiter = { resolve, reject, generation };
+      client.requestAccessToken({ prompt });
     });
   }
 
   private onResponse(api: GisApi, response: GisTokenResponse): void {
+    if (this.waiter && this.waiter.generation !== this.generation) {
+      this.settle(new GoogleAuthRequiredError('The sign-in was cancelled. Sign in to keep saving.', 'invalidated'));
+      return;
+    }
     if (response.error || !response.access_token) {
-      this.settle(new AuthRequiredError('Google needs you to sign in again.'));
+      this.settle(new GoogleAuthRequiredError('Google needs you to sign in again.', response.error ?? 'no_token'));
       return;
     }
     if (!api.hasGrantedAllScopes(response, DRIVE_FILE_SCOPE)) {
-      this.settle(new AuthRequiredError('Google Drive access was not granted.'));
+      this.needConsent = true; // ask again with the consent screen next time
+      this.settle(new GoogleAuthRequiredError('Google Drive access was not granted.', 'missing_scope'));
       return;
     }
+    this.needConsent = false;
     this.token = response.access_token;
-    this.expiresAt = Date.now() + Number(response.expires_in) * 1000;
+    this.expiry = Date.now() + Number(response.expires_in) * 1000;
     this.scopes = (response.scope ?? '').split(' ').filter(Boolean);
     this.settle(response.access_token);
   }

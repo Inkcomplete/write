@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GoogleAuth, GIS_SCRIPT_URL, type GisApi, type GisTokenResponse } from './googleAuth';
+import { GoogleAuth, GoogleAuthRequiredError, GIS_SCRIPT_URL, type GisApi, type GisTokenResponse } from './googleAuth';
 import { AuthRequiredError, OfflineError } from './types';
 
 const DRIVE_FILE = 'https://www.googleapis.com/auth/drive.file';
@@ -96,10 +96,85 @@ describe('GoogleAuth', () => {
     await expect(auth.getToken(false)).rejects.toBeInstanceOf(AuthRequiredError);
   });
 
-  it('getToken(true) opens the consent prompt', async () => {
+  it('getToken(true) also uses prompt "", and consent is used only after a response that lacked drive.file', async () => {
     const { auth, fake } = setup();
     await auth.getToken(true);
-    expect(fake.requests[0]).toEqual({ prompt: 'consent' });
+    expect(fake.requests[0]).toEqual({ prompt: '' });
+    auth.invalidate();
+    fake.setRespond((_r, cb) => cb({ access_token: SECRET, expires_in: '3600', scope: DRIVE_APPDATA }));
+    await expect(auth.getToken(true)).rejects.toBeInstanceOf(AuthRequiredError);
+    fake.setRespond((_r, cb) => cb({ access_token: SECRET, expires_in: '3600', scope: BOTH }));
+    await auth.getToken(true);
+    expect(fake.requests.map((r) => r.prompt)).toEqual(['', '', 'consent']);
+    auth.invalidate();
+    await auth.getToken(true);
+    expect(fake.requests[3]).toEqual({ prompt: '' });
+  });
+
+  it('an interactive call joining a failing non-interactive request starts its own request', async () => {
+    const { auth, fake } = setup();
+    let n = 0;
+    fake.setRespond((_r, cb, err) => {
+      n += 1;
+      if (n === 1) err({ type: 'popup_failed_to_open' });
+      else cb({ access_token: SECRET, expires_in: '3600', scope: BOTH });
+    });
+    const silent = auth.getToken(false);
+    const interactive = auth.getToken(true);
+    await expect(silent).rejects.toBeInstanceOf(AuthRequiredError);
+    await expect(interactive).resolves.toBe(SECRET);
+    expect(fake.requests).toHaveLength(2);
+  });
+
+  it('keeps Google\'s error type as reason on the AuthRequiredError', async () => {
+    const { auth, fake } = setup();
+    fake.setRespond((_r, _cb, err) => err({ type: 'popup_failed_to_open' }));
+    const e = await auth.getToken(false).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(GoogleAuthRequiredError);
+    expect((e as GoogleAuthRequiredError).reason).toBe('popup_failed_to_open');
+  });
+
+  it('a response arriving after invalidate() is not cached, and a later getToken asks again', async () => {
+    const { auth, fake } = setup();
+    let pending: ((t: GisTokenResponse) => void) | undefined;
+    fake.setRespond((_r, cb) => {
+      if (!pending) pending = cb;
+      else cb({ access_token: 'second', expires_in: '3600', scope: BOTH });
+    });
+    const first = auth.getToken(true);
+    await vi.waitFor(() => expect(pending).toBeDefined());
+    auth.invalidate();
+    const second = auth.getToken(true);
+    pending!({ access_token: 'stale', expires_in: '3600', scope: BOTH });
+    await expect(first).rejects.toBeInstanceOf(AuthRequiredError);
+    await expect(second).resolves.toBe('second');
+    expect(auth.expiresAt()).not.toBeNull();
+  });
+
+  it('expiresAt is null without a token and the expiry time with one', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
+    const { auth } = setup();
+    expect(auth.expiresAt()).toBeNull();
+    await auth.getToken(true);
+    expect(auth.expiresAt()).toBe(1_000_000 + 3600_000);
+    auth.invalidate();
+    expect(auth.expiresAt()).toBeNull();
+  });
+
+  it('signOut clears the token first and resolves after 5 s if Google never calls back', async () => {
+    vi.useFakeTimers();
+    const { auth, fake } = setup();
+    await auth.getToken(true);
+    fake.api.revoke = () => undefined;
+    const done = vi.fn();
+    const p = auth.signOut().then(done);
+    expect(auth.expiresAt()).toBeNull();
+    await vi.advanceTimersByTimeAsync(4_900);
+    expect(done).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+    await p;
+    expect(done).toHaveBeenCalled();
   });
 
   it('invalidate() forces the next getToken to fetch a new token', async () => {
