@@ -1037,3 +1037,37 @@ describe('over Google Drive while one device’s search lags', () => {
     expect(conflict?.remoteText).toContain('Newer words from A.');
   });
 });
+
+describe('a Drive duplicate with this device’s text', () => {
+  it('keeps this device’s newer text in the trash when an older copy wins as newest, once', async () => {
+    const drive = fakeDrive();
+    const store = new ProjectStore(`drive-dup-${Date.now()}-${n++}`);
+    await store.open();
+    const m = await store.createProject('Duplicated', 'novel');
+    const provider = new GDriveProvider(drive.auth(), drive.fetch, {
+      sleep: async () => {},
+      onDuplicate: async (report) => {
+        for (const text of report.differingTexts) await store.keepDuplicateCopy(m.id, text);
+      },
+    });
+    await provider.connect();
+    const scene = await store.createScene(m.id, null, 'One');
+    await store.writeScene(m.id, scene, 'Older words on B.');
+    await linkProject(store, provider, m.id);
+    await store.writeScene(m.id, scene, 'Newer words on A.');
+    await syncOnce(store, provider, m.id);
+
+    // Another device (an older build, or one reloaded while its search lagged) adds a newer-dated copy with older text.
+    const mine = [...drive.files.values()].find((f) => f.name === `${scene.id}.md`)!;
+    drive.addFile({ name: mine.name, parents: [...mine.parents] }, drive.textOf(mine.id).replace('Newer words on A.', 'Older words on B.'));
+
+    const trash = async () => (await store.listFiles(m.id)).filter((f) => f.path.startsWith('trash/'));
+    await syncOnce(store, provider, m.id);
+    expect(await trash()).toHaveLength(1);
+    expect((await trash())[0]!.text).toContain('Newer words on A.');
+    expect((await trash())[0]!.text).toContain('title: One (duplicate in Google Drive)');
+
+    await syncOnce(store, provider, m.id);
+    expect(await trash()).toHaveLength(1);
+  });
+});

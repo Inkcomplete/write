@@ -581,18 +581,17 @@ describe('ProjectStore sync support', () => {
     expect(trash[0]!.text).toContain('title: One (this device)');
   });
 
-  it('keepDuplicateCopy keeps a Drive duplicate in the trash unless the book already holds its words', async () => {
+  it('keepDuplicateCopy keeps a Drive duplicate in the trash, even with the scene’s current words, once', async () => {
     const { store } = await fresh();
     const { m, s } = await bookWithScene(store);
     await store.writeScene(m.id, { ...s, title: 'One' }, 'current words');
-    await store.keepDuplicateCopy(m.id, serializeSceneFile({ ...s, title: 'One' }, 'current words'));
-    expect((await store.listFiles(m.id)).filter((f) => f.path.startsWith('trash/'))).toHaveLength(0);
-    const other = serializeSceneFile({ ...s, title: 'One' }, 'words only in the duplicate');
-    await store.keepDuplicateCopy(m.id, other);
-    await store.keepDuplicateCopy(m.id, other);
+    // The scene's words may be about to be replaced by the copy Drive uses: keep them.
+    const current = serializeSceneFile({ ...s, title: 'One' }, 'current words');
+    await store.keepDuplicateCopy(m.id, current);
+    await store.keepDuplicateCopy(m.id, current);
     const trash = (await store.listFiles(m.id)).filter((f) => f.path.startsWith('trash/'));
     expect(trash).toHaveLength(1);
-    expect(trash[0]!.text).toContain('words only in the duplicate');
+    expect(trash[0]!.text).toContain('current words');
     expect(trash[0]!.text).toContain('title: One (duplicate in Google Drive)');
   });
 
