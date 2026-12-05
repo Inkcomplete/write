@@ -73,7 +73,7 @@ The end-to-end tests need a Chromium for Playwright (`npx playwright install chr
 
 ## Support
 
-Inkcomplete is free. If it helps you write (or procrastinate), you can [buy me a coffee](https://paypal.me/awasen).
+Inkcomplete is free. If it helps you write (or procrastinate), you can [buy me a coffee](https://paypal.me/awasen). I promise to write at least ten words of my own book for every donation. I need a lot of coffee, too.
 
 ## Licence
 
