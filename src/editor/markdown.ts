@@ -53,12 +53,12 @@ function tokenise(line: string): Token[] {
       } else {
         const prev = i > 0 ? line[i - 1] : '';
         const next = j < line.length ? line[j] : '';
-        // Asterisks pair leniently (the writer puts them next to spaces inside
-        // marks); underscores follow the usual no-intra-word rule.
+        // An opener needs a non-space after it, a closer a non-space before it.
+        // Underscores also follow the no-intra-word rule.
         const word = (ch: string) => ch !== '' && ALNUM.test(ch);
         const space = (ch: string) => ch === '' || SPACE.test(ch);
-        const canOpen = c === '*' ? next !== '' : !space(next) && !word(prev);
-        const canClose = c === '*' ? prev !== '' : !space(prev) && !word(next);
+        const canOpen = !space(next) && (c === '*' || !word(prev));
+        const canClose = !space(prev) && (c === '*' || !word(next));
         flush();
         const units: Mark[] = n === 1 ? ['italic'] : n === 2 ? ['bold'] : ['bold', 'italic'];
         for (const mark of units) {
@@ -154,9 +154,19 @@ function runsOf(paragraph: JSONContent): Run[] {
     const types = (node.marks ?? []).map((m) => m.type);
     const bold = types.includes('bold');
     const italic = types.includes('italic');
-    const last = runs[runs.length - 1];
-    if (last && last.bold === bold && last.italic === italic) last.text += text;
-    else runs.push({ text, bold, italic });
+    // Whitespace at the edge of a marked run is written outside the mark.
+    const [, lead, core, trail] = /^([ \t]*)([\s\S]*?)([ \t]*)$/.exec(text)!;
+    const plain = (t: string): Run => ({ text: t, bold: false, italic: false });
+    const parts: Run[] =
+      core && (bold || italic)
+        ? [plain(lead), { text: core, bold, italic }, plain(trail)]
+        : [{ text, bold: false, italic: false }];
+    for (const part of parts) {
+      if (!part.text) continue;
+      const last = runs[runs.length - 1];
+      if (last && last.bold === part.bold && last.italic === part.italic) last.text += part.text;
+      else runs.push(part);
+    }
   }
   return runs;
 }

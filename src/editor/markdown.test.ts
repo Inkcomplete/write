@@ -50,6 +50,18 @@ describe('markdown round trip', () => {
   it('leaves unmatched markers as literal text', () =>
     expect(mdToDoc('a * b ** c')).toEqual(doc(p(t('a * b ** c')))));
 
+  it('does not pair markers that are surrounded by spaces', () => {
+    expect(mdToDoc('2 * 3 * 4')).toEqual(doc(p(t('2 * 3 * 4'))));
+    expect(mdToDoc('a ** b ** c')).toEqual(doc(p(t('a ** b ** c'))));
+  });
+
+  it('writes edge whitespace of a marked run outside the mark', () => {
+    const d = doc(p(t('x'), t(' a ', B), t('y')));
+    expect(docToMd(d)).toBe('x **a** y');
+    expect(mdToDoc('x **a** y')).toEqual(doc(p(t('x '), t('a', B), t(' y'))));
+    expect(docToMd(doc(p(t('x'), t(' ', B), t('y'))))).toBe('x y');
+  });
+
   it('writes a literal newline as a space', () =>
     expect(docToMd(doc(p(t('a\nb'))))).toBe('a b'));
 
@@ -74,16 +86,26 @@ describe('escapeInline', () => {
   ])('escapes %j', (input, out) => expect(escapeInline(input)).toBe(out));
 });
 
-// Normalise: merge adjacent text nodes with identical marks, drop empty text.
+// Normalise: strip marks from the edge whitespace of marked runs, merge adjacent
+// text nodes with identical marks, drop empty text.
 const norm = (d: JSONContent): JSONContent => ({
   type: 'doc',
   content: (d.content ?? []).map((para) => {
     const out: JSONContent[] = [];
-    for (const n of para.content ?? []) {
-      if (!n.text) continue;
+    const push = (n: JSONContent) => {
+      if (!n.text) return;
       const last = out[out.length - 1];
       if (last && JSON.stringify(last.marks) === JSON.stringify(n.marks)) last.text += n.text;
       else out.push({ ...n });
+    };
+    for (const n of para.content ?? []) {
+      const m = /^([ \t]*)([\s\S]*?)([ \t]*)$/.exec(n.text ?? '')!;
+      if (!n.marks || !m[2]) push({ type: 'text', text: n.text, ...(m[2] && n.marks ? { marks: n.marks } : {}) });
+      else {
+        push({ type: 'text', text: m[1] });
+        push({ ...n, text: m[2] });
+        push({ type: 'text', text: m[3] });
+      }
     }
     return out.length ? { type: 'paragraph', content: out } : { type: 'paragraph' };
   }),
