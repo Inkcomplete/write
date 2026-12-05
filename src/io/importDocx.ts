@@ -1,6 +1,6 @@
 import mammoth from 'mammoth/mammoth.browser';
 import { unzipSync, strFromU8 } from 'fflate';
-import { escapeInline } from '../editor/markdown';
+import { docToMd } from '../editor/markdown';
 import type { Block } from './splitManuscript';
 
 export interface Dropped {
@@ -33,19 +33,28 @@ function countDropped(data: ArrayBuffer): Dropped {
   };
 }
 
-function inline(node: Node): string {
-  if (node.nodeType === Node.TEXT_NODE) return escapeInline(node.textContent ?? '');
-  if (node.nodeType !== Node.ELEMENT_NODE) return '';
+type TextNode = { type: 'text'; text: string; marks?: { type: 'bold' | 'italic' }[] };
+
+/** Inline HTML to editor text nodes; the editor's serialiser decides how to write the Markdown. */
+function inlineNodes(node: Node, bold = false, italic = false): TextNode[] {
+  if (node.nodeType === Node.TEXT_NODE) {
+    const text = node.textContent ?? '';
+    if (!text) return [];
+    const marks = [...(bold ? [{ type: 'bold' as const }] : []), ...(italic ? [{ type: 'italic' as const }] : [])];
+    return [marks.length ? { type: 'text', text, marks } : { type: 'text', text }];
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return [];
   const el = node as Element;
   const tag = el.tagName.toLowerCase();
-  if (tag === 'img') return '';
-  if (tag === 'br') return ' ';
-  const inner = Array.from(el.childNodes).map(inline).join('');
-  const mark = tag === 'em' || tag === 'i' ? '*' : tag === 'strong' || tag === 'b' ? '**' : '';
-  if (!mark) return inner;
-  // Whitespace at the edge of a run stays outside the marks so the Markdown still parses.
-  const [, lead, core, trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner)!;
-  return core ? `${lead}${mark}${core}${mark}${trail}` : inner;
+  if (tag === 'img') return [];
+  if (tag === 'br') return [{ type: 'text', text: ' ' }];
+  const b = bold || tag === 'strong' || tag === 'b';
+  const i = italic || tag === 'em' || tag === 'i';
+  return Array.from(el.childNodes).flatMap((c) => inlineNodes(c, b, i));
+}
+
+function inline(el: Element): string {
+  return docToMd({ type: 'doc', content: [{ type: 'paragraph', content: inlineNodes(el) }] });
 }
 
 const BLOCK_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'li']);
@@ -76,15 +85,20 @@ function removeFootnotes(root: Element): void {
   }
 }
 
+/** Walks mammoth's HTML into blocks. Exported for tests. */
+export function htmlToBlocks(html: string): Block[] {
+  const root = new DOMParser().parseFromString(html, 'text/html').body;
+  removeFootnotes(root);
+  const blocks: Block[] = [];
+  collect(root, blocks);
+  return blocks;
+}
+
 export async function docxToBlocks(data: ArrayBuffer): Promise<{ blocks: Block[]; dropped: Dropped }> {
   const dropped = countDropped(data);
   // JSZip (inside mammoth) recognises ArrayBuffers by realm-bound instanceof, which fails for buffers
   // created in another realm (jsdom tests); a Uint8Array view is accepted everywhere.
   const input = { arrayBuffer: new Uint8Array(data) as unknown as ArrayBuffer };
   const { value } = await mammoth.convertToHtml(input, { styleMap: STYLE_MAP });
-  const root = new DOMParser().parseFromString(value, 'text/html').body;
-  removeFootnotes(root);
-  const blocks: Block[] = [];
-  collect(root, blocks);
-  return { blocks, dropped };
+  return { blocks: htmlToBlocks(value), dropped };
 }
