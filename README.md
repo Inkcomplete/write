@@ -22,6 +22,12 @@ I'm sure the writing will get done as soon as the tool is perfected.
 
 Inkcomplete is a free, open-source writing studio that runs in your browser. In this release your books are stored on your own device, in the browser's own storage. It works offline once it has loaded once. There is no account and no server: the app makes no network requests beyond its own static files.
 
+## Your books are yours
+
+Your books are stored in your own storage and nowhere else: in your browser on your own computer, in a folder on your computer, or in your own Google Drive or OneDrive. You choose which.
+
+Inkcomplete has no server and no accounts of its own, so nobody but you has access to your books. We cannot read them, because they never reach us. If you keep a book in Google Drive or OneDrive, it sits in your account there, under that company's terms, like any other file of yours. If you turn on Claude, the text it works on is sent to Anthropic with your own key, and only then.
+
 ## Get going
 
 ### Use it
