@@ -309,7 +309,7 @@ it('the panel can be collapsed and remembers that per device', ...);
 it('at 390 px it is reachable through a real "Assistant" button with aria-expanded', ...);
 ```
 
-- [ ] **Step 2: Run** — FAIL. **Step 3: Implement** in the design tokens of the existing UI, as in the UI reference's assistant column. The panel's header and its idle states show the assistant mascot `docs/brand/assistant-troll.svg` (copy it to `public/assistant.svg`; decorative, `alt=""`), and the "Ask Claude" field shows it small beside the input. **Step 4: Run** — PASS. **Step 5: Commit** `feat: assistant panel`.
+- [ ] **Step 2: Run** — FAIL. **Step 3: Implement** in the design tokens of the existing UI, as in the UI reference's assistant column. The panel's header and its idle states show the assistant mascot `docs/brand/assistant.svg` (copy it to `public/assistant.svg`; decorative, `alt=""`), and the "Ask Claude" field shows it small beside the input. **Step 4: Run** — PASS. **Step 5: Commit** `feat: assistant panel`.
 
 ### Task 8: Fix as you type
 
