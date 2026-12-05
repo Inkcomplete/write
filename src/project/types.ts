@@ -1,0 +1,37 @@
+export type ProjectKind = 'novel' | 'screenplay';
+export type FolderLevel = 'act' | 'part' | 'chapter';
+export type SceneStatus = 'to-write' | 'outline' | 'first-draft' | 'revised' | 'final';
+
+export type BinderNode =
+  | { id: string; type: 'folder'; title: string; level?: FolderLevel; children: BinderNode[] }
+  | { id: string; type: 'scene' };
+
+export interface PlotLine {
+  id: string;
+  title: string;
+}
+
+export interface Manifest {
+  formatVersion: 1;
+  id: string;
+  title: string;
+  kind: ProjectKind;
+  binder: BinderNode[];
+  plotLines: PlotLine[];
+  cells: Record<string, string>;
+  beatTemplate: string | null;
+}
+
+export interface SceneMeta {
+  id: string;
+  title: string;
+  synopsis: string;
+  status: SceneStatus;
+  pov: string;
+  place: string;
+  wordTarget: number | null;
+  updated: string;
+  facts: string[];
+}
+
+export const SCENE_STATUSES: readonly SceneStatus[] = ['to-write', 'outline', 'first-draft', 'revised', 'final'];
