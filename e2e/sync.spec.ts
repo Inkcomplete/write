@@ -1,0 +1,542 @@
+// Two devices syncing one book through Google Drive. Each device is its own browser context;
+// Google is faked at the network level (helpers/fakeGoogle.ts), one fake Drive for both.
+//
+// Timing: the app pushes 5 s after typing stops and pulls on focus, on coming back online and
+// every 2 minutes. Nothing here sleeps. A push is brought forward with Playwright's clock
+// (`page.clock.fastForward`, the product timers unchanged); a pull is caused by the window
+// regaining focus (a `focus` event on the window, which is what the app listens for).
+import { expect, test as base, type Page } from '@playwright/test';
+import { FakeGoogle } from './helpers/fakeGoogle';
+
+const test = base.extend<{ google: FakeGoogle }>({
+  google: async ({ browser }, use) => {
+    const google = new FakeGoogle(browser);
+    await use(google);
+    await google.close();
+  },
+});
+
+const SAVED = 'Saved to Google Drive';
+
+function status(page: Page) {
+  return page.locator('.topbar-actions > .topbar-status:not(.error), .topbar-actions > .topbar-status-action');
+}
+
+function binder(page: Page) {
+  return page.getByRole('navigation', { name: 'Binder' });
+}
+
+async function newBook(page: Page, title: string) {
+  await page.goto('./');
+  await page.getByLabel('Book title').fill(title);
+  await page.getByRole('button', { name: 'Create book' }).click();
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+}
+
+/** Adds a scene, names it and types its text. */
+async function addScene(page: Page, title: string, text: string) {
+  const before = page.url();
+  await page.getByRole('button', { name: 'Add scene' }).click();
+  await expect(page).not.toHaveURL(before);
+  await expect(page.getByLabel('Scene text')).toBeVisible();
+  await page.getByLabel('Scene title').fill(title);
+  await page.getByLabel('Scene text').click();
+  await page.keyboard.type(text);
+  await expect(binder(page).getByRole('link', { name: title })).toBeVisible();
+}
+
+async function openScene(page: Page, title: string) {
+  await binder(page).getByRole('link', { name: title }).click();
+  await expect(page.getByLabel('Scene title')).toHaveValue(title);
+}
+
+/** From the book: Storage → Use Google Drive, then back to the book. */
+async function linkToDrive(page: Page) {
+  await page.getByRole('link', { name: 'Storage' }).click();
+  await page.getByRole('button', { name: 'Use Google Drive' }).click();
+  await expect(page.getByRole('status')).toHaveText('This book is now saved to Google Drive.');
+  await page.goBack();
+  await expect(binder(page)).toBeVisible();
+  await expect(status(page)).toHaveText(SAVED);
+}
+
+/** On the home screen's "Open a book from storage": opens a book kept in Google Drive. */
+async function openFromDrive(page: Page, title: string) {
+  await page.goto('./#/storage');
+  await page.getByRole('button', { name: 'Look in Google Drive' }).click();
+  await page.getByRole('button', { name: `Open ${title}` }).click();
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await expect(binder(page)).toBeVisible();
+  await expect(status(page)).toHaveText(SAVED);
+}
+
+/** Brings the 5 s push forward and waits until the device says it is saved. */
+async function pushNow(page: Page) {
+  await page.clock.fastForward(5_000);
+  await expect(status(page)).toHaveText(SAVED);
+}
+
+/** The window regains focus: the app pulls. */
+async function regainFocus(page: Page) {
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+}
+
+/** Texts of every scene file in the book's Drive folder. */
+function driveScenes(google: FakeGoogle, title: string): string[] {
+  return [...google.book(title)].filter(([path]) => path.startsWith('manuscript/')).map(([, text]) => text);
+}
+
+async function twoDevicesWithBook(google: FakeGoogle, title: string, scenes: Array<[string, string]>) {
+  const a = await google.device('A');
+  const b = await google.device('B');
+  await newBook(a.page, title);
+  for (const [name, text] of scenes) await addScene(a.page, name, text);
+  await linkToDrive(a.page);
+  await openFromDrive(b.page, title);
+  return { a, b };
+}
+
+test('a book written on device A opens on device B with the same text', async ({ google }) => {
+  const { b } = await twoDevicesWithBook(google, 'The Salt Road', [
+    ['Dawn', 'The crossing took longer.'],
+    ['Dusk', 'Nobody spoke at the ford.'],
+  ]);
+  expect(driveScenes(google, 'The Salt Road').join('\n')).toContain('The crossing took longer.');
+  await openScene(b.page, 'Dawn');
+  await expect(b.page.getByLabel('Scene text')).toHaveText('The crossing took longer.');
+  await openScene(b.page, 'Dusk');
+  await expect(b.page.getByLabel('Scene text')).toHaveText('Nobody spoke at the ford.');
+});
+
+test('no request leaves the app before Drive is chosen', async ({ google }) => {
+  const a = await google.device('A');
+  const page = a.page;
+  await newBook(page, 'Quiet Book');
+  await addScene(page, 'Alone', 'Nothing goes out.');
+  await page.getByRole('link', { name: 'Storage' }).click();
+  await expect(page.getByRole('heading', { name: 'Where this book is kept' })).toBeVisible();
+  await page.getByRole('link', { name: 'All books' }).click();
+  await page.getByRole('link', { name: 'Open a book from storage' }).click();
+  await expect(page.getByRole('heading', { name: 'Open a book from storage' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Open a book from storage' })).toBeVisible();
+  const away = (urls: string[]) => urls.filter((u) => new URL(u).origin !== 'http://localhost:4173');
+  expect(away(a.requested)).toEqual([]);
+
+  // Choosing Google Drive talks to Google's two hosts and nothing else.
+  await page.goto('./');
+  await page.getByRole('link', { name: /Quiet Book/ }).click();
+  await linkToDrive(page);
+  expect(google.clientIds, 'the test build signs in with the test client id').toEqual(['test']);
+  const hosts = new Set(away(a.requested).map((u) => new URL(u).host));
+  expect([...hosts].sort()).toEqual(['accounts.google.com', 'www.googleapis.com']);
+});
+
+/** Every scene's title and text on this device, read by opening each scene from the binder. */
+async function sceneTexts(page: Page): Promise<Array<{ title: string; text: string }>> {
+  const titles = await binder(page).locator('a[data-row]').allTextContents();
+  const out: Array<{ title: string; text: string }> = [];
+  for (const title of titles) {
+    await binder(page).locator('a[data-row]').filter({ hasText: title }).first().click();
+    await expect(page.getByLabel('Scene title')).toHaveValue(title);
+    out.push({ title, text: (await page.getByLabel('Scene text').textContent()) ?? '' });
+  }
+  return out;
+}
+
+/** Types at the end of the open scene. */
+async function typeAtEnd(page: Page, text: string) {
+  await page.getByLabel('Scene text').click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type(text);
+}
+
+test('typing on A shows up on B after B regains focus', async ({ google }) => {
+  const { a, b } = await twoDevicesWithBook(google, 'Ferry', [['Crossing', 'First line.']]);
+  await openScene(b.page, 'Crossing');
+  await openScene(a.page, 'Crossing');
+  await typeAtEnd(a.page, ' Second line.');
+  await expect(status(a.page)).toHaveText('Saving…');
+  await pushNow(a.page);
+  expect(driveScenes(google, 'Ferry').join('\n')).toContain('First line. Second line.');
+
+  await regainFocus(b.page);
+  await expect(b.page.getByLabel('Scene text')).toHaveText('First line. Second line.');
+  await expect(status(b.page)).toHaveText(SAVED);
+});
+
+test('both offline, same scene edited, both back online: B shows "Needs your attention", Keep both leaves two scenes on both devices', async ({
+  google,
+}) => {
+  const a = await google.device('A');
+  const b = await google.device('B', { deviceScaleFactor: 2 });
+  await newBook(a.page, 'Storm');
+  await addScene(a.page, 'Harbour', 'The boats came in.');
+  await linkToDrive(a.page);
+  await openFromDrive(b.page, 'Storm');
+  await openScene(a.page, 'Harbour');
+  await openScene(b.page, 'Harbour');
+
+  await a.setOffline(true);
+  await b.setOffline(true);
+  await typeAtEnd(a.page, ' From the north.');
+  await a.page.clock.fastForward(5_000);
+  await expect(status(a.page)).toHaveText('Offline · 1 change waiting');
+  await typeAtEnd(b.page, ' From the south.');
+  await b.page.clock.fastForward(5_000);
+  await expect(status(b.page)).toHaveText('Offline · 1 change waiting');
+
+  await a.setOffline(false);
+  await expect(status(a.page)).toHaveText(SAVED);
+  await b.setOffline(false);
+  await expect(status(b.page)).toHaveText('Needs your attention');
+  // Neither text was lost: A's is in Drive, B's is still on B.
+  expect(driveScenes(google, 'Storm').join('\n')).toContain('The boats came in. From the north.');
+  await expect(b.page.getByLabel('Scene text')).toHaveText('The boats came in. From the south.');
+
+  await status(b.page).click();
+  await expect(b.page.getByRole('heading', { name: 'Needs your attention' })).toBeVisible();
+  await expect(b.page.getByRole('region', { name: 'Other device' })).toContainText('From the north.');
+  await b.page.screenshot({ path: 'docs/design-pass/storage-conflict.png', fullPage: true });
+  await b.page.getByRole('button', { name: 'Keep both' }).click();
+  await expect(b.page.getByText('Nothing needs your attention.')).toBeVisible();
+  await expect(status(b.page)).toHaveText(SAVED);
+
+  await regainFocus(a.page);
+  await expect(binder(a.page).locator('a[data-row]')).toHaveCount(2);
+  for (const device of [a, b]) {
+    if (device === b) await b.page.getByRole('link', { name: 'Back to the book' }).click();
+    const texts = (await sceneTexts(device.page)).map((s) => s.text).sort();
+    expect(texts, device.name).toEqual(['The boats came in. From the north.', 'The boats came in. From the south.']);
+  }
+  expect(driveScenes(google, 'Storm').sort()).toHaveLength(2);
+});
+
+test('token expiry on A shows "Sign in to keep saving"; signing in resumes and nothing is duplicated in Drive', async ({
+  google,
+}) => {
+  const { a, b } = await twoDevicesWithBook(google, 'Tide', [['Low water', 'Mud flats.']]);
+  await openScene(a.page, 'Low water');
+  await openScene(b.page, 'Low water');
+  const filesBefore = google.drive.files.size;
+
+  // The hour is up; the browser blocks the sign-in window Google would open without a click.
+  google.drive.expireTokens();
+  a.signIn = 'block';
+  await typeAtEnd(a.page, ' Gulls.');
+  await a.page.clock.fastForward(5_000);
+  await expect(status(a.page)).toHaveText('Sign in to keep saving');
+  await expect(a.page.getByLabel('Scene text')).toHaveText('Mud flats. Gulls.');
+
+  a.signIn = 'grant';
+  await status(a.page).click();
+  await expect(status(a.page)).toHaveText(SAVED);
+  expect(google.drive.files.size).toBe(filesBefore);
+  expect(google.duplicates()).toEqual([]);
+  expect(google.bookFolders()).toHaveLength(1);
+  expect(driveScenes(google, 'Tide')).toHaveLength(1);
+  expect(driveScenes(google, 'Tide')[0]).toContain('Mud flats. Gulls.');
+
+  await regainFocus(b.page);
+  await expect(b.page.getByLabel('Scene text')).toHaveText('Mud flats. Gulls.');
+});
+
+test('A closes the tab right after typing; after reopening, the text reaches B', async ({ google }) => {
+  const { a, b } = await twoDevicesWithBook(google, 'Last Light', [['Ending', 'The lamp went out.']]);
+  await openScene(b.page, 'Ending');
+  await openScene(a.page, 'Ending');
+  const url = a.page.url();
+  await typeAtEnd(a.page, ' Then dark.');
+  await a.page.close({ runBeforeUnload: true });
+
+  const again = await a.newPage();
+  await again.goto(url);
+  await expect(again.getByLabel('Scene text')).toHaveText('The lamp went out. Then dark.');
+  await expect.poll(() => driveScenes(google, 'Last Light').join('\n')).toContain('The lamp went out. Then dark.');
+  await expect(status(again)).toHaveText(SAVED);
+
+  await regainFocus(b.page);
+  await expect(b.page.getByLabel('Scene text')).toHaveText('The lamp went out. Then dark.');
+});
+
+/** Text whose contrast with what is behind it is below 4.5:1 (WCAG AA), visible and enabled. */
+async function lowContrast(page: Page) {
+  return page.evaluate(() => {
+    type C = { r: number; g: number; b: number; a: number };
+    const parse = (value: string): C => {
+      const srgb = /color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)(?: \/ ([\d.]+))?\)/.exec(value);
+      if (srgb) return { r: +srgb[1]! * 255, g: +srgb[2]! * 255, b: +srgb[3]! * 255, a: srgb[4] ? +srgb[4] : 1 };
+      const rgb = /rgba?\(([\d.]+),? ([\d.]+),? ([\d.]+)(?:[,/] ?([\d.]+))?\)/.exec(value);
+      if (!rgb) throw new Error(`Unknown colour ${value}`);
+      return { r: +rgb[1]!, g: +rgb[2]!, b: +rgb[3]!, a: rgb[4] ? +rgb[4] : 1 };
+    };
+    const over = (top: C, under: C): C => ({
+      r: top.r * top.a + under.r * (1 - top.a),
+      g: top.g * top.a + under.g * (1 - top.a),
+      b: top.b * top.a + under.b * (1 - top.a),
+      a: 1,
+    });
+    const lum = (c: C) => {
+      const f = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+    };
+    const background = (el: Element): C => {
+      const layers: C[] = [];
+      for (let e: Element | null = el; e; e = e.parentElement) {
+        const c = parse(getComputedStyle(e).backgroundColor);
+        if (c.a > 0) layers.push(c);
+        if (c.a >= 1) break;
+      }
+      return layers.reduceRight<C>((under, top) => over(top, under), { r: 255, g: 255, b: 255, a: 1 });
+    };
+    const found: string[] = [];
+    for (const el of document.querySelectorAll('body *')) {
+      const own = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim() !== '');
+      if (!own || (el as HTMLButtonElement).disabled) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0 || getComputedStyle(el).visibility === 'hidden') continue;
+      const bg = background(el);
+      const fg = over(parse(getComputedStyle(el).color), bg);
+      const [hi, lo] = [lum(fg), lum(bg)].sort((x, y) => y - x) as [number, number];
+      const ratio = (hi + 0.05) / (lo + 0.05);
+      if (ratio < 4.5) found.push(`${ratio.toFixed(2)} “${el.textContent!.trim().slice(0, 40)}”`);
+    }
+    return found;
+  });
+}
+
+async function noSidewaysScroll(page: Page) {
+  const { scroll, client } = await page.evaluate(() => ({
+    scroll: document.documentElement.scrollWidth,
+    client: document.documentElement.clientWidth,
+  }));
+  expect(scroll, 'the page does not scroll sideways').toBeLessThanOrEqual(client);
+}
+
+test('the storage screen fits 390 px and reads well in dark mode', async ({ google }) => {
+  const a = await google.device('A', { deviceScaleFactor: 2 });
+  const page = a.page;
+  await newBook(page, 'A Long Book Title For A Narrow Phone Screen');
+  await addScene(page, 'One', 'Some words.');
+  await page.getByRole('link', { name: 'Storage' }).click();
+  await expect(page.getByRole('heading', { name: 'Where this book is kept' })).toBeVisible();
+
+  const check = async (shot: string | null) => {
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await noSidewaysScroll(page);
+        expect(await lowContrast(page), `${scheme} ${width}`).toEqual([]);
+        if (shot) {
+          const suffix = scheme === 'dark' ? '-dark' : '';
+          await page.screenshot({ path: `docs/design-pass/${shot}-${width}${suffix}.png`, fullPage: true });
+        }
+      }
+    }
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.setViewportSize({ width: 1280, height: 900 });
+  };
+  await check(null);
+
+  await page.getByRole('button', { name: 'Use Google Drive' }).click();
+  await expect(page.getByRole('status')).toHaveText('This book is now saved to Google Drive.');
+  await check('storage');
+});
+
+test('"Stop syncing" then linking again to the same Drive loses no text', async ({ google }) => {
+  const { a, b } = await twoDevicesWithBook(google, 'Rivers', [
+    ['Source', 'Spring water.'],
+    ['Mouth', 'Salt meets fresh.'],
+  ]);
+  await a.page.getByRole('link', { name: 'Storage' }).click();
+  await a.page.getByRole('button', { name: 'Stop syncing' }).click();
+  await a.page.getByRole('dialog').getByRole('button', { name: 'Stop syncing' }).click();
+  await expect(a.page.getByRole('status')).toContainText('This book is kept on this device only now.');
+  await a.page.goBack();
+
+  // While A is unlinked, both devices change the book.
+  await openScene(a.page, 'Source');
+  await typeAtEnd(a.page, ' Rain.');
+  await expect(status(a.page)).toHaveText('Saved on this device');
+  await openScene(b.page, 'Mouth');
+  await typeAtEnd(b.page, ' Tide.');
+  await pushNow(b.page);
+
+  await a.page.getByRole('link', { name: 'Storage' }).click();
+  await a.page.getByRole('button', { name: 'Use Google Drive' }).click();
+  // A's files are new to the folder again; both scenes differ from Drive, so both become choices.
+  await expect(a.page.getByRole('status')).toHaveText('Linked. Some things need your attention.');
+  expect(google.bookFolders(), 'linked to the same folder again').toHaveLength(1);
+  await expect(status(a.page)).toHaveText('Needs your attention');
+  await status(a.page).click();
+  const keepBoth = a.page.getByRole('button', { name: 'Keep both' });
+  await expect(keepBoth).toHaveCount(2);
+  await keepBoth.first().click();
+  await expect(keepBoth).toHaveCount(1);
+  await keepBoth.first().click();
+  await expect(a.page.getByText('Nothing needs your attention.')).toBeVisible();
+  await a.page.goto(a.page.url().replace(/\/(storage|conflicts)$/, ''));
+  await expect(status(a.page)).toHaveText(SAVED);
+  await regainFocus(b.page);
+  await expect(status(b.page)).toHaveText(SAVED);
+
+  const wanted = ['Spring water. Rain.', 'Salt meets fresh. Tide.'];
+  const drive = driveScenes(google, 'Rivers').join('\n');
+  for (const text of wanted) expect(drive, 'in Drive').toContain(text);
+  for (const device of [a, b]) {
+    await expect(binder(device.page).locator('a[data-row]')).toHaveCount(await binder(a.page).locator('a[data-row]').count());
+    const texts = (await sceneTexts(device.page)).map((s) => s.text);
+    for (const text of wanted) expect(texts, device.name).toContain(text);
+  }
+});
+
+test('a scene trashed on A leaves B’s binder, and Drive keeps its trash copy', async ({ google }) => {
+  const { a, b } = await twoDevicesWithBook(google, 'Pruning', [
+    ['Keep', 'Stays here.'],
+    ['Cut', 'Goes to the trash.'],
+  ]);
+  await openScene(b.page, 'Cut');
+  await binder(a.page).getByRole('button', { name: 'Actions for Cut' }).click();
+  await binder(a.page).getByRole('button', { name: 'Move to trash' }).click();
+  await a.page.getByRole('dialog').getByRole('button', { name: 'Move to trash' }).click();
+  await expect(binder(a.page).getByRole('link', { name: 'Cut' })).toHaveCount(0);
+  await pushNow(a.page);
+
+  const files = google.book('Pruning');
+  const trash = [...files].filter(([path]) => path.startsWith('trash/'));
+  expect(trash).toHaveLength(1);
+  expect(trash[0]![1]).toContain('Goes to the trash.');
+  expect(driveScenes(google, 'Pruning').join('\n')).not.toContain('Goes to the trash.');
+
+  await regainFocus(b.page);
+  await expect(binder(b.page).getByRole('link', { name: 'Cut' })).toHaveCount(0);
+  await expect(binder(b.page).getByRole('link', { name: 'Keep' })).toBeVisible();
+  await expect(b.page.getByLabel('Scene text')).toHaveCount(0);
+  await expect(status(b.page)).toHaveText(SAVED);
+});
+
+test('a linked book opened in a second tab shows the one-tab message, and only one tab syncs', async ({ google }) => {
+  const a = await google.device('A');
+  await newBook(a.page, 'One Tab Only');
+  await addScene(a.page, 'Here', 'Only here.');
+  await linkToDrive(a.page);
+  const url = a.page.url();
+
+  const second = await a.newPage();
+  await second.goto(url);
+  await expect(second.getByRole('heading', { name: 'This book is open in another tab' })).toBeVisible();
+
+  await typeAtEnd(a.page, ' And more.');
+  await pushNow(a.page);
+  await regainFocus(second);
+  await regainFocus(a.page);
+  await expect(status(a.page)).toHaveText(SAVED);
+  expect(a.driveRequests.get(a.page) ?? 0).toBeGreaterThan(0);
+  expect(a.driveRequests.get(second) ?? 0, 'the second tab sends nothing to Drive').toBe(0);
+  await expect(second.getByLabel('Scene text')).toHaveCount(0);
+});
+
+test('keyboard only: link a book to Google Drive from the storage screen', async ({ google }) => {
+  const a = await google.device('A');
+  const page = a.page;
+  await newBook(page, 'Keys');
+  await addScene(page, 'Typed', 'No mouse needed.');
+  await page.getByRole('link', { name: 'Storage' }).click();
+  await expect(page.getByRole('heading', { name: 'Where this book is kept' })).toBeFocused();
+
+  const target = page.getByRole('button', { name: 'Use Google Drive' });
+  for (let i = 0; i < 30 && !(await target.evaluate((el) => el === document.activeElement)); i++) {
+    await page.keyboard.press('Tab');
+  }
+  await expect(target).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('status')).toHaveText('This book is now saved to Google Drive.');
+  await expect(page.getByRole('button', { name: 'Stop syncing' })).toBeVisible();
+  expect(driveScenes(google, 'Keys').join('\n')).toContain('No mouse needed.');
+});
+
+test('B typing in the scene when A’s change arrives keeps both texts as a choice', async ({ google }) => {
+  const { a, b } = await twoDevicesWithBook(google, 'Probe', [['S', 'Base.']]);
+  await openScene(a.page, 'S');
+  await openScene(b.page, 'S');
+  await typeAtEnd(a.page, ' From A.');
+  await pushNow(a.page);
+  await typeAtEnd(b.page, ' From B.');
+  await regainFocus(b.page);
+  await b.page.clock.fastForward(5_000);
+  await expect(status(b.page)).toHaveText('Needs your attention');
+  await expect(b.page.getByLabel('Scene text')).toHaveText('Base. From B.');
+  await b.page.keyboard.type(' More B.');
+  await b.page.clock.fastForward(5_000);
+  await regainFocus(a.page);
+  await expect(status(a.page)).toHaveText(SAVED);
+  await expect(b.page.getByLabel('Scene text')).toHaveText('Base. From B. More B.');
+  await b.page.reload();
+  await expect(b.page.getByLabel('Scene text')).toHaveText('Base. From B. More B.');
+  await status(b.page).click();
+  await expect(b.page.getByRole('region', { name: 'This device' })).toContainText('More B.');
+  await expect(b.page.getByRole('region', { name: 'Other device' })).toContainText('From A.');
+});
+
+test('text typed after the sign-in lapsed survives a reload and reaches B after signing in', async ({ google }) => {
+  const { a, b } = await twoDevicesWithBook(google, 'Probe2', [['S', 'Base.']]);
+  await openScene(a.page, 'S');
+  await openScene(b.page, 'S');
+  google.drive.expireTokens();
+  a.signIn = 'block';
+  await typeAtEnd(a.page, ' Lapsed.');
+  await a.page.clock.fastForward(5_000);
+  await expect(status(a.page)).toHaveText('Sign in to keep saving');
+  await a.page.reload();
+  await expect(a.page.getByLabel('Scene text')).toHaveText('Base. Lapsed.');
+  await expect(status(a.page)).toHaveText('Sign in to keep saving');
+  a.signIn = 'grant';
+  await status(a.page).click();
+  await expect(status(a.page)).toHaveText(SAVED);
+  await regainFocus(b.page);
+  await expect(b.page.getByLabel('Scene text')).toHaveText('Base. Lapsed.');
+  expect(google.duplicates()).toEqual([]);
+});
+
+test('text typed offline just before the tab closed reaches B once the device is back online', async ({ google }) => {
+  const { a, b } = await twoDevicesWithBook(google, 'Probe3', [['S', 'Base.']]);
+  await openScene(a.page, 'S');
+  await openScene(b.page, 'S');
+  const url = a.page.url();
+  await a.setOffline(true);
+  await typeAtEnd(a.page, ' Offline words.');
+  const closed = a.page.waitForEvent('close');
+  await a.page.close({ runBeforeUnload: true });
+  await closed;
+  await a.setOffline(false);
+  const again = await a.newPage();
+  await again.goto(url);
+  await expect(again.getByLabel('Scene text')).toHaveText('Base. Offline words.');
+  await expect(status(again)).toHaveText(SAVED);
+  await regainFocus(b.page);
+  await expect(b.page.getByLabel('Scene text')).toHaveText('Base. Offline words.');
+});
+
+// Defect found by this suite, not fixed here (needs a design decision, see the Task 11 report):
+// while Drive's search lags behind its writes, every pass finds no files in the book folder and
+// uploads every file again as new, so Drive fills with duplicate files and folders.
+test.fixme('a search lag right after linking does not duplicate files in Drive', async ({ google }) => {
+  const a = await google.device('A');
+  await newBook(a.page, 'Lag');
+  await addScene(a.page, 'One', 'First scene text.');
+  await addScene(a.page, 'Two', 'Second scene text.');
+  google.drive.hideNewFilesFromSearch = true;
+  await linkToDrive(a.page);
+  await openScene(a.page, 'One');
+  await typeAtEnd(a.page, ' More.');
+  await pushNow(a.page);
+  await regainFocus(a.page);
+  await expect(status(a.page)).toHaveText(SAVED);
+  google.drive.catchUpSearch();
+  google.drive.hideNewFilesFromSearch = false;
+  expect(google.duplicates()).toEqual([]);
+  const b = await google.device('B');
+  await openFromDrive(b.page, 'Lag');
+  expect((await sceneTexts(b.page)).map((s) => s.text)).toEqual(['First scene text. More.', 'Second scene text.']);
+});
