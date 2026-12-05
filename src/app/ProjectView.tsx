@@ -80,7 +80,9 @@ function Book({ projectId, sceneId }: BookProps) {
   const openSceneId = useProject((s) => s.openSceneId);
   const failed = useProject((s) => s.failed);
   const saveFailed = useSaveStatus((s) => s.failed);
-  const { draft, edit } = useSceneDraft(projectId);
+  const { draft: anyDraft, edit } = useSceneDraft(projectId);
+  // Only the routed scene is ever editable: while it loads, the scene left behind is not shown.
+  const draft = anyDraft && anyDraft.meta.id === sceneId ? anyDraft : null;
   const loadedId = manifest?.id ?? null;
 
   useFlushOnLeave();

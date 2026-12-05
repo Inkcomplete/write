@@ -157,8 +157,11 @@ export default function Binder({
   const addScene = async () => {
     const chosen = selected && findNode(binder, selected)?.node.type === 'folder' ? selected : null;
     const parent = chosen ?? (openSceneId ? (findNode(binder, openSceneId)?.parentId ?? null) : null);
+    // Close the open scene now: typing while the new one is created must not land in the old one.
+    void actions().openScene(null);
     const id = await actions().addScene(parent);
     if (id) navigate(bookHref(projectId, id));
+    else void actions().openScene(openSceneId);
   };
 
   const onDragEnd = ({ active, over }: DragEndEvent) => {

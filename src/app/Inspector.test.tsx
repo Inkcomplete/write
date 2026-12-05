@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { flushPendingSave } from './ProjectView';
@@ -80,5 +80,28 @@ describe('Inspector (scene card)', () => {
     await act(() => flushPendingSave());
     expect(await binder.findByRole('link', { name: 'High water' })).toHaveAttribute('href', bookHref(pid, id));
     expect((await store.readScene(pid, id)).meta.title).toBe('High water');
+  });
+
+  it('a card edit made just before leaving the scene is saved (another scene, or home)', async () => {
+    const a = await addScene(store, pid, null, '');
+    const b = await addScene(store, pid, null, 'B');
+    openApp(bookHref(pid, a));
+    await findEditor();
+    const user = userEvent.setup();
+    await user.type(inspector().getByLabelText('Scene title'), 'Named');
+    await act(async () => {
+      location.hash = bookHref(pid, b);
+    });
+    expect(await inspector().findByDisplayValue('B')).toBeVisible();
+    const binder = within(screen.getByRole('navigation', { name: 'Binder' }));
+    expect(await binder.findByRole('link', { name: 'Named' })).toBeVisible();
+    expect((await store.readScene(pid, a)).meta.title).toBe('Named');
+
+    await user.type(inspector().getByLabelText('Synopsis'), 'Then home.');
+    await act(async () => {
+      location.hash = '#/';
+    });
+    await screen.findByLabelText('Book title');
+    await vi.waitFor(async () => expect((await store.readScene(pid, b)).meta.synopsis).toBe('Then home.'));
   });
 });

@@ -464,6 +464,72 @@ describe('unsaved journal', () => {
   });
 });
 
+describe('the open scene follows the route', () => {
+  it('after "Add scene", the previous scene\'s editor and card are gone at once, so typing cannot rename it', async () => {
+    const a = await addScene(store, pid, null, 'A', 'Alpha.');
+    openApp(bookHref(pid, a));
+    await findEditor();
+    const create = store.createScene.bind(store);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    vi.spyOn(store, 'createScene').mockImplementation(async (...args) => {
+      await gate; // the new scene is still being written
+      return create(...args);
+    });
+    const user = userEvent.setup();
+    await user.click(within(screen.getByRole('navigation', { name: 'Binder' })).getByRole('button', { name: 'Add scene' }));
+    expect(screen.queryByLabelText('Scene title')).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Scene text' })).toBeNull();
+
+    release();
+    await vi.waitFor(() => expect(location.hash).not.toBe(bookHref(pid, a)));
+    const b = location.hash.split('/s/')[1]!;
+    const title = await screen.findByLabelText('Scene title');
+    expect(title).toHaveValue('');
+    await user.type(title, 'Second');
+    await flush();
+    expect((await store.readScene(pid, b)).meta.title).toBe('Second');
+    expect((await store.readScene(pid, a)).meta.title).toBe('A');
+  });
+
+  it('while the routed scene loads, the previous scene\'s editor and card are not shown', async () => {
+    const a = await addScene(store, pid, null, 'A', 'Alpha.');
+    const b = await addScene(store, pid, null, 'B', 'Beta.');
+    openApp(bookHref(pid, a));
+    await findEditor();
+    const read = store.readScene.bind(store);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    vi.spyOn(store, 'readScene').mockImplementation(async (p, id) => {
+      const result = await read(p, id);
+      if (id === b) await gate;
+      return result;
+    });
+    // A pending flush delays openScene(B), so A's draft is still in memory.
+    typeAtEnd((await findEditor()).editor, ' More.');
+    await act(async () => {
+      location.hash = bookHref(pid, b);
+    });
+    expect(screen.queryByLabelText('Scene title')).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Scene text' })).toBeNull();
+    release();
+    expect(await screen.findByDisplayValue('B')).toBeVisible();
+    expect((await store.readScene(pid, a)).body).toBe('Alpha. More.');
+  });
+
+  it('if adding the scene fails, the scene that was open comes back', async () => {
+    const a = await addScene(store, pid, null, 'A', 'Alpha.');
+    openApp(bookHref(pid, a));
+    await findEditor();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'createScene').mockRejectedValue(new Error('disk'));
+    const user = userEvent.setup();
+    await user.click(within(screen.getByRole('navigation', { name: 'Binder' })).getByRole('button', { name: 'Add scene' }));
+    expect(await screen.findByDisplayValue('A')).toBeVisible();
+    expect(location.hash).toBe(bookHref(pid, a));
+  });
+});
+
 describe('one tab per book', () => {
   it('a book open in another tab shows why and offers to try again, with no editor', async () => {
     const locks = memoryLocks();
