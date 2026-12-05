@@ -84,7 +84,7 @@ Calls made by the author of this document (not decided by the owner; change free
 - Editor: TipTap (ProseMirror). It gives decorations for ghost text and flags, and a custom schema for screenplay line types.
 - IndexedDB through Dexie.
 - Tests: Vitest for units, Playwright for end-to-end.
-- Licence: MIT.
+- Licence: AGPL-3.0 (owner's decision, 2026-12-05).
 
 ### 5.1 Project format (the master copy)
 
@@ -196,6 +196,5 @@ Markdown and DOCX files are imported into a new or existing project. Heading lev
 ## 9. Open items for the owner
 
 - Logo and colours (the branding file was not available).
-- Licence: MIT proposed.
 - Who registers the Google client ID. This must be settled before the step 2 plan, because Drive cannot be tested end to end without one.
 - Whether a public instance is hosted under the owner's GitHub Pages, which requires registering a Google client ID under the owner's Google account.

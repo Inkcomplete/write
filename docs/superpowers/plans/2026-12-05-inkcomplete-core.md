@@ -19,7 +19,7 @@
 - Paths: `project.json`, `manuscript/<id>.md`, `bible/<id>.md`, `trash/<id>.md`. Ids are 12 lowercase alphanumeric characters.
 - Scene status values: `to-write`, `outline`, `first-draft`, `revised`, `final`.
 - Editor schema: paragraphs with bold and italic only. No headings, lists or rules inside a scene.
-- Licence MIT. Node 20 or newer.
+- Licence AGPL-3.0-only. Node 20 or newer.
 - Every user-facing control is a real `<button>`, `<a>` or labelled `<input>`.
 
 ## Review Focus
