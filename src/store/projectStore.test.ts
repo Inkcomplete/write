@@ -480,6 +480,40 @@ describe('ProjectStore sync support', () => {
     });
   }
 
+  it('trash keeps a differing trash copy already at the path as another trash entry', async () => {
+    const { store } = await fresh();
+    const { m, s } = await bookWithScene(store);
+    const older = serializeSceneFile({ ...s, title: 'One' }, 'older trashed words');
+    await store.writeRawFile(m.id, `trash/${s.id}.md`, older);
+    await store.trash(m.id, s.id);
+    const trash = (await store.listFiles(m.id)).filter((f) => f.path.startsWith('trash/'));
+    expect(trash).toHaveLength(2);
+    expect((await fileRow(store, m.id, `trash/${s.id}.md`))!.text).not.toContain('older trashed words');
+    const extra = trash.find((f) => f.path !== `trash/${s.id}.md`)!;
+    expect(extra.text).toContain('older trashed words');
+    expect(extra.text).toContain('title: One (earlier copy)');
+  });
+
+  it('trash adds no extra entry when the trash copy at the path has the same text', async () => {
+    const { store } = await fresh();
+    const { m, s, path } = await bookWithScene(store);
+    await store.writeRawFile(m.id, `trash/${s.id}.md`, (await fileRow(store, m.id, path))!.text);
+    await store.trash(m.id, s.id);
+    expect((await store.listFiles(m.id)).filter((f) => f.path.startsWith('trash/'))).toHaveLength(1);
+  });
+
+  it('keepTrashCopy adds text as a trash entry unless a trash file already holds it', async () => {
+    const { store } = await fresh();
+    const { m, s } = await bookWithScene(store);
+    const text = serializeSceneFile({ ...s, title: 'One' }, 'keep me');
+    await store.keepTrashCopy(m.id, text);
+    await store.keepTrashCopy(m.id, text);
+    const trash = (await store.listFiles(m.id)).filter((f) => f.path.startsWith('trash/'));
+    expect(trash).toHaveLength(1);
+    expect(trash[0]!.text).toContain('keep me');
+    expect(trash[0]!.text).toContain('title: One (this device)');
+  });
+
   it('deleteProject removes its tombstones, conflicts and binding', async () => {
     const { store } = await fresh();
     const keep = await bookWithScene(store);

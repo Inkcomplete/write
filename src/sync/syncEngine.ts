@@ -319,6 +319,8 @@ class Pass {
       (this.trashPulled.has(trash) || this.trashText.get(trash) === local.text);
     if (!trashedElsewhere) return this.push(path, local, null);
     if (this.pushOnly) return;
+    // The trash copy that arrived may hold other (older) text: keep this one in the trash too.
+    if (this.trashText.get(trash) !== local.text) await this.store.keepTrashCopy(this.projectId, local.text);
     if (await this.store.applyRemoteDelete(this.projectId, path, local.localRev)) this.result.pulled++;
   }
 

@@ -574,6 +574,50 @@ describe('syncEngine', () => {
     expect([...remoteFiles().values()].some((f) => f.text.includes('T3 newest words.'))).toBe(true);
   });
 
+  const everywhereHas = async (devices: Device[], projectId: string, remote: Map<string, { text: string }>, words: string) => [
+    ...(await Promise.all(devices.map(async (d) => (await d.store.listFiles(projectId)).some((f) => f.text.includes(words))))),
+    [...remote.values()].some((f) => f.text.includes(words)),
+  ];
+
+  it('a scene edited and trashed, brought back with older text and trashed again keeps the edited text', async () => {
+    const { A, B, id, metas, sync, remoteFiles } = await twoDevices();
+    const X = metas[0]!;
+    await A.store.writeScene(id, X, 'T2 edited then trashed.');
+    await A.store.trash(id, X.id);
+    A.provider.hook = (op) => {
+      if (op === 'remove') throw new OfflineError('off');
+    };
+    await sync(A);
+    A.provider.hook = null;
+    for (let i = 0; i < 2; i++) {
+      await sync(B);
+      await sync(A);
+    }
+    await A.store.trash(id, X.id).catch(() => undefined); // the writer wanted it gone
+    for (let i = 0; i < 3; i++) {
+      await sync(A);
+      await sync(B);
+    }
+    expect(await everywhereHas([A, B], id, remoteFiles(), 'T2 edited then trashed.')).toEqual([true, true, true]);
+  });
+
+  it('a newer local text is kept in the trash when a trash copy with other text arrives for a scene removed remotely', async () => {
+    const { A, B, id, metas, sync, remoteFiles } = await twoDevices();
+    const X = metas[0]!;
+    await A.store.writeScene(id, X, 'T2 newer words.');
+    await sync(A);
+    await B.store.trash(id, X.id); // B is behind: its trash copy holds the old text
+    remoteFiles().delete(scenePath(X.id)); // by hand
+    await sync(B);
+    await sync(A);
+    for (let i = 0; i < 2; i++) {
+      await sync(A);
+      await sync(B);
+    }
+    expect(await everywhereHas([A, B], id, remoteFiles(), 'T2 newer words.')).toEqual([true, true, true]);
+    expect(await A.store.listConflicts(id)).toEqual([]);
+  });
+
   it('a conflict holding the only copy of the other text is kept when the path is pushed again', async () => {
     const { A, B, id, metas, sync, remoteFiles } = await twoDevices();
     const path = scenePath(metas[0]!.id);
@@ -820,9 +864,6 @@ async function convergeRun(seed: number): Promise<string | null> {
       log.push(`${tag}${name(d)} create ${s.id} ${text}`);
     } else if (r < 0.8 && scenes.length > 1) {
       const sceneId = pick(scenes);
-      // Trashing an id twice replaces trash/<id>.md locally: that is the writer's doing, not sync's.
-      const old = (await d.store.listFiles(id)).find((f) => f.path === `trash/${sceneId}.md`);
-      if (old) for (const t of [...live]) if (old.text.includes(t)) live.delete(t);
       await d.store.trash(id, sceneId);
       log.push(`${tag}${name(d)} trash ${sceneId}`);
     } else if (scenes.length > 1) {

@@ -220,7 +220,14 @@ export class ProjectStore {
       const ids = found.node.type === 'scene' ? [found.node.id] : sceneIds(found.node.children);
       for (const id of ids) {
         const row = await db.files.get([projectId, manuscriptPath(id)]);
-        if (row) await this.putFile(projectId, trashPath(id), row.text);
+        if (row) {
+          // Never overwrite a trash copy with other words (for example the other device's): keep it as another entry.
+          const earlier = await db.files.get([projectId, trashPath(id)]);
+          if (earlier && parseSceneFile(earlier.text).body !== parseSceneFile(row.text).body) {
+            await this.addTrashCopy(projectId, earlier.text, 'earlier copy');
+          }
+          await this.putFile(projectId, trashPath(id), row.text);
+        }
         if (row?.remoteRev != null) await db.tombstones.put({ projectId, path: row.path, remoteRev: row.remoteRev });
         await db.files.delete([projectId, manuscriptPath(id)]);
         await db.sceneIndex.delete([projectId, id]);
@@ -369,6 +376,17 @@ export class ProjectStore {
       if (binder === m.binder) return false;
       await this.putManifest(projectId, { ...m, binder });
       return true;
+    });
+  }
+
+  /** Keeps `text` as a new trash entry ("<title> (this device)"), unless a trash file already holds the same words. */
+  async keepTrashCopy(projectId: string, text: string): Promise<void> {
+    const { db } = this;
+    await this.tx('rw', [db.files, db.sceneIndex], async () => {
+      const rows = await db.files.where('projectId').equals(projectId).toArray();
+      const { body } = parseSceneFile(text);
+      if (rows.some((r) => r.path.startsWith(TRASH) && parseSceneFile(r.text).body === body)) return;
+      await this.addTrashCopy(projectId, text, 'this device');
     });
   }
 
