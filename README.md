@@ -28,6 +28,16 @@ Your books are stored in your own storage and nowhere else: in your browser on y
 
 Inkcomplete has no server and no accounts of its own, so nobody but you has access to your books. We cannot read them, because they never reach us. If you keep a book in Google Drive or OneDrive, it sits in your account there, under that company's terms, like any other file of yours. If you turn on Claude, the text it works on is sent to Anthropic with your own key, and only then.
 
+## Security
+
+- **No server, no account, no tracking.** Inkcomplete is a set of static files. There is no Inkcomplete login, no analytics and no advertising, and the app sends nothing to us.
+- **Narrow access to your cloud storage.** When you connect Google Drive or OneDrive, you sign in with Google or Microsoft directly; Inkcomplete never sees your password. It asks only for access to the files it creates itself, not to the rest of your drive.
+- **Sign-in stays in your browser.** The permission you grant is kept in your browser on your device and is sent only to Google or Microsoft. You can withdraw it at any time in your Google or Microsoft account settings.
+- **Open source.** Every line is in this repository under the AGPL, so anyone can check these claims, and you can run your own copy.
+- **What Inkcomplete does not protect against.** Books kept in the browser are not encrypted there: anyone who can use your browser profile on your device can open them, so lock your device. Clearing the browser's data deletes books that are stored only in the browser. Keep a zip export or connect a storage you trust.
+
+Found a security problem? Please report it privately through [GitHub security advisories](https://github.com/Inkcomplete/write/security/advisories/new) rather than a public issue.
+
 ## Get going
 
 ### Use it
