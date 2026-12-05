@@ -178,8 +178,14 @@ class Pass {
   private inStep = new Set<string>();
   /** Remote removals of files deleted here, run after every push. */
   private removals: { path: string; revision: string }[] = [];
-  /** Remote revision of each conflict already recorded and still open. */
-  private openConflicts = new Map<string, string>();
+  /** Each conflict already recorded and still open. */
+  private openConflicts = new Map<string, { remoteRev: string; remoteText: string }>();
+  /** Text of each local trash copy, as of the snapshot or as pulled in this pass. */
+  private trashText = new Map<string, string>();
+  /** Paths whose remote copy turned out to hold this device's text, written there by another device. */
+  private adoptedByOthers = new Set<string>();
+  /** Trash copies pulled from remote in this pass. */
+  private trashPulled = new Set<string>();
 
   constructor(
     private readonly store: ProjectStore,
@@ -196,7 +202,7 @@ class Pass {
     }
     this.listedManifestRev = this.remote.get(MANIFEST)?.revision ?? null;
     const snap = await this.store.syncSnapshot(this.projectId);
-    for (const c of await this.store.listConflicts(this.projectId)) this.openConflicts.set(c.path, c.remoteRev);
+    for (const c of await this.store.listConflicts(this.projectId)) this.openConflicts.set(c.path, c);
 
     // Refuse a remote manifest this device cannot read before pulling any file of the book.
     const localManifest = snap.files.find((f) => f.path === MANIFEST);
@@ -212,7 +218,10 @@ class Pass {
     }
 
     const files = new Map(snap.files.map((f) => [f.path, f]));
-    for (const path of files.keys()) this.localPaths.add(path);
+    for (const [path, f] of files) {
+      this.localPaths.add(path);
+      if (path.startsWith(TRASH)) this.trashText.set(path, f.text);
+    }
     const tombstones = new Map(snap.tombstones.map((t) => [t.path, t.remoteRev]));
     const paths = [...new Set([...files.keys(), ...this.remote.keys(), ...tombstones.keys()])].filter((p) => p !== MANIFEST).sort();
     const ordered = [...paths.filter((p) => p.startsWith(TRASH)), ...paths.filter((p) => !p.startsWith(TRASH))];
@@ -245,7 +254,7 @@ class Pass {
       if (!got) return;
       if (path === MANIFEST) return this.pullManifest(got, null);
       if (await this.store.applyPull(this.projectId, path, got.text, got.revision, null)) {
-        this.pulled(path);
+        this.pulled(path, got.text);
         const sceneId = sceneIdOf(path);
         if (sceneId) this.arrived.add(sceneId);
       }
@@ -262,17 +271,20 @@ class Pass {
 
     // Remote changed since this device last saw it.
     if (this.pushOnly) return;
-    if (local.dirty && this.openConflicts.get(path) === remote.revision) return; // already waiting for the writer
+    const open = this.openConflicts.get(path);
+    // Already waiting for the writer, unless the local text has since become the remote one.
+    if (local.dirty && open?.remoteRev === remote.revision && open.remoteText !== local.text) return;
     const got = await this.read(path);
     if (!got) return this.handle(path, local, undefined, undefined);
     if (!local.dirty) {
       if (path === MANIFEST) return this.pullManifest(got, local.localRev);
-      if (await this.store.applyPull(this.projectId, path, got.text, got.revision, local.localRev)) this.pulled(path);
+      if (await this.store.applyPull(this.projectId, path, got.text, got.revision, local.localRev)) this.pulled(path, got.text);
       return;
     }
     if (got.text === local.text) {
-      // Same text on both sides, for example a write whose response was lost.
+      // Same text on both sides: a write whose response was lost, or another device took this text.
       await this.store.markPushed(this.projectId, path, local.localRev, got.revision, local.text);
+      if (local.pushing !== got.text) this.adoptedByOthers.add(path);
       this.settled(path, got.revision);
       return;
     }
@@ -284,23 +296,27 @@ class Pass {
     }
     if (path === MANIFEST) return this.mergeIntoManifest(local, got);
     await this.store.recordConflict(this.projectId, path, got.text, got.revision);
-    this.openConflicts.set(path, got.revision);
+    this.openConflicts.set(path, { remoteRev: got.revision, remoteText: got.text });
     this.result.conflicts++;
   }
 
   /**
    * A local file the remote folder does not have. It is deleted here only when it is a
-   * scene another device trashed: the listing has its trash copy and that copy is here too.
-   * Anything else (removed by hand, a partial or emptied folder) is pushed again.
+   * scene another device trashed: the listing has its trash copy, that copy is here and in
+   * step, and it is either new from remote in this pass or holds exactly this scene's text
+   * (an older trash copy says nothing about a newer text). Anything else (removed by hand,
+   * a partial or emptied folder) is pushed again.
    */
   private async handleRemotelyAbsent(path: string, local: SyncFile): Promise<void> {
     const sceneId = sceneIdOf(path);
+    const trash = sceneId === null ? null : trashPath(sceneId);
     const trashedElsewhere =
       !local.dirty &&
       local.remoteRev !== null &&
-      sceneId !== null &&
-      this.listed.has(trashPath(sceneId)) &&
-      this.inStep.has(trashPath(sceneId));
+      trash !== null &&
+      this.listed.has(trash) &&
+      this.inStep.has(trash) &&
+      (this.trashPulled.has(trash) || this.trashText.get(trash) === local.text);
     if (!trashedElsewhere) return this.push(path, local, null);
     if (this.pushOnly) return;
     if (await this.store.applyRemoteDelete(this.projectId, path, local.localRev)) this.result.pulled++;
@@ -321,14 +337,14 @@ class Pass {
   }
 
   /**
-   * Runs after every push. A trashed scene is removed remotely only once its trash copy is
-   * confirmed there. (A deletion with no trash copy here, such as a conflict resolved by
-   * keeping the deletion, has nothing to wait for.)
+   * Runs after every push. A trashed scene is removed remotely only once this device's trash
+   * copy is the one on remote (in step). (A deletion with no trash copy here, such as a
+   * conflict resolved by keeping the deletion, has nothing to wait for.)
    */
   private async removeRemote(path: string, revision: string): Promise<void> {
     const sceneId = sceneIdOf(path);
     const trash = sceneId && trashPath(sceneId);
-    if (trash && this.localPaths.has(trash) && !this.remote.has(trash)) return; // the next pass tries again
+    if (trash && this.localPaths.has(trash) && !this.inStep.has(trash)) return; // the next pass tries again
     try {
       await this.provider.remove(this.ref, path, revision);
     } catch (e) {
@@ -378,17 +394,24 @@ class Pass {
     if (row?.dirty) await this.push(MANIFEST, row, row.remoteRev);
   }
 
-  /** Drops conflict records that no longer stand: both sides gone, or the file is clean and in step with remote. */
+  /**
+   * Drops conflict records that no longer stand: both sides gone, or the file is clean and in
+   * step with remote. A record may be the last copy of the other side's text, so it is only
+   * dropped when that text is in a local file or another device has since written this
+   * device's text over it (it saw and replaced it). Otherwise it waits for the writer.
+   */
   private async retireConflicts(): Promise<void> {
     const conflicts = await this.store.listConflicts(this.projectId);
     if (!conflicts.length) return;
-    const files = new Map((await this.store.syncSnapshot(this.projectId)).files.map((f) => [f.path, f]));
-    for (const { path } of conflicts) {
+    const snap = await this.store.syncSnapshot(this.projectId);
+    const files = new Map(snap.files.map((f) => [f.path, f]));
+    const texts = new Set(snap.files.map((f) => f.text));
+    for (const { path, remoteText } of conflicts) {
       const local = files.get(path);
       const remote = this.remote.get(path);
       const gone = !local && !remote;
       const agreed = local && !local.dirty && local.remoteRev === (remote?.revision ?? null);
-      if (gone || agreed) await this.store.clearConflict(this.projectId, path);
+      if ((gone || agreed) && (texts.has(remoteText) || this.adoptedByOthers.has(path))) await this.store.clearConflict(this.projectId, path);
     }
   }
 
@@ -411,9 +434,13 @@ class Pass {
     if (path === MANIFEST && this.manifestBase === undefined && ifRevision === this.listedManifestRev) this.manifestBase = ifRevision;
   }
 
-  private pulled(path: string): void {
+  private pulled(path: string, text?: string): void {
     this.result.pulled++;
     this.inStep.add(path);
+    if (text !== undefined && path.startsWith(TRASH)) {
+      this.trashPulled.add(path);
+      this.trashText.set(path, text);
+    }
   }
 
   private settled(path: string, revision: string): void {

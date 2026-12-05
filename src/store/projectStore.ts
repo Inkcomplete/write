@@ -62,7 +62,8 @@ export class NotFoundError extends Error {
 const MANIFEST_PATH = 'project.json';
 const MANUSCRIPT = 'manuscript/';
 const manuscriptPath = (id: string) => `${MANUSCRIPT}${id}.md`;
-const trashPath = (id: string) => `trash/${id}.md`;
+const TRASH = 'trash/';
+const trashPath = (id: string) => `${TRASH}${id}.md`;
 const sceneIdOf = (path: string): string | null =>
   path.startsWith(MANUSCRIPT) && path.endsWith('.md') ? path.slice(MANUSCRIPT.length, -3) : null;
 const now = () => new Date().toISOString();
@@ -431,7 +432,8 @@ export class ProjectStore {
   /**
    * local: keep the local text, adopt the remote revision so the next push overwrites it.
    * remote: take the remote text. both (manuscript scenes only, otherwise as local):
-   * keep local, and add the remote text as a new scene right after the original.
+   * keep local, and add the remote text as a new scene right after the original. On a trash/
+   * path no choice drops text: the side not kept is added as another trash entry.
    * If the local file is gone (for example trashed): local accepts the deletion, so the
    * tombstone targets the conflict's remote revision; remote and both restore the remote
    * text at its path (appended to the binder root if a scene not in the binder).
@@ -451,10 +453,12 @@ export class ProjectStore {
         }
       } else if (choice === 'remote') {
         await this.putSynced(projectId, path, conflict.remoteText, conflict.remoteRev, row);
+        if (path.startsWith(TRASH) && row.text !== conflict.remoteText) await this.addTrashCopy(projectId, row.text, 'this device');
       } else {
         await db.files.put({ ...row, localRev: row.localRev + 1, remoteRev: conflict.remoteRev, dirty: true });
         const sceneId = sceneIdOf(path);
         if (choice === 'both' && sceneId) await this.addOtherDeviceCopy(projectId, sceneId, conflict.remoteText);
+        if (path.startsWith(TRASH) && row.text !== conflict.remoteText) await this.addTrashCopy(projectId, conflict.remoteText, 'other device');
       }
       await db.conflicts.delete([projectId, path]);
     });
@@ -467,6 +471,13 @@ export class ProjectStore {
     if (!sceneId) return;
     const m = await this.loadManifest(projectId);
     if (!findNode(m.binder, sceneId)) await this.putManifest(projectId, { ...m, binder: [...m.binder, { id: sceneId, type: 'scene' }] });
+  }
+
+  /** Keeps the losing side of a trash conflict as one more trash entry, so no choice drops text. */
+  private async addTrashCopy(projectId: string, text: string, side: string): Promise<void> {
+    const { meta, body } = parseSceneFile(text);
+    const copy: SceneMeta = { ...meta, id: newId(), title: `${meta.title} (${side})`, updated: now() };
+    await this.putFile(projectId, trashPath(copy.id), serializeSceneFile(copy, body));
   }
 
   private async addOtherDeviceCopy(projectId: string, originalId: string, remoteText: string): Promise<void> {

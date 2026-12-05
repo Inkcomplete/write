@@ -457,6 +457,29 @@ describe('ProjectStore sync support', () => {
     expect(await store.listConflicts(m.id)).toEqual([]);
   });
 
+  for (const choice of ['local', 'remote', 'both'] as const) {
+    it(`resolveConflict ${choice} on a trash copy keeps the other text as another trash copy`, async () => {
+      const { store } = await fresh();
+      const { m, s } = await bookWithScene(store);
+      const path = `trash/${s.id}.md`;
+      const local = serializeSceneFile({ ...s, title: 'One' }, 'local words');
+      const remote = serializeSceneFile({ ...s, title: 'One' }, 'remote words');
+      await store.writeRawFile(m.id, path, local);
+      await store.recordConflict(m.id, path, remote, 'r7');
+      await store.resolveConflict(m.id, path, choice);
+      const kept = choice === 'remote' ? remote : local;
+      const other = choice === 'remote' ? 'local words' : 'remote words';
+      expect(await fileRow(store, m.id, path)).toMatchObject({ text: kept });
+      const copies = (await store.listFiles(m.id)).filter((f) => f.path.startsWith('trash/') && f.path !== path);
+      expect(copies).toHaveLength(1);
+      expect(copies[0]!.text).toContain(other);
+      expect(copies[0]!.text).toContain(choice === 'remote' ? 'One (this device)' : 'One (other device)');
+      expect(await fileRow(store, m.id, copies[0]!.path)).toMatchObject({ dirty: true });
+      expect((await store.loadManifest(m.id)).binder).toEqual([{ id: s.id, type: 'scene' }]);
+      expect(await store.listConflicts(m.id)).toEqual([]);
+    });
+  }
+
   it('deleteProject removes its tombstones, conflicts and binding', async () => {
     const { store } = await fresh();
     const keep = await bookWithScene(store);
