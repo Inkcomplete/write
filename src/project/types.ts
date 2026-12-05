@@ -32,6 +32,8 @@ export interface SceneMeta {
   wordTarget: number | null;
   updated: string;
   facts: string[];
+  /** Unknown front-matter keys, preserved on round trip. */
+  extra?: Record<string, unknown>;
 }
 
 export const SCENE_STATUSES: readonly SceneStatus[] = ['to-write', 'outline', 'first-draft', 'revised', 'final'];

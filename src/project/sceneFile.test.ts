@@ -39,4 +39,11 @@ describe('scene file', () => {
     expect(parseSceneFile(serializeSceneFile(meta, body)).meta.title).toBe('A');
     expect(serializeSceneFile(meta, body)).toContain('colour: red');
   });
+  it('unknown keys survive a spread copy, and known keys win', () => {
+    const { meta, body } = parseSceneFile('---\ntitle: A\ncolour: red\n---\nBody');
+    expect(meta.extra).toEqual({ colour: 'red' });
+    const out = parseSceneFile(serializeSceneFile({ ...meta, extra: { ...meta.extra, title: 'X' } }, body));
+    expect(out.meta.extra).toEqual({ colour: 'red' });
+    expect(out.meta.title).toBe('A');
+  });
 });

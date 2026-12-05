@@ -4,9 +4,6 @@ import type { SceneMeta, SceneStatus } from './types';
 
 const KNOWN_KEYS = ['id', 'title', 'synopsis', 'status', 'pov', 'place', 'wordTarget', 'updated', 'facts'];
 
-// Unknown front-matter keys, kept per parsed meta object and re-merged on serialise.
-const extras = new WeakMap<SceneMeta, Record<string, unknown>>();
-
 function defaultMeta(): SceneMeta {
   return { id: '', title: '', synopsis: '', status: 'to-write', pov: '', place: '', wordTarget: null, updated: '', facts: [] };
 }
@@ -36,12 +33,12 @@ export function parseSceneFile(text: string): { meta: SceneMeta; body: string } 
   meta.facts = Array.isArray(d.facts) ? d.facts.map((f) => str(f)) : [];
   const extra: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(d)) if (!KNOWN_KEYS.includes(k)) extra[k] = v;
-  if (Object.keys(extra).length) extras.set(meta, extra);
+  if (Object.keys(extra).length) meta.extra = extra;
   return { meta, body: text.slice(m[0].length) };
 }
 
 export function serializeSceneFile(meta: SceneMeta, body: string): string {
-  const { id, title, synopsis, status, pov, place, wordTarget, updated, facts } = meta;
-  const front = { id, title, synopsis, status, pov, place, wordTarget, updated, facts, ...extras.get(meta) };
+  const { id, title, synopsis, status, pov, place, wordTarget, updated, facts, extra } = meta;
+  const front = { ...extra, id, title, synopsis, status, pov, place, wordTarget, updated, facts };
   return `---\n${stringify(front)}---\n${body}`;
 }
