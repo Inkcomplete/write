@@ -1,0 +1,200 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
+import { ProjectStore } from '../store/projectStore';
+import { InvalidProjectError, UnsupportedVersionError, createManifest, serializeManifest } from '../project/manifest';
+import { serializeSceneFile } from '../project/sceneFile';
+import { exportZip, importZip } from './zip';
+
+afterEach(() => vi.restoreAllMocks());
+
+let n = 0;
+async function fresh(): Promise<ProjectStore> {
+  const store = new ProjectStore(`zip-${Date.now()}-${n++}`);
+  await store.open();
+  return store;
+}
+
+const ID_A = 'aaaaaaaaaaaa';
+const ID_B = 'bbbbbbbbbbbb';
+const ID_F = 'ffffffffffff';
+
+function manifestText(over: Record<string, unknown> = {}): string {
+  return serializeManifest({ ...createManifest('Imported', 'novel'), ...over } as never);
+}
+
+function sceneText(id: string, body = 'x'): string {
+  return serializeSceneFile(
+    { id, title: 't', synopsis: '', status: 'to-write', pov: '', place: '', wordTarget: null, updated: '', facts: [] },
+    body,
+  );
+}
+
+async function build(store: ProjectStore) {
+  const m = await store.createProject('The Salt Road', 'novel');
+  const folder = await store.createFolder(m.id, null, 'Part one', 'part');
+  const s1 = await store.createScene(m.id, folder, 'One');
+  const s2 = await store.createScene(m.id, null, 'Two');
+  const s3 = await store.createScene(m.id, null, 'Gone');
+  await store.writeScene(m.id, s1, 'First body.');
+  await store.writeScene(m.id, s2, 'Second body.');
+  await store.trash(m.id, s3.id);
+  return { id: m.id, s1, s2, s3 };
+}
+
+describe('zip export/import', () => {
+  it('export then import gives an identical project under a new id', async () => {
+    const store = await fresh();
+    const { id } = await build(store);
+    const id2 = await importZip(store, await exportZip(store, id));
+    expect(id2).not.toBe(id);
+    const norm = async (pid: string) =>
+      (await store.listFiles(pid))
+        .map((f) => (f.path === 'project.json' ? { ...f, text: f.text.replace(/"id": "[a-z0-9]{12}"/, '"id": "X"') } : f))
+        .sort((a, b) => (a.path < b.path ? -1 : 1));
+    expect(await norm(id2)).toEqual(await norm(id));
+    expect(await store.listProjects()).toHaveLength(2);
+    expect((await store.loadManifest(id2)).id).toBe(id2);
+    expect(await store.sceneIndex(id2)).toHaveLength(2);
+  });
+
+  it('zip has project.json first and one file per scene, without bookkeeping', async () => {
+    const store = await fresh();
+    const { id, s1, s2, s3 } = await build(store);
+    const files = unzipSync(await exportZip(store, id));
+    expect(Object.keys(files)[0]).toBe('project.json');
+    expect(Object.keys(files).sort()).toEqual(
+      ['project.json', `manuscript/${s1.id}.md`, `manuscript/${s2.id}.md`, `trash/${s3.id}.md`].sort(),
+    );
+    expect(strFromU8(files[`manuscript/${s1.id}.md`])).toContain('First body.');
+    expect(strFromU8(files['project.json'])).not.toContain('localRev');
+  });
+
+  it('rejects a zip without project.json and creates nothing', async () => {
+    const store = await fresh();
+    await expect(importZip(store, zipSync({ 'notes.txt': strToU8('hi') }))).rejects.toBeInstanceOf(InvalidProjectError);
+    expect(await store.listProjects()).toHaveLength(0);
+  });
+
+  it('rejects formatVersion 2 and creates nothing', async () => {
+    const store = await fresh();
+    const bytes = zipSync({ 'project.json': strToU8(JSON.stringify({ ...JSON.parse(manifestText()), formatVersion: 2 })) });
+    await expect(importZip(store, bytes)).rejects.toBeInstanceOf(UnsupportedVersionError);
+    expect(await store.listProjects()).toHaveLength(0);
+  });
+
+  it('rejects bytes that are not a zip', async () => {
+    const store = await fresh();
+    await expect(importZip(store, strToU8('definitely not a zip file'))).rejects.toBeInstanceOf(InvalidProjectError);
+    expect(await store.listProjects()).toHaveLength(0);
+  });
+
+  it('ignores entries with .. , absolute paths, backslashes and OS junk', async () => {
+    const store = await fresh();
+    const bytes = zipSync({
+      'project.json': strToU8(manifestText()),
+      [`../manuscript/${ID_A}.md`]: strToU8(sceneText(ID_A)),
+      [`/manuscript/${ID_A}.md`]: strToU8(sceneText(ID_A)),
+      [`manuscript\\${ID_A}.md`]: strToU8(sceneText(ID_A)),
+      [`manuscript/../manuscript/${ID_A}.md`]: strToU8(sceneText(ID_A)),
+      [`__MACOSX/manuscript/${ID_A}.md`]: strToU8('junk'),
+      'notes.txt': strToU8('hi'),
+      [`manuscript/${ID_B}.md`]: strToU8(sceneText(ID_B)),
+    });
+    const id = await importZip(store, bytes);
+    expect((await store.listFiles(id)).map((f) => f.path).sort()).toEqual([`manuscript/${ID_B}.md`, 'project.json']);
+  });
+
+  it('accepts a project wrapped in one top-level directory', async () => {
+    const store = await fresh();
+    const bytes = zipSync({
+      'My Book/project.json': strToU8(manifestText({ binder: [{ id: ID_A, type: 'scene' }] })),
+      [`My Book/manuscript/${ID_A}.md`]: strToU8(sceneText(ID_A, 'hello')),
+      '__MACOSX/My Book/._project.json': strToU8('junk'),
+    });
+    const id = await importZip(store, bytes);
+    expect((await store.readScene(id, ID_A)).body).toBe('hello');
+  });
+
+  it('gives a binder scene with no file an empty scene file', async () => {
+    const store = await fresh();
+    const bytes = zipSync({ 'project.json': strToU8(manifestText({ binder: [{ id: ID_A, type: 'scene' }] })) });
+    const id = await importZip(store, bytes);
+    const s = await store.readScene(id, ID_A);
+    expect(s.meta).toMatchObject({ id: ID_A, status: 'to-write' });
+    expect(s.body).toBe('');
+  });
+
+  it('imports unreferenced manuscript files as-is', async () => {
+    const store = await fresh();
+    const bytes = zipSync({
+      'project.json': strToU8(manifestText()),
+      [`manuscript/${ID_B}.md`]: strToU8(sceneText(ID_B, 'orphan')),
+    });
+    const id = await importZip(store, bytes);
+    expect((await store.readScene(id, ID_B)).body).toBe('orphan');
+  });
+
+  it('the file name wins when the front-matter id disagrees', async () => {
+    const store = await fresh();
+    const bytes = zipSync({
+      'project.json': strToU8(manifestText({ binder: [{ id: ID_A, type: 'scene' }] })),
+      [`manuscript/${ID_A}.md`]: strToU8(sceneText(ID_B, 'body')),
+    });
+    const id = await importZip(store, bytes);
+    const s = await store.readScene(id, ID_A);
+    expect(s.meta.id).toBe(ID_A);
+    expect(s.body).toBe('body');
+  });
+
+  it.each([
+    ['bad scene id', [{ id: 'short', type: 'scene' }]],
+    ['uppercase id', [{ id: 'AAAAAAAAAAAA', type: 'scene' }]],
+    ['unknown type', [{ id: ID_A, type: 'chapter' }]],
+    ['folder without title', [{ id: ID_F, type: 'folder', children: [] }]],
+    ['folder without children', [{ id: ID_F, type: 'folder', title: 'F' }]],
+    ['non-object node', ['nope']],
+    ['duplicate ids', [{ id: ID_A, type: 'scene' }, { id: ID_F, type: 'folder', title: 'F', children: [{ id: ID_A, type: 'scene' }] }]],
+    ['bad nested node', [{ id: ID_F, type: 'folder', title: 'F', children: [{ id: 'x', type: 'scene' }] }]],
+  ])('rejects an invalid binder (%s) and creates nothing', async (_label, binder) => {
+    const store = await fresh();
+    const bytes = zipSync({ 'project.json': strToU8(manifestText({ binder })) });
+    await expect(importZip(store, bytes)).rejects.toBeInstanceOf(InvalidProjectError);
+    expect(await store.listProjects()).toHaveLength(0);
+  });
+
+  it('rolls back completely when a write fails midway', async () => {
+    const store = await fresh();
+    const bytes = zipSync({
+      'project.json': strToU8(manifestText()),
+      [`manuscript/${ID_A}.md`]: strToU8(sceneText(ID_A)),
+      [`manuscript/${ID_B}.md`]: strToU8(sceneText(ID_B)),
+    });
+    const real = store.writeRawFile.bind(store);
+    let calls = 0;
+    vi.spyOn(store, 'writeRawFile').mockImplementation(async (...args) => {
+      if (++calls === 2) throw new Error('disk full');
+      return real(...args);
+    });
+    await expect(importZip(store, bytes)).rejects.toThrow('disk full');
+    expect(await store.listProjects()).toHaveLength(0);
+    expect(await store.db.files.count()).toBe(0);
+  });
+
+  it('rejects a zip with too many entries', async () => {
+    const store = await fresh();
+    const entries: Record<string, Uint8Array> = { 'project.json': strToU8(manifestText()) };
+    for (let i = 0; i < 20_000; i++) entries[`junk/${i}.txt`] = new Uint8Array(0);
+    await expect(importZip(store, zipSync(entries))).rejects.toBeInstanceOf(InvalidProjectError);
+    expect(await store.listProjects()).toHaveLength(0);
+  });
+
+  it('rejects a zip whose contents exceed 200 MB uncompressed', async () => {
+    const store = await fresh();
+    const bytes = zipSync({
+      'project.json': strToU8(manifestText()),
+      'big.bin': new Uint8Array(201 * 1024 * 1024),
+    });
+    await expect(importZip(store, bytes)).rejects.toBeInstanceOf(InvalidProjectError);
+    expect(await store.listProjects()).toHaveLength(0);
+  });
+});
