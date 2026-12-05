@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
+import BrandMark from './BrandMark';
 import ProjectList from './ProjectList';
 import { getStore } from './store';
 import { recoverUnsaved } from './unsavedJournal';
@@ -30,27 +31,39 @@ export default function App() {
 
   if (storage === 'unavailable') {
     return (
-      <main className="home">
-        <h1>Inkcomplete</h1>
-        <p>Every book starts unfinished.</p>
-        <p role="alert" className="error">
-          This browser is blocking on-device storage, so nothing you write here can be saved.
-        </p>
+      <main className="home notice">
+        <div className="notice-card">
+          <div className="home-head">
+            <h1>
+              <BrandMark />
+              Inkcomplete
+            </h1>
+            <p>Every book starts unfinished.</p>
+          </div>
+          <p role="alert" className="error">
+            This browser is blocking on-device storage, so nothing you write here can be saved.
+          </p>
+        </div>
       </main>
     );
   }
   if (storage === 'opening') {
     return (
       <main className="home">
-        <h1>Inkcomplete</h1>
-        <p>Every book starts unfinished.</p>
+        <div className="home-head">
+          <h1>
+            <BrandMark />
+            Inkcomplete
+          </h1>
+          <p>Every book starts unfinished.</p>
+        </div>
       </main>
     );
   }
   return route.name === 'book' ? (
     <Suspense
       fallback={
-        <main className="home">
+        <main className="home notice">
           <p>Opening…</p>
         </main>
       }

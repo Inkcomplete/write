@@ -637,3 +637,78 @@ describe('one tab per book', () => {
     expect(locks.held.size).toBe(0);
   });
 });
+
+describe('small screens: the binder folds away after a choice', () => {
+  const screenIsSmall = (small: boolean) => {
+    window.matchMedia = ((query: string) => ({ matches: small, media: query }) as MediaQueryList) as typeof window.matchMedia;
+  };
+  afterEach(() => {
+    delete (window as { matchMedia?: unknown }).matchMedia;
+  });
+  const binderButton = () => screen.getByRole('button', { name: 'Binder' });
+  const binder = () => within(screen.getByRole('navigation', { name: 'Binder' }));
+
+  it('choosing a scene closes the binder and puts focus in that scene’s text', async () => {
+    screenIsSmall(true);
+    const user = userEvent.setup();
+    const first = await addScene(store, pid, null, 'First', 'One.');
+    await addScene(store, pid, null, 'Second', 'Two.');
+    openApp(bookHref(pid, first));
+    await findEditor();
+    await user.click(binderButton());
+    expect(binderButton()).toHaveAttribute('aria-expanded', 'true');
+    await user.click(binder().getByRole('link', { name: 'Second' }));
+    await vi.waitFor(async () => {
+      const { box } = await findEditor();
+      expect(box).toHaveTextContent('Two.');
+      expect(box).toHaveFocus();
+    });
+    expect(binderButton()).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('adding a scene from the binder puts focus in the new scene’s text', async () => {
+    screenIsSmall(true);
+    const user = userEvent.setup();
+    const first = await addScene(store, pid, null, 'First', 'One.');
+    openApp(bookHref(pid, first));
+    await findEditor();
+    await user.click(binderButton());
+    await user.click(binder().getByRole('button', { name: 'Add scene' }));
+    await vi.waitFor(async () => {
+      const { box } = await findEditor();
+      expect(box).toHaveTextContent('');
+      expect(box).toHaveFocus();
+    });
+    expect(location.hash).not.toBe(bookHref(pid, first));
+  });
+
+  it('trashing the open scene leaves focus on the Binder button', async () => {
+    screenIsSmall(true);
+    const user = userEvent.setup();
+    const id = await addScene(store, pid, null, 'Empty');
+    openApp(bookHref(pid, id));
+    await findEditor();
+    await user.click(binderButton());
+    await user.click(binder().getByRole('button', { name: 'Actions for Empty' }));
+    await user.click(binder().getByRole('button', { name: 'Move to trash' }));
+    expect(binderButton()).not.toHaveFocus();
+    await screen.findByText('Add a scene to start writing.');
+    await vi.waitFor(() => expect(location.hash).toBe(bookHref(pid)));
+    await vi.waitFor(() => expect(binderButton()).toHaveFocus());
+    await vi.waitFor(() => expect(binderButton()).toHaveAttribute('aria-expanded', 'false'));
+  });
+
+  it('on a wide screen choosing a scene leaves focus where it was', async () => {
+    screenIsSmall(false);
+    const user = userEvent.setup();
+    const first = await addScene(store, pid, null, 'First', 'One.');
+    await addScene(store, pid, null, 'Second', 'Two.');
+    openApp(bookHref(pid, first));
+    await findEditor();
+    await user.click(binderButton());
+    const link = binder().getByRole('link', { name: 'Second' });
+    await user.click(link);
+    await vi.waitFor(async () => expect((await findEditor()).box).toHaveTextContent('Two.'));
+    expect(link).toHaveFocus();
+  });
+});

@@ -52,7 +52,7 @@ export default function ConfirmDialog({
         {title && <h2 id={titleId}>{title}</h2>}
         <p id={textId}>{text}</p>
         <div className="dialog-actions">
-          <button type="button" onClick={onConfirm}>
+          <button type="button" className="btn-danger" onClick={onConfirm}>
             {confirmLabel}
           </button>
           <button type="button" onClick={onCancel}>

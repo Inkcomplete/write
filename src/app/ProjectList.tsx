@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import BrandMark from './BrandMark';
 import ConfirmDialog from './ConfirmDialog';
 import { askToKeepStorage, getStore } from './store';
 import { OpenBook } from './ImportExport';
@@ -80,30 +81,41 @@ export default function ProjectList() {
 
   return (
     <main className="home">
-      <h1>Inkcomplete</h1>
-      <p>Every book starts unfinished.</p>
-      <form onSubmit={create} className="new-book" noValidate>
-        <label htmlFor="book-title">Book title</label>
-        <input
-          id="book-title"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          aria-describedby={error ? 'book-title-error' : undefined}
-        />
-        <button type="submit">Create book</button>
-      </form>
-      <OpenBook onAdded={load} />
-      {error && (
-        <p role="alert" id="book-title-error" className="error">
-          {error}
-        </p>
-      )}
-      {storageError && (
-        <p role="alert" className="error">
-          {storageError}
-        </p>
-      )}
-      {projects && projects.length === 0 && <p>No books on this device yet.</p>}
+      <div className="home-head">
+        <h1>
+          <BrandMark />
+          Inkcomplete
+        </h1>
+        <p>Every book starts unfinished.</p>
+      </div>
+      <div className="home-panel">
+        <form onSubmit={create} className="new-book" noValidate>
+          <div className="field">
+            <label htmlFor="book-title">Book title</label>
+            <input
+              id="book-title"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              aria-describedby={error ? 'book-title-error' : undefined}
+            />
+          </div>
+          <button type="submit" className="btn-primary">
+            Create book
+          </button>
+        </form>
+        <OpenBook onAdded={load} />
+        {error && (
+          <p role="alert" id="book-title-error" className="error">
+            {error}
+          </p>
+        )}
+        {storageError && (
+          <p role="alert" className="error">
+            {storageError}
+          </p>
+        )}
+      </div>
+      {projects && projects.length === 0 && <p className="muted">No books on this device yet.</p>}
       {projects && projects.length > 0 && (
         <ul className="books">
           {projects.map((p) => (
