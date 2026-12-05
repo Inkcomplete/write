@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setStore } from './store';
 import { resetProject, useProject } from './useProject';
 import { ProjectStore } from '../store/projectStore';
+import type { SceneIndexEntry } from '../store/projectStore';
 
 let n = 0;
 let store: ProjectStore;
@@ -13,6 +14,10 @@ beforeEach(async () => {
   setStore(store);
   resetProject();
   pid = (await store.createProject('P', 'novel')).id;
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 const s = () => useProject.getState();
@@ -32,10 +37,10 @@ describe('useProject', () => {
 
   it('adds scenes and folders, moves, renames, trashes', async () => {
     await s().load(pid);
-    const folder = await s().addFolder(null, 'chapter');
-    const scene = await s().addScene(folder);
+    const folder = (await s().addFolder(null, 'chapter'))!;
+    const scene = (await s().addScene(folder))!;
     expect(s().index.map((e) => e.id)).toEqual([scene]);
-    const second = await s().addScene(null);
+    const second = (await s().addScene(null))!;
     await s().move(second, folder, 0);
     const f = s().manifest!.binder[0]!;
     expect(f.type === 'folder' && f.children.map((c) => c.id)).toEqual([second, scene]);
@@ -47,7 +52,7 @@ describe('useProject', () => {
 
   it('opens a scene and loads its content', async () => {
     await s().load(pid);
-    const id = await s().addScene(null);
+    const id = (await s().addScene(null))!;
     await s().openScene(id);
     expect(s().openSceneId).toBe(id);
     expect(s().scene?.meta.id).toBe(id);
@@ -57,7 +62,7 @@ describe('useProject', () => {
 
   it('saves a scene and refreshes the index', async () => {
     await s().load(pid);
-    const id = await s().addScene(null);
+    const id = (await s().addScene(null))!;
     await s().openScene(id);
     await s().saveScene({ ...s().scene!.meta, title: 'Low water' }, 'The river dropped.');
     expect(s().index[0]).toMatchObject({ title: 'Low water', words: 3 });
@@ -65,7 +70,7 @@ describe('useProject', () => {
 
   it('swallows NotFoundError when saving a trashed scene, rethrows others', async () => {
     await s().load(pid);
-    const id = await s().addScene(null);
+    const id = (await s().addScene(null))!;
     await s().openScene(id);
     const meta = s().scene!.meta;
     await s().trash(id);
@@ -75,5 +80,85 @@ describe('useProject', () => {
       throw new Error('boom');
     };
     await expect(s().saveScene(meta, 'x')).rejects.toThrow('boom');
+  });
+
+  it('names new chapters "Untitled chapter" and leaves new scene titles empty', async () => {
+    await s().load(pid);
+    const folder = (await s().addFolder(null, 'chapter'))!;
+    const scene = (await s().addScene(folder))!;
+    expect(s().manifest!.binder[0]).toMatchObject({ title: 'Untitled chapter', level: 'chapter' });
+    expect(s().index.find((e) => e.id === scene)?.title).toBe('');
+  });
+
+  it('a slow openScene(X) resolving after openScene(Y) leaves Y open', async () => {
+    await s().load(pid);
+    const x = (await store.createScene(pid, null, 'X')).id;
+    const y = (await store.createScene(pid, null, 'Y')).id;
+    const read = store.readScene.bind(store);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    vi.spyOn(store, 'readScene').mockImplementation(async (p, id) => {
+      const result = await read(p, id);
+      if (id === x) await gate;
+      return result;
+    });
+    const slow = s().openScene(x);
+    await s().openScene(y);
+    release();
+    await slow;
+    expect(s().openSceneId).toBe(y);
+    expect(s().scene?.meta.title).toBe('Y');
+  });
+
+  it('applies refreshes in the order the actions were made', async () => {
+    await s().load(pid);
+    const index = store.sceneIndex.bind(store);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let calls = 0;
+    vi.spyOn(store, 'sceneIndex').mockImplementation(async (p): Promise<SceneIndexEntry[]> => {
+      const result = await index(p);
+      if (++calls === 1) await gate; // the first refresh reads early but answers late
+      return result;
+    });
+    const first = s().addScene(null);
+    await vi.waitFor(() => expect(calls).toBe(1));
+    await s().addScene(null);
+    release();
+    await first;
+    expect(s().index).toHaveLength(2);
+    expect(s().manifest!.binder).toHaveLength(2);
+  });
+
+  it('marks an unexpected load failure as an error instead of rejecting', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'loadManifest').mockRejectedValue(new Error('corrupt'));
+    await expect(s().load(pid)).resolves.toBeUndefined();
+    expect(s().status).toBe('error');
+    expect(logged).toHaveBeenCalled();
+  });
+
+  it('marks an unexpected binder action failure as failed instead of rejecting', async () => {
+    await s().load(pid);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'createScene').mockRejectedValue(new Error('disk'));
+    await expect(s().addScene(null)).resolves.toBeNull();
+    expect(s().failed).toBe(true);
+    vi.spyOn(store, 'readScene').mockRejectedValue(new Error('disk'));
+    useProject.setState({ failed: false });
+    await expect(s().openScene('aaaaaaaaaaaa')).resolves.toBeUndefined();
+    expect(useProject.getState().failed).toBe(true);
+  });
+
+  it('saves into the project the save was made in', async () => {
+    await s().load(pid);
+    const id = (await s().addScene(null))!;
+    const meta = (await store.readScene(pid, id)).meta;
+    const other = (await store.createProject('Other', 'novel')).id;
+    await s().load(other);
+    await s().saveScene({ ...meta, title: 'Kept' }, 'Body.', pid);
+    expect((await store.readScene(pid, id)).meta.title).toBe('Kept');
+    expect(s().manifest!.id).toBe(other);
+    expect(s().index).toEqual([]);
   });
 });

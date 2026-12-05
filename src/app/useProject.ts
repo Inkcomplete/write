@@ -11,23 +11,32 @@ export interface OpenScene {
 }
 
 export interface ProjectState {
-  status: 'loading' | 'ready' | 'storage-unavailable' | 'not-found';
+  status: 'loading' | 'ready' | 'storage-unavailable' | 'not-found' | 'error';
+  /** An action or read failed unexpectedly; the view shows a reload message. */
+  failed: boolean;
   manifest: Manifest | null;
   index: SceneIndexEntry[];
   openSceneId: string | null;
   scene: OpenScene | null;
+  // Actions never reject: an unexpected failure sets `failed` (or status 'error'
+  // for load) and the actions that return an id resolve to null.
   load(projectId: string): Promise<void>;
   openScene(id: string | null): Promise<void>;
-  addScene(parentId: string | null): Promise<string>;
-  addFolder(parentId: string | null, level: FolderLevel): Promise<string>;
+  addScene(parentId: string | null): Promise<string | null>;
+  addFolder(parentId: string | null, level: FolderLevel): Promise<string | null>;
   renameFolder(id: string, title: string): Promise<void>;
   move(id: string, parentId: string | null, index: number): Promise<void>;
   trash(id: string): Promise<void>;
-  saveScene(meta: SceneMeta, body: string): Promise<void>;
+  /**
+   * Writes a scene into `projectId` (default: the loaded project). Swallows
+   * NotFoundError (scene trashed meanwhile); rejects on any other write failure.
+   */
+  saveScene(meta: SceneMeta, body: string, projectId?: string): Promise<void>;
 }
 
 const initial = {
   status: 'loading' as const,
+  failed: false,
   manifest: null,
   index: [],
   openSceneId: null,
@@ -35,6 +44,8 @@ const initial = {
 };
 
 let loadToken = 0;
+let refreshToken = 0;
+let openToken = 0;
 
 export const useProject = create<ProjectState>()((set, get) => {
   const pid = (): string => {
@@ -43,11 +54,27 @@ export const useProject = create<ProjectState>()((set, get) => {
     return m.id;
   };
 
-  /** Re-reads manifest and scene index; the store is the source of truth. */
+  /**
+   * Re-reads manifest and scene index; the store is the source of truth.
+   * Only the latest refresh is applied, so results cannot land out of order.
+   */
   const refresh = async (projectId: string): Promise<void> => {
+    if (get().manifest?.id !== projectId) return;
+    const token = ++refreshToken;
     const store = getStore();
     const [manifest, index] = await Promise.all([store.loadManifest(projectId), store.sceneIndex(projectId)]);
-    if (get().manifest?.id === projectId) set({ manifest, index });
+    if (token === refreshToken && get().manifest?.id === projectId) set({ manifest, index });
+  };
+
+  /** Runs an action; an unexpected failure is shown rather than thrown. */
+  const guard = async <T>(action: () => Promise<T>): Promise<T | null> => {
+    try {
+      return await action();
+    } catch (e) {
+      console.error(e);
+      set({ failed: true });
+      return null;
+    }
   };
 
   return {
@@ -65,71 +92,88 @@ export const useProject = create<ProjectState>()((set, get) => {
         if (token !== loadToken) return;
         if (e instanceof StorageUnavailableError) set({ status: 'storage-unavailable' });
         else if (e instanceof NotFoundError) set({ status: 'not-found' });
-        else throw e;
+        else {
+          console.error(e);
+          set({ status: 'error' });
+        }
       }
     },
 
     async openScene(id) {
+      const token = ++openToken;
       set({ openSceneId: id, scene: null });
       if (id === null) return;
       const projectId = get().manifest?.id;
       if (!projectId) return;
       try {
         const scene = await getStore().readScene(projectId, id);
-        if (get().openSceneId === id) set({ scene });
+        if (token === openToken) set({ scene });
       } catch (e) {
-        if (!(e instanceof NotFoundError)) throw e;
-        if (get().openSceneId === id) set({ openSceneId: null });
+        if (token !== openToken) return;
+        if (e instanceof NotFoundError) set({ openSceneId: null });
+        else {
+          console.error(e);
+          set({ failed: true });
+        }
       }
     },
 
-    async addScene(parentId) {
-      const projectId = pid();
-      const meta = await getStore().createScene(projectId, parentId, 'Untitled scene');
-      await refresh(projectId);
-      return meta.id;
+    addScene(parentId) {
+      return guard(async () => {
+        const projectId = pid();
+        const meta = await getStore().createScene(projectId, parentId, '');
+        await refresh(projectId);
+        return meta.id;
+      });
     },
 
-    async addFolder(parentId, level) {
-      const projectId = pid();
-      const id = await getStore().createFolder(projectId, parentId, `New ${level}`, level);
-      await refresh(projectId);
-      return id;
+    addFolder(parentId, level) {
+      return guard(async () => {
+        const projectId = pid();
+        const id = await getStore().createFolder(projectId, parentId, `Untitled ${level}`, level);
+        await refresh(projectId);
+        return id;
+      });
     },
 
     async renameFolder(id, title) {
-      const projectId = pid();
-      const manifest = get().manifest!;
-      const rename = (nodes: Manifest['binder']): Manifest['binder'] =>
-        nodes.map((n) =>
-          n.type !== 'folder' ? n : { ...n, title: n.id === id ? title : n.title, children: rename(n.children) },
-        );
-      await getStore().saveManifest(projectId, { ...manifest, binder: rename(manifest.binder) });
-      await refresh(projectId);
+      await guard(async () => {
+        const projectId = pid();
+        const manifest = get().manifest!;
+        const rename = (nodes: Manifest['binder']): Manifest['binder'] =>
+          nodes.map((n) =>
+            n.type !== 'folder' ? n : { ...n, title: n.id === id ? title : n.title, children: rename(n.children) },
+          );
+        await getStore().saveManifest(projectId, { ...manifest, binder: rename(manifest.binder) });
+        await refresh(projectId);
+      });
     },
 
     async move(id, parentId, index) {
-      const projectId = pid();
-      const manifest = get().manifest!;
-      await getStore().saveManifest(projectId, { ...manifest, binder: moveNode(manifest.binder, id, parentId, index) });
-      await refresh(projectId);
+      await guard(async () => {
+        const projectId = pid();
+        const manifest = get().manifest!;
+        await getStore().saveManifest(projectId, { ...manifest, binder: moveNode(manifest.binder, id, parentId, index) });
+        await refresh(projectId);
+      });
     },
 
     async trash(id) {
-      const projectId = pid();
-      await getStore().trash(projectId, id);
-      await refresh(projectId);
-      if (get().openSceneId === id) set({ openSceneId: null, scene: null });
+      await guard(async () => {
+        const projectId = pid();
+        await getStore().trash(projectId, id);
+        await refresh(projectId);
+        if (get().openSceneId === id) set({ openSceneId: null, scene: null });
+      });
     },
 
-    async saveScene(meta, body) {
-      const projectId = pid();
+    async saveScene(meta, body, projectId = pid()) {
       try {
         await getStore().writeScene(projectId, meta, body);
       } catch (e) {
         if (!(e instanceof NotFoundError)) throw e;
       }
-      await refresh(projectId);
+      await guard(() => refresh(projectId));
     },
   };
 });

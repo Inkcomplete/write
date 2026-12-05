@@ -6,6 +6,8 @@
   --accent: #2f5d8a;
   --panel: #ffffff;
   --danger: #a3261f;
+  --hover: rgb(0 0 0 / 0.05);
+  --serif: Literata, Georgia, 'Times New Roman', serif;
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
   color: var(--fg);
   background: var(--bg);
@@ -19,13 +21,15 @@
     --accent: #8db8e8;
     --panel: #1f1d1a;
     --danger: #ff8d85;
+    --hover: rgb(255 255 255 / 0.07);
   }
 }
 body { margin: 0; background: var(--bg); color: var(--fg); }
 a { color: var(--accent); }
-button, input { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 button { background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 0.35rem 0.8rem; cursor: pointer; }
-input { background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 0.35rem 0.5rem; }
+input, select, textarea { background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 0.35rem 0.5rem; }
+button:disabled { cursor: default; opacity: 0.5; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .error { color: var(--danger); }
 
@@ -49,7 +53,42 @@ input { background: var(--panel); border: 1px solid var(--border); border-radius
 .book-body { flex: 1; display: grid; grid-template-columns: 240px minmax(0, 1fr) 300px; }
 .binder { border-right: 1px solid var(--border); padding: 1rem; }
 .inspector { border-left: 1px solid var(--border); padding: 1rem; }
-.editor-pane { padding: 1rem; }
+.editor-pane { padding: 1rem; min-width: 0; }
+.banner { margin: 0; padding: 0.5rem 1rem; border-bottom: 1px solid var(--border); }
+.muted, .empty-note { color: var(--muted); }
+
+/* Binder */
+.binder { display: flex; flex-direction: column; gap: 0.75rem; }
+.binder-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.binder-tree { list-style: none; margin: 0; padding: 0; }
+.binder-tree .binder-tree { padding-left: 1rem; }
+.binder-row { display: flex; align-items: center; gap: 0.25rem; border-radius: 4px; touch-action: none; }
+.binder-row:hover { background: var(--hover); }
+.binder-row > a, .binder-folder { flex: 1; min-width: 0; padding: 0.3rem 0.4rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.binder-row > a { color: var(--fg); text-decoration: none; }
+.binder-row > a[aria-current='page'] { color: var(--accent); font-weight: 600; }
+.binder-folder { text-align: left; background: none; border: 0; font-weight: 600; }
+.binder-folder[aria-pressed='true'] { background: var(--hover); outline: 1px solid var(--border); }
+.binder-row input { flex: 1; min-width: 0; }
+.row-actions { background: none; border: 0; padding: 0.2rem 0.45rem; color: var(--muted); }
+.row-menu { display: flex; flex-direction: column; gap: 0.2rem; margin: 0.2rem 0 0.4rem 1rem; padding: 0.4rem; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; }
+.row-menu button { text-align: left; }
+.binder-row.dragging { opacity: 0.6; position: relative; z-index: 1; }
+.binder-row.drop-target { outline: 2px dashed var(--accent); }
+.binder-total { margin: auto 0 0; color: var(--muted); font-size: 0.85rem; }
+
+/* Scene editor: the manuscript measure */
+.scene { max-width: 620px; margin: 0 auto; }
+.scene-header { display: flex; justify-content: space-between; gap: 1rem; color: var(--muted); font-size: 0.85rem; margin-bottom: 1rem; }
+.manuscript { font-family: var(--serif); font-size: 18px; line-height: 1.7; min-height: 60vh; outline: none; }
+.manuscript p { margin: 0 0 1em; }
+.manuscript p.is-editor-empty:first-child::before { content: attr(data-placeholder); color: var(--muted); float: left; height: 0; pointer-events: none; }
+.empty-note { max-width: 620px; margin: 2rem auto; }
+
+/* Inspector (scene card) */
+.scene-card { display: flex; flex-direction: column; gap: 0.3rem; }
+.scene-card label { font-size: 0.85rem; color: var(--muted); margin-top: 0.5rem; }
+.scene-card textarea { resize: vertical; }
 @media (max-width: 720px) {
   .book-body { grid-template-columns: 1fr; }
   .binder, .inspector { border: 0; border-bottom: 1px solid var(--border); }

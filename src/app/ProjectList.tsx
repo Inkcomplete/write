@@ -1,54 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
+import ConfirmDialog from './ConfirmDialog';
 import { getStore } from './store';
 import { bookHref, navigate } from './router';
 import type { ProjectSummary } from '../store/projectStore';
-
-function ConfirmDelete({ title, onConfirm, onCancel }: { title: string; onConfirm(): void; onCancel(): void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    ref.current?.querySelector<HTMLButtonElement>('button')?.focus();
-  }, []);
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.stopPropagation();
-      onCancel();
-    } else if (e.key === 'Tab') {
-      const buttons = ref.current!.querySelectorAll<HTMLButtonElement>('button');
-      const first = buttons[0]!;
-      const last = buttons[buttons.length - 1]!;
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    }
-  };
-  return (
-    <div className="dialog-backdrop">
-      <div
-        ref={ref}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="delete-text"
-        className="dialog"
-        onKeyDown={onKeyDown}
-      >
-        <p id="delete-text">{`Delete “${title}”? This removes it from this device and cannot be undone.`}</p>
-        <div className="dialog-actions">
-          <button type="button" onClick={onConfirm}>
-            Delete book
-          </button>
-          <button type="button" onClick={onCancel}>
-            Cancel
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 export default function ProjectList() {
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
@@ -138,7 +93,14 @@ export default function ProjectList() {
           ))}
         </ul>
       )}
-      {pending && <ConfirmDelete title={pending.title} onConfirm={confirmDelete} onCancel={closeDialog} />}
+      {pending && (
+        <ConfirmDialog
+          text={`Delete “${pending.title}”? This removes it from this device and cannot be undone.`}
+          confirmLabel="Delete book"
+          onConfirm={confirmDelete}
+          onCancel={closeDialog}
+        />
+      )}
     </main>
   );
 }

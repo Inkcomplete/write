@@ -1,0 +1,276 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { flushPendingSave } from './ProjectView';
+import { addScene, findEditor, freshStore, openApp, typeAtEnd, typeText } from './testing';
+import { bookHref } from './router';
+import { useProject } from './useProject';
+import type { ProjectStore } from '../store/projectStore';
+
+let store: ProjectStore;
+let pid: string;
+
+beforeEach(async () => {
+  store = await freshStore();
+  pid = (await store.createProject('The Salt Road', 'novel')).id;
+});
+
+afterEach(async () => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+/** Fake only timeouts: IndexedDB (fake-indexeddb) schedules with setImmediate. */
+const fakeTimeouts = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const flush = () => act(() => flushPendingSave());
+const main = () => within(screen.getByRole('main'));
+
+describe('scene editor in the book view', () => {
+  it('shows "Chapter 2 · Scene 1" and "3 words · target 1,200" for the open scene', async () => {
+    const one = await store.createFolder(pid, null, 'One', 'chapter');
+    const two = await store.createFolder(pid, null, 'Two', 'chapter');
+    await addScene(store, pid, one, 'Opening');
+    const id = await addScene(store, pid, two, 'Low water', 'The river dropped.', { wordTarget: 1200 });
+    openApp(bookHref(pid, id));
+    const { editor } = await findEditor();
+    expect(main().getByText('Chapter 2 · Scene 1')).toBeVisible();
+    expect(main().getByText('3 words · target 1,200')).toBeVisible();
+    typeAtEnd(editor, ' Then rose.');
+    expect(main().getByText('5 words · target 1,200')).toBeVisible();
+  });
+
+  it('omits the chapter for a scene outside a chapter, and says "1 word"', async () => {
+    await addScene(store, pid, null, 'First');
+    const id = await addScene(store, pid, null, 'Second', 'Alone.');
+    openApp(bookHref(pid, id));
+    await findEditor();
+    expect(main().getByText('Scene 2')).toBeVisible();
+    expect(main().getByText('1 word')).toBeVisible();
+  });
+
+  it('asks for a first scene, or for a choice, when no scene is open', async () => {
+    openApp(bookHref(pid));
+    expect(await screen.findByText('Add a scene to start writing.')).toBeVisible();
+    cleanup();
+    await addScene(store, pid, null, 'First');
+    openApp(bookHref(pid));
+    expect(await screen.findByText('Choose a scene from the binder.')).toBeVisible();
+  });
+
+  it('saves 500 ms after typing stops', async () => {
+    const id = await addScene(store, pid, null, 'Low water', 'The river');
+    openApp(bookHref(pid, id));
+    const { editor } = await findEditor();
+    const write = vi.spyOn(store, 'writeScene');
+    fakeTimeouts();
+    typeAtEnd(editor, ' dropped');
+    await advance(300);
+    typeAtEnd(editor, ' *fast*.');
+    await advance(499);
+    expect(write).not.toHaveBeenCalled();
+    await advance(1);
+    await flush();
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write.mock.calls[0]![1]).toMatchObject({ id, title: 'Low water' });
+    expect(write.mock.calls[0]![2]).toBe('The river dropped \\*fast\\*.');
+    expect((await store.readScene(pid, id)).body).toBe('The river dropped \\*fast\\*.');
+  });
+
+  // In these tests the 500 ms timer never runs (fake timeouts, not advanced), and
+  // the write must start from the event alone; `flush()` only awaits its end.
+  it('flushes a pending save on pagehide and on switching scene', async () => {
+    const a = await addScene(store, pid, null, 'A', 'Alpha.');
+    const b = await addScene(store, pid, null, 'B', 'Beta.');
+    openApp(bookHref(pid, a));
+    const first = await findEditor();
+    const write = vi.spyOn(store, 'writeScene');
+    fakeTimeouts();
+    typeAtEnd(first.editor, ' One.');
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenLastCalledWith(pid, expect.objectContaining({ id: a }), 'Alpha. One.');
+    await flush();
+
+    typeAtEnd(first.editor, ' Two.');
+    await act(async () => {
+      location.hash = bookHref(pid, b);
+    });
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenLastCalledWith(pid, expect.objectContaining({ id: a }), 'Alpha. One. Two.');
+    vi.useRealTimers(); // findBy* polls with timeouts
+    await screen.findByText('Beta.');
+    await flush();
+    // The old scene's text went to the old scene, and the new scene is untouched.
+    expect((await store.readScene(pid, a)).body).toBe('Alpha. One. Two.');
+    expect((await store.readScene(pid, b)).body).toBe('Beta.');
+    expect(write).toHaveBeenCalledTimes(2);
+  });
+
+  it('flushes when the page becomes hidden and when the book view closes', async () => {
+    const id = await addScene(store, pid, null, 'A', 'Alpha.');
+    openApp(bookHref(pid, id));
+    const { editor } = await findEditor();
+    const write = vi.spyOn(store, 'writeScene');
+    fakeTimeouts();
+    typeAtEnd(editor, ' One.');
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(write).toHaveBeenLastCalledWith(pid, expect.objectContaining({ id }), 'Alpha. One.');
+    await flush();
+    visibility.mockRestore();
+
+    typeAtEnd(editor, ' Two.');
+    await act(async () => {
+      location.hash = '#/';
+    });
+    expect(write).toHaveBeenCalledTimes(2);
+    await flush();
+    expect((await store.readScene(pid, id)).body).toBe('Alpha. One. Two.');
+  });
+
+  it('flushPendingSave resolves only once the write has completed', async () => {
+    const id = await addScene(store, pid, null, 'A', 'Alpha.');
+    openApp(bookHref(pid, id));
+    const { editor } = await findEditor();
+    const write = store.writeScene.bind(store);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    vi.spyOn(store, 'writeScene').mockImplementation(async (...args) => {
+      await gate;
+      return write(...args);
+    });
+    typeAtEnd(editor, ' One.');
+    let done = false;
+    const flushed = flushPendingSave().then(() => (done = true));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(done).toBe(false);
+    release();
+    await act(() => flushed);
+    expect((await store.readScene(pid, id)).body).toBe('Alpha. One.');
+  });
+
+  it('a store refresh after a save does not reset the document or move the caret', async () => {
+    const id = await addScene(store, pid, null, 'A', 'Alpha beta.');
+    openApp(bookHref(pid, id));
+    const { box, editor } = await findEditor();
+    act(() => {
+      editor.commands.setTextSelection(6); // after "Alpha"
+    });
+    typeText(editor, ' and');
+    await flush();
+    await within(screen.getByRole('navigation')).findByText('3 words'); // the index refresh has landed
+    expect(screen.getByRole('textbox', { name: 'Scene text' })).toBe(box);
+    expect(editor.state.selection.from).toBe(10);
+    typeText(editor, ' gamma');
+    expect(editor.getText()).toBe('Alpha and gamma beta.');
+    await flush();
+    expect((await store.readScene(pid, id)).body).toBe('Alpha and gamma beta.');
+  });
+
+  it('reopening a scene whose save is still being written shows the saved text', async () => {
+    const a = await addScene(store, pid, null, 'A', 'Alpha.');
+    const b = await addScene(store, pid, null, 'B', 'Beta.');
+    openApp(bookHref(pid, a));
+    const { editor } = await findEditor();
+    const write = store.writeScene.bind(store);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    vi.spyOn(store, 'writeScene').mockImplementation(async (...args) => {
+      await gate;
+      return write(...args);
+    });
+    typeAtEnd(editor, ' One.');
+    await act(async () => {
+      location.hash = bookHref(pid, b);
+    });
+    await act(async () => {
+      location.hash = bookHref(pid, a);
+    });
+    release();
+    await screen.findByText('Alpha. One.');
+  });
+
+  it('the same scene loaded again replaces the text only if no edit is waiting', async () => {
+    const id = await addScene(store, pid, null, 'A', 'Alpha.');
+    openApp(bookHref(pid, id));
+    const { editor } = await findEditor();
+    typeAtEnd(editor, ' One.');
+    await act(() => useProject.getState().openScene(id));
+    expect((await findEditor()).editor.getText()).toBe('Alpha. One.');
+
+    await flush();
+    await store.writeScene(pid, (await store.readScene(pid, id)).meta, 'Changed elsewhere.');
+    await act(() => useProject.getState().openScene(id));
+    expect((await findEditor()).editor.getText()).toBe('Changed elsewhere.');
+  });
+
+  it('keeps the text and says so when a save fails, then retries on the next edit', async () => {
+    const id = await addScene(store, pid, null, 'A', 'Alpha.');
+    openApp(bookHref(pid, id));
+    const { editor } = await findEditor();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const failing = vi.spyOn(store, 'writeScene').mockRejectedValueOnce(new Error('quota'));
+    typeAtEnd(editor, ' One.');
+    await flush();
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not save your last changes on this device.');
+    expect(editor.getText()).toBe('Alpha. One.');
+    typeAtEnd(editor, ' Two.');
+    await flush();
+    expect(failing).toHaveBeenCalledTimes(2);
+    expect((await store.readScene(pid, id)).body).toBe('Alpha. One. Two.');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('a save into a scene trashed meanwhile is dropped quietly', async () => {
+    const id = await addScene(store, pid, null, 'A', 'Alpha.');
+    openApp(bookHref(pid, id));
+    const { editor } = await findEditor();
+    typeAtEnd(editor, ' One.');
+    await store.trash(pid, id);
+    await flush();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('a body edit and a card edit within 500 ms are saved in one write', async () => {
+    const id = await addScene(store, pid, null, 'A', 'Alpha.');
+    openApp(bookHref(pid, id));
+    const { editor } = await findEditor();
+    const write = vi.spyOn(store, 'writeScene');
+    fakeTimeouts();
+    typeAtEnd(editor, ' One.');
+    fireEvent.change(screen.getByLabelText('Scene title'), { target: { value: 'Arrival' } });
+    await advance(500);
+    await flush();
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write.mock.calls[0]![1]).toMatchObject({ id, title: 'Arrival' });
+    expect(write.mock.calls[0]![2]).toBe('Alpha. One.');
+  });
+
+  it('shows a reload message when the book cannot be read', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'sceneIndex').mockRejectedValue(new Error('corrupt'));
+    openApp(bookHref(pid));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Something went wrong reading this book. Reload the page to try again.',
+    );
+  });
+
+  it('shows a reload message when a binder action fails', async () => {
+    openApp(bookHref(pid));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Add chapter' }));
+    expect(await screen.findByText('Untitled chapter')).toBeVisible();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'createFolder').mockRejectedValue(new Error('disk'));
+    await user.click(screen.getByRole('button', { name: 'Add chapter' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Something went wrong reading this book. Reload the page to try again.',
+    );
+  });
+});
