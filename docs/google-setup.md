@@ -92,9 +92,12 @@ If you serve your own copy of Inkcomplete from another address:
 ## What Google sees, and what it does not
 
 - The writer's browser loads Google's sign-in script from `https://accounts.google.com` and
-  calls the Drive API at `https://www.googleapis.com`, only after the writer chooses Google Drive.
+  calls the Drive API at `https://www.googleapis.com`, only once the writer points at or chooses
+  Google Drive, or opens a book kept there. The script is loaded ahead of the click (on pointing at
+  the button) so that the sign-in pop-up opens inside the click and is not blocked.
 - The access token is kept in memory only and is gone when the tab closes. It lasts about an
   hour; the token model has no silent refresh, so the writer may be asked to press "Sign in to
   keep saving" now and then. Books keep saving on the device meanwhile.
 - Books live in a folder called `Inkcomplete` in the writer's own My Drive, one folder per book.
-- A writer can withdraw access at any time: Google Account → Security → Third-party access.
+- A writer can withdraw access at any time: Google Account → Security → Your connections to
+  third-party apps & services (older pages call it Third-party access).

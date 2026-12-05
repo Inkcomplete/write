@@ -3,7 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import BrandMark from './BrandMark';
 import ConfirmDialog from './ConfirmDialog';
 import { flushPendingSave } from './autosave';
-import { withSyncPaused } from './bookSync';
+import { keepSyncStopped, withSyncPaused } from './bookSync';
+import { syncLabel } from './SyncStatus';
 import { bookHref, conflictsHref, navigate } from './router';
 import { askToKeepStorage, getStore } from './store';
 import { parseManifest, InvalidProjectError, UnsupportedVersionError } from '../project/manifest';
@@ -13,7 +14,12 @@ import {
   REMOTE_FORMAT_TEXT,
   REMOTE_GONE_TEXT,
   STORAGE_OPTIONS,
+  DifferentBookError,
+  PickCancelledError,
+  adoptFolder,
   chooseAnotherFolder,
+  forgetFolder,
+  preloadGoogleSignIn,
   dismissDuplicate,
   explainError,
   getProvider,
@@ -22,9 +28,9 @@ import {
   useStorageNotices,
   type StorageOption,
 } from '../storage/providers';
-import { AuthRequiredError, FileMissingError, type ProjectRef } from '../storage/types';
+import { AuthRequiredError, FileMissingError, type ProjectRef, type StorageProvider } from '../storage/types';
 import type { ProviderId } from '../store/projectStore';
-import { AlreadyHereError, linkProject, openRemoteProject } from '../sync/syncEngine';
+import { AlreadyHereError, linkProject, openRemoteProject, type SyncResult } from '../sync/syncEngine';
 import { requestSync, signIn, useSyncStatus, type SyncProblem } from '../sync/syncScheduler';
 
 /** What the screen says about each option, besides its name and note. */
@@ -37,21 +43,21 @@ const WORDS: Record<
     browse: 'Look in Google Drive',
     place: 'Google Drive',
     listName: 'Books in Google Drive',
-    where: (ref) => `Saved in Google Drive, in Inkcomplete / ${ref.title}.`,
+    where: (ref) => `In your Google Drive: Inkcomplete / ${ref.title}.`,
   },
   local: {
     use: 'Use a folder',
     browse: 'Choose a folder',
     place: 'a folder on this computer',
     listName: 'Books in the folder',
-    where: (ref) => `Saved in the folder you chose, in ${ref.title}.`,
+    where: (ref) => `In the folder you chose: ${ref.title}.`,
   },
   onedrive: {
     use: 'Use OneDrive',
     browse: 'Look in OneDrive',
     place: 'OneDrive',
     listName: 'Books in OneDrive',
-    where: (ref) => `Saved in OneDrive, in Apps / Inkcomplete / ${ref.title}.`,
+    where: (ref) => `In your OneDrive: Apps / Inkcomplete / ${ref.title}.`,
   },
 };
 
@@ -76,6 +82,55 @@ function failureOf(error: unknown, provider: ProviderId, prefix = ''): Failure {
     text: `${prefix}${explainError(error, provider)}`,
     folderRefused: provider === 'local' && error instanceof AuthRequiredError,
   };
+}
+
+interface Outcome {
+  text: string;
+  /** Show the link to the conflict screen. */
+  attention: boolean;
+}
+
+/** Undoing a failed link failed too: the book may be half-linked, so its sync stays stopped. */
+class UndoFailedError extends Error {
+  constructor() {
+    super('The book was not linked, and the link could not be undone. Reload the page before you go on.');
+    this.name = 'UndoFailedError';
+  }
+}
+
+/** What the first pass of a link achieved, in the writer's words. Never claims a save that did not happen. */
+async function outcomeOf(projectId: string, result: SyncResult, place: string): Promise<Outcome> {
+  if (result.outcome === 'offline') return { text: `Linked. It will be saved to ${place} when you are back online.`, attention: false };
+  if (result.outcome === 'auth') return { text: `Linked. Sign in to save it to ${place}.`, attention: false };
+  const store = getStore();
+  const open = (await store.listConflicts(projectId)).length;
+  if (result.outcome === 'gone' || result.problem || result.conflicts > 0 || result.clashes.length > 0 || open > 0) {
+    return { text: 'Linked. Some things need your attention.', attention: true };
+  }
+  const snap = await store.syncSnapshot(projectId);
+  const waiting = snap.files.some((f) => f.dirty) || snap.tombstones.length > 0;
+  return waiting
+    ? { text: `Linked. It will be saved to ${place} in a moment.`, attention: false }
+    : { text: `This book is now saved to ${place}.`, attention: false };
+}
+
+/**
+ * Before moving a book to a newly picked folder: refuse when a folder there under this book's
+ * folder name holds another book. (A folder holding this book, older or newer, is fine: linking
+ * turns differing text into conflicts.)
+ */
+async function refuseDifferentBook(provider: StorageProvider, bookId: string, folderName: string): Promise<void> {
+  for (const ref of await provider.listProjects()) {
+    if (ref.id !== folderName) continue;
+    let id: string;
+    try {
+      id = parseManifest((await provider.read(ref, 'project.json')).text).id;
+    } catch (e) {
+      if (e instanceof FileMissingError || e instanceof InvalidProjectError || e instanceof UnsupportedVersionError) continue;
+      throw e;
+    }
+    if (id !== bookId) throw new DifferentBookError();
+  }
 }
 
 function useFocusOnArrival() {
@@ -114,9 +169,10 @@ function FailureNote({ failure, onChooseAnother }: { failure: Failure; onChooseA
 export function BookStorage({ projectId, title }: { projectId: string; title: string }) {
   const [binding, setBinding] = useState<{ provider: ProviderId; ref: ProjectRef } | null | undefined>(undefined);
   const [busy, setBusy] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
+  const [done, setDone] = useState<Outcome | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [confirmStop, setConfirmStop] = useState(false);
+  const [openConflicts, setOpenConflicts] = useState(0);
   const stopButton = useRef<HTMLButtonElement>(null);
   const heading = useFocusOnArrival();
   const sync = useSyncStatus();
@@ -131,11 +187,57 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
     void reload().catch((e: unknown) => console.error(e));
   }, [reload]);
 
-  const link = (option: StorageOption, another = false) => {
+  /**
+   * Links the book with `provider` (already connected), inside withSyncPaused. `move`: the book is
+   * linked to a folder and is moving to the one just picked; it is unlinked first, after checking the
+   * new folder does not hold another book under this book's folder name. Any failure unbinds the
+   * book: it is never left half-linked. Resolves to the first pass's result, or null when the book
+   * was already linked (the screen was out of date) or is no longer linked to a folder (move).
+   */
+  const bind = (provider: StorageProvider, move: boolean) =>
+    withSyncPaused(projectId, async (): Promise<SyncResult | null> => {
+      await flushPendingSave();
+      const store = getStore();
+      const current = await store.getBinding(projectId);
+      if (move) {
+        if (current?.provider !== 'local') return null;
+        const { id } = await store.loadManifest(projectId);
+        await refuseDifferentBook(provider, id, (current.ref as ProjectRef).id);
+        await store.clearBinding(projectId);
+        await store.resetSyncState(projectId);
+      } else if (current) {
+        return null;
+      }
+      try {
+        const { result } = await linkProject(store, provider, projectId);
+        if (provider.id === 'local') {
+          if (move) await adoptFolder(projectId);
+          else await rememberFolder(projectId, projectId);
+        }
+        return result;
+      } catch (e) {
+        try {
+          // Unbind, and make the book's files new to any storage.
+          if (await store.getBinding(projectId)) {
+            await store.clearBinding(projectId);
+            await store.resetSyncState(projectId);
+          }
+        } catch (undoError) {
+          console.error(undoError);
+          keepSyncStopped(projectId);
+          throw new UndoFailedError();
+        }
+        throw e;
+      }
+    });
+
+  /** Connects (inside the click), then links; `how` is a new link, a retry with another folder, or a move. */
+  const link = (option: StorageOption, how: 'connect' | 'another' | 'move' = 'connect') => {
     const id = option.id;
-    const provider = getProvider(id, projectId);
+    const provider = how === 'move' ? getProvider('local') : getProvider(id, projectId);
     // Connect inside the click: Google's sign-in window and the folder picker need it.
-    const connecting = another ? chooseAnotherFolder(projectId) : provider.connect();
+    const connecting =
+      how === 'connect' ? provider.connect() : chooseAnotherFolder(how === 'move' ? null : projectId);
     setBusy(`Saving the book to ${WORDS[id].place}…`);
     setFailure(null);
     setDone(null);
@@ -144,36 +246,28 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
         try {
           await connecting;
         } catch (e) {
-          setFailure(failureOf(e, id));
+          if (!(e instanceof PickCancelledError)) setFailure(failureOf(e, id));
           return;
         }
         askToKeepStorage();
-        const linked = await withSyncPaused(projectId, async () => {
-          await flushPendingSave();
-          const store = getStore();
-          // Already linked (the screen was out of date): leave that link alone.
-          if (await store.getBinding(projectId)) return false;
-          try {
-            await linkProject(store, provider, projectId);
-            if (id === 'local') await rememberFolder(projectId, projectId);
-          } catch (e) {
-            // Never leave the book half-linked: unbind it, and make its files new to any storage.
-            if (await store.getBinding(projectId)) {
-              await store.clearBinding(projectId);
-              await store.resetSyncState(projectId);
-            }
-            throw e;
-          }
-          return true;
-        });
-        if (linked) setDone(`This book is now saved to ${WORDS[id].place}.`);
+        const result = await bind(provider, how === 'move');
+        if (result) setDone(await outcomeOf(projectId, result, WORDS[id].place));
       } catch (e) {
-        setFailure(failureOf(e, id, 'The book was not linked. '));
+        setFailure(
+          e instanceof UndoFailedError
+            ? { provider: id, text: e.message, folderRefused: false }
+            : failureOf(e, id, e instanceof DifferentBookError ? '' : 'The book was not linked. '),
+        );
       } finally {
         setBusy(null);
         await reload().catch((e: unknown) => console.error(e));
       }
     })();
+  };
+
+  const askToStop = async () => {
+    setOpenConflicts((await getStore().listConflicts(projectId).catch(() => [])).length);
+    setConfirmStop(true);
   };
 
   const stopSyncing = async () => {
@@ -189,8 +283,9 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
         // Unbind first: a book left bound with every file marked new would clash with its own copy.
         await store.clearBinding(projectId);
         await store.resetSyncState(projectId);
+        forgetFolder(projectId);
       });
-      setDone(`This book is kept on this device only now. Its copy in ${place} was left as it was.`);
+      setDone({ text: `This book is kept on this device only now. Its copy in ${place} was left as it was.`, attention: false });
     } catch (e) {
       console.error(e);
       setFailure({ provider: binding.provider, text: 'Could not stop syncing. Try again.', folderRefused: false });
@@ -199,24 +294,21 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
     heading.current?.focus();
   };
 
-  const reconnect = async (another: boolean) => {
+  const signInAgain = async () => {
     if (!binding) return;
     const provider = binding.provider;
     setFailure(null);
-    const error = another
-      ? await chooseAnotherFolder(projectId).then(
-          () => null,
-          (e: unknown) => e,
-        )
-      : await signIn();
-    if (error) setFailure(failureOf(error, provider));
-    else requestSync('now');
+    const error = await signIn();
+    if (error && !(error instanceof PickCancelledError)) setFailure(failureOf(error, provider));
   };
 
   const duplicate = binding ? duplicates[binding.ref.id] : undefined;
   const linked = binding ?? null;
   const confirmText = linked
-    ? `Stop syncing “${title}”? The book stays on this device, and its files in ${WORDS[linked.provider].place} are left where they are. New changes are saved on this device only.`
+    ? `Stop syncing “${title}”? The book stays on this device, and its files in ${WORDS[linked.provider].place} are left where they are. New changes are saved on this device only.` +
+      (openConflicts > 0
+        ? ` ${openConflicts} ${openConflicts === 1 ? 'scene still needs' : 'scenes still need'} your attention. The other version stays in ${WORDS[linked.provider].place}, but the side-by-side view will be gone.`
+        : '')
     : '';
 
   return (
@@ -244,8 +336,13 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
         </p>
       )}
       <p className="storage-status" role="status">
-        {busy ?? done ?? ''}
+        {busy ?? done?.text ?? ''}
       </p>
+      {!busy && done?.attention && (
+        <p className="storage-more">
+          <a href={conflictsHref(projectId)}>See changes that need your choice</a>
+        </p>
+      )}
       {binding !== undefined && (
         <ul className="storage-options">
           {STORAGE_OPTIONS.map((option) => {
@@ -260,6 +357,7 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
                   <p className="storage-note">{option.note}</p>
                   {inUse && linked ? (
                     <>
+                      <p className="storage-live">{syncLabel(sync)}</p>
                       <p>{words.where(linked.ref)}</p>
                       {sync.state === 'auth' && (
                         <p className="storage-warn">
@@ -270,7 +368,13 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
                       )}
                       <div className="storage-actions">
                         {sync.state === 'auth' ? (
-                          <button type="button" className="btn-primary" onClick={() => void reconnect(false)}>
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            onClick={() => void signInAgain()}
+                            onPointerEnter={option.id === 'gdrive' ? preloadGoogleSignIn : undefined}
+                            onFocus={option.id === 'gdrive' ? preloadGoogleSignIn : undefined}
+                          >
                             {option.id === 'local' ? 'Allow access' : 'Sign in'}
                           </button>
                         ) : (
@@ -279,11 +383,11 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
                           </button>
                         )}
                         {option.id === 'local' && sync.state === 'auth' && (
-                          <button type="button" onClick={() => void reconnect(true)}>
+                          <button type="button" onClick={() => link(option, 'move')}>
                             Choose another folder
                           </button>
                         )}
-                        <button ref={stopButton} type="button" onClick={() => setConfirmStop(true)}>
+                        <button ref={stopButton} type="button" onClick={() => void askToStop()}>
                           Stop syncing
                         </button>
                       </div>
@@ -303,6 +407,8 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
                           disabled={reason !== null || linked !== null || busy !== null}
                           aria-describedby={reason ? reasonId : undefined}
                           onClick={() => link(option)}
+                          onPointerEnter={option.id === 'gdrive' ? preloadGoogleSignIn : undefined}
+                          onFocus={option.id === 'gdrive' ? preloadGoogleSignIn : undefined}
                         >
                           {words.use}
                         </button>
@@ -310,7 +416,7 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
                     </>
                   )}
                   {failure?.provider === option.id && (
-                    <FailureNote failure={failure} onChooseAnother={() => link(option, true)} />
+                    <FailureNote failure={failure} onChooseAnother={() => link(option, linked ? 'move' : 'another')} />
                   )}
                 </section>
               </li>
@@ -348,8 +454,14 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
 
 type RemoteBook =
   | { kind: 'new'; ref: ProjectRef; title: string }
-  | { kind: 'here'; ref: ProjectRef; title: string; projectId: string }
+  | { kind: 'here'; ref: ProjectRef; title: string; projectId: string; linkedHere: boolean }
   | { kind: 'note'; ref: ProjectRef; title: string; note: string };
+
+/** Whether the local book is linked to this very remote folder. */
+async function isLinkedTo(projectId: string, provider: StorageProvider, ref: ProjectRef): Promise<boolean> {
+  const binding = await getStore().getBinding(projectId);
+  return binding?.provider === provider.id && (binding.ref as ProjectRef).id === ref.id;
+}
 
 /** Reads each remote book's project.json to tell new books from ones already on this device. */
 async function readBooks(provider: ReturnType<typeof getProvider>, local: Set<string>): Promise<RemoteBook[]> {
@@ -359,7 +471,7 @@ async function readBooks(provider: ReturnType<typeof getProvider>, local: Set<st
       const manifest = parseManifest((await provider.read(ref, 'project.json')).text);
       books.push(
         local.has(manifest.id)
-          ? { kind: 'here', ref, title: manifest.title, projectId: manifest.id }
+          ? { kind: 'here', ref, title: manifest.title, projectId: manifest.id, linkedHere: await isLinkedTo(manifest.id, provider, ref) }
           : { kind: 'new', ref, title: manifest.title },
       );
     } catch (e) {
@@ -398,7 +510,7 @@ export function OpenFromStorage() {
         setBooks(await readBooks(provider, local));
         setTimeout(() => listHeading.current?.focus());
       } catch (e) {
-        setFailure(failureOf(e, id));
+        if (!(e instanceof PickCancelledError)) setFailure(failureOf(e, id));
       } finally {
         setBusy(null);
       }
@@ -417,7 +529,10 @@ export function OpenFromStorage() {
       if (source === 'local') await rememberFolder(id, null);
       navigate(bookHref(id));
     } catch (e) {
-      if (e instanceof AlreadyHereError) replace({ kind: 'here', ref: book.ref, title: book.title, projectId: e.projectId });
+      if (e instanceof AlreadyHereError) {
+        const linkedHere = await isLinkedTo(e.projectId, provider, book.ref);
+        replace({ kind: 'here', ref: book.ref, title: book.title, projectId: e.projectId, linkedHere });
+      }
       else if (e instanceof FileMissingError) replace({ kind: 'note', ref: book.ref, title: book.title, note: explainError(e, source) });
       else setFailure(failureOf(e, source, `Could not open “${book.title}”. `));
     } finally {
@@ -456,6 +571,8 @@ export function OpenFromStorage() {
                     disabled={reason !== null || busy !== null}
                     aria-describedby={reason ? reasonId : undefined}
                     onClick={() => browse(option)}
+                    onPointerEnter={option.id === 'gdrive' ? preloadGoogleSignIn : undefined}
+                    onFocus={option.id === 'gdrive' ? preloadGoogleSignIn : undefined}
                   >
                     {WORDS[option.id].browse}
                   </button>
@@ -493,7 +610,14 @@ export function OpenFromStorage() {
                       Open
                     </button>
                   )}
-                  {book.kind === 'here' && <a href={bookHref(book.projectId)}>Already here</a>}
+                  {book.kind === 'here' && (
+                    <span className="remote-here">
+                      <a href={bookHref(book.projectId)}>Already here</a>
+                      {!book.linkedHere && (
+                        <span className="storage-note">It is on this device but not linked to this storage.</span>
+                      )}
+                    </span>
+                  )}
                   {book.kind === 'note' && <span className="storage-note">{book.note}</span>}
                 </li>
               ))}

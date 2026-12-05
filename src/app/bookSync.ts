@@ -3,7 +3,7 @@
 // journal, so sync never runs for a book another tab is editing.
 import { useEffect, useSyncExternalStore } from 'react';
 import { getStore } from './store';
-import { getProvider } from '../storage/providers';
+import { getProvider, preloadGoogleSignIn } from '../storage/providers';
 import { startSync, whenSyncIdle } from '../sync/syncScheduler';
 
 let version = 0;
@@ -11,6 +11,13 @@ const listeners = new Set<() => void>();
 /** Books whose binding is being changed: no sync starts for them meanwhile. */
 const paused = new Map<string, number>();
 let active: { projectId: string; stop: () => void } | null = null;
+/** Books that may be half-linked (undoing a failed link failed): no sync for them this session. */
+const stopped = new Set<string>();
+
+/** Keeps sync off for the book until the page is reloaded. */
+export function keepSyncStopped(projectId: string): void {
+  stopped.add(projectId);
+}
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
@@ -32,7 +39,9 @@ export function useBookSync(projectId: string, ready: boolean): void {
     void getStore()
       .getBinding(projectId)
       .then((binding) => {
-        if (!live || !binding || paused.has(projectId)) return;
+        if (!live || !binding || paused.has(projectId) || stopped.has(projectId)) return;
+        // Ahead of a sign-in click that may come: no request to Google before a Drive book is opened.
+        if (binding.provider === 'gdrive') preloadGoogleSignIn();
         const s = startSync(projectId, getProvider(binding.provider, projectId));
         stop = s;
         active = { projectId, stop: s };

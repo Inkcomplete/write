@@ -101,7 +101,7 @@ async function twoDevices(scenes = 2) {
     await A.store.writeScene(m.id, s, `Opening words of scene ${i + 1}.`);
     metas.push(s);
   }
-  const ref = await linkProject(A.store, A.provider, m.id);
+  const ref = (await linkProject(A.store, A.provider, m.id)).ref;
   const id = await openRemoteProject(B.store, B.provider, ref);
   const sync = (d: Device) => syncOnce(d.store, d.provider, m.id);
   const remoteFiles = () => backing.get(ref.id)!.files;
@@ -147,7 +147,7 @@ describe('syncEngine', () => {
     await A.store.clearBinding(id);
     const elsewhere: MemoryBacking = new Map();
     const other = new TestProvider(elsewhere);
-    const ref2 = await linkProject(A.store, other, id);
+    const ref2 = (await linkProject(A.store, other, id)).ref;
     expect(sorted(await A.store.listFiles(id))).toEqual(before);
     expect((await A.store.syncSnapshot(id)).tombstones).toEqual([]);
     expect(await syncOnce(A.store, other, id)).toMatchObject({ pushed: 0, pulled: 0, outcome: 'ok' });
@@ -162,7 +162,7 @@ describe('syncEngine', () => {
     const { A, id, backing, ref } = await twoDevices();
     const before = sorted(await A.store.listFiles(id));
     await A.store.clearBinding(id);
-    expect((await linkProject(A.store, A.provider, id)).id).toBe(ref.id);
+    expect((await linkProject(A.store, A.provider, id)).ref.id).toBe(ref.id);
     expect(backing.size).toBe(1);
     expect(sorted(await A.store.listFiles(id))).toEqual(before);
     expect(await A.store.listConflicts(id)).toEqual([]);
@@ -379,7 +379,7 @@ describe('syncEngine', () => {
     const f1 = await A.store.createFolder(m.id, null, 'Part One');
     const f2 = await A.store.createFolder(m.id, null, 'Part Two');
     const s = await A.store.createScene(m.id, null, 'Wanderer');
-    const ref = await linkProject(A.store, A.provider, m.id);
+    const ref = (await linkProject(A.store, A.provider, m.id)).ref;
     await openRemoteProject(B.store, B.provider, ref);
     await A.store.updateBinder(m.id, (b) => moveNode(b, s.id, f1, 0));
     await B.store.updateBinder(m.id, (b) => moveNode(b, s.id, f2, 0));
@@ -791,7 +791,7 @@ describe('syncEngine', () => {
     // The lost call made an empty folder; write the book's project.json into it as a partial first push would.
     const [made] = [...backing.keys()];
     backing.get(made!)!.files.set('project.json', { text: (await C.store.listFiles(m.id)).find((f) => f.path === 'project.json')!.text, revision: 'p1', modified: '' });
-    const ref = await linkProject(C.store, C.provider, m.id);
+    const ref = (await linkProject(C.store, C.provider, m.id)).ref;
     expect(ref.id).toBe(made);
     expect(backing.size).toBe(1);
     expect((await syncOnce(C.store, C.provider, m.id)).conflicts).toBe(0);

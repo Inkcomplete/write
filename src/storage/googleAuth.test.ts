@@ -69,6 +69,32 @@ describe('GoogleAuth', () => {
     expect(loadScript).toHaveBeenCalledTimes(1);
   });
 
+  it('preload loads the script only, once, asking Google for nothing', async () => {
+    const { auth, loadScript, fake } = setup();
+    await auth.preload();
+    await auth.preload();
+    expect(loadScript).toHaveBeenCalledTimes(1);
+    expect(fake.configs).toEqual([]);
+    expect(fake.requests).toEqual([]);
+  });
+
+  it('preload swallows a failure, and does nothing without a client id', async () => {
+    const failing = new GoogleAuth('client-id', vi.fn(async () => Promise.reject(new OfflineError('down'))));
+    await expect(failing.preload()).resolves.toBeUndefined();
+    const { auth, loadScript } = setup('');
+    await auth.preload();
+    expect(loadScript).not.toHaveBeenCalled();
+  });
+
+  it('once the script is loaded, getToken(true) opens Google\'s window synchronously, inside the click', async () => {
+    const { auth, fake } = setup();
+    fake.setRespond(() => {}); // the window stays open
+    await auth.preload();
+    void auth.getToken(true);
+    // No await between the call and requestAccessToken: the user gesture is still live.
+    expect(fake.requests).toHaveLength(1);
+  });
+
   it('requests exactly the drive.file and drive.appdata scopes', async () => {
     const { auth, fake } = setup();
     await auth.getToken(true);

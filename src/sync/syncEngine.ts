@@ -92,17 +92,22 @@ export async function syncOnce(store: ProjectStore, provider: StorageProvider, p
 /**
  * Binds the book to a remote folder and pushes every file. The folder is created, unless one
  * already holds this book (for example made by an earlier attempt whose response was lost).
- * Throws if the book is already linked.
+ * Throws if the book is already linked. Returns the folder and the first pass's result (which
+ * says whether everything was pushed).
  */
-export async function linkProject(store: ProjectStore, provider: StorageProvider, projectId: string): Promise<ProjectRef> {
+export async function linkProject(
+  store: ProjectStore,
+  provider: StorageProvider,
+  projectId: string,
+): Promise<{ ref: ProjectRef; result: SyncResult }> {
   if (await store.getBinding(projectId)) throw new Error(`Book ${projectId} is already linked to a storage`);
   const manifest = await store.loadManifest(projectId);
   const ref = (await findFolderOf(provider, manifest)) ?? (await provider.createProject(manifest.title));
   // Revisions from an earlier link mean nothing to this folder; every file is new to it.
   await store.resetSyncState(projectId);
   await store.setBinding(projectId, provider.id, ref);
-  await syncOnce(store, provider, projectId);
-  return ref;
+  const result = await syncOnce(store, provider, projectId);
+  return { ref, result };
 }
 
 /** A remote folder with the book's title whose project.json carries the book's id. */

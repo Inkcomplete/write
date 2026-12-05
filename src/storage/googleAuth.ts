@@ -173,8 +173,38 @@ export class GoogleAuth {
     }
   }
 
-  private async request(generation: number): Promise<string> {
-    const api = (this.api ??= await this.loadScript());
+  /**
+   * Loads Google's sign-in script without asking for anything, so a later click can open the
+   * sign-in window at once. Safe to call repeatedly; a failure is ignored (getToken tries again).
+   */
+  async preload(): Promise<void> {
+    if (!this.isConfigured() || this.api) return;
+    try {
+      this.api ??= await this.loadScript();
+    } catch {
+      // Offline or blocked: getToken will report it when the writer acts.
+    }
+  }
+
+  /**
+   * With the script loaded, requestAccessToken runs synchronously from here, so a getToken(true)
+   * called in a click opens Google's window while the click's user gesture is still live.
+   */
+  private request(generation: number): Promise<string> {
+    if (this.api) {
+      try {
+        return this.ask(this.api, generation);
+      } catch (error) {
+        return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    }
+    return this.loadScript().then((api) => {
+      this.api ??= api;
+      return this.ask(this.api, generation);
+    });
+  }
+
+  private ask(api: GisApi, generation: number): Promise<string> {
     this.client ??= api.initTokenClient({
       client_id: this.clientId,
       scope: `${DRIVE_FILE_SCOPE} ${DRIVE_APPDATA_SCOPE}`,

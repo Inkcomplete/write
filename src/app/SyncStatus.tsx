@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSaveStatus } from './autosave';
 import { conflictsHref, navigate, storageHref } from './router';
-import { explainError } from '../storage/providers';
+import { explainError, preloadGoogleSignIn } from '../storage/providers';
 import { signIn, useSyncStatus, type SyncStatusState } from '../sync/syncScheduler';
 import type { ProviderId } from '../store/projectStore';
 
@@ -11,7 +11,8 @@ const savedTo: Record<ProviderId, string> = {
   local: 'Saved to folder',
 };
 
-function label({ state, waiting, provider }: SyncStatusState): string {
+/** The status words, shared by the top bar and the storage screen. */
+export function syncLabel({ state, waiting, provider }: SyncStatusState): string {
   switch (state) {
     case 'device':
       return 'Saved on this device';
@@ -46,8 +47,14 @@ export default function SyncStatus({ projectId }: { projectId: string }) {
     };
     return (
       <>
-        <button type="button" className="topbar-status-action" onClick={click}>
-          {label(status)}
+        <button
+          type="button"
+          className="topbar-status-action"
+          onClick={click}
+          onPointerEnter={provider === 'gdrive' ? preloadGoogleSignIn : undefined}
+          onFocus={provider === 'gdrive' ? preloadGoogleSignIn : undefined}
+        >
+          {syncLabel(status)}
         </button>
         {signInFailed && (
           <span role="alert" className="topbar-status error">
@@ -62,9 +69,9 @@ export default function SyncStatus({ projectId }: { projectId: string }) {
     const where = status.problem ? storageHref(projectId) : conflictsHref(projectId);
     return (
       <button type="button" className="topbar-status-action" onClick={() => navigate(where)}>
-        {label(status)}
+        {syncLabel(status)}
       </button>
     );
   }
-  return <span className="topbar-status">{label(status)}</span>;
+  return <span className="topbar-status">{syncLabel(status)}</span>;
 }

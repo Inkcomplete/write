@@ -85,6 +85,8 @@
     --danger: #ff9a90;
     --danger-strong: #ffc2ba;
     --danger-bg: #3b1d1b;
+    --warn-bg: #3a2e12;
+    --warn-fg: #f3d58a;
     --primary-fill: #5ec4bb;
     --primary-hover: #8fdad3;
     --on-primary: #0b1f1f;
@@ -594,9 +596,8 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
   padding: 12px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
 }
 .remote-books .book-name { min-width: 0; }
-@media (prefers-color-scheme: dark) {
-  :root { --warn-bg: #3a2e12; --warn-fg: #f3d58a; }
-}
+.remote-here { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.storage-live { font-weight: 600; color: var(--accent-strong); }
 @media (max-width: 760px) {
   .storage { padding: 20px 16px 40px; }
   .storage-options { grid-template-columns: minmax(0, 1fr); }

@@ -82,14 +82,35 @@ export function dismissDuplicate(refId: string): void {
 
 // ---- Folder handles, kept in the book's binding ----
 
+/** The writer closed the folder picker without choosing: not an error, nothing to say. */
+export class PickCancelledError extends Error {
+  constructor() {
+    super('No folder was chosen');
+    this.name = 'PickCancelledError';
+  }
+}
+
+/** The folder chosen for a linked book holds another book under its folder name. */
+export class DifferentBookError extends Error {
+  constructor() {
+    super('That folder holds a different book');
+    this.name = 'DifferentBookError';
+  }
+}
+
 /**
  * Opens the browser's folder picker. The typed assignment checks that a real handle fits what the
  * folder provider needs (with the permission calls declared in fileSystemAccess.d.ts).
  */
 async function pickFolder(): Promise<DirectoryHandleLike> {
   if (!window.showDirectoryPicker) throw new Error('Folder storage is not supported here');
-  const handle: DirectoryHandleLike = await window.showDirectoryPicker({ mode: 'readwrite' });
-  return handle;
+  try {
+    const handle: DirectoryHandleLike = await window.showDirectoryPicker({ mode: 'readwrite' });
+    return handle;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw new PickCancelledError();
+    throw error;
+  }
 }
 
 type FolderRef = { id: string; title: string; handle?: DirectoryHandleLike };
@@ -113,9 +134,16 @@ class BindingHandles implements HandleStore {
     return (await this.stored()) ?? this.picked;
   }
 
+  /**
+   * A linked book never takes a newly picked folder here: its stored revisions belong to its old
+   * folder, and syncing them against another one could pull older text over newer. A new folder
+   * for a linked book goes through the checked move (unlink, link again, adoptFolder).
+   */
   async save(handle: DirectoryHandleLike): Promise<void> {
+    if (this.projectId && (await getStore().getBinding(this.projectId))?.provider === 'local') {
+      throw new AuthRequiredError('A linked book changes folder only through "Choose another folder"');
+    }
     this.picked = handle;
-    if (this.projectId) await writeHandle(this.projectId, handle);
   }
 
   /** The next load() answers nothing, so connect() opens the picker. */
@@ -146,6 +174,7 @@ async function writeHandle(projectId: string, handle: DirectoryHandleLike): Prom
 // ---- Instances ----
 
 let overrides: Partial<Record<ProviderId, StorageProvider>> | null = null;
+/** Set by setGoogleAuth (tests); otherwise made from the client id on first use. */
 let googleAuth: GoogleAuth | null = null;
 let drive: GDriveProvider | null = null;
 const folders = new Map<string, { provider: LocalProvider; handles: BindingHandles }>();
@@ -166,6 +195,22 @@ function folder(projectId: string | null) {
 export function getGoogleAuth(): GoogleAuth {
   googleAuth ??= new GoogleAuth(googleClientId());
   return googleAuth;
+}
+
+/** Test-only: the GoogleAuth the Drive provider and preloadGoogleSignIn use (null: made afresh). */
+export function setGoogleAuth(auth: GoogleAuth | null): void {
+  googleAuth = auth;
+  drive = null;
+}
+
+/**
+ * Loads Google's sign-in script ahead of a click that will need it, so the click can open the
+ * sign-in window at once. Call it only once the writer points at or chooses Google Drive (or opens
+ * a book kept there): until then nothing is requested from Google.
+ */
+export function preloadGoogleSignIn(): void {
+  if (!googleClientId()) return;
+  void getGoogleAuth().preload();
 }
 
 /**
@@ -206,7 +251,24 @@ export async function rememberFolder(projectId: string, from: string | null): Pr
   if (handle) await writeHandle(projectId, handle);
 }
 
-/** Opens the folder picker even though a folder was chosen before (it was refused, or moved). */
+/**
+ * After a checked move (the book is now linked to the folder picked with chooseAnotherFolder(null)),
+ * stores that folder with the book and makes the book's provider afresh, so it uses it.
+ */
+export async function adoptFolder(projectId: string): Promise<void> {
+  await rememberFolder(projectId, null);
+  forgetFolder(projectId);
+}
+
+/** Drops the book's folder provider, with the folder it had in memory (stop syncing, a move). */
+export function forgetFolder(projectId: string): void {
+  folders.delete(folderKey(projectId));
+}
+
+/**
+ * Opens the folder picker even though a folder was chosen before (it was refused, or moved).
+ * For a linked book use `null` (the unbound picker), then check and adopt the folder.
+ */
 export function chooseAnotherFolder(projectId: string | null): Promise<void> {
   const provider = getProvider('local', projectId);
   if (provider instanceof LocalProvider) folder(projectId).handles.forgetOnce();
@@ -238,6 +300,11 @@ export function explainError(error: unknown, provider: ProviderId): string {
   if (error instanceof RemoteGoneError) return REMOTE_GONE_TEXT;
   if (error instanceof UnsupportedVersionError) return REMOTE_FORMAT_TEXT;
   if (error instanceof InvalidProjectError) return REMOTE_CORRUPT_TEXT;
-  if (error instanceof DriveError) return error.message;
+  if (error instanceof DifferentBookError) return 'That folder holds a different book.';
+  if (error instanceof DriveError) {
+    return error.status === 403 && error.reason === 'storageQuotaExceeded'
+      ? 'Your Google Drive is full.'
+      : 'Google Drive refused the request. Try again later.';
+  }
   return 'Something went wrong. Try again.';
 }

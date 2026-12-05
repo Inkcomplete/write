@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   chooseAnotherFolder,
+  PickCancelledError,
+  preloadGoogleSignIn,
+  setGoogleAuth,
   explainError,
   getProvider,
   rememberFolder,
+  forgetFolder,
+  adoptFolder,
   reportDuplicate,
   dismissDuplicate,
   setProviders,
@@ -11,8 +16,8 @@ import {
   useStorageNotices,
   STORAGE_OPTIONS,
 } from './providers';
-import { GDriveProvider } from './gdriveProvider';
-import { GoogleAuthRequiredError } from './googleAuth';
+import { DriveError, GDriveProvider } from './gdriveProvider';
+import { GoogleAuth, GoogleAuthRequiredError } from './googleAuth';
 import { LocalProvider, type DirectoryHandleLike } from './localProvider';
 import { MemoryProvider } from './memoryProvider';
 import { AuthRequiredError, FileMissingError, OfflineError } from './types';
@@ -112,6 +117,10 @@ describe('explainError', () => {
       'The book’s file in storage could not be read. Your copy on this device is safe.',
     );
     expect(explainError(new Error('socket hang up at 0x1f'), 'gdrive')).toBe('Something went wrong. Try again.');
+    expect(explainError(new DriveError(403, 'storageQuotaExceeded'), 'gdrive')).toBe('Your Google Drive is full.');
+    expect(explainError(new DriveError(400, 'badRequest'), 'gdrive')).toBe(
+      'Google Drive refused the request. Try again later.',
+    );
   });
 });
 
@@ -184,20 +193,54 @@ describe('folder handles kept in the book binding', () => {
     expect(((await store.getBinding('opened1'))!.ref as { handle: { name: string } }).handle.name).toBe('Books');
   });
 
-  it('"choose another folder" asks for a new folder and stores it for a linked book', async () => {
+  it('a linked book never takes a newly picked folder on its own; a checked move adopts it', async () => {
     const pid = (await store.createProject('The Salt Road', 'novel')).id;
-    const picker = withPicker(handle('Old'), handle('New'));
-    await getProvider('local', pid).connect();
+    const picker = withPicker(handle('Old'), handle('Unchecked'), handle('New'));
+    const book = getProvider('local', pid);
+    await book.connect();
     await store.setBinding(pid, 'local', { id: 'The Salt Road', title: 'The Salt Road' });
     await rememberFolder(pid, pid);
-    await chooseAnotherFolder(pid);
-    expect(picker).toHaveBeenCalledTimes(2);
-    expect(((await store.getBinding(pid))!.ref as { handle: { name: string } }).handle.name).toBe('New');
+    const stored = async () => ((await store.getBinding(pid))!.ref as { handle: { name: string } }).handle.name;
+    // Picking straight into a linked book would sync it against unchecked revisions: refused.
+    await expect(chooseAnotherFolder(pid)).rejects.toBeInstanceOf(AuthRequiredError);
+    expect(await stored()).toBe('Old');
+    // The move picks with the unbound picker, and adopts the folder once the book is linked to it.
+    await chooseAnotherFolder(null);
+    await adoptFolder(pid);
+    expect(picker).toHaveBeenCalledTimes(3);
+    expect(await stored()).toBe('New');
+    expect(getProvider('local', pid)).not.toBe(book);
   });
 
   it('a book without a remembered folder asks for one again', async () => {
     const pid = (await store.createProject('The Salt Road', 'novel')).id;
     await store.setBinding(pid, 'local', { id: 'The Salt Road', title: 'The Salt Road' });
     await expect(getProvider('local', pid).listProjects()).rejects.toBeInstanceOf(AuthRequiredError);
+  });
+});
+
+describe('fix round 1', () => {
+  it('cancelling the folder picker is PickCancelledError, not a refusal', async () => {
+    (window as { showDirectoryPicker?: unknown }).showDirectoryPicker = async () => {
+      throw new DOMException('The user aborted a request.', 'AbortError');
+    };
+    await expect(getProvider('local', 'book-a').connect()).rejects.toBeInstanceOf(PickCancelledError);
+  });
+
+  it('preloadGoogleSignIn loads Google\'s script only when Drive is set up', async () => {
+    const preload = vi.spyOn(GoogleAuth.prototype, 'preload').mockResolvedValue();
+    vi.stubEnv('VITE_GOOGLE_CLIENT_ID', '');
+    preloadGoogleSignIn();
+    expect(preload).not.toHaveBeenCalled();
+    vi.stubEnv('VITE_GOOGLE_CLIENT_ID', 'test-client.apps.googleusercontent.com');
+    setGoogleAuth(null);
+    preloadGoogleSignIn();
+    expect(preload).toHaveBeenCalledTimes(1);
+  });
+
+  it('a linked folder book forgets its folder provider when told to', async () => {
+    const a = getProvider('local', 'book-a');
+    forgetFolder('book-a');
+    expect(getProvider('local', 'book-a')).not.toBe(a);
   });
 });

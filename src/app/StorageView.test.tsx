@@ -1,16 +1,25 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addScene, freshStore, openApp } from './testing';
 import { bookHref, parseHash } from './router';
-import { linkProject } from '../sync/syncEngine';
+import { linkProject, syncOnce } from '../sync/syncEngine';
 import { useSyncStatus, whenSyncIdle } from '../sync/syncScheduler';
 import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
-import { GoogleAuthRequiredError } from '../storage/googleAuth';
-import { OWNERSHIP_STATEMENT, reportDuplicate, setProviders, useStorageNotices } from '../storage/providers';
-import { AuthRequiredError, type ProjectRef } from '../storage/types';
+import { GoogleAuth, GoogleAuthRequiredError, type GisApi } from '../storage/googleAuth';
+import {
+  OWNERSHIP_STATEMENT,
+  PickCancelledError,
+  reportDuplicate,
+  setGoogleAuth,
+  setProviders,
+  useStorageNotices,
+} from '../storage/providers';
+import { AuthRequiredError, OfflineError, type ProjectRef } from '../storage/types';
+import { serializeManifest } from '../project/manifest';
+import { parseSceneFile, serializeSceneFile } from '../project/sceneFile';
 import { ProjectStore } from '../store/projectStore';
 
 let store: ProjectStore;
@@ -57,7 +66,7 @@ async function bookOnOtherDevice(title: string, body: string) {
   await other.open();
   const id = (await other.createProject(title, 'novel')).id;
   await addScene(other, id, null, 'Opening', body);
-  const ref = await linkProject(other, new MemoryProvider(backing, 'gdrive'), id);
+  const ref = (await linkProject(other, new MemoryProvider(backing, 'gdrive'), id)).ref;
   return { id, ref };
 }
 
@@ -102,7 +111,9 @@ describe('book storage screen', () => {
     expect(remotePaths(backing)).toEqual([sceneFile(sceneId), 'project.json']);
     expect((await store.getBinding(pid))?.provider).toBe('gdrive');
     expect(within(card('Google Drive')).getByText('In use')).toBeVisible();
-    expect(within(card('Google Drive')).getByText('Saved in Google Drive, in Inkcomplete / The Salt Road.')).toBeVisible();
+    expect(within(card('Google Drive')).getByText('In your Google Drive: Inkcomplete / The Salt Road.')).toBeVisible();
+    // The card follows the live status, worded as in the top bar.
+    expect(within(card('Google Drive')).getByText('Saved to Google Drive')).toBeVisible();
   });
 
   it('linking to a folder works the same way', async () => {
@@ -138,8 +149,8 @@ describe('book storage screen', () => {
     const before = remotePaths(backing);
     const stop = within(card('Google Drive')).getByRole('button', { name: 'Stop syncing' });
     await userEvent.click(stop);
-    const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByRole('button', { name: 'Stop syncing' })).toHaveFocus();
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Stop syncing' })).toHaveFocus());
     await userEvent.click(within(dialog).getByRole('button', { name: 'Stop syncing' }));
     expect(await (await topBar()).findByText('Saved on this device')).toBeVisible();
     expect(await store.getBinding(pid)).toBeNull();
@@ -157,6 +168,7 @@ describe('book storage screen', () => {
       name: 'Stop syncing',
     });
     await userEvent.click(stop);
+    await screen.findByRole('dialog');
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(stop).toHaveFocus();
@@ -233,7 +245,7 @@ describe('book storage screen', () => {
   });
 
   it('shows a Drive duplicate once as a calm notice for the book it is in', async () => {
-    const ref = await linkProject(store, drive, pid);
+    const ref = (await linkProject(store, drive, pid)).ref;
     reportDuplicate(ref.id, sceneFile(sceneId));
     reportDuplicate('another-book', 'project.json');
     openApp(`#/p/${pid}/storage`);
@@ -262,6 +274,187 @@ describe('book storage screen', () => {
     await userEvent.click(await (await topBar()).findByRole('button', { name: 'Needs your attention' }));
     expect(location.hash).toBe(`#/p/${pid}/storage`);
     expect(await screen.findByText(text)).toBeVisible();
+  });
+});
+
+describe('fix round 1', () => {
+  /** The scene file as saved, with other words in it. */
+  async function sceneText(body: string): Promise<string> {
+    const local = (await store.syncSnapshot(pid)).files.find((f) => f.path === sceneFile(sceneId))!;
+    return serializeSceneFile(parseSceneFile(local.text).meta, body);
+  }
+
+  /** Linked to the folder, with this device's newest words pushed. */
+  async function linkedFolderNeedingPermission() {
+    await linkProject(store, folder, pid);
+    await store.writeScene(pid, (await store.readScene(pid, sceneId)).meta, 'Newest words.');
+    await syncOnce(store, folder, pid);
+    return (await store.getBinding(pid))!.ref as ProjectRef;
+  }
+
+  const permissionLapses = () => folder.failNext(new AuthRequiredError('Permission to use the folder has lapsed'));
+
+  it('choosing another folder holding an older copy of the book records a conflict and keeps both texts', async () => {
+    const ref = await linkedFolderNeedingPermission();
+    // The folder now chosen holds an older copy: same book, other words, other revisions.
+    const { revision } = await folder.read(ref, sceneFile(sceneId));
+    await folder.write(ref, sceneFile(sceneId), await sceneText('Older words.'), revision);
+    permissionLapses();
+    openApp(`#/p/${pid}/storage`);
+    const choose = await within(await screen.findByRole('region', { name: 'A folder on this computer' })).findByRole(
+      'button',
+      { name: 'Choose another folder' },
+    );
+    await userEvent.click(choose);
+    expect(await screen.findByText('Linked. Some things need your attention.')).toBeVisible();
+    await act(() => whenSyncIdle());
+    expect((await store.readScene(pid, sceneId)).body).toBe('Newest words.');
+    const conflicts = await store.listConflicts(pid);
+    expect(conflicts.map((c) => c.path)).toEqual([sceneFile(sceneId)]);
+    expect(conflicts[0]!.remoteText).toContain('Older words.');
+  });
+
+  it('choosing another folder holding a different book is refused and the link stays as it was', async () => {
+    const ref = await linkedFolderNeedingPermission();
+    const manifest = JSON.parse((await folder.read(ref, 'project.json')).text);
+    const { revision } = await folder.read(ref, 'project.json');
+    await folder.write(ref, 'project.json', serializeManifest({ ...manifest, id: 'otherbook123' }), revision);
+    const before = await store.getBinding(pid);
+    permissionLapses();
+    openApp(`#/p/${pid}/storage`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Choose another folder' }));
+    expect(await screen.findByText('That folder holds a different book.')).toBeVisible();
+    expect(await store.getBinding(pid)).toEqual(before);
+    expect((await store.syncSnapshot(pid)).files.every((f) => !f.dirty && f.remoteRev !== null)).toBe(true);
+    expect((await store.readScene(pid, sceneId)).body).toBe('Newest words.');
+  });
+
+  it.each([
+    ['offline', new OfflineError('down'), 'Linked. It will be saved to Google Drive when you are back online.'],
+    ['signed out', new AuthRequiredError('expired'), 'Linked. Sign in to save it to Google Drive.'],
+  ])('a link whose first upload ends %s says so instead of claiming a save', async (_, error, text) => {
+    vi.spyOn(drive, 'write').mockRejectedValueOnce(error);
+    vi.spyOn(drive, 'list').mockRejectedValueOnce(error); // the pass that follows ends the same way
+    openApp(`#/p/${pid}/storage`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Use Google Drive' }));
+    expect(await screen.findByText(text)).toBeVisible();
+    expect(screen.queryByText('This book is now saved to Google Drive.')).toBeNull();
+    expect((await store.getBinding(pid))?.provider).toBe('gdrive');
+  });
+
+  it('a link that meets other words in storage says some things need attention and links to them', async () => {
+    await linkProject(store, drive, pid);
+    await store.clearBinding(pid);
+    await store.resetSyncState(pid);
+    await store.writeScene(pid, (await store.readScene(pid, sceneId)).meta, 'Changed here meanwhile.');
+    openApp(`#/p/${pid}/storage`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Use Google Drive' }));
+    expect(await screen.findByText('Linked. Some things need your attention.')).toBeVisible();
+    expect(screen.getAllByRole('link', { name: 'See changes that need your choice' })[0]).toHaveAttribute(
+      'href',
+      `#/p/${pid}/conflicts`,
+    );
+  });
+
+  it('"Stop syncing" with open conflicts says what will be lost from view', async () => {
+    await linkProject(store, drive, pid);
+    await store.recordConflict(pid, sceneFile(sceneId), await sceneText('Other words.'), 'rev-x');
+    openApp(`#/p/${pid}/storage`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Stop syncing' }));
+    expect(
+      within(await screen.findByRole('dialog')).getByText(
+        /1 scene still needs your attention\. The other version stays in Google Drive, but the side-by-side view will be gone\./,
+      ),
+    ).toBeVisible();
+  });
+
+  it('cancelling the folder picker shows nothing and changes nothing', async () => {
+    folder.failNext(new PickCancelledError());
+    openApp(`#/p/${pid}/storage`);
+    const use = await screen.findByRole('button', { name: 'Use a folder' });
+    await userEvent.click(use);
+    await waitFor(() => expect(use).toBeEnabled());
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(await store.getBinding(pid)).toBeNull();
+  });
+
+  it('if undoing a failed link fails too, no sync starts for the half-linked book', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(drive, 'write').mockRejectedValueOnce(new Error('lost'));
+    vi.spyOn(store, 'clearBinding').mockRejectedValueOnce(new Error('storage broke'));
+    openApp(`#/p/${pid}/storage`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Use Google Drive' }));
+    expect(
+      await screen.findByText('The book was not linked, and the link could not be undone. Reload the page before you go on.'),
+    ).toBeVisible();
+    const passes = countPasses(drive);
+    act(() => void window.dispatchEvent(new Event('focus')));
+    await act(() => whenSyncIdle());
+    expect(passes).not.toHaveBeenCalled();
+    expect(useSyncStatus.getState().state).toBe('device');
+  });
+
+  it('a book here but not linked to this storage says so', async () => {
+    const other = new ProjectStore(`storage-fix-${Date.now()}-${n++}`);
+    await other.open();
+    // The same book (say, from a zip), linked to Drive on another device; here it is not linked.
+    await other.saveManifest(pid, await store.loadManifest(pid));
+    await linkProject(other, new MemoryProvider(backing, 'gdrive'), pid);
+    openApp('#/storage');
+    await userEvent.click(await screen.findByRole('button', { name: 'Look in Google Drive' }));
+    const books = await screen.findByRole('list', { name: 'Books in Google Drive' });
+    const item = within(books).getByText('The Salt Road').closest('li')!;
+    expect(within(item).getByRole('link', { name: 'Already here' })).toBeVisible();
+    expect(within(item).getByText('It is on this device but not linked to this storage.')).toBeVisible();
+  });
+
+  describe('Google sign-in script', () => {
+    function fakeGis() {
+      const requests: unknown[] = [];
+      const api: GisApi = {
+        initTokenClient: () => ({ requestAccessToken: (o) => void requests.push(o) }),
+        hasGrantedAllScopes: () => true,
+        revoke: () => {},
+      };
+      const load = vi.fn(async () => api);
+      setGoogleAuth(new GoogleAuth('test-client.apps.googleusercontent.com', load));
+      return { requests, load };
+    }
+
+    it('is loaded when pointing at "Use Google Drive", so the click opens the window at once', async () => {
+      setProviders({ local: folder });
+      const gis = fakeGis();
+      openApp(`#/p/${pid}/storage`);
+      const use = await screen.findByRole('button', { name: 'Use Google Drive' });
+      expect(gis.load).not.toHaveBeenCalled(); // visiting the screen asks Google for nothing
+      fireEvent.pointerEnter(use);
+      await act(async () => {});
+      expect(gis.load).toHaveBeenCalledTimes(1);
+      fireEvent.click(use);
+      expect(gis.requests).toHaveLength(1);
+    });
+
+    it('is loaded on focus of "Look in Google Drive"', async () => {
+      const gis = fakeGis();
+      openApp('#/storage');
+      const look = await screen.findByRole('button', { name: 'Look in Google Drive' });
+      expect(gis.load).not.toHaveBeenCalled();
+      act(() => look.focus());
+      await waitFor(() => expect(gis.load).toHaveBeenCalledTimes(1));
+    });
+
+    it('is loaded when a book linked to Google Drive is opened, and not for others', async () => {
+      const gis = fakeGis();
+      openApp(bookHref(pid, sceneId));
+      expect(await (await topBar()).findByText('Saved on this device')).toBeVisible();
+      await act(() => whenSyncIdle());
+      expect(gis.load).not.toHaveBeenCalled();
+      cleanup();
+      await linkProject(store, drive, pid);
+      openApp(bookHref(pid, sceneId));
+      await waitFor(() => expect(gis.load).toHaveBeenCalledTimes(1));
+      await act(() => whenSyncIdle());
+    });
   });
 });
 
@@ -383,7 +576,8 @@ describe('privacy page', () => {
     expect(page).toMatch(/no analytics/i);
     expect(page).toMatch(/no cookies/i);
     expect(page).toMatch(/memory only/i);
-    expect(page).toContain('Google Account → Security → Third-party access');
+    expect(page).toContain('Your connections to third-party apps &amp; services');
+    expect(page).toMatch(/forgets the folder/i);
     expect(page).toContain('drive.file');
     expect(page).toContain('drive.appdata');
   });

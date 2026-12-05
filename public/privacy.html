@@ -73,12 +73,12 @@
 <h2>What is stored where</h2>
 <ul>
   <li><strong>In your browser on this device.</strong> Every book is kept in your browser’s own storage on this device (IndexedDB). Text you have typed but that has not been saved yet is kept for a moment in the browser’s local storage, so it survives a closed tab. This is always the case, whichever storage you choose below.</li>
-  <li><strong>In a folder on your computer</strong> (Chrome and Edge on a computer only). If you choose a folder, Inkcomplete writes each book into its own folder inside it. Your browser remembers which folder you chose, in its storage on this device, so it can ask for permission again next time.</li>
+  <li><strong>In a folder on your computer</strong> (Chrome and Edge on a computer only). If you choose a folder, Inkcomplete writes each book into its own folder inside it. Your browser remembers which folder you chose, in its storage on this device, so it can ask for permission again next time. Inkcomplete forgets the folder when you stop syncing the book or delete it.</li>
   <li><strong>In your own Google Drive.</strong> If you choose Google Drive, Inkcomplete keeps each book in a folder called <em>Inkcomplete</em> in your Drive. Inkcomplete can only see the files it creates in your Drive, not your other files.</li>
 </ul>
 
 <h2>What Google receives</h2>
-<p>Only if you choose Google Drive. Your browser then talks directly to Google: to <code>accounts.google.com</code> for your sign-in and to <code>www.googleapis.com</code> for the book files. Google receives your sign-in and the book files, sent directly from your browser to Google. Nothing passes through a server of ours, because there is none. Google handles them under its own terms and privacy policy, as with any file in your Drive.</p>
+<p>Only once you choose or point at Google Drive, or open a book kept there. Your browser then talks directly to Google: to <code>accounts.google.com</code> for your sign-in and to <code>www.googleapis.com</code> for the book files. Google receives your sign-in and the book files, sent directly from your browser to Google. Nothing passes through a server of ours, because there is none. Google handles them under its own terms and privacy policy, as with any file in your Drive.</p>
 <p>Inkcomplete asks Google for two permissions:</p>
 <ul>
   <li><code>drive.file</code>: to see and change only the files Inkcomplete itself creates in your Drive.</li>
@@ -92,13 +92,13 @@
 <ul>
   <li>Inkcomplete has no analytics, no advertising and no tracking of any kind.</li>
   <li>Inkcomplete sets no cookies. (Google’s sign-in window, which is Google’s own page, may use Google’s cookies under Google’s terms.)</li>
-  <li>Until you choose Google Drive, the page loads nothing but its own files.</li>
+  <li>Until you choose or point at Google Drive (or open a book kept there), the page loads nothing but its own files. Pointing at the Google Drive button loads Google’s sign-in code from Google early, so the sign-in window can open at once; that is an ordinary download from Google, and no book or sign-in is sent with it.</li>
   <li>The app’s files are served by GitHub Pages. Like any web host, GitHub may keep ordinary request logs under its own privacy statement. Once loaded, the app also works offline.</li>
 </ul>
 
 <h2>How to withdraw access</h2>
 <ul>
-  <li>To remove Inkcomplete’s access to your Google Drive, go to your Google Account → Security → Third-party access, choose Inkcomplete and remove its access. The book files stay in your Drive until you delete them yourself.</li>
+  <li>To remove Inkcomplete’s access to your Google Drive, go to your Google Account → Security → Your connections to third-party apps &amp; services (on older pages: Third-party access), choose Inkcomplete and remove its access. The book files stay in your Drive until you delete them yourself.</li>
   <li>To stop saving a book to a storage, open the book, choose Storage, then Stop syncing. The book stays on this device and its files stay where they are; nothing is deleted.</li>
   <li>To remove a book from this device, delete it from the list of books. To remove everything Inkcomplete keeps in this browser, clear this site’s data in your browser’s settings.</li>
 </ul>

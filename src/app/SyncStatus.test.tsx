@@ -9,7 +9,8 @@ import { startSync, useSyncStatus, whenSyncIdle, type SyncStatusState } from '..
 import { MemoryProvider } from '../storage/memoryProvider';
 import { AuthRequiredError } from '../storage/types';
 import { GDriveProvider } from '../storage/gdriveProvider';
-import { GoogleAuthRequiredError } from '../storage/googleAuth';
+import { GoogleAuth, GoogleAuthRequiredError } from '../storage/googleAuth';
+import { setGoogleAuth } from '../storage/providers';
 import { fakeDrive } from '../storage/testing/fakeDrive';
 import type { ProjectStore } from '../store/projectStore';
 
@@ -108,6 +109,22 @@ describe('top-bar save status', () => {
       expect(getToken).toHaveBeenCalledWith(true);
       await act(() => whenSyncIdle());
       expect(await screen.findByText('Saved to Google Drive')).toBeVisible();
+    });
+
+    it('pointing at "Sign in to keep saving" loads Google\'s sign-in script ahead of the click', async () => {
+      vi.stubEnv('VITE_GOOGLE_CLIENT_ID', 'test-client.apps.googleusercontent.com');
+      const auth = new GoogleAuth('test-client.apps.googleusercontent.com', vi.fn());
+      const preload = vi.spyOn(auth, 'preload').mockResolvedValue();
+      setGoogleAuth(auth);
+      try {
+        await expiredDrive();
+        render(<SyncStatus projectId={pid} />);
+        fireEvent.pointerEnter(screen.getByRole('button', { name: 'Sign in to keep saving' }));
+        expect(preload).toHaveBeenCalledTimes(1);
+      } finally {
+        setGoogleAuth(null);
+        vi.unstubAllEnvs();
+      }
     });
 
     it('a blocked sign-in window is explained in plain words, never by its code', async () => {

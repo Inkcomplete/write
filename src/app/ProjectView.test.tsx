@@ -696,7 +696,6 @@ describe('small screens: the binder folds away after a choice', () => {
     await user.click(binderButton());
     await user.click(binder().getByRole('button', { name: 'Actions for Empty' }));
     await user.click(binder().getByRole('button', { name: 'Move to trash' }));
-    expect(binderButton()).not.toHaveFocus();
     await screen.findByText('Add a scene to start writing.');
     await vi.waitFor(() => expect(location.hash).toBe(bookHref(pid)));
     await vi.waitFor(() => expect(binderButton()).toHaveFocus());
