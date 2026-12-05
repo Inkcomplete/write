@@ -100,12 +100,40 @@ describe('when a pass runs', () => {
     await link();
     fakeTimers();
     await begin();
-    for (let s = 1; s <= 30; s++) {
+    const write = vi.spyOn(provider, 'write');
+    // One edit a second, from t = 0 s to t = 29 s: the writer never pauses for 5 s.
+    for (let s = 1; s <= 29; s++) {
       await edit(sceneId, `Typed ${s}.`);
       await advance(1_000);
     }
+    await edit(sceneId, 'Typed 30.');
+    await advance(999);
+    expect(write).not.toHaveBeenCalled();
+    expect(await remote(scenePath(sceneId))).not.toContain('Typed');
+    await advance(1);
     expect(PUSH_MAX_MS).toBe(30_000);
-    expect(await remote(scenePath(sceneId))).toMatch(/Typed \d+\./);
+    expect(await remote(scenePath(sceneId))).toContain('Typed 30.');
+  });
+
+  it('binder changes made in the book view ask for a push', async () => {
+    await link();
+    await useProject.getState().load(pid);
+    fakeTimers();
+    await begin();
+    const actions = useProject.getState();
+    const steps: [string, () => Promise<unknown>][] = [
+      ['add scene', () => actions.addScene(null)],
+      ['add folder', () => actions.addFolder(null, 'chapter')],
+      ['rename folder', async () => actions.renameFolder(useProject.getState().manifest!.binder.at(-1)!.id, 'One')],
+      ['move', () => actions.move(sceneId, null, 1)],
+      ['trash', () => actions.trash(sceneId)],
+    ];
+    for (const [name, step] of steps) {
+      await step();
+      expect([name, useSyncStatus.getState().state]).toEqual([name, 'saving']);
+      await advance(PUSH_IDLE_MS);
+      expect([name, useSyncStatus.getState().state]).toEqual([name, 'saved']);
+    }
   });
 
   it('pulls on start, on window focus, on the online event and every 2 minutes', async () => {

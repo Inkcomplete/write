@@ -4,7 +4,9 @@ import { useProject } from './useProject';
 import type { OpenScene } from './useProject';
 import type { SceneMeta } from '../project/types';
 import { journalDrop, journalEdit, journalSaved } from './unsavedJournal';
-import { requestSync } from '../sync/syncScheduler';
+import { removedBySync, requestSync } from '../sync/syncScheduler';
+import { getStore } from './store';
+import { serializeSceneFile } from '../project/sceneFile';
 
 export const SAVE_DELAY_MS = 500;
 
@@ -44,7 +46,13 @@ async function write(save: QueuedSave): Promise<void> {
   try {
     const written = await useProject.getState().saveScene(save.meta, save.body, save.projectId);
     if (written) journalSaved(save.projectId, save.meta.id, save.seq);
-    else journalDrop(save.projectId, save.meta.id);
+    else {
+      // Sync removed the scene (trashed on another device) under the writer: keep the words in the trash.
+      if (removedBySync(save.projectId, save.meta.id)) {
+        await getStore().keepTrashCopy(save.projectId, serializeSceneFile(save.meta, save.body));
+      }
+      journalDrop(save.projectId, save.meta.id);
+    }
     useSaveStatus.setState({ failed: false });
   } catch (e) {
     console.error(e);
@@ -84,6 +92,11 @@ export function scheduleSave(save: PendingSave): void {
   timer = setTimeout(() => void flushPendingSave(), SAVE_DELAY_MS);
   // A linked book pushes 5 s after the last edit (every pass first writes pending saves).
   requestSync('edit');
+}
+
+/** The seq of the newest edit of any scene: an edit with a higher lastEditSeq came later. */
+export function editCount(): number {
+  return seqCounter;
 }
 
 /** Increases with every edit of the scene; compare two readings to see whether the writer typed in between. */

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { flushPendingSave } from './autosave';
 import { askToKeepStorage, getStore } from './store';
+import { requestSync } from '../sync/syncScheduler';
 import { useProject } from './useProject';
 import { exportZip, importZip } from '../io/zip';
 import { importChapters } from '../io/importIntoProject';
@@ -156,6 +157,7 @@ export function ImportManuscript({ projectId }: { projectId: string }) {
       await flushPendingSave();
       askToKeepStorage();
       const r = await importChapters(getStore(), projectId, chapters);
+      requestSync('edit');
       await useProject.getState().refresh();
       return `Imported ${plural(r.chapters, 'chapter')}, ${plural(r.scenes, 'scene')}, ${plural(r.words, 'word')}.${dropped ? leftOut(dropped) : ''}`;
     },

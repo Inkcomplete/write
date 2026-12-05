@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { getStore } from '../app/store';
-import { flushPendingSave, lastEditSeq, pendingSaveFor } from '../app/autosave';
-import { journalHas } from '../app/unsavedJournal';
+import { editCount, flushPendingSave, lastEditSeq, pendingSaveFor } from '../app/autosave';
+import { journalDrop, journalEntry, journalHas } from '../app/unsavedJournal';
 import { useProject } from '../app/useProject';
 import { parseSceneFile } from '../project/sceneFile';
 import { AuthRequiredError, OfflineError, type StorageProvider } from '../storage/types';
@@ -51,6 +51,7 @@ let session: Session | null = null;
 let passChain: Promise<void> = Promise.resolve();
 
 const manuscriptPath = (sceneId: string) => `manuscript/${sceneId}.md`;
+const sceneIdOf = (path: string): string | null => /^manuscript\/([^/]+)\.md$/.exec(path)?.[1] ?? null;
 
 /**
  * Keeps the open book in step with its storage until the returned function is called
@@ -193,40 +194,54 @@ async function syncRow(store: ProjectStore, projectId: string, path: string) {
   return (await store.syncSnapshot(projectId)).files.find((f) => f.path === path);
 }
 
+/** Scenes whose file a pass removed (trashed on another device), by `<projectId>/<sceneId>`. */
+const removed = new Set<string>();
+
+/** Whether sync removed this scene's file: a save that finds it gone keeps its text in the trash. */
+export function removedBySync(projectId: string, sceneId: string): boolean {
+  return removed.has(`${projectId}/${sceneId}`);
+}
+
 /**
  * One pass: pending autosaves first, then syncOnce, then the views and the status.
- * The open scene is guarded (ruling P4): pulled text reaches the editor only when the
- * writer has no edit waiting; otherwise the local edit wins and becomes a conflict.
+ * Scenes the writer has open or is editing are guarded (ruling P4): pulled text reaches
+ * the editor only when the writer has no edit waiting; otherwise the local edit wins and
+ * becomes a conflict. Which scene is open is read when the engine touches it, since the
+ * writer may open another scene while the pass runs.
  */
 async function onePass(s: Session): Promise<void> {
   const { projectId } = s;
   const store = getStore();
   await flushPendingSave();
 
-  const openId = openSceneOf(projectId);
-  const openPath = openId && manuscriptPath(openId);
-  const startSeq = openId ? lastEditSeq(projectId, openId) : 0;
-  /** The writer has typed in the open scene since this pass began, or has text not yet stored. */
-  const writerBusy = () =>
-    openId !== null &&
-    (lastEditSeq(projectId, openId) !== startSeq || pendingSaveFor(projectId, openId) !== null || journalHas(projectId, openId));
+  const startCount = editCount();
+  /** The writer has typed in the scene since this pass began, or has typed text not yet stored. */
+  const typedIn = (sceneId: string) =>
+    lastEditSeq(projectId, sceneId) > startCount || pendingSaveFor(projectId, sceneId) !== null;
+  const busy = (sceneId: string) => typedIn(sceneId) || journalHas(projectId, sceneId);
+  const guarded = (sceneId: string) => sceneId === openSceneOf(projectId) || busy(sceneId);
 
-  // The engine sees the store through this view, so the pass can tell what it did to the open scene.
-  let pulledOver: { baseRev: string | null } | null = null;
+  // The engine sees the store through this view, so the pass can tell what it did to guarded scenes.
+  /** Guarded scenes this pass pulled new text into, with the remote revision they were based on. */
+  const pulledOver = new Map<string, string | null>();
   const watched: ProjectStore = Object.create(store);
   watched.applyPull = async (pid, path, text, remoteRev, expectedLocalRev) => {
-    if (path !== openPath) return store.applyPull(pid, path, text, remoteRev, expectedLocalRev);
+    const sceneId = sceneIdOf(path);
+    if (!sceneId || !guarded(sceneId)) return store.applyPull(pid, path, text, remoteRev, expectedLocalRev);
     const baseRev = (await syncRow(store, pid, path))?.remoteRev ?? null;
     const applied = await store.applyPull(pid, path, text, remoteRev, expectedLocalRev);
-    if (applied) pulledOver = { baseRev };
+    if (applied && !pulledOver.has(sceneId)) pulledOver.set(sceneId, baseRev);
     return applied;
   };
   watched.applyRemoteDelete = async (pid, path, expectedLocalRev) => {
-    if (path !== openPath) return store.applyRemoteDelete(pid, path, expectedLocalRev);
+    const sceneId = sceneIdOf(path);
+    if (!sceneId || !guarded(sceneId)) return store.applyRemoteDelete(pid, path, expectedLocalRev);
     // Trashed on another device while typed in here: keep it; the edit is pushed back next pass.
-    if (writerBusy()) return false;
+    if (busy(sceneId)) return false;
+    removed.add(`${projectId}/${sceneId}`); // before the delete: a keystroke during it is kept (autosave)
     const gone = await store.applyRemoteDelete(pid, path, expectedLocalRev);
-    if (gone) useProject.getState().closeScene(projectId, openId!);
+    if (gone) useProject.getState().closeScene(projectId, sceneId);
+    else removed.delete(`${projectId}/${sceneId}`);
     return gone;
   };
 
@@ -239,7 +254,7 @@ async function onePass(s: Session): Promise<void> {
   }
 
   try {
-    if (pulledOver && openPath) await settleOpenScene(store, s, openId!, openPath, pulledOver, writerBusy);
+    for (const [sceneId, baseRev] of pulledOver) await settleScene(store, s, sceneId, baseRev, typedIn);
     if (s.stopped) return;
     if (result && result.pulled + result.pushed + result.conflicts + result.clashes.length > 0) {
       await useProject.getState().refreshBook(projectId);
@@ -254,27 +269,37 @@ async function onePass(s: Session): Promise<void> {
 }
 
 /**
- * The pass pulled new text into the open scene. With no edit from the writer it is shown
- * at once. Otherwise the scene keeps the base it was edited from, so the writer's text
- * (stored now or soon) is a local edit over that base and the next pass makes it a
- * conflict instead of pushing it over the pulled text.
+ * The pass pulled new text into a guarded scene. With no edit from the writer it is shown
+ * at once (if the scene is open). Otherwise the scene keeps the base it was edited from, so
+ * the writer's text (stored now or soon) is a local edit over that base and the next pass
+ * makes it a conflict instead of pushing it over the pulled text. A journal entry left with
+ * no edit behind it (another tab's) is stored the same way, once, and leaves the journal.
  */
-async function settleOpenScene(
+async function settleScene(
   store: ProjectStore,
   s: Session,
-  openId: string,
-  openPath: string,
-  pulledOver: { baseRev: string | null },
-  writerBusy: () => boolean,
+  sceneId: string,
+  baseRev: string | null,
+  typedIn: (sceneId: string) => boolean,
 ): Promise<void> {
-  const row = await syncRow(store, s.projectId, openPath);
+  const { projectId } = s;
+  const path = manuscriptPath(sceneId);
+  const row = await syncRow(store, projectId, path);
   // From here to the reload nothing is awaited, so no keystroke can come in between.
   if (!row) return;
-  if (writerBusy() || row.dirty) {
-    if (pulledOver.baseRev !== null) await store.adoptRemoteRev(s.projectId, openPath, pulledOver.baseRev);
+  const keepBase = async () => {
+    if (baseRev !== null) await store.adoptRemoteRev(projectId, path, baseRev);
+  };
+  if (typedIn(sceneId) || row.dirty) return keepBase();
+  const leftover = journalEntry(projectId, sceneId);
+  if (leftover) {
+    await keepBase();
+    await store.writeScene(projectId, leftover.meta, leftover.body);
+    journalDrop(projectId, sceneId);
+    if (!s.stopped) useProject.getState().showPulledScene(projectId, sceneId, leftover);
     return;
   }
-  if (!s.stopped) useProject.getState().showPulledScene(s.projectId, openId, parseSceneFile(row.text));
+  if (!s.stopped) useProject.getState().showPulledScene(projectId, sceneId, parseSceneFile(row.text));
 }
 
 async function updateStatus(store: ProjectStore, s: Session, result: SyncResult | null, failure: unknown): Promise<void> {

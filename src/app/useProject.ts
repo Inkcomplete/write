@@ -124,10 +124,12 @@ export const useProject = create<ProjectState>()((set, get) => {
     },
 
     showPulledScene(projectId, sceneId, scene) {
-      if (isOpen(projectId, sceneId)) {
-        openToken++; // a read still in flight must not put the older text back
-        set({ scene });
-      }
+      if (!isOpen(projectId, sceneId)) return;
+      const shown = get().scene;
+      // Already showing these words (the scene was read after the pull): keep the editor as it is.
+      if (shown && shown.body === scene.body && JSON.stringify(shown.meta) === JSON.stringify(scene.meta)) return;
+      openToken++; // a read still in flight must not put the older text back
+      set({ scene });
     },
 
     closeScene(projectId, sceneId) {
