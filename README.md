@@ -61,6 +61,10 @@ npm run e2e        # end-to-end tests (Playwright) against the production build
 
 The end-to-end tests need a Chromium for Playwright (`npx playwright install chromium`).
 
+## Support
+
+Inkcomplete is free. If it helps you write (or procrastinate), you can [buy me a coffee](https://paypal.me/awasen).
+
 ## Licence
 
 GNU Affero General Public License v3.0 (AGPL-3.0-only). See `LICENSE`.
