@@ -36,7 +36,8 @@ async function build(store: ProjectStore) {
   const s2 = await store.createScene(m.id, null, 'Two');
   const s3 = await store.createScene(m.id, null, 'Gone');
   await store.writeScene(m.id, s1, 'First body.');
-  await store.writeScene(m.id, s2, 'Second body.');
+  await store.writeScene(m.id, s2, 'Second body: é — 😀 日本');
+  await store.writeRawFile(m.id, `bible/${ID_B}.md`, sceneText(ID_B, 'Bible é — 😀 日本'));
   await store.trash(m.id, s3.id);
   return { id: m.id, s1, s2, s3 };
 }
@@ -44,7 +45,7 @@ async function build(store: ProjectStore) {
 describe('zip export/import', () => {
   it('export then import gives an identical project under a new id', async () => {
     const store = await fresh();
-    const { id } = await build(store);
+    const { id, s2 } = await build(store);
     const id2 = await importZip(store, await exportZip(store, id));
     expect(id2).not.toBe(id);
     const norm = async (pid: string) =>
@@ -55,6 +56,31 @@ describe('zip export/import', () => {
     expect(await store.listProjects()).toHaveLength(2);
     expect((await store.loadManifest(id2)).id).toBe(id2);
     expect(await store.sceneIndex(id2)).toHaveLength(2);
+    expect((await store.readScene(id2, s2.id)).body).toBe('Second body: é — 😀 日本');
+  });
+
+  it('strips a single leading BOM from every imported text file', async () => {
+    const store = await fresh();
+    const bytes = zipSync({
+      'project.json': strToU8('\uFEFF' + manifestText({ binder: [{ id: ID_A, type: 'scene' }] })),
+      [`manuscript/${ID_A}.md`]: strToU8('\uFEFF' + sceneText(ID_A, 'bom é')),
+    });
+    const id = await importZip(store, bytes);
+    const files = await store.listFiles(id);
+    expect(files.every((f) => !f.text.startsWith('\uFEFF'))).toBe(true);
+    const s = await store.readScene(id, ID_A);
+    expect(s.meta.title).toBe('t');
+    expect(s.body).toBe('bom é');
+  });
+
+  it('reports invalid UTF-8 in a scene file as InvalidProjectError and creates nothing', async () => {
+    const store = await fresh();
+    const bytes = zipSync({
+      'project.json': strToU8(manifestText()),
+      [`manuscript/${ID_A}.md`]: new Uint8Array([0x2d, 0x2d, 0x2d, 0xff, 0xfe, 0xc0]),
+    });
+    await expect(importZip(store, bytes)).rejects.toBeInstanceOf(InvalidProjectError);
+    expect(await store.listProjects()).toHaveLength(0);
   });
 
   it('zip has project.json first and one file per scene, without bookkeeping', async () => {
@@ -63,7 +89,7 @@ describe('zip export/import', () => {
     const files = unzipSync(await exportZip(store, id));
     expect(Object.keys(files)[0]).toBe('project.json');
     expect(Object.keys(files).sort()).toEqual(
-      ['project.json', `manuscript/${s1.id}.md`, `manuscript/${s2.id}.md`, `trash/${s3.id}.md`].sort(),
+      ['project.json', `bible/${ID_B}.md`, `manuscript/${s1.id}.md`, `manuscript/${s2.id}.md`, `trash/${s3.id}.md`].sort(),
     );
     expect(strFromU8(files[`manuscript/${s1.id}.md`])).toContain('First body.');
     expect(strFromU8(files['project.json'])).not.toContain('localRev');

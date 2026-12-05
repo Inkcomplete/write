@@ -1,4 +1,4 @@
-import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
+import { unzipSync, zipSync, strToU8 } from 'fflate';
 import type { ProjectStore } from '../store/projectStore';
 import { InvalidProjectError, parseManifest } from '../project/manifest';
 import { parseSceneFile, serializeSceneFile } from '../project/sceneFile';
@@ -10,6 +10,19 @@ const ID_RE = /^[a-z0-9]{12}$/;
 const IMPORTABLE_RE = /^(manuscript|bible|trash)\/([a-z0-9]{12})\.(md|fountain)$/;
 const MAX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024;
 const MAX_ENTRIES = 20_000;
+
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+/** Strict UTF-8 decode. A single leading BOM is stripped, since it would stop front matter and JSON from parsing. */
+function decodeText(data: Uint8Array): string {
+  let text: string;
+  try {
+    text = utf8.decode(data);
+  } catch {
+    throw new InvalidProjectError('A file in the zip is not valid UTF-8');
+  }
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
 
 /** Zips every file of a project (project.json first). Only path and text are exported, never store bookkeeping. */
 export async function exportZip(store: ProjectStore, projectId: string): Promise<Uint8Array> {
@@ -90,7 +103,7 @@ function readZip(bytes: Uint8Array): Map<string, string> {
     throw new InvalidProjectError('Zip file is corrupt');
   }
   const files = new Map<string, string>();
-  for (const [name, data] of Object.entries(raw)) files.set(wanted.get(name)!, strFromU8(data));
+  for (const [name, data] of Object.entries(raw)) files.set(wanted.get(name)!, decodeText(data));
   return files;
 }
 
@@ -109,8 +122,12 @@ export async function importZip(store: ProjectStore, bytes: Uint8Array): Promise
     if (path === MANIFEST_PATH) continue;
     const m = IMPORTABLE_RE.exec(path)!;
     if (m[3] === 'md') {
-      const { meta, body } = parseSceneFile(text);
-      toWrite.push({ path, text: meta.id === m[2] ? text : serializeSceneFile({ ...meta, id: m[2] }, body) });
+      try {
+        const { meta, body } = parseSceneFile(text);
+        toWrite.push({ path, text: meta.id === m[2] ? text : serializeSceneFile({ ...meta, id: m[2] }, body) });
+      } catch {
+        throw new InvalidProjectError(`${path} could not be read`);
+      }
     } else {
       toWrite.push({ path, text });
     }
