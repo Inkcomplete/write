@@ -19,6 +19,8 @@ export interface FileRow {
   dirty: boolean;
   /** Last synced text, kept for project.json only (the base of a three-way manifest merge). */
   baseText: string | null;
+  /** The text of a push in flight (sent, response not yet recorded); null when none. */
+  pushing: string | null;
 }
 
 export interface SceneIndexRow {
@@ -85,5 +87,13 @@ export class InkDb extends Dexie {
             row.baseText = null;
           }),
       );
+    this.version(3).upgrade((tx) =>
+      tx
+        .table('files')
+        .toCollection()
+        .modify((row: Partial<FileRow>) => {
+          row.pushing = null;
+        }),
+    );
   }
 }

@@ -7,27 +7,40 @@ import { moveNode, sceneIds } from '../project/binder';
 import type { SceneMeta } from '../project/types';
 import { AlreadyHereError, linkProject, openRemoteProject, syncOnce } from './syncEngine';
 
-/** A MemoryProvider that counts mutating calls and can run a hook or fail on the nth write. */
+/**
+ * A MemoryProvider that counts calls and can step in: `hook` runs before every call (1-based
+ * `calls` already counts it), `onWrite` before the nth write, `onRead` after the first read of a path.
+ */
 class TestProvider extends MemoryProvider {
+  calls = 0;
   writes = 0;
   removes = 0;
-  /** Called before the nth write (1-based) is applied. */
+  hook: ((op: string, path?: string) => Promise<void> | void) | null = null;
   onWrite: { at: number; run: () => Promise<void> | void } | null = null;
-
-  override async write(project: ProjectRef, path: string, text: string, ifRevision: string | null) {
-    this.writes++;
-    if (this.onWrite && this.onWrite.at === this.writes) {
-      const { run } = this.onWrite;
-      this.onWrite = null;
-      await run();
-    }
-    return super.write(project, path, text, ifRevision);
-  }
-
-  /** Called once, after the first read of `path` and before it returns. */
   onRead: { path: string; run: () => Promise<void> } | null = null;
 
+  private async pre(op: string, path?: string) {
+    this.calls++;
+    if (this.hook) await this.hook(op, path);
+  }
+
+  override async listProjects() {
+    await this.pre('listProjects');
+    return super.listProjects();
+  }
+
+  override async createProject(title: string) {
+    await this.pre('createProject');
+    return super.createProject(title);
+  }
+
+  override async list(project: ProjectRef) {
+    await this.pre('list');
+    return super.list(project);
+  }
+
   override async read(project: ProjectRef, path: string) {
+    await this.pre('read', path);
     const got = await super.read(project, path);
     if (this.onRead?.path === path) {
       const { run } = this.onRead;
@@ -37,7 +50,19 @@ class TestProvider extends MemoryProvider {
     return got;
   }
 
+  override async write(project: ProjectRef, path: string, text: string, ifRevision: string | null) {
+    await this.pre('write', path);
+    this.writes++;
+    if (this.onWrite && this.onWrite.at === this.writes) {
+      const { run } = this.onWrite;
+      this.onWrite = null;
+      await run();
+    }
+    return super.write(project, path, text, ifRevision);
+  }
+
   override async remove(project: ProjectRef, path: string, ifRevision: string) {
+    await this.pre('remove', path);
     this.removes++;
     return super.remove(project, path, ifRevision);
   }
@@ -108,19 +133,33 @@ describe('syncEngine', () => {
     await expect(linkProject(A.store, A.provider, id)).rejects.toThrow();
   });
 
-  it('linking a book that was linked before pushes everything to the new folder and deletes nothing locally', async () => {
+  it('linking a book that was linked before to another storage pushes everything there and deletes nothing locally', async () => {
+    const { A, id } = await twoDevices();
+    await A.store.trash(id, (await binderScenes(A, id))[1]!);
+    const before = sorted(await A.store.listFiles(id));
+    await A.store.clearBinding(id);
+    const elsewhere: MemoryBacking = new Map();
+    const other = new TestProvider(elsewhere);
+    const ref2 = await linkProject(A.store, other, id);
+    expect(sorted(await A.store.listFiles(id))).toEqual(before);
+    expect((await A.store.syncSnapshot(id)).tombstones).toEqual([]);
+    expect(await syncOnce(A.store, other, id)).toMatchObject({ pushed: 0, pulled: 0, outcome: 'ok' });
+    expect(sorted(await A.store.listFiles(id))).toEqual(before);
+    // A third device opening the new folder gets the whole book.
+    const C = await device(elsewhere);
+    const cId = await openRemoteProject(C.store, C.provider, ref2);
+    expect(sorted(await C.store.listFiles(cId))).toEqual(before);
+  });
+
+  it('linking again to the same storage reuses the folder that holds the book', async () => {
     const { A, id, backing, ref } = await twoDevices();
     const before = sorted(await A.store.listFiles(id));
     await A.store.clearBinding(id);
-    const ref2 = await linkProject(A.store, A.provider, id);
-    expect(ref2.id).not.toBe(ref.id);
+    expect((await linkProject(A.store, A.provider, id)).id).toBe(ref.id);
+    expect(backing.size).toBe(1);
     expect(sorted(await A.store.listFiles(id))).toEqual(before);
-    expect(await syncOnce(A.store, A.provider, id)).toMatchObject({ pushed: 0, pulled: 0, outcome: 'ok' });
-    expect(sorted(await A.store.listFiles(id))).toEqual(before);
-    // A third device opening the new folder gets the whole book.
-    const C = await device(backing);
-    const cId = await openRemoteProject(C.store, C.provider, ref2);
-    expect(sorted(await C.store.listFiles(cId))).toEqual(before);
+    expect(await A.store.listConflicts(id)).toEqual([]);
+    expect((await A.store.syncSnapshot(id)).files.every((f) => !f.dirty)).toBe(true);
   });
 
   it('an edit on A reaches B after A syncs then B syncs', async () => {
@@ -396,6 +435,238 @@ describe('syncEngine', () => {
     expect(await binderScenes(A, id)).toContain(sceneId);
   });
 
+  it('a remote folder emptied by hand: every file is pushed again and nothing is deleted locally', async () => {
+    const { A, id, metas, sync, remoteFiles } = await twoDevices();
+    const before = sorted(await A.store.listFiles(id));
+    remoteFiles().clear();
+    expect(await sync(A)).toMatchObject({ pulled: 0, pushed: before.length, outcome: 'ok' });
+    expect(sorted(await A.store.listFiles(id))).toEqual(before);
+    expect(await binderScenes(A, id)).toEqual(metas.map((m) => m.id));
+    expect(sorted([...remoteFiles()].map(([path, f]) => ({ path, text: f.text })))).toEqual(before);
+    expect(await sync(A)).toMatchObject({ pushed: 0, pulled: 0 });
+  });
+
+  it('one scene file deleted remotely by hand is pushed again and stays in the binder', async () => {
+    const { A, B, id, metas, sync, remoteFiles } = await twoDevices();
+    const path = scenePath(metas[0]!.id);
+    remoteFiles().delete(path);
+    expect(await sync(A)).toMatchObject({ pushed: 1, pulled: 0 });
+    expect(await body(A, id, metas[0]!.id)).toBe('Opening words of scene 1.');
+    expect(await binderScenes(A, id)).toContain(metas[0]!.id);
+    expect(remoteFiles().get(path)!.text).toContain('Opening words of scene 1.');
+    await sync(B);
+    expect(await body(B, id, metas[0]!.id)).toBe('Opening words of scene 1.');
+  });
+
+  it('a trashed scene is removed remotely only after its trash copy is there: a pass stopped at the first write loses nothing', async () => {
+    const { A, B, id, metas, sync, remoteFiles } = await twoDevices();
+    const sceneId = metas[0]!.id;
+    await A.store.trash(id, sceneId);
+    A.provider.hook = (op) => {
+      if (op === 'write') A.provider.setOffline(true);
+    };
+    expect(await sync(A)).toMatchObject({ outcome: 'offline' });
+    A.provider.hook = null;
+    A.provider.setOffline(false);
+    expect(remoteFiles().get(scenePath(sceneId))!.text).toContain('Opening words of scene 1.');
+    await sync(B);
+    expect(await body(B, id, sceneId)).toBe('Opening words of scene 1.');
+    await sync(A);
+    expect(remoteFiles().has(scenePath(sceneId))).toBe(false);
+    expect(remoteFiles().get(`trash/${sceneId}.md`)!.text).toContain('Opening words of scene 1.');
+    await sync(B);
+    expect((await row(B, id, `trash/${sceneId}.md`))!.text).toContain('Opening words of scene 1.');
+    expect(await row(B, id, scenePath(sceneId))).toBeUndefined();
+  });
+
+  it('a scene is not removed remotely while its trash copy failed to arrive', async () => {
+    const { A, id, metas, sync, remoteFiles } = await twoDevices();
+    const sceneId = metas[0]!.id;
+    await A.store.trash(id, sceneId);
+    // Another trash copy lands just before A writes its own, so A's write is refused.
+    A.provider.onWrite = {
+      at: A.provider.writes + 1,
+      run: () => void remoteFiles().set(`trash/${sceneId}.md`, { text: 'other', revision: 'o1', modified: '' }),
+    };
+    await sync(A);
+    expect(remoteFiles().get(scenePath(sceneId))!.text).toContain('Opening words of scene 1.');
+    expect((await A.store.syncSnapshot(id)).tombstones).toHaveLength(1);
+  });
+
+  it('a deletion kept by resolving a conflict is carried out remotely', async () => {
+    const { A, B, id, metas, sync, remoteFiles } = await twoDevices();
+    const path = scenePath(metas[0]!.id);
+    await B.store.writeScene(id, metas[0]!, 'B text.');
+    await sync(B);
+    await A.store.writeScene(id, metas[0]!, 'A text.');
+    await sync(A);
+    await A.store.trash(id, metas[0]!.id);
+    await A.store.resolveConflict(id, path, 'local');
+    await A.store.db.files.delete([id, `trash/${metas[0]!.id}.md`]);
+    await sync(A);
+    expect(remoteFiles().has(path)).toBe(false);
+    expect((await A.store.syncSnapshot(id)).tombstones).toEqual([]);
+  });
+
+  it('a clean scene with a trash copy of its own is pushed again, not deleted, when the remote folder is emptied', async () => {
+    const { A, id, metas, sync, remoteFiles } = await twoDevices();
+    const sceneId = metas[0]!.id;
+    const text = (await row(A, id, scenePath(sceneId)))!.text;
+    await A.store.trash(id, sceneId);
+    await sync(A);
+    await A.store.writeRawFile(id, scenePath(sceneId), text);
+    await A.store.updateBinder(id, (b) => [...b, { id: sceneId, type: 'scene' }]);
+    await sync(A);
+    const before = sorted(await A.store.listFiles(id));
+    remoteFiles().clear();
+    await sync(A);
+    expect(sorted(await A.store.listFiles(id))).toEqual(before);
+    expect(remoteFiles().get(scenePath(sceneId))!.text).toBe(text);
+  });
+
+  it('a lost write response followed by more typing is not a conflict', async () => {
+    const { A, id, metas, sync, remoteFiles } = await twoDevices();
+    const path = scenePath(metas[0]!.id);
+    await A.store.writeScene(id, metas[0]!, 'Draft one.');
+    A.provider.failAfterNext(new OfflineError('lost'));
+    expect(await sync(A)).toMatchObject({ outcome: 'offline' });
+    const { meta } = await A.store.readScene(id, metas[0]!.id);
+    await A.store.writeScene(id, meta, 'Draft one. And more.');
+    // The next pass also dies at its write; the one after must still see its own text.
+    A.provider.hook = (op) => {
+      if (op === 'write') A.provider.setOffline(true);
+    };
+    expect(await sync(A)).toMatchObject({ outcome: 'offline', conflicts: 0 });
+    A.provider.hook = null;
+    A.provider.setOffline(false);
+    expect(await sync(A)).toMatchObject({ outcome: 'ok', conflicts: 0, pushed: 1 });
+    expect(await A.store.listConflicts(id)).toEqual([]);
+    expect(remoteFiles().get(path)!.text).toContain('Draft one. And more.');
+    expect(await row(A, id, path)).toMatchObject({ dirty: false, pushing: null });
+  });
+
+  it('a conflict is retired when the other device then trashes the scene; the local text is pushed back', async () => {
+    const { A, B, id, metas, sync, remoteFiles } = await twoDevices();
+    const s = metas[0]!;
+    await A.store.writeScene(id, s, 'A text.');
+    await B.store.writeScene(id, s, 'B text.');
+    await sync(B);
+    expect(await sync(A)).toMatchObject({ conflicts: 1 });
+    await B.store.trash(id, s.id);
+    await sync(B);
+    await sync(A);
+    expect(await A.store.listConflicts(id)).toEqual([]);
+    expect(remoteFiles().get(scenePath(s.id))!.text).toContain('A text.');
+    expect(remoteFiles().get(`trash/${s.id}.md`)!.text).toContain('B text.');
+    expect(await body(A, id, s.id)).toBe('A text.');
+  });
+
+  it('a conflict whose remote side changes again is updated, not duplicated; it is retired once both sides agree', async () => {
+    const { A, B, id, metas, sync } = await twoDevices();
+    const s = metas[0]!;
+    const path = scenePath(s.id);
+    await A.store.writeScene(id, s, 'A text.');
+    await B.store.writeScene(id, s, 'B text.');
+    await sync(B);
+    await sync(A);
+    const { meta } = await B.store.readScene(id, s.id);
+    await B.store.writeScene(id, meta, 'B again.');
+    await sync(B);
+    expect(await sync(A)).toMatchObject({ conflicts: 1 });
+    const conflicts = await A.store.listConflicts(id);
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0]!.remoteText).toContain('B again.');
+    // B adopts A's exact text: the two sides agree and the conflict goes away.
+    await B.store.writeRawFile(id, path, (await row(A, id, path))!.text);
+    await sync(B);
+    expect(await sync(A)).toMatchObject({ conflicts: 0 });
+    expect(await A.store.listConflicts(id)).toEqual([]);
+    expect(await row(A, id, path)).toMatchObject({ dirty: false });
+  });
+
+  it('a scene file that arrives without its manifest is added to the binder on a later pass', async () => {
+    const { A, B, id, sync } = await twoDevices();
+    const s = await B.store.createScene(id, null, 'Orphan');
+    await B.store.writeScene(id, s, 'Orphan words.');
+    B.provider.hook = (op, path) => {
+      if (op === 'write' && path === 'project.json') B.provider.setOffline(true);
+    };
+    expect(await sync(B)).toMatchObject({ outcome: 'offline' });
+    await sync(A);
+    expect((await A.store.listFiles(id)).some((f) => f.path === scenePath(s.id))).toBe(true);
+    await sync(A);
+    expect(await binderScenes(A, id)).toContain(s.id);
+    expect(await body(A, id, s.id)).toBe('Orphan words.');
+  });
+
+  it('a corrupt remote project.json is refused before anything is pulled; local pushes go on', async () => {
+    const { A, id, metas, sync, remoteFiles } = await twoDevices();
+    remoteFiles().set('project.json', { text: '{oops', revision: 'x1', modified: '' });
+    remoteFiles().set('manuscript/zzzzzzzzzzzz.md', { text: 'stray', revision: 'y1', modified: '' });
+    await A.store.writeScene(id, metas[0]!, 'Still writing.');
+    const before = await A.store.loadManifest(id);
+    expect(await sync(A)).toMatchObject({ outcome: 'ok', pulled: 0, pushed: 1, problem: 'remote-corrupt' });
+    expect(remoteFiles().get(scenePath(metas[0]!.id))!.text).toContain('Still writing.');
+    expect(await A.store.loadManifest(id)).toEqual(before);
+    expect(await row(A, id, 'manuscript/zzzzzzzzzzzz.md')).toBeUndefined();
+    expect(remoteFiles().get('project.json')!.text).toBe('{oops');
+  });
+
+  it('a newer-format remote project.json is refused before any other file of the book is pulled', async () => {
+    const { A, id, sync, remoteFiles } = await twoDevices();
+    const newer = { ...(await A.store.loadManifest(id)), formatVersion: 2 };
+    remoteFiles().set('project.json', { text: JSON.stringify(newer), revision: 'x2', modified: '' });
+    remoteFiles().set('manuscript/zzzzzzzzzzzz.md', { text: 'v2 scene', revision: 'y2', modified: '' });
+    expect(await sync(A)).toMatchObject({ outcome: 'ok', pulled: 0, problem: 'remote-format' });
+    expect(await row(A, id, 'manuscript/zzzzzzzzzzzz.md')).toBeUndefined();
+    expect((await A.store.loadManifest(id)).formatVersion).toBe(1);
+  });
+
+  it('openRemoteProject drops binder entries whose file is not in the folder at all', async () => {
+    const { A, id, ref, backing, remoteFiles } = await twoDevices();
+    const s = await A.store.createScene(id, null, 'Lost');
+    await syncOnce(A.store, A.provider, id);
+    remoteFiles().delete(scenePath(s.id));
+    const C = await device(backing);
+    await openRemoteProject(C.store, C.provider, ref);
+    expect(await binderScenes(C, id)).not.toContain(s.id);
+    expect(await binderScenes(C, id)).toHaveLength(2);
+  });
+
+  it('openRemoteProject: a listed file that vanishes before it is read leaves no dangling entry after the first pass', async () => {
+    const { metas, ref, backing, remoteFiles, id } = await twoDevices();
+    const path = scenePath(metas[0]!.id);
+    const C = await device(backing);
+    C.provider.hook = (op, p) => {
+      if (op === 'read' && p === path) remoteFiles().delete(path);
+    };
+    await openRemoteProject(C.store, C.provider, ref);
+    C.provider.hook = null;
+    await syncOnce(C.store, C.provider, id);
+    expect(await binderScenes(C, id)).toEqual([metas[1]!.id]);
+  });
+
+  it('linkProject after a lost createProject response reuses the folder it made', async () => {
+    const backing: MemoryBacking = new Map();
+    const C = await device(backing);
+    const m = await C.store.createProject('Other', 'novel');
+    await C.store.createScene(m.id, null, 'One');
+    C.provider.hook = (op) => {
+      if (op === 'createProject') C.provider.failAfterNext(new OfflineError('lost'));
+    };
+    await expect(linkProject(C.store, C.provider, m.id)).rejects.toBeInstanceOf(OfflineError);
+    C.provider.hook = null;
+    expect(await C.store.getBinding(m.id)).toBeNull();
+    // The lost call made an empty folder; write the book's project.json into it as a partial first push would.
+    const [made] = [...backing.keys()];
+    backing.get(made!)!.files.set('project.json', { text: (await C.store.listFiles(m.id)).find((f) => f.path === 'project.json')!.text, revision: 'p1', modified: '' });
+    const ref = await linkProject(C.store, C.provider, m.id);
+    expect(ref.id).toBe(made);
+    expect(backing.size).toBe(1);
+    expect((await syncOnce(C.store, C.provider, m.id)).conflicts).toBe(0);
+    expect([...backing.get(made!)!.files.keys()].sort()).toEqual((await C.store.listFiles(m.id)).map((f) => f.path).sort());
+  });
+
   it('running syncOnce twice with no changes does zero provider writes', async () => {
     const { A, B, id, metas, sync } = await twoDevices();
     await A.store.writeScene(id, metas[0]!, 'Once.');
@@ -410,8 +681,14 @@ describe('syncEngine', () => {
   });
 
   it('converges: after random edits on A and B and alternating syncs with no conflicts pending, both stores hold identical files', async () => {
-    for (const seed of Array.from({ length: Number(process.env.SEEDS ?? 5) }, (_, i) => i + 1)) await convergeRun(seed);
-  });
+    const seeds = Number(process.env.SEEDS ?? 300);
+    const failures: string[] = [];
+    for (let seed = 1; seed <= seeds; seed++) {
+      const failure = await convergeRun(seed);
+      if (failure) failures.push(failure);
+    }
+    expect(failures.slice(0, 3)).toEqual([]);
+  }, 120_000);
 });
 
 /** mulberry32: a small seeded generator, so a failure can be replayed. */
@@ -426,67 +703,124 @@ function prng(seed: number): () => number {
   };
 }
 
-async function convergeRun(seed: number): Promise<void> {
+/**
+ * One seeded run: random edits, creates, trashes and moves on both devices; each sync may get
+ * a provider failure at a random call (before or after the change lands) and a store edit in
+ * the middle of the pass. Then conflicts are resolved by a fixed rule and both devices sync
+ * until quiet. Returns a description of the first broken promise, or null.
+ */
+async function convergeRun(seed: number): Promise<string | null> {
   const rand = prng(seed);
-  const pick = <T>(list: T[]): T => list[Math.floor(rand() * list.length)]!;
+  const pick = <T,>(list: T[]): T => list[Math.floor(rand() * list.length)]!;
   const { A, B, id, sync, remoteFiles } = await twoDevices(3);
-  const devices = [A, B];
+  const name = (d: Device) => (d === A ? 'A' : 'B');
+  /** Bodies written and not yet superseded on their own device or deliberately discarded. */
+  const live = new Set(['Opening words of scene 1.', 'Opening words of scene 2.', 'Opening words of scene 3.']);
+  const log: string[] = [];
+  let uid = 0;
+  const fail = (what: string) => `seed ${seed}: ${what}\n  ${log.slice(-25).join('\n  ')}`;
 
-  const randomOp = async (d: Device) => {
-    const scenes = await binderScenes(d, id);
+  const randomOp = async (d: Device, tag = '') => {
+    const have = new Set((await d.store.listFiles(id)).map((f) => f.path));
+    const scenes = (await binderScenes(d, id)).filter((s) => have.has(scenePath(s)));
     const r = rand();
     if (r < 0.45 && scenes.length) {
       const sceneId = pick(scenes);
-      const { meta } = await d.store.readScene(id, sceneId);
-      await d.store.writeScene(id, meta, `Words ${Math.floor(rand() * 1e6)}.`);
-    } else if (r < 0.65) {
-      await d.store.createScene(id, null, `Scene ${Math.floor(rand() * 1e6)}`);
+      const { meta, body: old } = await d.store.readScene(id, sceneId);
+      const text = `W${seed}_${uid++}_${name(d)}.`;
+      await d.store.writeScene(id, meta, text);
+      live.delete(old);
+      live.add(text);
+      log.push(`${tag}${name(d)} edit ${sceneId} ${old} -> ${text}`);
+    } else if (r < 0.6) {
+      const s = await d.store.createScene(id, null, 'New');
+      const text = `N${seed}_${uid++}_${name(d)}.`;
+      await d.store.writeScene(id, s, text);
+      live.add(text);
+      log.push(`${tag}${name(d)} create ${s.id} ${text}`);
     } else if (r < 0.8 && scenes.length > 1) {
-      await d.store.trash(id, pick(scenes));
+      const sceneId = pick(scenes);
+      // Trashing an id twice replaces trash/<id>.md locally: that is the writer's doing, not sync's.
+      const old = (await d.store.listFiles(id)).find((f) => f.path === `trash/${sceneId}.md`);
+      if (old) for (const t of [...live]) if (old.text.includes(t)) live.delete(t);
+      await d.store.trash(id, sceneId);
+      log.push(`${tag}${name(d)} trash ${sceneId}`);
     } else if (scenes.length > 1) {
       const sceneId = pick(scenes);
       await d.store.updateBinder(id, (b) => moveNode(b, sceneId, null, Math.floor(rand() * scenes.length)));
+      log.push(`${tag}${name(d)} move ${sceneId}`);
     }
   };
 
   for (let round = 0; round < 12; round++) {
-    for (const d of devices) {
+    for (const d of [A, B]) {
       const ops = Math.floor(rand() * 3);
       for (let i = 0; i < ops; i++) await randomOp(d);
     }
-    const order = rand() < 0.5 ? [A, B] : [B, A];
-    for (const d of order) expect((await sync(d)).outcome).toBe('ok');
+    for (const d of rand() < 0.5 ? [A, B] : [B, A]) {
+      d.provider.calls = 0;
+      const failAt = rand() < 0.4 ? 1 + Math.floor(rand() * 8) : -1;
+      const failErr = rand() < 0.8 ? new OfflineError('x') : new AuthRequiredError('x');
+      const failAfter = rand() < 0.5;
+      const editAt = rand() < 0.4 ? 1 + Math.floor(rand() * 8) : -1;
+      d.provider.hook = async (op) => {
+        if (d.provider.calls === editAt) await randomOp(d, 'MID ');
+        if (d.provider.calls === failAt) {
+          if (failAfter && (op === 'write' || op === 'remove')) d.provider.failAfterNext(failErr);
+          else d.provider.failNext(failErr);
+        }
+      };
+      const result = await sync(d).catch((e: unknown) => String(e));
+      d.provider.hook = null;
+      log.push(`${name(d)} sync ${JSON.stringify(result)}`);
+      if (typeof result === 'string') return fail(`sync threw ${result}`);
+      await disarm(d);
+    }
   }
 
-  // Settle: resolve conflicts the way a writer might, and sync until nothing moves.
+  // Settle: manuscript conflicts keep both texts; other paths keep this device's text.
   let quiet = 0;
-  for (let i = 0; i < 20 && quiet < 2; i++) {
+  for (let i = 0; i < 30 && quiet < 2; i++) {
     let moved = false;
-    for (const d of devices) {
+    for (const d of [A, B]) {
       for (const c of await d.store.listConflicts(id)) {
-        await d.store.resolveConflict(id, c.path, pick(['local', 'remote', 'both'] as const));
+        const keepBoth = c.path.startsWith('manuscript/');
+        if (!keepBoth) for (const t of [...live]) if (c.remoteText.includes(t) && !c.localText.includes(t)) live.delete(t);
+        await d.store.resolveConflict(id, c.path, keepBoth ? 'both' : 'local');
         moved = true;
       }
-      const r = await sync(d);
+      const r = await sync(d).catch((e: unknown) => String(e));
+      log.push(`${name(d)} settle ${JSON.stringify(r)}`);
+      if (typeof r === 'string') return fail(`settle threw ${r}`);
       if (r.pushed || r.pulled || r.conflicts) moved = true;
     }
     quiet = moved ? 0 : quiet + 1;
   }
+  if (quiet < 2) return fail('never settled');
 
-  const label = `seed ${seed}`;
-  for (const d of devices) {
-    expect(await d.store.listConflicts(id), label).toEqual([]);
+  for (const d of [A, B]) {
     const snap = await d.store.syncSnapshot(id);
-    expect(snap.tombstones, label).toEqual([]);
-    expect(snap.files.filter((f) => f.dirty).map((f) => f.path), label).toEqual([]);
-    // Every scene file is in the binder and every binder scene has a file.
-    const files = snap.files.map((f) => f.path).filter((p) => p.startsWith('manuscript/'));
-    expect([...(await binderScenes(d, id))].map(scenePath).sort(), label).toEqual(files.sort());
+    if (snap.tombstones.length) return fail(`${name(d)} tombstones left: ${JSON.stringify(snap.tombstones)}`);
+    if ((await d.store.listConflicts(id)).length) return fail(`${name(d)} conflicts left`);
+    const dirty = snap.files.filter((f) => f.dirty).map((f) => f.path);
+    if (dirty.length) return fail(`${name(d)} dirty rows left: ${dirty}`);
+    const files = snap.files.map((f) => f.path).filter((p) => p.startsWith('manuscript/')).sort();
+    const named = (await binderScenes(d, id)).map(scenePath).sort();
+    if (JSON.stringify(files) !== JSON.stringify(named)) return fail(`${name(d)} binder ${named} != files ${files}`);
   }
-  const aFiles = sorted(await A.store.listFiles(id));
-  expect(sorted(await B.store.listFiles(id)), label).toEqual(aFiles);
-  expect(
-    [...remoteFiles()].map(([path, f]) => ({ path, text: f.text })).sort((a, b) => a.path.localeCompare(b.path)),
-    label,
-  ).toEqual(aFiles);
+  const key = (files: { path: string; text: string }[]) => JSON.stringify(sorted(files));
+  const a = key(await A.store.listFiles(id));
+  if (key(await B.store.listFiles(id)) !== a) return fail('A and B differ');
+  if (key([...remoteFiles()].map(([path, f]) => ({ path, text: f.text }))) !== a) return fail('A and remote differ');
+  const kept = (await A.store.listFiles(id)).filter((f) => /^(manuscript|trash)\//.test(f.path)).map((f) => f.text).join('\n');
+  for (const t of live) if (!kept.includes(t)) return fail(`text lost: ${t}`);
+  return null;
+}
+
+/**
+ * Consumes a failNext that was armed but never fired, so it does not leak into the next pass.
+ * (An unfired failAfterNext stays armed and hits a later write: one more lost response.)
+ */
+async function disarm(d: Device): Promise<void> {
+  await d.provider.listProjects().catch(() => undefined);
 }

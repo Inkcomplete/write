@@ -33,6 +33,8 @@ export interface SyncFile {
   remoteRev: string | null;
   dirty: boolean;
   baseText: string | null;
+  /** The text of a push whose response was never recorded, if any. */
+  pushing: string | null;
 }
 
 export interface Conflict {
@@ -247,7 +249,15 @@ export class ProjectStore {
       const files = await db.files.where('projectId').equals(projectId).toArray();
       const tombstones = await db.tombstones.where('projectId').equals(projectId).toArray();
       return {
-        files: files.map(({ path, text, localRev, remoteRev, dirty, baseText }) => ({ path, text, localRev, remoteRev, dirty, baseText })),
+        files: files.map(({ path, text, localRev, remoteRev, dirty, baseText, pushing }) => ({
+          path,
+          text,
+          localRev,
+          remoteRev,
+          dirty,
+          baseText,
+          pushing: pushing ?? null,
+        })),
         tombstones: tombstones.map(({ path, remoteRev }) => ({ path, remoteRev })),
       };
     });
@@ -271,8 +281,98 @@ export class ProjectStore {
         remoteRev,
         dirty: row.dirty && row.localRev !== pushedLocalRev,
         baseText: path === MANIFEST_PATH ? text : row.baseText,
+        pushing: null,
       });
     });
+  }
+
+  /** Remembers `text` as the push in flight for `path`, before the provider is called. No-op for a missing file. */
+  async markPushing(projectId: string, path: string, text: string): Promise<void> {
+    const { db } = this;
+    await this.tx('rw', [db.files], async () => {
+      const row = await db.files.get([projectId, path]);
+      if (row) await db.files.put({ ...row, pushing: text });
+    });
+  }
+
+  /** The remote copy at `remoteRev` is this device's own earlier push: take it as the base of the (still dirty) file. */
+  async adoptRemoteRev(projectId: string, path: string, remoteRev: string): Promise<void> {
+    const { db } = this;
+    await this.tx('rw', [db.files], async () => {
+      const row = await db.files.get([projectId, path]);
+      if (row) await db.files.put({ ...row, remoteRev, pushing: null });
+    });
+  }
+
+  /**
+   * Makes every file of the book new to whatever remote it is linked to next: dirty, no
+   * remote revision, no merge base, nothing in flight; tombstones and conflicts are dropped.
+   */
+  async resetSyncState(projectId: string): Promise<void> {
+    const { db } = this;
+    await this.tx('rw', [db.files, db.tombstones, db.conflicts], async () => {
+      await db.files.where('projectId').equals(projectId).modify((row) => {
+        row.remoteRev = null;
+        row.dirty = true;
+        row.baseText = null;
+        row.pushing = null;
+      });
+      await db.tombstones.where('projectId').equals(projectId).delete();
+      await db.conflicts.where('projectId').equals(projectId).delete();
+    });
+  }
+
+  /** Saves a merged manifest as a local edit, unless project.json changed since the snapshot (`expectedLocalRev`). */
+  async saveMergedManifest(projectId: string, m: Manifest, expectedLocalRev: number): Promise<boolean> {
+    return this.tx('rw', [this.db.projects, this.db.files], async () => {
+      const row = await this.db.files.get([projectId, MANIFEST_PATH]);
+      if (row?.localRev !== expectedLocalRev) return false;
+      await this.putManifest(projectId, m);
+      return true;
+    });
+  }
+
+  /**
+   * Pulls back a file deleted here but changed remotely since: written clean at `remoteRev`,
+   * appended to the binder root if a scene not in it, tombstone cleared. Refuses (false) if a
+   * file exists at the path again.
+   */
+  async restoreScene(projectId: string, path: string, text: string, remoteRev: string): Promise<boolean> {
+    const { db } = this;
+    return this.tx('rw', [db.projects, db.files, db.sceneIndex, db.tombstones], async () => {
+      if (await db.files.get([projectId, path])) return false;
+      await this.restoreRemote(projectId, path, text, remoteRev);
+      return true;
+    });
+  }
+
+  /**
+   * In one transaction: appends to the binder root every local manuscript scene it does not
+   * name and `add` accepts, and removes every binder scene with no local file that `prune`
+   * accepts. Returns whether the binder changed (nothing is written otherwise).
+   */
+  async reconcileBinder(
+    projectId: string,
+    choose: { add: (sceneId: string) => boolean; prune: (sceneId: string) => boolean },
+  ): Promise<boolean> {
+    const { db } = this;
+    return this.tx('rw', [db.projects, db.files], async () => {
+      const m = await this.loadManifest(projectId);
+      const rows = await db.files.where('projectId').equals(projectId).toArray();
+      const local = new Set(rows.map((r) => sceneIdOf(r.path)).filter((id): id is string => id !== null));
+      const named = sceneIds(m.binder);
+      let binder = m.binder;
+      for (const id of named) if (!local.has(id) && choose.prune(id)) binder = removeNode(binder, id).tree;
+      const missing = [...local].filter((id) => !named.includes(id) && choose.add(id)).sort();
+      if (missing.length) binder = [...binder, ...missing.map((id): BinderNode => ({ id, type: 'scene' }))];
+      if (binder === m.binder) return false;
+      await this.putManifest(projectId, { ...m, binder });
+      return true;
+    });
+  }
+
+  async clearConflict(projectId: string, path: string): Promise<void> {
+    await this.db.conflicts.delete([projectId, path]);
   }
 
   /**
@@ -408,6 +508,7 @@ export class ProjectStore {
       remoteRev: prev?.remoteRev ?? null,
       dirty: true,
       baseText: prev?.baseText ?? null,
+      pushing: prev?.pushing ?? null,
     };
     await this.db.files.put(row);
     await this.indexScene(projectId, path, text);
@@ -427,6 +528,7 @@ export class ProjectStore {
       remoteRev,
       dirty: false,
       baseText: isManifest ? text : null,
+      pushing: null,
     });
     if (isManifest) {
       const m = parseManifest(text);
