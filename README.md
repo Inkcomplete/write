@@ -12,7 +12,11 @@ I'm sure the writing will get done as soon as the tool is perfected.
 
 *Claude built this. Claude built himself in. If you don't write, Claude might.*
 
-<!-- screenshots -->
+![Inkcomplete's writing view: the binder of chapters and scenes on the left, the scene editor in the middle, and the scene card on the right](docs/screenshots/write.png)
+
+![The Inkcomplete home screen listing three books](docs/screenshots/books.png)
+
+![Importing a Markdown manuscript into a book, with the import result shown in the top bar](docs/screenshots/import-export.png)
 
 ## What it is
 
