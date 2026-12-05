@@ -260,10 +260,10 @@ export class ProjectStore {
    */
   async markPushed(projectId: string, path: string, pushedLocalRev: number, remoteRev: string, text: string): Promise<void> {
     const { db } = this;
-    await this.tx('rw', [db.files, db.tombstones], async () => {
+    await this.tx('rw', [db.projects, db.files, db.tombstones], async () => {
       const row = await db.files.get([projectId, path]);
       if (!row) {
-        await db.tombstones.put({ projectId, path, remoteRev });
+        if (await db.projects.get(projectId)) await db.tombstones.put({ projectId, path, remoteRev });
         return;
       }
       await db.files.put({
@@ -276,14 +276,14 @@ export class ProjectStore {
   }
 
   /**
-   * Writes a pulled remote copy, unless the file changed locally since the
+   * Writes a pulled remote copy, unless the file is dirty or changed locally since the
    * snapshot (`expectedLocalRev`; null means it must not exist yet). Returns whether it was written.
    */
   async applyPull(projectId: string, path: string, text: string, remoteRev: string, expectedLocalRev: number | null): Promise<boolean> {
     const { db } = this;
     return this.tx('rw', [db.projects, db.files, db.sceneIndex], async () => {
       const row = await db.files.get([projectId, path]);
-      if ((row?.localRev ?? null) !== expectedLocalRev) return false;
+      if (row?.dirty || (row?.localRev ?? null) !== expectedLocalRev) return false;
       await this.putSynced(projectId, path, text, remoteRev, row);
       return true;
     });
@@ -332,16 +332,24 @@ export class ProjectStore {
    * local: keep the local text, adopt the remote revision so the next push overwrites it.
    * remote: take the remote text. both (manuscript scenes only, otherwise as local):
    * keep local, and add the remote text as a new scene right after the original.
-   * Unknown conflicts are a no-op; a conflict whose file is gone throws NotFoundError.
+   * If the local file is gone (for example trashed): local accepts the deletion, so the
+   * tombstone targets the conflict's remote revision; remote and both restore the remote
+   * text at its path (appended to the binder root if a scene not in the binder).
+   * Unknown conflicts are a no-op.
    */
   async resolveConflict(projectId: string, path: string, choice: 'local' | 'remote' | 'both'): Promise<void> {
     const { db } = this;
-    await this.tx('rw', [db.projects, db.files, db.sceneIndex, db.conflicts], async () => {
+    await this.tx('rw', [db.projects, db.files, db.sceneIndex, db.conflicts, db.tombstones], async () => {
       const conflict = await db.conflicts.get([projectId, path]);
       if (!conflict) return;
       const row = await db.files.get([projectId, path]);
-      if (!row) throw new NotFoundError(`File ${path} not found`);
-      if (choice === 'remote') {
+      if (!row) {
+        if (choice === 'local') {
+          await db.tombstones.put({ projectId, path, remoteRev: conflict.remoteRev });
+        } else {
+          await this.restoreRemote(projectId, path, conflict.remoteText, conflict.remoteRev);
+        }
+      } else if (choice === 'remote') {
         await this.putSynced(projectId, path, conflict.remoteText, conflict.remoteRev, row);
       } else {
         await db.files.put({ ...row, localRev: row.localRev + 1, remoteRev: conflict.remoteRev, dirty: true });
@@ -350,6 +358,15 @@ export class ProjectStore {
       }
       await db.conflicts.delete([projectId, path]);
     });
+  }
+
+  private async restoreRemote(projectId: string, path: string, text: string, remoteRev: string): Promise<void> {
+    await this.putSynced(projectId, path, text, remoteRev, undefined);
+    await this.db.tombstones.delete([projectId, path]);
+    const sceneId = sceneIdOf(path);
+    if (!sceneId) return;
+    const m = await this.loadManifest(projectId);
+    if (!findNode(m.binder, sceneId)) await this.putManifest(projectId, { ...m, binder: [...m.binder, { id: sceneId, type: 'scene' }] });
   }
 
   private async addOtherDeviceCopy(projectId: string, originalId: string, remoteText: string): Promise<void> {

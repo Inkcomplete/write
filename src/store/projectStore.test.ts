@@ -311,6 +311,7 @@ describe('ProjectStore sync support', () => {
   it('applyPull writes text, sets remoteRev, leaves dirty false and refreshes sceneIndex', async () => {
     const { store } = await fresh();
     const { m, s, path } = await bookWithScene(store);
+    await store.markPushed(m.id, path, 1, 'r1', (await fileRow(store, m.id, path))!.text);
     const remote = serializeSceneFile({ ...s, title: 'Renamed' }, 'four words from afar');
     expect(await store.applyPull(m.id, path, remote, 'r2', 1)).toBe(true);
     expect(await fileRow(store, m.id, path)).toMatchObject({ text: remote, localRev: 2, remoteRev: 'r2', dirty: false, baseText: null });
@@ -321,6 +322,7 @@ describe('ProjectStore sync support', () => {
     const { store } = await fresh();
     const { m } = await bookWithScene(store);
     const row = (await fileRow(store, m.id, 'project.json'))!;
+    await store.markPushed(m.id, 'project.json', row.localRev, 'm1', row.text);
     const before = (await store.listProjects())[0]!;
     await new Promise((r) => setTimeout(r, 5));
     const remote = serializeManifest({ ...(await store.loadManifest(m.id)), title: 'Pulled Title', kind: 'screenplay' });
@@ -472,4 +474,71 @@ describe('ProjectStore sync support', () => {
     expect(await store.listConflicts(keep.m.id)).toHaveLength(1);
     expect((await store.syncSnapshot(keep.m.id)).tombstones).toEqual([{ path: keep.path, remoteRev: 'r' }]);
   });
+
+  it('applyPull refuses a dirty file even when localRev matches', async () => {
+    const { store } = await fresh();
+    const { m, s, path } = await bookWithScene(store);
+    const before = (await fileRow(store, m.id, path))!;
+    expect(before.dirty).toBe(true);
+    expect(await store.applyPull(m.id, path, serializeSceneFile(s, 'theirs'), 'r2', before.localRev)).toBe(false);
+    expect(await fileRow(store, m.id, path)).toEqual(before);
+  });
+
+  it('markPushed leaves no tombstone once the project is deleted', async () => {
+    const { store } = await fresh();
+    const { m, path } = await bookWithScene(store);
+    const t1 = (await fileRow(store, m.id, path))!.text;
+    await store.deleteProject(m.id);
+    await store.markPushed(m.id, path, 1, 'r1', t1);
+    expect(await store.db.tombstones.where('projectId').equals(m.id).count()).toBe(0);
+  });
+
+  async function trashedConflict(store: ProjectStore) {
+    const { m, s, path } = await bookWithScene(store);
+    const row = (await fileRow(store, m.id, path))!;
+    await store.markPushed(m.id, path, row.localRev, 'r1', row.text);
+    const remote = serializeSceneFile({ ...s, title: 'Remote' }, 'remote words');
+    await store.recordConflict(m.id, path, remote, 'r2');
+    await store.trash(m.id, s.id);
+    return { m, s, path, remote };
+  }
+
+  it('a conflict on a trashed scene is listed with empty local text', async () => {
+    const { store } = await fresh();
+    const { m, path, remote } = await trashedConflict(store);
+    expect(await store.listConflicts(m.id)).toEqual([{ path, localText: '', remoteText: remote, remoteRev: 'r2', detectedAt: expect.any(String) }]);
+  });
+
+  it('resolveConflict local on a trashed scene accepts the deletion against the remote revision', async () => {
+    const { store } = await fresh();
+    const { m, path } = await trashedConflict(store);
+    await store.resolveConflict(m.id, path, 'local');
+    expect(await store.listConflicts(m.id)).toEqual([]);
+    expect((await store.syncSnapshot(m.id)).tombstones).toEqual([{ path, remoteRev: 'r2' }]);
+    expect(await fileRow(store, m.id, path)).toBeUndefined();
+  });
+
+  it('resolveConflict local on a missing file with no tombstone creates one', async () => {
+    const { store } = await fresh();
+    const m = await store.createProject('P', 'novel');
+    const path = scenePath('zzzzzzzzzzzz');
+    await store.recordConflict(m.id, path, 'remote', 'r3');
+    await store.resolveConflict(m.id, path, 'local');
+    expect((await store.syncSnapshot(m.id)).tombstones).toEqual([{ path, remoteRev: 'r3' }]);
+    expect(await store.listConflicts(m.id)).toEqual([]);
+  });
+
+  for (const choice of ['remote', 'both'] as const) {
+    it(`resolveConflict ${choice} on a trashed scene restores the remote text at its path`, async () => {
+      const { store } = await fresh();
+      const { m, s, path, remote } = await trashedConflict(store);
+      await store.resolveConflict(m.id, path, choice);
+      expect(await fileRow(store, m.id, path)).toMatchObject({ text: remote, remoteRev: 'r2', dirty: false });
+      expect((await store.loadManifest(m.id)).binder).toEqual([{ id: s.id, type: 'scene' }]);
+      expect(await store.sceneIndex(m.id)).toEqual([expect.objectContaining({ id: s.id, title: 'Remote' })]);
+      expect((await store.listFiles(m.id)).map((f) => f.path)).toContain(`trash/${s.id}.md`);
+      expect((await store.syncSnapshot(m.id)).tombstones).toEqual([]);
+      expect(await store.listConflicts(m.id)).toEqual([]);
+    });
+  }
 });
