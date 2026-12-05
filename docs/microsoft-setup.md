@@ -109,9 +109,11 @@ If you serve your own copy of Inkcomplete from another address:
   the browser to `auth.html` with a one-time code; that small static page passes the code back to
   the Inkcomplete tab (to its own origin only) and closes. The tab checks the `state` value,
   exchanges the code at the token endpoint with its PKCE verifier, and calls Microsoft Graph at
-  `graph.microsoft.com`. File contents are downloaded from the pre-authenticated download address
-  Graph gives for each file, which is on a Microsoft file host rather than on
-  `graph.microsoft.com`.
+  `graph.microsoft.com`. File contents are not downloaded from `graph.microsoft.com` itself: they
+  come from the pre-authenticated download address Graph gives for each file, which is on a
+  Microsoft file server. Likewise, a file larger than 4 MB is uploaded through an upload session,
+  whose upload address Graph names and which is also on a Microsoft file server. No token is sent
+  to either kind of address. Files of 4 MB or less are uploaded to `graph.microsoft.com`.
 - The access token and the refresh token are kept in memory only and are gone when the tab
   closes. While the tab is open the access token is renewed silently. After a reload the app asks
   Microsoft once in a hidden frame (`prompt=none`), which can never show a window; if that does not
