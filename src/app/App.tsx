@@ -60,7 +60,7 @@ export default function App() {
       </main>
     );
   }
-  return route.name === 'book' ? (
+  return route.name !== 'list' ? (
     <Suspense
       fallback={
         <main className="home notice">
@@ -68,7 +68,11 @@ export default function App() {
         </main>
       }
     >
-      <ProjectView projectId={route.projectId} sceneId={route.sceneId} />
+      <ProjectView
+        projectId={route.projectId}
+        sceneId={route.name === 'book' ? route.sceneId : null}
+        view={route.name === 'conflicts' ? 'conflicts' : 'book'}
+      />
     </Suspense>
   ) : (
     <ProjectList />

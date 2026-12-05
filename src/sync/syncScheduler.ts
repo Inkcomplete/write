@@ -127,6 +127,13 @@ export async function signIn(): Promise<void> {
   requestSync('now');
 }
 
+/** Drops a project.json clash sentence the writer has read; the next pass settles the status. */
+export function dismissClash(sentence: string): void {
+  const { clashes } = useSyncStatus.getState();
+  useSyncStatus.setState({ clashes: clashes.filter((c) => c !== sentence) });
+  requestSync('now');
+}
+
 /** Resolves once no pass is queued or running. */
 export async function whenSyncIdle(): Promise<void> {
   let seen: Promise<void>;

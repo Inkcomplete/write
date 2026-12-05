@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import TopBar from './TopBar';
 import Binder from './Binder';
 import Inspector from './Inspector';
+import ConflictView from './ConflictView';
 import SceneEditor from '../editor/SceneEditor';
 import { flushPendingSave, useFlushOnLeave, useSaveStatus, useSceneDraft } from './autosave';
 import { formatWords } from './format';
@@ -33,13 +34,13 @@ const isSmallScreen = () => typeof window.matchMedia === 'function' && window.ma
 
 const RELEASE_TIMEOUT_MS = 5_000;
 
-type BookProps = { projectId: string; sceneId: string | null };
+type BookProps = { projectId: string; sceneId: string | null; view?: 'book' | 'conflicts' };
 
 /**
  * Opens the book only while this tab holds its lock, so two tabs never edit
  * one book. The lock is let go when the view unmounts, after its last saves.
  */
-export default function ProjectView({ projectId, sceneId }: BookProps) {
+export default function ProjectView({ projectId, sceneId, view = 'book' }: BookProps) {
   const [attempt, setAttempt] = useState(0);
   const [lock, setLock] = useState<{ projectId: string; granted: boolean } | null>(null);
 
@@ -95,10 +96,10 @@ export default function ProjectView({ projectId, sceneId }: BookProps) {
       </main>
     );
   }
-  return <Book projectId={projectId} sceneId={sceneId} />;
+  return <Book projectId={projectId} sceneId={sceneId} view={view} />;
 }
 
-function Book({ projectId, sceneId }: BookProps) {
+function Book({ projectId, sceneId, view = 'book' }: BookProps) {
   const status = useProject((s) => s.status);
   const manifest = useProject((s) => s.manifest);
   const index = useProject((s) => s.index);
@@ -197,6 +198,15 @@ function Book({ projectId, sceneId }: BookProps) {
       <main className="home notice">
         <p>Opening…</p>
       </main>
+    );
+  }
+
+  if (view === 'conflicts') {
+    return (
+      <div className="book">
+        <TopBar title={manifest.title} projectId={projectId} />
+        <ConflictView projectId={projectId} />
+      </div>
     );
   }
 

@@ -1,5 +1,5 @@
 import { useSaveStatus } from './autosave';
-import { navigate } from './router';
+import { conflictsHref, navigate } from './router';
 import { signIn, useSyncStatus, type SyncStatusState } from '../sync/syncScheduler';
 import type { ProviderId } from '../store/projectStore';
 
@@ -40,7 +40,7 @@ export default function SyncStatus({ projectId }: { projectId: string }) {
   }
   if (status.state === 'attention') {
     return (
-      <button type="button" className="topbar-status-action" onClick={() => navigate(`#/p/${projectId}/conflicts`)}>
+      <button type="button" className="topbar-status-action" onClick={() => navigate(conflictsHref(projectId))}>
         {label(status)}
       </button>
     );
