@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import ProjectList from './ProjectList';
-import ProjectView from './ProjectView';
 import { getStore } from './store';
 import { useRoute } from './router';
 import './app.css';
+
+// The editor, binder and inspector load only when a book is opened.
+const ProjectView = lazy(() => import('./ProjectView'));
 
 export default function App() {
   const route = useRoute();
@@ -42,7 +44,15 @@ export default function App() {
     );
   }
   return route.name === 'book' ? (
-    <ProjectView projectId={route.projectId} sceneId={route.sceneId} />
+    <Suspense
+      fallback={
+        <main className="home">
+          <p>Opening…</p>
+        </main>
+      }
+    >
+      <ProjectView projectId={route.projectId} sceneId={route.sceneId} />
+    </Suspense>
   ) : (
     <ProjectList />
   );

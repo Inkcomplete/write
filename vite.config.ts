@@ -1,9 +1,33 @@
 import react from '@vitejs/plugin-react';
+import { VitePWA } from 'vite-plugin-pwa';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   base: '/write/',
-  plugins: [react()],
+  plugins: [
+    react(),
+    VitePWA({
+      registerType: 'autoUpdate',
+      injectRegister: false,
+      includeAssets: ['icon.svg'],
+      workbox: {
+        // Precache every build asset, including lazily loaded chunks.
+        globPatterns: ['**/*.{js,css,html,svg,webmanifest}'],
+        navigateFallback: 'index.html',
+      },
+      manifest: {
+        name: 'Inkcomplete',
+        short_name: 'Inkcomplete',
+        description: 'Every book starts unfinished.',
+        start_url: '/write/',
+        scope: '/write/',
+        display: 'standalone',
+        background_color: '#faf6ee',
+        theme_color: '#1f2a44',
+        icons: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
+      },
+    }),
+  ],
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],

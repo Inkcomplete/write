@@ -2,11 +2,51 @@
 
 Every book starts unfinished.
 
-Inkcomplete is a browser-only writing app. Your work stays in your browser; the app makes no network requests beyond its own static files.
+## Why this exists
 
-Live at https://inkcomplete.github.io/write/
+I wanted to write a book. I tried Word. I tried Google Docs. I even paid for Scrivener. Nothing got written.
 
-## Development
+So, to procrastinate properly, I built my own writing tool instead.
+
+I'm sure the writing will get done as soon as the tool is perfected.
+
+*Claude built this. Claude built himself in. If you don't write, Claude might.*
+
+<!-- screenshots -->
+
+## What it is
+
+Inkcomplete is a free, open-source writing studio that runs in your browser. In this release your books are stored on your own device, in the browser's own storage. It works offline once it has loaded once. There is no account and no server: the app makes no network requests beyond its own static files.
+
+## Get going
+
+### Use it
+
+Open https://inkcomplete.github.io/write/, give your book a title and choose Create book. Add a chapter, add a scene, and write. It saves as you type.
+
+### Bring an existing book
+
+Use Import a manuscript inside a book to bring in a .docx or Markdown file. Headings become your structure: a top-level heading (`#`) becomes a chapter and a second-level heading (`##`) becomes a scene; deeper headings are kept as ordinary text. Inside a scene only paragraphs, bold and italic are kept. Comments, tracked changes, footnotes and images in a Word file are left out, and the import tells you how many it left out.
+
+### Back up or move devices
+
+Choose Export book to download the book as a zip file. On the other device, choose Open a book from a zip file on the home screen. Until cloud storage arrives, the zip is the only backup: clearing your browser's data deletes your books, so export the ones you care about.
+
+### Run your own copy
+
+Fork this repository, enable GitHub Pages with the source set to "GitHub Actions", and push to main. The deploy workflow tests, builds and publishes the site. If your repository is not named `write`, change `base` in `vite.config.ts` (and `start_url` and `scope` in the manifest there) to match.
+
+## What's next
+
+Planned, not available yet:
+
+- Storage in Google Drive or a local folder, with sync
+- Claude assistance: typo fixes, continuations and continuity notes
+- Corkboard and plot grid
+- Screenplay mode
+- OneDrive and S3 storage
+
+## Develop
 
 Requires Node 20 or newer.
 
@@ -16,9 +56,11 @@ npm run dev        # start the dev server
 npm test           # unit tests (Vitest, jsdom)
 npm run typecheck  # TypeScript strict check
 npm run build      # production build into dist/
-npm run preview    # serve the production build
+npm run e2e        # end-to-end tests (Playwright) against the production build
 ```
+
+The end-to-end tests need a Chromium for Playwright (`npx playwright install chromium`).
 
 ## Licence
 
-GNU Affero General Public License v3.0 (AGPL-3.0-only). Copyright (c) 2026 Inkcomplete contributors. See `LICENSE`.
+GNU Affero General Public License v3.0 (AGPL-3.0-only). See `LICENSE`.
