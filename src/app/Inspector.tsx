@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { SCENE_STATUSES } from '../project/types';
 import type { SceneMeta, SceneStatus } from '../project/types';
 
@@ -21,15 +21,31 @@ function parseTarget(value: string): number | null {
 const sizesItself = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content');
 
 /** The synopsis grows with its text, never shorter than its four rows. */
-function Synopsis({ value, onChange }: { value: string; onChange(value: string): void }) {
+function Synopsis({ sceneId, value, onChange }: { sceneId: string; value: string; onChange(value: string): void }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el || sizesItself) return;
-    el.style.height = '';
-    if (el.scrollHeight > el.clientHeight) el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
-  }, [value]);
+    if (el && !sizesItself) fitHeight(el);
+  }, [sceneId, value]);
+  useEffect(() => {
+    // A hidden card (small screens) measures nothing; measure again once it shows or its width changes.
+    const el = ref.current;
+    if (!el || sizesItself || typeof ResizeObserver === 'undefined') return;
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return; // a height we set ourselves
+      width = el.clientWidth;
+      fitHeight(el);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   return <textarea ref={ref} id="card-synopsis" rows={4} value={value} onChange={(e) => onChange(e.target.value)} />;
+}
+
+function fitHeight(el: HTMLTextAreaElement) {
+  el.style.height = '';
+  if (el.scrollHeight > el.clientHeight) el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
 }
 
 /** The scene card for the open scene; every change is reported straight away. */
@@ -51,7 +67,7 @@ export default function Inspector({ meta, onChange }: { meta: SceneMeta | null; 
           </div>
           <div className="field">
             <label htmlFor="card-synopsis">Synopsis</label>
-            <Synopsis value={meta.synopsis} onChange={(synopsis) => onChange({ synopsis })} />
+            <Synopsis sceneId={meta.id} value={meta.synopsis} onChange={(synopsis) => onChange({ synopsis })} />
           </div>
           <div className="field">
             <label htmlFor="card-status">Status</label>
