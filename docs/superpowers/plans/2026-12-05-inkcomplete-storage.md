@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A book can live in the writer's own storage (Google Drive or a folder on disk) and stay in step across devices, with no text ever overwritten silently.
+**Goal:** A book can live in the writer's own storage (Google Drive, OneDrive or a folder on disk) and stay in step across devices, with no text ever overwritten silently.
 
 **Architecture:** The app keeps working exactly as in step 1: every view reads and writes the IndexedDB `ProjectStore`. A new sync engine copies changes between that store and a `StorageProvider`. Providers are thin adapters (list, read, conditional write, remove) over a folder of plain files, so adding OneDrive or S3 later is one new adapter. All merge and conflict decisions live in the engine and in pure functions, never in a provider.
 
@@ -10,19 +10,20 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-05-inkcomplete-design.md` (sections 3, 5.2, 5.3; step 2 of section 7). Builds on `docs/superpowers/plans/2026-12-05-inkcomplete-core.md`.
 
-**Before starting, the owner must supply:** a Google OAuth client ID (type "Web application", authorised JavaScript origin `https://inkcomplete.github.io`, plus `http://localhost:5173` and `http://localhost:4173` for development). Tasks 1–7 and all automated tests need no client ID. Task 10's manual check does.
+**Before starting, the owner must supply:** a Google OAuth client ID (type "Web application", authorised JavaScript origin `https://inkcomplete.github.io`, plus `http://localhost:5173` and `http://localhost:4173` for development). Tasks 1–7 and all automated tests need no client ID. Task 10's manual check does. For OneDrive (Task 12) the owner also supplies a Microsoft application (client) ID: single-page application, redirect URIs `https://inkcomplete.github.io/write/` and `http://localhost:5173/write/`, accounts "any organisation and personal Microsoft accounts".
 
 ## Global Constraints
 
-- All step 1 constraints still hold, except the network rule, which becomes: no runtime requests other than the app's own static files, until the writer chooses Google Drive; after that, only `https://accounts.google.com` (sign-in script and token) and `https://www.googleapis.com` (Drive). The service worker never caches either host.
+- All step 1 constraints still hold, except the network rule, which becomes: no runtime requests other than the app's own static files, until the writer chooses Google Drive; after that, only `https://accounts.google.com` (sign-in script and token) and `https://www.googleapis.com` (Drive); or, after the writer chooses OneDrive, only `https://login.microsoftonline.com` and `https://graph.microsoft.com`. The service worker never caches either host.
 - Google scope is exactly `https://www.googleapis.com/auth/drive.file`. No other scope.
 - The Google client ID comes from the build variable `VITE_GOOGLE_CLIENT_ID`. When it is empty, the Drive option is shown disabled with the text `Google Drive is not set up on this copy of Inkcomplete.`
+- Microsoft scope is exactly `Files.ReadWrite.AppFolder` plus `offline_access`. The client ID comes from `VITE_MICROSOFT_CLIENT_ID`; when empty, the OneDrive option is disabled with `OneDrive is not set up on this copy of Inkcomplete.`
 - Access tokens are kept in memory only: never in `localStorage`, IndexedDB or the journal.
 - Remote layout: a folder `Inkcomplete` at the top of the storage, one sub-folder per book, and inside it exactly the step 1 project format (`project.json`, `manuscript/<id>.md`, `bible/<id>.md`, `trash/<id>.md`).
 - Sync never deletes or overwrites text that exists only on one side. When in doubt it keeps both and tells the writer.
 - A book that has not been linked to storage behaves exactly as in step 1.
 - Timings: push after 5 s idle and at most every 30 s while typing; pull on open, on window focus, on coming back online, and every 2 minutes.
-- Status text in the top bar is exactly one of: `Saved on this device`, `Saved to Google Drive`, `Saved to folder`, `Saving…`, `Offline · <n> change(s) waiting`, `Sign in to keep saving`, `Needs your attention`.
+- Status text in the top bar is exactly one of: `Saved on this device`, `Saved to Google Drive`, `Saved to OneDrive`, `Saved to folder`, `Saving…`, `Offline · <n> change(s) waiting`, `Sign in to keep saving`, `Needs your attention`.
 
 ## Review Focus
 
@@ -73,7 +74,7 @@ docs/google-setup.md          how to register a client ID (owner and self-hoster
 //   tombstones {[projectId+path], projectId, path, remoteRev}
 //   conflicts  {[projectId+path], projectId, path, remoteText, remoteRev, detectedAt}
 //   bindings   {projectId, provider, ref}      // ref is the provider's ProjectRef, opaque JSON
-type ProviderId = 'gdrive' | 'local';
+type ProviderId = 'gdrive' | 'onedrive' | 'local';
 interface SyncFile { path: string; text: string; localRev: number; remoteRev: string | null; dirty: boolean; baseText: string | null }
 interface Conflict { path: string; localText: string; remoteText: string; remoteRev: string; detectedAt: string }
 class ProjectStore {
@@ -262,7 +263,7 @@ it('every pass starts by flushing pending autosaves', ...);
 it('a pull that changes the open scene, with no pending edit, reloads the editor with the new text', ...);
 it('a pull for the open scene while the writer has a pending edit does not touch the editor', ...);   // then that edit becomes a conflict or a push on the next pass
 it('a pull that changes project.json refreshes the binder', ...);
-it('status shows each of the seven exact strings in the matching state', ...);
+it('status shows each of the eight exact strings in the matching state', ...);
 it('"Offline · 1 change waiting" / "Offline · 3 changes waiting"', ...);
 it('an unlinked book shows "Saved on this device" and never calls a provider', ...);
 it('stopping (leaving the book) cancels timers and listeners', ...);
@@ -417,10 +418,39 @@ test('no request leaves the app before Drive is chosen', ...);                  
 - [ ] **Step 2: Run** `npm run e2e` — FAIL. **Step 3: Fix what the tests expose** (they should need no new product code; anything they do need is a defect in Tasks 4–10 and is fixed there).
 - [ ] **Step 4: Run** — all PASS. **Step 5: Update README** "Get going" and "What's next" for storage. **Step 6: Commit** `test: two-device sync end to end`.
 
+### Task 12: OneDrive
+
+**Files:**
+- Create: `src/storage/microsoftAuth.ts`, `microsoftAuth.test.ts`, `src/storage/onedriveProvider.ts`, `onedriveProvider.test.ts`, `src/storage/testing/fakeGraph.ts`, `docs/microsoft-setup.md`
+- Modify: `src/storage/providers.ts`, `src/app/StorageView.tsx` and test, `.github/workflows/deploy.yml`, `public/privacy.html`, `README.md`, `e2e/sync.spec.ts`
+
+**Interfaces:**
+- Produces: `class MicrosoftAuth { constructor(clientId: string, redirectUri: string, deps?); isConfigured(); getToken(interactive: boolean): Promise<string>; invalidate(); signOut() }` and `class OneDriveProvider implements StorageProvider` with `constructor(auth: MicrosoftAuth, fetchImpl?: typeof fetch)`.
+
+- [ ] **Step 1: Write the failing tests.** Wire `providerContract('onedrive', …)` over `fakeGraph`, plus:
+
+```ts
+it('signs in with the authorisation-code flow with PKCE in a popup and requests exactly Files.ReadWrite.AppFolder and offline_access', ...);
+it('keeps the access token in memory only and refreshes it silently before expiry', ...);
+it('a failed silent refresh throws AuthRequiredError', ...);
+it('stores books under the app folder (/me/drive/special/approot)', ...);
+it('revision is the item eTag; writes send If-Match and a 412 becomes ConflictError', ...);
+it('create uses @microsoft.graph.conflictBehavior=fail and a 409 becomes ConflictError', ...);
+it('lists more than 200 children by following @odata.nextLink', ...);
+it('a 401 invalidates the token and retries once; a second 401 throws AuthRequiredError', ...);
+it('429 honours Retry-After; 5xx is retried with backoff up to 4 times, then OfflineError', ...);
+it('a missing book folder throws RemoteGoneError', ...);
+it('the storage screen offers OneDrive and shows the not-set-up text without a client id', ...);
+```
+
+- [ ] **Step 2: Run** — FAIL. **Step 3: Implement** with Microsoft Graph v1.0 through `fetch` and a hand-written PKCE flow against `https://login.microsoftonline.com/common/oauth2/v2.0` (no MSAL dependency; the refresh token is held in memory only, so a reload signs in again silently through a hidden-prompt request or asks the writer). Files up to 4 MB use simple `PUT …:/content`; larger ones use an upload session. Before coding, read the current Microsoft identity platform page for single-page apps and the Graph `driveItem` upload and special-folder pages; record any difference in the report. `docs/microsoft-setup.md` covers registering the application for the owner and for self-hosters. `deploy.yml` passes `VITE_MICROSOFT_CLIENT_ID` from the repository variable `MICROSOFT_CLIENT_ID`.
+- [ ] **Step 4: Run** — PASS. **Step 5: Add one e2e test** to `e2e/sync.spec.ts`: a book linked to OneDrive on device A opens on device B (routes answered from a shared `fakeGraph`).
+- [ ] **Step 6: Manual check with the real client ID**, as in Task 10. **Step 7: Commit** `feat: OneDrive storage`.
+
 ---
 
 ## Out of this plan
 
 - Settings sync and the encrypted Claude key vault (passkey or passphrase): they arrive with the assistant in step 3, which is the first step that has a setting or a key to store. That plan adds the Drive `appdata` scope.
-- OneDrive and S3 providers (step 6); real-time co-writing; Google Picker for moving a book between different copies of the app (zip export covers it).
+- S3 provider (step 6); real-time co-writing; Google Picker for moving a book between different copies of the app (zip export covers it).
 - Sharing a book with another person.
