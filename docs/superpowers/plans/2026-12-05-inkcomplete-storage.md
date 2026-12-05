@@ -393,7 +393,7 @@ it('opening a linked book starts sync; leaving stops it', ...);
 it('privacy page states what is stored where and that nothing is sent to the project', ...);   // reads public/privacy.html
 ```
 
-- [ ] **Step 2: Run** — FAIL. **Step 3: Implement.** `deploy.yml` passes `VITE_GOOGLE_CLIENT_ID` from the repository variable `GOOGLE_CLIENT_ID`. `docs/google-setup.md` covers: creating the OAuth client, origins, consent screen, the single scope, the privacy and home page URLs, publishing status, and what self-hosters change.
+- [ ] **Step 2: Run** — FAIL. **Step 3: Implement.** The hosted copy's client ID is already committed in `.env.production` (`VITE_GOOGLE_CLIENT_ID`; it is public, not a secret); `deploy.yml` needs no change for it. Unit and e2e tests set the variable themselves and never use the real ID. `docs/google-setup.md` covers: creating the OAuth client, origins, consent screen, the single scope, the privacy and home page URLs, publishing status, and what self-hosters change.
 - [ ] **Step 4: Run** — PASS.
 - [ ] **Step 5: Manual check with the real client ID** (owner or controller): link a book, see the files in Drive, edit on a second browser profile, see the change arrive. Record the result in the report.
 - [ ] **Step 6: Commit** `feat: choose storage and link books`.
@@ -443,7 +443,7 @@ it('a missing book folder throws RemoteGoneError', ...);
 it('the storage screen offers OneDrive and shows the not-set-up text without a client id', ...);
 ```
 
-- [ ] **Step 2: Run** — FAIL. **Step 3: Implement** with Microsoft Graph v1.0 through `fetch` and a hand-written PKCE flow against `https://login.microsoftonline.com/common/oauth2/v2.0` (no MSAL dependency; the refresh token is held in memory only, so a reload signs in again silently through a hidden-prompt request or asks the writer). Files up to 4 MB use simple `PUT …:/content`; larger ones use an upload session. Before coding, read the current Microsoft identity platform page for single-page apps and the Graph `driveItem` upload and special-folder pages; record any difference in the report. `docs/microsoft-setup.md` covers registering the application for the owner and for self-hosters. `deploy.yml` passes `VITE_MICROSOFT_CLIENT_ID` from the repository variable `MICROSOFT_CLIENT_ID`.
+- [ ] **Step 2: Run** — FAIL. **Step 3: Implement** with Microsoft Graph v1.0 through `fetch` and a hand-written PKCE flow against `https://login.microsoftonline.com/common/oauth2/v2.0` (no MSAL dependency; the refresh token is held in memory only, so a reload signs in again silently through a hidden-prompt request or asks the writer). Files up to 4 MB use simple `PUT …:/content`; larger ones use an upload session. Before coding, read the current Microsoft identity platform page for single-page apps and the Graph `driveItem` upload and special-folder pages; record any difference in the report. `docs/microsoft-setup.md` covers registering the application for the owner and for self-hosters. The Microsoft client ID goes in `.env.production` as `VITE_MICROSOFT_CLIENT_ID`, the same way as Google's.
 - [ ] **Step 4: Run** — PASS. **Step 5: Add one e2e test** to `e2e/sync.spec.ts`: a book linked to OneDrive on device A opens on device B (routes answered from a shared `fakeGraph`).
 - [ ] **Step 6: Manual check with the real client ID**, as in Task 10. **Step 7: Commit** `feat: OneDrive storage`.
 
