@@ -5,6 +5,8 @@ import { InvalidProjectError, UnsupportedVersionError } from '../project/manifes
 import type { ProviderId } from '../store/projectStore';
 import { DriveError, GDriveProvider, type DuplicateReport } from './gdriveProvider';
 import { GoogleAuth, GoogleAuthRequiredError } from './googleAuth';
+import { MicrosoftAuth, MicrosoftAuthRequiredError } from './microsoftAuth';
+import { GraphError, OneDriveProvider } from './onedriveProvider';
 import {
   LocalProvider,
   isFolderStorageSupported,
@@ -15,7 +17,7 @@ import { AuthRequiredError, FileMissingError, OfflineError, RemoteGoneError, typ
 
 /** Shown on the storage screen and on the privacy page, word for word. */
 export const OWNERSHIP_STATEMENT =
-  'Your books are stored in your own storage and nowhere else: in your browser on this device, in a folder on your computer, or in your own Google Drive. Inkcomplete has no server, so nobody but you has access to them.';
+  'Your books are stored in your own storage and nowhere else: in your browser on this device, in a folder on your computer, or in your own Google Drive or OneDrive. Inkcomplete has no server, so nobody but you has access to them.';
 
 export interface StorageOption {
   id: ProviderId;
@@ -31,6 +33,11 @@ export const STORAGE_OPTIONS: StorageOption[] = [
     name: 'Google Drive',
     note: 'Inkcomplete can only see the files it creates in your Drive, not your other files.',
   },
+  {
+    id: 'onedrive',
+    name: 'OneDrive',
+    note: 'Inkcomplete can only see its own folder in your OneDrive (Apps / Inkcomplete), not your other files.',
+  },
   { id: 'local', name: 'A folder on this computer', note: 'Chrome and Edge on a computer only.' },
 ];
 
@@ -39,6 +46,16 @@ export function storageName(id: ProviderId): string {
 }
 
 const googleClientId = (): string => import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '';
+const microsoftClientId = (): string => import.meta.env.VITE_MICROSOFT_CLIENT_ID ?? '';
+
+/**
+ * Where Microsoft sends the sign-in back: the static page public/auth.html beside the app
+ * (https://inkcomplete.github.io/write/auth.html for the hosted copy). It must be registered as a
+ * "Single-page application" redirect URI; see docs/microsoft-setup.md.
+ */
+export function microsoftRedirectUri(): string {
+  return `${window.location.origin}${import.meta.env.BASE_URL}auth.html`;
+}
 
 /** Why an option cannot be used in this browser or copy of the app, or null when it can. */
 export function unavailableReason(id: ProviderId): string | null {
@@ -50,7 +67,7 @@ export function unavailableReason(id: ProviderId): string | null {
         ? null
         : 'Your browser cannot save to a folder. Use Chrome or Edge on a computer, or keep using zip export.';
     case 'onedrive':
-      return 'OneDrive is not set up on this copy of Inkcomplete.';
+      return microsoftClientId() ? null : 'OneDrive is not set up on this copy of Inkcomplete.';
   }
 }
 
@@ -198,6 +215,8 @@ let overrides: Partial<Record<ProviderId, StorageProvider>> | null = null;
 /** Set by setGoogleAuth (tests); otherwise made from the client id on first use. */
 let googleAuth: GoogleAuth | null = null;
 let drive: GDriveProvider | null = null;
+let microsoftAuth: MicrosoftAuth | null = null;
+let onedrive: OneDriveProvider | null = null;
 const folders = new Map<string, { provider: LocalProvider; handles: BindingHandles }>();
 
 const folderKey = (projectId: string | null) => projectId ?? '';
@@ -234,6 +253,22 @@ export function preloadGoogleSignIn(): void {
   void getGoogleAuth().preload();
 }
 
+export function getMicrosoftAuth(): MicrosoftAuth {
+  microsoftAuth ??= new MicrosoftAuth(microsoftClientId(), microsoftRedirectUri());
+  return microsoftAuth;
+}
+
+/**
+ * Gets the sign-in for `id` ready ahead of a click that will need it, so the click can open the
+ * sign-in window at once: Google's script is loaded; for Microsoft the PKCE values are made (no
+ * request leaves the browser). Call it only once the writer points at or chooses that storage
+ * (or opens a book kept there).
+ */
+export function preloadSignIn(id: ProviderId): void {
+  if (id === 'gdrive') preloadGoogleSignIn();
+  else if (id === 'onedrive' && microsoftClientId()) void getMicrosoftAuth().preload();
+}
+
 /**
  * The provider for `id`. Google Drive is one instance. A folder is per book (`projectId`), since
  * each book remembers its own folder; with no book it is the one the "open a book" screen uses.
@@ -251,7 +286,8 @@ export function getProvider(id: ProviderId, projectId: string | null = null): St
     case 'local':
       return folder(projectId).provider;
     case 'onedrive':
-      throw new Error('OneDrive is not available yet');
+      onedrive ??= new OneDriveProvider(getMicrosoftAuth());
+      return onedrive;
   }
 }
 
@@ -260,6 +296,8 @@ export function setProviders(map: Partial<Record<ProviderId, StorageProvider>> |
   overrides = map;
   googleAuth = null;
   drive = null;
+  microsoftAuth = null;
+  onedrive = null;
   folders.clear();
 }
 
@@ -302,8 +340,16 @@ export const REMOTE_FORMAT_TEXT = 'This book was saved by a newer version of Ink
 export const REMOTE_CORRUPT_TEXT = 'The book’s file in storage could not be read. Your copy on this device is safe.';
 export const REMOTE_GONE_TEXT = 'The book’s folder is no longer in storage. Your copy on this device is safe.';
 
-/** A plain sentence for a failed storage action. Never shows a raw Google reason code. */
+/** A plain sentence for a failed storage action. Never shows a raw Google or Microsoft reason code. */
 export function explainError(error: unknown, provider: ProviderId): string {
+  if (error instanceof MicrosoftAuthRequiredError) {
+    if (error.reason === 'popup_blocked') {
+      return 'Your browser blocked the Microsoft sign-in window. Allow pop-ups for this site and try again.';
+    }
+    if (error.reason === 'popup_closed') return 'The sign-in window was closed.';
+    if (error.reason === 'access_denied') return 'OneDrive access was not allowed. Try again and choose Accept.';
+    return 'Microsoft sign-in did not finish. Try again.';
+  }
   if (error instanceof GoogleAuthRequiredError) {
     if (error.reason === 'popup_failed_to_open') {
       return 'Your browser blocked the Google sign-in window. Allow pop-ups for this site and try again.';
@@ -312,8 +358,9 @@ export function explainError(error: unknown, provider: ProviderId): string {
     return 'Google sign-in did not finish. Try again.';
   }
   if (error instanceof AuthRequiredError) {
-    return provider === 'local'
-      ? 'Inkcomplete was not allowed to use that folder.'
+    if (provider === 'local') return 'Inkcomplete was not allowed to use that folder.';
+    return provider === 'onedrive'
+      ? 'Microsoft sign-in did not finish. Try again.'
       : 'Google sign-in did not finish. Try again.';
   }
   if (error instanceof OfflineError) return 'You seem to be offline. Try again when you are back online.';
@@ -322,6 +369,11 @@ export function explainError(error: unknown, provider: ProviderId): string {
   if (error instanceof UnsupportedVersionError) return REMOTE_FORMAT_TEXT;
   if (error instanceof InvalidProjectError) return REMOTE_CORRUPT_TEXT;
   if (error instanceof DifferentBookError) return 'That folder holds a different book.';
+  if (error instanceof GraphError) {
+    return error.status === 507 || error.code === 'quotaLimitReached'
+      ? 'Your OneDrive is full.'
+      : 'OneDrive refused the request. Try again later.';
+  }
   if (error instanceof DriveError) {
     return error.status === 403 && error.reason === 'storageQuotaExceeded'
       ? 'Your Google Drive is full.'

@@ -3,7 +3,7 @@
 // journal, so sync never runs for a book another tab is editing.
 import { useEffect, useSyncExternalStore } from 'react';
 import { getStore } from './store';
-import { getProvider, preloadGoogleSignIn } from '../storage/providers';
+import { getProvider, preloadSignIn } from '../storage/providers';
 import { startSync, whenSyncIdle } from '../sync/syncScheduler';
 
 let version = 0;
@@ -40,8 +40,8 @@ export function useBookSync(projectId: string, ready: boolean): void {
       .getBinding(projectId)
       .then((binding) => {
         if (!live || !binding || paused.has(projectId) || stopped.has(projectId)) return;
-        // Ahead of a sign-in click that may come: no request to Google before a Drive book is opened.
-        if (binding.provider === 'gdrive') preloadGoogleSignIn();
+        // Ahead of a sign-in click that may come: nothing is asked of a cloud before one of its books is opened.
+        preloadSignIn(binding.provider);
         const s = startSync(projectId, getProvider(binding.provider, projectId));
         stop = s;
         active = { projectId, stop: s };

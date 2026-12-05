@@ -19,7 +19,7 @@ import {
   adoptFolder,
   chooseAnotherFolder,
   forgetFolder,
-  preloadGoogleSignIn,
+  preloadSignIn,
   dismissDuplicate,
   explainError,
   getProvider,
@@ -59,6 +59,12 @@ const WORDS: Record<
     listName: 'Books in OneDrive',
     where: (ref) => `In your OneDrive: Apps / Inkcomplete / ${ref.title}.`,
   },
+};
+
+const SIGN_IN_AGAIN: Record<ProviderId, string> = {
+  gdrive: 'Sign in to Google again to keep saving there.',
+  onedrive: 'Sign in to Microsoft again to keep saving there.',
+  local: 'Inkcomplete needs your permission to use the folder again.',
 };
 
 const PROBLEM_TEXT: Record<SyncProblem, string> = {
@@ -235,7 +241,7 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
   const link = (option: StorageOption, how: 'connect' | 'another' | 'move' = 'connect') => {
     const id = option.id;
     const provider = how === 'move' ? getProvider('local') : getProvider(id, projectId);
-    // Connect inside the click: Google's sign-in window and the folder picker need it.
+    // Connect inside the click: the sign-in window and the folder picker need it.
     const connecting =
       how === 'connect' ? provider.connect() : chooseAnotherFolder(how === 'move' ? null : projectId);
     setBusy(`Saving the book to ${WORDS[id].place}…`);
@@ -361,9 +367,7 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
                       <p>{words.where(linked.ref)}</p>
                       {sync.state === 'auth' && (
                         <p className="storage-warn">
-                          {option.id === 'local'
-                            ? 'Inkcomplete needs your permission to use the folder again.'
-                            : 'Sign in to Google again to keep saving there.'}
+                          {SIGN_IN_AGAIN[option.id]}
                         </p>
                       )}
                       <div className="storage-actions">
@@ -372,8 +376,8 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
                             type="button"
                             className="btn-primary"
                             onClick={() => void signInAgain()}
-                            onPointerEnter={option.id === 'gdrive' ? preloadGoogleSignIn : undefined}
-                            onFocus={option.id === 'gdrive' ? preloadGoogleSignIn : undefined}
+                            onPointerEnter={() => preloadSignIn(option.id)}
+                            onFocus={() => preloadSignIn(option.id)}
                           >
                             {option.id === 'local' ? 'Allow access' : 'Sign in'}
                           </button>
@@ -407,8 +411,8 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
                           disabled={reason !== null || linked !== null || busy !== null}
                           aria-describedby={reason ? reasonId : undefined}
                           onClick={() => link(option)}
-                          onPointerEnter={option.id === 'gdrive' ? preloadGoogleSignIn : undefined}
-                          onFocus={option.id === 'gdrive' ? preloadGoogleSignIn : undefined}
+                          onPointerEnter={() => preloadSignIn(option.id)}
+                          onFocus={() => preloadSignIn(option.id)}
                         >
                           {words.use}
                         </button>
@@ -497,7 +501,7 @@ export function OpenFromStorage() {
   const browse = (option: StorageOption, another = false) => {
     const id = option.id;
     const provider = getProvider(id);
-    // Connect inside the click: Google's sign-in window and the folder picker need it.
+    // Connect inside the click: the sign-in window and the folder picker need it.
     const connecting = another ? chooseAnotherFolder(null) : provider.connect();
     setBusy(`Looking in ${WORDS[id].place}…`);
     setFailure(null);
@@ -571,8 +575,8 @@ export function OpenFromStorage() {
                     disabled={reason !== null || busy !== null}
                     aria-describedby={reason ? reasonId : undefined}
                     onClick={() => browse(option)}
-                    onPointerEnter={option.id === 'gdrive' ? preloadGoogleSignIn : undefined}
-                    onFocus={option.id === 'gdrive' ? preloadGoogleSignIn : undefined}
+                    onPointerEnter={() => preloadSignIn(option.id)}
+                    onFocus={() => preloadSignIn(option.id)}
                   >
                     {WORDS[option.id].browse}
                   </button>

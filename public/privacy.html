@@ -66,7 +66,7 @@
 <h1>Privacy</h1>
 <p class="tagline">Inkcomplete. Every book starts unfinished.</p>
 
-<p class="lead">Your books are stored in your own storage and nowhere else: in your browser on this device, in a folder on your computer, or in your own Google Drive. Inkcomplete has no server, so nobody but you has access to them.</p>
+<p class="lead">Your books are stored in your own storage and nowhere else: in your browser on this device, in a folder on your computer, or in your own Google Drive or OneDrive. Inkcomplete has no server, so nobody but you has access to them.</p>
 
 <p>Inkcomplete is a web page that runs entirely in your browser. Nothing you write is sent to the Inkcomplete project or to anyone working on it. There is no Inkcomplete account and no Inkcomplete database.</p>
 
@@ -75,6 +75,7 @@
   <li><strong>In your browser on this device.</strong> Every book is kept in your browser’s own storage on this device (IndexedDB). Text you have typed but that has not been saved yet is kept for a moment in the browser’s local storage, so it survives a closed tab. This is always the case, whichever storage you choose below.</li>
   <li><strong>In a folder on your computer</strong> (Chrome and Edge on a computer only). If you choose a folder, Inkcomplete writes each book into its own folder inside it. Your browser remembers which folder you chose, in its storage on this device, so it can ask for permission again next time. Inkcomplete forgets the folder when you stop syncing the book or delete it.</li>
   <li><strong>In your own Google Drive.</strong> If you choose Google Drive, Inkcomplete keeps each book in a folder called <em>Inkcomplete</em> in your Drive. Inkcomplete can only see the files it creates in your Drive, not your other files.</li>
+  <li><strong>In your own OneDrive.</strong> If you choose OneDrive, Inkcomplete keeps each book in a folder inside <em>Apps / Inkcomplete</em> in your OneDrive. That folder is the only part of your OneDrive Inkcomplete can see: it cannot see your other files.</li>
 </ul>
 
 <h2>What Google receives</h2>
@@ -85,20 +86,30 @@
   <li><code>drive.appdata</code>: a small hidden folder in your Drive that only Inkcomplete can use, for its own settings. It is asked for now so you are not asked again when a later version uses it; this version keeps nothing there.</li>
 </ul>
 
+<h2>What Microsoft receives</h2>
+<p>Only once you choose OneDrive, or open a book kept there. Your browser then talks directly to Microsoft: to <code>login.microsoftonline.com</code> for your sign-in and to <code>graph.microsoft.com</code> for the book files. When Inkcomplete reads a file, OneDrive hands its text over from a download address of its own, on a Microsoft host. Microsoft receives your sign-in and the book files, sent directly from your browser to Microsoft. Nothing passes through a server of ours, because there is none. Microsoft handles them under its own terms and privacy statement, as with any file in your OneDrive.</p>
+<p>Inkcomplete asks Microsoft for two permissions:</p>
+<ul>
+  <li><code>Files.ReadWrite.AppFolder</code>: to see and change only Inkcomplete’s own folder, <em>Apps / Inkcomplete</em>, in your OneDrive.</li>
+  <li><code>offline_access</code>: so Inkcomplete can renew the sign-in while the tab stays open, without asking you again.</li>
+</ul>
+
 <h2>Your sign-in</h2>
 <p>When you sign in to Google, Inkcomplete gets a short-lived access token from Google. The token is kept in memory only: it is never written to your browser’s storage, to a cookie or to a file, and it is gone when the tab closes. It lasts about an hour; after that, Inkcomplete may ask you to press “Sign in to keep saving”. Your books keep saving on this device meanwhile.</p>
+<p>When you sign in to Microsoft, Inkcomplete gets an access token and a renewal token from Microsoft. Both are kept in memory only, in the same way, and are gone when the tab closes. While the tab is open, Inkcomplete renews the access token by itself. After you reload the page, it asks Microsoft once, out of sight, whether you are still signed in; if Microsoft cannot tell without showing you a page, Inkcomplete shows “Sign in to keep saving” and waits for you to press it.</p>
 
 <h2>No analytics, no cookies, no tracking</h2>
 <ul>
   <li>Inkcomplete has no analytics, no advertising and no tracking of any kind.</li>
-  <li>Inkcomplete sets no cookies. (Google’s sign-in window, which is Google’s own page, may use Google’s cookies under Google’s terms.)</li>
-  <li>Until you choose or point at Google Drive (or open a book kept there), the page loads nothing but its own files. Pointing at the Google Drive button loads Google’s sign-in code from Google early, so the sign-in window can open at once; that is an ordinary download from Google, and no book or sign-in is sent with it.</li>
+  <li>Inkcomplete sets no cookies. (Google’s and Microsoft’s sign-in pages, which are their own pages, may use their own cookies under their own terms.)</li>
+  <li>Until you choose or point at Google Drive, or choose OneDrive (or open a book kept in either), the page loads nothing but its own files. Pointing at the Google Drive button loads Google’s sign-in code from Google early, so the sign-in window can open at once; that is an ordinary download from Google, and no book or sign-in is sent with it.</li>
   <li>The app’s files are served by GitHub Pages. Like any web host, GitHub may keep ordinary request logs under its own privacy statement. Once loaded, the app also works offline.</li>
 </ul>
 
 <h2>How to withdraw access</h2>
 <ul>
   <li>To remove Inkcomplete’s access to your Google Drive, go to your Google Account → Security → Your connections to third-party apps &amp; services (on older pages: Third-party access), choose Inkcomplete and remove its access. The book files stay in your Drive until you delete them yourself.</li>
+  <li>To remove Inkcomplete’s access to your OneDrive, sign in to your Microsoft account and remove Inkcomplete from the apps that can access your account (for a personal account: Privacy → Apps and services; for a work or school account: My Apps or My Account → Apps). The book files stay in <em>Apps / Inkcomplete</em> until you delete them yourself.</li>
   <li>To stop saving a book to a storage, open the book, choose Storage, then Stop syncing. The book stays on this device and its files stay where they are; nothing is deleted.</li>
   <li>To remove a book from this device, delete it from the list of books. To remove everything Inkcomplete keeps in this browser, clear this site’s data in your browser’s settings.</li>
 </ul>

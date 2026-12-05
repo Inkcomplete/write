@@ -1,5 +1,6 @@
-// Two devices syncing one book through Google Drive. Each device is its own browser context;
-// Google is faked at the network level (helpers/fakeGoogle.ts), one fake Drive for both.
+// Two devices syncing one book through Google Drive or OneDrive. Each device is its own browser
+// context; Google and Microsoft are faked at the network level (helpers/fakeGoogle.ts,
+// helpers/fakeMicrosoft.ts), one fake Drive and one fake OneDrive shared by both devices.
 //
 // Timing: the app pushes 5 s after typing stops and pulls on focus, on coming back online and
 // every 2 minutes. Nothing here sleeps. A push is brought forward with Playwright's clock
@@ -7,12 +8,18 @@
 // regaining focus (a `focus` event on the window, which is what the app listens for).
 import { expect, test as base, type Page } from '@playwright/test';
 import { FakeGoogle } from './helpers/fakeGoogle';
+import { FakeMicrosoft } from './helpers/fakeMicrosoft';
 
-const test = base.extend<{ google: FakeGoogle }>({
+const test = base.extend<{ google: FakeGoogle; microsoft: FakeMicrosoft }>({
   google: async ({ browser }, use) => {
     const google = new FakeGoogle(browser);
     await use(google);
     await google.close();
+  },
+  microsoft: async ({ browser }, use) => {
+    const microsoft = new FakeMicrosoft(browser);
+    await use(microsoft);
+    await microsoft.close();
   },
 });
 
@@ -77,9 +84,9 @@ async function openFromDrive(page: Page, title: string) {
 }
 
 /** Brings the 5 s push forward and waits until the device says it is saved. */
-async function pushNow(page: Page) {
+async function pushNow(page: Page, saved = SAVED) {
   await page.clock.fastForward(5_000);
-  await expect(status(page)).toHaveText(SAVED);
+  await expect(status(page)).toHaveText(saved);
 }
 
 /** The window regains focus: the app pulls. */
@@ -544,4 +551,142 @@ test('a search lag right after linking does not duplicate files in Drive', async
   const b = await google.device('B');
   await openFromDrive(b.page, 'Lag');
   expect((await sceneTexts(b.page)).map((s) => s.text)).toEqual(['First scene text. More.', 'Second scene text.']);
+});
+
+// ---- OneDrive ----
+
+const SAVED_OD = 'Saved to OneDrive';
+
+/** From the book: Storage → Use OneDrive (the sign-in window opens inside the click), then back. */
+async function linkToOneDrive(page: Page) {
+  await page.getByRole('link', { name: 'Storage' }).click();
+  await page.getByRole('button', { name: 'Use OneDrive' }).click();
+  await expect(page.getByRole('status')).toHaveText('This book is now saved to OneDrive.');
+  await page.goBack();
+  await expect(binder(page)).toBeVisible();
+  await expect(status(page)).toHaveText(SAVED_OD);
+}
+
+async function openFromOneDrive(page: Page, title: string) {
+  await page.goto('./#/storage');
+  await page.getByRole('button', { name: 'Look in OneDrive' }).click();
+  await page.getByRole('button', { name: `Open ${title}` }).click();
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  await expect(binder(page)).toBeVisible();
+  await expect(status(page)).toHaveText(SAVED_OD);
+}
+
+function oneDriveScenes(microsoft: FakeMicrosoft, title: string): string[] {
+  return [...microsoft.book(title)].filter(([path]) => path.startsWith('manuscript/')).map(([, text]) => text);
+}
+
+async function twoDevicesOnOneDrive(microsoft: FakeMicrosoft, title: string, scenes: Array<[string, string]>) {
+  const a = await microsoft.device('A');
+  const b = await microsoft.device('B');
+  await newBook(a.page, title);
+  for (const [name, text] of scenes) await addScene(a.page, name, text);
+  await linkToOneDrive(a.page);
+  await openFromOneDrive(b.page, title);
+  return { a, b };
+}
+
+test('a book linked to OneDrive on device A opens on device B', async ({ microsoft }) => {
+  const a = await microsoft.device('A');
+  const b = await microsoft.device('B');
+  await newBook(a.page, 'Northern Lights');
+  await addScene(a.page, 'Aurora', 'Green over the fjord.');
+  await addScene(a.page, 'Thaw', 'The ice let go.');
+  expect(a.requested.filter((u) => new URL(u).origin !== 'http://localhost:4173'), 'nothing leaves before OneDrive is chosen').toEqual([]);
+  await linkToOneDrive(a.page);
+  expect(a.windowsOpened, 'one sign-in window, opened by the click').toBe(1);
+  expect(a.popupsBlocked).toBe(0);
+  const hosts = new Set(a.requested.map((u) => new URL(u)).filter((u) => u.origin !== 'http://localhost:4173').map((u) => u.host));
+  expect([...hosts].sort()).toEqual(['graph.microsoft.com', 'login.microsoftonline.com']);
+  expect(oneDriveScenes(microsoft, 'Northern Lights').join('\n')).toContain('Green over the fjord.');
+  expect(microsoft.book('Northern Lights').has('project.json')).toBe(true);
+
+  await openFromOneDrive(b.page, 'Northern Lights');
+  await openScene(b.page, 'Aurora');
+  await expect(b.page.getByLabel('Scene text')).toHaveText('Green over the fjord.');
+  await openScene(b.page, 'Thaw');
+  await expect(b.page.getByLabel('Scene text')).toHaveText('The ice let go.');
+});
+
+test('an edit on device A reaches device B through OneDrive', async ({ microsoft }) => {
+  const { a, b } = await twoDevicesOnOneDrive(microsoft, 'Pier', [['Morning', 'Nets drying.']]);
+  await openScene(a.page, 'Morning');
+  await openScene(b.page, 'Morning');
+  await typeAtEnd(a.page, ' Gulls overhead.');
+  await expect(status(a.page)).toHaveText('Saving…');
+  await pushNow(a.page, SAVED_OD);
+  expect(oneDriveScenes(microsoft, 'Pier').join('\n')).toContain('Nets drying. Gulls overhead.');
+
+  await regainFocus(b.page);
+  await expect(b.page.getByLabel('Scene text')).toHaveText('Nets drying. Gulls overhead.');
+  await expect(status(b.page)).toHaveText(SAVED_OD);
+});
+
+test('both devices edit the same scene on OneDrive: the conflict screen keeps both texts', async ({ microsoft }) => {
+  const { a, b } = await twoDevicesOnOneDrive(microsoft, 'Crossroads', [['Fork', 'Two roads.']]);
+  await openScene(a.page, 'Fork');
+  await openScene(b.page, 'Fork');
+  await a.setOffline(true);
+  await b.setOffline(true);
+  await typeAtEnd(a.page, ' Left, said A.');
+  await a.page.clock.fastForward(5_000);
+  await typeAtEnd(b.page, ' Right, said B.');
+  await b.page.clock.fastForward(5_000);
+  await expect(status(b.page)).toHaveText('Offline · 1 change waiting');
+
+  await a.setOffline(false);
+  await expect(status(a.page)).toHaveText(SAVED_OD);
+  await b.setOffline(false);
+  await expect(status(b.page)).toHaveText('Needs your attention');
+  expect(oneDriveScenes(microsoft, 'Crossroads').join('\n')).toContain('Two roads. Left, said A.');
+  await expect(b.page.getByLabel('Scene text')).toHaveText('Two roads. Right, said B.');
+
+  await status(b.page).click();
+  await expect(b.page.getByRole('region', { name: 'This device' })).toContainText('Right, said B.');
+  await expect(b.page.getByRole('region', { name: 'Other device' })).toContainText('Left, said A.');
+  await b.page.getByRole('button', { name: 'Keep both' }).click();
+  await expect(b.page.getByText('Nothing needs your attention.')).toBeVisible();
+  await expect(status(b.page)).toHaveText(SAVED_OD);
+
+  await regainFocus(a.page);
+  await expect(binder(a.page).locator('a[data-row]')).toHaveCount(2);
+  for (const device of [a, b]) {
+    if (device === b) await b.page.getByRole('link', { name: 'Back to the book' }).click();
+    const texts = (await sceneTexts(device.page)).map((s) => s.text).sort();
+    expect(texts, device.name).toEqual(['Two roads. Left, said A.', 'Two roads. Right, said B.']);
+  }
+  const stored = oneDriveScenes(microsoft, 'Crossroads');
+  expect(stored).toHaveLength(2);
+  expect(stored.join('\n')).toContain('Two roads. Left, said A.');
+  expect(stored.join('\n')).toContain('Two roads. Right, said B.');
+});
+
+test('after a reload a OneDrive book asks to sign in; the click signs in and saving resumes', async ({ microsoft }) => {
+  const { a, b } = await twoDevicesOnOneDrive(microsoft, 'Night Shift', [['Clock', 'Midnight.']]);
+  await openScene(b.page, 'Clock');
+  await openScene(a.page, 'Clock');
+  await a.page.reload();
+  await expect(a.page.getByLabel('Scene text')).toHaveText('Midnight.');
+  // One hidden attempt (Microsoft has no session it can use quietly), and no window without a click.
+  await expect(status(a.page)).toHaveText('Sign in to keep saving');
+  expect(a.silentAttempts).toBe(1);
+  expect(a.popupsBlocked).toBe(0);
+  await typeAtEnd(a.page, ' One o’clock.');
+  await a.page.clock.fastForward(5_000);
+  await expect(status(a.page)).toHaveText('Sign in to keep saving');
+
+  const opened = a.windowsOpened;
+  await status(a.page).click();
+  await expect(status(a.page)).toHaveText(SAVED_OD);
+  expect(a.windowsOpened).toBe(opened + 1);
+  expect(a.popupsBlocked).toBe(0);
+  expect(oneDriveScenes(microsoft, 'Night Shift')).toHaveLength(1);
+  expect(oneDriveScenes(microsoft, 'Night Shift')[0]).toContain('Midnight. One o’clock.');
+
+  await regainFocus(b.page);
+  await expect(b.page.getByLabel('Scene text')).toHaveText('Midnight. One o’clock.');
 });

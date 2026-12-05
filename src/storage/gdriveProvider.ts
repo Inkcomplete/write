@@ -136,7 +136,7 @@ function fileUrl(base: string, id: string, params: Record<string, string>): stri
   return `${base}/${encodeURIComponent(id)}?${query(params)}`;
 }
 
-function isOwnFile(name: string): boolean {
+export function isOwnFile(name: string): boolean {
   return name.endsWith('.md') && !/^[.~#]/.test(name);
 }
 
@@ -145,7 +145,7 @@ function isContentFile(file: DriveFile): boolean {
 }
 
 /** The book format only: `project.json` or `manuscript|bible|trash/<name>.md`. */
-function parsePath(path: string): { dir: string | null; name: string } {
+export function parsePath(path: string): { dir: string | null; name: string } {
   const segments = path.split('/');
   if (segments.length === 1 && path === 'project.json') return { dir: null, name: path };
   if (segments.length === 2 && BOOK_FOLDERS.includes(segments[0]!) && isOwnFile(segments[1]!)) {
@@ -161,7 +161,7 @@ function mediaType(name: string): string {
 }
 
 /** The title without characters that trouble other systems when the folder is synced to disk. */
-function safeFolderName(title: string): string {
+export function safeFolderName(title: string): string {
   let name = title
     // eslint-disable-next-line no-control-regex
     .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '')

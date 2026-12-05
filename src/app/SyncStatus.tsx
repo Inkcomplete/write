@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSaveStatus } from './autosave';
 import { conflictsHref, navigate, storageHref } from './router';
-import { explainError, preloadGoogleSignIn } from '../storage/providers';
+import { explainError, preloadSignIn } from '../storage/providers';
 import { signIn, useSyncStatus, type SyncStatusState } from '../sync/syncScheduler';
 import type { ProviderId } from '../store/projectStore';
 
@@ -40,7 +40,7 @@ export default function SyncStatus({ projectId }: { projectId: string }) {
   if (saveFailed) return <span className="topbar-status">Not saved</span>;
   if (status.state === 'auth') {
     const provider = status.provider ?? 'gdrive';
-    // signIn() connects inside this click (a user gesture), so Google's window may open; then it syncs.
+    // signIn() connects inside this click (a user gesture), so the sign-in window may open; then it syncs.
     const click = () => {
       setSignInFailed(null);
       void signIn().then((error) => setSignInFailed(error ? explainError(error, provider) : null));
@@ -51,8 +51,8 @@ export default function SyncStatus({ projectId }: { projectId: string }) {
           type="button"
           className="topbar-status-action"
           onClick={click}
-          onPointerEnter={provider === 'gdrive' ? preloadGoogleSignIn : undefined}
-          onFocus={provider === 'gdrive' ? preloadGoogleSignIn : undefined}
+          onPointerEnter={() => preloadSignIn(provider)}
+          onFocus={() => preloadSignIn(provider)}
         >
           {syncLabel(status)}
         </button>

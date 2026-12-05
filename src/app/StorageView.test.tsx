@@ -9,6 +9,7 @@ import { linkProject, syncOnce } from '../sync/syncEngine';
 import { useSyncStatus, whenSyncIdle } from '../sync/syncScheduler';
 import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
 import { GoogleAuth, GoogleAuthRequiredError, type GisApi } from '../storage/googleAuth';
+import { MicrosoftAuth } from '../storage/microsoftAuth';
 import {
   OWNERSHIP_STATEMENT,
   PickCancelledError,
@@ -121,6 +122,61 @@ describe('book storage screen', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Use a folder' }));
     expect(await (await topBar()).findByText('Saved to folder')).toBeVisible();
     expect(remotePaths(folderBacking)).toEqual([sceneFile(sceneId), 'project.json']);
+  });
+
+  it('the storage screen offers OneDrive and shows the not-set-up text without a client id', async () => {
+    vi.stubEnv('VITE_MICROSOFT_CLIENT_ID', '');
+    openApp(`#/p/${pid}/storage`);
+    const use = await screen.findByRole('button', { name: 'Use OneDrive' });
+    expect(screen.getByRole('heading', { level: 2, name: 'OneDrive' })).toBeVisible();
+    expect(
+      within(card('OneDrive')).getByText(
+        'Inkcomplete can only see its own folder in your OneDrive (Apps / Inkcomplete), not your other files.',
+      ),
+    ).toBeVisible();
+    expect(use).toBeDisabled();
+    expect(within(card('OneDrive')).getByText('OneDrive is not set up on this copy of Inkcomplete.')).toBeVisible();
+    cleanup();
+    vi.stubEnv('VITE_MICROSOFT_CLIENT_ID', 'test');
+    openApp(`#/p/${pid}/storage`);
+    expect(await screen.findByRole('button', { name: 'Use OneDrive' })).toBeEnabled();
+    expect(within(card('OneDrive')).queryByText('OneDrive is not set up on this copy of Inkcomplete.')).toBeNull();
+  });
+
+  it('linking a book to OneDrive shows "Saved to OneDrive" and where the book is', async () => {
+    vi.stubEnv('VITE_MICROSOFT_CLIENT_ID', 'test');
+    const oneBacking: MemoryBacking = new Map();
+    setProviders({ gdrive: drive, local: folder, onedrive: new MemoryProvider(oneBacking, 'onedrive') });
+    openApp(`#/p/${pid}/storage`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Use OneDrive' }));
+    expect(await (await topBar()).findByText('Saved to OneDrive')).toBeVisible();
+    expect(await screen.findByText('This book is now saved to OneDrive.')).toBeVisible();
+    expect(remotePaths(oneBacking)).toEqual([sceneFile(sceneId), 'project.json']);
+    expect(within(card('OneDrive')).getByText('In your OneDrive: Apps / Inkcomplete / The Salt Road.')).toBeVisible();
+  });
+
+  it('a lapsed Microsoft sign-in asks to sign in to Microsoft, not Google', async () => {
+    vi.stubEnv('VITE_MICROSOFT_CLIENT_ID', 'test');
+    const one = new MemoryProvider(new Map(), 'onedrive');
+    setProviders({ gdrive: drive, local: folder, onedrive: one });
+    await linkProject(store, one, pid);
+    openApp(`#/p/${pid}/storage`);
+    await screen.findByRole('button', { name: 'Stop syncing' });
+    act(() => useSyncStatus.setState({ state: 'auth', provider: 'onedrive' }));
+    expect(await within(card('OneDrive')).findByText('Sign in to Microsoft again to keep saving there.')).toBeVisible();
+    expect(within(card('OneDrive')).getByRole('button', { name: 'Sign in' })).toBeVisible();
+  });
+
+  it('pointing at "Use OneDrive" prepares the Microsoft sign-in, asking Microsoft for nothing', async () => {
+    vi.stubEnv('VITE_MICROSOFT_CLIENT_ID', 'test');
+    const preload = vi.spyOn(MicrosoftAuth.prototype, 'preload').mockResolvedValue();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    openApp(`#/p/${pid}/storage`);
+    const use = await screen.findByRole('button', { name: 'Use OneDrive' });
+    expect(preload).not.toHaveBeenCalled();
+    fireEvent.pointerEnter(use);
+    expect(preload).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it('Drive is disabled with the not-set-up text when there is no client id', async () => {
@@ -580,6 +636,10 @@ describe('privacy page', () => {
     expect(page).toMatch(/forgets the folder/i);
     expect(page).toContain('drive.file');
     expect(page).toContain('drive.appdata');
+    expect(page).toContain('Files.ReadWrite.AppFolder');
+    expect(page).toContain('login.microsoftonline.com');
+    expect(page).toContain('graph.microsoft.com');
+    expect(page).toContain('Apps / Inkcomplete');
   });
 
   it('is a static page: no scripts and nothing loaded from elsewhere', () => {
@@ -589,5 +649,23 @@ describe('privacy page', () => {
     expect(page).not.toMatch(/<link[^>]+href=["']?(https?:)?\/\//i);
     expect(page).not.toMatch(/@import|url\(/i);
     expect(page).toMatch(/prefers-color-scheme:\s*dark/);
+  });
+});
+
+describe('auth.html', () => {
+  const page = readFileSync(resolve(process.cwd(), 'public/auth.html'), 'utf8');
+
+  it('hands code, state and error back to its own origin only, and loads nothing else', () => {
+    expect(page).toContain("postMessage(");
+    expect(page).toContain('location.origin');
+    expect(page).not.toMatch(/postMessage\([^)]*['"]\*['"]/);
+    for (const name of ['code', 'state', 'error']) expect(page).toContain(`'${name}'`);
+    expect(page).not.toMatch(/\bsrc=/i);
+    expect(page).not.toMatch(/localStorage|sessionStorage|indexedDB|document\.cookie/);
+  });
+
+  it('is kept away from the service worker fallback, so the redirect from Microsoft reaches it', () => {
+    const config = readFileSync(resolve(process.cwd(), 'vite.config.ts'), 'utf8');
+    expect(config).toMatch(/navigateFallbackDenylist:\s*\[[^\]]*auth/);
   });
 });

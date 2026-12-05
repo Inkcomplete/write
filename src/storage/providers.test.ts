@@ -3,7 +3,11 @@ import {
   chooseAnotherFolder,
   PickCancelledError,
   preloadGoogleSignIn,
+  preloadSignIn,
   setGoogleAuth,
+  getMicrosoftAuth,
+  microsoftRedirectUri,
+  OWNERSHIP_STATEMENT,
   explainError,
   getProvider,
   rememberFolder,
@@ -18,6 +22,8 @@ import {
 } from './providers';
 import { DriveError, GDriveProvider } from './gdriveProvider';
 import { GoogleAuth, GoogleAuthRequiredError } from './googleAuth';
+import { MicrosoftAuth, MicrosoftAuthRequiredError } from './microsoftAuth';
+import { GraphError, OneDriveProvider } from './onedriveProvider';
 import { LocalProvider, type DirectoryHandleLike } from './localProvider';
 import { MemoryProvider } from './memoryProvider';
 import { AuthRequiredError, FileMissingError, OfflineError } from './types';
@@ -66,11 +72,32 @@ describe('getProvider', () => {
     expect(getProvider('gdrive')).toBeInstanceOf(GDriveProvider);
   });
 
-  it('lists Google Drive and the folder as the storage options, in that order', () => {
+  it('keeps one OneDrive provider', () => {
+    const a = getProvider('onedrive');
+    expect(a).toBeInstanceOf(OneDriveProvider);
+    expect(getProvider('onedrive')).toBe(a);
+  });
+
+  it('lists Google Drive, OneDrive and the folder as the storage options, in that order', () => {
     expect(STORAGE_OPTIONS.map((o) => [o.id, o.name])).toEqual([
       ['gdrive', 'Google Drive'],
+      ['onedrive', 'OneDrive'],
       ['local', 'A folder on this computer'],
     ]);
+    expect(STORAGE_OPTIONS.find((o) => o.id === 'onedrive')!.note).toBe(
+      'Inkcomplete can only see its own folder in your OneDrive (Apps / Inkcomplete), not your other files.',
+    );
+  });
+
+  it('the ownership statement names every storage', () => {
+    expect(OWNERSHIP_STATEMENT).toBe(
+      'Your books are stored in your own storage and nowhere else: in your browser on this device, in a folder on your computer, or in your own Google Drive or OneDrive. Inkcomplete has no server, so nobody but you has access to them.',
+    );
+  });
+
+  it('Microsoft sends the sign-in back to auth.html beside the app', () => {
+    expect(microsoftRedirectUri()).toBe(`${window.location.origin}${import.meta.env.BASE_URL}auth.html`);
+    expect(microsoftRedirectUri()).toMatch(/\/auth\.html$/);
   });
 });
 
@@ -80,6 +107,13 @@ describe('unavailableReason', () => {
     expect(unavailableReason('gdrive')).toBe('Google Drive is not set up on this copy of Inkcomplete.');
     vi.stubEnv('VITE_GOOGLE_CLIENT_ID', 'test-client.apps.googleusercontent.com');
     expect(unavailableReason('gdrive')).toBeNull();
+  });
+
+  it('OneDrive is not set up without a client id', () => {
+    vi.stubEnv('VITE_MICROSOFT_CLIENT_ID', '');
+    expect(unavailableReason('onedrive')).toBe('OneDrive is not set up on this copy of Inkcomplete.');
+    vi.stubEnv('VITE_MICROSOFT_CLIENT_ID', 'test');
+    expect(unavailableReason('onedrive')).toBeNull();
   });
 
   it('the folder needs the File System Access API', () => {
@@ -101,6 +135,24 @@ describe('explainError', () => {
     const said = explainError(new GoogleAuthRequiredError('raw message', reason), 'gdrive');
     expect(said).toBe(text);
     expect(said).not.toContain(reason);
+  });
+
+  it.each([
+    ['popup_blocked', 'Your browser blocked the Microsoft sign-in window. Allow pop-ups for this site and try again.'],
+    ['popup_closed', 'The sign-in window was closed.'],
+    ['access_denied', 'OneDrive access was not allowed. Try again and choose Accept.'],
+    ['missing_scope', 'Microsoft sign-in did not finish. Try again.'],
+    ['invalid_grant', 'Microsoft sign-in did not finish. Try again.'],
+  ])('words Microsoft sign-in failure %s in its own words', (reason, text) => {
+    const said = explainError(new MicrosoftAuthRequiredError('raw message', reason), 'onedrive');
+    expect(said).toBe(text);
+    expect(said).not.toContain(reason);
+  });
+
+  it('words OneDrive failures plainly', () => {
+    expect(explainError(new AuthRequiredError('x'), 'onedrive')).toBe('Microsoft sign-in did not finish. Try again.');
+    expect(explainError(new GraphError(507, 'quotaLimitReached'), 'onedrive')).toBe('Your OneDrive is full.');
+    expect(explainError(new GraphError(400, 'invalidRequest'), 'onedrive')).toBe('OneDrive refused the request. Try again later.');
   });
 
   it('words the other failures plainly', () => {
@@ -274,6 +326,21 @@ describe('fix round 1', () => {
     setGoogleAuth(null);
     preloadGoogleSignIn();
     expect(preload).toHaveBeenCalledTimes(1);
+  });
+
+  it('preloadSignIn prepares Microsoft sign-in only when OneDrive is set up, and asks nothing of the network', async () => {
+    const preload = vi.spyOn(MicrosoftAuth.prototype, 'preload').mockResolvedValue();
+    const google = vi.spyOn(GoogleAuth.prototype, 'preload').mockResolvedValue();
+    vi.stubEnv('VITE_MICROSOFT_CLIENT_ID', '');
+    preloadSignIn('onedrive');
+    expect(preload).not.toHaveBeenCalled();
+    vi.stubEnv('VITE_MICROSOFT_CLIENT_ID', 'test');
+    setProviders(null);
+    preloadSignIn('onedrive');
+    preloadSignIn('local');
+    expect(preload).toHaveBeenCalledTimes(1);
+    expect(google).not.toHaveBeenCalled();
+    expect(getMicrosoftAuth().isConfigured()).toBe(true);
   });
 
   it('a linked folder book forgets its folder provider when told to', async () => {
