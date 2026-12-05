@@ -30,10 +30,11 @@ export interface ProjectState {
   move(id: string, parentId: string | null, index: number): Promise<void>;
   trash(id: string): Promise<void>;
   /**
-   * Writes a scene into `projectId` (default: the loaded project). Swallows
-   * NotFoundError (scene trashed meanwhile); rejects on any other write failure.
+   * Writes a scene into `projectId` (default: the loaded project). Resolves
+   * true when written, false when the scene no longer exists (NotFoundError);
+   * rejects on any other write failure.
    */
-  saveScene(meta: SceneMeta, body: string, projectId?: string): Promise<void>;
+  saveScene(meta: SceneMeta, body: string, projectId?: string): Promise<boolean>;
 }
 
 const initial = {
@@ -174,12 +175,15 @@ export const useProject = create<ProjectState>()((set, get) => {
     },
 
     async saveScene(meta, body, projectId = pid()) {
+      let written = true;
       try {
         await getStore().writeScene(projectId, meta, body);
       } catch (e) {
         if (!(e instanceof NotFoundError)) throw e;
+        written = false;
       }
       await guard(() => refresh(projectId));
+      return written;
     },
   };
 });

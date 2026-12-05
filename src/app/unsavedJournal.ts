@@ -1,0 +1,130 @@
+// A synchronous journal of unsaved scene text in localStorage. An IndexedDB
+// write can be cut off when the tab closes; this survives, and is applied to
+// the store at the next start (recoverUnsaved). If localStorage is missing or
+// throws (privacy mode, quota), every function here quietly does nothing.
+import { NotFoundError } from '../store/projectStore';
+import type { ProjectStore } from '../store/projectStore';
+import { SCENE_STATUSES } from '../project/types';
+import type { SceneMeta } from '../project/types';
+
+export const JOURNAL_PREFIX = 'inkcomplete:unsaved:';
+
+interface Entry {
+  meta: SceneMeta;
+  body: string;
+  /** ISO time of the edit (or of the last save that landed before it). */
+  at: string;
+  /** Which edit wrote the entry: this tab's id plus the save's seq. */
+  token: string;
+}
+
+const TAB = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+const tokenOf = (seq: number) => `${TAB}:${seq}`;
+const keyOf = (projectId: string, sceneId: string) => `${JOURNAL_PREFIX}${projectId}/${sceneId}`;
+
+function storage(): Storage | null {
+  try {
+    return window.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Runs a localStorage operation; any failure means "no journal". */
+function attempt<T>(fn: (s: Storage) => T): T | null {
+  const s = storage();
+  if (!s) return null;
+  try {
+    return fn(s);
+  } catch {
+    return null;
+  }
+}
+
+const isString = (v: unknown): v is string => typeof v === 'string';
+
+function parseEntry(raw: string | null, sceneId: string): Entry | null {
+  if (raw === null) return null;
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!v || typeof v !== 'object') return null;
+  const { meta, body, at, token } = v as Record<string, unknown>;
+  if (!isString(body) || !isString(at) || Number.isNaN(Date.parse(at)) || !isString(token)) return null;
+  if (!meta || typeof meta !== 'object') return null;
+  const m = meta as Record<string, unknown>;
+  const valid =
+    m.id === sceneId &&
+    [m.title, m.synopsis, m.pov, m.place, m.updated].every(isString) &&
+    SCENE_STATUSES.includes(m.status as SceneMeta['status']) &&
+    (m.wordTarget === null || typeof m.wordTarget === 'number') &&
+    Array.isArray(m.facts) &&
+    m.facts.every(isString) &&
+    (m.extra === undefined || (typeof m.extra === 'object' && m.extra !== null));
+  return valid ? { meta: meta as SceneMeta, body, at, token } : null;
+}
+
+/** Records an edit; called synchronously for every scheduled save. */
+export function journalEdit(projectId: string, meta: SceneMeta, body: string, seq: number): void {
+  const entry: Entry = { meta, body, at: new Date().toISOString(), token: tokenOf(seq) };
+  attempt((s) => s.setItem(keyOf(projectId, meta.id), JSON.stringify(entry)));
+}
+
+/**
+ * The save with this seq has landed. Removes the entry if that save wrote it.
+ * Otherwise a newer edit owns the entry: it stays, re-dated after the save
+ * that just landed so recovery still sees it as newer than the stored scene.
+ */
+export function journalSaved(projectId: string, sceneId: string, seq: number): void {
+  attempt((s) => {
+    const key = keyOf(projectId, sceneId);
+    const entry = parseEntry(s.getItem(key), sceneId);
+    if (!entry || entry.token === tokenOf(seq)) s.removeItem(key);
+    else s.setItem(key, JSON.stringify({ ...entry, at: new Date(Date.now() + 1).toISOString() }));
+  });
+}
+
+/** The scene no longer exists, so its unsaved text has nowhere to go. */
+export function journalDrop(projectId: string, sceneId: string): void {
+  attempt((s) => s.removeItem(keyOf(projectId, sceneId)));
+}
+
+/**
+ * Applies journal entries newer than the stored scene, then clears the journal.
+ * Call once at start, before any scene is read. Returns how many scenes changed.
+ */
+export async function recoverUnsaved(store: ProjectStore): Promise<number> {
+  const keys =
+    attempt((s) => {
+      const found: string[] = [];
+      for (let i = 0; i < s.length; i++) {
+        const k = s.key(i);
+        if (k?.startsWith(JOURNAL_PREFIX)) found.push(k);
+      }
+      return found;
+    }) ?? [];
+  let recovered = 0;
+  for (const key of keys) {
+    const [projectId, sceneId] = key.slice(JOURNAL_PREFIX.length).split('/');
+    const entry = projectId && sceneId ? parseEntry(attempt((s) => s.getItem(key)), sceneId) : null;
+    try {
+      if (entry) {
+        const stored = await store.readScene(projectId!, sceneId!);
+        if (Date.parse(entry.at) > Date.parse(stored.meta.updated)) {
+          await store.writeScene(projectId!, entry.meta, entry.body);
+          recovered++;
+        }
+      }
+    } catch (e) {
+      if (!(e instanceof NotFoundError)) {
+        console.error(e);
+        continue; // keep the entry: the store may work next time
+      }
+    }
+    attempt((s) => s.removeItem(key));
+  }
+  return recovered;
+}

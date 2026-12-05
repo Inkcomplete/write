@@ -1,3 +1,4 @@
+import { beforeEach } from 'vitest';
 import 'fake-indexeddb/auto';
 import '@testing-library/jest-dom/vitest';
 
@@ -35,3 +36,6 @@ if (!Blob.prototype.text) Blob.prototype.text = function (this: Blob) { return r
 if (!Blob.prototype.arrayBuffer) {
   Blob.prototype.arrayBuffer = function (this: Blob) { return readBlob<ArrayBuffer>((r) => r.readAsArrayBuffer(this)); };
 }
+
+// The unsaved-text journal lives in localStorage; start every test without one.
+beforeEach(() => localStorage.clear());

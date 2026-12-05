@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import { useProject } from './useProject';
 import type { OpenScene } from './useProject';
 import type { SceneMeta } from '../project/types';
+import { journalDrop, journalEdit, journalSaved } from './unsavedJournal';
 
 export const SAVE_DELAY_MS = 500;
 
@@ -32,7 +33,9 @@ export const useSaveStatus = create<{ failed: boolean }>()(() => ({ failed: fals
 
 async function write(save: QueuedSave): Promise<void> {
   try {
-    await useProject.getState().saveScene(save.meta, save.body, save.projectId);
+    const written = await useProject.getState().saveScene(save.meta, save.body, save.projectId);
+    if (written) journalSaved(save.projectId, save.meta.id, save.seq);
+    else journalDrop(save.projectId, save.meta.id);
     useSaveStatus.setState({ failed: false });
   } catch (e) {
     console.error(e);
@@ -60,6 +63,8 @@ export function scheduleSave(save: PendingSave): void {
   const seq = ++seqCounter;
   latestSeq.set(key, seq);
   pending.set(key, { ...save, seq });
+  // Survives a tab closing before the IndexedDB write lands; see unsavedJournal.
+  journalEdit(save.projectId, save.meta, save.body, seq);
   if (timer !== null) clearTimeout(timer);
   timer = setTimeout(() => void flushPendingSave(), SAVE_DELAY_MS);
 }
@@ -80,17 +85,22 @@ export function resetAutosave(): void {
   useSaveStatus.setState({ failed: false });
 }
 
-/** Flushes when the page is hidden or closed, and when the book view unmounts. */
+/**
+ * Flushes when the page is hidden or closed, and when the book view unmounts.
+ * A flush may not finish before a closing tab dies; the journal covers that.
+ */
 export function useFlushOnLeave(): void {
   useEffect(() => {
-    const onPageHide = () => void flushPendingSave();
+    const onLeave = () => void flushPendingSave();
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') void flushPendingSave();
     };
-    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pagehide', onLeave);
+    window.addEventListener('beforeunload', onLeave);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pagehide', onLeave);
+      window.removeEventListener('beforeunload', onLeave);
       document.removeEventListener('visibilitychange', onVisibility);
       void flushPendingSave();
     };

@@ -74,7 +74,7 @@ describe('useProject', () => {
     await s().openScene(id);
     const meta = s().scene!.meta;
     await s().trash(id);
-    await expect(s().saveScene(meta, 'late')).resolves.toBeUndefined();
+    await expect(s().saveScene(meta, 'late')).resolves.toBe(false);
     expect(s().index).toEqual([]);
     store.writeScene = async () => {
       throw new Error('boom');

@@ -1,0 +1,118 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { JOURNAL_PREFIX, journalDrop, journalEdit, journalSaved, recoverUnsaved } from './unsavedJournal';
+import { ProjectStore } from '../store/projectStore';
+import type { SceneMeta } from '../project/types';
+
+let n = 0;
+let store: ProjectStore;
+let pid: string;
+let meta: SceneMeta;
+
+beforeEach(async () => {
+  store = new ProjectStore(`journal-test-${Date.now()}-${n++}`);
+  await store.open();
+  pid = (await store.createProject('P', 'novel')).id;
+  meta = await store.createScene(pid, null, 'A');
+  await store.writeScene(pid, meta, 'Stored.');
+  meta = (await store.readScene(pid, meta.id)).meta;
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+const keyFor = (sceneId: string, projectId = pid) => `${JOURNAL_PREFIX}${projectId}/${sceneId}`;
+const entry = (sceneId: string) => JSON.parse(localStorage.getItem(keyFor(sceneId)) ?? 'null');
+const later = (iso: string, ms: number) => new Date(Date.parse(iso) + ms).toISOString();
+
+describe('unsaved journal', () => {
+  it('records each edit synchronously with its meta, body, time and token', () => {
+    journalEdit(pid, { ...meta, title: 'New' }, 'Typed.', 1);
+    expect(entry(meta.id)).toMatchObject({ meta: { id: meta.id, title: 'New' }, body: 'Typed.' });
+    expect(Date.parse(entry(meta.id).at)).not.toBeNaN();
+    expect(typeof entry(meta.id).token).toBe('string');
+  });
+
+  it('a confirmed save removes the entry only if no newer edit replaced it', () => {
+    journalEdit(pid, meta, 'One.', 1);
+    journalEdit(pid, meta, 'One. Two.', 2);
+    journalSaved(pid, meta.id, 1);
+    expect(entry(meta.id).body).toBe('One. Two.');
+    journalSaved(pid, meta.id, 2);
+    expect(entry(meta.id)).toBeNull();
+  });
+
+  it('keeps a newer entry dated after the save that just landed', async () => {
+    journalEdit(pid, meta, 'One.', 1);
+    journalEdit(pid, meta, 'One. Two.', 2);
+    await store.writeScene(pid, meta, 'One.'); // save 1 lands after edit 2 was made
+    journalSaved(pid, meta.id, 1);
+    const stored = (await store.readScene(pid, meta.id)).meta.updated;
+    expect(Date.parse(entry(meta.id).at)).toBeGreaterThanOrEqual(Date.parse(stored));
+    expect(await recoverUnsaved(store)).toBe(1);
+    expect((await store.readScene(pid, meta.id)).body).toBe('One. Two.');
+  });
+
+  it('drop removes the entry', () => {
+    journalEdit(pid, meta, 'One.', 1);
+    journalDrop(pid, meta.id);
+    expect(entry(meta.id)).toBeNull();
+  });
+
+  it('recoverUnsaved applies a newer entry and removes it', async () => {
+    localStorage.setItem(
+      keyFor(meta.id),
+      JSON.stringify({ meta: { ...meta, title: 'Saved late' }, body: 'Recovered.', at: later(meta.updated, 1000), token: 'x' }),
+    );
+    expect(await recoverUnsaved(store)).toBe(1);
+    const scene = await store.readScene(pid, meta.id);
+    expect(scene.body).toBe('Recovered.');
+    expect(scene.meta.title).toBe('Saved late');
+    expect(entry(meta.id)).toBeNull();
+  });
+
+  it('recoverUnsaved ignores and removes an entry older than the stored scene', async () => {
+    localStorage.setItem(
+      keyFor(meta.id),
+      JSON.stringify({ meta, body: 'Old.', at: later(meta.updated, -1000), token: 'x' }),
+    );
+    expect(await recoverUnsaved(store)).toBe(0);
+    expect((await store.readScene(pid, meta.id)).body).toBe('Stored.');
+    expect(entry(meta.id)).toBeNull();
+  });
+
+  it('recoverUnsaved removes entries for missing scenes and projects, and malformed entries', async () => {
+    const at = later(meta.updated, 1000);
+    const gone = await store.createScene(pid, null, 'Gone');
+    await store.trash(pid, gone.id);
+    localStorage.setItem(keyFor(gone.id), JSON.stringify({ meta: gone, body: 'x', at, token: 'x' }));
+    localStorage.setItem(keyFor(meta.id, 'zzzzzzzzzzzz'), JSON.stringify({ meta, body: 'x', at, token: 'x' }));
+    localStorage.setItem(`${JOURNAL_PREFIX}bad`, '{not json');
+    localStorage.setItem(keyFor(meta.id), JSON.stringify({ meta: { id: meta.id }, body: 'x', at, token: 'x' }));
+    localStorage.setItem('unrelated', 'kept');
+    expect(await recoverUnsaved(store)).toBe(0);
+    expect(Object.keys(localStorage)).toEqual(['unrelated']);
+    expect((await store.readScene(pid, meta.id)).body).toBe('Stored.');
+  });
+
+  it('does nothing, without throwing, when localStorage fails', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('denied', 'SecurityError');
+    });
+    expect(() => journalEdit(pid, meta, 'x', 1)).not.toThrow();
+    expect(() => journalSaved(pid, meta.id, 1)).not.toThrow();
+    expect(() => journalDrop(pid, meta.id)).not.toThrow();
+    await expect(recoverUnsaved(store)).resolves.toBe(0);
+  });
+
+  it('does nothing when localStorage itself is unavailable', async () => {
+    vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+      throw new DOMException('denied', 'SecurityError');
+    });
+    expect(() => journalEdit(pid, meta, 'x', 1)).not.toThrow();
+    await expect(recoverUnsaved(store)).resolves.toBe(0);
+  });
+});

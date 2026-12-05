@@ -364,3 +364,81 @@ describe('scene editor in the book view', () => {
     );
   });
 });
+
+describe('unsaved journal', () => {
+  const journal = (id: string) => JSON.parse(localStorage.getItem(`inkcomplete:unsaved:${pid}/${id}`) ?? 'null');
+
+  it('is written on every edit, before any save, and removed once the save lands', async () => {
+    const id = await addScene(store, pid, null, 'A', 'Alpha.');
+    openApp(bookHref(pid, id));
+    const { editor } = await findEditor();
+    typeAtEnd(editor, ' One.');
+    expect(journal(id)).toMatchObject({ meta: { id, title: 'A' }, body: 'Alpha. One.' });
+    fireEvent.change(screen.getByLabelText('Scene title'), { target: { value: 'Arrival' } });
+    expect(journal(id)).toMatchObject({ meta: { title: 'Arrival' }, body: 'Alpha. One.' });
+    await flush();
+    expect(journal(id)).toBeNull();
+  });
+
+  it('keeps the entry when a newer edit happened while the save was being written', async () => {
+    const id = await addScene(store, pid, null, 'A', 'Alpha.');
+    openApp(bookHref(pid, id));
+    const { editor } = await findEditor();
+    const real = store.writeScene.bind(store);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let calls = 0;
+    vi.spyOn(store, 'writeScene').mockImplementation(async (...args) => {
+      if (++calls === 1) await gate;
+      return real(...args);
+    });
+    typeAtEnd(editor, ' One.');
+    const first = flushPendingSave();
+    await vi.waitFor(() => expect(calls).toBe(1));
+    typeAtEnd(editor, ' Two.');
+    release();
+    await act(() => first);
+    expect(journal(id)?.body).toBe('Alpha. One. Two.');
+    await flush();
+    expect(journal(id)).toBeNull();
+  });
+
+  it('drops the entry when the scene was trashed before its save', async () => {
+    const id = await addScene(store, pid, null, 'A', 'Alpha.');
+    openApp(bookHref(pid, id));
+    typeAtEnd((await findEditor()).editor, ' One.');
+    await store.trash(pid, id);
+    await flush();
+    expect(journal(id)).toBeNull();
+  });
+
+  it('saving still works when localStorage refuses writes', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    const id = await addScene(store, pid, null, 'A', 'Alpha.');
+    openApp(bookHref(pid, id));
+    typeAtEnd((await findEditor()).editor, ' One.');
+    await flush();
+    expect((await store.readScene(pid, id)).body).toBe('Alpha. One.');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('text journaled before a closed tab is shown when the scene is opened at the next start', async () => {
+    const id = await addScene(store, pid, null, 'A', 'Alpha.');
+    const meta = (await store.readScene(pid, id)).meta;
+    localStorage.setItem(
+      `inkcomplete:unsaved:${pid}/${id}`,
+      JSON.stringify({
+        meta,
+        body: 'Alpha. Typed before the tab closed.',
+        at: new Date(Date.parse(meta.updated) + 1000).toISOString(),
+        token: 'other-tab:1',
+      }),
+    );
+    openApp(bookHref(pid, id));
+    expect((await findEditor()).editor.getText()).toBe('Alpha. Typed before the tab closed.');
+    expect((await store.readScene(pid, id)).body).toBe('Alpha. Typed before the tab closed.');
+    expect(journal(id)).toBeNull();
+  });
+});

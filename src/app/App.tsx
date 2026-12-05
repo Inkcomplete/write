@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import ProjectList from './ProjectList';
 import { getStore } from './store';
+import { recoverUnsaved } from './unsavedJournal';
 import { useRoute } from './router';
 import './app.css';
 
@@ -13,12 +14,15 @@ export default function App() {
 
   useEffect(() => {
     let live = true;
-    getStore()
-      .open()
-      .then(
-        () => live && setStorage('ok'),
-        () => live && setStorage('unavailable'),
-      );
+    const store = getStore();
+    store.open().then(
+      // Apply text journaled before a tab closed, before any scene is read.
+      () =>
+        recoverUnsaved(store)
+          .catch((e: unknown) => console.error(e))
+          .then(() => live && setStorage('ok')),
+      () => live && setStorage('unavailable'),
+    );
     return () => {
       live = false;
     };
