@@ -8,6 +8,7 @@ import { bookHref } from './router';
 import { exportZip } from '../io/zip';
 import { SAVE_DELAY_MS } from './autosave';
 import type { ProjectStore } from '../store/projectStore';
+import { setProviders } from '../storage/providers';
 import { MemoryProvider } from '../storage/memoryProvider';
 import { linkProject } from '../sync/syncEngine';
 import { startSync, whenSyncIdle } from '../sync/syncScheduler';
@@ -205,6 +206,7 @@ describe('manuscript import', () => {
 
   it('importing into a linked book asks for a push', async () => {
     const provider = new MemoryProvider(new Map(), 'gdrive');
+    setProviders({ gdrive: provider });
     await linkProject(store, provider, pid);
     await open();
     const stop = startSync(pid, provider);

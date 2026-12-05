@@ -8,6 +8,7 @@ import './app.css';
 
 // The editor, binder and inspector load only when a book is opened.
 const ProjectView = lazy(() => import('./ProjectView'));
+const OpenFromStorage = lazy(() => import('./StorageView'));
 
 export default function App() {
   const route = useRoute();
@@ -60,7 +61,8 @@ export default function App() {
       </main>
     );
   }
-  return route.name !== 'list' ? (
+  if (route.name === 'list') return <ProjectList />;
+  return (
     <Suspense
       fallback={
         <main className="home notice">
@@ -68,13 +70,15 @@ export default function App() {
         </main>
       }
     >
-      <ProjectView
-        projectId={route.projectId}
-        sceneId={route.name === 'book' ? route.sceneId : null}
-        view={route.name === 'conflicts' ? 'conflicts' : 'book'}
-      />
+      {route.name === 'open' ? (
+        <OpenFromStorage />
+      ) : (
+        <ProjectView
+          projectId={route.projectId}
+          sceneId={route.name === 'book' ? route.sceneId : null}
+          view={route.name === 'book' ? 'book' : route.name}
+        />
+      )}
     </Suspense>
-  ) : (
-    <ProjectList />
   );
 }

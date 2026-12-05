@@ -3,6 +3,8 @@ import TopBar from './TopBar';
 import Binder from './Binder';
 import Inspector from './Inspector';
 import ConflictView from './ConflictView';
+import { BookStorage } from './StorageView';
+import { useBookSync } from './bookSync';
 import SceneEditor from '../editor/SceneEditor';
 import { flushPendingSave, useFlushOnLeave, useSaveStatus, useSceneDraft } from './autosave';
 import { formatWords } from './format';
@@ -34,7 +36,7 @@ const isSmallScreen = () => typeof window.matchMedia === 'function' && window.ma
 
 const RELEASE_TIMEOUT_MS = 5_000;
 
-type BookProps = { projectId: string; sceneId: string | null; view?: 'book' | 'conflicts' };
+type BookProps = { projectId: string; sceneId: string | null; view?: 'book' | 'conflicts' | 'storage' };
 
 /**
  * Opens the book only while this tab holds its lock, so two tabs never edit
@@ -151,6 +153,9 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
   }, [projectId]);
 
   const ready = status === 'ready' && loadedId === projectId;
+  // Rendered only while this tab holds the book and its journal has been applied (ProjectView).
+  // The book, storage and conflict screens are one mounted Book, so moving between them keeps sync running.
+  useBookSync(projectId, ready);
 
   useEffect(() => {
     // Save the scene being left before reading the next one, so reopening a
@@ -206,6 +211,14 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
       <div className="book">
         <TopBar title={manifest.title} projectId={projectId} />
         <ConflictView projectId={projectId} />
+      </div>
+    );
+  }
+  if (view === 'storage') {
+    return (
+      <div className="book">
+        <TopBar title={manifest.title} projectId={projectId} />
+        <BookStorage projectId={projectId} title={manifest.title} />
       </div>
     );
   }

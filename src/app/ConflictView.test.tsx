@@ -6,6 +6,7 @@ import { parseHash } from './router';
 import { serializeSceneFile, parseSceneFile } from '../project/sceneFile';
 import { linkProject } from '../sync/syncEngine';
 import { requestSync, startSync, useSyncStatus, whenSyncIdle } from '../sync/syncScheduler';
+import { setProviders } from '../storage/providers';
 import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
 import type { ProjectRef } from '../storage/types';
 import type { ProjectStore } from '../store/projectStore';
@@ -274,6 +275,7 @@ describe('with a linked book', () => {
   it('when the last conflict is resolved, a sync is requested and status returns to saved', async () => {
     const backing: MemoryBacking = new Map();
     const provider = new MemoryProvider(backing, 'gdrive');
+    setProviders({ gdrive: provider });
     await linkProject(store, provider, pid);
     stop = startSync(pid, provider);
     await whenSyncIdle();

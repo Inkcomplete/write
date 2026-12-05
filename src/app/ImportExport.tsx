@@ -90,7 +90,7 @@ export function OpenBook({ onAdded }: { onAdded: () => Promise<void> }) {
           : 'Something went wrong. Nothing was imported.',
   );
   return (
-    <div className="open-book">
+    <div className="open-zip">
       <input id="open-zip" className="file-input" type="file" accept=".zip" disabled={busy} onChange={onChange} />
       <label htmlFor="open-zip" className="file-button">
         Open a book from a zip file

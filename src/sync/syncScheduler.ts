@@ -25,9 +25,16 @@ export interface SyncStatusState {
   provider: ProviderId | null;
   /** Sentences from project.json merges, kept until the writer dismisses them. */
   clashes: string[];
+  /**
+   * Why the last pass needs attention, besides conflicts and clashes: the remote project.json
+   * is newer or unreadable, the remote folder is gone, or the pass failed. Null otherwise.
+   */
+  problem: SyncProblem | null;
 }
 
-const unlinked: SyncStatusState = { state: 'device', waiting: 0, provider: null, clashes: [] };
+export type SyncProblem = 'remote-format' | 'remote-corrupt' | 'remote-gone' | 'failed';
+
+const unlinked: SyncStatusState = { state: 'device', waiting: 0, provider: null, clashes: [], problem: null };
 
 export const useSyncStatus = create<SyncStatusState>()(() => ({ ...unlinked }));
 
@@ -114,17 +121,22 @@ export function requestSync(reason: 'edit' | 'now'): void {
   if (s.maxTimer === null) s.maxTimer = setTimeout(() => pushNow(s), PUSH_MAX_MS);
 }
 
-/** Signs in again after `auth`, then syncs at once. */
-export async function signIn(): Promise<void> {
+/**
+ * Signs in again after `auth`, then syncs at once. Call it from the writer's click: connect()
+ * starts at once, inside the click, so a sign-in window or permission prompt may open.
+ * Resolves to the error when connecting failed (for the caller to word), else null.
+ */
+export async function signIn(): Promise<unknown> {
   const s = session;
-  if (!s || s.stopped) return;
+  if (!s || s.stopped) return null;
   try {
     await s.provider.connect();
   } catch (e) {
     console.error(e);
-    return;
+    return e;
   }
   requestSync('now');
+  return null;
 }
 
 /**
@@ -281,7 +293,7 @@ async function onePass(s: Session): Promise<void> {
   } catch (e) {
     if (!s.stopped) {
       console.error(e);
-      useSyncStatus.setState({ state: 'attention' });
+      useSyncStatus.setState({ state: 'attention', problem: 'failed' });
     }
   }
 }
@@ -328,18 +340,22 @@ async function updateStatus(store: ProjectStore, s: Session, result: SyncResult 
   const clashes = [...new Set([...useSyncStatus.getState().clashes, ...(result?.clashes ?? [])])];
 
   let state: SyncState;
+  let problem: SyncProblem | null = null;
   if (failure instanceof OfflineError || result?.outcome === 'offline') state = 'offline';
   else if (failure instanceof AuthRequiredError || result?.outcome === 'auth') state = 'auth';
   else if (failure || !result) {
     console.error(failure);
     state = 'attention';
-  } else if (result.outcome === 'gone' || result.problem) state = 'attention';
-  else if (waiting > 0) state = 'saving';
+    problem = 'failed';
+  } else if (result.outcome === 'gone' || result.problem) {
+    state = 'attention';
+    problem = result.problem ?? 'remote-gone';
+  } else if (waiting > 0) state = 'saving';
   else state = 'saved';
   // Open conflicts and unread clashes always need the writer, whatever the pass reported.
   if (conflicts > 0 || clashes.length > 0) state = 'attention';
 
-  useSyncStatus.setState({ state, waiting, clashes });
+  useSyncStatus.setState({ state, waiting, clashes, problem });
   // Changes left behind by an otherwise good pass (a write that raced another device): try again soon.
   if (state === 'saving') requestSync('edit');
 }

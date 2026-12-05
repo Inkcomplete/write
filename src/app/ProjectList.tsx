@@ -4,7 +4,7 @@ import BrandMark from './BrandMark';
 import ConfirmDialog from './ConfirmDialog';
 import { askToKeepStorage, getStore } from './store';
 import { OpenBook } from './ImportExport';
-import { bookHref, navigate } from './router';
+import { OPEN_FROM_STORAGE_HREF, bookHref, navigate } from './router';
 import type { ProjectSummary } from '../store/projectStore';
 
 const SAVE_FAILED = 'Could not save on this device. Your browser may be out of space or blocking storage.';
@@ -103,7 +103,12 @@ export default function ProjectList() {
             Create book
           </button>
         </form>
-        <OpenBook onAdded={load} />
+        <div className="open-book">
+          <OpenBook onAdded={load} />
+          <a href={OPEN_FROM_STORAGE_HREF} className="button-link">
+            Open a book from storage
+          </a>
+        </div>
         {error && (
           <p role="alert" id="book-title-error" className="error">
             {error}

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import SyncStatus from './SyncStatus';
 import { freshStore } from './testing';
@@ -8,6 +8,9 @@ import { linkProject } from '../sync/syncEngine';
 import { startSync, useSyncStatus, whenSyncIdle, type SyncStatusState } from '../sync/syncScheduler';
 import { MemoryProvider } from '../storage/memoryProvider';
 import { AuthRequiredError } from '../storage/types';
+import { GDriveProvider } from '../storage/gdriveProvider';
+import { GoogleAuthRequiredError } from '../storage/googleAuth';
+import { fakeDrive } from '../storage/testing/fakeDrive';
 import type { ProjectStore } from '../store/projectStore';
 
 let store: ProjectStore;
@@ -81,5 +84,43 @@ describe('top-bar save status', () => {
     await whenSyncIdle();
     expect(connect).toHaveBeenCalledTimes(1);
     expect(await screen.findByText('Saved to Google Drive')).toBeVisible();
+  });
+
+  describe('with Google Drive', () => {
+    async function expiredDrive() {
+      const drive = fakeDrive();
+      const auth = drive.auth();
+      const provider = new GDriveProvider(auth, drive.fetch, { sleep: async () => {} });
+      await linkProject(store, provider, pid);
+      const getToken = vi.spyOn(auth, 'getToken');
+      getToken.mockRejectedValueOnce(new AuthRequiredError('expired'));
+      stop = startSync(pid, provider);
+      await act(() => whenSyncIdle());
+      return { getToken };
+    }
+
+    it('"Sign in to keep saving" asks Google interactively inside the click, then syncs', async () => {
+      const { getToken } = await expiredDrive();
+      render(<SyncStatus projectId={pid} />);
+      getToken.mockClear();
+      fireEvent.click(screen.getByRole('button', { name: 'Sign in to keep saving' }));
+      // Called synchronously within the click (a user gesture), so the sign-in window may open.
+      expect(getToken).toHaveBeenCalledWith(true);
+      await act(() => whenSyncIdle());
+      expect(await screen.findByText('Saved to Google Drive')).toBeVisible();
+    });
+
+    it('a blocked sign-in window is explained in plain words, never by its code', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { getToken } = await expiredDrive();
+      render(<SyncStatus projectId={pid} />);
+      getToken.mockRejectedValueOnce(new GoogleAuthRequiredError('raw', 'popup_failed_to_open'));
+      await userEvent.click(screen.getByRole('button', { name: 'Sign in to keep saving' }));
+      expect(
+        await screen.findByText('Your browser blocked the Google sign-in window. Allow pop-ups for this site and try again.'),
+      ).toBeVisible();
+      expect(screen.queryByText(/popup_failed_to_open/)).toBeNull();
+      expect(screen.getByRole('button', { name: 'Sign in to keep saving' })).toBeVisible();
+    });
   });
 });

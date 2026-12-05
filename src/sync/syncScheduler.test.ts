@@ -8,7 +8,7 @@ import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
 import { AuthRequiredError, type ProjectRef } from '../storage/types';
 import * as engine from './syncEngine';
 import { linkProject, openRemoteProject, syncOnce } from './syncEngine';
-import { PULL_EVERY_MS, PUSH_IDLE_MS, PUSH_MAX_MS, requestSync, startSync, useSyncStatus, whenSyncIdle } from './syncScheduler';
+import { PULL_EVERY_MS, PUSH_IDLE_MS, PUSH_MAX_MS, requestSync, signIn, startSync, useSyncStatus, whenSyncIdle } from './syncScheduler';
 
 vi.mock('./syncEngine', async (importOriginal) => {
   const real = await importOriginal<typeof import('./syncEngine')>();
@@ -264,6 +264,46 @@ describe('status', () => {
     await whenSyncIdle();
     expect(useSyncStatus.getState().state).toBe('attention');
     expect(error).toHaveBeenCalled();
+  });
+
+  it('says which storage problem needs attention, and clears it once a pass is good again', async () => {
+    await link();
+    await begin();
+    const r = await ref();
+    const { revision } = await provider.read(r, 'project.json');
+    await provider.write(r, 'project.json', '{ not json', revision);
+    requestSync('now');
+    await whenSyncIdle();
+    expect(useSyncStatus.getState()).toMatchObject({ state: 'attention', problem: 'remote-corrupt' });
+    const result = { pushed: 0, pulled: 0, conflicts: 0, clashes: [], outcome: 'ok' as const };
+    vi.mocked(engine.syncOnce).mockResolvedValueOnce({ ...result, problem: 'remote-format' });
+    requestSync('now');
+    await whenSyncIdle();
+    expect(useSyncStatus.getState().problem).toBe('remote-format');
+    vi.mocked(engine.syncOnce).mockResolvedValueOnce({ ...result, outcome: 'gone' });
+    requestSync('now');
+    await whenSyncIdle();
+    expect(useSyncStatus.getState().problem).toBe('remote-gone');
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(engine.syncOnce).mockRejectedValueOnce(new Error('disk on fire'));
+    requestSync('now');
+    await whenSyncIdle();
+    expect(useSyncStatus.getState().problem).toBe('failed');
+    expect(error).toHaveBeenCalled();
+    vi.mocked(engine.syncOnce).mockResolvedValueOnce(result);
+    requestSync('now');
+    await whenSyncIdle();
+    expect(useSyncStatus.getState()).toMatchObject({ state: 'saved', problem: null });
+  });
+
+  it('signIn answers why connecting failed, and null once connected', async () => {
+    await link();
+    provider.failNext(new AuthRequiredError('expired'));
+    await begin();
+    const refused = new AuthRequiredError('closed');
+    provider.failNext(refused);
+    expect(await signIn()).toBe(refused);
+    expect(await signIn()).toBeNull();
   });
 
   it('an open conflict record needs attention even when the pass reports none', async () => {

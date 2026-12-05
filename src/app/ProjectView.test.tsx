@@ -9,6 +9,7 @@ import { bookHref } from './router';
 import { useProject } from './useProject';
 import { pendingSaveFor, scheduleSave } from './autosave';
 import { ProjectStore } from '../store/projectStore';
+import { setProviders } from '../storage/providers';
 import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
 import type { ProjectRef } from '../storage/types';
 import { linkProject, openRemoteProject, syncOnce } from '../sync/syncEngine';
@@ -726,6 +727,7 @@ describe('live updates from sync', () => {
   beforeEach(async () => {
     backing = new Map();
     provider = new MemoryProvider(backing, 'gdrive');
+    setProviders({ gdrive: provider });
     id = await addScene(store, pid, null, 'Low water', 'The river dropped.');
     await linkProject(store, provider, pid);
   });
@@ -833,6 +835,7 @@ describe('live updates from sync: a scene opened during a pass', () => {
   beforeEach(async () => {
     backing = new Map();
     provider = new MemoryProvider(backing, 'gdrive');
+    setProviders({ gdrive: provider });
     first = await addScene(store, pid, null, 'Low water', 'The river dropped.');
     second = await addScene(store, pid, null, 'High water', 'The river rose.');
     await linkProject(store, provider, pid);
