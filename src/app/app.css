@@ -215,13 +215,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 }
 .books li:hover { border-color: var(--border-strong); }
 .books li:focus-within { border-color: var(--accent); }
-.books a { flex: 1; display: flex; flex-direction: column; gap: 4px; color: var(--fg); text-decoration: none; }
-/* The whole card opens the book; Delete sits above the stretched link. */
-.books a::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.books a { align-self: flex-start; display: flex; flex-direction: column; gap: 4px; color: var(--fg); text-decoration: none; border-radius: var(--radius-sm); }
 .books a:hover .book-name { text-decoration: underline; color: var(--accent-strong); }
-.books a:focus-visible { outline: none; }
-.books a:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 2px; }
-.books button { position: relative; align-self: flex-start; min-height: 36px; font-size: var(--text-sm); }
+.books button { margin-top: auto; align-self: flex-start; min-height: 36px; font-size: var(--text-sm); }
 .book-name { font-weight: 600; font-size: var(--text-xl); line-height: 1.3; overflow-wrap: anywhere; }
 .book-date { color: var(--muted); font-size: var(--text-sm); }
 
