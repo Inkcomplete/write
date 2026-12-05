@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Inkcomplete">
-  <rect width="512" height="512" rx="112" fill="#1B2428"/>
-  <path d="M256 96c-30 42-48 68-48 96a48 48 0 0 0 96 0c0-28-18-54-48-96Z" fill="#3FC1B5"/>
-  <rect x="232" y="268" width="48" height="112" rx="24" fill="#F4F6F5"/>
-  <rect x="300" y="356" width="72" height="24" rx="12" fill="#F4F6F5" opacity=".45"/>
-  <rect x="140" y="356" width="72" height="24" rx="12" fill="#F4F6F5" opacity=".45"/>
-</svg>
