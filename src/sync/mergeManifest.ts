@@ -306,7 +306,7 @@ function mergeBinder(
         : `Some scenes${folder} were moved on both devices. They stay where this device put them.`,
     );
   if (!hasBase && JSON.stringify(layout(localTree)) !== JSON.stringify(layout(remoteTree)))
-    clashes.push("This device's layout of the book was kept.");
+    clashes.push("This device’s layout of the book was kept.");
 
   return tree;
 }

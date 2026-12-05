@@ -229,9 +229,9 @@ describe('mergeManifest', () => {
     const remote = manifest([f('ch1', [s('s1'), s('s2')], 'Chapter 1'), f('ch2', [s('s3'), s('s4')], 'Chapter 2')]);
     const { merged, clashes } = mergeManifest(null, local, remote);
     expect(merged.binder).toEqual([f('ch1', [s('s1'), s('s2')], 'Chapter 1'), s('s4'), f('ch2', [s('s3')], 'Chapter 2')]);
-    expect(clashes).toEqual(["This device's layout of the book was kept."]);
+    expect(clashes).toEqual(["This device’s layout of the book was kept."]);
     expect(mergeManifest(null, local, manifest(rename(local.binder, 'ch1', 'Other'))).clashes).not.toContain(
-      "This device's layout of the book was kept.",
+      "This device’s layout of the book was kept.",
     );
   });
 
