@@ -5,6 +5,7 @@
 import { NotFoundError } from '../store/projectStore';
 import type { ProjectStore } from '../store/projectStore';
 import { SCENE_STATUSES } from '../project/types';
+import { whileBookFree } from './bookLock';
 import type { SceneMeta } from '../project/types';
 
 export const JOURNAL_PREFIX = 'inkcomplete:unsaved:';
@@ -118,7 +119,9 @@ export function journalDrop(projectId: string, sceneId: string): void {
 
 /**
  * Applies journal entries newer than the stored scene, then clears the journal.
- * Call once at start, before any scene is read. Returns how many scenes changed.
+ * Call once at start, before any scene is read. Entries of a book another tab
+ * has open are left alone: that tab is still writing them. Returns how many
+ * scenes changed.
  */
 export async function recoverUnsaved(store: ProjectStore): Promise<number> {
   const keys =
@@ -130,29 +133,49 @@ export async function recoverUnsaved(store: ProjectStore): Promise<number> {
       }
       return found;
     }) ?? [];
-  let recovered = 0;
+  const byBook = new Map<string, string[]>();
   for (const key of keys) {
-    const [projectId, sceneId] = key.slice(JOURNAL_PREFIX.length).split('/');
-    const entry = projectId && sceneId ? parseEntry(attempt((s) => s.getItem(key)), sceneId) : null;
+    const projectId = key.slice(JOURNAL_PREFIX.length).split('/')[0] ?? '';
+    byBook.set(projectId, [...(byBook.get(projectId) ?? []), key]);
+  }
+  let recovered = 0;
+  for (const [projectId, bookKeys] of byBook) {
+    const recoverBook = async () => {
+      for (const key of bookKeys) if (await recoverEntry(store, key)) recovered++;
+    };
     try {
-      if (entry) {
-        const stored = await store.readScene(projectId!, sceneId!);
-        const newer = Date.parse(entry.at) > Date.parse(stored.meta.updated);
-        const card = (m: SceneMeta) =>
-          JSON.stringify([m.title, m.synopsis, m.status, m.pov, m.place, m.wordTarget, m.facts]);
-        const differs = entry.body !== stored.body || card(entry.meta) !== card(stored.meta);
-        if (newer || (entry.duringWrite && differs)) {
-          await store.writeScene(projectId!, entry.meta, entry.body);
-          recovered++;
-        }
-      }
+      if (projectId) await whileBookFree(projectId, recoverBook);
+      else await recoverBook(); // malformed keys: removed below
     } catch (e) {
-      if (!(e instanceof NotFoundError)) {
-        console.error(e);
-        continue; // keep the entry: the store may work next time
-      }
+      console.error(e); // keep the entries: the lock or store may work next time
     }
-    attempt((s) => s.removeItem(key));
   }
   return recovered;
+}
+
+/** Applies one entry if it is newer than the stored scene. Resolves true if the scene changed. */
+async function recoverEntry(store: ProjectStore, key: string): Promise<boolean> {
+  const [projectId, sceneId] = key.slice(JOURNAL_PREFIX.length).split('/');
+  const entry = projectId && sceneId ? parseEntry(attempt((s) => s.getItem(key)), sceneId) : null;
+  let changed = false;
+  try {
+    if (entry) {
+      const stored = await store.readScene(projectId!, sceneId!);
+      const newer = Date.parse(entry.at) > Date.parse(stored.meta.updated);
+      const card = (m: SceneMeta) =>
+        JSON.stringify([m.title, m.synopsis, m.status, m.pov, m.place, m.wordTarget, m.facts]);
+      const differs = entry.body !== stored.body || card(entry.meta) !== card(stored.meta);
+      if (newer || (entry.duringWrite && differs)) {
+        await store.writeScene(projectId!, entry.meta, entry.body);
+        changed = true;
+      }
+    }
+  } catch (e) {
+    if (!(e instanceof NotFoundError)) {
+      console.error(e);
+      return false; // keep the entry: the store may work next time
+    }
+  }
+  attempt((s) => s.removeItem(key));
+  return changed;
 }

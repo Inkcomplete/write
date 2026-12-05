@@ -58,3 +58,16 @@ export function typeAtEnd(editor: Editor, text: string): void {
     editor.commands.insertContent(text);
   });
 }
+
+/** An in-memory stand-in for navigator.locks; `held` lists locks taken (add a name to play another tab). */
+export function memoryLocks() {
+  const held = new Set<string>();
+  return {
+    held,
+    request<T>(name: string, _options: { ifAvailable: true }, callback: (lock: object | null) => T | Promise<T>): Promise<T> {
+      if (held.has(name)) return Promise.resolve(callback(null));
+      held.add(name);
+      return Promise.resolve(callback({ name })).finally(() => held.delete(name));
+    },
+  };
+}

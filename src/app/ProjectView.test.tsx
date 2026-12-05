@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { flushPendingSave } from './ProjectView';
-import { addScene, findEditor, freshStore, openApp, typeAtEnd, typeText } from './testing';
+import { addScene, findEditor, freshStore, memoryLocks, openApp, typeAtEnd, typeText } from './testing';
+import { setBookLocks } from './bookLock';
 import { bookHref } from './router';
 import { useProject } from './useProject';
 import { pendingSaveFor } from './autosave';
@@ -18,6 +19,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   cleanup();
+  setBookLocks(undefined);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -442,5 +444,54 @@ describe('unsaved journal', () => {
     expect((await findEditor()).editor.getText()).toBe('Alpha. Typed before the tab closed.');
     expect((await store.readScene(pid, id)).body).toBe('Alpha. Typed before the tab closed.');
     expect(journal(id)).toBeNull();
+  });
+});
+
+describe('one tab per book', () => {
+  it('a book open in another tab shows why and offers to try again, with no editor', async () => {
+    const locks = memoryLocks();
+    setBookLocks(locks);
+    const id = await addScene(store, pid, null, 'First', 'Kept.');
+    locks.held.add(`inkcomplete:book:${pid}`);
+    openApp(bookHref(pid, id));
+    expect(await screen.findByRole('heading', { name: 'This book is open in another tab' })).toBeVisible();
+    expect(
+      screen.getByText('To keep your text safe, a book can be edited in one tab at a time. Close the other tab, then try again.'),
+    ).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: 'Scene text' })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Binder' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('heading', { name: 'This book is open in another tab' })).toBeVisible();
+    locks.held.delete(`inkcomplete:book:${pid}`);
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    const { box } = await findEditor();
+    expect(box).toHaveTextContent('Kept.');
+    expect(locks.held.has(`inkcomplete:book:${pid}`)).toBe(true);
+  });
+
+  it('"Back to books" goes to the home screen, which works while the book is open elsewhere', async () => {
+    const locks = memoryLocks();
+    setBookLocks(locks);
+    locks.held.add(`inkcomplete:book:${pid}`);
+    openApp(bookHref(pid));
+    await userEvent.click(await screen.findByRole('button', { name: 'Back to books' }));
+    expect(await screen.findByLabelText('Book title')).toBeVisible();
+    expect(location.hash).toBe('#/');
+  });
+
+  it('leaving the book saves its text, then lets go of the book', async () => {
+    const locks = memoryLocks();
+    setBookLocks(locks);
+    const id = await addScene(store, pid, null, 'First');
+    openApp(bookHref(pid, id));
+    const { editor } = await findEditor();
+    expect(locks.held.has(`inkcomplete:book:${pid}`)).toBe(true);
+    typeText(editor, 'Last words.');
+    act(() => {
+      location.hash = '#/';
+    });
+    await screen.findByLabelText('Book title');
+    await vi.waitFor(() => expect(locks.held.size).toBe(0));
+    expect((await store.readScene(pid, id)).body).toBe('Last words.');
   });
 });

@@ -104,6 +104,19 @@ export class ProjectStore {
     });
   }
 
+  /**
+   * Read-modify-write of the binder in one transaction, so a change made from
+   * a stale copy cannot erase nodes added since. A change that returns the
+   * same tree (for example because its node is gone) writes nothing.
+   */
+  async updateBinder(projectId: string, change: (binder: BinderNode[]) => BinderNode[]): Promise<void> {
+    await this.tx('rw', [this.db.projects, this.db.files], async () => {
+      const m = await this.loadManifest(projectId);
+      const binder = change(m.binder);
+      if (binder !== m.binder) await this.putManifest(projectId, { ...m, binder });
+    });
+  }
+
   async listFiles(projectId: string): Promise<{ path: string; text: string }[]> {
     const rows = await this.db.files.where('projectId').equals(projectId).toArray();
     return rows.map(({ path, text }) => ({ path, text }));

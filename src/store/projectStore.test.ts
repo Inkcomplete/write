@@ -167,6 +167,18 @@ describe('ProjectStore', () => {
     expect((await store.loadManifest(m.id)).binder).toEqual([]);
   });
 
+  it('updateBinder changes the stored binder, and writes nothing when the change returns the same tree', async () => {
+    const { store } = await fresh();
+    const m = await store.createProject('P', 'novel');
+    const a = await store.createFolder(m.id, null, 'A');
+    const b = await store.createFolder(m.id, null, 'B');
+    await store.updateBinder(m.id, (binder) => [...binder].reverse());
+    expect((await store.loadManifest(m.id)).binder.map((n) => n.id)).toEqual([b, a]);
+    const rev = (await store.db.files.get([m.id, 'project.json']))!.localRev;
+    await store.updateBinder(m.id, (binder) => binder);
+    expect((await store.db.files.get([m.id, 'project.json']))!.localRev).toBe(rev);
+  });
+
   it('open rejects with StorageUnavailableError when IndexedDB fails', async () => {
     vi.spyOn(indexedDB, 'open').mockImplementation(() => {
       throw new Error('denied');

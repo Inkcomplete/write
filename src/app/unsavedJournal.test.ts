@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { JOURNAL_PREFIX, journalDrop, journalEdit, journalSaved, recoverUnsaved } from './unsavedJournal';
 import { ProjectStore } from '../store/projectStore';
+import { setBookLocks } from './bookLock';
+import { memoryLocks } from './testing';
 import type { SceneMeta } from '../project/types';
 
 let n = 0;
@@ -19,6 +21,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  setBookLocks(undefined);
 });
 
 const keyFor = (sceneId: string, projectId = pid) => `${JOURNAL_PREFIX}${projectId}/${sceneId}`;
@@ -157,5 +160,21 @@ describe('unsaved journal', () => {
     await store.writeScene(pid, meta, 'Stored.');
     expect(await recoverUnsaved(store)).toBe(0);
     expect(entry(meta.id)).toBeNull();
+  });
+  it('recoverUnsaved leaves alone the entries of a book another tab has open, and recovers the rest', async () => {
+    const locks = memoryLocks();
+    setBookLocks(locks);
+    const other = (await store.createProject('Other', 'novel')).id;
+    const theirs = await store.createScene(other, null, 'B');
+    const at = later(meta.updated, 60_000);
+    localStorage.setItem(keyFor(meta.id), JSON.stringify({ meta, body: 'Mine.', at, token: 'x' }));
+    const open = JSON.stringify({ meta: theirs, body: 'Being typed.', at, token: 'y' });
+    localStorage.setItem(keyFor(theirs.id, other), open);
+    locks.held.add(`inkcomplete:book:${other}`); // the other tab
+    expect(await recoverUnsaved(store)).toBe(1);
+    expect((await store.readScene(pid, meta.id)).body).toBe('Mine.');
+    expect(entry(meta.id)).toBeNull();
+    expect((await store.readScene(other, theirs.id)).body).toBe('');
+    expect(localStorage.getItem(keyFor(theirs.id, other))).toBe(open);
   });
 });

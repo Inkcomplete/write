@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import TopBar from './TopBar';
 import Binder from './Binder';
 import Inspector from './Inspector';
@@ -6,6 +6,8 @@ import SceneEditor from '../editor/SceneEditor';
 import { flushPendingSave, useFlushOnLeave, useSaveStatus, useSceneDraft } from './autosave';
 import { formatWords } from './format';
 import { useProject } from './useProject';
+import { holdBook } from './bookLock';
+import { navigate } from './router';
 import { sceneNumber } from '../project/binder';
 import { countWords } from '../project/wordCount';
 import type { BinderNode, SceneMeta } from '../project/types';
@@ -23,7 +25,55 @@ function countLabel(body: string, meta: SceneMeta): string {
   return meta.wordTarget === null ? words : `${words} · target ${meta.wordTarget.toLocaleString('en-US')}`;
 }
 
-export default function ProjectView({ projectId, sceneId }: { projectId: string; sceneId: string | null }) {
+type BookProps = { projectId: string; sceneId: string | null };
+
+/**
+ * Opens the book only while this tab holds its lock, so two tabs never edit
+ * one book. The lock is let go when the view unmounts, after its last saves.
+ */
+export default function ProjectView({ projectId, sceneId }: BookProps) {
+  const [attempt, setAttempt] = useState(0);
+  const [lock, setLock] = useState<{ projectId: string; granted: boolean } | null>(null);
+
+  useEffect(() => {
+    const hold = holdBook(projectId);
+    let live = true;
+    void hold.granted.then((granted) => live && setLock({ projectId, granted }));
+    return () => {
+      live = false;
+      void flushPendingSave().finally(hold.release);
+    };
+  }, [projectId, attempt]);
+
+  // While trying again, the previous answer stays on screen.
+  const current = lock?.projectId === projectId ? lock : null;
+  if (!current) {
+    return (
+      <main className="home">
+        <p>Opening…</p>
+      </main>
+    );
+  }
+  if (!current.granted) {
+    return (
+      <main className="home">
+        <h1>This book is open in another tab</h1>
+        <p>To keep your text safe, a book can be edited in one tab at a time. Close the other tab, then try again.</p>
+        <div className="dialog-actions">
+          <button type="button" onClick={() => setAttempt((n) => n + 1)}>
+            Try again
+          </button>
+          <button type="button" onClick={() => navigate('#/')}>
+            Back to books
+          </button>
+        </div>
+      </main>
+    );
+  }
+  return <Book projectId={projectId} sceneId={sceneId} />;
+}
+
+function Book({ projectId, sceneId }: BookProps) {
   const status = useProject((s) => s.status);
   const manifest = useProject((s) => s.manifest);
   const index = useProject((s) => s.index);

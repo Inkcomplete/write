@@ -2,8 +2,8 @@ import { create } from 'zustand';
 import { getStore } from './store';
 import { NotFoundError, StorageUnavailableError } from '../store/projectStore';
 import type { SceneIndexEntry } from '../store/projectStore';
-import { moveNode } from '../project/binder';
-import type { FolderLevel, Manifest, SceneMeta } from '../project/types';
+import { findNode, moveNode } from '../project/binder';
+import type { BinderNode, FolderLevel, Manifest, SceneMeta } from '../project/types';
 
 export interface OpenScene {
   meta: SceneMeta;
@@ -146,12 +146,13 @@ export const useProject = create<ProjectState>()((set, get) => {
     async renameFolder(id, title) {
       await guard(async () => {
         const projectId = pid();
-        const manifest = get().manifest!;
-        const rename = (nodes: Manifest['binder']): Manifest['binder'] =>
+        const rename = (nodes: BinderNode[]): BinderNode[] =>
           nodes.map((n) =>
             n.type !== 'folder' ? n : { ...n, title: n.id === id ? title : n.title, children: rename(n.children) },
           );
-        await getStore().saveManifest(projectId, { ...manifest, binder: rename(manifest.binder) });
+        await getStore().updateBinder(projectId, (binder) =>
+          findNode(binder, id)?.node.type === 'folder' ? rename(binder) : binder,
+        );
         await refresh(projectId);
       });
     },
@@ -159,8 +160,8 @@ export const useProject = create<ProjectState>()((set, get) => {
     async move(id, parentId, index) {
       await guard(async () => {
         const projectId = pid();
-        const manifest = get().manifest!;
-        await getStore().saveManifest(projectId, { ...manifest, binder: moveNode(manifest.binder, id, parentId, index) });
+        // moveNode returns the same tree when either node is gone.
+        await getStore().updateBinder(projectId, (binder) => moveNode(binder, id, parentId, index));
         await refresh(projectId);
       });
     },

@@ -161,4 +161,49 @@ describe('useProject', () => {
     expect(s().manifest!.id).toBe(other);
     expect(s().index).toEqual([]);
   });
+  it('moving a row keeps chapters another tab added since this tab read the binder', async () => {
+    await s().load(pid);
+    const scene = (await s().addScene(null))!;
+    const theirs = await store.createFolder(pid, null, 'Theirs', 'chapter'); // not seen by this tab
+    await s().move(scene, null, 5);
+    expect((await store.loadManifest(pid)).binder.map((n) => n.id)).toEqual([theirs, scene]);
+    expect(s().manifest!.binder.map((n) => n.id)).toEqual([theirs, scene]);
+  });
+
+  it('renaming a chapter keeps chapters another tab added since this tab read the binder', async () => {
+    await s().load(pid);
+    const mine = (await s().addFolder(null, 'chapter'))!;
+    const theirs = await store.createFolder(pid, null, 'Theirs', 'chapter');
+    await s().renameFolder(mine, 'Mine');
+    expect((await store.loadManifest(pid)).binder).toMatchObject([
+      { id: mine, title: 'Mine' },
+      { id: theirs, title: 'Theirs' },
+    ]);
+  });
+
+  it('a move during a long import keeps the chapters imported so far', async () => {
+    await s().load(pid);
+    const scene = (await s().addScene(null))!;
+    const imported = await store.createFolder(pid, null, 'Imported', 'chapter');
+    await store.createScene(pid, imported, 'Imported scene');
+    await s().move(scene, imported, 0);
+    const binder = (await store.loadManifest(pid)).binder;
+    expect(binder.map((n) => n.id)).toEqual([imported]);
+    expect(binder[0]!.type === 'folder' && binder[0]!.children).toHaveLength(2);
+  });
+
+  it('a move or rename of a row another tab removed does nothing and refreshes', async () => {
+    await s().load(pid);
+    const folder = (await s().addFolder(null, 'chapter'))!;
+    const scene = (await s().addScene(null))!;
+    await store.trash(pid, folder);
+    const theirs = await store.createFolder(pid, null, 'Theirs', 'chapter');
+    const saved = vi.spyOn(store, 'saveManifest');
+    await s().renameFolder(folder, 'Gone');
+    await s().move(scene, folder, 0);
+    expect(saved).not.toHaveBeenCalled();
+    expect((await store.loadManifest(pid)).binder.map((n) => n.id)).toEqual([scene, theirs]);
+    expect(s().manifest!.binder.map((n) => n.id)).toEqual([scene, theirs]);
+    expect(s().failed).toBe(false);
+  });
 });
