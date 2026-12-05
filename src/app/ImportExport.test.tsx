@@ -124,6 +124,17 @@ describe('home screen', () => {
   });
 });
 
+describe('plain text import', () => {
+  it('a .txt file without blank lines becomes one paragraph per line', async () => {
+    openApp(bookHref(pid));
+    await screen.findByRole('navigation', { name: 'Binder' });
+    upload('Import a manuscript', file('One line.\nAnother line.\nA third.', 'notes.txt'));
+    await screen.findByText(/^Imported 1 chapter, 1 scene, 6 words\./);
+    const scene = (await store.sceneIndex(pid))[0]!;
+    expect((await store.readScene(pid, scene.id)).body).toBe('One line.\n\nAnother line.\n\nA third.');
+  });
+});
+
 describe('book view export', () => {
   it('Export book downloads <title>.zip and revokes the URL 10 seconds later', async () => {
     await addScene(store, pid, null, 'One', 'Hello there.');

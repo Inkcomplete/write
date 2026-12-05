@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { splitManuscript, type Block } from './splitManuscript';
-import { markdownToBlocks } from './importMarkdown';
+import { markdownToBlocks, textToBlocks } from './importMarkdown';
 
 const split = (md: string) => splitManuscript(markdownToBlocks(md));
 
@@ -85,5 +85,19 @@ describe('splitManuscript', () => {
       { kind: 'p', text: 'z' },
     ];
     expect(splitManuscript(blocks)[0].scenes.map((s) => s.title)).toEqual(['Named', 'Named2', 'Scene 3']);
+  });
+});
+
+describe('textToBlocks', () => {
+  it('treats each line as a paragraph when the text has no blank lines', () => {
+    expect(textToBlocks('First line.\r\nSecond line.\n  \nThird')).toEqual([
+      { kind: 'p', text: 'First line. Second line.' },
+      { kind: 'p', text: 'Third' },
+    ]);
+    expect(textToBlocks('# One\nFirst line.\nSecond line.\n')).toEqual([
+      { kind: 'h1', text: 'One' },
+      { kind: 'p', text: 'First line.' },
+      { kind: 'p', text: 'Second line.' },
+    ]);
   });
 });

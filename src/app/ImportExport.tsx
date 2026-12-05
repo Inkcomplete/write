@@ -5,7 +5,7 @@ import { askToKeepStorage, getStore } from './store';
 import { useProject } from './useProject';
 import { exportZip, importZip } from '../io/zip';
 import { importChapters } from '../io/importIntoProject';
-import { markdownToBlocks } from '../io/importMarkdown';
+import { markdownToBlocks, textToBlocks } from '../io/importMarkdown';
 import { splitManuscript } from '../io/splitManuscript';
 import type { Dropped } from '../io/importDocx';
 import { InvalidProjectError, UnsupportedVersionError } from '../project/manifest';
@@ -130,9 +130,8 @@ export function ExportButton({ projectId, title }: { projectId: string; title: s
 
 async function readBlocks(file: File) {
   const ext = /\.([^.]*)$/.exec(file.name)?.[1].toLowerCase();
-  if (ext === 'md' || ext === 'markdown' || ext === 'txt') {
-    return { blocks: markdownToBlocks(await file.text()), dropped: null };
-  }
+  if (ext === 'md' || ext === 'markdown') return { blocks: markdownToBlocks(await file.text()), dropped: null };
+  if (ext === 'txt') return { blocks: textToBlocks(await file.text()), dropped: null };
   if (ext === 'docx') {
     const data = await file.arrayBuffer();
     const { docxToBlocks } = await import('../io/importDocx');

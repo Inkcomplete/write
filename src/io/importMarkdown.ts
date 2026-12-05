@@ -28,3 +28,13 @@ export function markdownToBlocks(md: string): Block[] {
   endParagraph();
   return blocks;
 }
+
+/**
+ * Reads a plain-text file. Text with no blank lines at all is one paragraph per
+ * line (as many editors save it); otherwise it reads as Markdown.
+ */
+export function textToBlocks(text: string): Block[] {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const hasBlankLine = lines.some((l, i) => l.trim() === '' && i > 0 && i < lines.length - 1);
+  return markdownToBlocks(hasBlankLine ? text : lines.join('\n\n'));
+}
