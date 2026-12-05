@@ -2,11 +2,14 @@ import { useEffect, useId, useRef } from 'react';
 
 /** In-page modal confirmation: focus starts on the confirm button and stays inside; Escape cancels. */
 export default function ConfirmDialog({
+  title,
   text,
   confirmLabel,
   onConfirm,
   onCancel,
 }: {
+  /** Optional heading; without it the text names the dialog. */
+  title?: string;
   text: string;
   confirmLabel: string;
   onConfirm(): void;
@@ -14,6 +17,7 @@ export default function ConfirmDialog({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const textId = useId();
+  const titleId = useId();
   useEffect(() => {
     ref.current?.querySelector<HTMLButtonElement>('button')?.focus();
   }, []);
@@ -36,7 +40,16 @@ export default function ConfirmDialog({
   };
   return (
     <div className="dialog-backdrop">
-      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={textId} className="dialog" onKeyDown={onKeyDown}>
+      <div
+        ref={ref}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={title ? titleId : textId}
+        aria-describedby={title ? textId : undefined}
+        className="dialog"
+        onKeyDown={onKeyDown}
+      >
+        {title && <h2 id={titleId}>{title}</h2>}
         <p id={textId}>{text}</p>
         <div className="dialog-actions">
           <button type="button" onClick={onConfirm}>

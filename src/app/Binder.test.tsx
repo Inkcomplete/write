@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { addScene, findEditor, freshStore, openApp as open } from './testing';
+import { addScene, findEditor, freshStore, openApp as open, typeText } from './testing';
 import { bookHref } from './router';
 import type { ProjectStore } from '../store/projectStore';
 import type { BinderNode } from '../project/types';
@@ -226,8 +226,8 @@ describe('Binder', () => {
     expect((await store.sceneIndex(pid)).map((e) => e.title)).toEqual(['C']);
   });
 
-  it('trashes a single scene without asking, and leaves it if it was open', async () => {
-    const a = await addScene(store, pid, null, 'A', 'Alpha.');
+  it('trashes an empty scene without asking, and leaves it if it was open', async () => {
+    const a = await addScene(store, pid, null, 'A');
     await addScene(store, pid, null, 'B');
     await openApp(bookHref(pid, a));
     await findEditor();
@@ -238,6 +238,54 @@ describe('Binder', () => {
     await waitFor(() => expect(outline()).toEqual(['B']));
     expect(location.hash).toBe(bookHref(pid));
     expect(await screen.findByText('Choose a scene from the binder.')).toBeVisible();
+  });
+
+  it('trashing a scene that has words asks first', async () => {
+    const a = await addScene(store, pid, null, 'Low water', 'The river dropped.');
+    await addScene(store, pid, null, 'B');
+    await openApp(bookHref(pid));
+    const user = userEvent.setup();
+    await user.click(await binder().findByRole('button', { name: 'Actions for Low water' }));
+    await user.click(binder().getByRole('button', { name: 'Move to trash' }));
+    const dialog = screen.getByRole('dialog', { name: 'Move this scene to the trash?' });
+    expect(dialog).toHaveTextContent('“Low water” has 3 words. You can get it back from an exported zip.');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(outline()).toEqual(['Low water', 'B']);
+
+    await user.click(binder().getByRole('button', { name: 'Actions for Low water' }));
+    await user.click(binder().getByRole('button', { name: 'Move to trash' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Move to trash' }));
+    await waitFor(() => expect(outline()).toEqual(['B']));
+    await expect(store.readScene(pid, a)).rejects.toThrow();
+  });
+
+  it('counts words typed but not yet saved when deciding to ask', async () => {
+    const a = await addScene(store, pid, null, 'A');
+    await openApp(bookHref(pid, a));
+    const { editor } = await findEditor();
+    typeText(editor, 'Fresh words here.');
+    const user = userEvent.setup();
+    await user.click(binder().getByRole('button', { name: 'Actions for A' }));
+    await user.click(binder().getByRole('button', { name: 'Move to trash' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('“A” has 3 words.');
+  });
+
+  it('does not trash a scene whose last changes could not be saved', async () => {
+    const a = await addScene(store, pid, null, 'A');
+    await openApp(bookHref(pid, a));
+    const { editor } = await findEditor();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'writeScene').mockRejectedValue(new Error('disk full'));
+    typeText(editor, 'Unsaved.');
+    const user = userEvent.setup();
+    await user.click(binder().getByRole('button', { name: 'Actions for A' }));
+    await user.click(binder().getByRole('button', { name: 'Move to trash' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Move to trash' }));
+    expect(await screen.findByText('Could not save your last changes on this device.')).toBeVisible();
+    expect(outline()).toEqual(['A']);
+    expect(location.hash).toBe(bookHref(pid, a));
+    expect((await findEditor()).box).toHaveTextContent('Unsaved.');
+    expect((await store.readScene(pid, a)).meta.id).toBe(a);
   });
 
   it('shows untitled scenes as "Untitled scene"', async () => {

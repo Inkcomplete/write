@@ -4,11 +4,12 @@ import type { DragEndEvent } from '@dnd-kit/core';
 import { BinderList } from './BinderRow';
 import type { Destination, Place, RowContext } from './BinderRow';
 import ConfirmDialog from './ConfirmDialog';
-import { flushPendingSave } from './autosave';
+import { flushPendingSave, pendingSaveFor } from './autosave';
 import { formatWords } from './format';
 import { bookHref, navigate } from './router';
 import { useProject } from './useProject';
 import { findNode, sceneIds } from '../project/binder';
+import { countWords } from '../project/wordCount';
 import type { BinderNode } from '../project/types';
 import type { SceneIndexEntry } from '../store/projectStore';
 
@@ -27,7 +28,7 @@ export default function Binder({
   const [menu, setMenu] = useState<string | null>(null);
   const [menuMode, setMenuMode] = useState<RowContext['menuMode']>('actions');
   const [renaming, setRenaming] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<{ node: BinderNode; title: string; count: number } | null>(null);
+  const [confirm, setConfirm] = useState<{ node: BinderNode; title?: string; text: string } | null>(null);
   const nav = useRef<HTMLElement>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
@@ -61,8 +62,10 @@ export default function Binder({
 
   const trashNode = async (node: BinderNode) => {
     const ids = node.type === 'scene' ? [node.id] : sceneIds(node.children);
-    focusLater('[data-add-scene]', true);
     await flushPendingSave(); // so the trashed copy holds the latest text
+    // A save that failed is still pending: keep the scene, and its text, open.
+    if (ids.some((id) => pendingSaveFor(projectId, id))) return;
+    focusLater('[data-add-scene]', true);
     await actions().trash(node.id);
     if (openSceneId && ids.includes(openSceneId)) navigate(bookHref(projectId));
   };
@@ -126,9 +129,28 @@ export default function Binder({
     },
     trash: (node) => {
       setMenu(null);
-      const count = node.type === 'folder' ? sceneIds(node.children).length : 0;
-      if (count > 0) setConfirm({ node, title: ctx.titleOf(node), count });
-      else void trashNode(node);
+      const name = ctx.titleOf(node);
+      if (node.type === 'folder') {
+        const count = sceneIds(node.children).length;
+        if (count > 0) {
+          const scenes = `${count} ${count === 1 ? 'scene' : 'scenes'}`;
+          setConfirm({ node, text: `Move “${name}” and its ${scenes} to trash?` });
+          return;
+        }
+      } else {
+        // Words not yet saved count too.
+        const unsaved = pendingSaveFor(projectId, node.id);
+        const words = unsaved ? countWords(unsaved.body) : (index.find((e) => e.id === node.id)?.words ?? 0);
+        if (words > 0) {
+          setConfirm({
+            node,
+            title: 'Move this scene to the trash?',
+            text: `“${name}” has ${formatWords(words)}. You can get it back from an exported zip.`,
+          });
+          return;
+        }
+      }
+      void trashNode(node);
     },
   };
 
@@ -171,7 +193,8 @@ export default function Binder({
       <p className="binder-total">{formatWords(total)}</p>
       {confirm && (
         <ConfirmDialog
-          text={`Move “${confirm.title}” and its ${confirm.count} ${confirm.count === 1 ? 'scene' : 'scenes'} to trash?`}
+          title={confirm.title}
+          text={confirm.text}
           confirmLabel="Move to trash"
           onConfirm={() => {
             setConfirm(null);
