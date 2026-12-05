@@ -344,7 +344,7 @@ describe('GDriveProvider', () => {
     await provider.list(project);
     await provider.read(project, 'manuscript/a.md');
     expect(duplicates).toEqual([
-      { project, path: 'manuscript/a.md', keptId: newer.id, ignoredIds: [older.id] },
+      { project, path: 'manuscript/a.md', keptId: newer.id, ignoredIds: [older.id], differingTexts: ['older'] },
     ]);
 
     await expect(provider.write(project, 'manuscript/a.md', 'x', null)).rejects.toBeInstanceOf(
@@ -769,5 +769,94 @@ describe('GDriveProvider', () => {
     const project = await provider.createProject('B');
     await provider.write(project, 'project.json', '{}', null);
     expect(seen.every((u) => new URL(u).origin === 'https://www.googleapis.com')).toBe(true);
+  });
+});
+
+describe('Drive search lagging behind writes', () => {
+  function named(drive: FakeDrive, name: string) {
+    return [...drive.files.values()].filter((f) => f.name === name && !drive.isTrashed(f));
+  }
+
+  it('files it made while search lags are listed, and the next pass updates them instead of creating new ones', async () => {
+    const { provider, drive, project } = await connected();
+    drive.hideNewFilesFromSearch = true;
+    const manifest = await provider.write(project, 'project.json', '{"v":1}', null);
+    const scene = await provider.write(project, 'manuscript/a.md', 'one', null);
+
+    const listed = await provider.list(project);
+    expect(listed.map((f) => [f.path, f.revision]).sort()).toEqual([
+      ['manuscript/a.md', scene.revision],
+      ['project.json', manifest.revision],
+    ]);
+    await provider.write(project, 'manuscript/a.md', 'one two', scene.revision);
+    await provider.list(project);
+    expect(named(drive, 'a.md')).toHaveLength(1);
+    expect(named(drive, 'project.json')).toHaveLength(1);
+    expect(named(drive, 'manuscript')).toHaveLength(1);
+    expect(drive.textOf(named(drive, 'a.md')[0]!.id)).toBe('one two');
+  });
+
+  it('a fresh provider pass (cache dropped) still finds the folder it made: no second sub-folder', async () => {
+    const { provider, drive, project, clock } = await connected();
+    drive.hideNewFilesFromSearch = true;
+    await provider.write(project, 'manuscript/a.md', 'a', null);
+    clock.now += 60_000; // the per-pass folder verification has lapsed
+    await provider.list(project);
+    await provider.write(project, 'manuscript/b.md', 'b', null);
+    clock.now += 60_000;
+    await provider.write(project, 'trash/c.md', 'c', null);
+    await provider.write(project, 'trash/d.md', 'd', null);
+    expect(named(drive, 'manuscript')).toHaveLength(1);
+    expect(named(drive, 'trash')).toHaveLength(1);
+    expect((await provider.list(project)).map((f) => f.path).sort()).toEqual([
+      'manuscript/a.md',
+      'manuscript/b.md',
+      'trash/c.md',
+      'trash/d.md',
+    ]);
+  });
+
+  it('a remembered file deleted or trashed for real counts as gone', async () => {
+    const { provider, drive, project } = await connected();
+    drive.hideNewFilesFromSearch = true;
+    await provider.write(project, 'manuscript/a.md', 'a', null);
+    await provider.write(project, 'manuscript/b.md', 'b', null);
+    drive.files.delete(named(drive, 'a.md')[0]!.id);
+    named(drive, 'b.md')[0]!.trashed = true;
+    expect(await provider.list(project)).toEqual([]);
+    await expect(provider.read(project, 'manuscript/a.md')).rejects.toBeInstanceOf(FileMissingError);
+    // Gone for real: writing it again makes a new file.
+    await provider.write(project, 'manuscript/a.md', 'again', null);
+    expect(named(drive, 'a.md')).toHaveLength(1);
+  });
+
+  it('a remembered file moved out of the book counts as gone', async () => {
+    const { provider, drive, project } = await connected();
+    drive.hideNewFilesFromSearch = true;
+    await provider.write(project, 'manuscript/a.md', 'a', null);
+    named(drive, 'a.md')[0]!.parents = [MY_DRIVE_ID];
+    expect(await provider.list(project)).toEqual([]);
+  });
+
+  it('a create for a path whose remembered file is live makes no new file', async () => {
+    const { provider, drive, project } = await connected();
+    drive.hideNewFilesFromSearch = true;
+    await provider.write(project, 'manuscript/a.md', 'a', null);
+    drive.setContent(named(drive, 'a.md')[0]!.id, 'theirs');
+    await expect(provider.write(project, 'manuscript/a.md', 'mine', null)).rejects.toBeInstanceOf(ConflictError);
+    expect(named(drive, 'a.md')).toHaveLength(1);
+    expect(drive.textOf(named(drive, 'a.md')[0]!.id)).toBe('theirs');
+  });
+
+  it('a duplicate with other text is reported with that text; an identical one with none', async () => {
+    const { provider, drive, duplicates, project } = await connected();
+    await provider.write(project, 'manuscript/a.md', 'mine', null);
+    await provider.write(project, 'manuscript/b.md', 'same', null);
+    const folder = childFolder(drive, project.id, 'manuscript')!;
+    drive.addFile({ name: 'a.md', parents: [folder.id] }, 'other device');
+    drive.addFile({ name: 'b.md', parents: [folder.id] }, 'same');
+    await provider.list(project);
+    const byPath = Object.fromEntries(duplicates.map((d) => [d.path, d.differingTexts]));
+    expect(byPath).toEqual({ 'manuscript/a.md': ['mine'], 'manuscript/b.md': [] });
   });
 });

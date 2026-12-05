@@ -581,6 +581,21 @@ describe('ProjectStore sync support', () => {
     expect(trash[0]!.text).toContain('title: One (this device)');
   });
 
+  it('keepDuplicateCopy keeps a Drive duplicate in the trash unless the book already holds its words', async () => {
+    const { store } = await fresh();
+    const { m, s } = await bookWithScene(store);
+    await store.writeScene(m.id, { ...s, title: 'One' }, 'current words');
+    await store.keepDuplicateCopy(m.id, serializeSceneFile({ ...s, title: 'One' }, 'current words'));
+    expect((await store.listFiles(m.id)).filter((f) => f.path.startsWith('trash/'))).toHaveLength(0);
+    const other = serializeSceneFile({ ...s, title: 'One' }, 'words only in the duplicate');
+    await store.keepDuplicateCopy(m.id, other);
+    await store.keepDuplicateCopy(m.id, other);
+    const trash = (await store.listFiles(m.id)).filter((f) => f.path.startsWith('trash/'));
+    expect(trash).toHaveLength(1);
+    expect(trash[0]!.text).toContain('words only in the duplicate');
+    expect(trash[0]!.text).toContain('title: One (duplicate in Google Drive)');
+  });
+
   it('deleteProject removes its tombstones, conflicts and binding', async () => {
     const { store } = await fresh();
     const keep = await bookWithScene(store);

@@ -18,6 +18,12 @@ const test = base.extend<{ google: FakeGoogle }>({
 
 const SAVED = 'Saved to Google Drive';
 
+/** Screenshots for the design pass go to docs/design-pass/ only when DESIGN_PASS=1 is set. */
+async function designShot(page: Page, name: string) {
+  if (process.env.DESIGN_PASS !== '1') return;
+  await page.screenshot({ path: `docs/design-pass/${name}.png`, fullPage: true });
+}
+
 function status(page: Page) {
   return page.locator('.topbar-actions > .topbar-status:not(.error), .topbar-actions > .topbar-status-action');
 }
@@ -197,7 +203,7 @@ test('both offline, same scene edited, both back online: B shows "Needs your att
   await status(b.page).click();
   await expect(b.page.getByRole('heading', { name: 'Needs your attention' })).toBeVisible();
   await expect(b.page.getByRole('region', { name: 'Other device' })).toContainText('From the north.');
-  await b.page.screenshot({ path: 'docs/design-pass/storage-conflict.png', fullPage: true });
+  await designShot(b.page, 'storage-conflict');
   await b.page.getByRole('button', { name: 'Keep both' }).click();
   await expect(b.page.getByText('Nothing needs your attention.')).toBeVisible();
   await expect(status(b.page)).toHaveText(SAVED);
@@ -330,7 +336,7 @@ test('the storage screen fits 390 px and reads well in dark mode', async ({ goog
         expect(await lowContrast(page), `${scheme} ${width}`).toEqual([]);
         if (shot) {
           const suffix = scheme === 'dark' ? '-dark' : '';
-          await page.screenshot({ path: `docs/design-pass/${shot}-${width}${suffix}.png`, fullPage: true });
+          await designShot(page, `${shot}-${width}${suffix}`);
         }
       }
     }
@@ -518,10 +524,9 @@ test('text typed offline just before the tab closed reaches B once the device is
   await expect(b.page.getByLabel('Scene text')).toHaveText('Base. Offline words.');
 });
 
-// Defect found by this suite, not fixed here (needs a design decision, see the Task 11 report):
-// while Drive's search lags behind its writes, every pass finds no files in the book folder and
-// uploads every file again as new, so Drive fills with duplicate files and folders.
-test.fixme('a search lag right after linking does not duplicate files in Drive', async ({ google }) => {
+// Found by this suite (Task 11, fixed in ruling T11-a): while Drive's search lagged behind its
+// writes, every pass found no files in the book folder and uploaded every file again as new.
+test('a search lag right after linking does not duplicate files in Drive', async ({ google }) => {
   const a = await google.device('A');
   await newBook(a.page, 'Lag');
   await addScene(a.page, 'One', 'First scene text.');

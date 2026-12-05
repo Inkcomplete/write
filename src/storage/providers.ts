@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import { getStore } from '../app/store';
 import { InvalidProjectError, UnsupportedVersionError } from '../project/manifest';
 import type { ProviderId } from '../store/projectStore';
-import { DriveError, GDriveProvider } from './gdriveProvider';
+import { DriveError, GDriveProvider, type DuplicateReport } from './gdriveProvider';
 import { GoogleAuth, GoogleAuthRequiredError } from './googleAuth';
 import {
   LocalProvider,
@@ -78,6 +78,27 @@ export function reportDuplicate(refId: string, path: string): void {
 export function dismissDuplicate(refId: string): void {
   const { [refId]: _gone, ...rest } = useStorageNotices.getState().duplicates;
   useStorageNotices.setState({ duplicates: rest });
+}
+
+/**
+ * Drive holds two copies of a path and the one not used has other words: keep those words in the
+ * trash of the book linked to that folder (a scene file only; project.json holds no writing), then
+ * tell the writer. Answers false while no book on this device is linked to the folder yet (it is
+ * being opened), so the provider offers the copies again on its next look.
+ */
+async function keepDuplicate(report: DuplicateReport): Promise<boolean> {
+  if (report.differingTexts.length > 0 && report.path.endsWith('.md')) {
+    const store = getStore();
+    let projectId: string | null = null;
+    for (const p of await store.listProjects()) {
+      const binding = await store.getBinding(p.id);
+      if (binding?.provider === 'gdrive' && (binding.ref as { id?: string }).id === report.project.id) projectId = p.id;
+    }
+    if (!projectId) return false;
+    for (const text of report.differingTexts) await store.keepDuplicateCopy(projectId, text);
+  }
+  reportDuplicate(report.project.id, report.path);
+  return true;
 }
 
 // ---- Folder handles, kept in the book's binding ----
@@ -223,7 +244,7 @@ export function getProvider(id: ProviderId, projectId: string | null = null): St
   switch (id) {
     case 'gdrive':
       drive ??= new GDriveProvider(getGoogleAuth(), undefined, {
-        onDuplicate: (report) => reportDuplicate(report.project.id, report.path),
+        onDuplicate: keepDuplicate,
         onDiagnostic: (code) => console.info('Google Drive:', code),
       });
       return drive;

@@ -46,11 +46,17 @@ export interface DuplicateReport {
   path: string;
   keptId: string;
   ignoredIds: string[];
+  /** Texts of ignored copies that differ from the kept one (empty when every copy is identical). */
+  differingTexts: string[];
 }
 
 export interface GDriveOptions {
-  /** Called once per distinct set of duplicates (see DuplicateReport). */
-  onDuplicate?: (report: DuplicateReport) => void;
+  /**
+   * Called once per distinct set of duplicates (see DuplicateReport). When it answers `false`
+   * for a report with differing texts (the texts could not be kept yet), it is called again the
+   * next time the duplicates are seen.
+   */
+  onDuplicate?: (report: DuplicateReport) => void | boolean | Promise<void | boolean>;
   /**
    * Something worth knowing about but not an error. `generateIds-unavailable`: Drive's id
    * generator (or creating with a chosen id) did not work, so creates fall back to name lookups.
@@ -197,6 +203,18 @@ interface BookCache {
   files: Map<string, string>;
 }
 
+/**
+ * Ids this provider created or saw for a book, kept for the session (unlike BookCache, which each
+ * `list` replaces). Drive's search can lag behind its writes; a remembered id is confirmed with a
+ * files.get before anything counts as absent, so a lagging search never makes a second copy.
+ */
+interface BookMemory {
+  /** Sub-folder name → id. */
+  folders: Map<string, string>;
+  /** Path → file id. */
+  files: Map<string, string>;
+}
+
 /** One run of an operation. `trusted`: it relied on a cached folder verification. */
 interface Op {
   trusted: boolean;
@@ -219,6 +237,7 @@ export class GDriveProvider implements StorageProvider {
   private connected = false;
   private rootId: string | null = null;
   private readonly books = new Map<string, BookCache>();
+  private readonly memories = new Map<string, BookMemory>();
   /** Folder id → when Drive last confirmed it exists and is not trashed. */
   private readonly verified = new Map<string, number>();
   private readonly reported = new Set<string>();
@@ -332,6 +351,14 @@ export class GDriveProvider implements StorageProvider {
           add(child.name, child);
         }
       }
+      const memory = this.memory(project.id);
+      for (const [dir, id] of memory.folders) {
+        if ((cache.folders.get(dir) ?? []).includes(id)) continue;
+        if (await this.liveFolder(project, dir, id)) {
+          subFolders.set(id, dir);
+          cache.folders.set(dir, [...(cache.folders.get(dir) ?? []), id]);
+        }
+      }
       if (subFolders.size > 0) {
         const children = await this.search(
           `${inParents([...subFolders.keys()])} and trashed = false`,
@@ -346,14 +373,30 @@ export class GDriveProvider implements StorageProvider {
         }
       }
 
+      // Files this provider made or saw that the search missed: confirm each by id.
+      for (const [path, id] of memory.files) {
+        if (found.get(path)?.some((f) => f.id === id)) continue;
+        const { dir, name } = parsePath(path);
+        const file = await this.metadata(id);
+        const parentOk = (p: string) => (dir === null ? p === project.id : subFolders.get(p) === dir);
+        if (file && !file.trashed && file.name === name && isContentFile(file) && file.parents?.some(parentOk)) {
+          add(path, file);
+        } else {
+          memory.files.delete(path);
+        }
+      }
+
       const files: RemoteFile[] = [];
       for (const [path, candidates] of found) {
-        const file = this.pick(project, path, candidates);
+        const file = await this.pick(project, path, candidates);
         cache.files.set(path, file.id);
+        memory.files.set(path, file.id);
         files.push({ path, revision: revisionOf(file), modified: file.modifiedTime });
       }
-      for (const ids of cache.folders.values()) {
-        for (const id of ids.sort()) this.verified.set(id, this.now());
+      for (const [dir, ids] of cache.folders) {
+        ids.sort();
+        for (const id of ids) this.verified.set(id, this.now());
+        if (!memory.folders.has(dir)) memory.folders.set(dir, ids[0]!);
       }
       this.books.set(project.id, cache);
       return files;
@@ -438,6 +481,7 @@ export class GDriveProvider implements StorageProvider {
       if (!written.headRevisionId) written = (await this.metadata(written.id)) ?? written;
       this.pendingCreates.delete(key);
       this.cache(project.id).files.set(path, written.id);
+      this.memory(project.id).files.set(path, written.id);
       return { revision: revisionOf(written) };
     });
   }
@@ -461,6 +505,7 @@ export class GDriveProvider implements StorageProvider {
         [404],
       );
       this.cache(project.id).files.delete(path);
+      this.memory(project.id).files.delete(path);
     });
   }
 
@@ -605,6 +650,7 @@ export class GDriveProvider implements StorageProvider {
     if (!response.ok) throw await this.failure(response);
     const folder = (await response.json()) as DriveFile;
     this.cache(project.id).folders.set(dir, [folder.id]);
+    this.memory(project.id).folders.set(dir, folder.id);
     this.verified.set(folder.id, this.now());
     return folder.id;
   }
@@ -625,10 +671,31 @@ export class GDriveProvider implements StorageProvider {
     const found = await this.search(
       `${quote(project.id)} in parents and name = ${quote(dir)} and mimeType = ${quote(FOLDER_MIME)} and trashed = false`,
     );
-    const ids = found.map((f) => f.id).sort();
+    const ids = found.map((f) => f.id);
+    // The search may lag behind a folder this provider made or saw: confirm that one by id.
+    const remembered = this.memory(project.id).folders.get(dir);
+    if (remembered && !ids.includes(remembered) && (await this.liveFolder(project, dir, remembered))) {
+      ids.push(remembered);
+    }
+    ids.sort();
     for (const id of ids) this.verified.set(id, this.now());
     this.cache(project.id).folders.set(dir, ids);
+    if (ids.length > 0 && !remembered) this.memory(project.id).folders.set(dir, ids[0]!);
     return ids;
+  }
+
+  /** Whether the remembered sub-folder `id` is still the book's live `dir`; forgets it if not. */
+  private async liveFolder(project: ProjectRef, dir: string, id: string): Promise<boolean> {
+    const folder = await this.metadata(id);
+    const live =
+      !!folder &&
+      !folder.trashed &&
+      folder.mimeType === FOLDER_MIME &&
+      folder.name === dir &&
+      !!folder.parents?.includes(project.id);
+    const memory = this.memory(project.id);
+    if (!live && memory.folders.get(dir) === id) memory.folders.delete(dir);
+    return live;
   }
 
   private createFolderRequest(
@@ -711,7 +778,8 @@ export class GDriveProvider implements StorageProvider {
     expectAbsent: boolean,
   ): Promise<DriveFile | null> {
     const cache = this.cache(project.id);
-    const cachedId = cache.files.get(path);
+    const memory = this.memory(project.id);
+    const cachedId = cache.files.get(path) ?? memory.files.get(path);
     const parents = dir === null ? [project.id] : await this.subFolderIds(project, dir, op);
     if (parents.length === 0) {
       if (!expectAbsent) this.stale(op);
@@ -726,10 +794,13 @@ export class GDriveProvider implements StorageProvider {
         file.name === name &&
         file.parents?.some((p) => parents.includes(p))
       ) {
+        cache.files.set(path, file.id);
+        memory.files.set(path, file.id);
         return file;
       }
       if (!expectAbsent) this.stale(op);
       cache.files.delete(path);
+      if (memory.files.get(path) === cachedId) memory.files.delete(path);
     }
     const candidates = (
       await this.search(`${inParents(parents)} and name = ${quote(name)} and trashed = false`)
@@ -738,22 +809,32 @@ export class GDriveProvider implements StorageProvider {
       if (!expectAbsent) this.stale(op);
       return null;
     }
-    const file = this.pick(project, path, candidates);
+    const file = await this.pick(project, path, candidates);
     cache.files.set(path, file.id);
+    memory.files.set(path, file.id);
     return file;
   }
 
-  /** The most recently modified of files sharing a path; reports the others once. */
-  private pick(project: ProjectRef, path: string, candidates: DriveFile[]): DriveFile {
+  /**
+   * The most recently modified of files sharing a path; reports the others once, with the texts
+   * of those that differ from the kept one, so the caller can keep them for the writer.
+   */
+  private async pick(project: ProjectRef, path: string, candidates: DriveFile[]): Promise<DriveFile> {
     const [kept, ...ignored] = [...candidates].sort(newestFirst) as [DriveFile, ...DriveFile[]];
-    if (ignored.length > 0) {
-      const ignoredIds = ignored.map((f) => f.id).sort();
-      const key = JSON.stringify([project.id, path, kept.id, ignoredIds]);
-      if (!this.reported.has(key)) {
-        this.reported.add(key);
-        this.options.onDuplicate?.({ project, path, keptId: kept.id, ignoredIds });
-      }
+    if (ignored.length === 0) return kept;
+    const ignoredIds = ignored.map((f) => f.id).sort();
+    const key = JSON.stringify([project.id, path, kept.id, ignoredIds]);
+    if (this.reported.has(key)) return kept;
+    const differingTexts: string[] = [];
+    let keptText: string | null | undefined;
+    for (const file of ignored) {
+      if (file.md5Checksum && file.md5Checksum === kept.md5Checksum && file.size === kept.size) continue;
+      keptText ??= await this.download(kept);
+      const text = await this.download(file);
+      if (text !== null && text !== keptText && !differingTexts.includes(text)) differingTexts.push(text);
     }
+    const handled = await this.options.onDuplicate?.({ project, path, keptId: kept.id, ignoredIds, differingTexts });
+    if (handled !== false || differingTexts.length === 0) this.reported.add(key);
     return kept;
   }
 
@@ -825,6 +906,15 @@ export class GDriveProvider implements StorageProvider {
       pageToken = page.nextPageToken;
     } while (pageToken);
     return files;
+  }
+
+  private memory(bookId: string): BookMemory {
+    let memory = this.memories.get(bookId);
+    if (!memory) {
+      memory = { folders: new Map(), files: new Map() };
+      this.memories.set(bookId, memory);
+    }
+    return memory;
   }
 
   private cache(bookId: string): BookCache {

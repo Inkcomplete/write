@@ -5,6 +5,8 @@ import { AuthRequiredError, OfflineError, type ProjectRef } from '../storage/typ
 import { serializeSceneFile } from '../project/sceneFile';
 import { moveNode, sceneIds } from '../project/binder';
 import type { SceneMeta } from '../project/types';
+import { GDriveProvider } from '../storage/gdriveProvider';
+import { fakeDrive } from '../storage/testing/fakeDrive';
 import { AlreadyHereError, linkProject, openRemoteProject, syncOnce } from './syncEngine';
 
 /** Settles a conflict as the writer would, after being shown its current versions. */
@@ -968,3 +970,70 @@ async function convergeRun(seed: number): Promise<string | null> {
 async function disarm(d: Device): Promise<void> {
   await d.provider.listProjects().catch(() => undefined);
 }
+
+describe('over Google Drive while one device’s search lags', () => {
+  /** A on one GDriveProvider, B on another, one fake Drive; B's listings leave out `hidden` ids. */
+  async function driveDevices() {
+    const drive = fakeDrive();
+    const hidden = new Set<string>();
+    const lagging: typeof fetch = async (input, init) => {
+      const response = await drive.fetch(input, init);
+      const url = new URL(new Request(input, init).url);
+      if ((init?.method ?? 'GET') !== 'GET' || url.pathname !== '/drive/v3/files' || !response.ok) return response;
+      const page = (await response.json()) as { files?: Array<{ id: string }> };
+      page.files = page.files?.filter((f) => !hidden.has(f.id));
+      return new Response(JSON.stringify(page), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+    const make = async (fetchImpl: typeof fetch) => {
+      const store = new ProjectStore(`drive-lag-${Date.now()}-${n++}`);
+      await store.open();
+      const provider = new GDriveProvider(drive.auth(), fetchImpl, { sleep: async () => {} });
+      await provider.connect();
+      return { store, provider };
+    };
+    const A = await make(drive.fetch);
+    const B = await make(lagging);
+    const m = await A.store.createProject('Lagging', 'novel');
+    const scene = await A.store.createScene(m.id, null, 'One');
+    await A.store.writeScene(m.id, scene, 'Older words.');
+    const ref = (await linkProject(A.store, A.provider, m.id)).ref;
+    await openRemoteProject(B.store, B.provider, ref);
+    const path = `manuscript/${scene.id}.md`;
+    const copies = () => [...drive.files.values()].filter((f) => f.name === `${scene.id}.md` && !drive.isTrashed(f));
+    return { drive, hidden, A, B, id: m.id, scene, path, copies };
+  }
+
+  it('B, with no edit of its own, does not upload its older text over A’s newer edit', async () => {
+    const { hidden, A, B, id, scene, copies } = await driveDevices();
+    await A.store.writeScene(id, scene, 'Newer words from A.');
+    await syncOnce(A.store, A.provider, id);
+    for (const f of copies()) hidden.add(f.id);
+
+    await syncOnce(B.store, B.provider, id);
+    hidden.clear();
+    await syncOnce(B.store, B.provider, id);
+    await syncOnce(A.store, A.provider, id);
+    expect(copies()).toHaveLength(1);
+    expect((await A.store.readScene(id, scene.id)).body).toBe('Newer words from A.');
+    expect((await B.store.readScene(id, scene.id)).body).toBe('Newer words from A.');
+  });
+
+  it('B, with its own edit, gets a conflict instead of a second file that wins as newest', async () => {
+    const { drive, hidden, A, B, id, scene, path, copies } = await driveDevices();
+    await A.store.writeScene(id, scene, 'Newer words from A.');
+    await syncOnce(A.store, A.provider, id);
+    await B.store.writeScene(id, scene, 'B edited the older words.');
+    for (const f of copies()) hidden.add(f.id);
+
+    await syncOnce(B.store, B.provider, id);
+    hidden.clear();
+    await syncOnce(B.store, B.provider, id);
+    await syncOnce(A.store, A.provider, id);
+    expect(copies()).toHaveLength(1);
+    expect(drive.textOf(copies()[0]!.id)).toContain('Newer words from A.');
+    expect((await A.store.readScene(id, scene.id)).body).toBe('Newer words from A.');
+    const conflict = (await B.store.listConflicts(id)).find((c) => c.path === path);
+    expect(conflict?.localText).toContain('B edited the older words.');
+    expect(conflict?.remoteText).toContain('Newer words from A.');
+  });
+});

@@ -390,6 +390,21 @@ export class ProjectStore {
     });
   }
 
+  /**
+   * Keeps the text of a duplicate file found in Google Drive (one not used) as a new trash entry
+   * ("<title> (duplicate in Google Drive)"), unless a file of the book already holds the same words.
+   */
+  async keepDuplicateCopy(projectId: string, text: string): Promise<void> {
+    const { db } = this;
+    await this.tx('rw', [db.files, db.sceneIndex], async () => {
+      const rows = await db.files.where('projectId').equals(projectId).toArray();
+      const { body } = parseSceneFile(text);
+      const scene = (path: string) => path.startsWith(TRASH) || path.startsWith('manuscript/');
+      if (rows.some((r) => scene(r.path) && parseSceneFile(r.text).body === body)) return;
+      await this.addTrashCopy(projectId, text, 'duplicate in Google Drive');
+    });
+  }
+
   async clearConflict(projectId: string, path: string): Promise<void> {
     await this.db.conflicts.delete([projectId, path]);
   }

@@ -141,12 +141,50 @@ describe('duplicate notices', () => {
     const drive = getProvider('gdrive') as unknown as {
       options: { onDuplicate(r: unknown): void; onDiagnostic(c: string): void };
     };
-    drive.options.onDuplicate({ project: { id: 'ref-2', title: 'T' }, path: 'project.json', keptId: 'a', ignoredIds: ['b'] });
+    drive.options.onDuplicate({ project: { id: 'ref-2', title: 'T' }, path: 'project.json', keptId: 'a', ignoredIds: ['b'], differingTexts: [] });
     drive.options.onDiagnostic('generateIds-unavailable');
     expect(useStorageNotices.getState().duplicates['ref-2']).toBe(
       'Google Drive holds two copies of project.json. Inkcomplete uses the newer one.',
     );
     expect(info).toHaveBeenCalledWith('Google Drive:', 'generateIds-unavailable');
+  });
+});
+
+describe('Drive duplicates with other text', () => {
+  type Handler = (r: unknown) => Promise<boolean | void> | boolean | void;
+  const handler = () => (getProvider('gdrive') as unknown as { options: { onDuplicate: Handler } }).options.onDuplicate;
+  const trashTexts = async (id: string) =>
+    (await store.listFiles(id)).filter((f) => f.path.startsWith('trash/')).map((f) => f.text);
+
+  it('keeps the other text in the bound book’s trash and says so', async () => {
+    const m = await store.createProject('Dup', 'novel');
+    const s = await store.createScene(m.id, null, 'One');
+    await store.setBinding(m.id, 'gdrive', { id: 'ref-3', title: 'Dup' });
+    const other = `---\nid: ${s.id}\ntitle: One\n---\nOnly in the other copy.`;
+    const handled = await handler()({
+      project: { id: 'ref-3', title: 'Dup' },
+      path: `manuscript/${s.id}.md`,
+      keptId: 'a',
+      ignoredIds: ['b'],
+      differingTexts: [other],
+    });
+    expect(handled).toBe(true);
+    const trash = await trashTexts(m.id);
+    expect(trash).toHaveLength(1);
+    expect(trash[0]).toContain('Only in the other copy.');
+    expect(trash[0]).toContain('(duplicate in Google Drive)');
+    expect(useStorageNotices.getState().duplicates['ref-3']).toBeDefined();
+  });
+
+  it('answers false while no book on this device is linked to that folder, so it is offered again', async () => {
+    const handled = await handler()({
+      project: { id: 'ref-unbound', title: 'X' },
+      path: 'manuscript/abcdefabcdef.md',
+      keptId: 'a',
+      ignoredIds: ['b'],
+      differingTexts: ['---\ntitle: X\n---\nWords.'],
+    });
+    expect(handled).toBe(false);
   });
 });
 
