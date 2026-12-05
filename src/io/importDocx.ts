@@ -66,10 +66,12 @@ function collect(parent: Element, out: Block[]): void {
       collect(el, out); // lists, tables, quotes: read the paragraphs inside
       continue;
     }
-    const text = inline(el).replace(/\s+/g, ' ').trim();
+    // Only ordinary white space: U+00A0, U+202F and friends are deliberate (« mot », Bonjour !).
+    const text = inline(el).replace(/[ \t\r\n]+/g, ' ').replace(/^ | $/g, '');
+    const blank = !/\S/.test(text); // a paragraph of only (non-breaking) spaces is empty
     if (tag === 'h1' || tag === 'h2') out.push({ kind: tag, text });
-    else if (text && BREAK_TEXT.test((el.textContent ?? '').trim()) && tag === 'p') out.push({ kind: 'break', text: '' });
-    else if (text) out.push({ kind: 'p', text });
+    else if (!blank && BREAK_TEXT.test((el.textContent ?? '').trim()) && tag === 'p') out.push({ kind: 'break', text: '' });
+    else if (!blank) out.push({ kind: 'p', text });
   }
 }
 

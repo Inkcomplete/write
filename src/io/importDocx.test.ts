@@ -73,3 +73,13 @@ describe('inline emphasis survives the editor parser', () => {
     expect(parse('2*3 and a_b and *x*')).toEqual([{ type: 'text', text: '2*3 and a_b and *x*' }]);
   });
 });
+
+describe('non-breaking spaces', () => {
+  it('keeps U+00A0 and U+202F (French punctuation), collapsing only ordinary white space', () => {
+    const html = '<p>« mot »  et\n\tBonjour !</p>';
+    expect(htmlToBlocks(html)).toEqual([{ kind: 'p', text: '« mot » et Bonjour !' }]);
+  });
+  it('still drops a paragraph of only spaces', () => {
+    expect(htmlToBlocks('<p>   </p><p>Text</p>')).toEqual([{ kind: 'p', text: 'Text' }]);
+  });
+});
