@@ -7,6 +7,8 @@ import { flushPendingSave, useFlushOnLeave, useSaveStatus, useSceneDraft } from 
 import { formatWords } from './format';
 import { useProject } from './useProject';
 import { holdBook } from './bookLock';
+import { recoverBook } from './unsavedJournal';
+import { getStore } from './store';
 import { navigate } from './router';
 import { sceneNumber } from '../project/binder';
 import { countWords } from '../project/wordCount';
@@ -25,6 +27,8 @@ function countLabel(body: string, meta: SceneMeta): string {
   return meta.wordTarget === null ? words : `${words} · target ${meta.wordTarget.toLocaleString('en-US')}`;
 }
 
+const RELEASE_TIMEOUT_MS = 5_000;
+
 type BookProps = { projectId: string; sceneId: string | null };
 
 /**
@@ -38,10 +42,25 @@ export default function ProjectView({ projectId, sceneId }: BookProps) {
   useEffect(() => {
     const hold = holdBook(projectId);
     let live = true;
-    void hold.granted.then((granted) => live && setLock({ projectId, granted }));
+    void hold.granted
+      .then(async (granted) => {
+        if (granted) {
+          // Text journalled while another tab held this book was skipped at
+          // start; apply it now, before any scene is read. Own saves land first.
+          await flushPendingSave();
+          await recoverBook(getStore(), projectId).catch((e: unknown) => console.error(e));
+        }
+        return granted;
+      })
+      .then((granted) => live && setLock({ projectId, granted }));
     return () => {
       live = false;
-      void flushPendingSave().finally(hold.release);
+      // Let go once the last saves land, or after 5 s if they never settle.
+      const timer = setTimeout(hold.release, RELEASE_TIMEOUT_MS);
+      void flushPendingSave().finally(() => {
+        clearTimeout(timer);
+        hold.release();
+      });
     };
   }, [projectId, attempt]);
 

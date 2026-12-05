@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { JOURNAL_PREFIX, journalDrop, journalEdit, journalSaved, recoverUnsaved } from './unsavedJournal';
+import { JOURNAL_PREFIX, journalDrop, journalEdit, journalSaved, recoverBook, recoverUnsaved } from './unsavedJournal';
 import { ProjectStore } from '../store/projectStore';
 import { setBookLocks } from './bookLock';
 import { memoryLocks } from './testing';
@@ -176,5 +176,17 @@ describe('unsaved journal', () => {
     expect(entry(meta.id)).toBeNull();
     expect((await store.readScene(other, theirs.id)).body).toBe('');
     expect(localStorage.getItem(keyFor(theirs.id, other))).toBe(open);
+  });
+  it('recoverBook applies only that book\'s entries', async () => {
+    const other = (await store.createProject('Other', 'novel')).id;
+    const theirs = await store.createScene(other, null, 'B');
+    const at = later(meta.updated, 60_000);
+    localStorage.setItem(keyFor(meta.id), JSON.stringify({ meta, body: 'Mine.', at, token: 'x' }));
+    const kept = JSON.stringify({ meta: theirs, body: 'Theirs.', at, token: 'y' });
+    localStorage.setItem(keyFor(theirs.id, other), kept);
+    expect(await recoverBook(store, pid)).toBe(1);
+    expect((await store.readScene(pid, meta.id)).body).toBe('Mine.');
+    expect(entry(meta.id)).toBeNull();
+    expect(localStorage.getItem(keyFor(theirs.id, other))).toBe(kept);
   });
 });

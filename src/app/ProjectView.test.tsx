@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { flushPendingSave } from './ProjectView';
 import { addScene, findEditor, freshStore, memoryLocks, openApp, typeAtEnd, typeText } from './testing';
 import { setBookLocks } from './bookLock';
+import { JOURNAL_PREFIX } from './unsavedJournal';
 import { bookHref } from './router';
 import { useProject } from './useProject';
 import { pendingSaveFor } from './autosave';
@@ -576,5 +577,63 @@ describe('one tab per book', () => {
     await screen.findByLabelText('Book title');
     await vi.waitFor(() => expect(locks.held.size).toBe(0));
     expect((await store.readScene(pid, id)).body).toBe('Last words.');
+  });
+
+  it('text journalled for a book that was open in another tab at start is recovered once this tab opens it', async () => {
+    const locks = memoryLocks();
+    setBookLocks(locks);
+    const id = await addScene(store, pid, null, 'A', 'Older.');
+    const meta = (await store.readScene(pid, id)).meta;
+    const key = `${JOURNAL_PREFIX}${pid}/${id}`;
+    const at = new Date(Date.parse(meta.updated) + 60_000).toISOString();
+    localStorage.setItem(key, JSON.stringify({ meta, body: 'Cut off while closing.', at, token: 'gone:1' }));
+    locks.held.add(`inkcomplete:book:${pid}`); // the closing tab still holds the book
+    openApp(bookHref(pid, id));
+    await screen.findByRole('heading', { name: 'This book is open in another tab' });
+    expect(localStorage.getItem(key)).not.toBeNull(); // skipped at start
+    locks.held.delete(`inkcomplete:book:${pid}`);
+    const calls: string[] = [];
+    const read = store.readScene.bind(store);
+    const write = store.writeScene.bind(store);
+    vi.spyOn(store, 'readScene').mockImplementation((...a) => (calls.push('read'), read(...a)));
+    vi.spyOn(store, 'writeScene').mockImplementation((...a) => (calls.push('write'), write(...a)));
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    const { box } = await findEditor();
+    expect(box).toHaveTextContent('Cut off while closing.');
+    expect(box).not.toHaveTextContent('Older.');
+    expect(localStorage.getItem(key)).toBeNull();
+    // Recovery reads and writes the scene; the view reads it only after that.
+    expect(calls.slice(0, 2)).toEqual(['read', 'write']);
+    expect(calls.slice(2)).not.toContain('write');
+    expect(calls.length).toBeGreaterThan(2);
+  });
+
+  it('a book with no journal entries opens as before', async () => {
+    const locks = memoryLocks();
+    setBookLocks(locks);
+    const id = await addScene(store, pid, null, 'A', 'Stored.');
+    const write = vi.spyOn(store, 'writeScene');
+    openApp(bookHref(pid, id));
+    expect((await findEditor()).box).toHaveTextContent('Stored.');
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('lets go of the book after 5 seconds if its last save never finishes', async () => {
+    const locks = memoryLocks();
+    setBookLocks(locks);
+    const id = await addScene(store, pid, null, 'A');
+    openApp(bookHref(pid, id));
+    const { editor } = await findEditor();
+    fakeTimeouts();
+    vi.spyOn(store, 'writeScene').mockReturnValue(new Promise<void>(() => {})); // hangs
+    typeText(editor, 'Stuck.');
+    act(() => {
+      location.hash = '#/';
+    });
+    await vi.waitFor(() => expect(screen.getByLabelText('Book title')).toBeVisible());
+    await advance(4_900);
+    expect(locks.held.has(`inkcomplete:book:${pid}`)).toBe(true);
+    await advance(200);
+    expect(locks.held.size).toBe(0);
   });
 });

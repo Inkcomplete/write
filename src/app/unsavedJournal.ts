@@ -124,17 +124,8 @@ export function journalDrop(projectId: string, sceneId: string): void {
  * scenes changed.
  */
 export async function recoverUnsaved(store: ProjectStore): Promise<number> {
-  const keys =
-    attempt((s) => {
-      const found: string[] = [];
-      for (let i = 0; i < s.length; i++) {
-        const k = s.key(i);
-        if (k?.startsWith(JOURNAL_PREFIX)) found.push(k);
-      }
-      return found;
-    }) ?? [];
   const byBook = new Map<string, string[]>();
-  for (const key of keys) {
+  for (const key of journalKeys()) {
     const projectId = key.slice(JOURNAL_PREFIX.length).split('/')[0] ?? '';
     byBook.set(projectId, [...(byBook.get(projectId) ?? []), key]);
   }
@@ -151,6 +142,32 @@ export async function recoverUnsaved(store: ProjectStore): Promise<number> {
     }
   }
   return recovered;
+}
+
+/**
+ * Applies one book's journal entries, as recoverUnsaved does. For a book
+ * skipped at start because another tab held it: call once this tab holds the
+ * book, before any of its scenes is read. Returns how many scenes changed.
+ */
+export async function recoverBook(store: ProjectStore, projectId: string): Promise<number> {
+  let recovered = 0;
+  for (const key of journalKeys()) {
+    if (key.startsWith(`${JOURNAL_PREFIX}${projectId}/`) && (await recoverEntry(store, key))) recovered++;
+  }
+  return recovered;
+}
+
+function journalKeys(): string[] {
+  return (
+    attempt((s) => {
+      const found: string[] = [];
+      for (let i = 0; i < s.length; i++) {
+        const k = s.key(i);
+        if (k?.startsWith(JOURNAL_PREFIX)) found.push(k);
+      }
+      return found;
+    }) ?? []
+  );
 }
 
 /** Applies one entry if it is newer than the stored scene. Resolves true if the scene changed. */
