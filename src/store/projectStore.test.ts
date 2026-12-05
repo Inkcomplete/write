@@ -137,6 +137,36 @@ describe('ProjectStore', () => {
     await expect(store.readScene(m.id, 'nothere')).rejects.toBeInstanceOf(NotFoundError);
   });
 
+  it('writeScene after trash rejects and leaves no ghost scene', async () => {
+    const { store } = await fresh();
+    const m = await store.createProject('P', 'novel');
+    const s = await store.createScene(m.id, null, 'S');
+    await store.trash(m.id, s.id);
+    await expect(store.writeScene(m.id, s, 'late save')).rejects.toBeInstanceOf(NotFoundError);
+    expect((await store.listFiles(m.id)).filter((f) => f.path.startsWith('manuscript/'))).toEqual([]);
+    expect(await store.sceneIndex(m.id)).toEqual([]);
+  });
+
+  it('writeScene after deleteProject rejects and leaves nothing behind', async () => {
+    const { store } = await fresh();
+    const m = await store.createProject('P', 'novel');
+    const s = await store.createScene(m.id, null, 'S');
+    await store.deleteProject(m.id);
+    await expect(store.writeScene(m.id, s, 'late save')).rejects.toBeInstanceOf(NotFoundError);
+    expect(await store.listFiles(m.id)).toEqual([]);
+    expect(await store.sceneIndex(m.id)).toEqual([]);
+    expect(await store.listProjects()).toEqual([]);
+  });
+
+  it('createScene with an unknown parent rolls back completely', async () => {
+    const { store } = await fresh();
+    const m = await store.createProject('P', 'novel');
+    await expect(store.createScene(m.id, 'nofolder1234', 'S')).rejects.toBeInstanceOf(NotFoundError);
+    expect((await store.listFiles(m.id)).map((f) => f.path)).toEqual(['project.json']);
+    expect(await store.sceneIndex(m.id)).toEqual([]);
+    expect((await store.loadManifest(m.id)).binder).toEqual([]);
+  });
+
   it('open rejects with StorageUnavailableError when IndexedDB fails', async () => {
     vi.spyOn(indexedDB, 'open').mockImplementation(() => {
       throw new Error('denied');

@@ -145,6 +145,11 @@ export class ProjectStore {
   async writeScene(projectId: string, meta: SceneMeta, body: string): Promise<void> {
     const stamped = { ...meta, updated: now() };
     await this.db.transaction('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
+      // Refuse to resurrect a trashed scene or write into a deleted project.
+      if (!(await this.db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
+      if (!(await this.db.files.get([projectId, manuscriptPath(meta.id)]))) {
+        throw new NotFoundError(`Scene ${meta.id} not found`);
+      }
       await this.putFile(projectId, manuscriptPath(meta.id), serializeSceneFile(stamped, body));
       await this.db.projects.update(projectId, { updated: stamped.updated });
     });
