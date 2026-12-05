@@ -4,6 +4,7 @@
  * page, white panels, teal accent, IBM Plex Sans for the interface and a
  * Literata-like serif for the manuscript. No web fonts are loaded: the stacks
  * use the reference faces when installed and close system faces otherwise.
+ * The reference is light only; the dark theme below keeps its teal family.
  */
 :root {
   /* Colour */
@@ -27,6 +28,12 @@
   --danger: #a3261f;
   --danger-strong: #821e18;
   --danger-bg: #fdeceb;
+  --primary-fill: #0f6b6b;
+  --primary-hover: #0a4f4f;
+  --on-primary: #ffffff;
+  --danger-fill: #a3261f;
+  --danger-hover: #821e18;
+  --on-danger: #ffffff;
   --scrim: rgb(27 36 40 / 0.45);
   --shadow-pop: 0 6px 24px rgb(27 36 40 / 0.12), 0 1px 3px rgb(27 36 40 / 0.08);
 
@@ -49,13 +56,44 @@
   --control: 44px;
   --gap: 18px;
 
-  color-scheme: light;
+  color-scheme: light dark;
   font-family: var(--sans);
   font-size: var(--text-md);
   line-height: 1.45;
   color: var(--fg);
   background: var(--bg);
   -webkit-text-size-adjust: 100%;
+}
+
+/* Dark theme: the same teal family on a deep blue-green grey. All text is at least AA; field outlines 3:1. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111719;
+    --surface: #182023;
+    --surface-sunk: #141b1d;
+    --border: #2a3538;
+    --border-strong: #3a474a;
+    --field-border: #6e7d81;
+    --fg: #e4eae9;
+    --fg-row: #d3dbda;
+    --fg-soft: #b4c0bf;
+    --muted: #96a3a5;
+    --hover: #222c2f;
+    --accent: #5ec4bb;
+    --accent-strong: #8fdad3;
+    --accent-soft: #17393a;
+    --danger: #ff9a90;
+    --danger-strong: #ffc2ba;
+    --danger-bg: #3b1d1b;
+    --primary-fill: #5ec4bb;
+    --primary-hover: #8fdad3;
+    --on-primary: #0b1f1f;
+    --danger-fill: #f08378;
+    --danger-hover: #f5a39a;
+    --on-danger: #210b09;
+    --scrim: rgb(0 0 0 / 0.6);
+    --shadow-pop: 0 6px 24px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
+  }
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -86,10 +124,10 @@ button,
 button:hover:not(:disabled),
 .file-input:not(:disabled) + .file-button:hover { background: var(--hover); }
 button:disabled { cursor: default; opacity: 0.55; }
-.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-button.btn-primary:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
-.btn-danger { background: var(--danger); border-color: var(--danger); color: #fff; }
-button.btn-danger:hover:not(:disabled) { background: var(--danger-strong); border-color: var(--danger-strong); }
+.btn-primary { background: var(--primary-fill); border-color: var(--primary-fill); color: var(--on-primary); }
+button.btn-primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
+.btn-danger { background: var(--danger-fill); border-color: var(--danger-fill); color: var(--on-danger); }
+button.btn-danger:hover:not(:disabled) { background: var(--danger-hover); border-color: var(--danger-hover); }
 
 input, select, textarea {
   min-height: var(--control);
