@@ -227,6 +227,36 @@ describe('scene editor in the book view', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('unsaved text survives a lasting save failure across scene switches, for every scene', async () => {
+    const a = await addScene(store, pid, null, 'A', 'Alpha.');
+    const b = await addScene(store, pid, null, 'B', 'Beta.');
+    openApp(bookHref(pid, a));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const write = vi.spyOn(store, 'writeScene').mockRejectedValue(new Error('quota'));
+    typeAtEnd((await findEditor()).editor, ' One.');
+    await flush();
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not save your last changes on this device.');
+
+    await act(async () => {
+      location.hash = bookHref(pid, b);
+    });
+    await screen.findByText('Beta.');
+    typeAtEnd((await findEditor()).editor, ' Two.');
+
+    await act(async () => {
+      location.hash = bookHref(pid, a);
+    });
+    // The editor shows the unsaved text, not the stale stored body.
+    await screen.findByText('Alpha. One.');
+    typeAtEnd((await findEditor()).editor, ' Three.');
+
+    write.mockRestore();
+    await flush();
+    expect((await store.readScene(pid, a)).body).toBe('Alpha. One. Three.');
+    expect((await store.readScene(pid, b)).body).toBe('Beta. Two.');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('a save into a scene trashed meanwhile is dropped quietly', async () => {
     const id = await addScene(store, pid, null, 'A', 'Alpha.');
     openApp(bookHref(pid, id));

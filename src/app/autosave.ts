@@ -13,7 +13,9 @@ interface PendingSave {
   body: string;
 }
 
-let pending: PendingSave | null = null;
+/** One record per scene (keyed by project and scene id), so no scene's unsaved text is ever dropped. */
+const pending = new Map<string, PendingSave>();
+const keyOf = (projectId: string, sceneId: string) => `${projectId}/${sceneId}`;
 let timer: ReturnType<typeof setTimeout> | null = null;
 /** Writes run one after another, so an older save can never land after a newer one. */
 let queue: Promise<void> = Promise.resolve();
@@ -27,40 +29,39 @@ async function write(save: PendingSave): Promise<void> {
   } catch (e) {
     console.error(e);
     useSaveStatus.setState({ failed: true });
-    // Keep it for the next flush unless a newer edit has replaced it.
-    pending ??= save;
+    // Keep it for the next flush unless a newer edit of that scene has replaced it.
+    const key = keyOf(save.projectId, save.meta.id);
+    if (!pending.has(key)) pending.set(key, save);
   }
 }
 
-/** Writes any pending save now. Resolves when every write so far has finished. */
+/** Writes every pending save now. Resolves when every write so far has finished. */
 export function flushPendingSave(): Promise<void> {
   if (timer !== null) clearTimeout(timer);
   timer = null;
-  const save = pending;
-  pending = null;
-  if (save) queue = queue.then(() => write(save));
+  const saves = [...pending.values()];
+  pending.clear();
+  for (const save of saves) queue = queue.then(() => write(save));
   return queue;
 }
 
-/** Replaces the pending save with this snapshot and restarts the delay. */
+/** Replaces the scene's pending save with this snapshot and restarts the delay. */
 export function scheduleSave(save: PendingSave): void {
-  if (pending && (pending.meta.id !== save.meta.id || pending.projectId !== save.projectId)) {
-    void flushPendingSave();
-  }
-  pending = save;
+  pending.set(keyOf(save.projectId, save.meta.id), save);
   if (timer !== null) clearTimeout(timer);
   timer = setTimeout(() => void flushPendingSave(), SAVE_DELAY_MS);
 }
 
-export function hasPendingSave(sceneId: string): boolean {
-  return pending?.meta.id === sceneId;
+/** The unsaved snapshot of a scene, if a save for it is waiting (or has failed). */
+export function pendingSaveFor(projectId: string, sceneId: string): { meta: SceneMeta; body: string } | null {
+  return pending.get(keyOf(projectId, sceneId)) ?? null;
 }
 
 /** Test-only: forget pending work between tests. */
 export function resetAutosave(): void {
   if (timer !== null) clearTimeout(timer);
   timer = null;
-  pending = null;
+  pending.clear();
   queue = Promise.resolve();
   useSaveStatus.setState({ failed: false });
 }
@@ -92,9 +93,10 @@ export interface Draft {
 let draftVersion = 0;
 
 /**
- * The open scene as the writer is editing it. It is replaced from the store
- * only when a different scene opens, or when the same scene is loaded again
- * with no edit waiting to be saved; a store refresh after a save leaves it alone.
+ * The open scene as the writer is editing it. It is replaced only when a
+ * different scene opens, or when the same scene is loaded again with no edit
+ * waiting to be saved; a store refresh after a save leaves it alone. A scene
+ * with unsaved text opens from that text, not from the store.
  */
 export function useSceneDraft(projectId: string) {
   const scene = useProject((s) => s.scene);
@@ -104,8 +106,12 @@ export function useSceneDraft(projectId: string) {
 
   if (scene !== seen) {
     setSeen(scene);
-    if (scene && !(draft?.meta.id === scene.meta.id && hasPendingSave(scene.meta.id))) {
-      setDraft({ meta: scene.meta, body: scene.body, key: `${scene.meta.id}:${++draftVersion}` });
+    // Unsaved text wins over the store: the draft itself if this scene is still
+    // the one being edited, else the pending record (a save may have failed).
+    const unsaved = scene && pendingSaveFor(projectId, scene.meta.id);
+    if (scene && !(unsaved && draft?.meta.id === scene.meta.id)) {
+      const source = unsaved ?? scene;
+      setDraft({ meta: source.meta, body: source.body, key: `${scene.meta.id}:${++draftVersion}` });
     } else if (!scene && draft && draft.meta.id !== openSceneId) {
       setDraft(null);
     }

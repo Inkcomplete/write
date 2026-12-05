@@ -133,6 +133,19 @@ describe('Binder', () => {
     expect(options.map((o) => o.style.paddingLeft)).toEqual(['0.5rem', '1.5rem', '1.5rem']);
   });
 
+  it('Move into… says so when there is nowhere else to go', async () => {
+    await addScene(store, pid, null, 'A');
+    await openApp(bookHref(pid));
+    const user = userEvent.setup();
+    await user.click(binder().getByRole('button', { name: 'Actions for A' }));
+    await user.click(binder().getByRole('button', { name: 'Move into…' }));
+    const group = binder().getByRole('group', { name: 'Move A into' });
+    expect(group).toHaveTextContent('No other places');
+    expect(group).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(binder().getByRole('button', { name: 'Actions for A' })).toHaveFocus();
+  });
+
   it('Escape closes Move into… without moving', async () => {
     const one = await store.createFolder(pid, null, 'One', 'chapter');
     await addScene(store, pid, one, 'A');

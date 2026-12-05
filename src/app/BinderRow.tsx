@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { useDraggable, useDroppable } from '@dnd-kit/core';
 import { bookHref } from './router';
 import type { BinderNode } from '../project/types';
@@ -138,19 +138,12 @@ function BinderRow({ node, place, count, ctx }: { node: BinderNode; place: Place
           </button>
         </div>
         {menuOpen && ctx.menuMode === 'move' && (
-          <div id={menuId} className="row-menu" role="group" aria-label={`Move ${title} into`}>
-            {ctx.destinationsFor(node, place.parentId).map((d, i) => (
-              <button
-                key={d.id ?? ''}
-                type="button"
-                autoFocus={i === 0}
-                style={{ paddingLeft: `${0.5 + d.depth}rem` }}
-                onClick={() => ctx.moveInto(node, d.id)}
-              >
-                {d.title}
-              </button>
-            ))}
-          </div>
+          <MoveIntoList
+            id={menuId}
+            title={title}
+            destinations={ctx.destinationsFor(node, place.parentId)}
+            onChoose={(dest) => ctx.moveInto(node, dest)}
+          />
         )}
         {menuOpen && ctx.menuMode === 'actions' && (
           <div id={menuId} className="row-menu">
@@ -180,6 +173,44 @@ function BinderRow({ node, place, count, ctx }: { node: BinderNode; place: Place
       </div>
       {node.type === 'folder' && <BinderList nodes={node.children} parentId={node.id} ctx={ctx} />}
     </li>
+  );
+}
+
+function MoveIntoList({
+  id,
+  title,
+  destinations,
+  onChoose,
+}: {
+  id: string;
+  title: string;
+  destinations: Destination[];
+  onChoose(dest: string | null): void;
+}) {
+  const empty = useRef<HTMLDivElement>(null);
+  useEffect(() => empty.current?.focus(), []);
+  if (destinations.length === 0) {
+    // Nothing to choose: focus the group itself so Escape still reaches the menu.
+    return (
+      <div ref={empty} id={id} className="row-menu" role="group" aria-label={`Move ${title} into`} tabIndex={-1}>
+        <p className="muted">No other places</p>
+      </div>
+    );
+  }
+  return (
+    <div id={id} className="row-menu" role="group" aria-label={`Move ${title} into`}>
+      {destinations.map((d, i) => (
+        <button
+          key={d.id ?? ''}
+          type="button"
+          autoFocus={i === 0}
+          style={{ paddingLeft: `${0.5 + d.depth}rem` }}
+          onClick={() => onChoose(d.id)}
+        >
+          {d.title}
+        </button>
+      ))}
+    </div>
   );
 }
 
