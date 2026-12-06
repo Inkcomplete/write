@@ -37,7 +37,7 @@ test('a section holds scenes (numbered 1.1.2) and a note page stays out of the n
 
   // The scene header names the section.
   await binder(page).getByRole('link', { name: 'Noon' }).click();
-  await expect(page.getByText('Chapter 1 · Section 1 · Scene 2')).toBeVisible();
+  await expect(page.getByText('Chapter 1 · Section 1.2 · Scene 2')).toBeVisible();
 
   // Turn Dawn into a note page: marked, not counted in the total, text kept.
   await binder(page).getByRole('button', { name: 'Actions for Dawn' }).click();
@@ -46,7 +46,7 @@ test('a section holds scenes (numbered 1.1.2) and a note page stays out of the n
   await expect(binder(page).getByText('6 words')).toBeVisible();
   await binder(page).getByRole('link', { name: 'Note page Dawn' }).click();
   await expect(page.getByText('Note page · not part of the book.')).toBeVisible();
-  await expect(page.getByRole('textbox', { name: 'Scene text' })).toContainText('A b c.');
+  await expect(page.getByRole('textbox', { name: 'Note page text' })).toContainText('A b c.');
 
   // A new note page at the top level opens in the same editor.
   await binder(page).getByRole('button', { name: 'Add note page' }).click();

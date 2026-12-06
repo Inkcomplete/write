@@ -301,6 +301,49 @@ describe('conflict screen', () => {
     expect(list).toHaveTextContent('Page: “Scene” on this device, “Note page” on the other device.');
   });
 
+  describe('a scene against a note page', () => {
+    /** This device has the scene (or the note page, with `localNote`); the other device has the other kind and other words. */
+    async function kindConflict(localNote: boolean) {
+      if (localNote) await store.setPageKind(pid, sceneId, 'note');
+      const local = (await store.syncSnapshot(pid)).files.find((f) => f.path === scenePath(sceneId))!;
+      const { meta } = parseSceneFile(local.text);
+      const remote = serializeSceneFile({ ...meta, page: localNote ? undefined : 'note', updated: '2026-03-02T12:00:00.000Z' }, 'Other words.');
+      await store.recordConflict(pid, scenePath(sceneId), remote, 'rev-1');
+      openApp(`#/p/${pid}/conflicts`);
+      return await screen.findByRole('article', { name: 'Low water' });
+    }
+    const trashCopies = async () =>
+      (await store.listFiles(pid)).filter((f) => f.path.startsWith('trash/')).map((f) => parseSceneFile(f.text));
+
+    it('Keep other device makes the scene a note page, and the replaced scene goes to the trash as a scene', async () => {
+      const scene = await kindConflict(false);
+      await userEvent.click(within(scene).getByRole('button', { name: 'Keep other device' }));
+      await screen.findByText('Nothing needs your attention.');
+      const kept = await store.readScene(pid, sceneId);
+      expect(kept.meta.page).toBe('note');
+      expect(kept.body).toBe('Other words.');
+      const copies = await trashCopies();
+      expect(copies.map((c) => [c.body, c.meta.page])).toContainEqual(['The river dropped.\n\nShe waited.\n\nNight came.', undefined]);
+    });
+
+    it('Keep this device keeps the note page, and the other device’s scene goes to the trash as a scene', async () => {
+      const scene = await kindConflict(true);
+      await userEvent.click(within(scene).getByRole('button', { name: 'Keep this device' }));
+      await screen.findByText('Nothing needs your attention.');
+      expect((await store.readScene(pid, sceneId)).meta.page).toBe('note');
+      expect((await store.readScene(pid, sceneId)).body).toBe('The river dropped.\n\nShe waited.\n\nNight came.');
+      expect((await trashCopies()).map((c) => [c.body, c.meta.page])).toContainEqual(['Other words.', undefined]);
+    });
+
+    it('Keep both adds the other device’s copy with its own kind, and keeps this one', async () => {
+      const scene = await kindConflict(false);
+      await userEvent.click(within(scene).getByRole('button', { name: 'Keep both' }));
+      await screen.findByText('Nothing needs your attention.');
+      const rows = await store.sceneIndex(pid);
+      expect(rows.map((r) => [r.title, r.page]).sort()).toEqual([['Low water (other device)', 'note'], ['Low water', 'text']]);
+    });
+  });
+
   it('does not claim a trash copy for a trashed scene whose two texts are identical', async () => {
     await store.trash(pid, sceneId);
     const path = `trash/${sceneId}.md`;

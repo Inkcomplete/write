@@ -45,6 +45,7 @@ export default function Binder({
   const [chosenFilter, setFilter] = useState<string | null>(null);
   // A label deleted (here or by a sync) no longer filters.
   const filter = chosenFilter !== null && labels.some((l) => l.id === chosenFilter) ? chosenFilter : null;
+  const [, setFocusTick] = useState(0);
   const nav = useRef<HTMLElement>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
@@ -81,7 +82,8 @@ export default function Binder({
   const marksOf = (node: BinderNode): Marks =>
     node.type === 'folder'
       ? { labels: node.labels ?? NONE, done: node.done === true, notes: node.labelNotes }
-      : { labels: rows.get(node.id)?.labels ?? NONE, done: rows.get(node.id)?.done === true };
+      : // A note page is not part of the book: a complete mark left on it is not shown (the file keeps it).
+        { labels: rows.get(node.id)?.labels ?? NONE, done: !notes.has(node.id) && rows.get(node.id)?.done === true };
   const usage = (labelId: string) => labelUsage(binder, index, labelId);
 
   const trashNode = async (node: BinderNode) => {
@@ -173,7 +175,7 @@ export default function Binder({
     isNote: (node) => node.type === 'scene' && notes.has(node.id),
     addSection: (parentId) => {
       setMenu(null);
-      addSection(parentId);
+      void addSection(parentId);
     },
     addNote: (parentId) => {
       setMenu(null);
@@ -226,7 +228,12 @@ export default function Binder({
     }
     return null;
   };
-  const addSection = (parentId: string | null) => void actions().addFolder(parentId, 'section');
+  const addSection = async (parentId: string) => {
+    const id = await actions().addFolder(parentId, 'section');
+    if (!id) return;
+    focusLater(`[data-row="${id}"]`, false);
+    setFocusTick((n) => n + 1); // render once more, so the pending focus is taken
+  };
   const addNote = async (parentId: string | null) => {
     void actions().openScene(null);
     const id = await actions().addScene(parentId, 'note');
@@ -258,6 +265,9 @@ export default function Binder({
     }
   };
 
+  // Add section goes into the chosen chapter (or the chapter of the chosen section), else the open
+  // scene's chapter. With none, it is off: a section is always inside a chapter.
+  const sectionParent = chapterOf(selected && findNode(binder, selected)?.node.type === 'folder' ? selected : (openSceneId ?? null));
   const total = index.reduce((sum, e) => sum + (e.page === 'note' ? 0 : e.words), 0);
 
   return (
@@ -268,7 +278,9 @@ export default function Binder({
         </button>
         <button
           type="button"
-          onClick={() => addSection(chapterOf(selected && findNode(binder, selected)?.node.type === 'folder' ? selected : (openSceneId ?? null)))}
+          disabled={sectionParent === null}
+          aria-describedby={sectionParent === null ? 'binder-section-reason' : undefined}
+          onClick={() => sectionParent !== null && void addSection(sectionParent)}
         >
           Add section
         </button>
@@ -279,6 +291,11 @@ export default function Binder({
           Add note page
         </button>
       </div>
+      {sectionParent === null && (
+        <p id="binder-section-reason" className="binder-reason">
+          Choose a chapter first.
+        </p>
+      )}
       {labels.length > 0 && (
         <div className="binder-filter">
           <label htmlFor="binder-filter">Show:</label>

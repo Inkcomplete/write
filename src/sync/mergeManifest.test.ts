@@ -900,12 +900,45 @@ describe('mergeManifest with sections', () => {
     expect(sceneIds(merged.binder).sort()).toEqual(['a', 'b']);
   });
 
-  it('a section removed on one device while the other moves a scene into it is kept with the scene', () => {
+  it('a section removed on one device while the other moves a scene into it: the section goes, the scene takes its place, and the writer is told', () => {
     const b = manifest([ch('c1', [sec('sx', []), s('a')])]);
     const l = manifest([ch('c1', [s('a')])]);
     const r = manifest([ch('c1', [sec('sx', [s('a')])])]);
-    const { merged } = mergeManifest(b, l, r);
-    expect(sceneIds(merged.binder)).toEqual(['a']);
+    const { merged, clashes } = mergeManifest(b, l, r);
+    expect(allIds(merged.binder)).not.toContain('sx');
+    expect(findNode(merged.binder, 'a')!.parentId).toBe('c1');
+    expect(clashes).toEqual([expect.stringContaining('was removed on this device. What was put in it on the other device has been kept in its place.')]);
+  });
+
+  it('a section removed on one device and renamed on the other is kept, empty, with a sentence', () => {
+    const b = manifest([ch('c1', [sec('sx', [s('a')])])]);
+    const l = manifest([ch('c1', [])]);
+    const r = manifest([ch('c1', [sec('sx', [s('a')], 'Storm')])]);
+    const { merged, clashes } = mergeManifest(b, l, r);
+    expect(findNode(merged.binder, 'sx')!.node).toMatchObject({ title: 'Storm', level: 'section' });
+    expect(clashes.join(' ')).toContain('was removed on this device but changed on the other, so it was kept.');
+    expect(allIds(merged.binder).filter((id) => id === 'a').length).toBeLessThanOrEqual(1);
+  });
+
+  it('a section moved to two different chapters stays where this device put it, with a sentence', () => {
+    const b = manifest([ch('c1', [sec('sx', [s('a')])]), ch('c2', []), ch('c3', [])]);
+    const l = manifest([ch('c1', []), ch('c2', [sec('sx', [s('a')])]), ch('c3', [])]);
+    const r = manifest([ch('c1', []), ch('c2', []), ch('c3', [sec('sx', [s('a')])])]);
+    const { merged, clashes } = mergeManifest(b, l, r);
+    expect(findNode(merged.binder, 'sx')!.parentId).toBe('c2');
+    expect(findNode(merged.binder, 'a')!.parentId).toBe('sx');
+    expect(clashes.join(' ')).toContain('was moved on both devices. It stays where this device put it.');
+  });
+
+  it('a section put into a chapter on one device while that chapter is put into the section on the other makes no cycle, and nothing is lost or doubled', () => {
+    const b = manifest([ch('c1', [sec('sx', [s('a')])]), ch('c2', [s('b')])]);
+    const l = manifest([ch('c1', []), ch('c2', [s('b'), sec('sx', [s('a')])])]); // sx into c2
+    const r = manifest([ch('c1', [sec('sx', [s('a'), ch('c2', [s('b')])])])]); // c2 into sx
+    const { merged, clashes } = mergeManifest(b, l, r);
+    const ids = allIds(merged.binder);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.sort()).toEqual(['a', 'b', 'c1', 'c2', 'sx']);
+    expect(clashes.join(' ')).toContain('could not go where the other device moved it');
   });
 });
 

@@ -228,14 +228,14 @@ describe('sections and note pages on the corkboard', () => {
     entry(id, 10, id.startsWith('note') ? { page: 'note' } : {}),
   );
 
-  it('a section’s scenes stay in their chapter’s group, numbered 2.1.3 style and named by their section', () => {
+  it('a section’s scenes stay in their chapter’s group, numbered 1.2.1 style, the section sharing the chapter’s one sequence and named by their section', () => {
     const g = corkGroups(book(), rows);
     expect(g.map((x) => x.folderId)).toEqual(['c1']);
     expect(g[0]!.scenes.map((x) => [x.id, x.number, x.section])).toEqual([
       ['a', '1.1', null],
-      ['b', '1.1.1', 'Section 1.1 · SX'],
-      ['c', '1.1.2', 'Section 1.1 · SX'],
-      ['d', '1.2', null],
+      ['b', '1.2.1', 'Section 1.2 · SX'],
+      ['c', '1.2.2', 'Section 1.2 · SX'],
+      ['d', '1.3', null],
     ]);
   });
 
@@ -261,6 +261,11 @@ describe('sections and note pages on the corkboard', () => {
     expect(g[0]!.label).toBe('Section 1');
   });
 
+  it('dropping at the end of a chapter whose last scene is in a section lands inside that section', () => {
+    const t: BinderNode[] = [f('c1', 'chapter', [s('a'), sec('sx', [s('b'), s('c')])])];
+    expect(dropTarget(t, 'a', 'c1', null)).toEqual({ parentId: 'sx', index: 2 });
+  });
+
   it('dropTarget ignores note pages: the end of a group is after its last scene', () => {
     const t: BinderNode[] = [f('c1', 'chapter', [s('a'), s('b'), s('note1')])];
     const notes = new Set(['note1']);
@@ -268,5 +273,18 @@ describe('sections and note pages on the corkboard', () => {
     // b is already the last scene of the group: the drop is where it already is.
     expect(dropTarget(t, 'b', 'c1', null, notes)).toEqual({ parentId: 'c1', index: 1 });
     expect(dropTarget(t, 'b', 'c1', null)).toEqual({ parentId: 'c1', index: 2 });
+  });
+});
+
+describe('a folder of note pages only on the corkboard', () => {
+  it('has no number in its heading and shifts none', () => {
+    const t: BinderNode[] = [
+      { id: 'r', type: 'folder', title: 'Research', level: 'chapter', children: [s('n1')] },
+      f('c1', 'chapter', [s('a')]),
+    ];
+    const g = corkGroups(t, [entry('n1', 3, { page: 'note' }), entry('a', 2)]);
+    expect(g.map((x) => [x.title, x.label])).toEqual([['Research', ''], ['C1', 'Chapter 1']]);
+    expect(groupHeading(g[0]!)).toBe('Research · 0 scenes · outline only');
+    expect(g[1]!.scenes[0]!.number).toBe('1.1');
   });
 });

@@ -193,12 +193,12 @@ function Marks({
   return (
     <>
       {complete && (
-      <div className="field-check">
-        <label>
-          <input type="checkbox" checked={meta.done === true} onChange={(e) => onChange({ done: e.target.checked || undefined })} />
-          Complete
-        </label>
-      </div>
+        <div className="field-check">
+          <label>
+            <input type="checkbox" checked={meta.done === true} onChange={(e) => onChange({ done: e.target.checked || undefined })} />
+            Complete
+          </label>
+        </div>
       )}
       <fieldset className="card-labels">
         <legend className="lbl">Labels</legend>

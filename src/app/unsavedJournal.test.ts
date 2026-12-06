@@ -95,6 +95,19 @@ describe('unsaved journal: note pages', () => {
     expect(back.meta.extra).toBeUndefined();
   });
 
+  it('an older version of the app, recovering the record, writes the page kind back into the scene file', async () => {
+    journalEdit(pid, { ...meta, page: 'note' }, 'Typed in the new version.', 1);
+    // As the step 3 app recovers (a59741e): the record's meta spread as it is, then its serializeSceneFile.
+    const record = JSON.parse(localStorage.getItem(keyFor(meta.id))!);
+    const { id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited, extra } = { ...record.meta };
+    const front = { ...extra, id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited };
+    await store.writeRawFile(pid, `manuscript/${meta.id}.md`, `---\n${stringify(front)}---\n${record.body}`);
+    const read = await store.readScene(pid, meta.id);
+    expect(read.body).toBe('Typed in the new version.');
+    expect(read.meta.page).toBe('note');
+    expect(read.meta.extra).toBeUndefined();
+  });
+
   it('a page value this version cannot read stays in extra, untouched', () => {
     journalEdit(pid, { ...meta, extra: { page: 'folio' } }, 'Typed.', 1);
     expect(journalEntry(pid, meta.id)!.meta.extra).toEqual({ page: 'folio' });

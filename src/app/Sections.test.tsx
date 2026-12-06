@@ -100,7 +100,7 @@ describe('sections in the binder', () => {
     await withSectionAndNote();
     await openBook(bookHref(pid, s2));
     await findEditor();
-    expect(await screen.findByText('Chapter 1 · Section 1 · Scene 1')).toBeVisible();
+    expect(await screen.findByText('Chapter 1 · Section 1.2 · Scene 1')).toBeVisible();
   });
 });
 
@@ -114,7 +114,7 @@ describe('note pages in the binder', () => {
     expect(m.binder.at(-1)).toMatchObject({ type: 'scene' });
     const id = (m.binder.at(-1) as { id: string }).id;
     expect((await store.readScene(pid, id)).meta).toMatchObject({ page: 'note', title: 'Untitled note' });
-    await findEditor();
+    await findEditor('Note page text');
   });
 
   it('a folder’s menu has Add note page, which adds it inside that folder', async () => {
@@ -162,7 +162,7 @@ describe('note pages in the binder', () => {
     const user = await openMenu('Low water');
     await user.click(binder().getByRole('button', { name: 'Turn into a note page' }));
     expect(await screen.findByText('Note page · not part of the book.')).toBeVisible();
-    const again = await findEditor();
+    const again = await findEditor('Note page text');
     typeAtEnd(again.editor, ' Quiet.');
     await act(() => flushPendingSave());
     const { meta, body } = await store.readScene(pid, s1);
@@ -173,7 +173,7 @@ describe('note pages in the binder', () => {
   it('an open note page shows “Note page” over the text and a card without status or complete', async () => {
     const { note } = await withSectionAndNote();
     await openBook(bookHref(pid, note));
-    await findEditor();
+    await findEditor('Note page text');
     const card = within(screen.getByRole('complementary', { name: 'Inspector' }));
     expect(card.getByText('Note page · not part of the book.')).toBeVisible();
     expect(card.queryByLabelText('Status')).toBeNull();
@@ -212,14 +212,14 @@ describe('note pages in the binder', () => {
 });
 
 describe('sections and note pages on the corkboard and the plot grid', () => {
-  it('cards in a section are numbered 1.1.1 and say which section; note pages are not cards', async () => {
+  it('cards in a section are numbered 1.2.1 and say which section; note pages are not cards', async () => {
     await withSectionAndNote();
     openApp(`#/p/${pid}/corkboard`);
     const heading = await screen.findByRole('heading', { name: /The ferry/ });
     expect(heading).toHaveTextContent('Chapter 1 · The ferry · 2 scenes · 6 words');
     const card = screen.getByRole('link', { name: 'High tide' }).closest('li')!;
-    expect(within(card).getByText('1.1.1')).toBeVisible();
-    expect(within(card).getByText('Section 1.1 · Storm')).toBeVisible();
+    expect(within(card).getByText('1.2.1')).toBeVisible();
+    expect(within(card).getByText('Section 1.2 · Storm')).toBeVisible();
     expect(within(screen.getByRole('link', { name: 'Low water' }).closest('li')!).getByText('1.1')).toBeVisible();
     expect(screen.queryByText('Plot ideas')).toBeNull();
   });
@@ -227,8 +227,99 @@ describe('sections and note pages on the corkboard and the plot grid', () => {
   it('plot grid rows are numbered with the section and leave note pages out', async () => {
     await withSectionAndNote();
     openApp(`#/p/${pid}/plot`);
-    expect(await screen.findByRole('rowheader', { name: /High tide/ })).toHaveTextContent('1.1.1');
+    expect(await screen.findByRole('rowheader', { name: /High tide/ })).toHaveTextContent('1.2.1');
     expect(screen.getByRole('rowheader', { name: /Low water/ })).toHaveTextContent('1.1');
     expect(screen.queryByText('Plot ideas')).toBeNull();
+  });
+});
+
+describe('Add section needs a chapter', () => {
+  it('is off, with its reason, when nothing is chosen and no scene is open', async () => {
+    await openBook();
+    const add = binder().getByRole('button', { name: 'Add section' });
+    expect(add).toBeDisabled();
+    expect(binder().getByText('Choose a chapter first.')).toBeVisible();
+    expect(add).toHaveAccessibleDescription('Choose a chapter first.');
+    await userEvent.setup().click(binder().getByRole('button', { name: /^The ferry/ }));
+    expect(add).toBeEnabled();
+    expect(binder().queryByText('Choose a chapter first.')).toBeNull();
+  });
+
+  it('is off when an act is chosen, and never makes a top-level section', async () => {
+    const act = await store.createFolder(pid, null, 'Part one', 'act');
+    await openBook();
+    await userEvent.setup().click(binder().getByRole('button', { name: /^Part one/ }));
+    expect(binder().getByRole('button', { name: 'Add section' })).toBeDisabled();
+    expect((await store.loadManifest(pid)).binder.some((n) => n.type === 'folder' && n.level === 'section')).toBe(false);
+    expect(act).toBeTruthy();
+  });
+
+  it('goes into the chapter of the chosen section', async () => {
+    const { sec } = await withSectionAndNote();
+    await openBook();
+    await userEvent.setup().click(binder().getByRole('button', { name: /^Storm/ }));
+    await userEvent.setup().click(binder().getByRole('button', { name: 'Add section' }));
+    await waitFor(async () => expect((await chapter()).children.filter((c) => c.type === 'folder')).toHaveLength(2));
+    expect(sec).toBeTruthy();
+  });
+
+  it('from a chapter’s menu, moves focus to the new section’s row', async () => {
+    await openBook();
+    const user = await openMenu('The ferry');
+    await user.click(menu().getByRole('button', { name: 'Add section' }));
+    const row = await binder().findByRole('button', { name: /^Untitled section/ });
+    await waitFor(() => expect(row).toHaveFocus());
+  });
+});
+
+describe('a complete mark on a note page', () => {
+  it('is not shown, not counted, and comes back when the page is a scene again', async () => {
+    await store.setDone(pid, s1, true);
+    await store.setPageKind(pid, s1, 'note');
+    await store.setDone(pid, s2, true);
+    await openBook();
+    expect(binder().getByRole('link', { name: 'Note page Low water' })).toBeVisible();
+    expect(within(binder().getByRole('link', { name: 'Note page Low water' })).queryByText('Complete')).toBeNull();
+    // Only High tide counts, and it is complete: the chapter offers its mark.
+    expect(await binder().findByRole('button', { name: 'Mark chapter as complete' })).toBeVisible();
+    expect((await store.readScene(pid, s1)).meta.done).toBe(true); // data untouched
+    const user = await openMenu('Low water');
+    await user.click(menu().getByRole('button', { name: 'Turn into a scene' }));
+    expect(await binder().findByRole('link', { name: 'Complete Low water' })).toBeVisible();
+  });
+});
+
+describe('more behaviour of sections and note pages', () => {
+  it('the assistant is off inside a note page: its tab acts as if no scene is open', async () => {
+    const { note } = await withSectionAndNote();
+    await openBook(bookHref(pid, note));
+    await findEditor('Note page text');
+    await userEvent.setup().click(screen.getByRole('tab', { name: 'Assistant' }));
+    expect(await screen.findByText('Open a scene to ask about it.')).toBeVisible();
+    cleanup();
+    openApp(bookHref(pid, s1));
+    await findEditor();
+    await userEvent.setup().click(screen.getByRole('tab', { name: 'Assistant' }));
+    expect(screen.queryByText('Open a scene to ask about it.')).toBeNull();
+  });
+
+  it('a section whose scenes are all complete offers Mark section as complete', async () => {
+    const { sec } = await withSectionAndNote();
+    await store.setDone(pid, s2, true);
+    await openBook();
+    const hint = await binder().findByRole('button', { name: 'Mark section as complete' });
+    await userEvent.setup().click(hint);
+    await waitFor(async () => expect(((await chapter()).children.find((c) => c.id === sec) as Folder).done).toBe(true));
+  });
+
+  it('moving a note page that has words to the trash asks “Move this note page to the trash?”', async () => {
+    const { note } = await withSectionAndNote();
+    await openBook();
+    const user = await openMenu('Plot ideas');
+    await user.click(menu().getByRole('button', { name: 'Move to trash' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Move this note page to the trash?')).toBeVisible();
+    expect(within(dialog).getByText(/^“Plot ideas” has 10 words\./)).toBeVisible();
+    expect(note).toBeTruthy();
   });
 });

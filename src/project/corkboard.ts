@@ -1,6 +1,6 @@
 import type { BinderNode, SceneStatus } from './types';
 import type { SceneIndexEntry } from '../store/projectStore';
-import { findNode, formatFolderNumber, formatSceneNumber } from './binder';
+import { findNode, formatFolderNumber, formatSceneNumber, notePageIds } from './binder';
 import { formatWords } from '../app/format';
 
 export interface CorkScene {
@@ -62,9 +62,7 @@ function flatten(
   return out;
 }
 
-/** The ids of the note pages in a scene index. */
-export const notePageIds = (index: readonly SceneIndexEntry[]): Set<string> =>
-  new Set(index.filter((e) => e.page === 'note').map((e) => e.id));
+export { notePageIds };
 
 /** Groups are the top-level folders; scenes loose at the top level form a first group, “No chapter”. */
 export function corkGroups(binder: BinderNode[], index: SceneIndexEntry[]): CorkGroup[] {
@@ -73,7 +71,7 @@ export function corkGroups(binder: BinderNode[], index: SceneIndexEntry[]): Cork
   const sectionOf = (parentId: string | null): string | null => {
     const parent = parentId === null ? undefined : findNode(binder, parentId)?.node;
     if (!parent || parent.type !== 'folder') return null;
-    if (parent.level === 'section') return `Section ${formatFolderNumber(binder, parent.id)} · ${parent.title}`;
+    if (parent.level === 'section') return `Section ${formatFolderNumber(binder, parent.id, notes)} · ${parent.title}`;
     return sectionOf(findNode(binder, parent.id)?.parentId ?? null);
   };
   const build = (placed: { id: string; parentId: string | null; index: number }[]): CorkScene[] =>
@@ -107,7 +105,7 @@ export function corkGroups(binder: BinderNode[], index: SceneIndexEntry[]): Cork
   for (const n of binder) {
     if (n.type !== 'folder') continue;
     const scenes = build(flatten(n.children, n.id, [], notes));
-    const num = formatFolderNumber(binder, n.id);
+    const num = formatFolderNumber(binder, n.id, notes);
     const label = n.level && num !== null ? `${n.level[0]!.toUpperCase()}${n.level.slice(1)} ${num}` : '';
     groups.push({
       folderId: n.id,

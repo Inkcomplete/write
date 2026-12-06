@@ -96,6 +96,22 @@ describe('plotRows and note pages', () => {
   });
 });
 
+describe('plotGaps and note pages', () => {
+  it('a note page in the middle of a quiet stretch neither breaks nor lengthens it', () => {
+    const t: Pick<Manifest, 'binder' | 'plotLines' | 'cells' | 'beats'> = {
+      binder: ['a', 'n', 'b', 'c', 'd'].map(s),
+      plotLines: [{ id: 'p1', title: 'Debt' }],
+      cells: { [cellKey('a', 'p1')]: 'Owes.', [cellKey('n', 'p1')]: 'A note page note.' },
+      beats: {},
+    };
+    const rows = plotRows(t, ['a', 'n', 'b', 'c', 'd'].map((id) => (id === 'n' ? { ...entry(id), page: 'note' as const } : entry(id))));
+    expect(rows.map((r) => r.sceneId)).toEqual(['a', 'b', 'c', 'd']);
+    const gaps = plotGaps(rows, t.plotLines);
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]).toMatchObject({ fromSceneId: 'b', toSceneId: 'd', count: 3, toEnd: true });
+  });
+});
+
 describe('plotGaps', () => {
   const lines = [{ id: 'p1', title: 'Debt' }];
   const ids = (n: number) => Array.from({ length: n }, (_, i) => `s${i}`);
