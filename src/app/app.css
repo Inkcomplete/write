@@ -872,10 +872,12 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .plot-noticed ul { display: flex; flex-direction: column; gap: 6px; list-style: none; padding: 0; margin: 0; }
 .plot-noticed li { padding: 8px 12px; background: var(--warn-bg); color: var(--warn-fg); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
 .plot-noticed a { color: inherit; text-decoration: underline; }
-/* A quiet stretch: a warn tint plus a diagonal hatch and a dashed edge, so colour is not the only signal. */
+/* A quiet stretch: a warn tint plus a diagonal hatch and a solid left edge, so colour is not the only signal. */
 .plot-table td.plot-gap {
   background-color: var(--warn-bg);
   background-image: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--warn-fg) 22%, transparent) 6px 7px);
   box-shadow: inset 3px 0 0 var(--warn-fg);
 }
 .plot-gap .plot-cell-btn.empty { color: var(--warn-fg); }
+/* Forced colours drop backgrounds and shadows: a dashed outline keeps the mark. */
+@media (forced-colors: active) { .plot-table td.plot-gap { outline: 2px dashed CanvasText; outline-offset: -3px; } }

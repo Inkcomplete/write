@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { BinderNode, Manifest } from './types';
 import type { SceneIndexEntry } from '../store/projectStore';
 import { createManifest, cellKey } from './manifest';
-import { plotGaps, plotRows } from './plotGrid';
+import { gapStarts, plotGaps, plotRows } from './plotGrid';
 
 const s = (id: string): BinderNode => ({ id, type: 'scene' });
 const entry = (id: string, title = `T-${id}`): SceneIndexEntry =>
@@ -110,6 +110,14 @@ describe('plotGaps', () => {
   it('counts a run of exactly three as a gap and two as not', () => {
     expect(plotGaps(make([0, 4], 5), lines).map((g) => g.count)).toEqual([3]);
     expect(plotGaps(make([0, 3], 4), lines)).toEqual([]);
+  });
+  it('at the end of the book, a trailing run of exactly three is toEnd and exactly two is not a gap', () => {
+    expect(plotGaps(make([0], 4), lines).map((g) => [g.count, g.toEnd])).toEqual([[3, true]]);
+    expect(plotGaps(make([0], 3), lines)).toEqual([]);
+  });
+  it('names the first cell of each gap with its length', () => {
+    const rows = make([0, 5]);
+    expect([...gapStarts(plotGaps(rows, lines))]).toEqual([[cellKey('s1', 'p1'), 4]]);
   });
   it('reports several gaps in one line', () => {
     expect(plotGaps(make([0, 4, 8], 12), lines).map((g) => [g.fromSceneId, g.toSceneId, g.toEnd])).toEqual([

@@ -99,3 +99,10 @@ export function gapCellKeys(rows: PlotRow[], gaps: PlotGap[]): Set<string> {
   }
   return keys;
 }
+
+/** The first cell of each gap (cellKey), with the gap's length: the one cell that says so to a screen reader. */
+export function gapStarts(gaps: PlotGap[]): Map<string, number> {
+  const starts = new Map<string, number>();
+  for (const g of gaps) starts.set(cellKey(g.fromSceneId, g.plotLineId), g.count);
+  return starts;
+}

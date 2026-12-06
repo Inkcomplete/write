@@ -4,10 +4,11 @@ import GapNotes from './GapNotes';
 import PlotCell, { CellEditor, LINE_GONE, SCENE_GONE, storedNote } from './PlotCell';
 import type { CellDraft } from './PlotCell';
 import { bookHref } from './router';
+import { plural } from './format';
 import { useProject } from './useProject';
 import { BEAT_TEMPLATES, beatTemplateOf } from '../project/beats';
 import { cellKey, splitCellKey } from '../project/manifest';
-import { gapCellKeys, plotGaps, plotRows } from '../project/plotGrid';
+import { gapCellKeys, gapStarts, plotGaps, plotRows } from '../project/plotGrid';
 import { UNTITLED_SCENE } from '../project/corkboard';
 import type { Manifest, PlotLine } from '../project/types';
 import type { SceneIndexEntry } from '../store/projectStore';
@@ -164,6 +165,7 @@ export default function PlotGrid({
   const rows = useMemo(() => plotRows(manifest, index), [manifest, index]);
   const gaps = useMemo(() => plotGaps(rows, lines), [rows, lines]);
   const quiet = useMemo(() => gapCellKeys(rows, gaps), [rows, gaps]);
+  const starts = useMemo(() => gapStarts(gaps), [rows, gaps]);
   const template = beatTemplateOf(manifest.beatTemplate);
 
   const [editing, setEditing] = useState<{ sceneId: string; plotLineId: string } | null>(null);
@@ -427,9 +429,11 @@ export default function PlotGrid({
                     {lines.map((p, ci) => {
                       const label = `${p.title}, ${name}`;
                       const here = editing?.sceneId === r.sceneId && editing.plotLineId === p.id;
+                      const key = cellKey(r.sceneId, p.id);
+                      const gapLength = starts.get(key);
                       return (
-                        <td key={p.id} className={quiet.has(cellKey(r.sceneId, p.id)) ? 'plot-cell plot-gap' : 'plot-cell'}>
-                          {quiet.has(cellKey(r.sceneId, p.id)) && <span className="sr-only">Quiet stretch</span>}
+                        <td key={p.id} className={quiet.has(key) ? 'plot-cell plot-gap' : 'plot-cell'}>
+                          {gapLength !== undefined && <span className="sr-only">Quiet stretch, {plural(gapLength, 'scene')}</span>}
                           {here ? (
                             <CellEditor
                               sceneId={r.sceneId}

@@ -1,4 +1,5 @@
 import { bookHref } from './router';
+import { plural } from './format';
 import type { PlotGap, PlotRow } from '../project/plotGrid';
 
 /** One sentence for each stretch where a plot line has no notes. Nothing is shown when there are none. */
@@ -24,7 +25,7 @@ export default function GapNotes({ projectId, rows, gaps }: { projectId: string;
               </>
             ) : (
               <>
-                “{g.title}” is not in {g.count} scenes in a row, from {scene(g.fromSceneId)} to {scene(g.toSceneId)}.
+                “{g.title}” is not in {plural(g.count, 'scene')} in a row, from {scene(g.fromSceneId)} to {scene(g.toSceneId)}.
               </>
             )}
           </li>

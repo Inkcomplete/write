@@ -63,7 +63,9 @@ describe('Plot grid: where a thread goes quiet', () => {
     await open();
     const marked = document.querySelectorAll('td.plot-gap');
     expect(marked).toHaveLength(3);
-    for (const td of marked) expect(within(td as HTMLElement).getByText('Quiet stretch')).toHaveClass('sr-only');
+    // Only the first cell of the stretch speaks, and says how long it is.
+    const spoken = [...marked].map((td) => td.querySelector('.sr-only')?.textContent ?? null);
+    expect(spoken).toEqual(['Quiet stretch, 3 scenes', null, null]);
     expect(screen.getByRole('button', { name: 'Romance, Mud: empty' }).closest('td')).toHaveClass('plot-gap');
     expect(screen.getByRole('button', { name: 'Romance, Low water: Meet.' }).closest('td')).not.toHaveClass('plot-gap');
   });
