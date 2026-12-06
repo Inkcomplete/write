@@ -34,3 +34,8 @@ test('the app links to the manual, which is plain pages that load nothing from o
   await expect(page.getByRole('heading', { name: 'Inkcomplete' })).toBeVisible();
   expect(foreign).toEqual([]);
 });
+
+test('the home screen links to the manual', async ({ page }) => {
+  await page.goto('./');
+  await expect(page.getByRole('link', { name: 'Manual' })).toHaveAttribute('href', '/write/manual/');
+});

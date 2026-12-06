@@ -20,7 +20,7 @@ I'm sure the writing will get done as soon as the tool is perfected.
 
 [Read more about why I did this](docs/backstory.md)
 
-*Claude built this. Claude built himself in. If you don't write, Claude might.*
+*Claude built most of this... Claude built himself in too. If you don't write, Claude might.*
 
 ![Inkcomplete's writing view: the binder of chapters, scenes, a note page and the story bible on the left, the scene editor in the middle, and the scene card with its status, complete mark and labels on the right](docs/screenshots/write.png)
 

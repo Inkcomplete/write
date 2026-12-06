@@ -181,7 +181,14 @@ export default function ProjectList() {
           onCancel={closeDialog}
         />
       )}
-      <footer className="home-footer">Claude built this. Claude built himself in. If you don't write, Claude might.</footer>
+      <footer className="home-footer">
+        <span>
+          By <a href="https://github.com/QAnders">QAnders</a>
+          <br />
+          Claude built most of this... Claude built himself in too. If you don't write, Claude might.
+        </span>
+        <a href={`${import.meta.env.BASE_URL}manual/`}>Manual</a>
+      </footer>
     </main>
   );
 }
