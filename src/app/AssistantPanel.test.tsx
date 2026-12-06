@@ -5,7 +5,7 @@ import { addScene, findEditor, freshStore, openApp } from './testing';
 import { bookHref, settingsHref } from './router';
 import { INSPECTOR_TAB_KEY } from './Inspector';
 import { FakeAssistant } from '../assistant/fakeProvider';
-import { setAssistant } from '../assistant/claudeProvider';
+import { getAssistant, setAssistant } from '../assistant/claudeProvider';
 import {
   STATUS_TEXT,
   getAssistantStatus,
@@ -15,7 +15,7 @@ import {
 } from '../assistant/status';
 import type { AssistantRequest } from '../assistant/types';
 import { resetSettingsForTests, saveSettings } from '../settings/settings';
-import { PENDING_TEXT, adoptPendingKey, forgetOnThisDevice, resetVaultForTests, setApiKey, setPendingVault } from '../vault/vault';
+import { PENDING_TEXT, adoptPendingKey, forgetOnThisDevice, removeApiKey, unlock, resetVaultForTests, setApiKey, setPendingVault } from '../vault/vault';
 import { createVault } from '../vault/crypto';
 import { fakePasskeys, TEST_API_KEY as KEY, TEST_PASSPHRASE as PASS } from '../vault/testing';
 
@@ -95,7 +95,7 @@ describe('assistant panel idle states', () => {
       ]),
     );
     // No key at all.
-    const user = await openAssistant();
+    await openAssistant();
     expect(await panel().findByText(STATUS_TEXT['no-key'])).toBeVisible();
 
     // A key saved and unlocked: the panel has nothing to explain.
@@ -120,7 +120,6 @@ describe('assistant panel idle states', () => {
 
     await act(forgetOnThisDevice);
     expect(await panel().findByText(STATUS_TEXT.locked)).toBeVisible();
-    expect(user).toBeTruthy();
   });
 
   it('a key changed on another device shows as a notice line beside the idle states, linking to Settings', async () => {
@@ -146,11 +145,16 @@ describe('assistant panel idle states', () => {
   });
 
   it('with no key the panel links to Settings and makes no provider call', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    setAssistant(null); // the real Claude provider
     await openAssistant();
     expect(await panel().findByText(STATUS_TEXT['no-key'])).toBeVisible();
     expect(panel().getByRole('link', { name: 'Go to Settings' })).toHaveAttribute('href', settingsHref(pid));
-    expect(fake.requests).toHaveLength(0);
-    expect(fake.counted).toHaveLength(0);
+    // The status every behaviour checks before asking says no; asked anyway, nothing leaves the device.
+    expect(getAssistantStatus()).toBe('no-key');
+    await expect(getAssistant().complete(request())).rejects.toMatchObject({ reason: 'no-key' });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(panel().getByText(STATUS_TEXT['no-key'])).toBeVisible();
   });
 
   it('a bad key also links to Settings', async () => {
@@ -240,6 +244,100 @@ describe('assistant panel idle states', () => {
   });
 });
 
+describe('recovering from what requests reported', () => {
+  it('a rejected key clears once a new key is saved', async () => {
+    await unlockedKey();
+    await openAssistant();
+    await act(() => expect(fake.script({ fail: 'bad-key' }).complete(request())).rejects.toThrow());
+    expect(panel().getByText(STATUS_TEXT['bad-key'])).toBeVisible();
+    await act(() => setApiKey('sk-ant-api03-ANewKeyAfterTheOldOneWasRefused-0123456789', PASS));
+    await waitFor(() => expect(panel().queryByText(STATUS_TEXT['bad-key'])).toBeNull());
+    expect(getAssistantStatus()).toBe('ok');
+  });
+
+  it('a rejected key clears once the key is removed, and stays clear when a key is saved again', async () => {
+    await unlockedKey();
+    await openAssistant();
+    act(() => setAssistantStatus('bad-key'));
+    await act(removeApiKey);
+    expect(await panel().findByText(STATUS_TEXT['no-key'])).toBeVisible();
+    await act(unlockedKey);
+    await waitFor(() => expect(getAssistantStatus()).toBe('ok'));
+  });
+
+  it('a rejected key clears once a key from another device is adopted', async () => {
+    await unlockedKey();
+    const { file } = await createVault('sk-ant-api03-AnotherKeyFromTheSecondDevice-9876543210zyxw', 'another long passphrase', 1);
+    await openAssistant();
+    act(() => setAssistantStatus('bad-key'));
+    await act(() => setPendingVault(file));
+    expect(getAssistantStatus()).toBe('bad-key');
+    await act(() => adoptPendingKey({ passphrase: 'another long passphrase' }));
+    await waitFor(() => expect(getAssistantStatus()).toBe('ok'));
+  });
+
+  it('a connection failure while the browser says online clears on the online event', async () => {
+    await unlockedKey();
+    await openAssistant();
+    await act(() => expect(fake.script({ fail: 'offline' }).complete(request())).rejects.toThrow());
+    expect(panel().getByText(STATUS_TEXT.offline)).toBeVisible();
+    goOffline(true); // an 'online' event
+    expect(panel().queryByText(STATUS_TEXT.offline)).toBeNull();
+    expect(getAssistantStatus()).toBe('ok');
+  });
+
+  it('a connection failure while the browser says online clears by itself after 60 seconds', async () => {
+    await unlockedKey();
+    await openAssistant();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await act(() => expect(fake.script({ fail: 'offline' }).complete(request())).rejects.toThrow());
+      expect(panel().getByText(STATUS_TEXT.offline)).toBeVisible();
+      await act(() => vi.advanceTimersByTimeAsync(59_000));
+      expect(getAssistantStatus()).toBe('offline');
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      expect(getAssistantStatus()).toBe('ok');
+      expect(panel().queryByText(STATUS_TEXT.offline)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('clearing the book switch brings back a usage limit that still holds', async () => {
+    await unlockedKey();
+    await openAssistant();
+    await act(() => expect(fake.script({ fail: 'rate-limit' }).complete(request())).rejects.toThrow());
+    await act(() => saveSettings({ perBook: { [pid]: { assistantOff: true } } }));
+    expect(await panel().findByText(STATUS_TEXT.off)).toBeVisible();
+    await act(() => saveSettings({ perBook: { [pid]: { assistantOff: false } } }));
+    expect(await panel().findByText(STATUS_TEXT['rate-limit'])).toBeVisible();
+  });
+
+  it('a rejected key comes back after going offline, or locking and unlocking the same key', async () => {
+    await unlockedKey();
+    await openAssistant();
+    act(() => setAssistantStatus('bad-key'));
+    goOffline(false);
+    expect(await panel().findByText(STATUS_TEXT.offline)).toBeVisible();
+    goOffline(true);
+    expect(await panel().findByText(STATUS_TEXT['bad-key'])).toBeVisible();
+    await act(forgetOnThisDevice);
+    expect(await panel().findByText(STATUS_TEXT.locked)).toBeVisible();
+    await act(() => unlock({ passphrase: PASS }));
+    expect(await panel().findByText(STATUS_TEXT['bad-key'])).toBeVisible();
+  });
+
+  it('leaving the book while it is off keeps a rejected key underneath', async () => {
+    await unlockedKey();
+    await openAssistant();
+    act(() => setAssistantStatus('bad-key'));
+    await act(() => saveSettings({ perBook: { [pid]: { assistantOff: true } } }));
+    await waitFor(() => expect(getAssistantStatus()).toBe('off'));
+    cleanup();
+    expect(getAssistantStatus()).toBe('bad-key');
+  });
+});
+
 describe('assistant panel sections', () => {
   it('has Fixes, Notes and Ask Claude sections, each with an empty state', async () => {
     await unlockedKey();
@@ -270,6 +368,8 @@ describe('inspector tabs', () => {
     const user = userEvent.setup();
     openApp(bookHref(pid, sceneId));
     await findEditor();
+    // Named for what it holds, not a second "Inspector" beside the column's own name.
+    expect(screen.getByRole('tablist', { name: 'Inspector sections' })).toBeVisible();
     const [card, assistant] = screen.getAllByRole('tab');
     expect(card).toHaveAttribute('tabindex', '0');
     expect(assistant).toHaveAttribute('tabindex', '-1');

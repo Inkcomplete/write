@@ -59,6 +59,8 @@ export interface VaultView {
   pending: PendingState;
   /** The pending file has a passkey wrap. */
   pendingHasPasskey: boolean;
+  /** The saved file's data key (null: none). Changes whenever a different API key is saved, adopted or removed. */
+  keyId: string | null;
 }
 
 /** What Settings and the assistant panel say about a pending key, exactly. */
@@ -112,6 +114,7 @@ const useStore = create<VaultView>(() => ({
   rewrapNeedsPassphrase: false,
   pending: 'none',
   pendingHasPasskey: false,
+  keyId: null,
 }));
 
 let file: VaultFile | null = null;
@@ -141,6 +144,7 @@ function publish(): void {
     rewrapNeedsPassphrase: !!dataKey && !dataKey.extractable,
     pending: !pending ? 'none' : !file ? 'waiting' : pendingBeside === pending.keyId ? 'different' : 'changed',
     pendingHasPasskey: !!pending?.wraps.some((w) => w.kind === 'passkey'),
+    keyId: file?.keyId ?? null,
   };
   const now = useStore.getState();
   const same = (Object.keys(next) as (keyof VaultView)[]).every((k) => now[k] === next[k]);
@@ -694,9 +698,10 @@ export function useVault(): VaultView {
   const state = useStore((s) => s.state);
   const hasPasskey = useStore((s) => s.hasPasskey);
   const rewrapNeedsPassphrase = useStore((s) => s.rewrapNeedsPassphrase);
+  const keyId = useStore((s) => s.keyId);
   const pendingState = useStore((s) => s.pending);
   const pendingHasPasskey = useStore((s) => s.pendingHasPasskey);
-  return { state, hasPasskey, rewrapNeedsPassphrase, pending: pendingState, pendingHasPasskey };
+  return { state, hasPasskey, rewrapNeedsPassphrase, pending: pendingState, pendingHasPasskey, keyId };
 }
 
 /**

@@ -17,6 +17,8 @@ export const TIMINGS = {
   continueIdleMs: 2000,
   /** Notes, after the scene is idle and has changed. */
   notesIdleMs: 20_000,
+  /** A connection failure while the browser says it is online (a captive portal, say) is tried again after this. */
+  offlineRetryMs: 60_000,
 } as const;
 
 /**

@@ -289,7 +289,7 @@ export default function Inspector({
   };
   return (
     <aside aria-label="Inspector" id="inspector" className="inspector">
-      <div ref={list} role="tablist" aria-label="Inspector" className="inspector-tabs" onKeyDown={onKeyDown}>
+      <div ref={list} role="tablist" aria-label="Inspector sections" className="inspector-tabs" onKeyDown={onKeyDown}>
         {TABS.map((t) => (
           <button
             key={t.id}

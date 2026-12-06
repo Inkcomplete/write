@@ -16,7 +16,8 @@ import {
   type AssistantStatus,
 } from '../assistant/status';
 import { useSettings, useSettingsReady } from '../settings/settings';
-import { PENDING_TEXT, getVault, useVault } from '../vault/vault';
+import { PENDING_TEXT, getVault, subscribeVault, useVault } from '../vault/vault';
+import { TIMINGS } from '../assistant/defaults';
 
 /** Announced when the assistant can work again after being idle. */
 const BACK_ON = 'The assistant is back on.';
@@ -46,39 +47,89 @@ function localStatus(off: boolean, vault: 'none' | 'locked' | 'unlocked', online
   return null;
 }
 
+/** Request reports that stay true while a local state covers them, until the key changes or a request says otherwise. */
+type Lasting = 'bad-key' | 'rate-limit';
+const lasting = (s: AssistantStatus): s is Lasting => s === 'bad-key' || s === 'rate-limit';
+
+/** Whether the saved key has been read (or could not be: then it counts as none). Reads again on every vault change. */
+function useVaultRead(): boolean {
+  const [read, setRead] = useState(false);
+  useEffect(() => {
+    let live = true;
+    const done = () => live && setRead(true);
+    const attempt = () => void getVault().then(done, done);
+    attempt();
+    const stop = subscribeVault(attempt);
+    return () => {
+      live = false;
+      stop();
+    };
+  }, []);
+  return read;
+}
+
 /**
  * Sets the shared status from the book's switch, the key and the connection. It clears only a
- * status it set itself, so a request's report (for example a key Claude refused) stays until a
- * later request says otherwise. Returns false until settings and key have been read.
+ * status it set itself, putting back a rejected key or a usage limit it had covered. A rejected
+ * key clears when a different key is saved, adopted or removed. A connection failure reported
+ * while the browser says it is online clears on the next `online` event or after
+ * TIMINGS.offlineRetryMs, so the next request may try again. Returns false until settings and key
+ * have been read.
  */
 function useAssistantGate(projectId: string): boolean {
   const settings = useSettings();
   const settingsReady = useSettingsReady();
-  const { state: vault } = useVault();
+  const { state: vault, keyId } = useVault();
   const online = useOnline();
-  const [vaultReady, setVaultReady] = useState(false);
-  useEffect(() => {
-    let live = true;
-    void getVault().then(() => live && setVaultReady(true));
-    return () => {
-      live = false;
-    };
-  }, []);
-  const ready = settingsReady && vaultReady;
+  const vaultRead = useVaultRead();
+  const ready = settingsReady && vaultRead;
+  const status = useAssistantStatus();
   const local = localStatus(settings.perBook[projectId]?.assistantOff === true, vault, online);
 
   const setByUs = useRef<AssistantStatus | null>(null);
+  const beneath = useRef<Lasting | null>(null);
+  const lastKey = useRef(keyId);
+
+  // First: a different key makes a rejection by Claude moot.
+  useEffect(() => {
+    if (lastKey.current === keyId) return;
+    lastKey.current = keyId;
+    if (beneath.current === 'bad-key') beneath.current = null;
+    if (getAssistantStatus() === 'bad-key') setAssistantStatus('ok');
+  }, [keyId]);
+
   useEffect(() => {
     if (!ready) return;
     const before = setByUs.current;
     setByUs.current = local;
-    if (local) setAssistantStatus(local);
-    else if (before && getAssistantStatus() === before) setAssistantStatus('ok');
+    const now = getAssistantStatus();
+    if (local) {
+      if (lasting(now)) beneath.current = now;
+      setAssistantStatus(local);
+    } else if (before && now === before) {
+      setAssistantStatus(beneath.current ?? 'ok');
+      beneath.current = null;
+    }
   }, [ready, local]);
+
+  // A connection failure the browser does not know about: try again later.
+  useEffect(() => {
+    if (status !== 'offline' || setByUs.current === 'offline') return;
+    const retry = () => {
+      if (getAssistantStatus() === 'offline' && setByUs.current !== 'offline') setAssistantStatus('ok');
+    };
+    const timer = setTimeout(retry, TIMINGS.offlineRetryMs);
+    window.addEventListener('online', retry);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('online', retry);
+    };
+  }, [status]);
+
   useEffect(
     () => () => {
       // Leaving the book: what this book decided no longer holds.
-      if (setByUs.current && getAssistantStatus() === setByUs.current) setAssistantStatus('ok');
+      if (setByUs.current && getAssistantStatus() === setByUs.current) setAssistantStatus(beneath.current ?? 'ok');
     },
     [],
   );
