@@ -1072,6 +1072,7 @@ describe('mergeManifest keeps a folder’s keys in local’s order', () => {
 describe('author (screenplays)', () => {
   const sp = (author?: string): Manifest => ({ ...manifest([]), kind: 'screenplay', formatVersion: 2, ...(author === undefined ? {} : { author }) });
   const CLASH = 'The author’s name differs on the other device. This device’s is kept.';
+  const REMOVED_HERE = 'The author’s name was removed on this device and changed on the other. The other device’s is kept.';
 
   it('a change on one side lands, without a clash', () => {
     expect(mergeManifest(sp('A'), sp('A'), sp('B'))).toMatchObject({ merged: { author: 'B' }, clashes: [] });
@@ -1085,10 +1086,30 @@ describe('author (screenplays)', () => {
     expect(r.clashes).toEqual([CLASH]);
   });
 
-  it('removed here and changed there keeps the other device’s and says so', () => {
+  it('removed here and changed there keeps the other device’s and says so truthfully', () => {
     const r = mergeManifest(sp('A'), sp(), sp('C'));
     expect(r.merged.author).toBe('C');
+    expect(r.clashes).toEqual([REMOVED_HERE]);
+  });
+
+  it('changed here and removed there keeps this device’s and says so', () => {
+    const r = mergeManifest(sp('A'), sp('B'), sp());
+    expect(r.merged.author).toBe('B');
     expect(r.clashes).toEqual([CLASH]);
+  });
+
+  it('every base, local and remote combination: the sentence is only said when this device’s name is kept', () => {
+    const vals = [undefined, 'A', 'B', 'C'];
+    for (const b of vals) for (const l of vals) for (const r of vals) {
+      const res = mergeManifest(b === undefined ? null : sp(b), sp(l), sp(r));
+      const kept = res.merged.author;
+      if (res.clashes.includes(CLASH)) expect(kept, `${b}/${l}/${r}`).toBe(l);
+      if (res.clashes.includes(REMOVED_HERE)) {
+        expect(l, `${b}/${l}/${r}`).toBeUndefined();
+        expect(kept, `${b}/${l}/${r}`).toBe(r);
+      }
+      expect(res.clashes.length, `${b}/${l}/${r}`).toBeLessThanOrEqual(1);
+    }
   });
 
   it('no author anywhere writes no key; a novel gains none', () => {

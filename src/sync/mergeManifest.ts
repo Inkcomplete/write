@@ -48,7 +48,12 @@ export function mergeManifest(
   const title = merge3(hasBase, base?.title, local.title, remote.title);
   if (title.clash) clashes.push(`The book’s title was changed on both devices. It keeps this device’s title, “${local.title}”.`);
   const author = merge3(hasBase, base?.author, local.author, remote.author);
-  if (author.clash) clashes.push('The author’s name differs on the other device. This device’s is kept.');
+  if (author.clash) {
+    // merge3 keeps the other device's value only when this device removed it.
+    clashes.push(local.author === undefined
+      ? 'The author’s name was removed on this device and changed on the other. The other device’s is kept.'
+      : 'The author’s name differs on the other device. This device’s is kept.');
+  }
   const beat = merge3(hasBase, base?.beatTemplate, local.beatTemplate, remote.beatTemplate);
   if (beat.clash) clashes.push('The beat template was changed on both devices. It keeps this device’s choice.');
 
