@@ -1408,15 +1408,16 @@ describe('syncEngine', () => {
     });
   });
 
+  // A seed takes up to about a quarter of a second: the time allowed grows with SEEDS.
+  const seeds = Number(process.env.SEEDS ?? 300);
   it('converges: after random edits on A and B and alternating syncs with no conflicts pending, both stores hold identical files', async () => {
-    const seeds = Number(process.env.SEEDS ?? 300);
     const failures: string[] = [];
     for (let seed = Number(process.env.FROM ?? 1); seed < Number(process.env.FROM ?? 1) + seeds; seed++) {
       const failure = await convergeRun(seed);
       if (failure) failures.push(failure);
     }
     expect(failures.slice(0, Number(process.env.SHOW ?? 3))).toEqual([]);
-  }, 120_000);
+  }, Math.max(120_000, seeds * 400));
 });
 
 /** Every folder id in a binder, at any depth. */
