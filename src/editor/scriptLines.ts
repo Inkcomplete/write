@@ -29,7 +29,7 @@ import {
   type Script,
   type ScriptLine,
 } from '../screenplay/fountain';
-import { enterAddsLine, newLineGap, nextOnEnter, nextOnTab, retype, startsNewElement } from '../screenplay/lineTypes';
+import { TYPE_LABELS, enterAddsLine, newLineGap, nextOnEnter, nextOnTab, retype, startsNewElement } from '../screenplay/lineTypes';
 
 export interface LineOrigin {
   type: LineType;
@@ -656,11 +656,11 @@ function lineNode(schema: Schema, attrs: LineAttrs, text: string): PMNode {
 }
 
 /**
- * What copy and cut put on the clipboard (ruling P5). `text` is the plain text other apps get: a
+ * What copy and cut put on the clipboard (rulings P5, P7). `text` is the plain text other apps get: a
  * line selected in part gives exactly its selected visible characters (a forcing mark the screen
  * hides is never part of it); a line selected whole, start to end, gives its saved bytes, so whole
- * lines pasted elsewhere keep their types. `lines` is the editor's own copy, for a paste back: each
- * selected line's visible text, the gap before it, and for a line selected whole its attributes.
+ * lines pasted elsewhere keep their types. `lines` is the editor's own copy, for a paste back: for
+ * each selected line only its visible text, its type and whether it was selected whole.
  */
 export interface Copied {
   text: string;
@@ -669,10 +669,8 @@ export interface Copied {
 
 export interface CopiedLine {
   text: string;
-  /** The line's attributes when it was selected whole; null for a line selected in part. */
-  attrs: LineAttrs | null;
-  /** The gap before it (empty for the first). */
-  gap: string;
+  type: LineType;
+  whole: boolean;
 }
 
 /** The gap of the two with more blank lines (as deleteLine keeps). */
@@ -702,49 +700,110 @@ export function copiedLines(state: EditorState): Copied {
       return;
     }
     carry = '';
-    lines.push({ text: text.slice(a, b), attrs: whole ? { ...(node.attrs as LineAttrs) } : null, gap });
+    lines.push({ text: text.slice(a, b), type: node.attrs.lineType as LineType, whole });
     pieces.push(gap, whole ? (saved[i] ?? text) : text.slice(a, b));
   });
   return { text: pieces.join(''), lines };
 }
 
+/** A copied line read back from the clipboard (readCopied), with the gap before it taken from the plain text. */
+export interface OwnLine extends CopiedLine {
+  /** The blank lines and line ending before it, from the clipboard's plain text ('' for the first). */
+  gap: string;
+}
+
 /**
  * The editor's own copied lines as a paste (pastedLines): the first and last pieces join the text
  * either side of the caret as visible text only; a piece that was a whole line and stands on a line
- * of its own there, and every line between, keeps its type and its bytes where they still read so.
+ * of its own there, and every line between, keeps its type. Its attributes are made here, from its
+ * type alone (ruling P7): nothing but the text and the type comes from the clipboard.
  */
-export function ownPasted(copied: Copied, ending: string): Pasted {
+export function ownPasted(lines: OwnLine[], ending: string): Pasted {
   const fix = (g: string) => g.replace(EOLS, ending);
-  // A whole line keeps the type it showed as the writer's choice, so its own forcing mark is written
-  // where its new place needs one and never shows as text there (a construct line stays its bytes).
-  const whole = (l: CopiedLine): LineAttrs | null =>
-    l.attrs && { ...l.attrs, gap: fix(l.gap), chosen: l.attrs.chosen ?? (l.attrs.lineType === 'raw' ? null : l.attrs.lineType), written: null };
-  const first = copied.lines[0] ?? { text: '', attrs: null, gap: '' };
-  if (copied.lines.length <= 1) return { first: first.text, firstAttrs: whole(first), middle: [], last: null, lastGap: '' };
-  const last = copied.lines[copied.lines.length - 1]!;
+  // A whole line keeps the type it showed as the writer's choice, so a forcing mark is written where
+  // its new place needs one and never shows as text there (a construct line is read from its text).
+  const whole = (l: OwnLine): LineAttrs | null =>
+    !l.whole ? null : l.type === 'raw' ? derivedAttrs(fix(l.gap), null, 'raw') : chosenAttrs(l.type, fix(l.gap));
+  const first = lines[0]!;
+  if (lines.length === 1) return { first: first.text, firstAttrs: whole(first), middle: [], last: null, lastGap: '' };
+  const last = lines[lines.length - 1]!;
   return {
     first: first.text,
     firstAttrs: whole(first),
-    middle: copied.lines.slice(1, -1).map((l) => ({ attrs: whole(l) ?? derivedAttrs(fix(l.gap)), text: l.text })),
+    middle: lines.slice(1, -1).map((l) => ({ attrs: whole(l) ?? derivedAttrs(fix(l.gap)), text: l.text })),
     last: last.text,
     lastAttrs: whole(last),
     lastGap: fix(last.gap),
   };
 }
 
-/** The editor's own copy read back from the clipboard, or null when it is not one or does not belong with `text`. */
-export function readCopied(json: string, text: string): Copied | null {
+const LINE_TYPES = new Set<string>([...Object.keys(TYPE_LABELS), 'raw']);
+/** A row of plain text that is a blank line between lines (two spaces are a line: they keep dialogue going). */
+const isGapRow = (row: string) => row !== '  ' && isBlank(row);
+
+/**
+ * Whether `bytes`, as a line of the file, read as a line of `type` and `text` in some place: as a
+ * construct or swallowed line (its bytes are its text), between blank lines, before a line, after
+ * one, or inside dialogue. A line selected whole copies as its saved bytes, which read so where it was.
+ */
+function spells(bytes: string, type: LineType, text: string): boolean {
+  if (type === 'raw' && bytes === text) return true;
+  const places: [string, number][] = [
+    [`\n${bytes}`, 0],
+    [`\n${bytes}\nx`, 0],
+    [`\nx\n${bytes}`, 1],
+    [`\n@A\n${bytes}`, 1],
+  ];
+  return places.some(([s, i]) => {
+    const l = parseFountain(s).lines[i];
+    return l !== undefined && l.source === bytes && l.type === type && l.text === text;
+  });
+}
+
+/**
+ * The editor's own copy read back from the clipboard (ruling P7), or null when the paste is to be
+ * read as outside plain text. The clipboard may have been written by any page, so only each line's
+ * visible text, type and whole flag are read, and they are used only when they rebuild `text`, the
+ * clipboard's plain text, exactly as copiedLines writes it: each line in part as its text, each line
+ * selected whole as bytes that spell its type and text, only blank lines between. Every type must be
+ * a known one and no text may hold a line break. The gaps are taken from `text`, never from the copy.
+ */
+export function readCopied(json: string, text: string): OwnLine[] | null {
+  let data: unknown;
   try {
-    const c = JSON.parse(json) as Copied;
-    const ok =
-      typeof c?.text === 'string' &&
-      Array.isArray(c.lines) &&
-      c.lines.every((l) => typeof l?.text === 'string' && typeof l.gap === 'string' && (l.attrs === null || typeof l.attrs?.lineType === 'string'));
-    // (a clipboard can come back with other line endings)
-    return ok && c.text.replace(EOLS, '\n') === text.replace(EOLS, '\n') ? c : null;
+    data = JSON.parse(json);
   } catch {
     return null;
   }
+  const list: unknown = typeof data === 'object' && data !== null ? (data as { lines?: unknown }).lines : null;
+  const rows = text.split(EOL);
+  if (!Array.isArray(list) || list.length === 0 || list.length > rows.length) return null;
+  const n = list.length;
+  const lines: CopiedLine[] = [];
+  for (const [i, l] of list.entries()) {
+    if (typeof l !== 'object' || l === null) return null;
+    const { text: t, type, whole } = l as Record<string, unknown>;
+    if (typeof t !== 'string' || EOL.test(t) || typeof type !== 'string' || !LINE_TYPES.has(type) || typeof whole !== 'boolean') return null;
+    // only the first and last line can be selected in part
+    if (!whole && i > 0 && i < n - 1) return null;
+    lines.push({ text: t, type: type as LineType, whole });
+  }
+  // (a whole line of blank text writes its forcing mark, if it has one, or nothing: then its bytes are its text)
+  const fits = (row: string, l: CopiedLine) => (l.whole ? spells(row, l.type, l.text) || (isGapRow(l.text) && row === l.text) : row === l.text);
+  const out: OwnLine[] = [];
+  let at = -1;
+  for (const [i, l] of lines.entries()) {
+    let j = i === 0 ? 0 : i === n - 1 ? rows.length - 1 : at + 1;
+    if (i > 0 && i < n - 1) while (j < rows.length && !fits(rows[j]!, l) && isGapRow(rows[j]!)) j++;
+    if (j <= at || j >= rows.length || !fits(rows[j]!, l)) return null;
+    const between = rows.slice(at + 1, j);
+    if (!between.every(isGapRow)) return null;
+    // a whole line keeps its type only where its bytes spell it (a blank line that writes nothing is read from its text)
+    const whole = l.whole && spells(rows[j]!, l.type, l.text);
+    out.push({ ...l, whole, gap: i === 0 ? '' : '\n' + between.map((r) => r + '\n').join('') });
+    at = j;
+  }
+  return at === rows.length - 1 ? out : null;
 }
 
 /** Plain text dropped into the editor, as a slice: the same pieces and lines as a paste (pastedLines). */

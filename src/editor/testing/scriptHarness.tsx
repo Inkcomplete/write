@@ -24,7 +24,7 @@ import type { EditorView } from '@tiptap/pm/view';
 import { AllSelection, TextSelection } from '@tiptap/pm/state';
 import type { Slice } from '@tiptap/pm/model';
 import ScriptEditor, { type ScriptControl } from '../ScriptEditor';
-import { docText, savedLines, settleTransaction } from '../scriptLines';
+import { docText, readCopied, savedLines, settleTransaction } from '../scriptLines';
 import { parseFountain, type LineType } from '../../screenplay/fountain';
 import { generate, rng } from '../../screenplay/testing/generate';
 
@@ -445,6 +445,10 @@ export async function runSessions(sessions: number, seed: number, replay?: Repla
         const solid = (ps: string[]) => ps.filter((p) => !/^[ \t]*$/.test(p));
         if (JSON.stringify(solid((clip['text/plain'] ?? '').split(EOLS))) !== JSON.stringify(solid(plain)))
           problems.push(`P5: the plain text copied is ${JSON.stringify(clip['text/plain'])}; its lines should be ${JSON.stringify(plain)}`);
+        // P7: the editor's own copy, read back as any clipboard is, must be accepted, or the paste
+        // back would be read as outside text
+        const json = new DOMParser().parseFromString(clip['text/html'] ?? '', 'text/html').querySelector('[data-script-copy]')?.getAttribute('data-script-copy');
+        if (!json || readCopied(json, clip['text/plain'] ?? '') === null) problems.push(`P7: the editor's own copy ${JSON.stringify(json)} is not accepted back`);
         if (kind === 'cutBack') problems.push(...check({ kind, want: replaced(before, a, b, null) }));
         // (what the lines show now: the cut can change how a line next to it reads, as any edit can)
         const mid = texts(editor);

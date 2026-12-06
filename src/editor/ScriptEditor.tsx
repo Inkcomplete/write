@@ -96,8 +96,9 @@ const COPY_ATTR = 'data-script-copy';
 
 /**
  * Copy and cut (ruling P5): text/plain is what other apps get (copiedLines); text/html carries,
- * beside the copied lines as HTML, the editor's own copy, so a paste back here gives the selected
- * visible characters and, for whole lines, their types, and never shows a hidden mark as text.
+ * beside the copied lines as HTML, the editor's own copy (each line's visible text, type and whole
+ * flag; ruling P7), so a paste back here gives the selected visible characters and, for whole lines,
+ * their types, and never shows a hidden mark as text.
  */
 function writeClipboard(view: EditorView, event: ClipboardEvent): boolean {
   const data = event.clipboardData;
@@ -109,7 +110,7 @@ function writeClipboard(view: EditorView, event: ClipboardEvent): boolean {
     holder = dom.ownerDocument.createElement('span');
     dom.appendChild(holder);
   }
-  holder.setAttribute(COPY_ATTR, JSON.stringify(copied));
+  holder.setAttribute(COPY_ATTR, JSON.stringify({ lines: copied.lines }));
   event.preventDefault();
   data.clearData();
   data.setData('text/html', dom.innerHTML);
@@ -117,7 +118,10 @@ function writeClipboard(view: EditorView, event: ClipboardEvent): boolean {
   return true;
 }
 
-/** The editor's own copy on a clipboard whose plain text is `text`, or null for text from anywhere else. */
+/**
+ * The editor's own copy on a clipboard whose plain text is `text`, or null for text from anywhere
+ * else. Any page can write this HTML, so readCopied trusts it only as far as ruling P7 allows.
+ */
 function ownCopy(html: string, text: string) {
   if (!html.includes(COPY_ATTR)) return null;
   const json = new DOMParser().parseFromString(html, 'text/html').querySelector(`[${COPY_ATTR}]`)?.getAttribute(COPY_ATTR);

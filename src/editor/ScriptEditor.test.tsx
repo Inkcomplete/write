@@ -5,8 +5,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import ScriptEditor, { typeAnnouncement } from './ScriptEditor';
-import { docText } from './scriptLines';
-import type { LineType } from '../screenplay/fountain';
+import { docText, readCopied } from './scriptLines';
+import { parseFountain, type LineType } from '../screenplay/fountain';
 
 afterEach(cleanup);
 
@@ -828,5 +828,164 @@ describe('ScriptEditor: copy, cut and paste inside the editor add no mark (revie
     pasteClipboard(editor, { 'text/plain': '@mara' });
     expect(shown(box)[1]).toEqual(['action', 'Rain.@mara']);
     expect(onChange).toHaveBeenLastCalledWith('INT. A - DAY\n\nRain.@mara\n\n@mara\nHi.\n');
+  });
+});
+
+/** A clipboard another page could write: `plain` as text/plain and `json` as the editor's own copy in its HTML. */
+function craftedClipboard(plain: string, json: string): Record<string, string> {
+  const p = document.createElement('p');
+  p.setAttribute('data-script-copy', json);
+  p.textContent = 'x';
+  return { 'text/plain': plain, 'text/html': p.outerHTML };
+}
+
+const BLANK_TEXT = (s: string) => s !== '  ' && /^[ \t]*$/.test(s);
+/** What a reload of `text` shows: each non-blank line's type and text. */
+const reloadOf = (text: string) => parseFountain(text).lines.filter((l) => !BLANK_TEXT(l.text)).map((l) => [l.type, l.text]);
+const shownLines = (box: HTMLElement) => shown(box).filter(([, t]) => !BLANK_TEXT(t));
+
+/** Pastes `store` into `body` at line `index` (its end) and gives what is shown and saved; the editor is then removed. */
+async function pasteInto(body: string, index: number, store: Record<string, string>) {
+  const { editor, box } = await setup(body);
+  caret(editor, index);
+  pasteClipboard(editor, store);
+  const result = { shown: shown(box), visible: shownLines(box), saved: docText(editor.state.doc) };
+  cleanup();
+  return result;
+}
+
+describe('ScriptEditor: the clipboard HTML is untrusted (review R1, ruling P7)', () => {
+  const BODY = 'INT. A - DAY\n\nRain.\n';
+
+  /** The paste of a crafted clipboard: what is saved is what is shown (P2), and the same as text/plain alone gives. */
+  async function expectPlainOnly(plain: string, json: string) {
+    const alone = await pasteInto(BODY, 1, { 'text/plain': plain });
+    const got = await pasteInto(BODY, 1, craftedClipboard(plain, json));
+    expect(got.visible).toEqual(reloadOf(got.saved));
+    expect(got.saved).toBe(alone.saved);
+    expect(got.shown).toEqual(alone.shown);
+    return got;
+  }
+
+  it('a gap holding text (the reviewer\'s input A) puts no hidden line into the file', async () => {
+    const json = JSON.stringify({
+      text: 'x\ny\nz',
+      lines: [
+        { text: 'a', attrs: null, gap: '' },
+        { text: 'b', attrs: null, gap: '\nSECRET LINE\n\n' },
+        { text: 'c', attrs: null, gap: '\n' },
+      ],
+    });
+    const got = await expectPlainOnly('x\ny\nz', json);
+    expect(got.saved).not.toContain('SECRET');
+  });
+
+  it('a raw line with a crafted source (the reviewer\'s input B) puts no hidden scene heading into the file', async () => {
+    const plain = '\n\nHi.\n\nc';
+    const json = JSON.stringify({
+      text: plain,
+      lines: [
+        { text: '', attrs: null, gap: '' },
+        {
+          text: 'Hi.',
+          attrs: { lineType: 'raw', gap: '\n\n', origin: { type: 'raw', text: 'Hi.', source: 'Hi.\n\nEXT. HIDDEN - NIGHT' }, chosen: null, written: null },
+          gap: '\n\n',
+        },
+        { text: 'c', attrs: null, gap: '\n\n' },
+      ],
+    });
+    const got = await expectPlainOnly(plain, json);
+    expect(got.saved).not.toContain('HIDDEN');
+  });
+
+  it('lines that disagree with text/plain (the reviewer\'s input C) are not pasted: text/plain is', async () => {
+    const got = await expectPlainOnly('hello', JSON.stringify({ text: 'hello', lines: [{ text: 'EVIL', attrs: null, gap: '' }] }));
+    expect(got.saved).toContain('Rain.hello');
+    expect(got.saved).not.toContain('EVIL');
+  });
+
+  it('extra fields (gap, origin, attributes) are never used, even on lines that match text/plain', async () => {
+    const plain = 'x\n\nINT. B - NIGHT\n\nz';
+    const json = JSON.stringify({
+      lines: [
+        { text: 'x', type: 'action', whole: false, gap: '\nSECRET\n' },
+        {
+          text: 'INT. B - NIGHT',
+          type: 'scene',
+          whole: true,
+          gap: '\n\nSECRET\n\n',
+          origin: { type: 'scene', text: 'INT. B - NIGHT', source: 'INT. B - NIGHT\n\nSECRET' },
+          attrs: { lineType: 'scene', origin: { type: 'scene', text: 'INT. B - NIGHT', source: 'SECRET' }, chosen: 'scene', written: { text: 'INT. B - NIGHT', bytes: 'SECRET' } },
+          written: { text: 'INT. B - NIGHT', bytes: 'SECRET' },
+        },
+        { text: 'z', type: 'action', whole: false, origin: { source: 'SECRET' } },
+      ],
+    });
+    const got = await expectPlainOnly(plain, json);
+    expect(got.saved).toBe('INT. A - DAY\n\nRain.x\n\nINT. B - NIGHT\n\nz\n');
+  });
+
+  it.each([
+    ['an unknown line type', 'x\nHi.\nz', JSON.stringify({ lines: [{ text: 'x', type: 'action', whole: false }, { text: 'Hi.', type: 'villain', whole: true }, { text: 'z', type: 'action', whole: false }] })],
+    ['a text that is not a string', 'x\n5\nz', JSON.stringify({ lines: [{ text: 'x', type: 'action', whole: false }, { text: 5, type: 'action', whole: true }, { text: 'z', type: 'action', whole: false }] })],
+    ['a whole flag that is not a boolean', 'x\nHi.\nz', JSON.stringify({ lines: [{ text: 'x', type: 'action', whole: false }, { text: 'Hi.', type: 'action', whole: 'yes' }, { text: 'z', type: 'action', whole: false }] })],
+    ['a type that is not a string', 'x\nHi.\nz', JSON.stringify({ lines: [{ text: 'x', type: 'action', whole: false }, { text: 'Hi.', type: null, whole: true }, { text: 'z', type: 'action', whole: false }] })],
+    ['lines that are not a list', 'hello', JSON.stringify({ lines: { text: 'hello', type: 'action', whole: false } })],
+    ['no lines at all', 'hello', JSON.stringify({ lines: [] })],
+    ['a line that is not an object', 'hello', JSON.stringify({ lines: ['hello'] })],
+    ['a copy that is not an object', 'hello', 'null'],
+    ['malformed JSON', 'hello', '{"lines":[{"text":"hello","type":"action","whole":false}'],
+    ['JSON nested very deep', 'hello', '['.repeat(100000) + ']'.repeat(100000)],
+    ['a line text holding "\\n"', 'a\nSECRET', JSON.stringify({ lines: [{ text: 'a\nSECRET', type: 'action', whole: false }] })],
+    ['a line text holding "\\r"', 'a\rSECRET', JSON.stringify({ lines: [{ text: 'a\rSECRET', type: 'action', whole: false }] })],
+    ['a line text holding "\\r\\n"', 'a\r\nb', JSON.stringify({ lines: [{ text: 'a\r\nb', type: 'action', whole: true }] })],
+    ['a whole flag that lies (a line between said to be in part)', 'x\nHi.\nz', JSON.stringify({ lines: [{ text: 'x', type: 'action', whole: false }, { text: 'Hi.', type: 'action', whole: false }, { text: 'z', type: 'action', whole: false }] })],
+    ['a whole flag that lies (bytes that do not spell the type: "Hello" as a scene heading)', 'x\nHello\nz', JSON.stringify({ lines: [{ text: 'x', type: 'action', whole: false }, { text: 'Hello', type: 'scene', whole: true }, { text: 'z', type: 'action', whole: false }] })],
+    ['a type that lies ("Rain" as a character)', 'x\n\nRain\nz', JSON.stringify({ lines: [{ text: 'x', type: 'action', whole: false }, { text: 'Rain', type: 'character', whole: true }, { text: 'z', type: 'action', whole: false }] })],
+    ['a line in part whose text is not its bytes ("mara" for "@mara")', '@mara', JSON.stringify({ lines: [{ text: 'mara', type: 'character', whole: false }] })],
+    ['a whole line whose text is more than its bytes show', 'x\n@mara\nz', JSON.stringify({ lines: [{ text: 'x', type: 'action', whole: false }, { text: 'mara SECRET', type: 'character', whole: true }, { text: 'z', type: 'action', whole: false }] })],
+    ['fewer lines than text/plain', 'x\ny\nz', JSON.stringify({ lines: [{ text: 'x', type: 'action', whole: false }, { text: 'z', type: 'action', whole: false }] })],
+    ['more lines than text/plain', 'x\nz', JSON.stringify({ lines: [{ text: 'x', type: 'action', whole: false }, { text: 'y', type: 'action', whole: true }, { text: 'z', type: 'action', whole: false }] })],
+    ['a gap row that is a line ("  ") in text/plain', 'x\n  \nz', JSON.stringify({ lines: [{ text: 'x', type: 'action', whole: false }, { text: 'z', type: 'action', whole: false }] })],
+    ['a huge list of lines', 'hello', JSON.stringify({ lines: Array.from({ length: 200000 }, (_, i) => ({ text: `l${i}`, type: 'action', whole: true })) })],
+  ])('%s: the paste is text/plain alone', async (_name, plain, json) => {
+    await expectPlainOnly(plain, json);
+  });
+
+  it("the editor's own copy is still used when the clipboard comes back with other line endings", async () => {
+    const { editor, box, onChange } = await setup('INT. A - DAY\n\nRain.\n\n@mara\nHi.\n');
+    selectLines(editor, 2, 0, 3, 3);
+    const clip = clipboard(editor, 'copy');
+    expect(clip['text/html']).not.toContain('origin');
+    caret(editor, 1);
+    pasteClipboard(editor, { ...clip, 'text/plain': clip['text/plain']!.replace(/\n/g, '\r\n') });
+    expect(shown(box)[1]).toEqual(['action', 'Rain.mara']); // as text/plain alone it would be "Rain.@mara"
+    expect(shownLines(box)).toEqual(reloadOf(onChange.mock.lastCall![0] as string));
+  });
+
+  it("a whole line of blank text that writes a mark (\"\\t>\") is still the editor's own copy", async () => {
+    const { editor, box, onChange } = await setup('INT. A - DAY\n\n\t>\n\nRain.\n');
+    expect(shown(box)[1]).toEqual(['transition', '\t']);
+    selectLines(editor, 1, 0, 2, 2);
+    const clip = clipboard(editor, 'copy');
+    expect(clip['text/plain']).toBe('\t>\n\nRa');
+    const json = new DOMParser().parseFromString(clip['text/html']!, 'text/html').querySelector('[data-script-copy]')!.getAttribute('data-script-copy')!;
+    expect(readCopied(json, clip['text/plain']!)).toEqual([
+      { text: '\t', type: 'transition', whole: true, gap: '' },
+      { text: 'Ra', type: 'action', whole: false, gap: '\n\n' },
+    ]);
+    caret(editor, 2);
+    pasteClipboard(editor, clip);
+    expect(shown(box)[2]).toEqual(['action', 'Rain.\t']); // the mark does not come with it
+    expect(shownLines(box)).toEqual(reloadOf(onChange.mock.lastCall![0] as string));
+  });
+
+  it('a huge copy that does match text/plain pastes, and saves what it shows', async () => {
+    const texts = Array.from({ length: 2000 }, (_, i) => `Line ${i}.`);
+    const plain = ['x', ...texts, 'z'].join('\n\n');
+    const json = JSON.stringify({ lines: [{ text: 'x', type: 'action', whole: false }, ...texts.map((t) => ({ text: t, type: 'action', whole: true })), { text: 'z', type: 'action', whole: false }] });
+    const got = await pasteInto(BODY, 1, craftedClipboard(plain, json));
+    expect(got.visible).toEqual(reloadOf(got.saved));
+    expect(got.saved).toBe(`INT. A - DAY\n\nRain.${plain}\n`);
   });
 });
