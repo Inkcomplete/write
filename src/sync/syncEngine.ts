@@ -195,12 +195,14 @@ export async function openRemoteProject(store: ProjectStore, provider: StoragePr
 }
 
 /**
- * Whether `remote` lacks the label list that `local` has. This version never removes the key once
- * written; an older version of the app drops it when it merges project.json (it does not know it).
+ * Whether `remote` lacks the label list or the beats that `local` has. This version never removes
+ * either key once written (clearing every beat leaves an empty map); an older version of the app
+ * drops both when it merges project.json (it does not know them), and the chapter marks with them.
  */
-function labelsDropped(local: string, remote: string): boolean {
+function droppedByOlderVersion(local: string, remote: string): boolean {
   try {
-    return parseManifest(local).labels !== undefined && parseManifest(remote).labels === undefined;
+    const [l, r] = [parseManifest(local), parseManifest(remote)];
+    return (l.labels !== undefined && r.labels === undefined) || (l.beats !== undefined && r.beats === undefined);
   } catch {
     return false;
   }
@@ -351,8 +353,9 @@ class Pass {
       return;
     }
     if (!local.dirty) {
-      // An older version of the app drops the label list when it merges project.json; never take it over ours.
-      if (path === MANIFEST && labelsDropped(local.text, got.text)) return this.mergeIntoManifest(local, got);
+      // An older version of the app drops the label list, beats and chapter marks when it merges
+      // project.json; merge rather than take its file over ours.
+      if (path === MANIFEST && droppedByOlderVersion(local.text, got.text)) return this.mergeIntoManifest(local, got);
       if (path === MANIFEST) return this.pullManifest(got, local.localRev);
       if (await this.store.applyPull(this.projectId, path, got.text, got.revision, local.localRev)) this.pulled(path, got.text);
       return;

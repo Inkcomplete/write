@@ -1363,18 +1363,37 @@ describe('ProjectStore labels and complete marks', () => {
   });
 
   it('an older book keeps its bytes until the first label change, which writes the starters with it', async () => {
-    const { store, id, ch } = await olderBook();
+    const { store, id, s1 } = await olderBook();
     const before = (await store.listFiles(id)).find((f) => f.path === 'project.json')!.text;
-    await store.setLabel(id, ch, 'rework', true); // a folder mark does not need the list written
-    const m = await store.loadManifest(id);
-    expect('labels' in m).toBe(false);
     expect(before).not.toContain('"labels"');
+    await store.setLabel(id, s1, 'rework', true); // a scene's mark is in its own file
+    expect((await store.listFiles(id)).find((f) => f.path === 'project.json')!.text).toBe(before);
     await store.renameLabel(id, 'rework', 'Redo');
     expect((await store.loadManifest(id)).labels).toEqual([
       { id: 'needs-review', title: 'Needs review', colour: 'amber' },
       { id: 'rework', title: 'Redo', colour: 'red' },
       { id: 'sent-for-proofreading', title: 'Sent for proofreading', colour: 'blue' },
     ]);
+  });
+
+  it('the first mark on a chapter of an older book writes the starters with it (a sign to sync that this version knows marks)', async () => {
+    for (const mark of [
+      (store: ProjectStore, id: string, ch: string) => store.setLabel(id, ch, 'rework', true),
+      (store: ProjectStore, id: string, ch: string) => store.setDone(id, ch, true),
+      (store: ProjectStore, id: string, ch: string) => store.setFolderLabelNote(id, ch, 'rework', 'why'),
+    ]) {
+      const { store, id, ch } = await olderBook();
+      await mark(store, id, ch);
+      expect((await store.loadManifest(id)).labels).toEqual([
+        { id: 'needs-review', title: 'Needs review', colour: 'amber' },
+        { id: 'rework', title: 'Rework', colour: 'red' },
+        { id: 'sent-for-proofreading', title: 'Sent for proofreading', colour: 'blue' },
+      ]);
+    }
+    // A mark that changes nothing writes nothing.
+    const { store, id, ch } = await olderBook();
+    await store.setDone(id, ch, false);
+    expect('labels' in (await store.loadManifest(id))).toBe(false);
   });
 
   it('a colour from a newer version stays in the file when another label changes', async () => {

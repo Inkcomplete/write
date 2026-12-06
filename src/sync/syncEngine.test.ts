@@ -1223,6 +1223,83 @@ describe('syncEngine', () => {
       expect((await B.store.loadManifest(id)).labels).toContainEqual(mine);
     });
 
+    it('a project.json from an older version that dropped the beats and the chapter marks takes neither away', async () => {
+      const { A, B, id, ref, sync, metas, remoteFiles } = await twoDevices(2);
+      const ch = await A.store.createFolder(id, null, 'One', 'chapter');
+      await A.store.setBeat(id, metas[0]!.id, 'setup');
+      await sync(A);
+      await sync(B);
+      // Set on A after B last synced: B's older version never sees them.
+      await A.store.setBeat(id, metas[1]!.id, 'crisis');
+      await A.store.setLabel(id, ch, 'rework', true);
+      await A.store.setDone(id, ch, true);
+      await A.store.setFolderLabelNote(id, ch, 'rework', 'why');
+      await sync(A);
+      // B runs an older version: it merges with its own copy of each folder and rebuilds project.json
+      // from the keys it knows, so no labels, no beats and no marks on the chapter, and pushes a rename.
+      const m = await B.store.loadManifest(id);
+      const older: Record<string, unknown> = { ...m, title: 'Renamed on the old app' };
+      delete older.labels;
+      delete older.beats;
+      older.binder = m.binder.map((n) => (n.id === ch && n.type === 'folder' ? { id: n.id, type: 'folder', title: n.title, level: n.level, children: n.children } : n));
+      const remote = remoteFiles().get('project.json')!;
+      await B.provider.write(ref, 'project.json', JSON.stringify(older, null, 2) + '\n', remote.revision);
+
+      // A has no change of its own since: it keeps its beats and marks, and takes the rename.
+      const result = await sync(A);
+      expect(result.clashes).toEqual([]);
+      for (const a of [await A.store.loadManifest(id), JSON.parse(remoteFiles().get('project.json')!.text)]) {
+        expect(a.title).toBe('Renamed on the old app');
+        expect(a.beats).toEqual({ [metas[0]!.id]: 'setup', [metas[1]!.id]: 'crisis' });
+        expect(a.binder.find((n: BinderNode) => n.id === ch)).toMatchObject({ labels: ['rework'], done: true, labelNotes: { rework: 'why' } });
+      }
+    });
+
+    it('in a book written before labels existed, a project.json from an older version that dropped the beats does not take them away', async () => {
+      const backing: MemoryBacking = new Map();
+      const [A, B] = [await device(backing), await device(backing)];
+      const m0 = await A.store.createProject('The Salt Road', 'novel');
+      const id = m0.id;
+      delete m0.labels;
+      await A.store.saveManifest(id, m0);
+      const scene = await A.store.createScene(id, null, 'Scene 1');
+      const ref = (await linkProject(A.store, A.provider, id)).ref;
+      await openRemoteProject(B.store, B.provider, ref);
+      const sync = (d: Device) => syncOnce(d.store, d.provider, id);
+      const remoteFiles = () => backing.get(ref.id)!.files;
+      const metas = [scene];
+      await A.store.setBeat(id, metas[0]!.id, 'setup');
+      await sync(A);
+      await sync(B);
+      const older: Record<string, unknown> = { ...(await B.store.loadManifest(id)), title: 'Renamed on the old app' };
+      delete older.beats;
+      await B.provider.write(ref, 'project.json', JSON.stringify(older, null, 2) + '\n', remoteFiles().get('project.json')!.revision);
+      expect((await sync(A)).clashes).toEqual([]);
+      const a = await A.store.loadManifest(id);
+      expect(a.title).toBe('Renamed on the old app');
+      expect(a.beats).toEqual({ [metas[0]!.id]: 'setup' });
+      expect('labels' in a).toBe(false);
+      expect(JSON.parse(remoteFiles().get('project.json')!.text).beats).toEqual({ [metas[0]!.id]: 'setup' });
+    });
+
+    it('every beat cleared and a chapter unmarked on a device of this version still reach the other device', async () => {
+      const { A, B, id, sync, metas } = await twoDevices(1);
+      const ch = await A.store.createFolder(id, null, 'One', 'chapter');
+      await A.store.setBeat(id, metas[0]!.id, 'setup');
+      await A.store.setLabel(id, ch, 'rework', true);
+      await A.store.setDone(id, ch, true);
+      await sync(A);
+      await sync(B);
+      await B.store.setBeat(id, metas[0]!.id, null);
+      await B.store.setLabel(id, ch, 'rework', false);
+      await B.store.setDone(id, ch, false);
+      await sync(B);
+      await sync(A);
+      const a = await A.store.loadManifest(id);
+      expect(a.beats).toEqual({});
+      expect(Object.keys(a.binder.find((n) => n.id === ch)!).sort()).toEqual(['children', 'id', 'level', 'title', 'type']);
+    });
+
     it('a scene marked differently on each device, with the same text, merges its marks without a conflict', async () => {
       const { A, B, id, sync, metas, remoteFiles } = await twoDevices(1);
       const scene = metas[0]!.id;

@@ -305,6 +305,37 @@ describe('mergeManifest', () => {
       expect(mergeManifest(base, manifest([]), manifest([], { beats: { s1: 'setup' } })).merged.beats).toEqual({ s1: 'setup' });
     });
 
+    it('a side without the beats key that the base had (an older version dropped it) changes no beat, whichever side merges', () => {
+      const b = deepFreeze(manifest([f('ch1', [s('s1')], 'Chapter 1')], { beats: { s1: 'setup' } }));
+      const mine = deepFreeze(manifest([f('ch1', [s('s1')], 'Chapter 1')], { beats: { s1: 'crisis', s2: 'climax' } }));
+      const older = deepFreeze(manifest([f('ch1', [s('s1')], 'Renamed by the old app')]));
+      for (const [l, r] of [
+        [mine, older],
+        [older, mine],
+      ] as const) {
+        const { merged, clashes } = mergeManifest(b, l, r);
+        expect(merged.beats).toEqual({ s1: 'crisis', s2: 'climax' });
+        expect((merged.binder[0] as { title: string }).title).toBe('Renamed by the old app');
+        expect(clashes).toEqual([]);
+      }
+      // With no base, the side without the key has no say.
+      expect(mergeManifest(null, mine, older).merged.beats).toEqual(mine.beats);
+      expect(mergeManifest(null, older, mine).merged.beats).toEqual(mine.beats);
+    });
+
+    it('every beat cleared on a device of this version (an empty beats map) still clears them', () => {
+      const b = deepFreeze(manifest([], { beats: { s1: 'setup', s2: 'crisis' } }));
+      const cleared = deepFreeze(manifest([], { beats: {} }));
+      for (const [l, r] of [
+        [b, cleared],
+        [cleared, b],
+      ] as const) {
+        const { merged, clashes } = mergeManifest(b, l, r);
+        expect(merged.beats).toEqual({});
+        expect(clashes).toEqual([]);
+      }
+    });
+
     it('beats merge per scene id: changes, additions and removals on either side all land', () => {
       const b = deepFreeze(manifest([], { beats: { s1: 'setup', s2: 'crisis', s3: 'climax' } }));
       const local = manifest([], { beats: { s1: 'midpoint', s2: 'crisis', s3: 'climax', s4: 'resolution' } });
@@ -868,6 +899,73 @@ describe('mergeManifest', () => {
     it('the labels list is merged per label, not taken whole from this device', () => {
       const remoteOnly = book({}, { labels: withLabel('needs-review', { title: 'Check' }) });
       expect(mergeManifest(book(), book(), remoteOnly).merged.labels).toEqual(withLabel('needs-review', { title: 'Check' }));
+    });
+
+    describe('a side rebuilt by an older version (no labels key, folders without marks)', () => {
+      const marks = { labels: ['rework'], done: true, labelNotes: { rework: 'why' } };
+      // The older version keeps its own copy of each folder: the marks set here since it last synced are not on it.
+      const older = deepFreeze(manifest([ch({}, 'Renamed by the old app'), s('s4')]));
+
+      it('keeps the marks on chapters, takes its rename, and says nothing, whichever side merges', () => {
+        const b = book(marks);
+        for (const [l, r] of [
+          [b, older],
+          [older, b],
+        ] as const) {
+          const { merged, clashes } = mergeManifest(b, l, r);
+          expect(folderOf(merged)).toMatchObject({ title: 'Renamed by the old app', ...marks });
+          expect(merged.labels).toEqual(STARTERS);
+          expect(clashes).toEqual([]);
+        }
+      });
+
+      it('keeps the marks changed on this device since the base', () => {
+        const b = book({ labels: ['needs-review'] });
+        const { merged, clashes } = mergeManifest(b, book(marks), older);
+        expect(folderOf(merged)).toMatchObject({ title: 'Renamed by the old app', ...marks });
+        expect(folderOf(merged)!.labels).toEqual(['rework']);
+        expect(clashes).toEqual([]);
+      });
+
+      it('with no base, keeps the marks of the side that has them', () => {
+        const bare = deepFreeze(manifest([ch(), s('s4')]));
+        const { merged, clashes } = mergeManifest(null, book(marks), bare);
+        expect(folderOf(merged)).toMatchObject(marks);
+        expect(clashes).toEqual([]);
+        expect(folderOf(mergeManifest(null, bare, book(marks)).merged)).toMatchObject(marks);
+      });
+
+      it('does not keep a chapter this device removed because the older side lost its marks', () => {
+        const b = book(marks);
+        const removed = deepFreeze(manifest([s('s1'), s('s4')], { labels: STARTERS }));
+        const bare = deepFreeze(manifest([ch(), s('s4')]));
+        const { merged, clashes } = mergeManifest(b, removed, bare);
+        expect(folderOf(merged)).toBeUndefined();
+        expect(clashes).toEqual([]);
+      });
+
+      it('a stale label on its copy of a chapter does not keep a label deleted on this device', () => {
+        const b = book({});
+        const fewer = STARTERS.filter((l) => l.id !== 'rework');
+        const stale = deepFreeze(manifest([ch({ labels: ['rework'] }), s('s4')])); // from long before the base
+        const { merged, clashes } = mergeManifest(b, book({}, { labels: fewer }), stale);
+        expect(merged.labels).toEqual(fewer);
+        expect('labels' in folderOf(merged)!).toBe(false);
+        expect(clashes).toEqual([]);
+      });
+
+      it('marks taken off on a device of this version still come off', () => {
+        const b = book(marks);
+        const unmarked = book({});
+        for (const [l, r] of [
+          [unmarked, b],
+          [b, unmarked],
+        ] as const) {
+          const { merged, clashes } = mergeManifest(b, l, r);
+          expect(Object.keys(folderOf(merged)!).sort()).toEqual(['children', 'id', 'level', 'title', 'type']);
+          expect(clashes).toEqual([]);
+        }
+      });
     });
   });
 });

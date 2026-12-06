@@ -3,6 +3,8 @@ import { findNode, insertNode, removeNode, sceneIds } from '../project/binder';
 import { beatsOf, splitCellKey, STARTER_LABELS } from '../project/manifest';
 
 type Folder = Extract<BinderNode, { type: 'folder' }>;
+/** Per side, whether its folders' marks are unknown to it (see mergeManifest). */
+type MarksUnknown = { local: boolean; remote: boolean };
 /** Labels kept although one side deleted them, with the side that deleted them. */
 type Revived = Map<string, 'local' | 'remote'>;
 
@@ -46,8 +48,16 @@ export function mergeManifest(
   const beat = merge3(hasBase, base?.beatTemplate, local.beatTemplate, remote.beatTemplate);
   if (beat.clash) clashes.push('The beat template was changed on both devices. It keeps this device’s choice.');
 
-  const labels = mergeLabels(base, local, remote, clashes);
-  const binder = mergeBinder(base?.binder ?? null, local.binder, remote.binder, clashes, labels);
+  // This version writes the labels key before the first mark on a chapter or section, and never
+  // removes it. A side without it while the other has it was rebuilt by an older version of the app
+  // (which drops the key and keeps its own copy of each folder), or never had a folder mark: either
+  // way its folders' marks say nothing.
+  const marksUnknown: MarksUnknown = {
+    local: local.labels === undefined && remote.labels !== undefined,
+    remote: remote.labels === undefined && local.labels !== undefined,
+  };
+  const labels = mergeLabels(base, local, remote, marksUnknown, clashes);
+  const binder = mergeBinder(base?.binder ?? null, local.binder, remote.binder, clashes, labels, marksUnknown);
   const { plotLines, revived } = mergePlotLines(base, local, remote, clashes);
   const cells = mergeCells(base, local, remote, revived, clashes);
   const beats = mergeBeats(base, local, remote, clashes);
@@ -265,9 +275,16 @@ function mergeCells(
   return out;
 }
 
-/** Beats merge per scene id with the three-way rule; on a real clash this device's choice is kept. */
+/**
+ * Beats merge per scene id with the three-way rule; on a real clash this device's choice is kept.
+ * A side with no `beats` key has the base's beats: either the book never had one, or an older
+ * version of the app dropped the key while merging (this version never removes it once written, so
+ * clearing every beat leaves an empty map). With no base such a side has the other side's beats.
+ */
 function mergeBeats(base: Manifest | null, local: Manifest, remote: Manifest, clashes: string[]): Record<string, string> {
-  const [b, l, r] = [base ? beatsOf(base) : {}, beatsOf(local), beatsOf(remote)];
+  const b = base ? beatsOf(base) : {};
+  const beatsAsKnown = (m: Manifest, other: Manifest) => (m.beats !== undefined ? m.beats : base ? b : beatsOf(other));
+  const [l, r] = [beatsAsKnown(local, remote), beatsAsKnown(remote, local)];
   const out: Record<string, string> = {};
   for (const sceneId of new Set([...Object.keys(l), ...Object.keys(r)])) {
     const lv = own(l, sceneId);
@@ -326,7 +343,7 @@ function labelsUsed(base: Manifest | null, side: Manifest): Set<string> {
  * other side's list, so starters deleted there are not brought back. A label deleted on one side and
  * renamed, recoloured, put on a chapter or given a note on the other is kept (`revived`).
  */
-function mergeLabels(base: Manifest | null, local: Manifest, remote: Manifest, clashes: string[]): LabelMerge {
+function mergeLabels(base: Manifest | null, local: Manifest, remote: Manifest, marksUnknown: MarksUnknown, clashes: string[]): LabelMerge {
   const baseList: readonly unknown[] = base ? (base.labels ?? STARTER_LABELS) : [];
   // With no base, a side without the key has no say: a list on the other side (even an empty one) is the truth.
   const listOf = (m: Manifest, other: Manifest): readonly unknown[] =>
@@ -340,7 +357,9 @@ function mergeLabels(base: Manifest | null, local: Manifest, remote: Manifest, c
     );
   const [b, l, r] = [byId(baseList), byId(listOf(local, remote)), byId(listOf(remote, local))];
   const hasBase = base !== null;
-  const used = { local: labelsUsed(base, local), remote: labelsUsed(base, remote) };
+  // Marks on a side that does not know them (stale copies kept by an older version) use no label.
+  const usedOn = (side: 'local' | 'remote', m: Manifest) => (marksUnknown[side] ? new Set<string>() : labelsUsed(base, m));
+  const used = { local: usedOn('local', local), remote: usedOn('remote', remote) };
   const revived: Revived = new Map();
   const kept = new Map<string, Label>();
   for (const id of new Set([...l.keys(), ...r.keys()])) {
@@ -477,6 +496,7 @@ function mergeBinder(
   remoteTree: BinderNode[],
   clashes: string[],
   labels: LabelMerge,
+  marksUnknown: MarksUnknown,
 ): BinderNode[] {
   const B = index(baseTree ?? []);
   const L = index(localTree);
@@ -508,9 +528,10 @@ function mergeBinder(
       !!s &&
       !!b &&
       s.type === 'folder' &&
-      (b.type !== 'folder' || s.title !== b.title || s.level !== b.level || marksOf(s) !== marksOf(b))
+      (b.type !== 'folder' || s.title !== b.title || s.level !== b.level || (!marksUnknown[sideOf(side)] && marksOf(s) !== marksOf(b)))
     );
   };
+  const sideOf = (side: Map<string, Entry>) => (side === L ? 'local' : 'remote');
   const touched = (side: Map<string, Entry>, id: string) => moved(side, id) || renamed(side, id);
 
   const keep = (id: string): boolean => {
@@ -570,7 +591,13 @@ function mergeBinder(
     if (level.value === undefined) delete out.level;
     else out.level = level.value;
     // Keys keep local's order (a key new here goes last), so an unchanged folder keeps its bytes.
-    const marks = mergeFolderMarks(bf, nodeHasBase, l, r, labels, describe(id), clashes);
+    // A side that does not know the marks has the base's (with no base copy, the other side's).
+    const known = (side: Folder, other: Folder): Folder => {
+      const from = bf ?? other;
+      return { ...side, labels: from.labels, done: from.done, labelNotes: from.labelNotes };
+    };
+    const [lm, rm] = [marksUnknown.local ? known(l, r) : l, marksUnknown.remote ? known(r, l) : r];
+    const marks = mergeFolderMarks(bf, nodeHasBase, lm, rm, labels, describe(id), clashes);
     for (const key of ['labels', 'done', 'labelNotes'] as const) {
       if (marks[key] === undefined) delete out[key];
       else (out as Record<string, unknown>)[key] = marks[key];

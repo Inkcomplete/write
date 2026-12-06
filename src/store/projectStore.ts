@@ -460,8 +460,17 @@ export class ProjectStore {
         else delete notes[labelId];
         return withField(f, 'labelNotes', Object.keys(notes).length ? notes : undefined);
       });
-      return binder === m.binder ? m : { ...m, binder };
+      return binder === m.binder ? m : ProjectStore.withFolderMarks(m, binder);
     });
+  }
+
+  /**
+   * The manifest with a binder whose folder marks changed. The label list is written with the first
+   * one (the starters, in an older book): sync takes a project.json without the list, next to one
+   * with it, for one rebuilt by an older version of the app, which drops folder marks (mergeManifest).
+   */
+  private static withFolderMarks(m: Manifest, binder: BinderNode[]): Manifest {
+    return { ...m, binder, labels: ProjectStore.labelList(m) };
   }
 
   /** A mark on a folder (in project.json) or on a scene (in its file). */
@@ -475,7 +484,7 @@ export class ProjectStore {
     return this.updateManifest(projectId, (m) => {
       if (findNode(m.binder, nodeId)?.node.type !== 'folder') throw new NotFoundError(`Node ${nodeId} not found`);
       const binder = updateFolder(m.binder, nodeId, folder);
-      return binder === m.binder ? m : { ...m, binder };
+      return binder === m.binder ? m : ProjectStore.withFolderMarks(m, binder);
     });
   }
 
