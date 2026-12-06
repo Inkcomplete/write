@@ -164,6 +164,8 @@ test('no request leaves the app before Drive is chosen', async ({ google }) => {
 
 /** Every scene's title and text on this device, read by opening each scene from the binder. */
 async function sceneTexts(page: Page): Promise<Array<{ title: string; text: string }>> {
+  // Reading the rows does not wait: on a page still changing screen it would read none.
+  await expect(binder(page)).toBeVisible();
   const titles = await binder(page).locator('a[data-row]').allTextContents();
   const out: Array<{ title: string; text: string }> = [];
   for (const title of titles) {
@@ -233,9 +235,10 @@ test('both offline, same scene edited, both back online: B shows "Needs your att
   await expect(status(b.page)).toHaveText(SAVED);
 
   await regainFocus(a.page);
-  await expect(binder(a.page).locator('a[data-row]')).toHaveCount(2);
   for (const device of [a, b]) {
     if (device === b) await b.page.getByRole('link', { name: 'Back to the book' }).click();
+    // A pulls the new scene; B's book is drawn a moment after the link changes the address.
+    await expect(binder(device.page).locator('a[data-row]')).toHaveCount(2);
     const texts = (await sceneTexts(device.page)).map((s) => s.text).sort();
     expect(texts, device.name).toEqual(['The boats came in. From the north.', 'The boats came in. From the south.']);
   }
@@ -672,9 +675,10 @@ test('both devices edit the same scene on OneDrive: the conflict screen keeps bo
   await expect(status(b.page)).toHaveText(SAVED_OD);
 
   await regainFocus(a.page);
-  await expect(binder(a.page).locator('a[data-row]')).toHaveCount(2);
   for (const device of [a, b]) {
     if (device === b) await b.page.getByRole('link', { name: 'Back to the book' }).click();
+    // A pulls the new scene; B's book is drawn a moment after the link changes the address.
+    await expect(binder(device.page).locator('a[data-row]')).toHaveCount(2);
     const texts = (await sceneTexts(device.page)).map((s) => s.text).sort();
     expect(texts, device.name).toEqual(['Two roads. Left, said A.', 'Two roads. Right, said B.']);
   }
