@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { freshStore, openApp } from './testing';
 import { DEFAULT_DEEP_MODEL, DEFAULT_FAST_MODEL } from '../assistant/defaults';
-import { loadSettings, resetSettingsForTests, settingsDb } from '../settings/settings';
+import { getSettings, loadSettings, resetSettingsForTests, settingsDb } from '../settings/settings';
 import { parseHash } from './router';
 import {
   PENDING_TEXT,
@@ -47,6 +47,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// The view is on screen before React has run its effects (the heading takes focus in one). Typing or
+// updating before that races them: the heading's focus lands in the middle of a field and blurs it.
+async function openSettings(hash = '#/settings') {
+  openApp(hash);
+  const heading = await screen.findByRole('heading', { name: 'Settings', level: 1 });
+  await waitFor(() => expect(heading).toHaveFocus());
+}
+
 describe('settings route', () => {
   it('parses the general and per-book settings hashes', () => {
     expect(parseHash('#/settings')).toEqual({ name: 'settings', projectId: null });
@@ -71,8 +79,8 @@ describe('settings screen', () => {
 
   it('model fields show the defaults and "Reset to default" restores them', async () => {
     const user = userEvent.setup();
-    openApp('#/settings');
-    const fast = await screen.findByLabelText('Model for fixes and continuations');
+    await openSettings();
+    const fast = screen.getByLabelText('Model for fixes and continuations');
     expect(fast).toHaveValue(DEFAULT_FAST_MODEL);
     expect(screen.getByLabelText('Model for notes and questions')).toHaveValue(DEFAULT_DEEP_MODEL);
     await user.clear(fast);
@@ -82,6 +90,28 @@ describe('settings screen', () => {
     await user.click(screen.getAllByRole('button', { name: 'Reset to default' })[0]!);
     await waitFor(async () => expect((await loadSettings()).models.fast).toBe(DEFAULT_FAST_MODEL));
     expect(fast).toHaveValue(DEFAULT_FAST_MODEL);
+  });
+
+  it('a model typed before the saved settings have been read is not replaced by them', async () => {
+    await settingsDb.rows.put({ id: 'settings', value: { version: 1, models: { fast: 'stored-model', deep: DEFAULT_DEEP_MODEL } } });
+    // Hold the read of the stored settings, so the field is typed in before they arrive.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const read = settingsDb.rows.get.bind(settingsDb.rows);
+    vi.spyOn(settingsDb.rows, 'get').mockImplementation(((...args: Parameters<typeof read>) => gate.then(() => read(...args))) as typeof read);
+    openApp('#/settings');
+    const fast = await screen.findByLabelText('Model for fixes and continuations');
+    expect(fast).toHaveValue(DEFAULT_FAST_MODEL);
+    fireEvent.change(fast, { target: { value: 'typed-model' } });
+    release();
+    await waitFor(() => expect(getSettings().models.fast).toBe('stored-model'));
+    expect(fast).toHaveValue('typed-model');
+  });
+
+  it('a model field with nothing typed shows the stored model once it has been read', async () => {
+    await settingsDb.rows.put({ id: 'settings', value: { version: 1, models: { fast: 'stored-model', deep: DEFAULT_DEEP_MODEL } } });
+    openApp('#/settings');
+    expect(await screen.findByDisplayValue('stored-model')).toBe(screen.getByLabelText('Model for fixes and continuations'));
   });
 
   it('per-book switch "Assistant off for this book" is offered when opened from a book', async () => {
@@ -117,8 +147,8 @@ describe('usage this session', () => {
   it('settings show this session’s tokens: sent, read from cache, written, and "about $<n>" using the price table in defaults.ts with the note "Estimate only."', async () => {
     addUsage({ input: 200_000, cachedRead: 1_000_000, cacheWrite: 100_000, output: 50_000 }, DEFAULT_DEEP_MODEL);
     addUsage({ input: 90_000, cachedRead: 0, cacheWrite: 0, output: 0 }, DEFAULT_FAST_MODEL);
-    openApp('#/settings');
-    const card = within(await screen.findByRole('region', { name: 'Usage this session' }));
+    await openSettings();
+    const card = within(screen.getByRole('region', { name: 'Usage this session' }));
     expect(card.getByText('Sent').nextSibling).toHaveTextContent('290,000 tokens');
     expect(card.getByText('Read from cache').nextSibling).toHaveTextContent('1,000,000 tokens');
     expect(card.getByText('Written to cache').nextSibling).toHaveTextContent('100,000 tokens');

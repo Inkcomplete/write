@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addScene, freshStore, openApp } from './testing';
-import { useProject } from './useProject';
+import { resetProject, useProject } from './useProject';
 import { keepNote, keptNoteFor, resetKeptNotes, saveNote, useKeptNotes } from './keptNotes';
 import { flushPendingSave } from './autosave';
 import { cellKey } from '../project/manifest';
@@ -36,6 +36,13 @@ const manifest = () => store.loadManifest(pid);
 const open = async () => {
   openApp(`#/p/${pid}/plot`);
   await screen.findByRole('table');
+};
+// A reload starts with nothing in memory. Without resetProject() the closed page's book would still
+// be in the store and the table would show at once, then vanish while the book loads again.
+const reload = async () => {
+  cleanup();
+  resetProject();
+  await open();
 };
 const headers = () => within(screen.getByRole('table')).getAllByRole('columnheader').map((h) => h.textContent ?? '');
 
@@ -129,8 +136,7 @@ describe('Plot grid: beats', () => {
     const first = BEAT_TEMPLATES[0]!.beats[1]!;
     await user.selectOptions(screen.getByRole('combobox', { name: 'Beat for Mud' }), first.title);
     await waitFor(async () => expect((await manifest()).beats).toEqual({ [mud]: first.id }));
-    cleanup();
-    await open();
+    await reload();
     expect(await screen.findByRole('combobox', { name: 'Beat for Mud' })).toHaveValue(first.id);
     await user.selectOptions(screen.getByLabelText('Beat template'), 'None');
     await waitFor(() => expect(screen.queryByRole('combobox', { name: /^Beat for/ })).toBeNull());
@@ -430,7 +436,8 @@ describe('Plot grid: plot lines', () => {
     await user.clear(name);
     await user.type(name, 'Money{Enter}');
     await waitFor(async () => expect((await manifest()).plotLines[0]!.title).toBe('Money'));
-    expect(screen.getByRole('status', { name: 'Plot grid changes' })).toHaveTextContent('Renamed the plot line to “Money”.');
+    // The store has the new name before the view has said so: wait for the announcement itself.
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Plot grid changes' })).toHaveTextContent('Renamed the plot line to “Money”.'));
   });
 
   it('moves a column left and right; the first cannot go left and the last cannot go right', async () => {
@@ -441,8 +448,9 @@ describe('Plot grid: plot lines', () => {
     expect(screen.getByRole('button', { name: 'Move right' })).toBeEnabled();
     await user.click(screen.getByRole('button', { name: 'Move right' }));
     await waitFor(async () => expect((await manifest()).plotLines.map((p) => p.title)).toEqual(['Romance', 'Debt']));
-    expect(screen.getByRole('button', { name: 'Options for plot line “Debt”' })).toHaveFocus();
-    expect(screen.getByRole('status', { name: 'Plot grid changes' })).toHaveTextContent('Moved the plot line “Debt” to position 2 of 2.');
+    // The store has the new order before the view has announced it and put focus back.
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Plot grid changes' })).toHaveTextContent('Moved the plot line “Debt” to position 2 of 2.'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Options for plot line “Debt”' })).toHaveFocus());
     await user.click(screen.getByRole('button', { name: 'Options for plot line “Debt”' }));
     expect(screen.getByRole('button', { name: 'Move right' })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Move left' }));
@@ -507,8 +515,7 @@ describe('Plot grid: plot lines', () => {
     await user.click(await cell('Romance', 'Market day'));
     await user.type(screen.getByRole('textbox'), 'They part.{Enter}');
     await cell('Romance', 'Market day', 'They part.');
-    cleanup();
-    await open();
+    await reload();
     expect(await cell('Romance', 'Market day', 'They part.')).toBeVisible();
   });
 });
@@ -589,6 +596,7 @@ describe('Plot grid: typed text never vanishes', () => {
     // A reload starts a fresh in-memory store, which reads sessionStorage.
     const saved = sessionStorage.getItem('inkcomplete:plot-kept-notes')!;
     cleanup();
+    resetProject();
     useKeptNotes.setState({ notes: [] });
     sessionStorage.setItem('inkcomplete:plot-kept-notes', saved);
     useKeptNotes.setState({ notes: JSON.parse(saved) });
