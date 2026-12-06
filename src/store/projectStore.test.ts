@@ -1008,6 +1008,43 @@ describe('ProjectStore sync support', () => {
       expect(bibleShaped(scene.text)).toBe(false);
     });
 
+    it('keepTrashCopy keeps entry text that differs from a trash entry only in its title, type or aliases', async () => {
+      const { store } = await fresh();
+      const m = await store.createProject('P', 'novel');
+      const meta = { id: 'aaaaaaaaaaaa', title: 'Mara', type: 'character' as const, aliases: ['M'], updated: '' };
+      await store.keepTrashCopy(m.id, serializeBibleFile(meta, 'notes'));
+      await store.keepTrashCopy(m.id, serializeBibleFile({ ...meta, aliases: ['M', 'The Ferrywoman'] }, 'notes'));
+      await store.keepTrashCopy(m.id, serializeBibleFile({ ...meta, type: 'place' }, 'notes'));
+      await store.keepTrashCopy(m.id, serializeBibleFile({ ...meta, title: 'Mara Vel' }, 'notes'));
+      // The same words and fields again: already kept, so nothing is added.
+      await store.keepTrashCopy(m.id, serializeBibleFile({ ...meta, aliases: ['M', 'The Ferrywoman'] }, 'notes'));
+      const kept = (await trashCopies(store, m.id)).map((f) => parseBibleFile(f.text).meta);
+      expect(kept.map((k) => [k.title, k.type, k.aliases.join('+')]).sort()).toEqual(
+        [
+          ['Mara (this device)', 'character', 'M'],
+          ['Mara (this device)', 'character', 'M+The Ferrywoman'],
+          ['Mara (this device)', 'place', 'M'],
+          ['Mara Vel (this device)', 'character', 'M'],
+        ].sort(),
+      );
+    });
+
+    it('an id with path characters reaches no other file', async () => {
+      const { store } = await fresh();
+      const m = await store.createProject('P', 'novel');
+      const scene = await store.createScene(m.id, null, 'One');
+      await store.writeScene(m.id, scene, 'Scene words.');
+      const before = await store.listFiles(m.id);
+      for (const id of [`../manuscript/${scene.id}`, `../project`, `x/../../${scene.id}`, '']) {
+        await expect(store.readBibleEntry(m.id, id)).rejects.toBeInstanceOf(NotFoundError);
+        const meta = { id, title: 'Bad', type: 'note' as const, aliases: [], updated: '' };
+        await expect(store.writeBibleEntry(m.id, meta, 'x')).rejects.toBeInstanceOf(NotFoundError);
+        await store.trashBibleEntry(m.id, id);
+      }
+      expect(await store.listFiles(m.id)).toEqual(before);
+      expect((await store.readScene(m.id, scene.id)).body).toBe('Scene words.');
+    });
+
     it('trashBibleEntry keeps a differing earlier trash copy as an entry', async () => {
       const { store } = await fresh();
       const m = await store.createProject('P', 'novel');

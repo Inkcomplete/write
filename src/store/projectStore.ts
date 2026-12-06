@@ -73,6 +73,16 @@ const biblePath = (id: string) => `${BIBLE}${id}.md`;
 /** What a file holds: decided by its folder, or for trash/ (which holds both) by its front matter. */
 const kindOf = (path: string | null, text: string): 'scene' | 'bible' =>
   path?.startsWith(BIBLE) ? 'bible' : path?.startsWith(MANUSCRIPT) ? 'scene' : isBibleText(text) ? 'bible' : 'scene';
+
+/** Whether trash file text `kept` already holds `text`: the same words, and for an entry its fields too. */
+function sameTrashText(kept: string, text: string): boolean {
+  if (!isBibleText(text)) return parseSceneFile(kept).body === parseSceneFile(text).body;
+  if (!isBibleText(kept)) return false;
+  const a = parseBibleFile(kept);
+  const b = parseBibleFile(text);
+  const title = a.meta.title === b.meta.title || /^(.*) \([^()]*\)$/.exec(a.meta.title)?.[1] === b.meta.title;
+  return title && a.body === b.body && a.meta.type === b.meta.type && JSON.stringify(a.meta.aliases) === JSON.stringify(b.meta.aliases);
+}
 const now = () => new Date().toISOString();
 
 export class ProjectStore {
@@ -462,16 +472,16 @@ export class ProjectStore {
 
   /**
    * Keeps `text` as a new trash entry ("<title> (<side>)"), unless a trash file already holds the
-   * same words. It never compares with the manuscript: a Drive duplicate is kept while the provider
-   * lists, before the pass pulls the copy that is used over the scene, so the scene's text may be
-   * about to be replaced.
+   * same words (for a story bible entry: the same words, type and aliases, and its title, as it
+   * is or with a "(<side>)" ending). It never compares with the manuscript: a Drive duplicate is
+   * kept while the provider lists, before the pass pulls the copy that is used over the scene, so
+   * the scene's text may be about to be replaced.
    */
   async keepTrashCopy(projectId: string, text: string, side: 'this device' | 'duplicate in Google Drive' = 'this device'): Promise<void> {
     const { db } = this;
     await this.tx('rw', [db.files, db.sceneIndex], async () => {
-      const rows = await db.files.where('projectId').equals(projectId).toArray();
-      const { body } = parseSceneFile(text);
-      if (rows.some((r) => r.path.startsWith(TRASH) && parseSceneFile(r.text).body === body)) return;
+      const rows = (await db.files.where('projectId').equals(projectId).toArray()).filter((r) => r.path.startsWith(TRASH));
+      if (rows.some((r) => sameTrashText(r.text, text))) return;
       await this.addTrashCopy(projectId, null, text, side);
     });
   }

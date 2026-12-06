@@ -44,16 +44,19 @@ describe('bible file', () => {
     expect(parseBibleFile('just words')).toEqual({ meta: expect.objectContaining({ id: '', type: 'note' }), body: 'just words' });
   });
 
-  it('keeps the text of front matter it cannot read, and adds no second header block on write', () => {
-    const text = '---\nid: a\nid: b\ntitle: [unclosed\n---\nThe words.';
-    const p = parseBibleFile(text);
-    expect(p.body).toBe('The words.');
-    const out = serializeBibleFile({ ...p.meta, title: 'Mara' }, p.body);
-    expect(out.match(/^---$/gm)).toHaveLength(2);
-    expect(out.endsWith('---\nThe words.')).toBe(true);
-    // Nothing of the unreadable header is lost: it is kept, word for word, as a value.
-    expect(parseBibleFile(out).meta.extra).toEqual({ unreadableFrontMatter: 'id: a\nid: b\ntitle: [unclosed' });
-    expect(serializeBibleFile(parseBibleFile(out).meta, 'The words.')).toBe(out);
+  it('a header it cannot read stays in the body, where the writer sees it, as for scenes; saving keeps it there once', () => {
+    for (const text of ['---\nid: a\nid: b\ntitle: [unclosed\n---\nThe words.', '---\nSources\n---\nBook A\n\nBook B']) {
+      const p = parseBibleFile(text);
+      expect(p.body).toBe(text);
+      expect(p.meta.extra).toBeUndefined();
+      const out = serializeBibleFile({ ...p.meta, id: 'abcabcabcabc', title: 'Mara' }, p.body);
+      expect(out.endsWith(`---\n${text}`)).toBe(true);
+      const again = parseBibleFile(out);
+      expect(again.meta).toMatchObject({ id: 'abcabcabcabc', title: 'Mara' });
+      expect(again.body).toBe(text);
+      // Saved again and again, the file does not change: no header is stacked on another.
+      expect(serializeBibleFile(again.meta, again.body)).toBe(out);
+    }
   });
 
   it('reads CRLF files; the body is kept as it is', () => {

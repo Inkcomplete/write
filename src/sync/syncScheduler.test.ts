@@ -760,6 +760,17 @@ describe('the open story bible entry', () => {
     expect(localStorage.getItem(`${BIBLE_JOURNAL_PREFIX}${pid}/${entryId}`)).toBeNull();
   });
 
+  it('a late save that changed only the aliases is still kept in the trash', async () => {
+    await openEntry();
+    await trashElsewhere();
+    const { meta, body } = await store.readBibleEntry(pid, entryId);
+    await pass();
+    scheduleSave({ kind: 'bible', projectId: pid, meta: { ...meta, aliases: ['The Ferrywoman'] }, body });
+    await flushPendingSave();
+    const kept = (await trashTexts()).map((t) => parseBibleFile(t).meta.aliases);
+    expect(kept).toContainEqual(['The Ferrywoman']);
+  });
+
   it('two tabs: a leftover journal record from another tab turns a pull into one conflict, not a pull every pass', async () => {
     await openEntry();
     const { meta } = await store.readBibleEntry(pid, entryId);

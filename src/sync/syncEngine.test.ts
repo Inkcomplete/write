@@ -1086,6 +1086,16 @@ async function convergeRun(seed: number): Promise<string | null> {
   /** Bodies written and not yet superseded on their own device or deliberately discarded. */
   const live = new Set(['Opening words of scene 1.', 'Opening words of scene 2.', 'Opening words of scene 3.']);
   const log: string[] = [];
+  /**
+   * Per story bible entry: which devices edited it, which trashed it, and whether its file was
+   * removed from the storage by hand or had a write or removal whose answer was lost.
+   */
+  const entryOps = new Map<string, { edited: Set<string>; trashed: Set<string>; unclear: boolean }>();
+  const opsOf = (entryId: string) => {
+    if (!entryOps.has(entryId)) entryOps.set(entryId, { edited: new Set(), trashed: new Set(), unclear: false });
+    return entryOps.get(entryId)!;
+  };
+  const entryOfPath = (path: string | undefined) => (path && /^(?:bible|trash)\/(.+)\.md$/.exec(path)?.[1]) || null;
   let uid = 0;
   const fail = (what: string) => `seed ${seed}: ${what}\n  ${log.slice(-Number(process.env.LOGLINES ?? 25)).join('\n  ')}`;
 
@@ -1109,10 +1119,12 @@ async function convergeRun(seed: number): Promise<string | null> {
         await d.store.writeBibleEntry(id, meta, text);
         live.delete(old);
         live.add(text);
+        opsOf(entryId).edited.add(name(d));
         log.push(`${tag}${name(d)} bible edit ${entryId} ${old} -> ${text}`);
       } else {
         const entryId = pick(entries);
         await d.store.trashBibleEntry(id, entryId);
+        opsOf(entryId).trashed.add(name(d));
         log.push(`${tag}${name(d)} bible trash ${entryId}`);
       }
       return;
@@ -1161,6 +1173,8 @@ async function convergeRun(seed: number): Promise<string | null> {
       if (scenes.length) {
         const gone = pick(scenes);
         remoteFiles().delete(gone);
+        const handEntry = entryOfPath(gone);
+        if (handEntry) opsOf(handEntry).unclear = true;
         log.push(`HAND remove ${gone}`);
       }
     }
@@ -1170,11 +1184,15 @@ async function convergeRun(seed: number): Promise<string | null> {
       const failErr = rand() < 0.8 ? new OfflineError('x') : new AuthRequiredError('x');
       const failAfter = rand() < 0.5;
       const editAt = rand() < 0.4 ? 1 + Math.floor(rand() * 8) : -1;
-      d.provider.hook = async (op) => {
+      d.provider.hook = async (op, path) => {
         if (d.provider.calls === editAt) await randomOp(d, 'MID ');
         if (d.provider.calls === failAt) {
-          if (failAfter && (op === 'write' || op === 'remove')) d.provider.failAfterNext(failErr);
-          else d.provider.failNext(failErr);
+          if (failAfter && (op === 'write' || op === 'remove')) {
+            d.provider.failAfterNext(failErr);
+            // This call lands but its answer is lost: the device cannot tell its own change from another's.
+            const lost = entryOfPath(path);
+            if (lost) opsOf(lost).unclear = true;
+          } else d.provider.failNext(failErr);
         }
       };
       const result = await sync(d).catch((e: unknown) => String(e));
@@ -1219,6 +1237,19 @@ async function convergeRun(seed: number): Promise<string | null> {
     for (const f of snap.files) {
       if (f.path.startsWith('bible/') && /\nstatus:/.test(f.text)) return fail(`${name(d)} ${f.path} became a scene`);
       if (f.path.startsWith('trash/') && /\ntype: /.test(f.text) && /\nstatus:/.test(f.text)) return fail(`${name(d)} ${f.path}: an entry became a scene`);
+    }
+  }
+  // An entry trashed on one device and never edited stays trashed. Left out: a file removed from the
+  // storage by hand (ruling T4-a), and one whose write or removal lost its answer, where the device
+  // takes its own earlier push for an edit made elsewhere and keeps it. Also left out: an entry
+  // edited before it was trashed. If the other device pulled the newer trash copy in a pass that
+  // then failed, its older clean copy no longer matches the trash copy, and the next pass pushes it
+  // back (as for scenes): no text is lost, but the entry returns (task-4a-report.md).
+  const bibleFiles = new Set((await A.store.listFiles(id)).map((f) => f.path).filter((p) => p.startsWith('bible/')));
+  for (const [entryId, ops] of entryOps) {
+    const [trasher, ...more] = [...ops.trashed];
+    if (trasher && !more.length && !ops.edited.size && !ops.unclear && bibleFiles.has(`bible/${entryId}.md`)) {
+      return fail(`entry ${entryId} trashed on ${trasher} and never edited came back`);
     }
   }
   const key = (files: { path: string; text: string }[]) => JSON.stringify(sorted(files));
