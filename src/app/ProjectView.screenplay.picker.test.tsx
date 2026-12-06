@@ -65,6 +65,31 @@ describe('the Line type picker', () => {
     expect((await store.readScene(pid, id)).body).toContain('>Rain on the boards.<');
   });
 
+  it('makes the type the writer’s choice, as Tab does: a heading typed over an Action line it set stays Action', async () => {
+    const { pid, id } = await screenplay('INT. DOCK - NIGHT\n\nRain on the boards.\n');
+    openApp(bookHref(pid, id));
+    const { box, editor } = await findEditor();
+    const line = editor.state.doc.child(0).nodeSize;
+    act(() => {
+      editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, line + 1)));
+    });
+    const user = userEvent.setup();
+    await user.click(inspector().getByRole('radio', { name: 'Centred' }));
+    await user.click(inspector().getByRole('radio', { name: 'Action' }));
+    expect(lines(box)[1]).toEqual(['action', 'Rain on the boards.']);
+    expect(editor.state.doc.child(1).attrs.chosen).toBe('action');
+    act(() => {
+      const view = editor.view;
+      const from = line + 1;
+      const to = editor.state.doc.content.size - 1;
+      const deflt = () => view.state.tr.insertText('EXT. ROAD - DAY', from, to);
+      if (!view.someProp('handleTextInput', (f) => f(view, from, to, 'EXT. ROAD - DAY', deflt))) view.dispatch(deflt());
+    });
+    expect(lines(box)[1]).toEqual(['action', 'EXT. ROAD - DAY']);
+    await act(() => flushPendingSave());
+    expect((await store.readScene(pid, id)).body).toBe('INT. DOCK - NIGHT\n\n!EXT. ROAD - DAY\n');
+  });
+
   it('is the select in the scene header too, with the same name', async () => {
     const { pid, id } = await screenplay('INT. DOCK - NIGHT\n\nRain on the boards.\n');
     openApp(bookHref(pid, id));
@@ -94,7 +119,9 @@ describe('the Line type picker', () => {
     openApp(bookHref(pid, id));
     await findEditor();
     expect(inspector().getByText(SCRIPT_HELP)).toBeTruthy();
-    expect(SCRIPT_HELP).toBe('Tab changes the line type. Enter starts the line that usually follows. Press Escape, then Tab, to leave the script.');
+    expect(SCRIPT_HELP).toBe(
+      'Tab changes the line type. Enter starts the line that usually follows. On a new line, use Tab or the Line type picker for a scene heading or a character name: typing one does not change the type. Press Escape, then Tab, to leave the script.',
+    );
     expect(inspector().getByText(SCRIPT_FOOTER).textContent).toBe('Stored as a Fountain text file.');
     expect(inspector().queryByLabelText('Scene title')).toBeNull();
     expect(inspector().queryByLabelText('Word target')).toBeNull();
@@ -128,18 +155,22 @@ describe('announcements', () => {
     expect(said()).toBe('Character');
   });
 
-  it('an edit that changes the type of the line it lands on says so', async () => {
+  it('an edit that changes the type of the caret line says so, and says nothing of the lines after it', async () => {
     const { pid, id } = await screenplay('INT. DOCK - NIGHT\n\nMARA\nLate again.\n');
     openApp(bookHref(pid, id));
     const { box, editor } = await findEditor();
     expect(lines(box)[2]).toEqual(['dialogue', 'Late again.']);
-    // an empty line in the block ends it: the line after reads as Action
+    // "xMARA" is no character name, so the line after it is no longer dialogue either
     act(() => {
-      editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, editor.state.doc.child(0).nodeSize + editor.state.doc.child(1).nodeSize + 1)));
+      editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, editor.state.doc.child(0).nodeSize + 1)));
     });
     act(() => {
-      fireEvent.keyDown(box, { key: 'Enter' });
+      const view = editor.view;
+      const { from, to } = view.state.selection;
+      const deflt = () => view.state.tr.insertText('x', from, to);
+      if (!view.someProp('handleTextInput', (f) => f(view, from, to, 'x', deflt))) view.dispatch(deflt());
     });
+    expect(lines(box).slice(1)).toEqual([['action', 'xMARA'], ['action', 'Late again.']]);
     expect(said()).toBe('Action');
   });
 
