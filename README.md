@@ -24,11 +24,13 @@ I'm sure the writing will get done as soon as the tool is perfected.
 
 ![Inkcomplete's writing view: the binder of chapters, scenes, a note page and the story bible on the left, the scene editor in the middle, and the scene card with its status, complete mark and labels on the right](docs/screenshots/write.png)
 
+![Inkcomplete's script editor: a short scene with a scene heading, action, a character, a parenthetical and dialogue, the binder on the left, and the Line type choices beside it](docs/screenshots/screenplay.png)
+
 ![Make a Scene, the corkboard: a card for each scene, grouped by chapter, with its number, status, synopsis, labels and complete marks](docs/screenshots/corkboard.png)
 
 ![Plotris, the plot grid: scenes down the side, plot lines across the top, a beat for each scene, shaded cells where a thread goes quiet, and the "Noticed" notes under the grid](docs/screenshots/plot-grid.png)
 
-![The Inkcomplete home screen listing three books](docs/screenshots/books.png)
+![The Inkcomplete home screen: a form to start a book, with the choice between a novel and a screenplay, and a list of three books](docs/screenshots/books.png)
 
 ![Importing a Markdown manuscript into a book, with the import result shown in the top bar](docs/screenshots/import-export.png)
 
@@ -37,6 +39,8 @@ I'm sure the writing will get done as soon as the tool is perfected.
 Inkcomplete is a free, open-source writing studio that runs in your browser. Every book is kept in the browser's own storage on your device, so it works offline once it has loaded once. You can also keep a book in your own storage: a folder on your computer, your Google Drive or your OneDrive. Inkcomplete then keeps that copy up to date as you write, so you can open the book on another device and carry on. If the same scene was changed on two devices, Inkcomplete shows you both versions and lets you choose, and the version you do not choose is kept in the book's trash rather than thrown away (also when you keep a scene removed: the other device's version is kept in the trash, titled "… (other device)").
 
 Inkcomplete also helps you plan. Sideworld (the story bible) keeps your characters, places, notes and research beside the book. Make a Scene (the corkboard) shows a card for every scene, chapter by chapter, and moving a card moves the scene. Plotris (the plot grid) lines your scenes up against the threads of your story and points out where a thread goes quiet. Labels such as "Needs review", a complete mark, sections inside chapters and note pages that are not part of the book keep the rest in order.
+
+A book can also be a screenplay. Its script editor changes the line type with Tab and starts the line that usually follows with Enter, counts pages as you write, and exports to PDF, Final Draft and Fountain.
 
 There is no Inkcomplete account and no Inkcomplete server.
 
@@ -69,6 +73,18 @@ If something does not work, or you are missing something, please [open an issue]
 - **Sideworld (story bible).** Under the chapters in the binder, choose Add to story bible and pick Character, Place, Note or Research. Give the entry a title, other names it goes by, and as much text as you like. It saves as you type, like a scene.
 - **Make a Scene (corkboard).** Choose Make a Scene · corkboard at the top of a book to see a card for every scene, grouped by chapter. Drag a card, or use its Move… button, to move the scene; the binder follows.
 - **Plotris (plot grid).** Choose Plotris · plot grid to see your scenes as rows. Add a plot line for each thread you follow, such as a debt or a romance, and write a short note where it touches a scene. Pick a beat template to give each scene a beat. Under the grid, Noticed points out where a thread is missing for three scenes or more.
+
+### Write a screenplay
+
+On the home screen, give the book a title, choose A screenplay under "What are you writing?" and choose Create book. Add a chapter and a scene, and write.
+
+- **Tab and Enter.** Tab changes the line you are on: scene heading, action, character, dialogue, parenthetical, transition. Shift+Tab goes back. Enter starts the line that usually follows (after a character, the dialogue). Shift+Enter breaks the line inside the same block. To leave the script with the keyboard, press Escape, then Tab. On a new line, use Tab or the Line type picker for a scene heading or a character name; typing the words does not change the type.
+- **Pages.** The scene shows "Page 3 of 12 · about 12 minutes", and the binder shows the total. A line of `===` starts a new page.
+- **Export.** The Export menu has PDF, Final Draft (.fdx), Fountain (.fountain) and Book as a zip file. The PDF is set in the standard Courier and cannot print every character: it uses "?" for letters outside Western European alphabets and tells you which before it downloads. The Fountain file keeps every character. The Final Draft file has not been tried in Final Draft yet. Note pages are left out of these three exports.
+- **Import.** Import a Fountain file adds a scene for every scene heading and reads the author from the title page. Set the author's name under Settings; it is printed on the PDF's title page.
+- **Claude.** With your own key, typo fixes, Continue and notes work in a script too, with one added kind of note, Unfilmable, for a thought the camera cannot show.
+
+The [manual](docs/MANUAL.md) has the details and the limits.
 
 ### Bring an existing book
 
@@ -103,7 +119,6 @@ See [the user manual](https://inkcomplete.github.io/write/manual/) (its source i
 
 Planned, not available yet, roughly in this order:
 
-- Screenplay mode
 - S3-compatible storage, and export as a Word document or Markdown
 - Typeface and page settings, pictures in scenes, and cover art
 - Earlier versions of scenes, and restoring from the trash
