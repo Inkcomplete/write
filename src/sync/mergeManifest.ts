@@ -579,7 +579,9 @@ function mergeBinder(
       }
       if (n.type !== 'folder') return [];
       const kids = fromLocal(n.children);
-      if (kids.some((k) => !R.has(k.id) || L.get(k.id)!.parent !== B.get(k.id)?.parent))
+      // A scene that went to the trash on the other device is not kept here; it has its own sentence.
+      const stays = kids.filter((k) => !(k.type === 'scene' && inTrash(k.id)));
+      if (stays.some((k) => !R.has(k.id) || L.get(k.id)!.parent !== B.get(k.id)?.parent))
         clashes.push(`${describe(n.id)} was removed on the other device. What was put in it on this device has been kept in its place.`);
       return kids;
     });
@@ -659,11 +661,12 @@ function mergeBinder(
 
     if (!existing) {
       const { parent, via } = spot(id);
-      if (via !== null)
+      const trashedHere = hasBase && B.has(id) && remoteNode.type === 'scene' && inTrash(id);
+      if (via !== null && !trashedHere)
         clashes.push(`${describe(via)} was removed on this device. What was put in it on the other device has been kept in its place.`);
       else if (hasBase && B.has(id))
         clashes.push(
-          remoteNode.type === 'scene' && inTrash(id)
+          trashedHere
             ? `${describe(id)} was moved on the other device but moved to the trash on this device. It is now in the book’s trash.`
             : `${describe(id)} was removed on this device but changed on the other, so it was kept.`,
         );

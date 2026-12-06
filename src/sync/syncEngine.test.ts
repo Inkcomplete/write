@@ -1230,6 +1230,46 @@ describe('syncEngine', () => {
       expect(paths).not.toContain(`manuscript/${metas[0]!.id}.md`);
     });
 
+    it('scenes reordered inside a chapter here while the other device trashed the chapter are said to be in the trash, once', async () => {
+      const { A, B, id, metas, sync } = await twoDevices(2);
+      const ch = await A.store.createFolder(id, null, 'One', 'chapter');
+      await A.store.updateBinder(id, (b) => moveNode(moveNode(b, metas[0]!.id, ch, 0), metas[1]!.id, ch, 1));
+      await sync(A);
+      await sync(B);
+      await A.store.trash(id, ch);
+      await B.store.updateBinder(id, (b) => moveNode(b, metas[1]!.id, ch, 0));
+      await sync(A);
+      const result = await sync(B);
+      expect(result.clashes).toEqual(['A scene in “One” was moved on this device but moved to the trash on the other device. It is now in the book’s trash.']);
+      await sync(B);
+      for (const m of metas) {
+        expect(await binderScenes(B, id)).not.toContain(m.id);
+        const paths = (await B.store.listFiles(id)).map((f) => f.path);
+        expect(paths).toContain(`trash/${m.id}.md`);
+        expect(paths).not.toContain(`manuscript/${m.id}.md`);
+      }
+    });
+
+    it('a chapter trashed here while the other device reordered scenes inside it is said to have its scenes in the trash, once', async () => {
+      const { A, B, id, metas, sync } = await twoDevices(2);
+      const ch = await A.store.createFolder(id, null, 'One', 'chapter');
+      await A.store.updateBinder(id, (b) => moveNode(moveNode(b, metas[0]!.id, ch, 0), metas[1]!.id, ch, 1));
+      await sync(A);
+      await sync(B);
+      await A.store.trash(id, ch);
+      await B.store.updateBinder(id, (b) => moveNode(b, metas[1]!.id, ch, 0));
+      await sync(B);
+      const result = await sync(A);
+      expect(result.clashes).toEqual(['A scene in “One” was moved on the other device but moved to the trash on this device. It is now in the book’s trash.']);
+      await sync(A);
+      for (const m of metas) {
+        expect(await binderScenes(A, id)).not.toContain(m.id);
+        const paths = (await A.store.listFiles(id)).map((f) => f.path);
+        expect(paths).toContain(`trash/${m.id}.md`);
+        expect(paths).not.toContain(`manuscript/${m.id}.md`);
+      }
+    });
+
     it('a merged project.json whose push failed is pushed on the next pass, not merged and reported again', async () => {
       const { A, B, id, metas, sync, remoteFiles } = await twoDevices();
       const line = await A.store.addPlotLine(id, 'Debt');
