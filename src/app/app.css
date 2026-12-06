@@ -935,7 +935,8 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .complete-mark { display: inline-flex; vertical-align: -2px; color: var(--accent); }
 
 /* Binder rows: the title gives way first, then the pills, so the row never grows sideways. */
-.binder-row > a, .binder-folder { display: flex; align-items: center; gap: 6px; }
+/* Only rows built with .row-title (scenes and chapters): story bible rows keep their plain ellipsis. */
+.binder-row > a:has(> .row-title), .binder-folder:has(> .row-title) { display: flex; align-items: center; gap: 6px; }
 /* Each pill shortens with its own ellipsis (its full name is in the row's name and its tooltip). */
 .row-title { flex: 0 1 auto; min-width: 4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .binder-row .label-pills { flex: 0 1 auto; min-width: 0; flex-wrap: nowrap; overflow: hidden; }

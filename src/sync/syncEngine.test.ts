@@ -1223,6 +1223,48 @@ describe('syncEngine', () => {
       expect((await B.store.loadManifest(id)).labels).toContainEqual(mine);
     });
 
+    it('a scene marked differently on each device, with the same text, merges its marks without a conflict', async () => {
+      const { A, B, id, sync, metas, remoteFiles } = await twoDevices(1);
+      const scene = metas[0]!.id;
+      await A.store.setLabel(id, scene, 'rework', true);
+      await B.store.setLabel(id, scene, 'needs-review', true);
+      await B.store.setDone(id, scene, true);
+      await sync(A);
+      const r = await sync(B);
+      expect(r.conflicts).toBe(0);
+      expect(r.clashes).toEqual(['A scene’s labels were changed on both devices. Both sets are kept.']);
+      await sync(A);
+      for (const d of [A, B]) {
+        expect(await d.store.listConflicts(id)).toEqual([]);
+        const { meta, body: text } = await d.store.readScene(id, scene);
+        expect(meta.labels).toEqual(['needs-review', 'rework']);
+        expect(meta.done).toBe(true);
+        expect(text).toBe('Opening words of scene 1.');
+      }
+      expect(sorted(await A.store.listFiles(id))).toEqual(sorted(await B.store.listFiles(id)));
+      expect(remoteFiles().get(`manuscript/${scene}.md`)!.text).toBe((await A.store.listFiles(id)).find((f) => f.path === `manuscript/${scene}.md`)!.text);
+    });
+
+    it('a mark on one device and a text edit of the same scene on the other still go to the conflict screen', async () => {
+      const { A, B, id, sync, metas } = await twoDevices(1);
+      const scene = metas[0]!.id;
+      await A.store.setDone(id, scene, true);
+      const { meta } = await B.store.readScene(id, scene);
+      await B.store.writeScene(id, meta, 'Other words.');
+      await sync(A);
+      expect((await sync(B)).conflicts).toBe(1);
+    });
+
+    it('a scene made a note page on one device and marked on the other is a conflict, not a marks merge', async () => {
+      const { A, B, id, sync, metas } = await twoDevices(1);
+      const scene = metas[0]!.id;
+      await A.store.setDone(id, scene, true);
+      const { meta, body: text } = await B.store.readScene(id, scene);
+      await B.store.writeScene(id, { ...meta, page: 'note' }, text);
+      await sync(A);
+      expect((await sync(B)).conflicts).toBe(1);
+    });
+
     it('a label put on a chapter on one device and the chapter renamed on the other both land', async () => {
       const { A, B, id, sync } = await twoDevices(1);
       const ch = await A.store.createFolder(id, null, 'One', 'chapter');
@@ -1315,7 +1357,12 @@ async function convergeRun(seed: number): Promise<string | null> {
    * leaves the marks it holds unclear (the device takes its own earlier push for the other's change).
    */
   const markOps = new Map<string, { by: Set<string>; last: boolean | string }>();
+  /** Folders some device removed: one kept by the other device's change comes back as that device has it. */
+  const foldersRemoved = new Set<string>();
+  /** Marks some device took off (a label unticked, complete unmarked). */
+  const offOps = new Set<string>();
   const markOf = (key: string, d: Device, value: boolean | string) => {
+    if (value === false) offOps.add(key);
     const ops = markOps.get(key) ?? { by: new Set<string>(), last: false };
     markOps.set(key, { by: ops.by.add(name(d)), last: value });
   };
@@ -1323,6 +1370,13 @@ async function convergeRun(seed: number): Promise<string | null> {
   const labelTouched = new Map<string, Set<string>>();
   const sceneWriters = new Map<string, Set<string>>();
   const wroteScene = (sceneId: string, d: Device) => sceneWriters.set(sceneId, (sceneWriters.get(sceneId) ?? new Set()).add(name(d)));
+  /** Scenes whose text was edited or that were trashed (anything but a mark, after creation). */
+  const textChanged = new Set<string>();
+  /** Scene files that were ever in conflict. */
+  const conflicted = new Set<string>();
+  const noteConflicts = async (d: Device) => {
+    for (const c of await d.store.listConflicts(id)) conflicted.add(c.path);
+  };
   let manifestUnclear = false;
   const unclearScenes = new Set<string>();
   for (const d of [A, B])
@@ -1436,12 +1490,17 @@ async function convergeRun(seed: number): Promise<string | null> {
       log.push(`${tag}${name(d)} scene ${sceneId} into ${to}`);
     } else if (p < 0.65 && sections.length) {
       const sec = pick(sections);
+      const cells = Object.entries((await d.store.loadManifest(id)).cells);
       for (const sceneId of sceneIds(sec.children)) {
         const ops = trashOps.get(sceneId) ?? { by: new Set<string>(), seen: new Set<string>() };
+        // As for a scene trashed alone: the notes the remover had for it then were seen.
+        for (const [key, text] of cells) if (key.startsWith(`${sceneId}:`)) for (const t of text.match(/C\d+_\d+_[AB]/g) ?? []) ops.seen.add(t);
         trashOps.set(sceneId, { by: ops.by.add(name(d)), seen: ops.seen });
         wroteScene(sceneId, d);
+        textChanged.add(sceneId);
       }
       await d.store.trash(id, sec.id);
+      foldersRemoved.add(sec.id);
       log.push(`${tag}${name(d)} section remove ${sec.id}`);
     } else if (scenes.length) {
       const sceneId = pick(scenes);
@@ -1451,6 +1510,7 @@ async function convergeRun(seed: number): Promise<string | null> {
       const ops = pageOps.get(sceneId) ?? { by: new Set<string>(), last: false };
       pageOps.set(sceneId, { by: ops.by.add(name(d)), last: note });
       wroteScene(sceneId, d);
+      textChanged.add(sceneId); // a page change is a real difference (ruling 10A-1): it may conflict
       if ((await d.store.readScene(id, sceneId)).body !== before) throw new Error(`turning ${sceneId} into a note page changed its text`);
       log.push(`${tag}${name(d)} page ${sceneId} ${note ? 'note' : 'text'}`);
     }
@@ -1545,6 +1605,7 @@ async function convergeRun(seed: number): Promise<string | null> {
       const text = `W${seed}_${uid++}_${name(d)}.`;
       await d.store.writeScene(id, meta, text);
       wroteScene(sceneId, d);
+      textChanged.add(sceneId);
       live.delete(old);
       live.add(text);
       log.push(`${tag}${name(d)} edit ${sceneId} ${old} -> ${text}`);
@@ -1567,6 +1628,7 @@ async function convergeRun(seed: number): Promise<string | null> {
       trashOps.set(sceneId, ops);
       await d.store.trash(id, sceneId);
       wroteScene(sceneId, d);
+      textChanged.add(sceneId);
       log.push(`${tag}${name(d)} trash ${sceneId}`);
     } else if (scenes.length > 1) {
       const sceneId = pick(scenes);
@@ -1579,6 +1641,35 @@ async function convergeRun(seed: number): Promise<string | null> {
     for (const d of [A, B]) {
       const ops = Math.floor(rand() * 3);
       for (let i = 0; i < ops; i++) await randomOp(d);
+    }
+    if (rand() < 0.25) {
+      // Both devices mark the same scene before they sync (ruling 10A-1: merged, never a conflict).
+      const onBoth = async (d: Device) => {
+        const have = new Set((await d.store.listFiles(id)).map((f) => f.path));
+        return (await binderScenes(d, id)).filter((sc) => have.has(scenePath(sc)));
+      };
+      const bScenes = new Set(await onBoth(B));
+      const shared = (await onBoth(A)).filter((sc) => bScenes.has(sc));
+      if (shared.length) {
+        const sceneId = pick(shared);
+        for (const d of [A, B]) {
+          const labels = labelsOf(await d.store.loadManifest(id)).map((l) => l.id);
+          const before = (await d.store.readScene(id, sceneId)).body;
+          if (rand() < 0.6 && labels.length) {
+            const [l, on] = [pick(labels), rand() < 0.75];
+            await d.store.setLabel(id, sceneId, l, on);
+            markOf(`${sceneId}|${l}`, d, on);
+            log.push(`${name(d)} both scene label ${sceneId} ${l} ${on}`);
+          } else {
+            const done = rand() < 0.75;
+            await d.store.setDone(id, sceneId, done);
+            markOf(`${sceneId}|done`, d, done);
+            log.push(`${name(d)} both scene done ${sceneId} ${done}`);
+          }
+          wroteScene(sceneId, d);
+          if ((await d.store.readScene(id, sceneId)).body !== before) return fail(`a mark changed the text of ${sceneId}`);
+        }
+      }
     }
     if (rand() < 0.15) {
       // Someone removes a scene file from the remote folder by hand. Only a file both devices
@@ -1623,6 +1714,7 @@ async function convergeRun(seed: number): Promise<string | null> {
       if (typeof result !== 'string') clashesSeen.push(...result.clashes);
       d.provider.hook = null;
       log.push(`${name(d)} sync ${JSON.stringify(result)}`);
+      await noteConflicts(d);
       if (typeof result === 'string') return fail(`sync threw ${result}`);
       await disarm(d);
     }
@@ -1635,6 +1727,7 @@ async function convergeRun(seed: number): Promise<string | null> {
     let moved = false;
     for (const d of [A, B]) {
       for (const c of await d.store.listConflicts(id)) {
+        conflicted.add(c.path);
         const choice = c.path.startsWith('manuscript/') ? 'both' : pick(['local', 'remote', 'both'] as const);
         log.push(`${name(d)} resolve ${c.path} ${choice}`);
         await resolve(d.store, id, c.path, choice);
@@ -1745,6 +1838,7 @@ async function convergeRun(seed: number): Promise<string | null> {
     const [node, what] = key.split('|') as [string, string];
     const folder = folderById.get(node);
     if (folder) {
+      if (foldersRemoved.has(node)) continue;
       // A chapter mark changed on one device only is that device's last choice, unless a label
       // removal took it off (a label removed on the device that did not use it: checked below).
       if (manifestUnclear) continue;
@@ -1762,6 +1856,21 @@ async function convergeRun(seed: number): Promise<string | null> {
       if (has !== last) return fail(`${what} on scene ${node}: ${has} != ${last}`);
     }
   }
+  // Marks alone never make a scene conflict (ruling 10A-1), and a scene only marked keeps every
+  // mark that no device took off: labels joined, complete if marked and never unmarked.
+  for (const scene of sceneWriters.keys()) {
+    if (textChanged.has(scene) || unclearScenes.has(scene)) continue;
+    if (conflicted.has(scenePath(scene))) return fail(`scene ${scene} was only marked but went to the conflict screen`);
+    if (!inBinder.has(scene)) continue;
+    const meta = (await A.store.readScene(id, scene)).meta;
+    for (const [key, { last }] of markOps) {
+      const [node, what] = key.split('|') as [string, string];
+      if (node !== scene) continue;
+      const everOff = offOps.has(key);
+      const has = what === 'done' ? meta.done === true : (meta.labels ?? []).includes(what);
+      if (last === true && !everOff && !has) return fail(`${what} on scene ${scene}, only ever set, was lost`);
+    }
+  }
   // A label removed once, on one device, while the other device (and only it) put it on a chapter
   // the remover did not see it on: the label is kept, and so is its place on that chapter.
   if (!manifestUnclear) {
@@ -1770,7 +1879,7 @@ async function convergeRun(seed: number): Promise<string | null> {
       const { by: remover, seen } = removals[0]!;
       for (const [key, { by, last }] of markOps) {
         const [node, what] = key.split('|') as [string, string];
-        if (what !== l || !folderById.has(node) || seen.has(node) || by.size !== 1 || by.has(remover) || last !== true) continue;
+        if (what !== l || !folderById.has(node) || foldersRemoved.has(node) || seen.has(node) || by.size !== 1 || by.has(remover) || last !== true) continue;
         if (!labelIds.has(l)) return fail(`label ${l} removed on ${remover} while used on ${node} by the other device: lost`);
         if (!folderById.get(node)!.labels?.includes(l)) return fail(`label ${l} removed on ${remover}: gone from ${node}`);
       }

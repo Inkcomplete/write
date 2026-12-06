@@ -5,7 +5,7 @@ import type { SceneIndexEntry } from '../store/projectStore';
 import { UNTITLED_NOTE, findNode, moveNode } from '../project/binder';
 import { dropTarget, notePageIds } from '../project/corkboard';
 import type { BibleMeta, BibleType, BinderNode, FolderLevel, LabelColour, Manifest, PageKind, SceneMeta } from '../project/types';
-import { editOpenScene, flushPendingSave } from './autosave';
+import { editOpenScene, flushPendingSave, hasPendingSave } from './autosave';
 import { defaultEntryTitle } from './bibleLabels';
 import { requestSync } from '../sync/syncScheduler';
 import type { BeatTemplate } from '../project/beats';
@@ -46,6 +46,8 @@ export interface ProjectState {
   bibleEntry: OpenBibleEntry | null;
   /** The entry the view tried to open and found gone (no file, or removed by sync); null otherwise. */
   bibleMissing: string | null;
+  /** A change the writer asked for that was not made, in a plain sentence (shown until the next one works). */
+  notice: string | null;
   // Actions never reject: an unexpected failure sets `failed` (or status 'error'
   // for load) and the actions that return an id resolve to null.
   load(projectId: string): Promise<void>;
@@ -139,6 +141,7 @@ const initial = {
   openBibleId: null,
   bibleEntry: null,
   bibleMissing: null,
+  notice: null,
 };
 
 let loadToken = 0;
@@ -225,7 +228,23 @@ export const useProject = create<ProjectState>()((set, get) => {
       return true;
     }
     await flushPendingSave();
-    return mark(storeChange);
+    if (projectId && hasPendingSave(projectId, nodeId)) {
+      // Its last changes keep failing to save: a mark written now would be overwritten when they land.
+      const title = get().index.find((e) => e.id === nodeId)?.title || 'Untitled scene';
+      set({ notice: `“${title}” was not marked: its last changes could not be saved on this device yet. Try again once they are saved.` });
+      return false;
+    }
+    const done = await mark(storeChange);
+    if (!done || !projectId) return done;
+    set({ notice: null });
+    // The scene may be opening, from a read made before this mark: give the editor the marked card.
+    if (get().openSceneId === nodeId && !editOpenScene(projectId, nodeId, draftChange)) {
+      const scene = await guard(() => getStore().readScene(projectId, nodeId));
+      if (scene && !editOpenScene(projectId, nodeId, draftChange) && !hasPendingSave(projectId, nodeId)) {
+        get().showPulledScene(projectId, nodeId, scene);
+      }
+    }
+    return true;
   };
 
   /** Runs an action; an unexpected failure is shown rather than thrown. */

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { getStore } from '../app/store';
-import { editCount, flushPendingSave, hasPendingSave, lastEditSeq } from '../app/autosave';
+import { editCount, editOpenScene, flushPendingSave, hasPendingSave, lastEditSeq } from '../app/autosave';
 import { bibleJournalEntry, journalDrop, journalEntry, journalHas, type DraftKind } from '../app/unsavedJournal';
 import { useProject } from '../app/useProject';
 import { parseSceneFile } from '../project/sceneFile';
@@ -291,6 +291,20 @@ async function onePass(s: Session): Promise<void> {
     // At once, not when the pass ends: the editor must never hold older text over a clean pulled row.
     if (applied) await settleFile(store, projectId, file, baseRev, typedIn);
     return applied;
+  };
+  watched.saveMergedScene = async (pid, path, text, expectedLocalRev, remoteRev) => {
+    const file = fileOf(path);
+    if (!file || !guarded(file)) return store.saveMergedScene(pid, path, text, expectedLocalRev, remoteRev);
+    // Another tab's unsaved words for this scene: leave it for a later pass (they reach the store first).
+    if (!typedIn(file.id) && journalHas(projectId, file.id)) return false;
+    if (!(await store.saveMergedScene(pid, path, text, expectedLocalRev, remoteRev))) return false;
+    if (file.id !== openFileOf(projectId, 'scene')) return true;
+    const merged = parseSceneFile(text);
+    // From this check on nothing is awaited. Typing since the pass began: the joined marks go into
+    // the draft, so its next save keeps them; otherwise the editor shows the merged card at once.
+    if (typedIn(file.id)) editOpenScene(projectId, file.id, () => ({ labels: merged.meta.labels, done: merged.meta.done }));
+    else useProject.getState().showPulledScene(projectId, file.id, { meta: { ...merged.meta, id: file.id }, body: merged.body });
+    return true;
   };
   watched.applyRemoteDelete = async (pid, path, expectedLocalRev) => {
     const file = fileOf(path);

@@ -700,6 +700,21 @@ describe('mergeManifest', () => {
     const folderOf = (m: Manifest) => findNode(m.binder, 'ch1')?.node as Folder | undefined;
     const withLabel = (id: string, change: Partial<Label>) => STARTERS.map((l) => (l.id === id ? { ...l, ...change } : l));
 
+    it('a chapter moved on one device and marked on the other lands moved and marked', () => {
+      const b = book();
+      const moved = deepFreeze(manifest([s('s4'), ch()], { labels: STARTERS }));
+      const marked = book({ labels: ['rework'], done: true, labelNotes: { rework: 'why' } });
+      for (const [l, r] of [
+        [moved, marked],
+        [marked, moved],
+      ] as const) {
+        const { merged, clashes } = mergeManifest(b, l, r);
+        expect(merged.binder.map((n) => n.id)).toEqual(['s4', 'ch1']);
+        expect(folderOf(merged)).toMatchObject({ labels: ['rework'], done: true, labelNotes: { rework: 'why' } });
+        expect(clashes).toEqual([]);
+      }
+    });
+
     it('a label renamed on one device and recoloured on the other keeps both changes', () => {
       const b = book();
       const { merged, clashes } = mergeManifest(b, book({}, { labels: withLabel('rework', { title: 'Redo' }) }), book({}, { labels: withLabel('rework', { colour: 'violet' }) }));
@@ -775,6 +790,22 @@ describe('mergeManifest', () => {
       expect(mergeManifest(b, older, b).merged.labels).toEqual(mine);
     });
 
+    it('with no base, a side without the labels key does not bring back starters the other side deleted', () => {
+      const kept = [{ id: 'rework', title: 'Rework', colour: 'red' as const }];
+      const older = deepFreeze(manifest([ch(), s('s4')]));
+      for (const [l, r] of [
+        [book({}, { labels: kept }), older],
+        [older, book({}, { labels: kept })],
+      ] as const) {
+        const { merged, clashes } = mergeManifest(null, l, r);
+        expect(merged.labels).toEqual(kept);
+        expect(clashes).toEqual([]);
+      }
+      // An empty list is a list: every label was deleted.
+      expect(mergeManifest(null, book({}, { labels: [] }), older).merged.labels).toEqual([]);
+      expect(mergeManifest(null, older, book({}, { labels: [] })).merged.labels).toEqual([]);
+    });
+
     it('a label put on a chapter here and the chapter marked complete there both land', () => {
       const { merged, clashes } = mergeManifest(book(), book({ labels: ['rework'] }), book({ done: true }));
       expect(folderOf(merged)).toMatchObject({ labels: ['rework'], done: true });
@@ -827,7 +858,11 @@ describe('mergeManifest', () => {
     it('with no base, labels on a chapter are joined; a different complete mark keeps this device’s and says so', () => {
       const { merged, clashes } = mergeManifest(null, book({ labels: ['rework'], done: true }), book({ labels: ['needs-review'] }));
       expect(folderOf(merged)).toMatchObject({ labels: ['rework', 'needs-review'], done: true });
-      expect(clashes).toContain('“Chapter 1” was labelled differently on the other device. This device’s labels are kept.');
+      expect(clashes).toContain('“Chapter 1” was marked complete on one device and not on the other. It stays complete, as on this device.');
+      expect(clashes.join(' ')).not.toContain('labels are kept');
+      const other = mergeManifest(null, book({ labels: ['rework'] }), book({ labels: ['rework'], done: true }));
+      expect(folderOf(other.merged)?.done).toBeUndefined();
+      expect(other.clashes).toContain('“Chapter 1” was marked complete on one device and not on the other. It stays not complete, as on this device.');
     });
 
     it('the labels list is merged per label, not taken whole from this device', () => {

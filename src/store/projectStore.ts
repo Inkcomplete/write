@@ -801,6 +801,22 @@ export class ProjectStore {
   }
 
   /**
+   * Saves a scene file merged from this device's copy and the remote one at `remoteRev` (only the
+   * marks differed): a local edit over that remote revision, to be pushed. Refuses (false) if the
+   * row changed since `expectedLocalRev` (the writer saved meanwhile: the next pass looks again).
+   */
+  async saveMergedScene(projectId: string, path: string, text: string, expectedLocalRev: number, remoteRev: string): Promise<boolean> {
+    return this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
+      const row = await this.db.files.get([projectId, path]);
+      if (row?.localRev !== expectedLocalRev) return false;
+      await this.putFile(projectId, path, text);
+      const saved = (await this.db.files.get([projectId, path]))!;
+      await this.db.files.put({ ...saved, remoteRev, pushing: null });
+      return true;
+    });
+  }
+
+  /**
    * Pulls back a file deleted here but changed remotely since: written clean at `remoteRev`,
    * appended to the binder root if a scene not in it, tombstone cleared. Refuses (false) if a
    * file exists at the path again.

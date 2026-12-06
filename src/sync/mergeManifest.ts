@@ -322,12 +322,15 @@ function labelsUsed(base: Manifest | null, side: Manifest): Set<string> {
  * The label list merges per id, title and colour each with the three-way rule, so a rename here and
  * a new colour there both land. A side with no `labels` key has the base's list: either the book
  * never changed a label (the starters), or an older version of the app dropped the key while
- * merging (it never removes a label, so this counts as no change). A label deleted on one side and
+ * merging (it never removes a label, so this counts as no change). With no base such a side has the
+ * other side's list, so starters deleted there are not brought back. A label deleted on one side and
  * renamed, recoloured, put on a chapter or given a note on the other is kept (`revived`).
  */
 function mergeLabels(base: Manifest | null, local: Manifest, remote: Manifest, clashes: string[]): LabelMerge {
   const baseList: readonly unknown[] = base ? (base.labels ?? STARTER_LABELS) : [];
-  const listOf = (m: Manifest): readonly unknown[] => m.labels ?? base?.labels ?? STARTER_LABELS;
+  // With no base, a side without the key has no say: a list on the other side (even an empty one) is the truth.
+  const listOf = (m: Manifest, other: Manifest): readonly unknown[] =>
+    m.labels ?? base?.labels ?? (base === null ? other.labels : undefined) ?? STARTER_LABELS;
   const byId = (list: readonly unknown[]) =>
     new Map(
       list.flatMap((v) => {
@@ -335,7 +338,7 @@ function mergeLabels(base: Manifest | null, local: Manifest, remote: Manifest, c
         return l && typeof l === 'object' && typeof l.id === 'string' ? [[l.id, l] as const] : [];
       }),
     );
-  const [b, l, r] = [byId(baseList), byId(listOf(local)), byId(listOf(remote))];
+  const [b, l, r] = [byId(baseList), byId(listOf(local, remote)), byId(listOf(remote, local))];
   const hasBase = base !== null;
   const used = { local: labelsUsed(base, local), remote: labelsUsed(base, remote) };
   const revived: Revived = new Map();
@@ -367,7 +370,7 @@ function mergeLabels(base: Manifest | null, local: Manifest, remote: Manifest, c
     );
   }
   const ids = (list: readonly unknown[]) => [...byId(list).keys()].filter((id) => kept.has(id));
-  const order = mergeOrder(ids(listOf(local)), ids(listOf(remote)), new Set(b.keys()));
+  const order = mergeOrder(ids(listOf(local, remote)), ids(listOf(remote, local)), new Set(b.keys()));
   const list = local.labels !== undefined || remote.labels !== undefined ? order.map((id) => kept.get(id)!) : undefined;
   return { list, revived, nameOf: (id) => (kept.get(id) ?? b.get(id) ?? l.get(id) ?? r.get(id))?.title };
 }
@@ -400,7 +403,10 @@ function mergeFolderMarks(
   });
 
   const done = merge3(hasBase, b?.done === true, l.done === true, r.done === true);
-  if (done.clash) clashes.push(`${name} was labelled differently on the other device. This device’s labels are kept.`);
+  if (done.clash) {
+    // Only with no base (two booleans cannot both differ from one). The labels are joined, not kept from one side.
+    clashes.push(`${name} was marked complete on one device and not on the other. It stays ${done.value ? 'complete' : 'not complete'}, as on this device.`);
+  }
 
   const [bn, ln, rn] = [b?.labelNotes ?? {}, l.labelNotes ?? {}, r.labelNotes ?? {}];
   const notes: Record<string, string> = {};

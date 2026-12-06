@@ -133,6 +133,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   const openBibleId = useProject((s) => s.openBibleId);
   const failed = useProject((s) => s.failed);
   const saveFailed = useSaveStatus((s) => s.failed);
+  const notice = useProject((s) => s.notice);
   const { draft: anyDraft, edit, editMeta, metaOf } = useSceneDraft(projectId);
   // Only the routed scene is ever editable: while it loads, the scene left behind is not shown.
   const draft = anyDraft && anyDraft.meta.id === sceneId ? anyDraft : null;
@@ -329,6 +330,11 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
             Could not save your last changes on this device.
           </p>
         )}
+        {notice && (
+          <p role="alert" className="banner error">
+            {notice}
+          </p>
+        )}
         {view === 'corkboard' ? (
           <Corkboard projectId={projectId} binder={manifest.binder} index={index} labels={labelsOf(manifest)} />
         ) : (
@@ -349,6 +355,11 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
       {saveFailed && (
         <p role="alert" className="banner error">
           Could not save your last changes on this device.
+        </p>
+      )}
+      {notice && (
+        <p role="alert" className="banner error">
+          {notice}
         </p>
       )}
       {trashFailed && (

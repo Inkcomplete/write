@@ -16,7 +16,10 @@ export const COLOUR_NAMES: Record<LabelColour, string> = {
 /** Where focus goes when Manage labels opens again: a new label's name, Add a label, or a label's Delete. */
 export type ManagerFocus = { name: string } | { add: true } | { remove: string };
 
-/** One label's name: saved on Enter or when left; an empty name puts the old one back. */
+/**
+ * One label's name: saved on Enter or when left; an empty name puts the old one back, and so does
+ * Escape (which then leaves the dialog open).
+ */
 function NameField({ label, select }: { label: Label; select: boolean }) {
   const [value, setValue] = useState(label.title);
   const [shown, setShown] = useState(label.title);
@@ -46,6 +49,11 @@ function NameField({ label, select }: { label: Label; select: boolean }) {
       onBlur={commit}
       onKeyDown={(e) => {
         if (e.key === 'Enter') commit();
+        else if (e.key === 'Escape' && value !== label.title) {
+          // The first Escape takes back the name being typed; the next one closes the dialog.
+          e.stopPropagation();
+          setValue(label.title);
+        }
       }}
     />
   );

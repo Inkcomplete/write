@@ -84,6 +84,10 @@ async function otherDevice() {
       await other.writeScene(pid, meta, body);
       await syncOnce(other, otherProvider, pid);
     },
+    async label(id: string, labelId: string) {
+      await other.setLabel(pid, id, labelId, true);
+      await syncOnce(other, otherProvider, pid);
+    },
     async addScene(title: string) {
       const id = await addScene(other, pid, null, title);
       await syncOnce(other, otherProvider, pid);
@@ -498,6 +502,18 @@ describe('a pull into the open scene', () => {
     expect(conflicts).toHaveLength(1);
     expect(conflicts[0]!.remoteText).toContain('The river rose.');
     expect((await store.readScene(pid, sceneId)).body).toBe('Mine, typed during the pass.');
+  });
+
+  it('marked differently here and on the other device: no conflict, and the editor shows both devices’ labels', async () => {
+    await openBook();
+    await (await otherDevice()).label(sceneId, 'needs-review');
+    await store.setLabel(pid, sceneId, 'rework', true);
+    requestSync('now');
+    await whenSyncIdle();
+    expect(await store.listConflicts(pid)).toEqual([]);
+    expect(useProject.getState().scene?.meta.labels).toEqual(['rework', 'needs-review']);
+    expect(await remote(scenePath(sceneId))).toContain('needs-review');
+    expect(await remote(scenePath(sceneId))).toContain('rework');
   });
 
   it('pulled by a pass of a session that was stopped meanwhile: the reopened editor shows the pulled text', async () => {

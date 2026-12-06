@@ -361,6 +361,41 @@ describe('useProject labels and complete marks', () => {
     expect(after.meta.done).toBe(true);
     resetAutosave();
   });
+
+  it('a scene whose last changes keep failing to save is not marked over them, and the writer is told', async () => {
+    const { sc } = await book();
+    const { meta } = await store.readScene(pid, sc);
+    const { scheduleSave, resetAutosave } = await import('./autosave');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const write = vi.spyOn(store, 'writeScene').mockRejectedValue(new Error('disk full'));
+    scheduleSave({ projectId: pid, meta, body: 'Words that could not be saved.' });
+    expect(await s().setDone(sc, true)).toBe(false);
+    expect((await store.readScene(pid, sc)).meta.done).toBeUndefined();
+    expect(s().notice).toBe('“Scene” was not marked: its last changes could not be saved on this device yet. Try again once they are saved.');
+    write.mockRestore();
+    resetAutosave();
+    expect(await s().setDone(sc, true)).toBe(true);
+    expect(s().notice).toBeNull();
+  });
+
+  it('a mark made while the open scene is still loading reaches the editor (its next save keeps it)', async () => {
+    const { sc } = await book();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const read = store.readScene.bind(store);
+    const spy = vi.spyOn(store, 'readScene').mockImplementationOnce(async (p, id) => {
+      const got = await read(p, id); // read before the mark lands
+      await gate;
+      return got;
+    });
+    const opening = s().openScene(sc);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(await s().setDone(sc, true)).toBe(true);
+    release();
+    await opening;
+    spy.mockRestore();
+    expect(s().scene?.meta.done).toBe(true);
+  });
 });
 
 

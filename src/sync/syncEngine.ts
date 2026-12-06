@@ -12,6 +12,7 @@ import {
 import { InvalidProjectError, UnsupportedVersionError, parseManifest, splitCellKey } from '../project/manifest';
 import { hasFrontMatter } from '../project/sceneFile';
 import type { Manifest } from '../project/types';
+import { mergeSceneMarks } from './mergeScene';
 import { mergeManifest, TRASHED_NOTE } from './mergeManifest';
 
 export interface SyncResult {
@@ -370,7 +371,24 @@ class Pass {
       return;
     }
     if (path === MANIFEST) return this.mergeIntoManifest(local, got);
+    if (path.startsWith('manuscript/') && (await this.mergeMarks(path, local, got))) return;
     await this.conflict(path, got);
+  }
+
+  /**
+   * Both sides changed a scene, and only its labels, complete mark and time differ: save the
+   * merged file as a local edit over the remote revision and push it (ruling 10A-1). True when
+   * that case was handled (also when the store refused because the writer saved meanwhile: the
+   * next pass looks again), false for a real conflict.
+   */
+  private async mergeMarks(path: string, local: SyncFile, got: Got): Promise<boolean> {
+    const merged = mergeSceneMarks(local.text, got.text);
+    if (!merged) return false;
+    if (!(await this.store.saveMergedScene(this.projectId, path, merged.text, local.localRev, got.revision))) return true;
+    if (merged.sentence && !this.result.clashes.includes(merged.sentence)) this.result.clashes.push(merged.sentence);
+    const saved = (await this.store.syncSnapshot(this.projectId)).files.find((f) => f.path === path);
+    if (saved) await this.push(path, saved, got.revision);
+    return true;
   }
 
   private async conflict(path: string, got: Got): Promise<void> {

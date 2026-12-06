@@ -196,6 +196,20 @@ describe('managing labels', () => {
     return { user, dialog: within(screen.getByRole('dialog', { name: 'Manage labels' })) };
   }
 
+  it('Escape while a name is being typed puts the old name back and keeps the dialog; a second Escape closes it', async () => {
+    const { user, dialog } = await openManager();
+    const name = dialog.getByRole('textbox', { name: 'Name of the label “Rework”' });
+    await user.clear(name);
+    await user.type(name, 'Redo');
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog', { name: 'Manage labels' })).toBeVisible();
+    expect(name).toHaveValue('Rework');
+    expect(name).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Manage labels' })).toBeNull();
+    expect((await store.loadManifest(pid)).labels?.find((l) => l.id === 'rework')?.title ?? 'Rework').toBe('Rework');
+  });
+
   it('renames, recolours and adds a label', async () => {
     const { user, dialog } = await openManager();
     const name = dialog.getByRole('textbox', { name: 'Name of the label “Rework”' });
