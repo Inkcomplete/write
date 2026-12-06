@@ -424,6 +424,72 @@ describe('fix round 1', () => {
     ).toBeVisible();
   });
 
+  it('a refusal from storage that trying again will not fix is shown in its own words', async () => {
+    await linkProject(store, drive, pid);
+    openApp(`#/p/${pid}/storage`);
+    await screen.findByRole('button', { name: 'Stop syncing' });
+    await act(() => whenSyncIdle());
+    const detail =
+      'OneDrive did not let Inkcomplete use its folder there. Work and school accounts may not allow it; a personal Microsoft account does. Your copy on this device is safe.';
+    act(() => useSyncStatus.setState({ state: 'attention', problem: 'failed', detail }));
+    expect(await screen.findByText(detail)).toBeVisible();
+    expect(screen.queryByText(/Inkcomplete will try again/)).toBeNull();
+  });
+
+  it('choosing another folder with open conflicts first warns that the side-by-side view will be gone', async () => {
+    await linkedFolderNeedingPermission();
+    permissionLapses();
+    openApp(`#/p/${pid}/storage`);
+    const choose = await screen.findByRole('button', { name: 'Choose another folder' });
+    await store.recordConflict(pid, sceneFile(sceneId), await sceneText('Other words.'), 'rev-x');
+    const connect = vi.spyOn(folder, 'connect');
+    await userEvent.click(choose);
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(dialog).getByText(
+        /1 scene still needs your attention\. The other version stays in the old folder, but the side-by-side view will be gone\./,
+      ),
+    ).toBeVisible();
+    expect(connect).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Choose another folder' }));
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/^Linked\.|^This book is now saved/)).toBeVisible();
+  });
+
+  it('a move that fails before the book is unlinked does not say it is unlinked', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await linkedFolderNeedingPermission();
+    const before = await store.getBinding(pid);
+    permissionLapses();
+    openApp(`#/p/${pid}/storage`);
+    const choose = await screen.findByRole('button', { name: 'Choose another folder' });
+    vi.spyOn(folder, 'listProjects').mockRejectedValueOnce(new OfflineError('down'));
+    await userEvent.click(choose);
+    expect(
+      await screen.findByText('The book was not moved. You seem to be offline. Try again when you are back online.'),
+    ).toBeVisible();
+    expect(screen.queryByText(/not linked/)).toBeNull();
+    expect(await store.getBinding(pid)).toEqual(before);
+  });
+
+  it('a move that fails after the book was unlinked says so, and that the text here is safe', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await linkedFolderNeedingPermission();
+    permissionLapses();
+    openApp(`#/p/${pid}/storage`);
+    const choose = await screen.findByRole('button', { name: 'Choose another folder' });
+    await act(() => whenSyncIdle());
+    vi.spyOn(folder, 'list').mockRejectedValueOnce(new Error('broke'));
+    await userEvent.click(choose);
+    expect(
+      await screen.findByText(
+        'The book is no longer linked to its old folder; your text on this device is safe. Something went wrong. Try again.',
+      ),
+    ).toBeVisible();
+    expect(await store.getBinding(pid)).toBeNull();
+    expect((await store.readScene(pid, sceneId)).body).toBe('Newest words.');
+  });
+
   it('cancelling the folder picker shows nothing and changes nothing', async () => {
     folder.failNext(new PickCancelledError());
     openApp(`#/p/${pid}/storage`);
@@ -640,6 +706,8 @@ describe('privacy page', () => {
     expect(page).toContain('login.microsoftonline.com');
     expect(page).toContain('graph.microsoft.com');
     expect(page).toContain('Apps / Inkcomplete');
+    // Pointing at or focusing a Google Drive button loads Google's sign-in code before any click.
+    expect(page).toMatch(/pointing at a Google Drive button, or moving the keyboard focus onto it, already loads Google’s sign-in code/);
   });
 
   it('is a static page: no scripts and nothing loaded from elsewhere', () => {

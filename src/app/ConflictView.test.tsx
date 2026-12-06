@@ -141,11 +141,35 @@ describe('conflict screen', () => {
     openApp(`#/p/${pid}/conflicts`);
     const scene = await screen.findByRole('article', { name: 'Low water' });
     expect(within(scene).getByText('Only copy of the other words.')).toBeVisible();
-    expect(within(scene).getByText('This scene was removed on this device.')).toBeVisible();
+    expect(within(scene).getByText(/^This scene was removed on this device\./)).toBeVisible();
     expect(within(scene).queryByRole('button', { name: 'Keep both' })).toBeNull();
     await userEvent.click(within(scene).getByRole('button', { name: 'Restore other device’s version' }));
     await screen.findByText('Nothing needs your attention.');
     expect((await store.readScene(pid, sceneId)).body).toBe('Only copy of the other words.');
+  });
+
+  it('"Keep it removed" says the other device\'s version is kept in the trash, and keeps it there', async () => {
+    const path = scenePath(sceneId);
+    await store.recordConflict(pid, path, await otherDeviceText('Only copy of the other words.'), 'rev-1');
+    await store.trash(pid, sceneId);
+    openApp(`#/p/${pid}/conflicts`);
+    const scene = await screen.findByRole('article', { name: 'Low water' });
+    expect(within(scene).getByText(/“Keep it removed” keeps the other device’s version in the trash\./)).toBeVisible();
+    await userEvent.click(within(scene).getByRole('button', { name: 'Keep it removed' }));
+    expect(
+      await screen.findByText('Kept “Low water” removed. The other device’s version is kept in the trash, titled “Low water (other device)”.'),
+    ).toBeVisible();
+    const trashed = (await store.syncSnapshot(pid)).files.filter((f) => f.path.startsWith('trash/'));
+    expect(trashed.map((f) => parseSceneFile(f.text).meta.title)).toContain('Low water (other device)');
+  });
+
+  it('a conflict settled meanwhile (by a pass) is announced as such', async () => {
+    await conflict('Other words.');
+    openApp(`#/p/${pid}/conflicts`);
+    const button = await screen.findByRole('button', { name: 'Keep this device' });
+    await store.clearConflict(pid, scenePath(sceneId));
+    await userEvent.click(button);
+    expect(await screen.findByText('This was settled meanwhile.')).toBeVisible();
   });
 
   it('for a trashed scene, says both versions stay in the trash and offers two choices', async () => {

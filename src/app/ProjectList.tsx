@@ -5,13 +5,23 @@ import ConfirmDialog from './ConfirmDialog';
 import { askToKeepStorage, getStore } from './store';
 import { OpenBook } from './ImportExport';
 import { OPEN_FROM_STORAGE_HREF, bookHref, navigate } from './router';
-import type { ProjectSummary } from '../store/projectStore';
+import type { ProjectSummary, ProviderId } from '../store/projectStore';
+import { whenSyncIdle } from '../sync/syncScheduler';
+
+/** Where a linked book's copy is, as the delete dialog names it. */
+const COPY_IN: Record<ProviderId, string> = {
+  gdrive: 'Google Drive',
+  onedrive: 'OneDrive',
+  local: 'the folder on your computer',
+};
 
 const SAVE_FAILED = 'Could not save on this device. Your browser may be out of space or blocking storage.';
 const READ_FAILED = 'Could not read your books from this device.';
 
 export default function ProjectList() {
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
+  /** The storage each linked book is kept in. */
+  const [linked, setLinked] = useState<Record<string, ProviderId>>({});
   const [title, setTitle] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<ProjectSummary | null>(null);
@@ -21,8 +31,17 @@ export default function ProjectList() {
   /** Reads the list; on failure shows why instead of an empty or stale list. */
   const load = useCallback(async (isLive: () => boolean = () => true) => {
     try {
-      const p = await getStore().listProjects();
-      if (isLive()) setProjects(p);
+      const store = getStore();
+      const p = await store.listProjects();
+      const bindings: Record<string, ProviderId> = {};
+      for (const { id } of p) {
+        const b = await store.getBinding(id);
+        if (b) bindings[id] = b.provider;
+      }
+      if (isLive()) {
+        setProjects(p);
+        setLinked(bindings);
+      }
     } catch (e) {
       console.error(e);
       if (!isLive()) return;
@@ -67,6 +86,9 @@ export default function ProjectList() {
     if (!pending) return;
     setStorageError(null);
     try {
+      // A sync pass of the book may still be running (the writer just left it): let it end first,
+      // or it would write the book's files back after the delete.
+      await whenSyncIdle();
       await getStore().deleteProject(pending.id);
     } catch (err) {
       console.error(err);
@@ -145,7 +167,12 @@ export default function ProjectList() {
       )}
       {pending && (
         <ConfirmDialog
-          text={`Delete “${pending.title}”? This removes it from this device and cannot be undone.`}
+          text={
+            `Delete “${pending.title}”? This removes it from this device and cannot be undone.` +
+            (linked[pending.id]
+              ? ` Its copy in ${COPY_IN[linked[pending.id]!]} is left as it is, but changes not yet saved there are lost with the book.`
+              : '')
+          }
           confirmLabel="Delete book"
           onConfirm={confirmDelete}
           onCancel={closeDialog}

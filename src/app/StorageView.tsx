@@ -178,6 +178,8 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
   const [done, setDone] = useState<Outcome | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [confirmStop, setConfirmStop] = useState(false);
+  const [confirmMove, setConfirmMove] = useState<StorageOption | null>(null);
+  const moveButton = useRef<HTMLButtonElement>(null);
   const [openConflicts, setOpenConflicts] = useState(0);
   const stopButton = useRef<HTMLButtonElement>(null);
   const heading = useFocusOnArrival();
@@ -200,7 +202,7 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
    * book: it is never left half-linked. Resolves to the first pass's result, or null when the book
    * was already linked (the screen was out of date) or is no longer linked to a folder (move).
    */
-  const bind = (provider: StorageProvider, move: boolean) =>
+  const bind = (provider: StorageProvider, move: boolean, stage: { unlinked: boolean }) =>
     withSyncPaused(projectId, async (): Promise<SyncResult | null> => {
       await flushPendingSave();
       const store = getStore();
@@ -210,6 +212,7 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
         const { id } = await store.loadManifest(projectId);
         await refuseDifferentBook(provider, id, (current.ref as ProjectRef).id);
         await store.clearBinding(projectId);
+        stage.unlinked = true;
         await store.resetSyncState(projectId);
       } else if (current) {
         return null;
@@ -247,6 +250,7 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
     setBusy(`Saving the book to ${WORDS[id].place}…`);
     setFailure(null);
     setDone(null);
+    const stage = { unlinked: false };
     void (async () => {
       try {
         try {
@@ -256,19 +260,38 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
           return;
         }
         askToKeepStorage();
-        const result = await bind(provider, how === 'move');
+        const result = await bind(provider, how === 'move', stage);
         if (result) setDone(await outcomeOf(projectId, result, WORDS[id].place));
       } catch (e) {
-        setFailure(
-          e instanceof UndoFailedError
-            ? { provider: id, text: e.message, folderRefused: false }
-            : failureOf(e, id, e instanceof DifferentBookError ? '' : 'The book was not linked. '),
-        );
+        const prefix =
+          e instanceof DifferentBookError
+            ? ''
+            : how !== 'move'
+              ? 'The book was not linked. '
+              : stage.unlinked
+                ? 'The book is no longer linked to its old folder; your text on this device is safe. '
+                : 'The book was not moved. ';
+        setFailure(e instanceof UndoFailedError ? { provider: id, text: e.message, folderRefused: false } : failureOf(e, id, prefix));
       } finally {
         setBusy(null);
         await reload().catch((e: unknown) => console.error(e));
       }
     })();
+  };
+
+  /**
+   * "Choose another folder" for a linked book. A move starts the book afresh in the new folder, so
+   * open conflicts are dropped from view: with any, ask first, as "Stop syncing" does. (Reading the
+   * count takes a moment; the folder picker still opens within the click's activation.)
+   */
+  const askToMove = async (option: StorageOption) => {
+    const open = (await getStore().listConflicts(projectId).catch(() => [])).length;
+    if (open === 0) {
+      link(option, 'move');
+      return;
+    }
+    setOpenConflicts(open);
+    setConfirmMove(option);
   };
 
   const askToStop = async () => {
@@ -310,11 +333,14 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
 
   const duplicate = binding ? duplicates[binding.ref.id] : undefined;
   const linked = binding ?? null;
+  const conflictsWarning = (place: string) =>
+    openConflicts > 0
+      ? ` ${openConflicts} ${openConflicts === 1 ? 'scene still needs' : 'scenes still need'} your attention. The other version stays in ${place}, but the side-by-side view will be gone.`
+      : '';
+  const moveText = `Choose another folder for “${title}”? The book stays on this device and is saved to the folder you choose.${conflictsWarning('the old folder')}`;
   const confirmText = linked
     ? `Stop syncing “${title}”? The book stays on this device, and its files in ${WORDS[linked.provider].place} are left where they are. New changes are saved on this device only.` +
-      (openConflicts > 0
-        ? ` ${openConflicts} ${openConflicts === 1 ? 'scene still needs' : 'scenes still need'} your attention. The other version stays in ${WORDS[linked.provider].place}, but the side-by-side view will be gone.`
-        : '')
+      conflictsWarning(WORDS[linked.provider].place)
     : '';
 
   return (
@@ -333,7 +359,7 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
       )}
       {linked && sync.state === 'attention' && sync.problem && (
         <p className="storage-problem" role="alert">
-          {PROBLEM_TEXT[sync.problem]}
+          {(sync.problem === 'failed' && sync.detail) || PROBLEM_TEXT[sync.problem]}
         </p>
       )}
       {linked && sync.state === 'attention' && (
@@ -387,7 +413,7 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
                           </button>
                         )}
                         {option.id === 'local' && sync.state === 'auth' && (
-                          <button type="button" onClick={() => link(option, 'move')}>
+                          <button ref={moveButton} type="button" onClick={() => void askToMove(option)}>
                             Choose another folder
                           </button>
                         )}
@@ -420,7 +446,10 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
                     </>
                   )}
                   {failure?.provider === option.id && (
-                    <FailureNote failure={failure} onChooseAnother={() => link(option, linked ? 'move' : 'another')} />
+                    <FailureNote
+                      failure={failure}
+                      onChooseAnother={() => (linked ? void askToMove(option) : link(option, 'another'))}
+                    />
                   )}
                 </section>
               </li>
@@ -440,6 +469,22 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
       <p className="storage-more">
         <a href={`${import.meta.env.BASE_URL}privacy.html`}>Privacy</a>
       </p>
+      {confirmMove && linked && (
+        <ConfirmDialog
+          title="Choose another folder"
+          text={moveText}
+          confirmLabel="Choose another folder"
+          onConfirm={() => {
+            const option = confirmMove;
+            setConfirmMove(null);
+            link(option, 'move');
+          }}
+          onCancel={() => {
+            setConfirmMove(null);
+            moveButton.current?.focus();
+          }}
+        />
+      )}
       {confirmStop && linked && (
         <ConfirmDialog
           title="Stop syncing"

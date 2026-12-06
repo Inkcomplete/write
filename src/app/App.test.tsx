@@ -5,6 +5,9 @@ import App from './App';
 import { setStore } from './store';
 import { resetProject } from './useProject';
 import { ProjectStore, StorageUnavailableError } from '../store/projectStore';
+import { MemoryProvider } from '../storage/memoryProvider';
+import { linkProject } from '../sync/syncEngine';
+import { requestSync, startSync, whenSyncIdle } from '../sync/syncScheduler';
 
 let n = 0;
 let store: ProjectStore;
@@ -109,6 +112,48 @@ describe('App', () => {
     expect(screen.getByRole('link', { name: /Other/ })).toBeVisible();
     expect((await store.listProjects()).map((p) => p.title)).toEqual(['Other']);
     expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('the delete dialog of a linked book says the copy in storage stays, and unsaved changes go', async () => {
+    const m = await store.createProject('The Salt Road', 'novel');
+    await linkProject(store, new MemoryProvider(new Map(), 'gdrive'), m.id);
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'Delete “The Salt Road”? This removes it from this device and cannot be undone. Its copy in Google Drive is left as it is, but changes not yet saved there are lost with the book.',
+    );
+  });
+
+  it('deleting a book while its last sync pass is still running does not bring it back', async () => {
+    const m = await store.createProject('The Salt Road', 'novel');
+    await store.createScene(m.id, null, 'One');
+    const provider = new MemoryProvider(new Map(), 'gdrive');
+    await linkProject(store, provider, m.id);
+    const stop = startSync(m.id, provider);
+    await whenSyncIdle();
+    let release!: () => void;
+    let held = false;
+    const gate = new Promise<void>((r) => (release = r));
+    const list = provider.list.bind(provider);
+    const spy = vi.spyOn(provider, 'list').mockImplementation(async (r) => {
+      spy.mockRestore();
+      held = true;
+      await gate;
+      return list(r);
+    });
+    requestSync('now');
+    await vi.waitFor(() => expect(held).toBe(true));
+    stop(); // the writer left the book; its pass goes on
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete book' }));
+    release();
+    await waitFor(() => expect(screen.queryByRole('link', { name: /The Salt Road/ })).toBeNull());
+    await whenSyncIdle();
+    expect(await store.listProjects()).toEqual([]);
+    expect(await store.db.files.where('projectId').equals(m.id).count()).toBe(0);
   });
 
   it('says so when the books cannot be read, instead of claiming there are none', async () => {

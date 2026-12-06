@@ -131,7 +131,9 @@ function message(card: Card, choice: Choice): string {
   const t = `“${card.title}”`;
   const differ = card.local.text !== card.remote.text;
   if (card.removedHere) {
-    return choice === 'local' ? `Kept ${t} removed.` : `Restored the other device’s version of ${t}.`;
+    return choice === 'local'
+      ? `Kept ${t} removed. The other device’s version is kept in the trash, titled “${card.title} (other device)”.`
+      : `Restored the other device’s version of ${t}.`;
   }
   if (card.trashed) {
     const kept = choice === 'remote' ? 'the other device’s' : 'this device’s';
@@ -223,8 +225,9 @@ export default function ConflictView({ projectId }: { projectId: string }) {
       const result = await store.resolveConflict(projectId, card.path, choice, card.expected);
       if (result === 'changed') {
         await refresh((fresh) => {
-          focusNext.current = fresh.some((c) => c.path === card.path) ? card.path : (fresh[0]?.path ?? 'page');
-          setAnnouncement('This scene changed while you were looking. Check it again.');
+          const still = fresh.some((c) => c.path === card.path);
+          focusNext.current = still ? card.path : (fresh[0]?.path ?? 'page');
+          setAnnouncement(still ? 'This scene changed while you were looking. Check it again.' : 'This was settled meanwhile.');
         });
         return;
       }
@@ -321,7 +324,11 @@ export default function ConflictView({ projectId }: { projectId: string }) {
                 adds the other device’s version as a new scene.
               </p>
             )}
-            {card.removedHere && <p className="conflict-note">This scene was removed on this device.</p>}
+            {card.removedHere && (
+              <p className="conflict-note">
+                This scene was removed on this device. “Keep it removed” keeps the other device’s version in the trash.
+              </p>
+            )}
             {card.fields.length > 0 && (
               <ul className="conflict-fields" aria-label="Details that differ">
                 {card.fields.map((f) => (
