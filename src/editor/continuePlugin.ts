@@ -16,6 +16,9 @@
 // - Never while a fix request for the scene is out: a fix landing changes the text and would throw
 //   the continuation away. It is asked at the later of 2 s after the last keystroke and the moment
 //   the fix check of the last paragraph settled (a fix landing is not counted as a keystroke).
+// - While Claude is busy or at its limit, the scene's one probe is shared with fixes and notes: a
+//   continuation goes only when no other request of the scene is out, the wait is over and no fix
+//   check is waiting for its turn. The SDK never retries by itself (maxRetries 0).
 // - On a device without a hardware keyboard (keyboard.ts), nothing is asked by itself: the panel
 //   offers "Suggest the next sentence", and Accept and Dismiss buttons sit beside the text.
 import { Extension } from '@tiptap/core';
@@ -37,7 +40,8 @@ import {
   setSceneContinueShown,
   withdrawAnnouncement,
 } from '../assistant/assistantStore';
-import { continueSettled, continueStarted, fixInFlight, subscribeFixSettled } from '../assistant/fixActivity';
+import { continueSettled, continueStarted, fixesDue, fixInFlight, subscribeFixSettled } from '../assistant/fixActivity';
+import { holdProbe, type Probe } from '../assistant/probe';
 import { getSettings, subscribeSettings } from '../settings/settings';
 import { hasHardwareKeyboard, subscribeKeyboard } from './keyboard';
 import { estimateTokens } from '../assistant/estimateTokens';
@@ -67,6 +71,8 @@ export const CONTINUE_TOO_LONG_NOTICE = 'This scene is too long for Claude to su
 
 /** Statuses in which a request may be made (a request is what clears overloaded and rate-limit). */
 const MAY_ASK: ReadonlySet<AssistantStatus> = new Set(['ok', 'overloaded', 'rate-limit']);
+/** Statuses in which the scene's one probe decides when a request may go. */
+const DEGRADED: ReadonlySet<AssistantStatus> = new Set(['overloaded', 'rate-limit']);
 
 // ---- The grey text: a widget after the caret, dropped on any document or selection change -------
 
@@ -214,12 +220,15 @@ function spaced(raw: string, lastText: string): string {
 // Moved to src/assistant; still exported here for the notes plugin.
 export { estimateTokens };
 
-/** Control and invisible characters never go into the text; line and paragraph separators end it. */
+/**
+ * Control and invisible characters never go into the text; line and paragraph separators end it.
+ * Zero-width joiners and non-joiners stay: Persian and Indic words and emoji sequences need them.
+ */
 function clean(raw: string): string {
   return raw
     .replace(/[\r\u2028\u2029]/g, '\n')
     .replace(/\t/g, ' ')
-    .replace(/[\p{Cc}\p{Cf}]/gu, (c) => (c === '\n' ? c : ''));
+    .replace(/(?![\u200c\u200d])[\p{Cc}\p{Cf}]/gu, (c) => (c === '\n' ? c : ''));
 }
 
 /** While the answer is still arriving, only whole words are accepted. */
@@ -239,6 +248,8 @@ export class ContinueController {
   private lastInputAt = Date.now();
   private fixSettledAt = 0;
   private shown = false;
+  /** While Claude is busy or at its limit: one probe at a time for the scene's whole editor. */
+  private readonly probe: Probe;
 
   constructor(
     private readonly view: EditorView,
@@ -246,7 +257,11 @@ export class ContinueController {
   ) {
     this.sceneKey = `${opts.projectId}/${opts.sceneId}`;
     this.loadContext = opts.loadContext;
+    const held = holdProbe(opts.projectId, opts.sceneId);
+    this.probe = held.probe;
     this.stops.push(
+      held.release,
+      this.probe.subscribe(() => this.schedule()),
       registerContinueActions(opts.sceneId, {
         accept: () => void this.accept(),
         dismiss: () => this.dismiss(),
@@ -257,12 +272,14 @@ export class ContinueController {
         this.schedule();
       }),
       subscribeKeyboard(() => this.schedule()),
-      subscribeAssistantStatus(() => {
+      subscribeAssistantStatus((status) => {
+        if (status === 'ok') this.probe.reset();
         if (!this.allowed()) this.dismiss();
         this.schedule();
       }),
       subscribeSettings(() => {
         if (!this.allowed()) this.dismiss();
+        this.schedule();
       }),
     );
     const on = (target: EventTarget, type: string, handler: () => void) => {
@@ -296,18 +313,18 @@ export class ContinueController {
   }
 
   /** `forced`: Ctrl/Cmd+Enter (asks again for text already asked about). Automatic asking also needs a hardware keyboard. */
-  private mayAsk(forced: boolean): boolean {
+  private mayAsk(forced: boolean, at = Date.now()): boolean {
     const { state } = this.view;
     return (
-      this.mayAskAnywhere() &&
+      this.mayAskAnywhere(at) &&
       this.view.hasFocus() &&
       atEnd(state) &&
       (forced || (hasHardwareKeyboard() && !(askedTexts.get(this.sceneKey) ?? []).includes(textKey(state.doc))))
     );
   }
 
-  /** What every request needs, wherever the caret is. */
-  private mayAskAnywhere(): boolean {
+  /** What every request needs, wherever the caret is; `at` is when it would go. */
+  private mayAskAnywhere(at = Date.now()): boolean {
     const { state } = this.view;
     return (
       !this.destroyed &&
@@ -315,8 +332,15 @@ export class ContinueController {
       this.allowed() &&
       !this.view.composing &&
       !fixInFlight(this.opts.projectId, this.opts.sceneId) &&
+      this.probeAllows(at) &&
       state.doc.textContent.trim() !== ''
     );
+  }
+
+  /** Busy or at the limit: only as the scene's one probe, once its wait is over, and after any waiting fix. */
+  private probeAllows(at: number): boolean {
+    if (!DEGRADED.has(getAssistantStatus())) return true;
+    return this.probe.out === 0 && at >= this.probe.probeAt && !fixesDue(this.opts.projectId, this.opts.sceneId);
   }
 
   // -- Following the editor --
@@ -348,9 +372,11 @@ export class ContinueController {
 
   private schedule(): void {
     this.clearTimer();
-    if (!this.mayAsk(false)) return; // fix settling, status, visibility and keyboard call back here
-    // The later of: 2 s after the last keystroke, and the moment the last paragraph's fix check settled.
-    const due = Math.max(this.lastInputAt + TIMINGS.continueIdleMs, this.fixSettledAt);
+    // The later of: 2 s after the last keystroke, the moment the last paragraph's fix check settled
+    // and, while Claude is busy, the end of the probe's wait.
+    const probeAt = DEGRADED.has(getAssistantStatus()) ? this.probe.probeAt : 0;
+    const due = Math.max(this.lastInputAt + TIMINGS.continueIdleMs, this.fixSettledAt, probeAt);
+    if (!this.mayAsk(false, due)) return; // fix settling, probe, status, visibility and keyboard call back here
     this.timer = setTimeout(() => {
       this.timer = null;
       if (this.mayAsk(false)) this.ask();
@@ -444,15 +470,19 @@ export class ContinueController {
     this.req = req;
     // Notes wait for this (a continuation accepted changes the text).
     continueStarted(this.opts.projectId, this.opts.sceneId);
-    void this.run(req)
+    const token = this.probe.started();
+    void this.run(req, token)
       .catch(() => {
         // Never into the editor: whatever failed, there is simply no suggestion.
         if (this.live(req)) this.dismiss();
       })
-      .finally(() => continueSettled(this.opts.projectId, this.opts.sceneId));
+      .finally(() => {
+        continueSettled(this.opts.projectId, this.opts.sceneId);
+        this.probe.settled();
+      });
   }
 
-  private async run(req: Pending): Promise<void> {
+  private async run(req: Pending, token: number | null): Promise<void> {
     const context = await this.loadContext(docToMd(req.doc.toJSON()));
     if (!this.live(req)) return;
     const volatile = `${context.scene}\n\n${ending(req.lastText)}`;
@@ -470,6 +500,8 @@ export class ContinueController {
           stable: context.stable,
           volatile,
           maxTokens: CONTINUE_LIMITS.maxTokens,
+          // Tried again by the controller itself (the scene's one probe, growing waits).
+          maxRetries: 0,
           signal: req.abort.signal,
         },
         (delta) => {
@@ -486,6 +518,9 @@ export class ContinueController {
       );
       value = result.value;
     } catch (e) {
+      if (e instanceof AssistantUnavailable && (e.reason === 'overloaded' || e.reason === 'rate-limit')) {
+        this.probe.busy(token, e.retryAfterMs);
+      }
       if (!this.live(req) || req.done) return; // cancelled by us once the first sentence was in
       if (e instanceof AssistantUnavailable && e.reason === 'too-long') this.noteTooLong();
       this.dismiss();

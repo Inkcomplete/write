@@ -155,7 +155,9 @@ describe('continue', () => {
     expect(req.volatile).toContain('# The scene being written: Low water\n\nThe river dropped. Then');
     // The exact end of the text, with its spaces, so Claude starts in the right place.
     expect(req.volatile).toContain(`${CONTINUE_TEXT.endsWith}\n«The river dropped. Then»`);
+    // Room for the model's thinking, which counts against the limit; the stream stops at the first sentence anyway.
     expect(req.maxTokens).toBe(CONTINUE_LIMITS.maxTokens);
+    expect(CONTINUE_LIMITS.maxTokens).toBe(2000);
     expect(req.schema).toBeUndefined();
     expect(loaded).toEqual(['The river dropped. Then']);
 
@@ -606,6 +608,44 @@ describe('continue and fixes on the same pause', () => {
   });
 });
 
+describe('while Claude is busy or at its limit', () => {
+  const kinds = () => fake.requests.map((r) => (r.schema ? 'fix' : 'continue'));
+
+  it('sends no retries of its own and waits for the shared probe, like every other feature', async () => {
+    const editor = makeEditor('<p>The river dropped.</p>');
+    fake.script({ fail: 'rate-limit' }, reply(' Gulls came.'));
+    typeEnd(editor, ' Then');
+    await idle();
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0]!.maxRetries).toBe(0);
+    // Every pause would otherwise ask again at once.
+    typeEnd(editor, ' the boats');
+    await idle();
+    typeEnd(editor, ' sat');
+    expect(key(editor, 'Enter', { ctrlKey: true }).defaultPrevented).toBe(false);
+    await idle();
+    expect(fake.requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(TIMINGS.fixRetryMs);
+    expect(fake.requests).toHaveLength(2);
+    expect(fake.requests[1]!.maxRetries).toBe(0);
+    expect(ghostText(editor)).toBe(' Gulls came.');
+  });
+
+  it('a waiting fix takes the one probe first; the continuation follows once Claude answers', async () => {
+    const editor = makeEditor('<p>The river dropped.</p>', { withFix: true });
+    await saveSettingsKeepingTimers({ assistant: { continue: 'on', fix: 'on' } });
+    fake.script({ fail: 'overloaded' }, { value: { fixes: [] } }, reply(' Gulls came.'));
+    typeEnd(editor, ' Then the boats');
+    await vi.advanceTimersByTimeAsync(TIMINGS.fixIdleMs);
+    expect(kinds()).toEqual(['fix']);
+    await vi.advanceTimersByTimeAsync(TIMINGS.fixRetryMs - TIMINGS.fixIdleMs);
+    expect(kinds()).toEqual(['fix']);
+    await vi.advanceTimersByTimeAsync(TIMINGS.fixIdleMs + 10);
+    expect(kinds()).toEqual(['fix', 'fix', 'continue']);
+    expect(ghostText(editor)).toBe(' Gulls came.');
+  });
+});
+
 describe('without a hardware keyboard', () => {
   function touchOnly() {
     window.matchMedia = ((query: string) =>
@@ -733,6 +773,14 @@ describe('review minors', () => {
     expect(getAnnouncement()?.text).toBe('Suggestion: One. Press Tab to accept.');
     key(editor, 'Escape');
     expect(getAnnouncement()?.text).toBe('');
+  });
+
+  it('zero-width joiners and non-joiners are kept: Persian words and emoji sequences arrive whole', async () => {
+    fake.script(reply(' می\u200cخواهم بروم 👩\u200d👧.'));
+    const editor = makeEditor('<p>The river dropped.</p>');
+    typeEnd(editor, ' Then');
+    await idle();
+    expect(ghostText(editor)).toBe(' می\u200cخواهم بروم 👩\u200d👧.');
   });
 
   it('control and invisible characters never reach the text; a line or paragraph separator ends it', async () => {

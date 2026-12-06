@@ -329,12 +329,56 @@ function serial(next: () => Promise<Settings>, local = false): Promise<Settings>
     const value = await next();
     await settingsDb.rows.put({ id: ROW_ID, value: settingsFile(value) });
     useStore.setState({ settings: value, hydrated: true });
+    announce();
     if (local) saveListeners.forEach((listener) => listener(value));
     return value;
   };
   const result = queue.then(run, run);
   queue = result.catch(() => undefined);
   return result;
+}
+
+// ---- other tabs ----
+// A switch changed in one tab must hold in every tab at once (a book switched off never sends
+// text), so a save is announced and the other tabs read the stored settings again. What they read
+// is not told to saveListeners: another tab's change never starts a sync here.
+
+const CHANNEL = 'inkcomplete-settings';
+let channel: BroadcastChannel | null = null;
+let stopFallback: (() => void) | null = null;
+
+function onOtherTab(): void {
+  const run = async () => {
+    const value = await readSettings();
+    useStore.setState({ settings: value, hydrated: true });
+  };
+  queue = queue.then(run, run).catch(() => undefined);
+}
+
+function listen(): void {
+  if (channel || stopFallback) return;
+  if (typeof BroadcastChannel === 'function') {
+    channel = new BroadcastChannel(CHANNEL);
+    channel.onmessage = onOtherTab;
+    (channel as { unref?: () => void }).unref?.();
+    return;
+  }
+  // Without BroadcastChannel Dexie cannot tell other tabs either; showing the page again catches up.
+  const onMutated = (parts: Record<string, unknown>) => {
+    if (Object.keys(parts).some((part) => part.includes('inkcomplete-settings/rows'))) onOtherTab();
+  };
+  const onShown = () => document.visibilityState !== 'hidden' && onOtherTab();
+  Dexie.on('storagemutated', onMutated);
+  document.addEventListener('visibilitychange', onShown);
+  stopFallback = () => {
+    Dexie.on('storagemutated').unsubscribe(onMutated);
+    document.removeEventListener('visibilitychange', onShown);
+  };
+}
+listen();
+
+function announce(): void {
+  channel?.postMessage('changed');
 }
 
 /** Merges the patch into the stored settings and notifies `useSettings`. Rejects, changing nothing, if storage fails. */
@@ -400,10 +444,20 @@ export function useSettingsReady(): boolean {
   return useStore((s) => s.hydrated);
 }
 
-/** Forgets what is held in memory and on disk (tests only). */
-export async function resetSettingsForTests(): Promise<void> {
+/**
+ * Forgets what is held in memory and, unless `keepStorage`, on disk (tests only). `closeChannel`
+ * stops listening to other tabs (a tab being closed).
+ */
+export async function resetSettingsForTests(opts: { keepStorage?: boolean; closeChannel?: boolean } = {}): Promise<void> {
   await queue;
-  await settingsDb.rows.clear();
+  if (!opts.keepStorage) await settingsDb.rows.clear();
   hydrating = false;
   useStore.setState({ settings: defaultSettings(), hydrated: false });
+  if (opts.closeChannel) {
+    channel?.close();
+    channel = null;
+    stopFallback?.();
+    stopFallback = null;
+    settingsDb.close();
+  }
 }

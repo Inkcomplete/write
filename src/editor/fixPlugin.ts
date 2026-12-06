@@ -25,7 +25,7 @@ import type { Node as PmNode } from '@tiptap/pm/model';
 import { getAssistant } from '../assistant/claudeProvider';
 import { getAssistantStatus, statusForReason, subscribeAssistantStatus, type AssistantStatus } from '../assistant/status';
 import { AssistantUnavailable } from '../assistant/types';
-import { fixSettled, fixStarted } from '../assistant/fixActivity';
+import { fixSettled, fixStarted, setFixesDue } from '../assistant/fixActivity';
 import { FIX_LIMITS, TIMINGS } from '../assistant/defaults';
 import { FIX_TEXT } from '../assistant/prompts';
 import { getSettings, subscribeSettings } from '../settings/settings';
@@ -243,6 +243,7 @@ export class FixController {
   private dropAll(): void {
     for (const p of this.paras) this.cancel(p);
     this.paras = [];
+    setFixesDue(this.opts.projectId, this.opts.sceneId, false);
     this.waiting = [];
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
@@ -328,6 +329,7 @@ export class FixController {
     if (this.destroyed) return;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
+    setFixesDue(this.opts.projectId, this.opts.sceneId, this.paras.some((p) => !p.request && p.due !== null));
     if (this.blocked()) return; // visibilitychange and status changes call back here
     const degraded = this.degraded();
     if (this.full(degraded)) return; // each answer calls back here

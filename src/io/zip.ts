@@ -130,6 +130,16 @@ export function settingsInZip(bytes: Uint8Array): string | null {
   return readZip(bytes).settings;
 }
 
+/** The id the book had where the zip was made, or null if the zip has no readable project.json. */
+export function bookIdInZip(bytes: Uint8Array): string | null {
+  try {
+    const text = readZip(bytes).files.get(MANIFEST_PATH);
+    return text === undefined ? null : parseManifest(text).id;
+  } catch {
+    return null;
+  }
+}
+
 /** Imports a project zip as a new project and returns its new id. Creates nothing if the zip is invalid. */
 export async function importZip(store: ProjectStore, bytes: Uint8Array): Promise<string> {
   const { files } = readZip(bytes);

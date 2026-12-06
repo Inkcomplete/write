@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { act, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { DEFAULT_DEEP_MODEL, DEFAULT_FAST_MODEL } from '../assistant/defaults';
 import {
   UnsupportedSettingsError,
@@ -209,5 +209,43 @@ describe('applyRemoteSettings', () => {
     const applied = await applyRemoteSettings({ ...remote, assistant: { fix: 'sometimes' } });
     expect(applied.assistant).toEqual({ fix: 'off', continue: 'off', notes: 'off' });
     expect(applied.updated).toBe(remote.updated);
+  });
+});
+
+describe('two tabs', () => {
+  /** Another tab of the app on this device: its own copy of the module over the same database. */
+  type Tab = typeof import('./settings');
+  const tabs: Tab[] = [];
+  async function otherTab(): Promise<Tab> {
+    vi.resetModules();
+    const tab = await import('./settings');
+    tabs.push(tab);
+    return tab;
+  }
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    for (const tab of tabs.splice(0)) await tab.resetSettingsForTests({ keepStorage: true, closeChannel: true });
+  });
+
+  it('a book switched off in one tab is switched off in the other, without starting a sync there', async () => {
+    const a = await otherTab();
+    const b = await otherTab();
+    await a.loadSettings().then(() => a.saveSettings({ assistant: { fix: 'on' } }));
+    const saves: unknown[] = [];
+    const stop = a.subscribeSettingsSaves((s) => saves.push(s));
+    await b.saveSettings({ perBook: { memoir: { assistantOff: true } }, assistant: { notes: 'off', fix: 'off' } });
+    await waitFor(() => expect(a.getSettings().perBook.memoir?.assistantOff).toBe(true));
+    expect(a.getSettings().assistant.fix).toBe('off');
+    stop();
+    expect(saves).toEqual([]);
+  });
+
+  it('without BroadcastChannel, a tab catches up when it is shown again', async () => {
+    vi.stubGlobal('BroadcastChannel', undefined);
+    const a = await otherTab();
+    const b = await otherTab();
+    await b.saveSettings({ assistant: { continue: 'on' } });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => expect(a.getSettings().assistant.continue).toBe('on'));
   });
 });

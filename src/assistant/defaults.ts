@@ -46,8 +46,11 @@ export const FIX_LIMITS = {
 
 /** Bounds of a continuation request. */
 export const CONTINUE_LIMITS = {
-  /** One sentence needs far fewer; the answer is cut to its first sentence anyway. */
-  maxTokens: 200,
+  /**
+   * One sentence needs far fewer, but the fast model thinks first and its thinking counts against
+   * this limit. Spend stays small: the stream is stopped once the first sentence is complete.
+   */
+  maxTokens: 2000,
   /**
    * Stable context and scene together estimated above this many tokens are not sent, and the panel
    * says so once. The estimate is a quarter of a token per ASCII character and one per other

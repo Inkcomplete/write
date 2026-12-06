@@ -78,8 +78,12 @@ const isString = (v: unknown): v is string => typeof v === 'string';
 /** A letter, digit or combining mark: part of a word. */
 export const isWordChar = (c: string | undefined): boolean => c !== undefined && /[\p{L}\p{N}\p{M}]/u.test(c);
 
-/** Line breaks, control and invisible format characters: never put into the text by a note's button. */
-const UNSAFE = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+/**
+ * Line breaks, control and invisible format characters: never put into the text by a note's button.
+ * Zero-width joiners and non-joiners (U+200D, U+200C) are part of words in Persian and Indic
+ * scripts and of emoji sequences, so they are allowed.
+ */
+const UNSAFE = /(?![\u200c\u200d])[\p{Cc}\p{Cf}\u2028\u2029]/u;
 
 /** How often `part` occurs in `text`, overlapping occurrences included; stops counting at 2. */
 function occurrences(text: string, part: string): number {
@@ -101,7 +105,6 @@ function readSuggestion(quote: string, s: unknown): NoteAnswer['suggestion'] {
   if (isWordChar(find[find.length - 1]) && isWordChar(quote[at + find.length])) return undefined;
   return { find, replace };
 }
-
 
 /** The key a note is remembered by (dismissed notes do not come back for the same passage). */
 export function noteKey(n: Pick<NoteAnswer, 'kind' | 'quote'>): string {
@@ -145,8 +148,9 @@ export function findOnce(paragraphs: readonly string[], quote: string): { index:
   return found;
 }
 
-/** One line, no control characters, single spaces. */
-const oneLine = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ').replace(/\s+/g, ' ').trim();
+/** One line, no control characters (zero-width joiners and non-joiners stay), single spaces. */
+const oneLine = (text: string): string =>
+  text.replace(/(?![\u200c\u200d])[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ').replace(/\s+/g, ' ').trim();
 /** Two facts that differ only in case, spaces or Unicode form are the same fact. */
 const sameFact = (text: string): string => oneLine(text.normalize('NFC')).toLowerCase();
 

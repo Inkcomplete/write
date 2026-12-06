@@ -4,7 +4,7 @@ import { flushPendingSave } from './autosave';
 import { askToKeepStorage, getStore } from './store';
 import { requestSync } from '../sync/syncScheduler';
 import { useProject } from './useProject';
-import { exportZip, importZip, settingsInZip } from '../io/zip';
+import { bookIdInZip, exportZip, importZip, settingsInZip } from '../io/zip';
 import ConfirmDialog from './ConfirmDialog';
 import {
   UnsupportedSettingsError,
@@ -12,6 +12,7 @@ import {
   loadSettings,
   mergeSettings,
   normaliseSettings,
+  saveSettings,
   settingsFile,
 } from '../settings/settings';
 import { importChapters } from '../io/importIntoProject';
@@ -81,22 +82,45 @@ function useFileAction(work: (file: File) => Promise<string>, explain: (e: unkno
   return { busy, message, onChange };
 }
 
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** The settings.json a zip carries, parsed, or null if there is none or it is not an object. */
+function zipSettings(bytes: Uint8Array): Record<string, unknown> | null {
+  const text = settingsInZip(bytes);
+  if (text === null) return null;
+  try {
+    const raw: unknown = JSON.parse(text);
+    return isObject(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The zip's settings as they concern the imported book: the global fields, and the book's own
+ * switch moved from the id it had where the zip was made to its new id. Other books' switches are
+ * left out: they belong to books this zip does not hold.
+ */
+function forImportedBook(raw: Record<string, unknown>, oldId: string | null, newId: string): Record<string, unknown> {
+  const perBook = isObject(raw.perBook) ? raw.perBook : {};
+  return { ...raw, perBook: oldId !== null && oldId in perBook ? { [newId]: perBook[oldId] } : {} };
+}
+
+/** True when the zip's settings switch the assistant off for the book it holds. */
+function offInZip(raw: Record<string, unknown> | null, oldId: string | null): boolean {
+  if (raw?.version !== 1 || oldId === null || !isObject(raw.perBook)) return false;
+  const entry = raw.perBook[oldId];
+  return isObject(entry) && entry.assistantOff === true;
+}
+
 /**
  * Settings a zip carries that would change those in use, else null. They merge field by field, as
  * settings from another device do (settings.mergeSettings), so only what is newer in the zip counts.
  * A newer version's settings are offered, so the writer is told why they cannot be used.
  */
-async function settingsToOffer(bytes: Uint8Array): Promise<unknown> {
-  const text = settingsInZip(bytes);
-  if (text === null) return null;
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
-  if ((raw as { version?: unknown }).version !== 1) return raw;
+async function settingsToOffer(raw: Record<string, unknown> | null): Promise<unknown> {
+  if (raw === null) return null;
+  if (raw.version !== 1) return raw;
   const local = await loadSettings();
   const merged = mergeSettings(local, normaliseSettings(raw));
   return JSON.stringify(merged) === JSON.stringify(local) ? null : raw;
@@ -112,9 +136,15 @@ export function OpenBook({ onAdded }: { onAdded: () => Promise<void> }) {
       askToKeepStorage();
       const bytes = new Uint8Array(await file.arrayBuffer());
       const id = await importZip(store, bytes);
+      const oldId = bookIdInZip(bytes);
+      const raw = zipSettings(bytes);
+      // A book switched off where it was exported stays off here, without asking: the safe side.
+      if (offInZip(raw, oldId)) {
+        await saveSettings({ perBook: { [id]: { assistantOff: true } } }).catch((e: unknown) => console.error(e));
+      }
       await onAdded();
       setSettingsMessage(null);
-      setOffer(await settingsToOffer(bytes).catch(() => null));
+      setOffer(raw === null ? null : await settingsToOffer(forImportedBook(raw, oldId, id)).catch(() => null));
       return `Added “${(await store.loadManifest(id)).title}”.`;
     },
     (e) =>

@@ -132,3 +132,26 @@ describe('fix round 1', () => {
     expect(editSize('', 'x'.repeat(300))).toBe(300);
   });
 });
+
+describe('joiners in Persian, Indic and emoji text', () => {
+  const ZWNJ = '\u200c';
+  const ZWJ = '\u200d';
+  const persian = `می${ZWNJ}خواهم`;
+  const family = `👩${ZWJ}👩${ZWJ}👧`;
+
+  it('facts keep zero-width joiners and non-joiners; other invisible characters still go', () => {
+    expect(mergeFacts({ facts: [], factsEdited: [] }, [`مریم ${persian} برود`, `Mara's ${family}`, 'Zero\u200bwidth'])).toEqual([
+      `مریم ${persian} برود`,
+      `Mara's ${family}`,
+      'Zero width',
+    ]);
+  });
+
+  it('a suggestion with a joiner in it keeps its Apply button', () => {
+    const read = (quote: string, suggestion: unknown) =>
+      readNotesAnswer({ notes: [note(quote, { suggestion })], facts: [] })!.notes[0]!.suggestion;
+    expect(read(`من ${persian} بروم`, { find: persian, replace: `ن${persian}` })).toEqual({ find: persian, replace: `ن${persian}` });
+    expect(read(`She waved ${family}.`, { find: family, replace: '👋' })).toEqual({ find: family, replace: '👋' });
+    expect(read('the grey sea', { find: 'grey', replace: 'gr\u200eey' })).toBeUndefined();
+  });
+});

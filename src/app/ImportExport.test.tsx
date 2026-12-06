@@ -12,7 +12,7 @@ import { setProviders } from '../storage/providers';
 import { MemoryProvider } from '../storage/memoryProvider';
 import { linkProject } from '../sync/syncEngine';
 import { startSync, whenSyncIdle } from '../sync/syncScheduler';
-import { loadSettings, normaliseSettings, resetSettingsForTests, saveSettings, type Settings } from '../settings/settings';
+import { loadSettings, normaliseSettings, resetSettingsForTests, saveSettings, settingsFile, type Settings } from '../settings/settings';
 import { resetVaultForTests, setApiKey } from '../vault/vault';
 import { TEST_API_KEY, TEST_PASSPHRASE } from '../vault/testing';
 
@@ -342,16 +342,53 @@ describe('settings travel with the zip', () => {
     expect(mine.stamps['assistant.fix']).toBe((await loadSettings()).stamps['assistant.fix']);
   });
 
-  it('zip import never replaces this device’s per-book switches', async () => {
+  it('zip import never replaces this device’s per-book switches, and brings no other book’s switch', async () => {
     const mine = await saveSettings({ perBook: { [pid]: { assistantOff: true } } });
     openApp('#/');
-    upload('Open a book from a zip file', await zipWithSettings({ ...fromZip, updated: new Date(Date.now() + 60_000).toISOString() }));
+    upload(
+      'Open a book from a zip file',
+      await zipWithSettings({ ...fromZip, perBook: { [pid]: { assistantOff: false } }, updated: new Date(Date.now() + 60_000).toISOString() }),
+    );
     const dialog = await screen.findByRole('dialog', { name: 'Use the settings in this zip?' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Use these settings' }));
     await screen.findByText('The newer settings from the zip are now in use.');
     const after = await loadSettings();
     expect(after.perBook[pid]).toEqual(mine.perBook[pid]);
-    expect(after.perBook.elsewhere?.assistantOff).toBe(false);
+    expect(after.perBook.elsewhere).toBeUndefined();
+  });
+
+  it('a book exported with the assistant off is off under its new id at once, without asking', async () => {
+    const other = await store.createProject('Memoir', 'novel');
+    await saveSettings({ perBook: { [other.id]: { assistantOff: true } } });
+    const bytes = await exportZip(store, other.id, JSON.stringify(settingsFile(await loadSettings())));
+    await store.deleteProject(other.id);
+    await resetSettingsForTests();
+    openApp('#/');
+    await screen.findByLabelText('Open a book from a zip file');
+    upload('Open a book from a zip file', file(bytes as BlobPart, 'book.zip'));
+    expect(await screen.findByText('Added “Memoir”.')).toBeVisible();
+    const imported = (await store.listProjects()).find((p) => p.title === 'Memoir')!;
+    expect(imported.id).not.toBe(other.id);
+    await waitFor(async () => expect((await loadSettings()).perBook[imported.id]?.assistantOff).toBe(true));
+    expect((await loadSettings()).perBook[other.id]).toBeUndefined();
+  });
+
+  it('the settings offered apply to the imported book under its new id', async () => {
+    const other = await store.createProject('Memoir', 'novel');
+    const zipped = { ...fromZip, perBook: { [other.id]: { assistantOff: false, updated: new Date().toISOString() } } };
+    const bytes = await exportZip(store, other.id, JSON.stringify(zipped));
+    await store.deleteProject(other.id);
+    openApp('#/');
+    await screen.findByLabelText('Open a book from a zip file');
+    upload('Open a book from a zip file', file(bytes as BlobPart, 'book.zip'));
+    const dialog = await screen.findByRole('dialog', { name: 'Use the settings in this zip?' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Use these settings' }));
+    await screen.findByText('The newer settings from the zip are now in use.');
+    const imported = (await store.listProjects()).find((p) => p.title === 'Memoir')!;
+    const after = await loadSettings();
+    expect(after.perBook[imported.id]?.assistantOff).toBe(false);
+    expect(after.perBook[other.id]).toBeUndefined();
+    expect(after.models).toEqual(fromZip.models);
   });
 
   it('does not ask when nothing in the zip is newer than the settings in use', async () => {

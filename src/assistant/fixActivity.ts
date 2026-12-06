@@ -27,6 +27,20 @@ export function fixInFlight(projectId: string, sceneId: string): boolean {
   return inFlight.has(keyOf(projectId, sceneId));
 }
 
+/** Scenes with a fix check waiting for its turn (not yet sent). */
+const due = new Set<string>();
+
+/** Whether the scene has a fix check waiting to be sent; the fix plugin keeps this up to date. */
+export function setFixesDue(projectId: string, sceneId: string, waiting: boolean): void {
+  if (waiting) due.add(keyOf(projectId, sceneId));
+  else due.delete(keyOf(projectId, sceneId));
+}
+
+/** While Claude is busy, a fix check waiting for the one probe goes before a continuation. */
+export function fixesDue(projectId: string, sceneId: string): boolean {
+  return due.has(keyOf(projectId, sceneId));
+}
+
 export function subscribeFixSettled(projectId: string, sceneId: string, listener: Listener): () => void {
   const key = keyOf(projectId, sceneId);
   let set = listeners.get(key);
