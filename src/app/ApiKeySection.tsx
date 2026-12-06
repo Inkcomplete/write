@@ -1,5 +1,6 @@
 // The settings card for the writer's Claude API key: save or replace it under a passphrase,
-// change the passphrase, add a passkey, unlock, forget on this device, remove.
+// change the passphrase, add a passkey, unlock, forget on this device, remove; and a key from
+// another device that waits until it is opened here (or this device's key is kept instead).
 //
 // Secret fields are uncontrolled (UnlockDialog.SecretField): nothing typed is kept in React
 // state or in the page's HTML, and fields are cleared after every attempt.
@@ -9,20 +10,29 @@ import UnlockDialog, { SecretField, WRONG_PASSPHRASE, isUnusablePasskey, takeSec
 import {
   NeedsPassphraseError,
   NoVaultError,
+  PENDING_TEXT,
   VaultChangedError,
   addPasskey,
+  adoptPendingKey,
   changePassphrase,
   forgetOnThisDevice,
   getApiKey,
+  keepThisDevicesKey,
   passkeySupported,
   removeApiKey,
   setApiKey,
   unlock,
   useVault,
 } from '../vault/vault';
-import { MIN_PASSPHRASE_LENGTH, WrongPassphraseError, passphraseLongEnough, samePassphrase } from '../vault/crypto';
+import {
+  MIN_PASSPHRASE_LENGTH,
+  WrongPasskeyError,
+  WrongPassphraseError,
+  passphraseLongEnough,
+  samePassphrase,
+} from '../vault/crypto';
 import { PasskeyCancelledError } from '../vault/passkey';
-import { dismissSettingsNotice, useSettingsSync } from '../settings/settingsSync';
+import { DAMAGED_TEXT, dismissSettingsNotice, useSettingsSync } from '../settings/settingsSync';
 
 const SAVE_FAILED = 'Could not save on this device.';
 const PASSKEY_ADDED = 'Passkey added. It can unlock your key on this device.';
@@ -30,6 +40,10 @@ const PASSKEY_NOT_ADDED = 'The passkey was not added.';
 const PASSKEY_UNUSABLE = 'That passkey cannot unlock your key. Your passphrase still works.';
 const PASSKEYS_REMOVED = 'Your passkeys were removed with the old passphrase. Add them again below.';
 const PASSPHRASE_CHANGED = 'Passphrase changed.';
+const KEEP_CONFIRM =
+  "This replaces the key stored for your other devices with the one on this device. They will ask for this device's passphrase.";
+const PASSKEY_CANCELLED = 'The passkey was not used. You can use the passphrase instead.';
+const PASSKEY_FAILED = 'That passkey could not open the key. You can use the passphrase instead.';
 const OLD_COPIES =
   "Older copies of your key file may remain in your storage's version history and still open with the old passphrase. If someone else may know the old passphrase, make a new API key at Anthropic and replace it here.";
 
@@ -287,6 +301,173 @@ function PasskeyOffer({ onRefused }: { onRefused(text: string): void }) {
   );
 }
 
+/** "Keep this device's key instead": confirmed with this device's passphrase. */
+function KeepThisDevicesKey() {
+  const [open, setOpen] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const close = () => {
+    takeSecrets(field);
+    setOpen(false);
+    setError(null);
+  };
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    const [passphrase] = takeSecrets(field);
+    if (!passphrase) {
+      setError('Enter this device’s passphrase.');
+      field.current?.focus();
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await keepThisDevicesKey(passphrase, useSettingsSync.getState().damagedRotation ?? -1);
+      useSettingsSync.setState({ damaged: false, damagedRotation: null });
+      close();
+    } catch (err) {
+      if (!(err instanceof WrongPassphraseError)) console.error('Could not keep this device’s key.', (err as Error)?.name);
+      setError(err instanceof WrongPassphraseError ? WRONG_PASSPHRASE : (vaultMessage(err) ?? SAVE_FAILED));
+      field.current?.focus();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!open) {
+    return (
+      <div className="setting-actions">
+        <button type="button" onClick={() => setOpen(true)}>
+          Keep this device's key instead
+        </button>
+      </div>
+    );
+  }
+  return (
+    <form className="setting key-form" onSubmit={(e) => void submit(e)}>
+      <p>{KEEP_CONFIRM}</p>
+      <SecretField
+        id="keep-passphrase"
+        label="This device's passphrase"
+        inputRef={field}
+        autoComplete="current-password"
+        readOnly={busy}
+      />
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <div className="setting-actions">
+        <button type="submit" className="btn-primary" disabled={busy}>
+          {busy ? 'Saving…' : 'Replace it for my other devices'}
+        </button>
+        <button type="button" disabled={busy} onClick={close}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** A key from another device, waiting until its passphrase or a passkey opens it here. */
+function PendingKey({ hasKeyHere }: { hasKeyHere: boolean }) {
+  const { pending, pendingHasPasskey } = useVault();
+  const field = useRef<HTMLInputElement>(null);
+  const [supported, setSupported] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    void passkeySupported().then((ok) => live && setSupported(ok));
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (pending === 'none') return null;
+
+  const attempt = async (method: Parameters<typeof adoptPendingKey>[0]) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await adoptPendingKey(method);
+    } catch (e) {
+      const passkeyFailed = isUnusablePasskey(e) || e instanceof WrongPasskeyError;
+      const expected = e instanceof WrongPassphraseError || e instanceof PasskeyCancelledError || passkeyFailed;
+      if (!expected) console.error('Could not open the key from another device.', (e as Error)?.name);
+      setError(
+        e instanceof WrongPassphraseError
+          ? WRONG_PASSPHRASE
+          : e instanceof PasskeyCancelledError
+            ? PASSKEY_CANCELLED
+            : passkeyFailed
+              ? PASSKEY_FAILED
+              : (vaultMessage(e) ?? SAVE_FAILED),
+      );
+      field.current?.focus();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="setting pending-key" role="group" aria-labelledby="pending-key-text">
+      <p id="pending-key-text">{PENDING_TEXT[pending]}</p>
+      <form
+        className="key-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (busy) return;
+          const [passphrase] = takeSecrets(field);
+          if (passphrase) void attempt({ passphrase });
+          else field.current?.focus();
+        }}
+      >
+        <SecretField
+          id="pending-passphrase"
+          label="Passphrase used on the other device"
+          inputRef={field}
+          autoComplete="current-password"
+          readOnly={busy}
+        />
+        {error && (
+          <p role="alert" className="error">
+            {error}
+          </p>
+        )}
+        <div className="setting-actions">
+          <button type="submit" className="btn-primary" disabled={busy}>
+            {busy ? 'Opening…' : 'Use that key'}
+          </button>
+          {pendingHasPasskey && supported && (
+            <button type="button" disabled={busy} onClick={() => void attempt({ passkey: true })}>
+              Use a passkey
+            </button>
+          )}
+        </div>
+      </form>
+      {hasKeyHere && <KeepThisDevicesKey />}
+    </div>
+  );
+}
+
+/** The key in storage cannot be used: this device keeps its own, unless the writer replaces it there. */
+function DamagedRemote() {
+  const damaged = useSettingsSync((s) => s.damaged);
+  if (!damaged) return null;
+  return (
+    <div className="setting" role="group" aria-labelledby="damaged-key-text">
+      <p id="damaged-key-text">{DAMAGED_TEXT}</p>
+      <KeepThisDevicesKey />
+    </div>
+  );
+}
+
 /** What happened to the key on another device (settings sync), until dismissed. */
 function KeySyncNotice() {
   const notice = useSettingsSync((s) => s.notice);
@@ -302,7 +483,7 @@ function KeySyncNotice() {
 }
 
 export default function ApiKeySection() {
-  const { state, hasPasskey } = useVault();
+  const { state, hasPasskey, pending } = useVault();
   const [replacing, setReplacing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [unlocking, setUnlocking] = useState(false);
@@ -350,6 +531,8 @@ export default function ApiKeySection() {
     <section className="storage-card" aria-labelledby="key-title">
       <h2 id="key-title">Your Claude API key</h2>
       <KeySyncNotice />
+      <PendingKey hasKeyHere={state !== 'none'} />
+      {state !== 'none' && pending === 'none' && <DamagedRemote />}
       {state === 'none' || replacing ? (
         <KeyForm
           onSaved={() => {

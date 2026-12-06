@@ -220,11 +220,12 @@ export function providerContract(
       const { a, project } = await fresh();
       if (!a.appData) return;
       await a.appData.writeAppFile('vault.json', 'v', null);
-      await a.appData.writeAppFile('vault.previous.json', 'p', null);
+      await a.appData.writeAppFile('settings.json', 's', null);
       expect(await a.listProjects()).toEqual([project]);
       expect(await a.list(project)).toEqual([]);
       expect((await a.appData.readAppFile('vault.json'))?.text).toBe('v');
-      expect((await a.appData.readAppFile('vault.previous.json'))?.text).toBe('p');
+      expect((await a.appData.readAppFile('settings.json'))?.text).toBe('s');
+      await expect(a.appData.readAppFile('vault.previous.json')).rejects.toThrow('Invalid app file');
       await expect(a.appData.readAppFile('../project.json')).rejects.toThrow('Invalid app file');
     });
   });

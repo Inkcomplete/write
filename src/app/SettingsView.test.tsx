@@ -5,9 +5,20 @@ import { freshStore, openApp } from './testing';
 import { DEFAULT_DEEP_MODEL, DEFAULT_FAST_MODEL } from '../assistant/defaults';
 import { loadSettings, resetSettingsForTests, settingsDb } from '../settings/settings';
 import { parseHash } from './router';
-import { addPasskey, forgetOnThisDevice, getApiKey, getVault, resetVaultForTests, setApiKey } from '../vault/vault';
+import {
+  PENDING_TEXT,
+  addPasskey,
+  forgetOnThisDevice,
+  getApiKey,
+  getVault,
+  resetVaultForTests,
+  savedVaultFile,
+  setApiKey,
+  setPendingVault,
+} from '../vault/vault';
+import { createVault } from '../vault/crypto';
 import { fakePasskeys, TEST_API_KEY as KEY, TEST_PASSPHRASE as PASS } from '../vault/testing';
-import { NOTICE_CHANGED, useSettingsSync } from '../settings/settingsSync';
+import { DAMAGED_TEXT, NOTICE_REMOVED, SETTINGS_SYNC_TEXT, useSettingsSync } from '../settings/settingsSync';
 import { getStore } from './store';
 
 // Fast PBKDF2 for tests; crypto.iterations.test.ts checks the real count.
@@ -26,7 +37,7 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   location.hash = '';
-  useSettingsSync.setState({ notice: null, refused: null });
+  useSettingsSync.setState({ notice: null, refused: null, damaged: false });
   vi.restoreAllMocks();
 });
 
@@ -77,7 +88,7 @@ describe('settings screen', () => {
     const box = await screen.findByRole('checkbox', { name: 'Assistant off for this book' });
     expect(await screen.findByText('The Salt Road')).toBeInTheDocument();
     await user.click(box);
-    await waitFor(async () => expect((await loadSettings()).perBook[pid]).toEqual({ assistantOff: true }));
+    await waitFor(async () => expect((await loadSettings()).perBook[pid]).toMatchObject({ assistantOff: true }));
     expect(box).toBeChecked();
   });
 
@@ -302,7 +313,8 @@ describe('API key', () => {
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove key' }));
     await waitFor(async () => expect((await getVault()).state).toBe('none'));
     expect(await getApiKey()).toBeNull();
-    expect(await settingsDb.vault.count()).toBe(0);
+    // Only the removal's rotation is kept, so a key saved later continues the count.
+    expect((await settingsDb.vault.toArray()).map((r) => r.id)).toEqual(['removed']);
     expect(await screen.findByLabelText('Claude API key')).toHaveValue('');
   });
 
@@ -359,14 +371,82 @@ describe('settings and other devices', () => {
     ).toBeVisible();
   });
 
-  it('a key changed on another device is told until dismissed', async () => {
+  it('says that settings follow the writer and that the latest change wins', async () => {
+    openApp('#/settings');
+    expect(await screen.findByText(SETTINGS_SYNC_TEXT)).toBeVisible();
+  });
+
+  it('a key removed on another device is told until dismissed', async () => {
     const user = userEvent.setup();
-    useSettingsSync.setState({ notice: NOTICE_CHANGED });
+    useSettingsSync.setState({ notice: NOTICE_REMOVED });
     openApp('#/settings');
     const card = within(await screen.findByRole('region', { name: 'Your Claude API key' }));
-    expect(card.getByText(NOTICE_CHANGED)).toBeVisible();
+    expect(card.getByText(NOTICE_REMOVED)).toBeVisible();
     await user.click(card.getByRole('button', { name: 'Dismiss' }));
-    expect(card.queryByText(NOTICE_CHANGED)).toBeNull();
+    expect(card.queryByText(NOTICE_REMOVED)).toBeNull();
     expect(useSettingsSync.getState().notice).toBeNull();
+  });
+
+  const OTHER_KEY = 'sk-ant-api03-AnotherKeyFromTheSecondDevice-9876543210zyxw';
+  const OTHER_PASS = 'a different long passphrase';
+
+  it('a key changed on another device waits: its passphrase opens it here, and the fields keep nothing', async () => {
+    const user = userEvent.setup();
+    await setApiKey(KEY, PASS);
+    const { file: theirs } = await createVault(OTHER_KEY, OTHER_PASS, 1);
+    await setPendingVault(theirs);
+    openApp('#/settings');
+    const card = within(await screen.findByRole('region', { name: 'Your Claude API key' }));
+    expect(await card.findByText(PENDING_TEXT.changed)).toBeVisible();
+    expect(await card.findByText(/Key saved · ends in/)).toBeVisible(); // this device's key still works
+    const field = card.getByLabelText('Passphrase used on the other device');
+    await user.type(field, PASS);
+    await user.click(card.getByRole('button', { name: 'Use that key' }));
+    expect(await card.findByRole('alert')).toHaveTextContent('That passphrase did not unlock your key.');
+    expect(field).toHaveValue('');
+    await user.type(field, OTHER_PASS);
+    expect(document.body.innerHTML).not.toContain(OTHER_PASS);
+    await user.click(card.getByRole('button', { name: 'Use that key' }));
+    await waitFor(() => expect(card.queryByText(PENDING_TEXT.changed)).toBeNull());
+    expect(await getApiKey()).toBe(OTHER_KEY);
+    expect(await savedVaultFile()).toEqual(theirs);
+  });
+
+  it('“Keep this device’s key instead” asks for confirmation and this device’s passphrase', async () => {
+    const user = userEvent.setup();
+    await setApiKey(KEY, PASS);
+    await setPendingVault((await createVault(OTHER_KEY, OTHER_PASS, 4)).file);
+    openApp('#/settings');
+    const card = within(await screen.findByRole('region', { name: 'Your Claude API key' }));
+    await user.click(await card.findByRole('button', { name: "Keep this device's key instead" }));
+    expect(
+      card.getByText(
+        "This replaces the key stored for your other devices with the one on this device. They will ask for this device's passphrase.",
+      ),
+    ).toBeVisible();
+    await user.type(card.getByLabelText("This device's passphrase"), PASS);
+    await user.click(card.getByRole('button', { name: 'Replace it for my other devices' }));
+    await waitFor(() => expect(card.queryByText(PENDING_TEXT.changed)).toBeNull());
+    expect((await savedVaultFile())!.rotation).toBe(5);
+    expect(await getApiKey()).toBe(KEY);
+  });
+
+  it('a key waiting on a device without one says so, beside the form to add a key', async () => {
+    await setPendingVault((await createVault(OTHER_KEY, OTHER_PASS)).file);
+    openApp('#/settings');
+    const card = within(await screen.findByRole('region', { name: 'Your Claude API key' }));
+    expect(await card.findByText(PENDING_TEXT.waiting)).toBeVisible();
+    expect(card.getByLabelText('Claude API key')).toBeVisible();
+    expect(card.queryByRole('button', { name: "Keep this device's key instead" })).toBeNull();
+  });
+
+  it('a key in storage that cannot be read is told, with the choice to keep this device’s', async () => {
+    await setApiKey(KEY, PASS);
+    useSettingsSync.setState({ damaged: true });
+    openApp('#/settings');
+    const card = within(await screen.findByRole('region', { name: 'Your Claude API key' }));
+    expect(await card.findByText(DAMAGED_TEXT)).toBeVisible();
+    expect(card.getByRole('button', { name: "Keep this device's key instead" })).toBeVisible();
+    expect((await getVault()).pending).toBe('none');
   });
 });

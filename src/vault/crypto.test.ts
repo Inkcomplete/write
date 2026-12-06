@@ -5,6 +5,7 @@ import {
   VaultDamagedError,
   VaultError,
   VaultUnavailableError,
+  MAX_ROTATION,
   WeakPassphraseError,
   WrongPasskeyError,
   WrongPassphraseError,
@@ -13,6 +14,7 @@ import {
   createVault,
   nonExtractableCopy,
   readSecret,
+  renewVault,
   replaceSecret,
   unlockWithPassphrase,
   unlockWithPrf,
@@ -365,9 +367,21 @@ describe('vault crypto', () => {
       { ...file, rotation: -1 },
       { ...file, rotation: 1.5 },
       { ...file, rotation: '1' },
+      { ...file, rotation: MAX_ROTATION + 1 },
+      { ...file, rotation: Number.MAX_SAFE_INTEGER },
       { ...file, secret: { ...file.secret, updated: 'never' } },
     ]) {
       expect(() => validateVaultFile(bad)).toThrow(VaultDamagedError);
     }
+    expect(MAX_ROTATION).toBe(1_000_000);
+  });
+
+  it('a rotation above 1,000,000 is never made, and renewVault re-encrypts the same key at a chosen rotation', async () => {
+    await expect(createVault(API_KEY, PASSPHRASE, MAX_ROTATION + 1)).rejects.toThrow(VaultDamagedError);
+    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE, 3);
+    const renewed = await renewVault(file, dataKey, PASSPHRASE, 9);
+    expect(renewed.file.rotation).toBe(9);
+    expect(renewed.file.keyId).not.toBe(file.keyId);
+    expect(await readSecret(renewed.file, await unlockWithPassphrase(renewed.file, PASSPHRASE))).toBe(API_KEY);
   });
 });

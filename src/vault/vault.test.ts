@@ -19,6 +19,7 @@ import {
   subscribeVault,
   unlock,
   useVault,
+  vaultForSync,
 } from './vault';
 import { WrongPasskeyError, WrongPassphraseError, type VaultFile } from './crypto';
 import { PasskeyCancelledError } from './passkey';
@@ -134,9 +135,21 @@ describe('vault state', () => {
     await removeApiKey();
     expect((await getVault()).state).toBe('none');
     expect(await getApiKey()).toBeNull();
-    expect(await settingsDb.vault.count()).toBe(0);
+    expect(await storedFile()).toBeUndefined();
+    expect(await storedKey()).toBeUndefined();
     await reload();
     expect((await getVault()).state).toBe('none');
+  });
+
+  it('rotation only goes up: a removal counts one, and a key saved after it continues from there, also after a reload', async () => {
+    await setApiKey(KEY, PASS); // 0
+    await changePassphrase(PASS, 'a second long passphrase'); // 1
+    await removeApiKey(); // 2
+    expect((await vaultForSync()).removed).toBe(2);
+    await reload();
+    await setApiKey(KEY, PASS);
+    expect((await storedFile())!.rotation).toBe(3);
+    expect((await vaultForSync()).removed).toBeNull();
   });
 
   it('useVault and subscribeVault follow the lock state', async () => {
@@ -295,7 +308,7 @@ describe('two tabs', () => {
     const seen = await savedVaultFile();
     await b.unlock({ passphrase: PASS });
     await b.addPasskey();
-    expect(await replaceVaultFile(seen, null)).toEqual({ replaced: false, lockedOut: false });
+    expect(await replaceVaultFile(seen!, { ...seen!, updated: new Date().toISOString() })).toEqual({ replaced: false });
     expect((await storedFile())!.wraps).toHaveLength(2);
   });
 

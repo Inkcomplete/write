@@ -12,7 +12,7 @@ import { setProviders } from '../storage/providers';
 import { MemoryProvider } from '../storage/memoryProvider';
 import { linkProject } from '../sync/syncEngine';
 import { startSync, whenSyncIdle } from '../sync/syncScheduler';
-import { loadSettings, resetSettingsForTests, saveSettings, type Settings } from '../settings/settings';
+import { loadSettings, normaliseSettings, resetSettingsForTests, saveSettings, type Settings } from '../settings/settings';
 import { resetVaultForTests, setApiKey } from '../vault/vault';
 import { TEST_API_KEY, TEST_PASSPHRASE } from '../vault/testing';
 
@@ -293,13 +293,13 @@ describe('manuscript import', () => {
 });
 
 describe('settings travel with the zip', () => {
-  const fromZip: Settings = {
+  const fromZip: Settings = normaliseSettings({
     version: 1,
     assistant: { fix: 'ask', continue: 'off', notes: 'on' },
     models: { fast: 'fast-model', deep: 'deep-model' },
-    perBook: {},
+    perBook: { elsewhere: { assistantOff: false } },
     updated: '2026-11-01T10:00:00.000Z',
-  };
+  });
   async function zipWithSettings(settings: unknown): Promise<File> {
     const other = await store.createProject('From Elsewhere', 'novel');
     const bytes = await exportZip(store, other.id, JSON.stringify(settings));
@@ -333,8 +333,34 @@ describe('settings travel with the zip', () => {
     upload('Open a book from a zip file', await zipWithSettings(fromZip));
     const again = await screen.findByRole('dialog', { name: 'Use the settings in this zip?' });
     await userEvent.click(within(again).getByRole('button', { name: 'Use these settings' }));
-    expect(await screen.findByText('The settings from the zip are now in use.')).toBeVisible();
-    expect(await loadSettings()).toEqual(fromZip);
+    expect(await screen.findByText('The newer settings from the zip are now in use.')).toBeVisible();
+    // Merged field by field, as settings from another device are: the change made here since is kept.
+    expect(await loadSettings()).toMatchObject({
+      assistant: { fix: 'on', continue: 'off', notes: 'on' },
+      models: fromZip.models,
+    });
+    expect(mine.stamps['assistant.fix']).toBe((await loadSettings()).stamps['assistant.fix']);
+  });
+
+  it('zip import never replaces this device’s per-book switches', async () => {
+    const mine = await saveSettings({ perBook: { [pid]: { assistantOff: true } } });
+    openApp('#/');
+    upload('Open a book from a zip file', await zipWithSettings({ ...fromZip, updated: new Date(Date.now() + 60_000).toISOString() }));
+    const dialog = await screen.findByRole('dialog', { name: 'Use the settings in this zip?' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Use these settings' }));
+    await screen.findByText('The newer settings from the zip are now in use.');
+    const after = await loadSettings();
+    expect(after.perBook[pid]).toEqual(mine.perBook[pid]);
+    expect(after.perBook.elsewhere?.assistantOff).toBe(false);
+  });
+
+  it('does not ask when nothing in the zip is newer than the settings in use', async () => {
+    await saveSettings({ assistant: { fix: 'on', continue: 'on', notes: 'on' }, models: { fast: 'fast-model', deep: 'deep-model' } });
+    await saveSettings({ assistant: { notes: 'off' }, perBook: { elsewhere: { assistantOff: true } } });
+    openApp('#/');
+    upload('Open a book from a zip file', await zipWithSettings(fromZip));
+    expect(await screen.findByText('Added “From Elsewhere”.')).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('does not ask when the zip holds the settings already in use, or none', async () => {

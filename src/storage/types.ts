@@ -27,7 +27,7 @@ export class FileMissingError extends Error {}
 export class AppDataUnavailableError extends Error {}
 
 /**
- * Small files of the app's own, outside every book: settings.json, vault.json, vault.previous.json.
+ * Small files of the app's own, outside every book: settings.json and vault.json.
  * On Google Drive they live in the hidden app-data folder; on OneDrive at the root of the app folder.
  * Unlike `read`, a missing file is `null`, not FileMissingError. Writes are conditional as in
  * StorageProvider.write: `ifRevision: null` creates and throws ConflictError if the file exists;
@@ -39,7 +39,7 @@ export interface AppDataStore {
 }
 
 /** The app files a provider accepts. */
-export const APP_FILE_NAMES = ['settings.json', 'vault.json', 'vault.previous.json'] as const;
+export const APP_FILE_NAMES = ['settings.json', 'vault.json'] as const;
 
 export function checkAppFileName(name: string): void {
   if (!(APP_FILE_NAMES as readonly string[]).includes(name)) throw new Error(`Invalid app file: ${JSON.stringify(name)}`);

@@ -16,7 +16,7 @@ import {
   type AssistantStatus,
 } from '../assistant/status';
 import { useSettings, useSettingsReady } from '../settings/settings';
-import { getVault, useVault } from '../vault/vault';
+import { PENDING_TEXT, getVault, useVault } from '../vault/vault';
 
 /** Announced when the assistant can work again after being idle. */
 const BACK_ON = 'The assistant is back on.';
@@ -144,6 +144,8 @@ const SETTINGS_FIXES: ReadonlySet<AssistantStatus> = new Set(['no-key', 'bad-key
 /** The Assistant tab's content. */
 export default function AssistantPanel({ projectId }: { projectId: string }) {
   const status = useAssistantStatus();
+  const { pending } = useVault();
+  const settingsLinkShown = status !== 'ok' && SETTINGS_FIXES.has(status);
   const [unlocking, setUnlocking] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const unlockButton = useRef<HTMLButtonElement>(null);
@@ -162,6 +164,17 @@ export default function AssistantPanel({ projectId }: { projectId: string }) {
             <button ref={unlockButton} type="button" className="btn-primary" onClick={() => setUnlocking(true)}>
               Unlock
             </button>
+          )}
+        </div>
+      )}
+      {pending !== 'none' && (
+        // A notice beside the idle states, not one of them: this device's own key may still work.
+        <div className="assistant-notice">
+          <p>{PENDING_TEXT[pending]}</p>
+          {!settingsLinkShown && (
+            <a href={settingsHref(projectId)} className="button-link">
+              Go to Settings
+            </a>
           )}
         </div>
       )}

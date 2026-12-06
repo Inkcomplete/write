@@ -162,6 +162,17 @@ function checkWrap(w: unknown): void {
   if (x.kind === 'passkey' && !isText(x.credentialId)) throw new VaultDamagedError();
 }
 
+/**
+ * The highest rotation count a vault may carry. Each passphrase change, key replacement or removal
+ * adds one, so this is never reached by use; a file above it is damaged (or forged to win every
+ * comparison) and is never applied.
+ */
+export const MAX_ROTATION = 1_000_000;
+
+/** A whole number from 0 to MAX_ROTATION. */
+export const isRotation = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= MAX_ROTATION;
+
 const isStamp = (v: unknown) => typeof v === 'string' && !Number.isNaN(Date.parse(v));
 
 function checkFile(file: VaultFile): void {
@@ -169,7 +180,7 @@ function checkFile(file: VaultFile): void {
   if ((file as { version: unknown }).version !== 1) throw new UnsupportedVaultError();
   if (!file.secret || typeof file.secret !== 'object' || !Array.isArray(file.wraps)) throw new VaultDamagedError();
   decode(file.keyId, KEY_ID_BYTES);
-  if (!Number.isSafeInteger(file.rotation) || file.rotation < 0) throw new VaultDamagedError();
+  if (!isRotation(file.rotation)) throw new VaultDamagedError();
   if (!isStamp(file.secret.updated)) throw new VaultDamagedError();
   file.wraps.forEach(checkWrap);
 }
@@ -295,7 +306,7 @@ export async function createVault(
   rotation = 0,
 ): Promise<{ file: VaultFile; dataKey: CryptoKey }> {
   const text = checkPassphrase(passphrase);
-  if (!Number.isSafeInteger(rotation) || rotation < 0) throw new VaultDamagedError();
+  if (!isRotation(rotation)) throw new VaultDamagedError();
   const dataKey = await subtle().generateKey({ name: 'AES-GCM', length: 256 }, true, DATA_KEY_USAGES);
   const envelope: Envelope = { version: 1, keyId: encode(random(KEY_ID_BYTES)), rotation };
   const file: VaultFile = {
@@ -381,9 +392,22 @@ export async function changePassphrase(
   dataKey: CryptoKey,
   next: string,
 ): Promise<{ file: VaultFile; dataKey: CryptoKey }> {
-  const text = checkPassphrase(next);
-  const apiKey = await readSecret(file, dataKey);
-  return createVault(apiKey, text, file.rotation + 1);
+  return renewVault(file, dataKey, next, file.rotation + 1);
+}
+
+/**
+ * The same API key in a new vault at `rotation`: a new data key and keyId under `passphrase`,
+ * passkey wraps removed. Used to change the passphrase and to make this device's key win over
+ * another device's ("Keep this device's key instead"). Either copy of the current data key works.
+ */
+export async function renewVault(
+  file: VaultFile,
+  dataKey: CryptoKey,
+  passphrase: string,
+  rotation: number,
+): Promise<{ file: VaultFile; dataKey: CryptoKey }> {
+  const text = checkPassphrase(passphrase);
+  return createVault(await readSecret(file, dataKey), text, rotation);
 }
 
 /**

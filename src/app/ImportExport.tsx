@@ -6,7 +6,13 @@ import { requestSync } from '../sync/syncScheduler';
 import { useProject } from './useProject';
 import { exportZip, importZip, settingsInZip } from '../io/zip';
 import ConfirmDialog from './ConfirmDialog';
-import { UnsupportedSettingsError, applyRemoteSettings, loadSettings } from '../settings/settings';
+import {
+  UnsupportedSettingsError,
+  applyRemoteSettings,
+  loadSettings,
+  mergeSettings,
+  normaliseSettings,
+} from '../settings/settings';
 import { importChapters } from '../io/importIntoProject';
 import { markdownToBlocks, textToBlocks } from '../io/importMarkdown';
 import { splitManuscript } from '../io/splitManuscript';
@@ -74,7 +80,11 @@ function useFileAction(work: (file: File) => Promise<string>, explain: (e: unkno
   return { busy, message, onChange };
 }
 
-/** Settings a zip carries that differ from those in use (the `updated` stamp aside), else null. */
+/**
+ * Settings a zip carries that would change those in use, else null. They merge field by field, as
+ * settings from another device do (settings.mergeSettings), so only what is newer in the zip counts.
+ * A newer version's settings are offered, so the writer is told why they cannot be used.
+ */
 async function settingsToOffer(bytes: Uint8Array): Promise<unknown> {
   const text = settingsInZip(bytes);
   if (text === null) return null;
@@ -85,8 +95,10 @@ async function settingsToOffer(bytes: Uint8Array): Promise<unknown> {
     return null;
   }
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
-  const withoutStamp = (v: object) => JSON.stringify({ ...v, updated: undefined });
-  return withoutStamp(raw) === withoutStamp(await loadSettings()) ? null : raw;
+  if ((raw as { version?: unknown }).version !== 1) return raw;
+  const local = await loadSettings();
+  const merged = mergeSettings(local, normaliseSettings(raw));
+  return JSON.stringify(merged) === JSON.stringify(local) ? null : raw;
 }
 
 /** Home screen: opens a zip as a new book, then offers the settings it carries (never an API key). */
@@ -132,7 +144,7 @@ export function OpenBook({ onAdded }: { onAdded: () => Promise<void> }) {
             const raw = offer;
             setOffer(null);
             void applyRemoteSettings(raw).then(
-              () => setSettingsMessage({ kind: 'status', text: 'The settings from the zip are now in use.' }),
+              () => setSettingsMessage({ kind: 'status', text: 'The newer settings from the zip are now in use.' }),
               (e: unknown) => {
                 if (!(e instanceof UnsupportedSettingsError)) console.error(e);
                 setSettingsMessage({

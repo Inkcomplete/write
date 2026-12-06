@@ -6,7 +6,7 @@ import { bookHref } from './router';
 import { DEFAULT_DEEP_MODEL, DEFAULT_FAST_MODEL } from '../assistant/defaults';
 import { saveSettings, useSettings, type DeepPartial, type Settings } from '../settings/settings';
 import ApiKeySection from './ApiKeySection';
-import { FOLDER_SETTINGS_TEXT, REFUSED_TEXT, useSettingsSync } from '../settings/settingsSync';
+import { FOLDER_SETTINGS_TEXT, REFUSED_TEXT, SETTINGS_SYNC_TEXT, useSettingsSync } from '../settings/settingsSync';
 import type { ProviderId } from '../store/projectStore';
 
 const SAVE_FAILED = 'Could not save on this device.';
@@ -160,6 +160,7 @@ export default function SettingsView({ projectId }: { projectId: string | null }
           {error}
         </p>
       )}
+      <p className="storage-note">{SETTINGS_SYNC_TEXT}</p>
       <SettingsSyncNote projectId={projectId} />
       <ApiKeySection />
       <section className="storage-card" aria-labelledby="assistant-title">

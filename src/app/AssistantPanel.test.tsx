@@ -15,7 +15,8 @@ import {
 } from '../assistant/status';
 import type { AssistantRequest } from '../assistant/types';
 import { resetSettingsForTests, saveSettings } from '../settings/settings';
-import { forgetOnThisDevice, resetVaultForTests, setApiKey } from '../vault/vault';
+import { PENDING_TEXT, adoptPendingKey, forgetOnThisDevice, resetVaultForTests, setApiKey, setPendingVault } from '../vault/vault';
+import { createVault } from '../vault/crypto';
 import { fakePasskeys, TEST_API_KEY as KEY, TEST_PASSPHRASE as PASS } from '../vault/testing';
 
 // Fast PBKDF2 for tests; crypto.iterations.test.ts checks the real count.
@@ -120,6 +121,28 @@ describe('assistant panel idle states', () => {
     await act(forgetOnThisDevice);
     expect(await panel().findByText(STATUS_TEXT.locked)).toBeVisible();
     expect(user).toBeTruthy();
+  });
+
+  it('a key changed on another device shows as a notice line beside the idle states, linking to Settings', async () => {
+    await unlockedKey();
+    const { file } = await createVault('sk-ant-api03-AnotherKeyFromTheSecondDevice-9876543210zyxw', 'another long passphrase', 1);
+    await openAssistant();
+    await act(() => setPendingVault(file));
+    const notice = await panel().findByText(PENDING_TEXT.changed);
+    expect(notice).toBeVisible();
+    expect(getAssistantStatus()).toBe('ok'); // this device's key still works: no idle text
+    expect(panel().getByRole('link', { name: 'Go to Settings' })).toHaveAttribute('href', settingsHref(pid));
+    await act(() => adoptPendingKey({ passphrase: 'another long passphrase' }));
+    await waitFor(() => expect(panel().queryByText(PENDING_TEXT.changed)).toBeNull());
+  });
+
+  it('a key waiting on a device without one: the no-key text, and the notice line', async () => {
+    const { file } = await createVault(KEY, PASS);
+    await setPendingVault(file);
+    await openAssistant();
+    expect(await panel().findByText(STATUS_TEXT['no-key'])).toBeVisible();
+    expect(panel().getByText(PENDING_TEXT.waiting)).toBeVisible();
+    expect(panel().getAllByRole('link', { name: 'Go to Settings' })).toHaveLength(1);
   });
 
   it('with no key the panel links to Settings and makes no provider call', async () => {

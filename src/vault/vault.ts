@@ -16,6 +16,10 @@
 //   removed in another tab stops being returned at once;
 // - after each change a message on a BroadcastChannel tells the other tabs to re-read. Where
 //   BroadcastChannel is missing, Dexie's change event and the page being shown again do it.
+//
+// Settings sync (src/settings/vaultSync.ts) never puts a vault from another device in place of
+// this device's until a credential entered here opens it: until then it waits as "pending". A
+// removal is remembered by its rotation, so a key saved afterwards continues the count.
 import { useEffect } from 'react';
 import Dexie from 'dexie';
 import { create } from 'zustand';
@@ -25,6 +29,7 @@ import {
   createVault,
   nonExtractableCopy,
   readSecret,
+  renewVault,
   VaultDamagedError,
   unlockWithPassphrase,
   unlockWithPrf,
@@ -35,13 +40,28 @@ import { saveSettings, settingsDb } from '../settings/settings';
 
 export type VaultState = 'none' | 'locked' | 'unlocked';
 
+/**
+ * A key from another device that this device has not opened yet: 'changed' when this device has
+ * a key of its own (which it keeps using meanwhile), 'waiting' when it has none.
+ */
+export type PendingState = 'none' | 'changed' | 'waiting';
+
 export interface VaultView {
   state: VaultState;
   /** The saved file has at least one passkey wrap. */
   hasPasskey: boolean;
   /** Unlocked from the copy remembered on this device: adding a passkey needs the passphrase first. */
   rewrapNeedsPassphrase: boolean;
+  pending: PendingState;
+  /** The pending file has a passkey wrap. */
+  pendingHasPasskey: boolean;
 }
+
+/** What Settings and the assistant panel say about a pending key, exactly. */
+export const PENDING_TEXT: Record<Exclude<PendingState, 'none'>, string> = {
+  changed: 'Your Claude key was changed on another device. Enter the new passphrase to use it here.',
+  waiting: 'A Claude key from another device is waiting. Enter its passphrase to use it here.',
+};
 
 export class NeedsPassphraseError extends Error {
   constructor() {
@@ -67,11 +87,25 @@ const FILE = 'file';
 const KEY = 'key';
 /** A random WebAuthn user handle, kept on this device so new passkeys replace older ones. */
 const USER = 'passkey-user';
+/** A vault file from another device, not yet opened here. */
+const PENDING = 'pending';
+/** The rotation of the last removal, while no key is saved (a whole number). */
+const REMOVED = 'removed';
+/** The keyId of a file the writer chose to upload over a vault in storage that cannot be read. */
+const UPLOAD_OVER = 'upload-over';
 const CHANNEL = 'inkcomplete-vault';
 
-const useStore = create<VaultView>(() => ({ state: 'none', hasPasskey: false, rewrapNeedsPassphrase: false }));
+const useStore = create<VaultView>(() => ({
+  state: 'none',
+  hasPasskey: false,
+  rewrapNeedsPassphrase: false,
+  pending: 'none',
+  pendingHasPasskey: false,
+}));
 
 let file: VaultFile | null = null;
+let pending: VaultFile | null = null;
+let removed: number | null = null;
 let dataKey: CryptoKey | null = null;
 let passkeys: PasskeyAdapter | null = null;
 let loading: Promise<void> | null = null;
@@ -93,6 +127,8 @@ function publish(): void {
     state: !file ? 'none' : dataKey ? 'unlocked' : 'locked',
     hasPasskey: !!file?.wraps.some((w) => w.kind === 'passkey'),
     rewrapNeedsPassphrase: !!dataKey && !dataKey.extractable,
+    pending: !pending ? 'none' : file ? 'changed' : 'waiting',
+    pendingHasPasskey: !!pending?.wraps.some((w) => w.kind === 'passkey'),
   };
   const now = useStore.getState();
   const same = (Object.keys(next) as (keyof VaultView)[]).every((k) => now[k] === next[k]);
@@ -101,11 +137,22 @@ function publish(): void {
 
 const sameFile = (a: VaultFile | null, b: VaultFile | null) => JSON.stringify(a) === JSON.stringify(b);
 
-async function readStored(): Promise<{ file: VaultFile | null; key: CryptoKey | null }> {
-  const [f, k] = await Promise.all([settingsDb.vault.get(FILE), settingsDb.vault.get(KEY)]);
+interface Stored {
+  file: VaultFile | null;
+  key: CryptoKey | null;
+  pending: VaultFile | null;
+  removed: number | null;
+  uploadOver: string | null;
+}
+
+async function readStored(): Promise<Stored> {
+  const [f, k, p, r, u] = await settingsDb.vault.bulkGet([FILE, KEY, PENDING, REMOVED, UPLOAD_OVER]);
   return {
     file: (f?.value as VaultFile | undefined) ?? null,
     key: k?.value instanceof CryptoKey ? k.value : null,
+    pending: (p?.value as VaultFile | undefined) ?? null,
+    removed: typeof r?.value === 'number' ? r.value : null,
+    uploadOver: typeof u?.value === 'string' ? u.value : null,
   };
 }
 
@@ -139,6 +186,8 @@ async function refresh(): Promise<void> {
   }
   if (!stored.file) staleLock = false;
   file = stored.file;
+  pending = stored.pending;
+  removed = stored.removed;
   dataKey = key;
   publish();
 }
@@ -217,43 +266,70 @@ function announce(): void {
 }
 
 /**
- * Writes in one transaction, only if the stored file is still `expected`; otherwise throws
- * VaultChangedError and writes nothing. Other tabs are told afterwards.
+ * Writes in one transaction, only if the stored file is still `expected` (and, when given, the
+ * pending file still `expectedPending`); otherwise throws VaultChangedError and writes nothing.
+ * Other tabs are told afterwards.
  */
-async function commit(expected: VaultFile | null, write: () => Promise<unknown>): Promise<void> {
+async function commit(
+  expected: VaultFile | null,
+  write: () => Promise<unknown>,
+  expectedPending?: VaultFile | null,
+): Promise<void> {
   await settingsDb.transaction('rw', settingsDb.vault, async () => {
     const now = ((await settingsDb.vault.get(FILE))?.value as VaultFile | undefined) ?? null;
     if (!sameFile(now, expected)) throw new VaultChangedError();
+    if (expectedPending !== undefined) {
+      const p = ((await settingsDb.vault.get(PENDING))?.value as VaultFile | undefined) ?? null;
+      if (!sameFile(p, expectedPending)) throw new VaultChangedError();
+    }
     await write();
   });
   announce();
 }
 
-/** Writes a new file and remembers its key, if the stored file is still `expected`. */
-async function store(expected: VaultFile | null, next: { file: VaultFile; dataKey: CryptoKey }): Promise<void> {
+/**
+ * Writes a new file and remembers its key, if the stored file is still `expected`. A recorded
+ * removal goes (the new file's rotation is above it); `extra` writes more in the same transaction.
+ */
+async function store(
+  expected: VaultFile | null,
+  next: { file: VaultFile; dataKey: CryptoKey },
+  extra?: () => Promise<unknown>,
+  expectedPending?: VaultFile | null,
+): Promise<void> {
   const remembered = await nonExtractableCopy(next.dataKey);
-  await commit(expected, () =>
-    settingsDb.vault.bulkPut([
-      { id: FILE, value: next.file },
-      { id: KEY, value: remembered },
-    ]),
+  await commit(
+    expected,
+    async () => {
+      await settingsDb.vault.bulkPut([
+        { id: FILE, value: next.file },
+        { id: KEY, value: remembered },
+      ]);
+      await settingsDb.vault.delete(REMOVED);
+      await extra?.();
+    },
+    expectedPending,
   );
   staleLock = false;
   file = next.file;
   dataKey = next.dataKey;
+  removed = null;
   publish();
   fileChanged();
 }
 
+/** The rotation a new key saved here starts from: one above this device's key or its last removal. */
+const nextRotation = () => (file ? file.rotation : (removed ?? -1)) + 1;
+
 /**
- * Creates or replaces the vault with a new data key; passkey wraps go. A replacement continues the
- * rotation count, so it wins over the old file on other devices. The first key saved switches the
- * assistant on.
+ * Creates or replaces the vault with a new data key; passkey wraps go. The rotation count goes on
+ * from the key it replaces or the last removal, so it wins over older files on other devices. A
+ * key waiting from another device stays waiting. The first key saved switches the assistant on.
  */
 export function setApiKey(apiKey: string, passphrase: string): Promise<void> {
   return change(async () => {
     const before = file;
-    await store(before, await createVault(apiKey, passphrase, before ? before.rotation + 1 : 0));
+    await store(before, await createVault(apiKey, passphrase, nextRotation()));
     // The key is saved either way; switches that failed to save can still be set by hand.
     if (!before) {
       await saveSettings({ assistant: { fix: 'on', continue: 'on', notes: 'on' } }).catch((e: unknown) =>
@@ -268,18 +344,64 @@ export function unlock(method: { passphrase: string } | { passkey: true }): Prom
   return change(async () => {
     const f = file;
     if (!f) throw new NoVaultError();
-    let key: CryptoKey;
-    if ('passphrase' in method) {
-      key = await unlockWithPassphrase(f, method.passphrase);
-    } else {
-      const ids = f.wraps.flatMap((w) => (w.kind === 'passkey' && w.credentialId ? [w.credentialId] : []));
-      const answer = await adapter().evaluate(ids);
-      key = await unlockWithPrf(f, answer.prfOutput, answer.credentialId);
-    }
+    const key = await openWith(f, method);
     const remembered = await nonExtractableCopy(key);
     await commit(f, () => settingsDb.vault.put({ id: KEY, value: remembered }));
     staleLock = false;
     dataKey = key;
+    publish();
+    fileChanged(); // settings sync may now take what it could not while locked
+  });
+}
+
+async function openWith(f: VaultFile, method: { passphrase: string } | { passkey: true }): Promise<CryptoKey> {
+  if ('passphrase' in method) return unlockWithPassphrase(f, method.passphrase);
+  const ids = f.wraps.flatMap((w) => (w.kind === 'passkey' && w.credentialId ? [w.credentialId] : []));
+  const answer = await adapter().evaluate(ids);
+  return unlockWithPrf(f, answer.prfOutput, answer.credentialId);
+}
+
+/**
+ * Opens the key waiting from another device with its passphrase or a passkey; it then becomes this
+ * device's key (remembered here, as after any unlock) and this device's old file is discarded.
+ * Nothing changes on failure (WrongPassphraseError and the like).
+ */
+export function adoptPendingKey(method: { passphrase: string } | { passkey: true }): Promise<void> {
+  return change(async () => {
+    const p = pending;
+    if (!p) throw new NoVaultError();
+    const key = await openWith(p, method);
+    const before = file;
+    await store(before, { file: p, dataKey: key }, () => settingsDb.vault.bulkDelete([PENDING, UPLOAD_OVER]), p);
+    pending = null;
+    publish();
+  });
+}
+
+/**
+ * "Keep this device's key instead": checks this device's passphrase, then saves the same API key
+ * under it in a new vault whose rotation is above both this device's and the other's, so it wins
+ * everywhere and the other devices ask for this passphrase. `atLeast`: a rotation it must also pass
+ * (that of a vault in storage that could not be read). Passkey wraps go. The waiting key is dropped.
+ */
+export function keepThisDevicesKey(passphrase: string, atLeast = -1): Promise<void> {
+  return change(async () => {
+    const f = file;
+    if (!f) throw new NoVaultError();
+    const p = pending;
+    const key = await unlockWithPassphrase(f, passphrase);
+    const rotation = Math.max(f.rotation, p?.rotation ?? -1, removed ?? -1, atLeast) + 1;
+    const next = await renewVault(f, key, passphrase, rotation);
+    await store(
+      f,
+      next,
+      async () => {
+        await settingsDb.vault.delete(PENDING);
+        await settingsDb.vault.put({ id: UPLOAD_OVER, value: next.file.keyId });
+      },
+      p,
+    );
+    pending = null;
     publish();
   });
 }
@@ -359,61 +481,140 @@ export function forgetOnThisDevice(): Promise<void> {
   });
 }
 
-/** Deletes the vault everywhere it is stored. */
+/**
+ * Deletes the vault everywhere it is stored: settings sync uploads a removal marker whose rotation
+ * is above this device's key and any key waiting from elsewhere, so other devices remove theirs.
+ */
 export function removeApiKey(): Promise<void> {
   return serial(async () => {
-    await settingsDb.vault.bulkDelete([FILE, KEY]);
+    await refresh();
+    const rotation = Math.max(file?.rotation ?? -1, pending?.rotation ?? -1, removed ?? -1) + 1;
+    await settingsDb.transaction('rw', settingsDb.vault, async () => {
+      await settingsDb.vault.bulkDelete([FILE, KEY, PENDING, UPLOAD_OVER]);
+      await settingsDb.vault.put({ id: REMOVED, value: rotation });
+    });
     announce();
     file = null;
+    pending = null;
+    removed = rotation;
     dataKey = null;
     publish();
     fileChanged();
   });
 }
 
-// ---- For settings sync (src/settings/settingsSync.ts) ----
+// ---- For settings sync (src/settings/vaultSync.ts) ----
 
-/** The saved file as it is now, or null. Pass it back to replaceVaultFile as `expected`. */
-export async function savedVaultFile(): Promise<VaultFile | null> {
+/** What this device holds, as stored now. */
+export interface VaultForSync {
+  file: VaultFile | null;
+  /** The rotation of the last removal, while no key is saved. */
+  removed: number | null;
+  pending: VaultFile | null;
+  /** The keyId of a file the writer chose to upload over an unreadable vault in storage. */
+  uploadOver: string | null;
+}
+
+export async function vaultForSync(): Promise<VaultForSync> {
   await ready();
-  return (await readStored()).file;
+  const { file: f, removed: r, pending: p, uploadOver } = await readStored();
+  return { file: f, removed: f ? null : r, pending: p, uploadOver };
+}
+
+/** The saved file as it is now, or null. */
+export async function savedVaultFile(): Promise<VaultFile | null> {
+  return (await vaultForSync()).file;
 }
 
 /**
- * Puts `next` (null: no vault) in place of the saved file, only if that is still `expected`;
- * otherwise changes nothing and answers `replaced: false`. The remembered key is kept only if it
- * opens `next`; otherwise the vault is locked. `lockedOut`: this device was unlocked and is not now.
- * `next` must already be checked (crypto.validateVaultFile).
+ * Whether the data key held on this device opens `other`'s secret: 'locked' when this device has
+ * no key that opens its own saved file (nothing can be checked).
  */
-export function replaceVaultFile(
-  expected: VaultFile | null,
-  next: VaultFile | null,
-): Promise<{ replaced: boolean; lockedOut: boolean }> {
+export async function opensWithKeyHere(other: VaultFile): Promise<'yes' | 'no' | 'locked'> {
+  await ready();
+  const stored = await readStored();
+  if (!stored.file || staleLock) return 'locked';
+  for (const key of [dataKey, stored.key]) {
+    if (key && (await opens(stored.file, key)) === 'yes') return (await opens(other, key)) === 'yes' ? 'yes' : 'no';
+  }
+  return 'locked';
+}
+
+/**
+ * Puts `next` in place of the saved file, only if that is still `expected`; otherwise changes
+ * nothing and answers `replaced: false`. Only for a file of the same data key (same keyId and
+ * rotation, checked to open by the caller with opensWithKeyHere): the remembered key stays.
+ */
+export function replaceVaultFile(expected: VaultFile, next: VaultFile): Promise<{ replaced: boolean }> {
+  if (next.keyId !== expected.keyId || next.rotation !== expected.rotation) {
+    return Promise.reject(new Error('replaceVaultFile takes only a file of the same data key.'));
+  }
   return change(async () => {
-    if (!sameFile(file, expected)) return { replaced: false, lockedOut: false };
-    const wasUnlocked = !!dataKey;
-    // A key that opens `next` is the same data key (a passkey added elsewhere): the remembered copy stays.
-    const kept = next && dataKey && (await opens(next, dataKey)) === 'yes' ? dataKey : null;
+    if (!sameFile(file, expected)) return { replaced: false };
     try {
-      await commit(expected, async () => {
-        if (next) await settingsDb.vault.put({ id: FILE, value: next });
-        else await settingsDb.vault.delete(FILE);
-        if (!kept) await settingsDb.vault.delete(KEY);
-      });
+      await commit(expected, () => settingsDb.vault.put({ id: FILE, value: next }));
     } catch (e) {
-      if (e instanceof VaultChangedError) return { replaced: false, lockedOut: false };
+      if (e instanceof VaultChangedError) return { replaced: false };
       throw e;
     }
     file = next;
-    dataKey = kept;
     publish();
-    return { replaced: true, lockedOut: wasUnlocked && !kept };
+    return { replaced: true };
   });
 }
 
 /**
- * Calls `listener` after a change made on this device (a key saved, a passkey added, a new passphrase,
- * the key removed); not after replaceVaultFile. Returns the unsubscribe function.
+ * A removal made on another device at `rotation`: the saved file (if still `expected`), the
+ * remembered key and any waiting key go, and the removal's rotation is kept for the next key.
+ */
+export function applyRemovalFromElsewhere(expected: VaultFile | null, rotation: number): Promise<{ replaced: boolean }> {
+  return change(async () => {
+    if (!sameFile(file, expected)) return { replaced: false };
+    const keep = Math.max(rotation, removed ?? -1);
+    try {
+      await commit(expected, async () => {
+        await settingsDb.vault.bulkDelete([FILE, KEY, PENDING, UPLOAD_OVER]);
+        await settingsDb.vault.put({ id: REMOVED, value: keep });
+      });
+    } catch (e) {
+      if (e instanceof VaultChangedError) return { replaced: false };
+      throw e;
+    }
+    file = null;
+    dataKey = null;
+    pending = null;
+    removed = keep;
+    staleLock = false;
+    publish();
+    return { replaced: true };
+  });
+}
+
+/** Keeps `next` (already checked: crypto.validateVaultFile) as the key waiting from another device; null: none. */
+export function setPendingVault(next: VaultFile | null): Promise<void> {
+  return serial(async () => {
+    const now = (await readStored()).pending;
+    if (sameFile(now, next)) {
+      pending = now;
+      return publish();
+    }
+    if (next) await settingsDb.vault.put({ id: PENDING, value: next });
+    else await settingsDb.vault.delete(PENDING);
+    announce();
+    pending = next;
+    publish();
+  });
+}
+
+/** The writer's choice to upload over an unreadable vault has been carried out (or is moot). */
+export async function clearUploadOver(): Promise<void> {
+  await settingsDb.vault.delete(UPLOAD_OVER);
+}
+
+/**
+ * Calls `listener` after a change made on this device (a key saved, unlocked, a passkey added, a
+ * new passphrase, a waiting key opened or kept over, the key removed); never after a change made by
+ * settings sync. Returns the unsubscribe function.
  */
 export function subscribeVaultFile(listener: () => void): () => void {
   fileListeners.add(listener);
@@ -442,7 +643,9 @@ export function useVault(): VaultView {
   const state = useStore((s) => s.state);
   const hasPasskey = useStore((s) => s.hasPasskey);
   const rewrapNeedsPassphrase = useStore((s) => s.rewrapNeedsPassphrase);
-  return { state, hasPasskey, rewrapNeedsPassphrase };
+  const pendingState = useStore((s) => s.pending);
+  const pendingHasPasskey = useStore((s) => s.pendingHasPasskey);
+  return { state, hasPasskey, rewrapNeedsPassphrase, pending: pendingState, pendingHasPasskey };
 }
 
 /**
@@ -455,6 +658,8 @@ export async function resetVaultForTests(
   await queue;
   if (!opts.keepStorage) await settingsDb.vault.clear();
   file = null;
+  pending = null;
+  removed = null;
   dataKey = null;
   staleLock = false;
   loading = null;
