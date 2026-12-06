@@ -11,6 +11,7 @@ import Placeholder from '@tiptap/extension-placeholder';
 import { docToMd, mdToDoc } from './markdown';
 import { FixAsYouType } from './fixPlugin';
 import { Continue, type ContextLoader } from './continuePlugin';
+import { Notes, type NotesOptions } from './notesPlugin';
 import { getContinueActions, useSceneAssist } from '../assistant/assistantStore';
 
 /**
@@ -29,8 +30,10 @@ const LineBreaks = Extension.create({
 export interface EditorAssistant {
   projectId: string;
   sceneId: string;
-  /** The context for continuations; without it the editor offers none. */
+  /** The context for continuations and notes; without it the editor offers neither. */
   loadContext?: ContextLoader;
+  /** The scene's facts, read and written for notes; without them the editor leaves no notes. */
+  notes?: Pick<NotesOptions, 'facts' | 'onFacts'>;
 }
 
 function buildExtensions(assistant: EditorAssistant | undefined) {
@@ -46,6 +49,10 @@ function buildExtensions(assistant: EditorAssistant | undefined) {
   ];
   if (assistant) extensions.push(FixAsYouType.configure(assistant));
   if (assistant?.loadContext) extensions.push(Continue.configure({ ...assistant, loadContext: assistant.loadContext }));
+  if (assistant?.loadContext && assistant.notes) {
+    const { projectId, sceneId, loadContext, notes } = assistant;
+    extensions.push(Notes.configure({ projectId, sceneId, loadContext, ...notes }));
+  }
   return extensions;
 }
 

@@ -37,7 +37,7 @@ import {
   setSceneContinueShown,
   withdrawAnnouncement,
 } from '../assistant/assistantStore';
-import { fixInFlight, subscribeFixSettled } from '../assistant/fixActivity';
+import { continueSettled, continueStarted, fixInFlight, subscribeFixSettled } from '../assistant/fixActivity';
 import { getSettings, subscribeSettings } from '../settings/settings';
 import { hasHardwareKeyboard, subscribeKeyboard } from './keyboard';
 
@@ -211,7 +211,7 @@ function spaced(raw: string, lastText: string): string {
 }
 
 /** Rough token count: a quarter per ASCII character, one per other character. */
-function estimateTokens(parts: string[]): number {
+export function estimateTokens(parts: string[]): number {
   let n = 0;
   for (const part of parts) {
     const ascii = part.replace(/[^\x00-\x7f]/g, '').length;
@@ -448,10 +448,14 @@ export class ContinueController {
       announced: null,
     };
     this.req = req;
-    void this.run(req).catch(() => {
-      // Never into the editor: whatever failed, there is simply no suggestion.
-      if (this.live(req)) this.dismiss();
-    });
+    // Notes wait for this (a continuation accepted changes the text).
+    continueStarted(this.opts.projectId, this.opts.sceneId);
+    void this.run(req)
+      .catch(() => {
+        // Never into the editor: whatever failed, there is simply no suggestion.
+        if (this.live(req)) this.dismiss();
+      })
+      .finally(() => continueSettled(this.opts.projectId, this.opts.sceneId));
   }
 
   private async run(req: Pending): Promise<void> {

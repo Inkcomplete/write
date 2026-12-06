@@ -62,3 +62,20 @@ export const PRICES: Record<string, { input: number; output: number }> = {
   [DEFAULT_FAST_MODEL]: { input: 0.1, output: 0.5 },
   [DEFAULT_DEEP_MODEL]: { input: 4, output: 20 },
 };
+
+/** Bounds of a notes request (margin notes and the scene's facts). */
+export const NOTES_LIMITS = {
+  /** A scene shorter than this (spaces at the ends left out) is not checked. */
+  minChars: 100,
+  /** As for continuations: stable context and scene together estimated above this many tokens are not sent. */
+  maxInputTokens: 100_000,
+  maxTokens: 4096,
+  /** Of the notes in one answer, at most this many are shown. */
+  maxNotes: 10,
+  /** Facts written by the assistant, at most this many per scene (the writer's own facts do not count). */
+  maxFacts: 12,
+  /** A fact longer than this is left out. */
+  factChars: 200,
+  /** A quoted passage longer than this is shown without an anchor or a button. */
+  quoteChars: 600,
+} as const;

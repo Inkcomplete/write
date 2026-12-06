@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import TopBar from './TopBar';
 import Binder from './Binder';
-import Inspector, { rememberTab, rememberedTab, tabPanelId, type InspectorTab } from './Inspector';
+import Inspector, { rememberTab, rememberedTab, tabPanelId, whenFactsIdle, type InspectorTab } from './Inspector';
 import AssistantPanel, { AssistantGate } from './AssistantPanel';
 import ConflictView from './ConflictView';
 import { BookStorage } from './StorageView';
@@ -14,6 +14,7 @@ import { holdBook } from './bookLock';
 import { recoverBook } from './unsavedJournal';
 import { getStore } from './store';
 import { bookContext } from './bookContext';
+import { mergeFacts } from '../assistant/notes';
 import { navigate } from './router';
 import { sceneNumber } from '../project/binder';
 import { countWords } from '../project/wordCount';
@@ -112,7 +113,7 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
   const openSceneId = useProject((s) => s.openSceneId);
   const failed = useProject((s) => s.failed);
   const saveFailed = useSaveStatus((s) => s.failed);
-  const { draft: anyDraft, edit } = useSceneDraft(projectId);
+  const { draft: anyDraft, edit, editMeta, metaOf } = useSceneDraft(projectId);
   // Only the routed scene is ever editable: while it loads, the scene left behind is not shown.
   const draft = anyDraft && anyDraft.meta.id === sceneId ? anyDraft : null;
   const loadedId = manifest?.id ?? null;
@@ -291,7 +292,26 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
                 key={draft.key}
                 body={draft.body}
                 onChange={(body) => edit(draft.meta.id, { body })}
-                assistant={{ projectId, sceneId: draft.meta.id, loadContext: bookContext(projectId, draft.meta.id) }}
+                assistant={{
+                  projectId,
+                  sceneId: draft.meta.id,
+                  loadContext: bookContext(projectId, draft.meta.id),
+                  notes: {
+                    facts: () => {
+                      const meta = metaOf(draft.meta.id);
+                      return { facts: meta?.facts ?? [], factsEdited: meta?.factsEdited ?? [] };
+                    },
+                    // Through the scene draft, like the writer's edits to the card: one writer of
+                    // the scene file, journalled, saved and synced. The writer's facts stay.
+                    onFacts: (machine) =>
+                      whenFactsIdle(() =>
+                        editMeta(draft.meta.id, (meta) => {
+                          const facts = mergeFacts(meta, machine);
+                          return facts ? { facts } : null;
+                        }),
+                      ),
+                  },
+                }}
               />
             </article>
           ) : (
@@ -316,6 +336,9 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
                 if (panelNow.current !== 'assistant') return;
                 setPanel(null);
                 assistantToggle.current?.focus();
+              }}
+              onShowText={() => {
+                if (panelNow.current === 'assistant') setPanel(null);
               }}
             />
           }

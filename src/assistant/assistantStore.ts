@@ -2,6 +2,7 @@
 // actions the panel can ask of the editor that holds that scene. In memory only: an entry lives
 // while its scene is open in an editor.
 import { create } from 'zustand';
+import type { NoteKind } from './notes';
 
 export type FixKind = 'spelling' | 'typo' | 'punctuation';
 
@@ -49,13 +50,53 @@ export const CHANGED_TEXT = 'This text has changed since the fix.';
 
 const EMPTY: SceneAssist = { fixes: [], notice: null };
 
+/** A margin note on the open scene, as the panel lists it. */
+export interface NoteItem {
+  id: string;
+  /** Its number in the margin and in the panel. */
+  number: number;
+  kind: NoteKind;
+  /** The passage the note is about, as Claude quoted it. */
+  quote: string;
+  note: string;
+  /** What the note's button would put in place of `find` (a piece of the quote). */
+  suggestion?: { find: string; replace: string };
+  /** The quote was found exactly once in the scene: it is marked in the text, and can be shown. */
+  anchored: boolean;
+  /** The passage is no longer exactly the quote: the button does nothing, and the row says so. */
+  changed: boolean;
+}
+
+export interface SceneNotes {
+  notes: NoteItem[];
+  /** A plain note about notes, such as Claude declining to comment. */
+  notice: string | null;
+  /** A notes request for the scene is on its way. */
+  running: boolean;
+}
+
+/** What the notes' buttons do; registered by the editor holding the scene. */
+export interface NotesActions {
+  /** Puts a note's suggestion into the text, if its passage is still exactly as quoted. */
+  apply(id: string): void;
+  dismiss(id: string): void;
+  /** Moves the caret to the note's passage (the writer asked). */
+  show(id: string): void;
+  /** "Check this scene": asks for notes now. */
+  checkNow(): void;
+}
+
+const NO_NOTES: SceneNotes = { notes: [], notice: null, running: false };
+
 interface State {
   scenes: Record<string, SceneAssist>;
+  /** Notes per scene, apart from the fixes (the fix plugin clears its own part when it starts). */
+  notes: Record<string, SceneNotes>;
   /** The latest thing to say politely to screen readers; `n` grows with each one. */
   announcement: { text: string; n: number } | null;
 }
 
-const useStore = create<State>(() => ({ scenes: {}, announcement: null }));
+const useStore = create<State>(() => ({ scenes: {}, notes: {}, announcement: null }));
 const actions = new Map<string, FixActions>();
 
 function update(sceneId: string, change: Partial<SceneAssist>): void {
@@ -140,8 +181,44 @@ export function getFixActions(sceneId: string): FixActions | null {
   return actions.get(sceneId) ?? null;
 }
 
+export function setSceneNotes(sceneId: string, change: Partial<SceneNotes>): void {
+  useStore.setState((s) => ({ notes: { ...s.notes, [sceneId]: { ...(s.notes[sceneId] ?? NO_NOTES), ...change } } }));
+}
+
+/** Forgets what the panel shows of the scene's notes (its editor closed; the notes plugin keeps them). */
+export function clearSceneNotes(sceneId: string): void {
+  useStore.setState((s) => {
+    const { [sceneId]: _gone, ...rest } = s.notes;
+    return { notes: rest };
+  });
+}
+
+export function getSceneNotes(sceneId: string): SceneNotes {
+  return useStore.getState().notes[sceneId] ?? NO_NOTES;
+}
+
+/** The scene's notes; re-renders when they change. */
+export function useSceneNotes(sceneId: string | null): SceneNotes {
+  return useStore((s) => (sceneId ? s.notes[sceneId] : undefined) ?? NO_NOTES);
+}
+
+const notesActions = new Map<string, NotesActions>();
+
+/** Registers the notes actions for a scene; returns a function that removes them (only if still these). */
+export function registerNotesActions(sceneId: string, a: NotesActions): () => void {
+  notesActions.set(sceneId, a);
+  return () => {
+    if (notesActions.get(sceneId) === a) notesActions.delete(sceneId);
+  };
+}
+
+export function getNotesActions(sceneId: string): NotesActions | null {
+  return notesActions.get(sceneId) ?? null;
+}
+
 export function resetAssistantStoreForTests(): void {
-  useStore.setState({ scenes: {}, announcement: null });
+  useStore.setState({ scenes: {}, notes: {}, announcement: null });
   actions.clear();
   continueActions.clear();
+  notesActions.clear();
 }

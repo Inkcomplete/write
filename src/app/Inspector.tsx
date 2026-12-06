@@ -125,6 +125,23 @@ function Facts({ meta, onChange }: { meta: SceneMeta; onChange(change: FactsChan
   );
 }
 
+const editingFacts = (): boolean => document.activeElement?.closest('fieldset.facts') != null;
+
+/**
+ * Runs `change` now, or once focus has left the facts if the writer is editing them, so a list
+ * changed by the assistant never moves a fact under the writer's caret.
+ */
+export function whenFactsIdle(change: () => void): void {
+  if (!editingFacts()) return change();
+  const left = () =>
+    setTimeout(() => {
+      if (editingFacts()) return;
+      document.removeEventListener('focusout', left);
+      change();
+    }, 0);
+  document.addEventListener('focusout', left);
+}
+
 function parseTarget(value: string): number | null {
   const n = Number.parseInt(value, 10);
   return Number.isFinite(n) && n > 0 ? n : null;

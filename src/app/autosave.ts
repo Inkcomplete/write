@@ -191,5 +191,19 @@ export function useSceneDraft(projectId: string) {
     scheduleSave({ projectId, meta: next.meta, body: next.body });
   };
 
-  return { draft, edit };
+  /**
+   * Changes scene `sceneId`'s card from its latest state (`change` returns what to change, or null
+   * for nothing); ignored if that scene is no longer open. Saved like any edit.
+   */
+  const editMeta = (sceneId: string, change: (meta: SceneMeta) => Partial<SceneMeta> | null) => {
+    const cur = latest.current;
+    if (!cur || cur.meta.id !== sceneId) return;
+    const meta = change(cur.meta);
+    if (meta) edit(sceneId, { meta });
+  };
+
+  /** Scene `sceneId`'s card as it is now, edits not yet rendered included; null if it is not open. */
+  const metaOf = (sceneId: string): SceneMeta | null => (latest.current?.meta.id === sceneId ? latest.current.meta : null);
+
+  return { draft, edit, editMeta, metaOf };
 }

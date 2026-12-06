@@ -19,7 +19,18 @@ import { useSettings, useSettingsReady } from '../settings/settings';
 import { PENDING_TEXT, getVault, subscribeVault, useVault } from '../vault/vault';
 import { TIMINGS } from '../assistant/defaults';
 import { useHardwareKeyboard } from '../editor/keyboard';
-import { CHANGED_TEXT, getContinueActions, getFixActions, useAnnouncement, useSceneAssist, type FixItem } from '../assistant/assistantStore';
+import {
+  CHANGED_TEXT,
+  getContinueActions,
+  getFixActions,
+  getNotesActions,
+  useAnnouncement,
+  useSceneAssist,
+  useSceneNotes,
+  type FixItem,
+  type NoteItem,
+} from '../assistant/assistantStore';
+import { NOTE_CHANGED_TEXT, NOTE_KIND_LABEL } from '../assistant/notes';
 
 /** Announced when the assistant can work again after being idle. */
 const BACK_ON = 'The assistant is back on.';
@@ -260,9 +271,105 @@ export function FixesSection({
   );
 }
 
-/** Claude's notes on the open scene (Task 10). */
-export function NotesSection() {
-  return <Section title="Notes" empty="No notes on this scene yet." />;
+/**
+ * Claude's notes on the open scene, in the order of their numbers in the margin. A note never
+ * changes text by itself: "Apply" puts its suggestion in (only on the exact passage), "Show in
+ * text" moves the caret to its passage, "Dismiss" takes it away. After Apply or Dismiss, focus goes
+ * to the next note's first button, or to the empty text when none is left: the writer acted here.
+ */
+export function NotesSection({
+  notes,
+  notice = null,
+  running = false,
+  canCheck = false,
+  onApply,
+  onDismiss,
+  onShow,
+  onCheckNow,
+}: {
+  notes: NoteItem[];
+  notice?: string | null;
+  running?: boolean;
+  /** Whether "Check this scene" is offered (Notes on and the assistant able to ask). */
+  canCheck?: boolean;
+  onApply(id: string): void;
+  onDismiss(id: string): void;
+  onShow(id: string): void;
+  onCheckNow(): void;
+}) {
+  const list = useRef<HTMLUListElement>(null);
+  const empty = useRef<HTMLParagraphElement>(null);
+  const after = (index: number, act: () => void) => {
+    act();
+    setTimeout(() => {
+      const rows = list.current?.querySelectorAll('li') ?? [];
+      const row = rows[Math.min(index, rows.length - 1)];
+      (row?.querySelector('button') ?? empty.current)?.focus();
+    }, 0);
+  };
+  return (
+    <Section title="Notes" empty="No notes on this scene yet.">
+      {canCheck && (
+        <div className="notes-check">
+          <button type="button" onClick={onCheckNow}>
+            Check this scene
+          </button>
+          {running && <span className="muted">Checking this scene…</span>}
+        </div>
+      )}
+      {notice && <p className="muted">{notice}</p>}
+      {notes.length === 0 ? (
+        <p className="muted" ref={empty} tabIndex={-1}>
+          No notes on this scene yet.
+        </p>
+      ) : (
+        <ul className="note-list" ref={list}>
+          {notes.map((n, i) => (
+            <li key={n.id} className="note-row">
+              <p className="note-head">
+                <span className="note-number" aria-hidden="true">
+                  {n.number}
+                </span>
+                <span className="sr-only">Note {n.number}: </span>
+                <span className="note-kind">{NOTE_KIND_LABEL[n.kind]}</span>
+              </p>
+              <blockquote className="note-quote">“{n.quote}”</blockquote>
+              <p className="note-text">{n.note}</p>
+              {n.suggestion && (
+                <p className="note-suggestion fix-change">
+                  <span className="muted">Suggestion: </span>
+                  <del>{n.suggestion.find}</del>
+                  <span aria-hidden="true"> → </span>
+                  <span className="sr-only"> to </span>
+                  <ins>{n.suggestion.replace || '(nothing)'}</ins>
+                </p>
+              )}
+              {n.changed && <p className="note-changed muted">{NOTE_CHANGED_TEXT}</p>}
+              <span className="fix-actions">
+                {n.anchored && (
+                  <button type="button" aria-label={`Show note ${n.number} in the text`} onClick={() => onShow(n.id)}>
+                    Show in text
+                  </button>
+                )}
+                {n.suggestion && n.anchored && !n.changed && (
+                  <button
+                    type="button"
+                    aria-label={`Apply note ${n.number}: “${n.suggestion.find}” to “${n.suggestion.replace}”`}
+                    onClick={() => after(i, () => onApply(n.id))}
+                  >
+                    Apply
+                  </button>
+                )}
+                <button type="button" aria-label={`Dismiss note ${n.number}`} onClick={() => after(i, () => onDismiss(n.id))}>
+                  Dismiss
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
 }
 
 /** Questions about the open scene and their answers (Task 11). */
@@ -279,11 +386,14 @@ export default function AssistantPanel({
   projectId,
   sceneId,
   onSuggest,
+  onShowText,
 }: {
   projectId: string;
   sceneId: string | null;
   /** After "Suggest the next sentence": show the text, where the suggestion appears. */
   onSuggest?: () => void;
+  /** Before "Show in text": make the text visible (small screens), without moving focus. */
+  onShowText?: () => void;
 }) {
   const status = useAssistantStatus();
   const settings = useSettings();
@@ -296,6 +406,9 @@ export default function AssistantPanel({
     !settings.perBook[projectId]?.assistantOff &&
     MAY_SUGGEST.has(status);
   const { fixes, notice, continueNotice } = useSceneAssist(sceneId);
+  const notes = useSceneNotes(sceneId);
+  const canCheck =
+    sceneId !== null && settings.assistant.notes === 'on' && !settings.perBook[projectId]?.assistantOff && MAY_SUGGEST.has(status);
   const { pending } = useVault();
   const settingsLinkShown = status !== 'ok' && SETTINGS_FIXES.has(status);
   const [unlocking, setUnlocking] = useState(false);
@@ -350,7 +463,21 @@ export default function AssistantPanel({
         onUndo={(id) => sceneId && getFixActions(sceneId)?.undo(id)}
         onAccept={(id) => sceneId && getFixActions(sceneId)?.accept(id)}
       />
-      <NotesSection />
+      <NotesSection
+        notes={notes.notes}
+        notice={notes.notice}
+        running={notes.running}
+        canCheck={canCheck}
+        onApply={(id) => sceneId && getNotesActions(sceneId)?.apply(id)}
+        onDismiss={(id) => sceneId && getNotesActions(sceneId)?.dismiss(id)}
+        onShow={(id) => {
+          if (!sceneId) return;
+          onShowText?.();
+          // Once the text is shown again (small screens), so it can take the caret.
+          setTimeout(() => getNotesActions(sceneId)?.show(id), 0);
+        }}
+        onCheckNow={() => sceneId && getNotesActions(sceneId)?.checkNow()}
+      />
       <AskSection />
       {unlocking && (
         <UnlockDialog

@@ -1,0 +1,593 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Editor, type AnyExtension } from '@tiptap/core';
+import { TextSelection } from '@tiptap/pm/state';
+import Document from '@tiptap/extension-document';
+import Paragraph from '@tiptap/extension-paragraph';
+import Text from '@tiptap/extension-text';
+import Bold from '@tiptap/extension-bold';
+import Italic from '@tiptap/extension-italic';
+import History from '@tiptap/extension-history';
+import { undo } from '@tiptap/pm/history';
+import { Notes, resetNotesMemoryForTests, type NotesOptions } from './notesPlugin';
+import { FixAsYouType, resetFixMemoryForTests } from './fixPlugin';
+import { Continue, resetContinueMemoryForTests } from './continuePlugin';
+import { docToMd } from './markdown';
+import { FakeAssistant } from '../assistant/fakeProvider';
+import { setAssistant } from '../assistant/claudeProvider';
+import { resetAssistantStatusForTests, setAssistantStatus } from '../assistant/status';
+import { getAnnouncement, getNotesActions, getSceneNotes, resetAssistantStoreForTests } from '../assistant/assistantStore';
+import { resetKeyboardForTests } from './keyboard';
+import { resetSettingsForTests, saveSettings } from '../settings/settings';
+import { NOTES_LIMITS, TIMINGS } from '../assistant/defaults';
+import { NOTES_TEXT } from '../assistant/prompts';
+import { NOTES_REFUSED_TEXT, NOTES_TOO_LONG_TEXT, NOTES_TOO_SHORT_TEXT, NOTE_CHANGED_TEXT } from '../assistant/notes';
+import type { FakeStep } from '../assistant/fakeProvider';
+
+const sync = vi.hoisted(() => ({ running: false, listeners: new Set<() => void>() }));
+vi.mock('../sync/syncScheduler', () => ({
+  syncPassRunning: () => sync.running,
+  onPassDone: (l: () => void) => {
+    sync.listeners.add(l);
+    return () => sync.listeners.delete(l);
+  },
+}));
+
+const PID = 'book-1';
+const SID = 'scene-1';
+const P1 = 'The tide rose over the quay while Mara watched from the sea wall, her green eyes narrowed against the spray.';
+const P2 = 'Two boats broke loose and drifted out past the harbour light before anyone could reach them in time.';
+const HTML = `<p>${P1}</p><p>${P2}</p>`;
+let fake: FakeAssistant;
+let editors: Editor[] = [];
+let given: string[][] = [];
+let facts: { facts: string[]; factsEdited: string[] };
+
+async function settings(notes: 'on' | 'off', extra: { fix?: 'on' | 'off'; continue?: 'on' | 'off' } = {}) {
+  vi.useRealTimers();
+  await saveSettings({ assistant: { notes, fix: extra.fix ?? 'off', continue: extra.continue ?? 'off' } });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+}
+
+beforeEach(async () => {
+  await resetSettingsForTests();
+  resetAssistantStatusForTests();
+  resetAssistantStoreForTests();
+  resetNotesMemoryForTests();
+  resetFixMemoryForTests();
+  resetContinueMemoryForTests();
+  resetKeyboardForTests();
+  given = [];
+  facts = { facts: ['Mara is afraid of boats'], factsEdited: ['Mara is afraid of boats'] };
+  fake = new FakeAssistant();
+  setAssistant(fake);
+  await settings('on');
+});
+
+afterEach(() => {
+  sync.running = false;
+  sync.listeners.clear();
+  for (const e of editors) if (!e.isDestroyed) e.destroy();
+  editors = [];
+  setAssistant(null);
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+async function loadContext(body: string) {
+  return { stable: ['STABLE CONTEXT'], scene: `# The scene being written: Low water\n\n${body}` };
+}
+
+function options(over: Partial<NotesOptions> = {}): NotesOptions {
+  return {
+    projectId: PID,
+    sceneId: SID,
+    loadContext,
+    facts: () => facts,
+    onFacts: (f) => void given.push(f),
+    ...over,
+  };
+}
+
+function makeEditor(html = HTML, { extra = [] as AnyExtension[], over = {} as Partial<NotesOptions> } = {}): Editor {
+  const element = document.createElement('div');
+  document.body.append(element);
+  const editor = new Editor({
+    element,
+    extensions: [Document, Paragraph, Text, Bold, Italic, History, ...extra, Notes.configure(options(over))],
+    content: html,
+  });
+  editors.push(editor);
+  return editor;
+}
+
+/** Types at the end of the scene, leaving the caret after it. */
+function typeEnd(editor: Editor, text: string) {
+  const pos = editor.state.doc.content.size - 1;
+  const tr = editor.state.tr.insertText(text, pos);
+  editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, pos + text.length)));
+}
+
+const idle = () => vi.advanceTimersByTimeAsync(TIMINGS.notesIdleMs);
+const notes = () => getSceneNotes(SID).notes;
+const anchors = (editor: Editor) => [...editor.view.dom.querySelectorAll('.note-anchor')].map((e) => e.textContent);
+const markers = (editor: Editor) => [...editor.view.dom.querySelectorAll('.note-marker')].map((e) => e.textContent);
+
+const answer = (n: object[], f: string[] = []): FakeStep => ({ value: { notes: n, facts: f } });
+const eyes = { quote: 'her green eyes', kind: 'continuity', note: 'Her eyes were grey in scene 2.', suggestion: { find: 'green', replace: 'grey' } };
+const boats = { quote: 'Two boats broke loose', kind: 'pacing', note: 'This could land harder.' };
+
+describe('when notes are asked for', () => {
+  it('runs 20 s after the scene was last changed, only if it changed since the last run, and on "Check this scene"', async () => {
+    fake.script(answer([]), answer([]), answer([]));
+    const editor = makeEditor();
+    await idle();
+    expect(fake.requests).toHaveLength(0); // opening a scene is not a change
+    typeEnd(editor, ' More.');
+    await vi.advanceTimersByTimeAsync(TIMINGS.notesIdleMs - 1);
+    typeEnd(editor, ' Again.');
+    await vi.advanceTimersByTimeAsync(TIMINGS.notesIdleMs - 1);
+    expect(fake.requests).toHaveLength(0); // the wait starts again with each change
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.requests).toHaveLength(1);
+    const req = fake.requests[0]!;
+    expect(req.model).toBe('deep');
+    expect(req.maxRetries).toBe(0);
+    expect(req.instructions).toBe(NOTES_TEXT.instructions);
+    expect(req.stable).toEqual(['STABLE CONTEXT']);
+    expect(req.volatile).toContain(`${P2} More. Again.`);
+    expect(req.volatile).toContain(`${NOTES_TEXT.writerFacts}:\n- Mara is afraid of boats`);
+    expect(req.schema).toBeDefined();
+
+    // Typed and taken back: the text is the one already checked, so no request.
+    typeEnd(editor, 'x');
+    editor.commands.undo();
+    await idle();
+    expect(fake.requests).toHaveLength(1);
+
+    // On request, at once.
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.requests).toHaveLength(2);
+    // The stable context is the same bytes every run, so it stays cached.
+    expect(fake.requests[1]!.stable).toEqual(req.stable);
+    expect(fake.requests[1]!.instructions).toBe(req.instructions);
+  });
+
+  it('editing starts a new 20 s wait and aborts a running request; a late answer is never shown', async () => {
+    let release!: () => void;
+    fake.script({ ...answer([eyes]), gate: new Promise<void>((r) => (release = r)) }, answer([]));
+    const editor = makeEditor();
+    typeEnd(editor, ' More.');
+    await idle();
+    expect(fake.requests).toHaveLength(1);
+    expect(getSceneNotes(SID).running).toBe(true);
+    typeEnd(editor, ' And more.');
+    expect(fake.requests[0]!.signal.aborted).toBe(true);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(notes()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(TIMINGS.notesIdleMs - 1);
+    expect(fake.requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.requests).toHaveLength(2);
+  });
+
+  it('no request: notes off, book off, status not allowing, tab hidden, empty or very short scene', async () => {
+    const editor = makeEditor();
+    await settings('off');
+    typeEnd(editor, ' More.');
+    await idle();
+    getNotesActions(SID)!.checkNow();
+    await idle();
+    expect(fake.requests).toHaveLength(0);
+
+    await settings('on');
+    for (const status of ['off', 'no-key', 'locked', 'offline', 'bad-key'] as const) {
+      setAssistantStatus(status);
+      typeEnd(editor, ' x');
+      await idle();
+    }
+    expect(fake.requests).toHaveLength(0);
+    setAssistantStatus('ok');
+
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    typeEnd(editor, ' y');
+    await idle();
+    expect(fake.requests).toHaveLength(0);
+    // Back in view: the change waiting is checked.
+    fake.script(answer([]));
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.requests).toHaveLength(1);
+
+    const short = makeEditor('<p>Short.</p>', { over: { sceneId: 'scene-2' } });
+    typeEnd(short, ' Very.');
+    await idle();
+    expect(fake.requests).toHaveLength(1);
+    getNotesActions('scene-2')!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.requests).toHaveLength(1);
+    expect(getSceneNotes('scene-2').notice).toBe(NOTES_TOO_SHORT_TEXT);
+    expect(NOTES_LIMITS.minChars).toBe(100);
+  });
+
+  it('waits while a fix or continuation request for the scene is in flight, and during a composition', async () => {
+    await settings('on', { fix: 'on' });
+    let releaseFix!: () => void;
+    fake.script({ value: { fixes: [] }, gate: new Promise<void>((r) => (releaseFix = r)) }, answer([]));
+    const editor = makeEditor(HTML, { extra: [FixAsYouType.configure({ projectId: PID, sceneId: SID })] });
+    typeEnd(editor, ' More.');
+    await vi.advanceTimersByTimeAsync(TIMINGS.fixIdleMs);
+    expect(fake.requests).toHaveLength(1); // the fix
+    await idle();
+    expect(fake.requests).toHaveLength(1); // notes wait for it
+    releaseFix();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.requests).toHaveLength(2);
+    expect(fake.requests[1]!.model).toBe('deep');
+
+    // A composition: nothing until it ends.
+    fake.script(answer([]));
+    typeEnd(editor, ' Then.');
+    await vi.advanceTimersByTimeAsync(TIMINGS.fixIdleMs);
+    fake.script({ value: { fixes: [] } });
+    Object.defineProperty(editor.view, 'composing', { configurable: true, get: () => true });
+    await idle();
+    const sent = fake.requests.filter((r) => r.model === 'deep').length;
+    expect(sent).toBe(1);
+    Object.defineProperty(editor.view, 'composing', { configurable: true, get: () => false });
+    editor.view.dom.dispatchEvent(new Event('compositionend'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.requests.filter((r) => r.model === 'deep')).toHaveLength(2);
+  });
+
+  it('waits for a continuation request on its way', async () => {
+    await settings('on', { continue: 'on' });
+    let releaseContinue!: () => void;
+    fake.script({ value: '', deltas: [' It rained.'], gate: new Promise<void>((r) => (releaseContinue = r)) }, answer([]));
+    const editor = makeEditor(HTML, { extra: [Continue.configure({ projectId: PID, sceneId: SID, loadContext })] });
+    editor.view.focus();
+    typeEnd(editor, ' More.');
+    await vi.advanceTimersByTimeAsync(TIMINGS.continueIdleMs);
+    expect(fake.requests).toHaveLength(1);
+    await idle();
+    expect(fake.requests).toHaveLength(1);
+    releaseContinue();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.requests).toHaveLength(2);
+  });
+
+  it('while Claude is busy, notes share the editor’s single probe and its growing wait', async () => {
+    await settings('on', { fix: 'on' });
+    let release!: () => void;
+    // An answer either kind can read.
+    const both = { value: { fixes: [], notes: [], facts: [] } };
+    fake.script({ fail: 'overloaded' }, { ...both, gate: new Promise<void>((r) => (release = r)) }, both);
+    const editor = makeEditor(HTML, { extra: [FixAsYouType.configure({ projectId: PID, sceneId: SID })] });
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.requests).toHaveLength(1);
+    // A fix waiting meanwhile does not go before the probe wait is over.
+    typeEnd(editor, ' More.');
+    await vi.advanceTimersByTimeAsync(TIMINGS.fixRetryMs - 1);
+    expect(fake.requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.requests).toHaveLength(2); // one probe for the whole editor, not one per kind
+    expect(fake.requests.every((r) => r.maxRetries === 0)).toBe(true);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.requests).toHaveLength(3); // the probe answered: the other goes
+    expect(new Set(fake.requests.slice(1).map((r) => r.model))).toEqual(new Set(['fast', 'deep']));
+  });
+  it('while busy, notes never go while the probe (here a fix) is out', async () => {
+    await settings('on', { fix: 'on' });
+    let release!: () => void;
+    fake.script({ value: { fixes: [] }, gate: new Promise<void>((r) => (release = r)) }, answer([]));
+    const editor = makeEditor(HTML, { extra: [FixAsYouType.configure({ projectId: PID, sceneId: SID })] });
+    setAssistantStatus('overloaded');
+    typeEnd(editor, ' More.');
+    await vi.advanceTimersByTimeAsync(TIMINGS.fixIdleMs);
+    expect(fake.requests).toHaveLength(1);
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.requests).toHaveLength(1);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.requests).toHaveLength(2);
+    expect(fake.requests[1]!.model).toBe('deep');
+  });
+  it('while busy, a fix never goes while the probe (here notes) is out', async () => {
+    await settings('on', { fix: 'on' });
+    let release!: () => void;
+    fake.script({ ...answer([]), gate: new Promise<void>((r) => (release = r)) }, { value: { fixes: [] } });
+    const editor = makeEditor(HTML, { extra: [FixAsYouType.configure({ projectId: PID, sceneId: SID })] });
+    setAssistantStatus('overloaded');
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.requests).toHaveLength(1);
+    // Typing cancels the notes run, so type in another way: the fix's paragraph is due while notes are out.
+    (editor.storage as unknown as { sceneNotes: { controller: { onTransactions(): void } } }).sceneNotes.controller.onTransactions = () => undefined;
+    typeEnd(editor, ' More.');
+    await vi.advanceTimersByTimeAsync(TIMINGS.fixIdleMs * 4);
+    expect(fake.requests).toHaveLength(1);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.requests).toHaveLength(2);
+    expect(fake.requests[1]!.model).toBe('fast');
+  });
+});
+
+describe('notes in the text and the panel', () => {
+  it('notes anchor to their quote and show in the margin and the panel; new notes are announced as a count', async () => {
+    fake.script(answer([eyes, boats]));
+    const editor = makeEditor();
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(notes().map((n) => [n.number, n.kind, n.quote, n.anchored, n.changed])).toEqual([
+      [1, 'continuity', 'her green eyes', true, false],
+      [2, 'pacing', 'Two boats broke loose', true, false],
+    ]);
+    expect(anchors(editor)).toEqual(['her green eyes', 'Two boats broke loose']);
+    expect(markers(editor)).toEqual(['1', '2']);
+    expect(getAnnouncement()?.text).toBe('Claude left 2 notes on this scene.');
+    // Decorations only: the document, and so the saved text, is untouched.
+    expect(docToMd(editor.getJSON())).toBe(`${P1}\n\n${P2}`);
+    expect(editor.getText()).not.toContain('1');
+  });
+
+  it('a note whose quote is not exactly once in the text has no anchor and no button', async () => {
+    fake.script(answer([{ ...eyes, quote: 'the', suggestion: { find: 'the', replace: 'a' } }, { ...boats, quote: 'not in the scene' }]));
+    const editor = makeEditor();
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(notes().map((n) => [n.anchored, n.changed])).toEqual([
+      [false, false],
+      [false, false],
+    ]);
+    expect(anchors(editor)).toEqual([]);
+    getNotesActions(SID)!.apply(notes()[0]!.id);
+    expect(editor.getText()).toBe(`${P1}\n\n${P2}`);
+  });
+
+  it('a note whose passage changed loses its anchor and says so; the button then does nothing', async () => {
+    fake.script(answer([eyes]));
+    const editor = makeEditor();
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    const at = editor.getText().indexOf('green');
+    editor.commands.insertContentAt(at + 1 + 'green'.length, 'ish'); // "greenish eyes"
+    expect(notes()[0]!.changed).toBe(true);
+    expect(NOTE_CHANGED_TEXT).toBe('This text has changed since the note.');
+    expect(anchors(editor)).toEqual([]);
+    const before = editor.getText();
+    getNotesActions(SID)!.apply(notes()[0]!.id);
+    expect(editor.getText()).toBe(before);
+    // Typed back exactly: the note is whole again.
+    editor.commands.undo();
+    expect(notes()[0]!.changed).toBe(false);
+  });
+
+  it('a note never changes text; its button applies the suggestion as one undo step', async () => {
+    fake.script(answer([eyes]));
+    const editor = makeEditor();
+    const updates = vi.fn();
+    editor.on('update', updates);
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(updates).not.toHaveBeenCalled();
+    expect(editor.getText()).toBe(`${P1}\n\n${P2}`);
+    getNotesActions(SID)!.apply(notes()[0]!.id);
+    expect(updates).toHaveBeenCalledTimes(1);
+    expect(editor.getText()).toContain('her grey eyes narrowed');
+    expect(notes()).toEqual([]); // settled: the note leaves the list and its mark the text
+    expect(anchors(editor)).toEqual([]);
+    undo(editor.state, editor.view.dispatch);
+    expect(editor.getText()).toBe(`${P1}\n\n${P2}`);
+  });
+
+  it('typing just after applying a note is its own undo step', async () => {
+    fake.script(answer([eyes]));
+    const editor = makeEditor();
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    typeEnd(editor, ' A');
+    getNotesActions(SID)!.apply(notes()[0]!.id);
+    typeEnd(editor, 'B');
+    undo(editor.state, editor.view.dispatch);
+    expect(editor.getText()).toContain('grey eyes');
+    expect(editor.getText()).toMatch(/ A$/);
+    undo(editor.state, editor.view.dispatch);
+    expect(editor.getText()).toContain('green eyes');
+  });
+
+  it('Dismiss removes a note and its mark; dismissed notes do not return for unchanged text', async () => {
+    fake.script(answer([eyes, boats]), answer([eyes, boats]));
+    const editor = makeEditor();
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    getNotesActions(SID)!.dismiss(notes()[0]!.id);
+    expect(notes().map((n) => [n.number, n.quote])).toEqual([[1, 'Two boats broke loose']]);
+    expect(anchors(editor)).toEqual(['Two boats broke loose']);
+    expect(markers(editor)).toEqual(['1']);
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.requests).toHaveLength(2);
+    expect(notes().map((n) => n.quote)).toEqual(['Two boats broke loose']);
+  });
+
+  it('Show moves the caret to the passage, only when asked', async () => {
+    fake.script(answer([boats]));
+    const editor = makeEditor();
+    typeEnd(editor, '');
+    const caret = editor.state.selection.head;
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(editor.state.selection.head).toBe(caret);
+    getNotesActions(SID)!.show(notes()[0]!.id);
+    const start = editor.state.doc.child(0).nodeSize + 1;
+    expect(editor.state.selection.from).toBe(start);
+    expect(editor.state.selection.empty).toBe(true);
+  });
+
+  it('notes are kept for the session: reopening the scene finds them again by their quote', async () => {
+    fake.script(answer([eyes]));
+    const first = makeEditor();
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    first.destroy();
+    expect(getSceneNotes(SID).notes).toEqual([]);
+    const again = makeEditor();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(notes().map((n) => [n.quote, n.anchored, n.changed])).toEqual([['her green eyes', true, false]]);
+    expect(anchors(again)).toEqual(['her green eyes']);
+    again.destroy();
+    // Reopened with the passage gone (changed elsewhere): shown without an anchor, as changed.
+    const changed = makeEditor(`<p>${P1.replace('green', 'blue')}</p><p>${P2}</p>`);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(notes().map((n) => [n.anchored, n.changed])).toEqual([[false, true]]);
+    expect(anchors(changed)).toEqual([]);
+  });
+
+  it('Notes off: no request; existing notes stay until dismissed', async () => {
+    fake.script(answer([eyes]));
+    const editor = makeEditor();
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    await settings('off');
+    typeEnd(editor, ' More.');
+    await idle();
+    expect(fake.requests).toHaveLength(1);
+    expect(notes()).toHaveLength(1);
+    getNotesActions(SID)!.dismiss(notes()[0]!.id);
+    expect(notes()).toEqual([]);
+  });
+
+  it('switching notes off aborts a request on its way', async () => {
+    fake.script({ ...answer([eyes]), gate: new Promise(() => {}) });
+    makeEditor();
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    await settings('off');
+    expect(fake.requests[0]!.signal.aborted).toBe(true);
+  });
+
+  it('closing the scene (switch, sync pull, leaving the book) cancels; a late answer is never shown anywhere', async () => {
+    let release!: () => void;
+    fake.script({ ...answer([eyes]), gate: new Promise<void>((r) => (release = r)) });
+    const editor = makeEditor();
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    editor.destroy();
+    expect(fake.requests[0]!.signal.aborted).toBe(true);
+    const other = makeEditor(HTML, { over: { sceneId: 'scene-2' } });
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getSceneNotes(SID).notes).toEqual([]);
+    expect(getSceneNotes('scene-2').notes).toEqual([]);
+    expect(anchors(other)).toEqual([]);
+    expect(given).toEqual([]);
+  });
+});
+
+describe('outcomes', () => {
+  it('a refusal shows "Claude declined to comment on this scene." and nothing else changes', async () => {
+    fake.script(answer([eyes], ['A fact']), { fail: 'refused' });
+    const editor = makeEditor();
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(given).toEqual([['A fact']]);
+    typeEnd(editor, ' More.');
+    await idle();
+    expect(getSceneNotes(SID).notice).toBe(NOTES_REFUSED_TEXT);
+    expect(NOTES_REFUSED_TEXT).toBe('Claude declined to comment on this scene.');
+    expect(notes()).toHaveLength(1);
+    expect(given).toHaveLength(1);
+    expect(editor.getText()).toBe(`${P1}\n\n${P2} More.`);
+  });
+
+  it('too long: one plain note in the panel, no request; the API saying so gives the same note', async () => {
+    const long = `<p>${'word '.repeat(NOTES_LIMITS.maxInputTokens)}</p>`;
+    makeEditor(long);
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.requests).toHaveLength(0);
+    expect(getSceneNotes(SID).notice).toBe(NOTES_TOO_LONG_TEXT);
+
+    fake.script({ fail: 'too-long' });
+    makeEditor(HTML, { over: { sceneId: 'scene-2' } });
+    getNotesActions('scene-2')!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getSceneNotes('scene-2').notice).toBe(NOTES_TOO_LONG_TEXT);
+  });
+
+  it.each(['incomplete', 'truncated', 'other'] as const)('%s: nothing shown, and the same text is not asked again by itself', async (reason) => {
+    fake.script({ fail: reason });
+    const editor = makeEditor();
+    typeEnd(editor, ' More.');
+    await idle();
+    expect(getSceneNotes(SID).notice).toBeNull();
+    expect(notes()).toEqual([]);
+    await idle();
+    expect(fake.requests).toHaveLength(1);
+    expect(editor.getText()).toContain('More.');
+  });
+
+  it('rate limit or busy: no message of its own, asked again once Claude can be asked', async () => {
+    fake.script({ fail: 'rate-limit' }, answer([boats]));
+    const editor = makeEditor();
+    typeEnd(editor, ' More.');
+    await idle();
+    expect(getSceneNotes(SID).notice).toBeNull();
+    await vi.advanceTimersByTimeAsync(TIMINGS.fixRetryMs);
+    expect(fake.requests).toHaveLength(2);
+    expect(notes()).toHaveLength(1);
+    expect(editor.getText()).toContain('More.');
+  });
+
+  it('an answer of the wrong shape shows nothing and never throws into the editor', async () => {
+    fake.script({ value: 'not json at all' });
+    const editor = makeEditor();
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(notes()).toEqual([]);
+    expect(given).toEqual([]);
+    typeEnd(editor, ' Still typing.');
+    expect(editor.getText()).toContain('Still typing.');
+  });
+});
+
+describe('facts', () => {
+  it('returned facts are handed to the book (which merges and saves them), even an empty list', async () => {
+    fake.script(answer([], ['The quay floods', 'Two boats lost']), answer([], []));
+    const editor = makeEditor();
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(given).toEqual([['The quay floods', 'Two boats lost']]);
+    typeEnd(editor, ' More.');
+    await idle();
+    expect(given).toEqual([['The quay floods', 'Two boats lost'], []]);
+  });
+
+  it('facts wait while a sync pass is running, and are dropped if the scene closes first', async () => {
+    fake.script(answer([], ['The quay floods']), answer([], ['Later']));
+    const editor = makeEditor();
+    sync.running = true;
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(given).toEqual([]);
+    sync.running = false;
+    for (const l of sync.listeners) l();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(given).toEqual([['The quay floods']]);
+
+    sync.running = true;
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    editor.destroy();
+    sync.running = false;
+    for (const l of [...sync.listeners]) l();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(given).toEqual([['The quay floods']]);
+  });
+});

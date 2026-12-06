@@ -48,3 +48,16 @@ export const CONTINUE_TEXT = {
   endsWith: 'The text stops here (exactly as typed, between « and »)',
   newParagraph: 'The writer has just started a new, empty paragraph.',
 } as const;
+
+/** What a notes request says. The stable context comes first, then the scene being written. */
+export const NOTES_TEXT = {
+  instructions: [
+    'You read a draft of a work of fiction beside its writer and leave margin notes on the scene being written.',
+    'Leave a note only for something the writer needs to decide: "continuity" (the scene contradicts itself, the other scenes, their facts or the story bible), "pacing" (a passage drags or rushes), or "repetition" (a word, phrase or idea repeated close together without purpose). Leave no note for spelling or typing slips, and none to praise. Most scenes need few notes or none; never more than ten.',
+    '"quote" is a short passage copied exactly, character for character, from the scene being written, within one paragraph: the words the note is about. Pick a passage that appears only once in the scene.',
+    '"note" says plainly, in one or two sentences, what the writer may want to look at and why. Write in the same spelling variety (British or American) as the scene.',
+    'Add "suggestion" only when a small, concrete change would settle the note: "find" is an exact piece of the quote, and "replace" is what could stand in its place. Keep the writer’s voice. Leave it out otherwise.',
+    '"facts" lists the concrete facts this scene states that later scenes must agree with, each short and on its own (for example "Mara: green eyes", "The ferry leaves at dawn"). At most twelve, the most important first. Leave out the facts the writer has already listed for this scene.',
+  ].join('\n'),
+  writerFacts: 'Facts the writer has listed for this scene',
+} as const;

@@ -40,6 +40,7 @@ import {
 import { charOps, isFixAnswer, isWordChar, placeOf, planFixes, type PlannedFix } from './fixGuard';
 import { applyOps, itemsKey, itemsPlugin, ownKey, wordAt, type Item, type ItemsMeta } from './fixItems';
 import { onPassDone, syncPassRunning } from '../sync/syncScheduler';
+import { holdProbe, type Probe } from '../assistant/probe';
 
 export interface FixOptions {
   projectId: string;
@@ -113,7 +114,7 @@ interface Para {
   pos: number;
   /** When it may be checked; null while a request is out. */
   due: number | null;
-  request: { abort: AbortController; text: string; backoffAtStart: number | null } | null;
+  request: { abort: AbortController; text: string; probeToken: number | null } | null;
 }
 
 /** An answer waiting for a safe moment to go into the text. */
@@ -180,9 +181,8 @@ export class FixController {
   private readonly checked: Set<string>;
   private readonly declined: Set<string>;
   private readonly stops: Array<() => void> = [];
-  /** While Claude is busy or at its limit: the current wait between probes, and when the next may go. */
-  private backoffMs: number | null = null;
-  private probeAt = 0;
+  /** While Claude is busy or at its limit: one probe at a time for the scene's whole editor. */
+  private readonly probe: Probe;
 
   constructor(
     private readonly view: EditorView,
@@ -191,12 +191,15 @@ export class FixController {
     const key = `${opts.projectId}/${opts.sceneId}`;
     this.checked = memo(checkedTexts, key);
     this.declined = memo(declinedFixes, key);
+    const held = holdProbe(opts.projectId, opts.sceneId);
+    this.probe = held.probe;
+    this.stops.push(held.release, this.probe.subscribe(() => this.schedule()));
     clearScene(opts.sceneId);
     this.stops.push(
       registerFixActions(opts.sceneId, { undo: (id) => this.undo(id), accept: (id) => this.accept(id) }),
       subscribeAssistantStatus((status) => {
         if (status === 'off') this.dropAll();
-        if (status === 'ok') this.resetBackoff();
+        if (status === 'ok') this.probe.reset();
         this.schedule();
       }),
       // A pass has ended (`running` is cleared just after the listeners): held fixes may go in.
@@ -231,11 +234,6 @@ export class FixController {
 
   private degraded(): boolean {
     return DEGRADED.has(getAssistantStatus());
-  }
-
-  private resetBackoff(): void {
-    this.backoffMs = null;
-    this.probeAt = 0;
   }
 
   private blocked(): boolean {
@@ -332,10 +330,10 @@ export class FixController {
     this.timer = null;
     if (this.blocked()) return; // visibilitychange and status changes call back here
     const degraded = this.degraded();
-    if (this.inFlight >= (degraded ? 1 : FIX_LIMITS.inFlight)) return; // each answer calls back here
+    if (this.full(degraded)) return; // each answer calls back here
     const due = this.paras.filter((p) => !p.request && p.due !== null).map((p) => p.due!);
     if (due.length === 0) return;
-    const at = Math.max(Math.min(...due), degraded ? this.probeAt : 0);
+    const at = Math.max(Math.min(...due), degraded ? this.probe.probeAt : 0);
     this.timer = setTimeout(() => this.run(), Math.max(0, at - Date.now()));
   }
 
@@ -347,13 +345,17 @@ export class FixController {
     const now = Date.now();
     // Busy or at the limit: one probe at a time, once the wait is over.
     const degraded = this.degraded();
-    if (degraded && now < this.probeAt) return this.schedule();
-    const limit = degraded ? 1 : FIX_LIMITS.inFlight;
+    if (degraded && now < this.probe.probeAt) return this.schedule();
     for (const para of [...this.paras]) {
-      if (this.inFlight >= limit) break;
+      if (this.full(degraded)) break;
       if (!para.request && para.due !== null && para.due <= now) this.check(para);
     }
     this.schedule();
+  }
+
+  /** No more requests now: busy or at the limit, one probe for the whole editor; else FIX_LIMITS.inFlight fixes. */
+  private full(degraded: boolean): boolean {
+    return degraded ? this.probe.out >= 1 : this.inFlight >= FIX_LIMITS.inFlight;
   }
 
   private forget(para: Para): void {
@@ -372,7 +374,7 @@ export class FixController {
       return this.forget(para);
     }
     const abort = new AbortController();
-    para.request = { abort, text, backoffAtStart: this.backoffMs };
+    para.request = { abort, text, probeToken: this.probe.started() };
     para.due = null;
     remember(this.checked, text);
     this.inFlight++;
@@ -413,6 +415,7 @@ export class FixController {
       .catch(() => undefined) // never into the editor
       .finally(() => {
         this.inFlight--;
+        this.probe.settled();
         // Continue waits for this (it counts its pause from here when it was the last paragraph).
         fixSettled(this.opts.projectId, this.opts.sceneId, lastParagraph);
         this.schedule();
@@ -426,7 +429,7 @@ export class FixController {
   private answered(para: Para, abort: AbortController, text: string, value: unknown): void {
     if (!this.current(para, abort)) return;
     this.forget(para);
-    this.resetBackoff();
+    this.probe.reset();
     if (!isFixAnswer(value)) return;
     const mode = this.mode();
     if (mode === 'off') return;
@@ -447,7 +450,7 @@ export class FixController {
 
   private failed(para: Para, abort: AbortController, text: string, error: unknown): void {
     if (!this.current(para, abort)) return;
-    const backoffAtStart = para.request!.backoffAtStart;
+    const probeToken = para.request!.probeToken;
     para.request = null;
     if (error instanceof AssistantUnavailable) {
       if (error.reason === 'too-long') this.noteTooLong();
@@ -456,12 +459,7 @@ export class FixController {
         // It waits in the queue; busy or limit: the next probe waits (Retry-After, else 30 s doubling).
         this.checked.delete(text);
         para.due = Date.now();
-        // Requests already out when Claude first said so do not make the wait grow.
-        if ((error.reason === 'overloaded' || error.reason === 'rate-limit') && this.backoffMs === backoffAtStart) {
-          this.backoffMs = this.backoffMs === null ? TIMINGS.fixRetryMs : Math.min(this.backoffMs * 2, TIMINGS.fixRetryMaxMs);
-          // Retry-After is a floor: never sooner than the backoff, and never under 1 s.
-          this.probeAt = Date.now() + Math.max(error.retryAfterMs ?? 0, this.backoffMs, 1_000);
-        }
+        if (error.reason === 'overloaded' || error.reason === 'rate-limit') this.probe.busy(probeToken, error.retryAfterMs);
         return;
       }
     }
