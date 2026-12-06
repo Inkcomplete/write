@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ContextScenes } from './contextScenes';
+import { loadContextScenes } from './contextScenes';
 import { ProjectStore } from '../store/projectStore';
 import { serializeSceneFile } from '../project/sceneFile';
 import type { Manifest, SceneMeta } from '../project/types';
@@ -30,9 +30,9 @@ async function current(): Promise<{ meta: SceneMeta; body: string }> {
   return { meta: { ...s.meta, title: 'Two (draft)' }, body: 'Unsaved draft text' };
 }
 
-describe('ContextScenes', () => {
+describe('loadContextScenes', () => {
   it('reads every other scene in the manuscript without its text, and uses the draft for the scene being written', async () => {
-    const scenes = await new ContextScenes(store).load(pid, await manifest(), await current());
+    const scenes = await loadContextScenes(store, pid, await manifest(), await current());
     expect(scenes.map((s) => s.meta.id)).toEqual(ids);
     expect(scenes.map((s) => s.meta.synopsis)).toEqual(['About One', 'About Two', 'About Three']);
     expect(scenes[0]!.body).toBeUndefined();
@@ -40,19 +40,40 @@ describe('ContextScenes', () => {
     expect(scenes[1]).toEqual(await current());
   });
 
-  it('a scene unchanged since the last request comes from the cache; a scene written since is read afresh', async () => {
-    const source = new ContextScenes(store);
-    const first = await source.load(pid, await manifest(), await current());
+  it('a scene written since the last request is read afresh', async () => {
+    await loadContextScenes(store, pid, await manifest(), await current());
     const one = await store.readScene(pid, ids[0]!);
     await store.writeScene(pid, { ...one.meta, synopsis: 'Changed here' }, one.body);
-    const second = await source.load(pid, await manifest(), await current());
+    const second = await loadContextScenes(store, pid, await manifest(), await current());
     expect(second[0]!.meta.synopsis).toBe('Changed here');
-    expect(second[2]!.meta).toBe(first[2]!.meta);
+  });
+
+  it('a scene edited outside the app keeps its stamp, and its new synopsis and facts are still sent', async () => {
+    await loadContextScenes(store, pid, await manifest(), await current());
+    const three = await store.readScene(pid, ids[2]!);
+    const path = `manuscript/${ids[2]}.md`;
+    const synced = (await store.syncSnapshot(pid)).files.find((f) => f.path === path)!;
+    await store.markPushed(pid, path, synced.localRev, 'r1', synced.text);
+    // Same `updated`: edited by hand in the storage folder, then pulled.
+    const remote = serializeSceneFile({ ...three.meta, synopsis: 'Edited by hand', facts: ['Hand fact'] }, three.body);
+    const localRev = (await store.syncSnapshot(pid)).files.find((f) => f.path === path)!.localRev;
+    expect(await store.applyPull(pid, path, remote, 'r2', localRev)).toBe(true);
+    const after = await loadContextScenes(store, pid, await manifest(), await current());
+    expect(after[2]!.meta).toMatchObject({ synopsis: 'Edited by hand', facts: ['Hand fact'], updated: three.meta.updated });
+  });
+
+  it('files without a stamp are each read as they are', async () => {
+    for (const [i, id] of [ids[0]!, ids[2]!].entries()) {
+      await store.writeRawFile(pid, `manuscript/${id}.md`, `---\ntitle: Raw ${i}\nsynopsis: First ${i}\n---\nText`);
+    }
+    await loadContextScenes(store, pid, await manifest(), await current());
+    await store.writeRawFile(pid, `manuscript/${ids[2]}.md`, '---\ntitle: Raw 1\nsynopsis: Second\n---\nText');
+    const after = await loadContextScenes(store, pid, await manifest(), await current());
+    expect(after.map((s) => s.meta.synopsis)).toEqual(['First 0', 'About Two', 'Second']);
   });
 
   it('a scene changed on another device and pulled by sync is read afresh', async () => {
-    const source = new ContextScenes(store);
-    await source.load(pid, await manifest(), await current());
+    await loadContextScenes(store, pid, await manifest(), await current());
     const three = await store.readScene(pid, ids[2]!);
     const path = `manuscript/${ids[2]}.md`;
     const synced = (await store.syncSnapshot(pid)).files.find((f) => f.path === path)!;
@@ -60,15 +81,14 @@ describe('ContextScenes', () => {
     const remote = serializeSceneFile({ ...three.meta, facts: ['Pulled fact'], updated: '2030-01-01T00:00:00.000Z' }, three.body);
     const localRev = (await store.syncSnapshot(pid)).files.find((f) => f.path === path)!.localRev;
     expect(await store.applyPull(pid, path, remote, 'r2', localRev)).toBe(true);
-    const after = await source.load(pid, await manifest(), await current());
+    const after = await loadContextScenes(store, pid, await manifest(), await current());
     expect(after[2]!.meta.facts).toEqual(['Pulled fact']);
   });
 
   it('unsaved changes to another scene are used before the stored copy', async () => {
-    const source = new ContextScenes(store);
     const one = await store.readScene(pid, ids[0]!);
     const unsaved = vi.fn((id: string) => (id === ids[0] ? { meta: { ...one.meta, synopsis: 'Typed a moment ago' }, body: one.body } : null));
-    const scenes = await source.load(pid, await manifest(), await current(), { unsaved });
+    const scenes = await loadContextScenes(store, pid, await manifest(), await current(), { unsaved });
     expect(scenes[0]!.meta.synopsis).toBe('Typed a moment ago');
     expect(scenes[0]!.body).toBeUndefined();
     expect(scenes[2]!.meta.synopsis).toBe('About Three');
@@ -78,20 +98,20 @@ describe('ContextScenes', () => {
     await store.trash(pid, ids[0]!);
     const [m, draft] = [await manifest(), await current()];
     const read = vi.spyOn(store, 'readScene');
-    const scenes = await new ContextScenes(store).load(pid, m, draft);
+    const scenes = await loadContextScenes(store, pid, m, draft);
     expect(scenes.map((s) => s.meta.id)).toEqual([ids[1], ids[2]]);
     expect(read.mock.calls.map((c) => c[1])).toEqual([ids[2]]);
   });
 
   it('with every text, for the whole book, each scene comes with its stored text', async () => {
-    const scenes = await new ContextScenes(store).load(pid, await manifest(), await current(), { allText: true });
+    const scenes = await loadContextScenes(store, pid, await manifest(), await current(), { allText: true });
     expect(scenes.map((s) => s.body)).toEqual(['Body of One', 'Unsaved draft text', 'Body of Three']);
   });
 
   it('a scene in the binder whose file is missing is left out', async () => {
     const m = await manifest();
     const binder = [...m.binder, { id: 'missing12345', type: 'scene' as const }];
-    const scenes = await new ContextScenes(store).load(pid, { ...m, binder }, await current());
+    const scenes = await loadContextScenes(store, pid, { ...m, binder }, await current());
     expect(scenes.map((s) => s.meta.id)).toEqual(ids);
   });
 });

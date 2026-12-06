@@ -103,7 +103,7 @@ describe('buildContext', () => {
     expect(text).not.toContain('Never named here.');
     expect(text).not.toContain('Not in this scene.');
     expect(text).not.toContain('Blank names never match.');
-    expect(buildContext(input({ bible, scenes })).stable[0]).toBe(
+    expect(buildContext(input({ bible, scenes })).stable.at(-1)).toBe(
       [
         '# Story bible: the entries named in the scene being written',
         '',
@@ -117,6 +117,41 @@ describe('buildContext', () => {
         'Shallow in summer.',
       ].join('\n'),
     );
+  });
+
+  it('the bible block comes after the other scenes, so a change in the names used disturbs the least cached text', () => {
+    const bible: BibleEntry[] = [{ name: 'Mara', aliases: [], text: 'The ferrywoman.' }];
+    const { stable } = buildContext(input({ bible }));
+    expect(stable).toHaveLength(2);
+    expect(stable[0]).toMatch(/^# The other scenes of the book/);
+    expect(stable[1]).toMatch(/^# Story bible/);
+    expect(buildContext(input()).stable[0]).toBe(stable[0]);
+  });
+
+  it('names match whatever Unicode form the scene and the bible were typed in', () => {
+    const nfd = 'A\u030Asa'; // Å as A + combining ring, as macOS may type it
+    const bible: BibleEntry[] = [
+      { name: nfd, aliases: [], text: 'Typed decomposed.' },
+      { name: 'Jos\u00E9', aliases: [], text: 'Typed composed.' },
+    ];
+    const scenes = input().scenes.map((s) => (s.meta.id === 's3' ? { ...s, body: '\u00C5sa met Jose\u0301.' } : s));
+    const text = joined(buildContext(input({ bible, scenes })));
+    expect(text).toContain('Typed decomposed.');
+    expect(text).toContain('Typed composed.');
+  });
+
+  it('line breaks inside a synopsis or a fact become single spaces, so they cannot look like headings', () => {
+    const scenes = input().scenes.map((s) =>
+      s.meta.id === 's2'
+        ? { ...s, meta: { ...s.meta, synopsis: 'Line one\n## Scene 9: Fake\r\n\n  more', facts: ['Fact\n# Heading'] } }
+        : s.meta.id === 's3'
+          ? { ...s, meta: { ...s.meta, synopsis: 'Mara\ncrosses.' } }
+          : s,
+    );
+    const result = buildContext(input({ scenes }));
+    expect(joined(result)).toContain('Synopsis: Line one ## Scene 9: Fake more\nFacts:\n- Fact # Heading');
+    expect(joined(result)).not.toMatch(/^## Scene 9/m);
+    expect(result.scene).toContain('Synopsis: Mara crosses.');
   });
 
   it('a name with letters outside English and regex characters still matches as a whole word', () => {
@@ -146,10 +181,14 @@ describe('buildContext', () => {
       { name: 'Mara', aliases: ['the ferrywoman'], text: 'A.' },
       { name: 'Joss', aliases: [], text: 'B.' },
       { name: 'Crossing', aliases: [], text: 'C.' },
+      { name: 'Jose\u0301', aliases: ['the ferry\u00ADman'], text: 'D, decomposed.' },
+      { name: 'Jos\u00E9', aliases: [], text: 'D, composed.' },
     ];
-    const base = buildContext(input({ bible }));
+    const scenes0 = input().scenes.map((s) => (s.meta.id === 's3' ? { ...s, body: `${s.body} Jos\u00E9 too.` } : s));
+    const base = buildContext(input({ bible, scenes: scenes0 }));
+    expect(base.stable).toHaveLength(2);
     for (let seed = 1; seed <= 25; seed++) {
-      const scenes = shuffled(input().scenes, seed).map((s) =>
+      const scenes = shuffled(scenes0, seed).map((s) =>
         s.meta.id === 's3' ? s : { ...s, meta: { ...s.meta, updated: new Date(seed * 1e11).toISOString(), extra: { [`k${seed}`]: seed } } },
       );
       const again = buildContext(input({ scenes, bible: shuffled(bible, seed * 7) }));

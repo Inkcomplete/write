@@ -15,28 +15,70 @@ type CardChange = Partial<
 >;
 type FactsChange = Pick<SceneMeta, 'facts' | 'factsEdited'>;
 
-/** New facts, with `touched` now the writer's; factsEdited follows the facts' order and drops facts that are gone. */
-function withFacts(meta: SceneMeta, facts: string[], touched?: string): FactsChange {
+const isBlank = (fact: string): boolean => fact.trim() === '';
+/** Whether `fact` repeats one of `facts` other than the one at `except`. */
+const repeats = (facts: string[], fact: string, except = -1): boolean =>
+  facts.some((f, j) => j !== except && f.trim() === fact.trim());
+
+/**
+ * New facts, with `touched` now the writer's unless it is blank or repeats another fact.
+ * factsEdited follows the facts' order and drops facts that are gone.
+ */
+function withFacts(meta: SceneMeta, facts: string[], touched?: { text: string; index: number }): FactsChange {
   const edited = new Set(meta.factsEdited);
-  if (touched !== undefined) edited.add(touched);
+  if (touched && !isBlank(touched.text) && !repeats(facts, touched.text, touched.index)) edited.add(touched.text);
   return { facts, factsEdited: [...new Set(facts.filter((f) => edited.has(f)))] };
 }
 
-/** The scene's facts as a list the writer can edit; every fact the writer types in is marked as theirs. */
+/**
+ * The scene's facts as a list the writer can edit; every fact the writer types in is marked as
+ * theirs. "Add fact" adds only a fact that is not blank and not already there. A fact emptied or
+ * made to repeat another is removed when focus leaves the facts.
+ */
 function Facts({ meta, onChange }: { meta: SceneMeta; onChange(change: FactsChange): void }) {
-  const list = useRef<HTMLUListElement>(null);
+  const group = useRef<HTMLFieldSetElement>(null);
+  const addField = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState('');
   const [focusIndex, setFocusIndex] = useState<number | null>(null);
   useEffect(() => {
     if (focusIndex === null) return;
-    list.current?.querySelectorAll('input')[focusIndex]?.focus();
+    const fields = group.current?.querySelectorAll<HTMLInputElement>('li input');
+    (fields?.[focusIndex] ?? addField.current)?.focus();
     setFocusIndex(null);
   }, [focusIndex]);
   const { facts } = meta;
+
+  /** The facts with the "Add fact" text added, if it is a new fact. */
+  const withDraft = (): string[] => {
+    const text = draft.trim();
+    return text && !repeats(facts, text) ? [...facts, text] : facts;
+  };
+  const add = () => {
+    const next = withDraft();
+    if (next !== facts) onChange(withFacts(meta, next, { text: next.at(-1)!, index: next.length - 1 }));
+    setDraft('');
+  };
+  const leave = () => {
+    const next = withDraft();
+    const kept = next.filter((f, i) => !isBlank(f) && !repeats(next.slice(0, i), f));
+    const added = next !== facts ? { text: next.at(-1)!, index: kept.length - 1 } : undefined;
+    if (kept.length !== facts.length || kept.some((f, i) => f !== facts[i])) onChange(withFacts(meta, kept, added));
+    setDraft('');
+  };
+  // Remove and Add keep focus where it is, so a click never moves the list under the pointer.
+  const keepFocus = (e: React.MouseEvent) => e.preventDefault();
+
   return (
-    <fieldset className="facts">
+    <fieldset
+      ref={group}
+      className="facts"
+      onBlur={(e) => {
+        if (!group.current?.contains(e.relatedTarget as Node | null)) leave();
+      }}
+    >
       <legend className="lbl">Facts</legend>
       {facts.length === 0 && <p className="muted">No facts yet.</p>}
-      <ul ref={list}>
+      <ul>
         {facts.map((fact, i) => (
           <li key={i}>
             <input
@@ -44,28 +86,41 @@ function Facts({ meta, onChange }: { meta: SceneMeta; onChange(change: FactsChan
               value={fact}
               onChange={(e) => {
                 const text = e.target.value;
-                onChange(withFacts(meta, facts.map((f, j) => (j === i ? text : f)), text));
+                onChange(withFacts(meta, facts.map((f, j) => (j === i ? text : f)), { text, index: i }));
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') addField.current?.focus();
               }}
             />
             <button
               type="button"
               aria-label={`Remove fact ${i + 1}`}
-              onClick={() => onChange(withFacts(meta, facts.filter((_, j) => j !== i)))}
+              onMouseDown={keepFocus}
+              onClick={() => {
+                onChange(withFacts(meta, facts.filter((_, j) => j !== i)));
+                // The next fact, else the one before, else "Add fact".
+                setFocusIndex(i < facts.length - 1 ? i : i - 1 >= 0 ? i - 1 : facts.length);
+              }}
             >
               Remove
             </button>
           </li>
         ))}
       </ul>
-      <button
-        type="button"
-        onClick={() => {
-          onChange(withFacts(meta, [...facts, ''], ''));
-          setFocusIndex(facts.length);
-        }}
-      >
-        Add fact
-      </button>
+      <div className="facts-add">
+        <input
+          ref={addField}
+          aria-label="Add fact"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') add();
+          }}
+        />
+        <button type="button" onMouseDown={keepFocus} onClick={add}>
+          Add
+        </button>
+      </div>
     </fieldset>
   );
 }
@@ -163,7 +218,7 @@ function SceneCard({ meta, onChange }: { meta: SceneMeta | null; onChange(change
               onChange={(e) => onChange({ wordTarget: parseTarget(e.target.value) })}
             />
           </div>
-          <Facts meta={meta} onChange={onChange} />
+          <Facts key={meta.id} meta={meta} onChange={onChange} />
         </form>
       )}
     </>

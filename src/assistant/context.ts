@@ -30,7 +30,10 @@ export interface ContextInput {
 /** Code-point order: the same on every device, unlike a locale-aware comparison. */
 const byCodePoint = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-const titleOf = (meta: SceneMeta): string => meta.title.trim() || T.untitled;
+/** One line: line breaks become single spaces, so a synopsis or fact cannot pass for a heading. */
+const oneLine = (text: string): string => text.replace(/\s*[\r\n]+\s*/g, ' ').trim();
+
+const titleOf = (meta: SceneMeta): string => oneLine(meta.title) || T.untitled;
 
 /** Scenes in manuscript order; scenes not in the binder (trashed) are left out. */
 function inOrder(input: ContextInput): { position: number; scene: ContextScene }[] {
@@ -43,8 +46,8 @@ function inOrder(input: ContextInput): { position: number; scene: ContextScene }
 
 function cardLines(position: number, meta: SceneMeta): string[] {
   const lines = [`## ${T.scene} ${position}: ${titleOf(meta)}`];
-  if (meta.synopsis.trim()) lines.push(`${T.synopsis}: ${meta.synopsis.trim()}`);
-  const facts = meta.facts.map((f) => f.trim()).filter((f) => f !== '');
+  if (oneLine(meta.synopsis)) lines.push(`${T.synopsis}: ${oneLine(meta.synopsis)}`);
+  const facts = meta.facts.map(oneLine).filter((f) => f !== '');
   if (facts.length) lines.push(`${T.facts}:`, ...facts.map((f) => `- ${f}`));
   return lines;
 }
@@ -65,16 +68,19 @@ function bibleBlock(heading: string, entries: BibleEntry[]): string[] {
 
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Whether `name` appears in `text` as a whole word (not inside a longer word), ignoring case. */
+/**
+ * Whether `name` appears in `text` as a whole word (not inside a longer word), ignoring case and
+ * the Unicode form either was typed in. `text` must already be NFC.
+ */
 function mentions(text: string, name: string): boolean {
-  const n = name.trim();
+  const n = name.normalize('NFC').trim();
   if (!n) return false;
   return new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(n)}(?![\\p{L}\\p{N}_])`, 'iu').test(text);
 }
 
 /**
- * The context for a request about the scene being written. `stable` (story bible entries named
- * in the scene, then every other scene's title, synopsis and facts — never their text) goes
+ * The context for a request about the scene being written. `stable` (every other scene's title,
+ * synopsis and facts — never their text — then the story bible entries named in the scene) goes
  * before the cache breakpoint; `scene` (its title, synopsis and full text) goes after it.
  */
 export function buildContext(input: ContextInput): { stable: string[]; scene: string } {
@@ -83,7 +89,7 @@ export function buildContext(input: ContextInput): { stable: string[]; scene: st
   if (!current) throw new Error('The scene being written is not in the manuscript.');
   const { meta, body = '' } = current;
 
-  const said = `${meta.title}\n${meta.synopsis}\n${body}`;
+  const said = `${meta.title}\n${meta.synopsis}\n${body}`.normalize('NFC');
   const named = input.bible.filter((e) => [e.name, ...e.aliases].some((n) => mentions(said, n)));
 
   const cards = ordered.map(({ position, scene }) =>
@@ -91,10 +97,11 @@ export function buildContext(input: ContextInput): { stable: string[]; scene: st
   );
   const others = ordered.length > 1 ? [`# ${T.otherScenes}\n\n${cards.join('\n\n')}`] : [];
 
-  const synopsis = meta.synopsis.trim() ? [`${T.synopsis}: ${meta.synopsis.trim()}`] : [];
+  const synopsis = oneLine(meta.synopsis) ? [`${T.synopsis}: ${oneLine(meta.synopsis)}`] : [];
   const scene = [`# ${T.currentScene}: ${titleOf(meta)}`, ...synopsis, '', body].join('\n');
 
-  return { stable: [...bibleBlock(T.bible, named), ...others], scene };
+  // The bible block goes last: the names used change as the writer types, the other scenes do not.
+  return { stable: [...others, ...bibleBlock(T.bible, named)], scene };
 }
 
 /**
