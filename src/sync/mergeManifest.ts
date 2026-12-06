@@ -14,8 +14,10 @@ export const TRASHED_NOTE = 'A note on the plot grid belongs to a scene that is 
 export interface MergeOptions {
   /**
    * Where a scene's file is on either device: in the manuscript, only in the trash, or nowhere.
-   * Used only to say so when a note belongs to a scene left only in the trash, even if the binder
-   * still has it. Notes are never dropped: those of a scene in no binder and no file are kept.
+   * Used only in sentences: for a note that belongs to a scene left only in the trash, even if the
+   * binder still has it, and for a scene moved on one device and trashed on the other, which the
+   * binder keeps but which is in the trash. Notes are never dropped: those of a scene in no binder
+   * and no file are kept.
    */
   sceneFile?: (sceneId: string) => 'manuscript' | 'trash' | null;
 }
@@ -57,7 +59,9 @@ export function mergeManifest(
     remote: remote.labels === undefined && local.labels !== undefined,
   };
   const labels = mergeLabels(base, local, remote, marksUnknown, clashes);
-  const binder = mergeBinder(base?.binder ?? null, local.binder, remote.binder, clashes, labels, marksUnknown);
+  const { sceneFile } = options;
+  const inTrash = (sceneId: string) => sceneFile?.(sceneId) === 'trash';
+  const binder = mergeBinder(base?.binder ?? null, local.binder, remote.binder, clashes, labels, marksUnknown, inTrash);
   const { plotLines, revived } = mergePlotLines(base, local, remote, clashes);
   const cells = mergeCells(base, local, remote, revived, clashes);
   const beats = mergeBeats(base, local, remote, clashes);
@@ -78,8 +82,7 @@ export function mergeManifest(
   if (labels.list !== undefined) known.labels = labels.list;
 
   const merged = assemble(base, local, remote, known);
-  const { sceneFile } = options;
-  if (base) noteNotesOfTrashedScenes(base, local, remote, merged, (id) => sceneFile?.(id) === 'trash', clashes);
+  if (base) noteNotesOfTrashedScenes(base, local, remote, merged, inTrash, clashes);
   // Several nodes taken out of one removed folder produce the same sentence; say it once.
   return { merged, clashes: [...new Set(clashes)] };
 }
@@ -497,6 +500,7 @@ function mergeBinder(
   clashes: string[],
   labels: LabelMerge,
   marksUnknown: MarksUnknown,
+  inTrash: (sceneId: string) => boolean,
 ): BinderNode[] {
   const B = index(baseTree ?? []);
   const L = index(localTree);
@@ -565,7 +569,11 @@ function mergeBinder(
     nodes.flatMap((n): BinderNode[] => {
       if (keep(n.id)) {
         if (hasBase && B.has(n.id) && !R.has(n.id))
-          clashes.push(`${describe(n.id)} was removed on the other device but changed on this one, so it was kept.`);
+          clashes.push(
+            n.type === 'scene' && inTrash(n.id)
+              ? `${describe(n.id)} was moved on this device but moved to the trash on the other device. It is now in the book’s trash.`
+              : `${describe(n.id)} was removed on the other device but changed on this one, so it was kept.`,
+          );
         if (n.type !== 'folder') return [n];
         return [{ ...folderAttributes(n.id), children: fromLocal(n.children) }];
       }
@@ -654,7 +662,11 @@ function mergeBinder(
       if (via !== null)
         clashes.push(`${describe(via)} was removed on this device. What was put in it on the other device has been kept in its place.`);
       else if (hasBase && B.has(id))
-        clashes.push(`${describe(id)} was removed on this device but changed on the other, so it was kept.`);
+        clashes.push(
+          remoteNode.type === 'scene' && inTrash(id)
+            ? `${describe(id)} was moved on the other device but moved to the trash on this device. It is now in the book’s trash.`
+            : `${describe(id)} was removed on this device but changed on the other, so it was kept.`,
+        );
       const fresh: BinderNode = remoteNode.type === 'folder' ? { ...remoteNode, children: [] } : remoteNode;
       tree = insertNode(tree, parent, indexFor(id, parent, via ?? id), fresh);
       continue;

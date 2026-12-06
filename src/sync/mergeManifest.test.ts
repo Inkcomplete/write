@@ -114,6 +114,26 @@ describe('mergeManifest', () => {
     expect(findNode(merged.binder, 'ch2')!.node).toEqual(f('ch2', [s('s3'), s('s1')], 'Chapter 2'));
   });
 
+  it('a scene moved on one device and moved to the trash on the other is said to be in the trash, whichever side merges', () => {
+    const moved = manifest(moveNode(base.binder, 's1', 'ch2', 1));
+    const trashed = manifest(removeNode(base.binder, 's1').tree);
+    const inTrash = { sceneFile: (id: string) => (id === 's1' ? ('trash' as const) : ('manuscript' as const)) };
+    expect(mergeManifest(base, moved, trashed, inTrash).clashes).toEqual([
+      'A scene in “Chapter 1” was moved on this device but moved to the trash on the other device. It is now in the book’s trash.',
+    ]);
+    expect(mergeManifest(base, trashed, moved, inTrash).clashes).toEqual([
+      'A scene in “Chapter 1” was moved on the other device but moved to the trash on this device. It is now in the book’s trash.',
+    ]);
+    // Its file is still in the manuscript (typed in here, so pushed back): it was kept.
+    const live = { sceneFile: () => 'manuscript' as const };
+    expect(mergeManifest(base, moved, trashed, live).clashes).toEqual([
+      'A scene in “Chapter 1” was removed on the other device but changed on this one, so it was kept.',
+    ]);
+    expect(mergeManifest(base, trashed, moved, live).clashes).toEqual([
+      'A scene in “Chapter 1” was removed on this device but changed on the other, so it was kept.',
+    ]);
+  });
+
   it('a folder removed on one side keeps what the other side added inside it, in the folder’s place', () => {
     const local = manifest(insertNode(base.binder, 'ch2', 1, s('lnew')));
     const remote = manifest(removeNode(base.binder, 'ch2').tree);

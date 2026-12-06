@@ -1181,6 +1181,55 @@ describe('syncEngine', () => {
       expect((await B.store.loadManifest(id)).cells[`${metas[0]!.id}:${line.id}`]).toBe('Owes Kell.');
     });
 
+    it('a scene moved here and trashed on the other device is said to be in the trash, and is', async () => {
+      const { A, B, id, metas, sync } = await twoDevices(3);
+      const ch = await A.store.createFolder(id, null, 'One', 'chapter');
+      await sync(A);
+      await sync(B);
+      await A.store.updateBinder(id, (b) => moveNode(b, metas[0]!.id, ch, 0));
+      await B.store.trash(id, metas[0]!.id);
+      await sync(B);
+      const result = await sync(A);
+      expect(result.clashes).toEqual(['A scene was moved on this device but moved to the trash on the other device. It is now in the book’s trash.']);
+      expect(await binderScenes(A, id)).not.toContain(metas[0]!.id);
+      const paths = (await A.store.listFiles(id)).map((f) => f.path);
+      expect(paths).toContain(`trash/${metas[0]!.id}.md`);
+      expect(paths).not.toContain(`manuscript/${metas[0]!.id}.md`);
+    });
+
+    it('a scene moved out of a section here while the section was removed on the other device is said to be in the trash', async () => {
+      const { A, B, id, metas, sync } = await twoDevices(1);
+      const ch = await A.store.createFolder(id, null, 'One', 'chapter');
+      const sec = await A.store.createFolder(id, ch, 'Storm', 'section');
+      await A.store.updateBinder(id, (b) => moveNode(b, metas[0]!.id, sec, 0));
+      await sync(A);
+      await sync(B);
+      await A.store.updateBinder(id, (b) => moveNode(b, metas[0]!.id, ch, 0));
+      await B.store.trash(id, sec);
+      await sync(B);
+      const result = await sync(A);
+      expect(result.clashes).toContain('A scene in “Storm” was moved on this device but moved to the trash on the other device. It is now in the book’s trash.');
+      expect(await binderScenes(A, id)).not.toContain(metas[0]!.id);
+      expect((await A.store.listFiles(id)).map((f) => f.path)).toContain(`trash/${metas[0]!.id}.md`);
+    });
+
+    it('a scene trashed here and moved on the other device is said to be in the trash, and is', async () => {
+      const { A, B, id, metas, sync } = await twoDevices(3);
+      const ch = await A.store.createFolder(id, null, 'One', 'chapter');
+      await sync(A);
+      await sync(B);
+      await A.store.trash(id, metas[0]!.id);
+      await B.store.updateBinder(id, (b) => moveNode(b, metas[0]!.id, ch, 0));
+      await sync(B);
+      const result = await sync(A);
+      expect(result.clashes).toEqual(['A scene was moved on the other device but moved to the trash on this device. It is now in the book’s trash.']);
+      await sync(A);
+      expect(await binderScenes(A, id)).not.toContain(metas[0]!.id);
+      const paths = (await A.store.listFiles(id)).map((f) => f.path);
+      expect(paths).toContain(`trash/${metas[0]!.id}.md`);
+      expect(paths).not.toContain(`manuscript/${metas[0]!.id}.md`);
+    });
+
     it('a merged project.json whose push failed is pushed on the next pass, not merged and reported again', async () => {
       const { A, B, id, metas, sync, remoteFiles } = await twoDevices();
       const line = await A.store.addPlotLine(id, 'Debt');
