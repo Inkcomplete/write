@@ -1068,3 +1068,161 @@ describe('ProjectStore sync support', () => {
     });
   });
 });
+
+describe('ProjectStore plot grid', () => {
+  async function book() {
+    const { store, name } = await fresh();
+    const m = await store.createProject('P', 'novel');
+    const s1 = await store.createScene(m.id, null, 'One');
+    const s2 = await store.createScene(m.id, null, 'Two');
+    return { store, name, id: m.id, s1: s1.id, s2: s2.id };
+  }
+  const text = async (store: ProjectStore, id: string) => (await store.listFiles(id)).find((f) => f.path === 'project.json')!.text;
+
+  it('addPlotLine appends a line with a new id and returns it', async () => {
+    const { store, id } = await book();
+    const debt = await store.addPlotLine(id, 'The debt');
+    const love = await store.addPlotLine(id, 'Romance');
+    expect(debt.id).toMatch(/^[a-z0-9]{12}$/);
+    expect((await store.loadManifest(id)).plotLines).toEqual([debt, love]);
+    expect(love).toEqual({ id: love.id, title: 'Romance' });
+  });
+
+  it('renamePlotLine renames one line; a line that is gone changes nothing', async () => {
+    const { store, id } = await book();
+    const a = await store.addPlotLine(id, 'A');
+    const b = await store.addPlotLine(id, 'B');
+    await store.renamePlotLine(id, b.id, 'Bee');
+    expect((await store.loadManifest(id)).plotLines).toEqual([a, { id: b.id, title: 'Bee' }]);
+    const before = await text(store, id);
+    await store.renamePlotLine(id, 'nosuchline00', 'X');
+    expect(await text(store, id)).toBe(before);
+  });
+
+  it('movePlotLine moves a line to an index, clamped to the list', async () => {
+    const { store, id } = await book();
+    const [a, b, c] = [await store.addPlotLine(id, 'A'), await store.addPlotLine(id, 'B'), await store.addPlotLine(id, 'C')];
+    await store.movePlotLine(id, c.id, 0);
+    expect((await store.loadManifest(id)).plotLines.map((p) => p.title)).toEqual(['C', 'A', 'B']);
+    await store.movePlotLine(id, c.id, 99);
+    expect((await store.loadManifest(id)).plotLines.map((p) => p.title)).toEqual(['A', 'B', 'C']);
+    await store.movePlotLine(id, a.id, -3);
+    await store.movePlotLine(id, 'nosuchline00', 1);
+    expect((await store.loadManifest(id)).plotLines.map((p) => p.id)).toEqual([a.id, b.id, c.id]);
+  });
+
+  it('setCell trims, stores under sceneId:plotLineId, and an empty text removes the cell', async () => {
+    const { store, id, s1, s2 } = await book();
+    const p = await store.addPlotLine(id, 'Debt');
+    await store.setCell(id, s1, p.id, '  Owes Kell.\n');
+    await store.setCell(id, s2, p.id, 'Pays half.');
+    expect((await store.loadManifest(id)).cells).toEqual({ [`${s1}:${p.id}`]: 'Owes Kell.', [`${s2}:${p.id}`]: 'Pays half.' });
+    await store.setCell(id, s2, p.id, '  \n ');
+    expect((await store.loadManifest(id)).cells).toEqual({ [`${s1}:${p.id}`]: 'Owes Kell.' });
+  });
+
+  it('setCell with the same text writes nothing', async () => {
+    const { store, id, s1 } = await book();
+    const p = await store.addPlotLine(id, 'Debt');
+    await store.setCell(id, s1, p.id, 'Owes Kell.');
+    const rev = (await store.db.files.get([id, 'project.json']))!.localRev;
+    await store.setCell(id, s1, p.id, ' Owes Kell. ');
+    await store.setCell(id, s1, 'nosuchline00', '').catch(() => undefined);
+    expect((await store.db.files.get([id, 'project.json']))!.localRev).toBe(rev);
+  });
+
+  it('setCell on a plot line or a scene that is not in the book throws NotFoundError and writes nothing', async () => {
+    const { store, id, s1 } = await book();
+    const p = await store.addPlotLine(id, 'Debt');
+    const before = await text(store, id);
+    await expect(store.setCell(id, s1, 'nosuchline00', 'x')).rejects.toBeInstanceOf(NotFoundError);
+    await expect(store.setCell(id, 'nosuchscene0', p.id, 'x')).rejects.toBeInstanceOf(NotFoundError);
+    await store.trash(id, s1);
+    const afterTrash = await text(store, id);
+    await expect(store.setCell(id, s1, p.id, 'x')).rejects.toBeInstanceOf(NotFoundError);
+    expect(await text(store, id)).toBe(afterTrash);
+    expect(before).not.toBe(afterTrash);
+  });
+
+  it('removePlotLine removes the line and exactly its cells', async () => {
+    const { store, id, s1, s2 } = await book();
+    const a = await store.addPlotLine(id, 'A');
+    const b = await store.addPlotLine(id, 'B');
+    await store.setCell(id, s1, a.id, 'a1');
+    await store.setCell(id, s2, a.id, 'a2');
+    await store.setCell(id, s1, b.id, 'b1');
+    await store.removePlotLine(id, a.id);
+    const m = await store.loadManifest(id);
+    expect(m.plotLines).toEqual([b]);
+    expect(m.cells).toEqual({ [`${s1}:${b.id}`]: 'b1' });
+  });
+
+  it('setBeatTemplate sets and clears the template and keeps the beats', async () => {
+    const { store, id, s1 } = await book();
+    await store.setBeatTemplate(id, 'three-acts');
+    await store.setBeat(id, s1, 'midpoint');
+    await store.setBeatTemplate(id, 'save-the-cat');
+    expect(await store.loadManifest(id)).toMatchObject({ beatTemplate: 'save-the-cat', beats: { [s1]: 'midpoint' } });
+    await store.setBeatTemplate(id, null);
+    expect(await store.loadManifest(id)).toMatchObject({ beatTemplate: null, beats: { [s1]: 'midpoint' } });
+  });
+
+  it('setBeat sets and clears one scene’s beat; a scene not in the binder throws NotFoundError', async () => {
+    const { store, id, s1, s2 } = await book();
+    expect('beats' in (await store.loadManifest(id))).toBe(false);
+    await store.setBeat(id, s1, 'setup');
+    await store.setBeat(id, s2, 'climax');
+    await store.setBeat(id, s1, null);
+    expect((await store.loadManifest(id)).beats).toEqual({ [s2]: 'climax' });
+    await expect(store.setBeat(id, 'nosuchscene0', 'setup')).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('a book that never set a beat has no beats key in project.json', async () => {
+    const { store, id } = await book();
+    expect(await text(store, id)).not.toContain('beats');
+  });
+
+  it('two store instances on the same database: interleaved changes both land', async () => {
+    const { store, name, id, s1, s2 } = await book();
+    const other = new ProjectStore(name);
+    await other.open();
+    const p = await store.addPlotLine(id, 'Debt');
+    await Promise.all([
+      store.setCell(id, s1, p.id, 'one'),
+      other.setCell(id, s2, p.id, 'two'),
+      store.setBeat(id, s1, 'setup'),
+      other.setBeat(id, s2, 'climax'),
+      other.addPlotLine(id, 'Romance'),
+      store.renamePlotLine(id, p.id, 'The debt'),
+    ]);
+    const m = await store.loadManifest(id);
+    expect(m.cells).toEqual({ [`${s1}:${p.id}`]: 'one', [`${s2}:${p.id}`]: 'two' });
+    expect(m.beats).toEqual({ [s1]: 'setup', [s2]: 'climax' });
+    expect(m.plotLines.map((l) => l.title)).toEqual(['The debt', 'Romance']);
+  });
+
+  it('trashing a scene leaves its cells and beat in project.json; restoring it brings them back', async () => {
+    const { store, id, s1 } = await book();
+    const p = await store.addPlotLine(id, 'Debt');
+    await store.setCell(id, s1, p.id, 'Owes Kell.');
+    await store.setBeat(id, s1, 'setup');
+    const sceneText = (await store.listFiles(id)).find((f) => f.path === `manuscript/${s1}.md`)!.text;
+    await store.trash(id, s1);
+    let m = await store.loadManifest(id);
+    expect(sceneIds(m.binder)).not.toContain(s1);
+    expect(m.cells).toEqual({ [`${s1}:${p.id}`]: 'Owes Kell.' });
+    expect(m.beats).toEqual({ [s1]: 'setup' });
+    // Sync brings it back (edited on another device): it rejoins the binder with its cell and beat.
+    expect(await store.restoreScene(id, `manuscript/${s1}.md`, sceneText, 'r9')).toBe(true);
+    m = await store.loadManifest(id);
+    expect(sceneIds(m.binder)).toContain(s1);
+    expect(m.cells[`${s1}:${p.id}`]).toBe('Owes Kell.');
+    expect(m.beats).toEqual({ [s1]: 'setup' });
+  });
+
+  it('each method on a book that does not exist throws NotFoundError', async () => {
+    const { store } = await fresh();
+    await expect(store.addPlotLine('zzzzzzzzzzzz', 'A')).rejects.toBeInstanceOf(NotFoundError);
+    await expect(store.setBeatTemplate('zzzzzzzzzzzz', null)).rejects.toBeInstanceOf(NotFoundError);
+  });
+});

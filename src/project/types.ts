@@ -18,8 +18,12 @@ export interface Manifest {
   kind: ProjectKind;
   binder: BinderNode[];
   plotLines: PlotLine[];
+  /** Plot grid notes, keyed `cellKey(sceneId, plotLineId)`; never empty or whitespace-only. */
   cells: Record<string, string>;
+  /** A `BeatTemplate` id, or an id from a newer version, which this version treats as none. */
   beatTemplate: string | null;
+  /** Scene id → beat id. Optional: absent until a beat is first set; read it with `beatsOf`. */
+  beats?: Record<string, string>;
 }
 
 export interface SceneMeta {

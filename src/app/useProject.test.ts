@@ -3,6 +3,12 @@ import { setStore } from './store';
 import { resetProject, useProject } from './useProject';
 import { ProjectStore } from '../store/projectStore';
 import type { SceneIndexEntry } from '../store/projectStore';
+import { requestSync } from '../sync/syncScheduler';
+
+vi.mock('../sync/syncScheduler', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../sync/syncScheduler')>()),
+  requestSync: vi.fn(),
+}));
 
 let n = 0;
 let store: ProjectStore;
@@ -228,5 +234,54 @@ describe('useProject', () => {
     expect((await store.loadManifest(pid)).binder.map((n) => n.id)).toEqual([scene, theirs]);
     expect(s().manifest!.binder.map((n) => n.id)).toEqual([scene, theirs]);
     expect(s().failed).toBe(false);
+  });
+
+  describe('plot grid actions', () => {
+    it('each one changes the store, asks for a sync and refreshes the manifest', async () => {
+      await s().load(pid);
+      const scene = (await s().addScene(null))!;
+      const synced = vi.mocked(requestSync);
+      const step = async (action: () => Promise<unknown>) => {
+        synced.mockClear();
+        const result = await action();
+        expect(synced).toHaveBeenCalledWith('edit');
+        expect(s().manifest).toEqual(await store.loadManifest(pid));
+        return result;
+      };
+      const debt = (await step(() => s().addPlotLine('Debt'))) as string;
+      const love = (await step(() => s().addPlotLine('Love'))) as string;
+      expect(s().manifest!.plotLines).toEqual([{ id: debt, title: 'Debt' }, { id: love, title: 'Love' }]);
+      await step(() => s().renamePlotLine(debt, 'The debt'));
+      await step(() => s().movePlotLine(love, 0));
+      expect(s().manifest!.plotLines.map((p) => p.title)).toEqual(['Love', 'The debt']);
+      expect(await step(() => s().setCell(scene, debt, ' Owes Kell. '))).toBe(true);
+      expect(s().manifest!.cells).toEqual({ [`${scene}:${debt}`]: 'Owes Kell.' });
+      await step(() => s().setBeatTemplate('three-acts'));
+      expect(await step(() => s().setBeat(scene, 'midpoint'))).toBe(true);
+      expect(s().manifest).toMatchObject({ beatTemplate: 'three-acts', beats: { [scene]: 'midpoint' } });
+      await step(() => s().removePlotLine(debt));
+      expect(s().manifest!.cells).toEqual({});
+      expect(s().failed).toBe(false);
+    });
+
+    it('a cell or beat for a plot line or scene that is gone resolves false and refreshes, without failing', async () => {
+      await s().load(pid);
+      const scene = (await s().addScene(null))!;
+      const line = (await s().addPlotLine('Debt'))!;
+      await store.removePlotLine(pid, line); // another tab or a sync
+      await store.trash(pid, scene);
+      await expect(s().setCell(scene, line, 'x')).resolves.toBe(false);
+      await expect(s().setBeat(scene, 'setup')).resolves.toBe(false);
+      expect(s().manifest!.plotLines).toEqual([]);
+      expect(s().failed).toBe(false);
+    });
+
+    it('an unexpected failure marks the view failed instead of rejecting', async () => {
+      await s().load(pid);
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(store, 'addPlotLine').mockRejectedValue(new Error('disk'));
+      await expect(s().addPlotLine('Debt')).resolves.toBeNull();
+      expect(s().failed).toBe(true);
+    });
   });
 });

@@ -1,14 +1,15 @@
 import type { Table } from 'dexie';
 import { InkDb } from './db';
 import type { FileRow, ProviderId, SceneIndexRow } from './db';
-import { createManifest, parseManifest, serializeManifest } from '../project/manifest';
+import { beatsOf, cellKey, createManifest, splitCellKey, parseManifest, serializeManifest } from '../project/manifest';
+import type { BeatTemplate } from '../project/beats';
 import { findNode, insertNode, removeNode, sceneIds } from '../project/binder';
 import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { parseSceneFile, serializeSceneFile } from '../project/sceneFile';
 import { countWords } from '../project/wordCount';
 import { newId } from '../project/ids';
 import { BIBLE_TYPES } from '../project/types';
-import type { BibleMeta, BibleType, BinderNode, FolderLevel, Manifest, ProjectKind, SceneMeta, SceneStatus } from '../project/types';
+import type { BibleMeta, BibleType, BinderNode, FolderLevel, Manifest, PlotLine, ProjectKind, SceneMeta, SceneStatus } from '../project/types';
 
 export interface ProjectSummary {
   id: string;
@@ -158,6 +159,92 @@ export class ProjectStore {
       const m = await this.loadManifest(projectId);
       const binder = change(m.binder);
       if (binder !== m.binder) await this.putManifest(projectId, { ...m, binder });
+    });
+  }
+
+  // ---- Plot grid: plot lines, cells and beats in project.json, each change one read-modify-write. ----
+
+  /**
+   * Read-modify-write of the whole manifest in one transaction. `change` is pure; returning the
+   * same object writes nothing.
+   */
+  private async updateManifest(projectId: string, change: (m: Manifest) => Manifest): Promise<void> {
+    await this.tx('rw', [this.db.projects, this.db.files], async () => {
+      const m = await this.loadManifest(projectId);
+      const next = change(m);
+      if (next !== m) await this.putManifest(projectId, next);
+    });
+  }
+
+  async addPlotLine(projectId: string, title: string): Promise<PlotLine> {
+    const line: PlotLine = { id: newId(), title };
+    await this.updateManifest(projectId, (m) => ({ ...m, plotLines: [...m.plotLines, line] }));
+    return line;
+  }
+
+  /** Renames a plot line; a line that is gone (removed on another device) changes nothing. */
+  async renamePlotLine(projectId: string, id: string, title: string): Promise<void> {
+    await this.updateManifest(projectId, (m) =>
+      m.plotLines.some((p) => p.id === id && p.title !== title)
+        ? { ...m, plotLines: m.plotLines.map((p) => (p.id === id ? { ...p, title } : p)) }
+        : m,
+    );
+  }
+
+  /** Moves a plot line to `toIndex` (clamped to the list); a line that is gone changes nothing. */
+  async movePlotLine(projectId: string, id: string, toIndex: number): Promise<void> {
+    await this.updateManifest(projectId, (m) => {
+      const from = m.plotLines.findIndex((p) => p.id === id);
+      const to = Math.max(0, Math.min(m.plotLines.length - 1, Math.trunc(toIndex)));
+      if (from < 0 || from === to) return m;
+      const plotLines = m.plotLines.filter((p) => p.id !== id);
+      plotLines.splice(to, 0, m.plotLines[from]!);
+      return { ...m, plotLines };
+    });
+  }
+
+  /** Removes a plot line and all of its cells. */
+  async removePlotLine(projectId: string, id: string): Promise<void> {
+    await this.updateManifest(projectId, (m) => {
+      if (!m.plotLines.some((p) => p.id === id)) return m;
+      const cells = Object.fromEntries(Object.entries(m.cells).filter(([key]) => splitCellKey(key)?.plotLineId !== id));
+      return { ...m, plotLines: m.plotLines.filter((p) => p.id !== id), cells };
+    });
+  }
+
+  /**
+   * Sets the note where plot line `plotLineId` meets scene `sceneId`, trimmed; an empty text removes
+   * it. Throws NotFoundError (writing nothing) if the plot line or the scene is not in the book;
+   * a trashed scene is not in the binder, and its cells stay in the file untouched.
+   */
+  async setCell(projectId: string, sceneId: string, plotLineId: string, text: string): Promise<void> {
+    const value = text.trim();
+    await this.updateManifest(projectId, (m) => {
+      if (!m.plotLines.some((p) => p.id === plotLineId)) throw new NotFoundError(`Plot line ${plotLineId} not found`);
+      if (!sceneIds(m.binder).includes(sceneId)) throw new NotFoundError(`Scene ${sceneId} not found`);
+      const key = cellKey(sceneId, plotLineId);
+      if ((Object.hasOwn(m.cells, key) ? m.cells[key] : '') === value) return m;
+      const cells = { ...m.cells };
+      if (value) cells[key] = value;
+      else delete cells[key];
+      return { ...m, cells };
+    });
+  }
+
+  /** Chooses the beat template (null for none). The beats set so far are kept (plan D2). */
+  async setBeatTemplate(projectId: string, id: BeatTemplate['id'] | null): Promise<void> {
+    await this.updateManifest(projectId, (m) => (m.beatTemplate === id ? m : { ...m, beatTemplate: id }));
+  }
+
+  /** Sets a scene's beat (null clears it). Throws NotFoundError if the scene is not in the binder. */
+  async setBeat(projectId: string, sceneId: string, beatId: string | null): Promise<void> {
+    await this.updateManifest(projectId, (m) => {
+      if (!sceneIds(m.binder).includes(sceneId)) throw new NotFoundError(`Scene ${sceneId} not found`);
+      const beats = { ...beatsOf(m) };
+      if ((Object.hasOwn(beats, sceneId) ? beats[sceneId] : null) === beatId) return m;
+      if (beatId === null) delete beats[sceneId];
+      else beats[sceneId] = beatId;
+      return { ...m, beats };
     });
   }
 

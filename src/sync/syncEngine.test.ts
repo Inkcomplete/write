@@ -1096,6 +1096,11 @@ async function convergeRun(seed: number): Promise<string | null> {
     return entryOps.get(entryId)!;
   };
   const entryOfPath = (path: string | undefined) => (path && /^(?:bible|trash)\/(.+)\.md$/.exec(path)?.[1]) || null;
+  /** Plot grid notes written and not yet replaced or removed on the device that wrote them. */
+  const liveCells = new Set<string>();
+  const forgetCells = (text: string | undefined) => {
+    for (const t of text?.match(/C\d+_\d+_[AB]/g) ?? []) liveCells.delete(t);
+  };
   let uid = 0;
   const fail = (what: string) => `seed ${seed}: ${what}\n  ${log.slice(-Number(process.env.LOGLINES ?? 25)).join('\n  ')}`;
 
@@ -1103,6 +1108,49 @@ async function convergeRun(seed: number): Promise<string | null> {
     const have = new Set((await d.store.listFiles(id)).map((f) => f.path));
     const scenes = (await binderScenes(d, id)).filter((s) => have.has(scenePath(s)));
     const entries = (await d.store.bibleIndex(id)).map((e) => e.id);
+    if (rand() < 0.25) {
+      // The plot grid: plot lines, cells, the beat template and beats, all in project.json.
+      const m = await d.store.loadManifest(id);
+      const lines = m.plotLines.map((l) => l.id);
+      const p = rand();
+      if (p < 0.15 || !lines.length) {
+        const line = await d.store.addPlotLine(id, `L${uid++}`);
+        log.push(`${tag}${name(d)} plot add ${line.id}`);
+      } else if (p < 0.25) {
+        const line = pick(lines);
+        await d.store.renamePlotLine(id, line, `L${uid++}`);
+        log.push(`${tag}${name(d)} plot rename ${line}`);
+      } else if (p < 0.32) {
+        const line = pick(lines);
+        const to = Math.floor(rand() * lines.length);
+        await d.store.movePlotLine(id, line, to);
+        log.push(`${tag}${name(d)} plot move ${line} ${to}`);
+      } else if (p < 0.4) {
+        const line = pick(lines);
+        for (const [key, text] of Object.entries(m.cells)) if (key.endsWith(`:${line}`)) forgetCells(text);
+        await d.store.removePlotLine(id, line);
+        log.push(`${tag}${name(d)} plot remove ${line}`);
+      } else if (p < 0.8 && scenes.length) {
+        const [sceneId, line] = [pick(scenes), pick(lines)];
+        const key = `${sceneId}:${line}`;
+        const old = m.cells[key];
+        const text = rand() < 0.15 ? '' : `C${seed}_${uid++}_${name(d)}`;
+        await d.store.setCell(id, sceneId, line, text);
+        forgetCells(old);
+        if (text) liveCells.add(text);
+        log.push(`${tag}${name(d)} cell ${key} ${JSON.stringify(old)} -> ${text}`);
+      } else if (p < 0.88) {
+        const template = pick([null, 'three-acts', 'save-the-cat', 'heros-journey'] as const);
+        await d.store.setBeatTemplate(id, template);
+        log.push(`${tag}${name(d)} beat template ${template}`);
+      } else if (scenes.length) {
+        const sceneId = pick(scenes);
+        const beat = pick([null, 'setup', 'midpoint', 'climax']);
+        await d.store.setBeat(id, sceneId, beat);
+        log.push(`${tag}${name(d)} beat ${sceneId} ${beat}`);
+      }
+      return;
+    }
     if (rand() < 0.3) {
       // A story bible entry: created, edited or trashed.
       const b = rand();
@@ -1258,6 +1306,12 @@ async function convergeRun(seed: number): Promise<string | null> {
   if (key([...remoteFiles()].map(([path, f]) => ({ path, text: f.text }))) !== a) return fail('A and remote differ');
   const kept = (await A.store.listFiles(id)).filter((f) => /^(manuscript|bible|trash)\//.test(f.path)).map((f) => f.text).join('\n');
   for (const t of live) if (!kept.includes(t)) return fail(`text lost: ${t}`);
+  // Every plot grid note still live is in a cell, and every cell's plot line is in the book.
+  const manifest = await A.store.loadManifest(id);
+  const cellText = Object.values(manifest.cells).join('\n');
+  for (const t of liveCells) if (!cellText.includes(t)) return fail(`plot note lost: ${t}`);
+  const lineIds = new Set(manifest.plotLines.map((l) => l.id));
+  for (const key of Object.keys(manifest.cells)) if (!lineIds.has(key.split(':')[1]!)) return fail(`cell ${key} has no plot line`);
   return null;
 }
 

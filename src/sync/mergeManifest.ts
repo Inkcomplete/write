@@ -1,10 +1,13 @@
 import type { BinderNode, Manifest, PlotLine } from '../project/types';
 import { findNode, insertNode, removeNode } from '../project/binder';
+import { beatsOf, splitCellKey } from '../project/manifest';
 
 /**
  * Three-way merge of a book's manifest (project.json). Pure: inputs are never mutated.
  * `base` is the last version both devices agreed on (null when unknown).
- * Local wins every real disagreement; each one is reported to the writer in `clashes`.
+ * Local wins every real disagreement, except that a plot grid note changed on both devices keeps
+ * both texts; each one is reported to the writer in `clashes`. Keys this version does not know
+ * (written by a newer version) are kept.
  */
 export function mergeManifest(
   base: Manifest | null,
@@ -27,25 +30,44 @@ export function mergeManifest(
   if (beat.clash) clashes.push('The beat template was changed on both devices. It keeps this device’s choice.');
 
   const binder = mergeBinder(base?.binder ?? null, local.binder, remote.binder, clashes);
-  const plotLines = mergePlotLines(base, local, remote, clashes);
-  const cells = mergeCells(base, local, remote, clashes);
+  const { plotLines, revived } = mergePlotLines(base, local, remote, clashes);
+  const cells = mergeCells(base, local, remote, revived, clashes);
+  const beats = mergeBeats(base, local, remote, clashes);
   // Several nodes taken out of one removed folder produce the same sentence; say it once.
   const uniqueClashes = [...new Set(clashes)];
 
-  return {
-    merged: {
-      formatVersion: local.formatVersion,
-      id: local.id,
-      title: title.value ?? local.title,
-      kind: local.kind,
-      binder,
-      plotLines,
-      cells,
-      beatTemplate: beat.value ?? null,
-    },
-    clashes: uniqueClashes,
+  const known: Record<string, unknown> = {
+    formatVersion: local.formatVersion,
+    id: local.id,
+    title: title.value ?? local.title,
+    kind: local.kind,
+    binder,
+    plotLines,
+    cells,
+    beatTemplate: beat.value ?? null,
   };
+  // An optional key is written only once a book uses it (absent means empty).
+  if ('beats' in local || 'beats' in remote || Object.keys(beats).length) known.beats = beats;
+
+  return { merged: assemble(local, remote, known), clashes: uniqueClashes };
 }
+
+/**
+ * The merged manifest in local's key order, then remote's, then any other known key. A key this
+ * version does not know (written by a newer version) is kept: local's value, else remote's.
+ */
+function assemble(local: Manifest, remote: Manifest, known: Record<string, unknown>): Manifest {
+  const out: Record<string, unknown> = {};
+  const l = local as unknown as Record<string, unknown>;
+  const r = remote as unknown as Record<string, unknown>;
+  for (const key of new Set([...Object.keys(l), ...Object.keys(r), ...Object.keys(known)])) {
+    if (Object.hasOwn(known, key)) out[key] = known[key];
+    else if (!KNOWN_KEYS.has(key)) out[key] = Object.hasOwn(l, key) ? l[key] : r[key];
+  }
+  return out as unknown as Manifest;
+}
+
+const KNOWN_KEYS = new Set(['formatVersion', 'id', 'title', 'kind', 'binder', 'plotLines', 'cells', 'beatTemplate', 'beats']);
 
 /** `undefined` means absent. On a real disagreement local wins, unless local removed what remote changed. */
 function merge3<T>(hasBase: boolean, b: T | undefined, l: T | undefined, r: T | undefined): { value: T | undefined; clash: boolean } {
@@ -60,37 +82,134 @@ function merge3<T>(hasBase: boolean, b: T | undefined, l: T | undefined, r: T | 
   return { value: l === undefined ? r : l, clash: true };
 }
 
-function mergePlotLines(base: Manifest | null, local: Manifest, remote: Manifest, clashes: string[]): PlotLine[] {
-  const titles = (m: Manifest | null) => new Map((m?.plotLines ?? []).map((p) => [p.id, p.title]));
-  const [b, l, r] = [titles(base), titles(local), titles(remote)];
-  const order = [...local.plotLines.map((p) => p.id), ...remote.plotLines.map((p) => p.id).filter((id) => !l.has(id))];
-  const out: PlotLine[] = [];
-  for (const id of order) {
-    const res = merge3(base !== null, b.get(id), l.get(id), r.get(id));
-    if (res.clash) {
-      const name = b.get(id) ?? l.get(id) ?? r.get(id);
-      if (l.get(id) === undefined) clashes.push(`Plot line “${name}” was removed on this device but renamed on the other, so it was kept.`);
-      else if (r.get(id) === undefined) clashes.push(`Plot line “${name}” was removed on the other device but renamed on this one, so it was kept.`);
-      else clashes.push(`Plot line “${name}” was renamed on both devices. It keeps this device’s name, “${l.get(id)}”.`);
-    }
-    if (res.value !== undefined) out.push({ id, title: res.value });
+/** Plot line ids with a cell that `side` added or changed since `base` (a cleared cell does not count). */
+function linesWithChangedCells(base: Manifest | null, side: Manifest): Set<string> {
+  const out = new Set<string>();
+  for (const [key, text] of Object.entries(side.cells)) {
+    const line = splitCellKey(key)?.plotLineId ?? null;
+    if (line !== null && (base === null || own(base.cells, key) !== text)) out.add(line);
   }
   return out;
 }
 
-function mergeCells(base: Manifest | null, local: Manifest, remote: Manifest, clashes: string[]): Record<string, string> {
+/**
+ * Two orders of plot line ids as one: `primary` as it is, then each id only `secondary` has,
+ * placed after the id it follows there (or first, if it leads).
+ */
+function mergeOrder(primary: string[], secondary: string[]): string[] {
+  const out = [...primary];
+  secondary.forEach((id, i) => {
+    if (out.includes(id)) return;
+    let at = 0;
+    for (let j = i - 1; j >= 0; j--) {
+      const before = out.indexOf(secondary[j]!);
+      if (before >= 0) {
+        at = before + 1;
+        break;
+      }
+    }
+    out.splice(at, 0, id);
+  });
+  return out;
+}
+
+/**
+ * Plot lines merge per id (titles with the three-way rule). The order is local's, unless only
+ * remote reordered the lines both kept. A line removed on one side while the other side renamed it,
+ * or added or changed one of its notes, is kept (`revived`), so no note is left without its line.
+ */
+function mergePlotLines(
+  base: Manifest | null,
+  local: Manifest,
+  remote: Manifest,
+  clashes: string[],
+): { plotLines: PlotLine[]; revived: Map<string, 'local' | 'remote'> } {
+  const titles = (m: Manifest | null) => new Map((m?.plotLines ?? []).map((p) => [p.id, p.title]));
+  const [b, l, r] = [titles(base), titles(local), titles(remote)];
+  const ids = (m: Manifest) => m.plotLines.map((p) => p.id);
+  const shared = (m: Manifest) => ids(m).filter((id) => b.has(id) && l.has(id) && r.has(id)).join();
+  const reordered = (m: Manifest) => base !== null && shared(m) !== shared(base);
+  const order = reordered(local) || !reordered(remote) ? mergeOrder(ids(local), ids(remote)) : mergeOrder(ids(remote), ids(local));
+
+  const changedCells = { local: linesWithChangedCells(base, local), remote: linesWithChangedCells(base, remote) };
+  /** Lines kept although one side removed them, with the side that removed them. */
+  const revived = new Map<string, 'local' | 'remote'>();
+  const out: PlotLine[] = [];
+  for (const id of order) {
+    const res = merge3(base !== null, b.get(id), l.get(id), r.get(id));
+    const name = b.get(id) ?? l.get(id) ?? r.get(id);
+    if (res.clash) {
+      if (l.get(id) === undefined) clashes.push(`Plot line “${name}” was removed on this device but renamed on the other, so it was kept.`);
+      else if (r.get(id) === undefined) clashes.push(`Plot line “${name}” was removed on the other device but renamed on this one, so it was kept.`);
+      else clashes.push(`Plot line “${name}” was renamed on both devices. It keeps this device’s name, “${l.get(id)}”.`);
+    }
+    let title = res.value;
+    if (title === undefined && !l.has(id) && changedCells.remote.has(id)) {
+      title = r.get(id);
+      clashes.push(`Plot line “${name}” was removed on this device but a note in it was changed on the other, so it was kept.`);
+    } else if (title === undefined && !r.has(id) && changedCells.local.has(id)) {
+      title = l.get(id);
+      clashes.push(`Plot line “${name}” was removed on the other device but a note in it was changed on this one, so it was kept.`);
+    }
+    // A line kept although one side removed it is kept whole.
+    if (title !== undefined && b.has(id) && !l.has(id)) revived.set(id, 'local');
+    else if (title !== undefined && b.has(id) && !r.has(id)) revived.set(id, 'remote');
+    if (title !== undefined) out.push({ id, title });
+  }
+  return { plotLines: out, revived };
+}
+
+/**
+ * Cells merge per key with the three-way rule. A note changed on both devices keeps both texts:
+ * the one that holds the other, else this device's, a blank line, then the other's. The notes of
+ * a revived plot line that its remover deleted come back as the other side has them.
+ */
+function mergeCells(
+  base: Manifest | null,
+  local: Manifest,
+  remote: Manifest,
+  revived: Map<string, 'local' | 'remote'>,
+  clashes: string[],
+): Record<string, string> {
   const keys = [...new Set([...Object.keys(local.cells), ...Object.keys(remote.cells)])];
   const out: Record<string, string> = {};
   for (const key of keys) {
-    const l = own(local.cells, key);
-    const r = own(remote.cells, key);
-    const res = merge3(base !== null, base ? own(base.cells, key) : undefined, l, r);
+    const b = base ? own(base.cells, key) : undefined;
+    const line = splitCellKey(key)?.plotLineId;
+    const remover = line === undefined ? undefined : revived.get(line);
+    let l = own(local.cells, key);
+    let r = own(remote.cells, key);
+    if (remover === 'local' && l === undefined) l = b;
+    if (remover === 'remote' && r === undefined) r = b;
+    const res = merge3(base !== null, b, l, r);
+    let value = res.value;
     if (res.clash) {
       if (l === undefined) clashes.push('A note on the plot grid was removed on this device but changed on the other, so it was kept.');
       else if (r === undefined) clashes.push('A note on the plot grid was removed on the other device but changed on this one, so it was kept.');
-      else clashes.push('A note on the plot grid was changed on both devices. This device’s version is kept.');
+      else {
+        value = l.includes(r) ? l : r.includes(l) ? r : `${l}\n\n${r}`;
+        clashes.push('A note on the plot grid was changed on both devices. It now holds both versions.');
+      }
     }
-    if (res.value !== undefined) out[key] = res.value;
+    if (value !== undefined) out[key] = value;
+  }
+  return out;
+}
+
+/** Beats merge per scene id with the three-way rule; on a real clash this device's choice is kept. */
+function mergeBeats(base: Manifest | null, local: Manifest, remote: Manifest, clashes: string[]): Record<string, string> {
+  const [b, l, r] = [base ? beatsOf(base) : {}, beatsOf(local), beatsOf(remote)];
+  const out: Record<string, string> = {};
+  for (const sceneId of new Set([...Object.keys(l), ...Object.keys(r)])) {
+    const lv = own(l, sceneId);
+    const rv = own(r, sceneId);
+    const res = merge3(base !== null, own(b, sceneId), lv, rv);
+    if (res.clash) {
+      if (lv === undefined) clashes.push('A scene’s beat was cleared on this device but changed on the other, so it was kept.');
+      else if (rv === undefined) clashes.push('A scene’s beat was cleared on the other device but changed on this one, so it was kept.');
+      else clashes.push('A scene’s beat was changed on both devices. This device’s choice is kept.');
+    }
+    if (res.value !== undefined) out[sceneId] = res.value;
   }
   return out;
 }

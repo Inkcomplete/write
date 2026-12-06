@@ -6,6 +6,7 @@ import { findNode, moveNode } from '../project/binder';
 import type { BibleMeta, BibleType, BinderNode, FolderLevel, Manifest, SceneMeta } from '../project/types';
 import { defaultEntryTitle } from './bibleLabels';
 import { requestSync } from '../sync/syncScheduler';
+import type { BeatTemplate } from '../project/beats';
 
 export interface OpenScene {
   meta: SceneMeta;
@@ -75,6 +76,22 @@ export interface ProjectState {
   saveScene(meta: SceneMeta, body: string, projectId?: string): Promise<boolean>;
   /** As saveScene, for a story bible entry. */
   saveBibleEntry(meta: BibleMeta, body: string, projectId?: string): Promise<boolean>;
+  // Plot grid. Each runs one store read-modify-write, asks for a sync and refreshes the manifest.
+  /** Appends a plot line; resolves its id (null on failure). */
+  addPlotLine(title: string): Promise<string | null>;
+  /** Renames a plot line; one that is gone (removed by another tab or a sync) is left alone. */
+  renamePlotLine(id: string, title: string): Promise<void>;
+  movePlotLine(id: string, toIndex: number): Promise<void>;
+  /** Removes a plot line and all its cells. */
+  removePlotLine(id: string): Promise<void>;
+  /**
+   * Sets a cell (trimmed; empty removes it). Resolves false, changing nothing, when the plot line
+   * or the scene is no longer in the book.
+   */
+  setCell(sceneId: string, plotLineId: string, text: string): Promise<boolean>;
+  setBeatTemplate(id: BeatTemplate['id'] | null): Promise<void>;
+  /** Sets a scene's beat (null clears it). Resolves false when the scene is no longer in the binder. */
+  setBeat(sceneId: string, beatId: string | null): Promise<boolean>;
 }
 
 const initial = {
@@ -126,6 +143,26 @@ export const useProject = create<ProjectState>()((set, get) => {
   const isBibleOpen = (projectId: string, id: string) => get().manifest?.id === projectId && get().openBibleId === id;
   const same = (a: { meta: object; body: string } | null, b: { meta: object; body: string }) =>
     !!a && a.body === b.body && JSON.stringify(a.meta) === JSON.stringify(b.meta);
+
+  /**
+   * Runs a change to the loaded book's manifest, then asks for a sync and refreshes. Resolves the
+   * change's result, false when its plot line or scene is gone (NotFoundError), or null when it
+   * failed unexpectedly (shown, not thrown).
+   */
+  const changeBook = async <T>(change: (projectId: string) => Promise<T>): Promise<T | false | null> =>
+    guard(async () => {
+      const projectId = pid();
+      let result: T | false;
+      try {
+        result = await change(projectId);
+      } catch (e) {
+        if (!(e instanceof NotFoundError)) throw e;
+        result = false;
+      }
+      changed();
+      await refresh(projectId);
+      return result;
+    });
 
   /** Runs an action; an unexpected failure is shown rather than thrown. */
   const guard = async <T>(action: () => Promise<T>): Promise<T | null> => {
@@ -342,6 +379,35 @@ export const useProject = create<ProjectState>()((set, get) => {
       }
       await guard(() => refresh(projectId));
       return true;
+    },
+
+    async addPlotLine(title) {
+      const line = await changeBook((projectId) => getStore().addPlotLine(projectId, title));
+      return line ? line.id : null;
+    },
+
+    async renamePlotLine(id, title) {
+      await changeBook((projectId) => getStore().renamePlotLine(projectId, id, title));
+    },
+
+    async movePlotLine(id, toIndex) {
+      await changeBook((projectId) => getStore().movePlotLine(projectId, id, toIndex));
+    },
+
+    async removePlotLine(id) {
+      await changeBook((projectId) => getStore().removePlotLine(projectId, id));
+    },
+
+    async setCell(sceneId, plotLineId, text) {
+      return (await changeBook((projectId) => getStore().setCell(projectId, sceneId, plotLineId, text).then(() => true))) === true;
+    },
+
+    async setBeatTemplate(id) {
+      await changeBook((projectId) => getStore().setBeatTemplate(projectId, id));
+    },
+
+    async setBeat(sceneId, beatId) {
+      return (await changeBook((projectId) => getStore().setBeat(projectId, sceneId, beatId).then(() => true))) === true;
     },
   };
 });
