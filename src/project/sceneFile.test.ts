@@ -123,5 +123,19 @@ describe('scene file', () => {
       expect(sceneLabels(meta)).toEqual([]);
       expect(sceneDone(meta)).toBe(false);
     });
+
+    it('a value this version cannot read is written back untouched, not deleted', () => {
+      const original = `---\nlabels:\n  - id: x\n    colour: teal\ndone: "yes"\n${serializeSceneFile(baseMeta, 'B').slice(4)}`;
+      const { meta, body } = parseSceneFile(original);
+      const again = parseSceneFile(serializeSceneFile({ ...meta, title: 'Edited' }, body));
+      expect(again.meta.extra).toEqual({ labels: [{ id: 'x', colour: 'teal' }], done: 'yes' });
+      expect(again.meta.title).toBe('Edited');
+    });
+
+    it('a readable label list replaces an unreadable one', () => {
+      const { meta } = parseSceneFile(serializeSceneFile({ ...baseMeta, labels: ['a'], extra: { labels: 3 } }, ''));
+      expect(meta.labels).toEqual(['a']);
+      expect(meta.extra).toBeUndefined();
+    });
   });
 });

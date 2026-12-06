@@ -43,6 +43,12 @@ const entry = (sceneId: string) => JSON.parse(localStorage.getItem(keyFor(sceneI
 const later = (iso: string, ms: number) => new Date(Date.parse(iso) + ms).toISOString();
 
 describe('unsaved journal: labels and the complete mark', () => {
+  it('a value this version cannot read stays in extra, untouched', () => {
+    journalEdit(pid, { ...meta, extra: { labels: 3, done: 'yes' } }, 'Typed.', 1);
+    const back = journalEntry(pid, meta.id)!;
+    expect(back.meta.extra).toEqual({ labels: 3, done: 'yes' });
+  });
+
   it('a scene record keeps its labels and complete mark, read back as they were', () => {
     journalEdit(pid, { ...meta, labels: ['rework'], done: true }, 'Typed.', 1);
     const back = journalEntry(pid, meta.id)!;

@@ -90,10 +90,12 @@ export function serializeSceneFile(meta: SceneMeta, body: string): string {
   const { id, title, synopsis, status, pov, place, wordTarget, updated, extra } = meta;
   const facts = meta.facts.filter((f) => f.trim() !== '');
   const factsEdited = meta.factsEdited.filter((f) => f.trim() !== '');
-  const front: Record<string, unknown> = { ...extra, id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited };
-  delete front.labels;
-  delete front.done;
+  // A labels or done value this version cannot read sits in `extra` and is written back untouched.
+  const { labels: oldLabels, done: oldDone, ...others } = extra ?? {};
+  const front: Record<string, unknown> = { ...others, id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited };
   if (sceneLabels(meta).length) front.labels = sceneLabels(meta);
+  else if (oldLabels !== undefined && !isLabelList(oldLabels)) front.labels = oldLabels;
   if (sceneDone(meta)) front.done = true;
+  else if (oldDone !== undefined && typeof oldDone !== 'boolean') front.done = oldDone;
   return `---\n${stringify(front)}---\n${body}`;
 }

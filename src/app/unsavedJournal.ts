@@ -130,7 +130,10 @@ function withMarks(meta: SceneMeta): SceneMeta {
   if (labels.length) out.labels = labels;
   if (done) out.done = true;
   if (extra) {
-    const { labels: _l, done: _d, ...others } = extra;
+    // Only a value this version can read moves to a field; one it cannot read stays in extra.
+    const { labels: oldLabels, done: oldDone, ...others } = extra;
+    if (oldLabels !== undefined && !isLabelList(oldLabels)) others.labels = oldLabels;
+    if (oldDone !== undefined && typeof oldDone !== 'boolean') others.done = oldDone;
     if (Object.keys(others).length) out.extra = others;
   }
   return out;
