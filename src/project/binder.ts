@@ -88,3 +88,30 @@ export function sceneNumber(tree: BinderNode[], sceneId: string): { chapter: num
   };
   return walk(tree, null);
 }
+
+/** "<chapter>.<scene>", or "<scene>" outside a chapter. The one place numbers are written (corkboard, plot grid). */
+export function formatSceneNumber(tree: BinderNode[], sceneId: string): string | null {
+  const n = sceneNumber(tree, sceneId);
+  if (!n) return null;
+  return n.chapter === null ? String(n.scene) : `${n.chapter}.${n.scene}`;
+}
+
+/** 1-based order of a folder among folders of its level across the tree; null when it has no level. */
+export function folderNumber(tree: BinderNode[], folderId: string): number | null {
+  let count = 0;
+  let level: string | undefined;
+  const walk = (nodes: BinderNode[]): number | null => {
+    for (const n of nodes) {
+      if (n.type !== 'folder') continue;
+      if (n.level && n.level === level) count++;
+      if (n.id === folderId) return n.level ? count : null;
+      const hit = walk(n.children);
+      if (hit !== null) return hit;
+    }
+    return null;
+  };
+  const found = findNode(tree, folderId)?.node;
+  if (!found || found.type !== 'folder' || !found.level) return null;
+  level = found.level;
+  return walk(tree);
+}

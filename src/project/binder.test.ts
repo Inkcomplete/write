@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BinderNode } from './types';
-import { findNode, insertNode, moveNode, removeNode, sceneIds, sceneNumber } from './binder';
+import { findNode, insertNode, moveNode, removeNode, sceneIds, sceneNumber, formatSceneNumber, folderNumber } from './binder';
 import { countWords } from './wordCount';
 
 const s = (id: string): BinderNode => ({ id, type: 'scene' });
@@ -82,5 +82,18 @@ describe('countWords', () => {
     expect(countWords("Mara's eyes — grey.")).toBe(3);
     expect(countWords('A **well-known** *thing*')).toBe(3);
     expect(countWords('')).toBe(0);
+  });
+  it('formatSceneNumber writes "<chapter>.<scene>", or "<scene>" outside a chapter', () => {
+    expect(formatSceneNumber(tree, 's2')).toBe('1.2');
+    expect(formatSceneNumber(tree, 's3')).toBe('2.1');
+    expect(formatSceneNumber(tree, 's4')).toBe('3.1');
+    expect(formatSceneNumber(tree, 's5')).toBe('1');
+    expect(formatSceneNumber(tree, 'nope')).toBeNull();
+  });
+  it('folderNumber counts folders per level in manuscript order', () => {
+    expect(folderNumber(tree, 'act2')).toBe(2);
+    expect(folderNumber(tree, 'ch3')).toBe(3);
+    expect(folderNumber(tree, 'nope')).toBeNull();
+    expect(folderNumber([{ id: 'x', type: 'folder', title: 'x', children: [] }], 'x')).toBeNull();
   });
 });

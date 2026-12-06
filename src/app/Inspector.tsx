@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { SCENE_STATUSES } from '../project/types';
 import type { SceneMeta, SceneStatus } from '../project/types';
 
-const STATUS_LABELS: Record<SceneStatus, string> = {
+export const STATUS_LABELS: Record<SceneStatus, string> = {
   'to-write': 'To write',
   outline: 'Outline',
   'first-draft': 'First draft',

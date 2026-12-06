@@ -362,6 +362,32 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 }
 .view-tabs a:hover { background: var(--hover); color: var(--fg); }
 .view-tabs a[aria-current='page'] { border-bottom-color: var(--accent); color: var(--fg); }
+/* ---------- Corkboard ---------- */
+.corkboard { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 1280px; margin: 0 auto; min-width: 0; }
+.cork-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.cork-hint, .cork-empty, .cork-empty-group { color: var(--muted); }
+.cork-group { display: flex; flex-direction: column; gap: 10px; padding: 10px; border: 1px dashed transparent; border-radius: var(--radius-lg); }
+.cork-group.drop-target { border-color: var(--accent); }
+.cork-group h3 { font-size: var(--text-lg); line-height: 1.3; overflow-wrap: anywhere; }
+.cork-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.cork-card { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.cork-card.dragging { z-index: 5; box-shadow: var(--shadow-pop); opacity: 0.9; }
+.cork-card.drop-target { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cork-card:has(.cork-menu) { z-index: 4; }
+.cork-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cork-number { font-size: var(--text-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
+.cork-status { font-size: var(--text-xs); padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-strong); white-space: nowrap; }
+.cork-title { font-weight: 600; font-size: var(--text-lg); line-height: 1.3; overflow-wrap: anywhere; }
+.cork-synopsis { font-size: var(--text-md); color: var(--fg-soft); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.cork-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: var(--text-sm); color: var(--muted); margin-top: auto; }
+.cork-card-actions { display: flex; align-items: center; gap: 8px; }
+.cork-handle { min-width: var(--control); padding: 0; cursor: grab; touch-action: none; }
+.cork-menu { position: absolute; right: 8px; bottom: 8px; transform: translateY(100%); display: flex; flex-direction: column; gap: 4px; min-width: 180px; max-width: calc(100vw - 48px); padding: 6px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-pop); }
+.cork-menu button { justify-content: flex-start; white-space: normal; text-align: left; }
+@media (max-width: 760px) {
+  .cork-grid { grid-template-columns: 1fr; }
+  .cork-group { padding: 6px 0; }
+}
 .view-pane { flex: 1; padding: 24px 20px; }
 .topbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .topbar-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }

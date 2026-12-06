@@ -3,6 +3,7 @@ import TopBar from './TopBar';
 import Binder from './Binder';
 import Inspector, { editingFacts, rememberTab, rememberedTab, tabPanelId, type InspectorTab } from './Inspector';
 import AssistantPanel, { AssistantGate } from './AssistantPanel';
+import Corkboard from './Corkboard';
 import ConflictView from './ConflictView';
 import { BookStorage } from './StorageView';
 import { useBookSync } from './bookSync';
@@ -329,9 +330,13 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
             Could not save your last changes on this device.
           </p>
         )}
-        <main className="view-pane">
-          <h2>{view === 'corkboard' ? 'Corkboard' : 'Plot grid'}</h2>
-        </main>
+        {view === 'corkboard' ? (
+          <Corkboard projectId={projectId} binder={manifest.binder} index={index} />
+        ) : (
+          <main className="view-pane">
+            <h2>Plot grid</h2>
+          </main>
+        )}
       </div>
     );
   }
