@@ -619,6 +619,31 @@ describe('ScriptEditor: paste and drop keep every character (review I1)', () => 
     expect(shown(box)).toEqual([['character', 'BOB'], ['dialogue', 'Hello @bob'], ['dialogue', '.5 later']]);
     expect(onChange).toHaveBeenLastCalledWith('BOB\nHello @bob\n.5 later\n');
   });
+
+  /** Drags the selection a..b inside the editor and drops it at `at`, as ProseMirror's own drop handler does. */
+  function dragDrop(editor: Editor, a: [number, number], b: [number, number], at: [number, number]) {
+    selectLines(editor, ...a, ...b);
+    act(() => {
+      const view = editor.view as typeof editor.view & { dragging: unknown };
+      let pos = 0;
+      for (let k = 0; k < at[0]; k++) pos += editor.state.doc.child(k).nodeSize;
+      view.dragging = { slice: view.state.selection.content(), move: true };
+      view.posAtCoords = () => ({ pos: pos + 1 + at[1], inside: -1, affinity: 0 });
+      const event = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: { getData: () => '', types: [], files: [] } });
+      view.dom.dispatchEvent(event);
+    });
+  }
+
+  it('a piece of a line dragged inside the editor brings no hidden mark of the line it came from (final wave)', async () => {
+    const { editor, box, onChange } = await setup('Rain falls.\n\n@MARA\nHi.\n\nSun.\n');
+    expect(shown(box)[1]).toEqual(['character', 'MARA']);
+    // "falls." and the "MA" of "@MARA" (whose "@" the screen hides), dropped at the start of "Sun."
+    dragDrop(editor, [0, 5], [1, 2], [3, 0]);
+    const saved = onChange.mock.lastCall![0] as string;
+    expect(saved).not.toContain('@');
+    expect(shown(box).map(([, t]) => t).join('|')).toBe(saved.split(/\n+/).filter(Boolean).join('|'));
+  });
 });
 
 describe('ScriptEditor: keys and selections (review I2, M2, M7)', () => {

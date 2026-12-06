@@ -833,6 +833,23 @@ export function textSlice(schema: Schema, text: string, ending: string): Slice {
 }
 
 /**
+ * A slice of the editor's own lines moved by drag and drop. Its first and last pieces can be parts of
+ * lines that still carry their whole line's reading (origin), which would put that line's hidden
+ * mark into the line they land in: they are made plain text, read from what they show (as a paste
+ * of the editor's own copy joins them, ruling P5). Whole lines between keep their bytes.
+ */
+export function droppedSlice(slice: Slice): Slice {
+  const n = slice.content.childCount;
+  if (n === 0 || (slice.openStart === 0 && slice.openEnd === 0)) return slice;
+  const nodes: PMNode[] = [];
+  slice.content.forEach((node, _offset, i) => {
+    const edge = node.type.name === 'line' && ((i === 0 && slice.openStart > 0) || (i === n - 1 && slice.openEnd > 0));
+    nodes.push(edge ? node.type.create(derivedAttrs(node.attrs.gap as string | null), node.content) : node);
+  });
+  return new Slice(Fragment.from(nodes), slice.openStart, slice.openEnd);
+}
+
+/**
  * Which side of its mark a line's last edit was on, for derivedBytes: 'shown' when the edit changed
  * the text just before the mark (deleting "ü" from "ü@nïcödé" makes "@" a mark: the writer saw that
  * character there), 'after' when it changed the text just after it. What the writer types at the

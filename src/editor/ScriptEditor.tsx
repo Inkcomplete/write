@@ -19,6 +19,7 @@ import {
   deleteTransaction,
   docEnding,
   docText,
+  droppedSlice,
   enterTransaction,
   insertLines,
   lineTypes,
@@ -213,6 +214,8 @@ const ScriptKeys = Extension.create({
             view.dispatch(insertLines(view.state, own ? ownPasted(own, ending) : pastedLines(text, ending)));
             return true;
           },
+          // (a paste never uses the slice: handlePaste reads the clipboard; a drag inside the editor does)
+          transformPasted: (slice) => droppedSlice(slice),
           clipboardTextSerializer: (_slice, view) => copiedLines(view.state).text,
           clipboardTextParser: (text, _context, _plain, view) => textSlice(view.state.schema, text, docEnding(view.state.doc)),
         },
