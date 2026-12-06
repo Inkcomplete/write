@@ -290,13 +290,18 @@ async function onePass(s: Session): Promise<void> {
   /** The writer has typed in the scene (or entry) since this pass began, or has typed text not yet stored. */
   const typedIn = (id: string) => lastEditSeq(projectId, id) > startCount || hasPendingSave(projectId, id);
   const busy = (id: string) => typedIn(id) || journalHas(projectId, id);
-  const guarded = (file: OpenableFile) => file.id === openFileOf(projectId, file.kind) || busy(file.id);
+  /**
+   * The open or typed-in scene (or entry). For a scene, only its own file: a twin of the other
+   * extension (F22) goes straight to the store and never reaches the editor or the draft.
+   */
+  const guarded = async (file: OpenableFile) =>
+    (file.id === openFileOf(projectId, file.kind) || busy(file.id)) && (file.kind === 'bible' || (await store.isSceneFile(projectId, file.path)));
 
   // The engine sees the store through this view, so the pass can settle what it does to guarded files.
   const watched: ProjectStore = Object.create(store);
   watched.applyPull = async (pid, path, text, remoteRev, expectedLocalRev) => {
     const file = fileOf(path);
-    if (!file || !guarded(file)) return store.applyPull(pid, path, text, remoteRev, expectedLocalRev);
+    if (!file || !(await guarded(file))) return store.applyPull(pid, path, text, remoteRev, expectedLocalRev);
     const baseRev = (await syncRow(store, pid, path))?.remoteRev ?? null;
     const applied = await store.applyPull(pid, path, text, remoteRev, expectedLocalRev);
     // At once, not when the pass ends: the editor must never hold older text over a clean pulled row.
@@ -305,7 +310,7 @@ async function onePass(s: Session): Promise<void> {
   };
   watched.saveMergedScene = async (pid, path, text, expectedLocalRev, remoteRev) => {
     const file = fileOf(path);
-    if (!file || !guarded(file)) return store.saveMergedScene(pid, path, text, expectedLocalRev, remoteRev);
+    if (!file || !(await guarded(file))) return store.saveMergedScene(pid, path, text, expectedLocalRev, remoteRev);
     // Another tab's unsaved words for this scene: leave it for a later pass (they reach the store first).
     if (!typedIn(file.id) && journalHas(projectId, file.id)) return false;
     // Typed in and then left (a pending save for a scene that is not open): the save would overwrite
@@ -329,7 +334,7 @@ async function onePass(s: Session): Promise<void> {
   };
   watched.applyRemoteDelete = async (pid, path, expectedLocalRev) => {
     const file = fileOf(path);
-    if (!file || !guarded(file)) return store.applyRemoteDelete(pid, path, expectedLocalRev);
+    if (!file || !(await guarded(file))) return store.applyRemoteDelete(pid, path, expectedLocalRev);
     const { kind, id } = file;
     // Trashed on another device while typed in here: keep it; the edit is pushed back next pass.
     if (busy(id)) return false;

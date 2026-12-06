@@ -605,6 +605,32 @@ describe('syncEngine with a screenplay', () => {
       expect(A.provider.removes).toBe(0);
     });
 
+    it('format 2 is refused exactly as today’s app refuses it, whenever it is not a screenplay: a pass, openRemoteProject and importZip', async () => {
+      // Today's app (4082c3f) refuses every formatVersion above 1 with UnsupportedVersionError; the
+      // new code keeps that answer for a format 2 book that is not a screenplay, so the path below
+      // is the one an older device takes for a screenplay.
+      const { A, id, metas, sync, remoteFiles } = await twoDevices(2, 'novel');
+      const asNewer = { ...(await A.store.loadManifest(id)), formatVersion: 2, binder: [] };
+      remoteFiles().set('project.json', { text: JSON.stringify(asNewer), revision: 'x2', modified: '' });
+      remoteFiles().delete(`manuscript/${metas[0]!.id}.md`);
+      const before = sorted(await A.store.listFiles(id));
+      expect(await sync(A)).toMatchObject({ pulled: 0, problem: 'remote-format' }); // push-only: the scene removed by hand is pushed again
+      expect(sorted(await A.store.listFiles(id))).toEqual(before);
+      expect(A.provider.removes).toBe(0);
+
+      const backing: MemoryBacking = new Map();
+      const C = await device(backing);
+      await C.provider.connect();
+      const ref = await C.provider.createProject('Newer');
+      const m = { formatVersion: 2, id: 'newernewer01', title: 'Newer', kind: 'novel', binder: [], plotLines: [], cells: {}, beatTemplate: null };
+      await C.provider.write(ref, 'project.json', JSON.stringify(m), null);
+      await expect(openRemoteProject(C.store, C.provider, ref)).rejects.toBeInstanceOf(UnsupportedVersionError);
+      expect(await C.store.listProjects()).toEqual([]);
+      const zip = zipSync({ 'project.json': strToU8(JSON.stringify(m)), 'manuscript/aaaaaaaaaaaa.md': strToU8('x') });
+      await expect(importZip(C.store, zip)).rejects.toBeInstanceOf(UnsupportedVersionError);
+      expect(await C.store.listProjects()).toEqual([]);
+    });
+
     it('openRemoteProject refuses a format 3 book before writing anything', async () => {
       const backing: MemoryBacking = new Map();
       const C = await device(backing);
@@ -642,6 +668,59 @@ describe('a novel next to a stray .fountain file', () => {
     expect((await A.store.readScene(id, 'strayscript01')).ext).toBe('fountain');
     await sync(B);
     expect((await row(B, id, stray))!.text).toBe(text);
+  });
+});
+
+/** Today's app (4082c3f): its providers list only .md files, so a .fountain file is never seen. */
+class OlderAppProvider extends TestProvider {
+  override async list(project: ProjectRef) {
+    return (await super.list(project)).filter((f) => !f.path.endsWith('.fountain'));
+  }
+}
+
+describe('a file of the other kind’s extension is never added to the binder (review I2)', () => {
+  const strayMeta = (id: string): SceneMeta => ({ id, title: 'Stray', synopsis: '', status: 'to-write', pov: '', place: '', wordTarget: null, updated: '', facts: [], factsEdited: [] });
+
+  for (const [kind, ext] of [['novel', 'fountain'], ['screenplay', 'md']] as const) {
+    it(`a ${kind} with a stray .${ext} file: carried untouched, never in the binder, and project.json stays byte-identical`, async () => {
+      const { A, B, id, sync, remoteFiles } = await twoDevices(2, kind);
+      const stray = `manuscript/strayfile001.${ext}`;
+      const text = serializeSceneFile(strayMeta('strayfile001'), 'Some other app’s words.\n');
+      remoteFiles().set(stray, { text, revision: 's1', modified: '' });
+      const manifest = (await row(A, id, 'project.json'))!.text;
+      const remoteManifest = remoteFiles().get('project.json')!;
+      for (const d of [A, B, A, B]) await sync(d);
+      for (const d of [A, B]) {
+        expect((await row(d, id, 'project.json'))!.text).toBe(manifest);
+        expect((await row(d, id, stray))!.text).toBe(text);
+        expect(await binderScenes(d, id)).not.toContain('strayfile001');
+      }
+      expect(remoteFiles().get('project.json')).toEqual(remoteManifest);
+      expect(remoteFiles().get(stray)!.text).toBe(text);
+    });
+  }
+
+  it('a novel synced with a device running today’s app, a stray .fountain beside it: stable after one pass each', async () => {
+    const backing: MemoryBacking = new Map();
+    const N = await device(backing);
+    const O: Device = { store: new ProjectStore(`sync-older-${Date.now()}-${n++}`), provider: new OlderAppProvider(backing) };
+    await O.store.open();
+    const m = await N.store.createProject('The Salt Road', 'novel');
+    const s = await N.store.createScene(m.id, null, 'One');
+    await N.store.writeScene(m.id, s, 'The river dropped.');
+    const ref = (await linkProject(N.store, N.provider, m.id)).ref;
+    await openRemoteProject(O.store, O.provider, ref);
+    backing.get(ref.id)!.files.set('manuscript/strayfile001.fountain', { text: serializeSceneFile(strayMeta('strayfile001'), 'INT. ELSEWHERE\n'), revision: 's1', modified: '' });
+    await syncOnce(N.store, N.provider, m.id);
+    await syncOnce(O.store, O.provider, m.id);
+    const writes = () => [N.provider.writes, O.provider.writes];
+    const before = writes();
+    for (let i = 0; i < 3; i++) {
+      expect(await syncOnce(N.store, N.provider, m.id)).toMatchObject({ pushed: 0, pulled: 0 });
+      expect(await syncOnce(O.store, O.provider, m.id)).toMatchObject({ pushed: 0, pulled: 0 });
+    }
+    expect(writes()).toEqual(before);
+    for (const d of [N, O]) expect(await binderScenes(d, m.id)).toEqual([s.id]);
   });
 });
 

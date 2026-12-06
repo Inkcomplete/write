@@ -2,14 +2,16 @@
 // trashes or settles manuscript/<id>.fountain treats it as it treats a novel's manuscript/<id>.md,
 // and a leftover journal record under the screenplay prefix is honoured, never thrown away.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
 import { addScene, freshStore } from '../app/testing';
-import { flushPendingSave, scheduleSave } from '../app/autosave';
+import { flushPendingSave, scheduleSave, useSceneDraft } from '../app/autosave';
 import { useProject } from '../app/useProject';
 import { ProjectStore } from '../store/projectStore';
 import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
 import type { ProjectRef } from '../storage/types';
 import { JOURNAL_PREFIX, SCRIPT_JOURNAL_PREFIX, journalEntry } from '../app/unsavedJournal';
 import { linkProject, openRemoteProject, syncOnce } from './syncEngine';
+import { parseSceneFile, serializeSceneFile } from '../project/sceneFile';
 import { requestSync, startSync, whenSyncIdle } from './syncScheduler';
 
 let store: ProjectStore;
@@ -58,10 +60,10 @@ async function pass() {
   await whenSyncIdle();
 }
 
-/** Writes in the screenplay scene as its editor would. */
+/** Writes in the scene as its editor would (a screenplay scene's save has kind 'script'). */
 async function edit(id: string, body: string) {
-  const { meta } = await store.readScene(pid, id);
-  scheduleSave({ kind: 'script', projectId: pid, meta, body });
+  const { meta, ext } = await store.readScene(pid, id);
+  scheduleSave(ext === 'fountain' ? { kind: 'script', projectId: pid, meta, body } : { projectId: pid, meta, body });
 }
 
 async function otherDevice() {
@@ -77,6 +79,11 @@ async function otherDevice() {
     },
     async label(id: string, labelId: string) {
       await other.setLabel(pid, id, labelId, true);
+      await syncOnce(other, otherProvider, pid);
+    },
+    /** Writes a file as it is (another app, a hand copy) and pushes it. */
+    async writeRaw(path: string, text: string) {
+      await other.writeRawFile(pid, path, text);
       await syncOnce(other, otherProvider, pid);
     },
     async trash(id: string) {
@@ -216,4 +223,65 @@ describe('the open screenplay scene', () => {
     await flushPendingSave();
     expect((await store.readScene(pid, sceneId)).body).toBe('Typed during the write.\n');
   });
+});
+
+describe('a twin file of the other extension arriving by sync (review I1, preflight F22)', () => {
+  const OWN = 'The scene’s own words.\n';
+  const TWIN = 'Words of a copy with the other extension.\n';
+
+  /** A book of `kind` with its scene open (the scene's own file only); returns the two paths. */
+  async function openOwn(kind: 'novel' | 'screenplay') {
+    pid = (await store.createProject('Twins', kind)).id;
+    sceneId = await addScene(store, pid, null, 'Own', OWN);
+    await openBook();
+    const own = kind === 'screenplay' ? scriptPath(sceneId) : `manuscript/${sceneId}.md`;
+    const twin = kind === 'screenplay' ? `manuscript/${sceneId}.md` : scriptPath(sceneId);
+    const { meta } = await store.readScene(pid, sceneId);
+    return { own, twin, twinText: serializeSceneFile({ ...meta, title: 'Twin', synopsis: 'Not mine' }, TWIN) };
+  }
+
+  for (const kind of ['novel', 'screenplay'] as const) {
+    it(`${kind}: the twin is stored as it is; the open scene and its file keep their own text, and a card edit saves the own text`, async () => {
+      const { own, twin, twinText } = await openOwn(kind);
+      const ext = useProject.getState().scene?.ext;
+      const draft = renderHook(() => useSceneDraft(pid));
+      await act(async () => {});
+      await (await otherDevice()).writeRaw(twin, twinText);
+      await pass();
+      expect((await store.db.files.get([pid, twin]))!.text).toBe(twinText);
+      expect(useProject.getState().scene).toMatchObject({ body: OWN, meta: { title: 'Own' } });
+      expect(useProject.getState().scene?.ext).toBe(ext);
+      expect(draft.result.current.draft).toMatchObject({ body: OWN, meta: { title: 'Own' } });
+      // A card edit (a label, from the open scene's card) saves the scene's own text into its own file.
+      act(() => draft.result.current.editMeta(sceneId, (m) => ({ labels: [...(m.labels ?? []), 'rework'] })));
+      await flushPendingSave();
+      expect(parseSceneFile((await store.db.files.get([pid, own]))!.text)).toMatchObject({ body: OWN, meta: { title: 'Own', labels: ['rework'] } });
+      expect((await store.db.files.get([pid, twin]))!.text).toBe(twinText);
+      await pass();
+      expect(await remote(own)).toContain(OWN);
+      expect(await remote(twin)).toBe(twinText);
+      expect(await store.listConflicts(pid)).toEqual([]);
+      draft.unmount();
+    });
+
+    it(`${kind}: the twin arrives while the writer types: the typing goes to the own file, the twin is untouched, no conflict`, async () => {
+      const { own, twin, twinText } = await openOwn(kind);
+      await (await otherDevice()).writeRaw(twin, twinText);
+      const read = provider.read.bind(provider);
+      vi.spyOn(provider, 'read').mockImplementation(async (r, path) => {
+        const got = await read(r, path);
+        if (path === twin) await edit(sceneId, 'Typed while the copy arrived.\n');
+        return got;
+      });
+      await pass();
+      await flushPendingSave();
+      vi.mocked(provider.read).mockRestore();
+      await pass();
+      expect(parseSceneFile((await store.db.files.get([pid, own]))!.text).body).toBe('Typed while the copy arrived.\n');
+      expect((await store.db.files.get([pid, twin]))!.text).toBe(twinText);
+      expect(await remote(twin)).toBe(twinText);
+      expect(await store.listConflicts(pid)).toEqual([]);
+      expect(useProject.getState().scene?.body).not.toBe(TWIN);
+    });
+  }
 });

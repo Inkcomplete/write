@@ -24,6 +24,7 @@ import {
   isTrashPath,
   parsePath,
   pathWithId,
+  sceneExt,
   scenePath,
   scenePaths,
   splitBookPath,
@@ -545,6 +546,19 @@ export class ProjectStore {
     return rows.find((r) => r.path === own) ?? rows[0];
   }
 
+  /**
+   * Whether `path` is the scene's own file, or becomes it once written: any path but a scene
+   * file; a scene file with the book's extension; or one of the other extension when the scene
+   * has no file of the book's own (F22). A twin beside the scene's own file is not: it is carried,
+   * never shown as the scene nor written from it.
+   */
+  async isSceneFile(projectId: string, path: string): Promise<boolean> {
+    const p = parsePath(path);
+    if (p?.area !== 'manuscript') return true;
+    const own = scenePath(await this.bookKind(projectId), p.id);
+    return path === own || !(await this.db.files.get([projectId, own]));
+  }
+
   /** The paths of every file of a book, without reading their text. */
   async filePaths(projectId: string): Promise<string[]> {
     return (await this.db.files.where('projectId').equals(projectId).primaryKeys()).map((key) => key[1]);
@@ -901,10 +915,18 @@ export class ProjectStore {
       const m = await this.loadManifest(projectId);
       const rows = await db.files.where('projectId').equals(projectId).toArray();
       const local = new Set(rows.map((r) => sceneIdOf(r.path)).filter((id): id is string => id !== null));
+      // Only a file of the book's own kind is ever added (a novel never takes in a stray .fountain,
+      // a screenplay never a stray .md): sync and zip carry such a file untouched, and a binder
+      // entry it already has is kept.
+      const own = sceneExt(m.kind);
+      const addable = new Set(rows.flatMap((r) => {
+        const p = parsePath(r.path);
+        return p?.area === 'manuscript' && p.ext === own ? [p.id] : [];
+      }));
       const named = sceneIds(m.binder);
       let binder = m.binder;
       for (const id of named) if (!local.has(id) && choose.prune(id)) binder = removeNode(binder, id).tree;
-      const missing = [...local].filter((id) => !named.includes(id) && choose.add(id)).sort();
+      const missing = [...addable].filter((id) => !named.includes(id) && choose.add(id)).sort();
       if (missing.length) binder = [...binder, ...missing.map((id): BinderNode => ({ id, type: 'scene' }))];
       if (binder === m.binder) return false;
       await this.putManifest(projectId, { ...m, binder });

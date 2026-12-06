@@ -164,6 +164,16 @@ describe('ProjectStore with a screenplay', () => {
     }
 
     for (const kind of ['novel', 'screenplay'] as const) {
+      it(`in a ${kind}, isSceneFile names the scene's own file, and the other extension only when the own file is missing`, async () => {
+        const { store, id, own, other } = await twins(kind);
+        expect(await store.isSceneFile(id, own)).toBe(true);
+        expect(await store.isSceneFile(id, other)).toBe(false);
+        expect(await store.isSceneFile(id, 'project.json')).toBe(true);
+        await store.db.files.delete([id, own]);
+        expect(await store.isSceneFile(id, other)).toBe(true);
+        expect(await store.isSceneFile(id, own)).toBe(true);
+      });
+
       it(`in a ${kind}, the file of the book’s kind is the one opened, written, indexed and trashed; the other is never touched`, async () => {
         const { store, id, s, own, other } = await twins(kind);
         const otherText = (await store.db.files.get([id, other]))!.text;
