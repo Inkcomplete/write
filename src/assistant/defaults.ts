@@ -55,12 +55,13 @@ export const CONTINUE_LIMITS = {
 } as const;
 
 /**
- * US dollars per million tokens, for the default models (Anthropic's list prices on 2026-11-03).
- * A model not listed here has no estimate.
+ * US dollars per million tokens, for the default models (Anthropic's list prices on 2026-11-03):
+ * uncached input, output, input read from the cache, and input written to the cache (five-minute
+ * cache: 1.25 times input). A model not listed here has no estimate.
  */
-export const PRICES: Record<string, { input: number; output: number }> = {
-  [DEFAULT_FAST_MODEL]: { input: 0.1, output: 0.5 },
-  [DEFAULT_DEEP_MODEL]: { input: 4, output: 20 },
+export const PRICES: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }> = {
+  [DEFAULT_FAST_MODEL]: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+  [DEFAULT_DEEP_MODEL]: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
 };
 
 /** Bounds of a notes request (margin notes and the scene's facts). */
@@ -78,4 +79,29 @@ export const NOTES_LIMITS = {
   factChars: 200,
   /** A quoted passage longer than this is shown without an anchor or a button. */
   quoteChars: 600,
+} as const;
+
+/** Bounds of a question in "Ask Claude". */
+export const ASK_LIMITS = {
+  /** Room for a full answer; it streams, so a long one does not time out. */
+  maxTokens: 8192,
+  /**
+   * As for notes: stable context, earlier turns, scene and question together estimated above this
+   * many tokens are not sent, and the writer is asked to clear the conversation.
+   */
+  maxInputTokens: 100_000,
+} as const;
+
+/** Bounds of "Check the whole book". */
+export const WHOLE_BOOK_LIMITS = {
+  /**
+   * A book counted above this many tokens is not sent. The default deep model reads up to
+   * 1,000,000 tokens in one request, answer included; this leaves room for the answer (maxTokens),
+   * Claude's thinking and the instructions, and for the count being a little off.
+   */
+  maxInputTokens: 900_000,
+  /** The findings are short; this is far more than they need. */
+  maxTokens: 16_000,
+  /** Of the findings in one answer, at most this many are shown. */
+  maxFindings: 40,
 } as const;

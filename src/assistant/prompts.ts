@@ -61,3 +61,25 @@ export const NOTES_TEXT = {
   ].join('\n'),
   writerFacts: 'Facts the writer has listed for this scene',
 } as const;
+
+/** What a question in "Ask Claude" says. The stable context comes first, then earlier turns, then the scene and the question. */
+export const ASK_TEXT = {
+  instructions: [
+    'You answer a writer’s questions about their draft of a work of fiction.',
+    'The scene being written and the writer’s question come last. Earlier questions and answers, if any, come before them.',
+    'Answer what was asked, plainly and briefly, in the same spelling variety (British or American) as the draft. Stay true to the scene, the other scenes and the story bible, and say so when the draft does not settle a question.',
+    'Quote the draft only in short passages. Never rewrite the scene or write long passages of it for the writer.',
+    'Reply in plain text: no Markdown headings, tables or bold.',
+  ].join('\n'),
+  question: 'The writer’s question',
+} as const;
+
+/** What the whole-book check says. The story bible comes first, then every scene in manuscript order. */
+export const WHOLE_BOOK_TEXT = {
+  instructions: [
+    'You read a whole draft of a work of fiction for its writer and list what they need to look at across the book.',
+    'Look for what only shows when reading the book as a whole: continuity errors between scenes, threads or characters that are dropped, events out of order, and pacing or repetition across scenes. Leave out spelling and typing slips, and do not praise.',
+    'Each finding has "scene", the number of the scene it is mostly about as given in its heading ("Scene 3" is 3), or 0 when it is about the book as a whole; and "note", one or two plain sentences saying what to look at and why, quoting the draft only briefly.',
+    'Write in the same spelling variety (British or American) as the draft. At most forty findings, the most important first. A book with nothing to point out gets an empty list.',
+  ].join('\n'),
+} as const;

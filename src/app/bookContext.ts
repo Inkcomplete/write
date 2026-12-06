@@ -3,7 +3,8 @@
 import { useProject } from './useProject';
 import { pendingSaveFor } from './autosave';
 import { getStore } from './store';
-import { buildContext } from '../assistant/context';
+import { buildContext, type ContextInput } from '../assistant/context';
+import type { SceneMeta } from '../project/types';
 import { loadContextScenes } from '../assistant/contextScenes';
 import type { ContextLoader } from '../editor/continuePlugin';
 
@@ -18,4 +19,25 @@ export function bookContext(projectId: string, sceneId: string): ContextLoader {
     });
     return buildContext({ manifest, scenes, currentSceneId: sceneId, bible: [] });
   };
+}
+
+/** The scene's latest text and card: unsaved edits first, then the store. */
+async function latestScene(projectId: string, sceneId: string): Promise<{ meta: SceneMeta; body: string }> {
+  return pendingSaveFor(projectId, sceneId) ?? (await getStore().readScene(projectId, sceneId));
+}
+
+/** The context of a question about scene `sceneId`, with its latest text. */
+export async function askContext(projectId: string, sceneId: string): Promise<{ stable: string[]; scene: string }> {
+  return bookContext(projectId, sceneId)((await latestScene(projectId, sceneId)).body);
+}
+
+/** Every scene of the open book with its full text (unsaved edits first), for the whole-book check. */
+export async function wholeBookInput(projectId: string): Promise<ContextInput> {
+  const { manifest } = useProject.getState();
+  if (!manifest || manifest.id !== projectId) throw new Error('The book is not open.');
+  const scenes = await loadContextScenes(getStore(), projectId, manifest, null, {
+    unsaved: (id) => pendingSaveFor(projectId, id),
+    allText: true,
+  });
+  return { manifest, scenes, currentSceneId: '', bible: [] };
 }

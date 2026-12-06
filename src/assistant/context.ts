@@ -117,3 +117,15 @@ export function estimateWholeBook(input: ContextInput): { stable: string[]; vola
   });
   return { stable: bibleBlock(T.wholeBible, input.bible), volatile: `# ${T.wholeBook}\n\n${scenes.join('\n\n')}` };
 }
+
+/**
+ * The scenes as the whole-book check numbers them ("Scene 3"), in manuscript order, so a finding
+ * that names a number can be shown with its scene.
+ */
+export function sceneNumbers(input: Pick<ContextInput, 'manifest' | 'scenes'>): { position: number; id: string; title: string }[] {
+  return inOrder({ ...input, currentSceneId: '', bible: [] }).map(({ position, scene }) => ({
+    position,
+    id: scene.meta.id,
+    title: titleOf(scene.meta),
+  }));
+}

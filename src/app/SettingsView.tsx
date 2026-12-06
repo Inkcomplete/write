@@ -4,6 +4,7 @@ import BrandMark from './BrandMark';
 import { getStore } from './store';
 import { bookHref } from './router';
 import { DEFAULT_DEEP_MODEL, DEFAULT_FAST_MODEL } from '../assistant/defaults';
+import { estimateCost, useUsage, useUsageByModel } from '../assistant/usage';
 import { saveSettings, useSettings, type DeepPartial, type Settings } from '../settings/settings';
 import ApiKeySection from './ApiKeySection';
 import { FOLDER_SETTINGS_TEXT, REFUSED_TEXT, SETTINGS_SYNC_TEXT, useSettingsSync } from '../settings/settingsSync';
@@ -120,6 +121,33 @@ function SettingsSyncNote({ projectId }: { projectId: string | null }) {
   return text ? <p className="storage-note">{text}</p> : null;
 }
 
+const tokens = (n: number): string => `${n.toLocaleString('en-GB')} tokens`;
+
+/** This session's tokens, as the API reported them, and what they cost at list prices. Memory only. */
+function UsageSection() {
+  const usage = useUsage();
+  const { dollars, unpriced } = estimateCost(useUsageByModel());
+  const cost = dollars > 0 && dollars < 0.01 ? 'Less than $0.01' : `About $${dollars.toFixed(2)}`;
+  return (
+    <section className="storage-card" aria-labelledby="usage-title">
+      <h2 id="usage-title">Usage this session</h2>
+      <dl className="usage-list">
+        <dt>Sent</dt>
+        <dd>{tokens(usage.input)}</dd>
+        <dt>Read from cache</dt>
+        <dd>{tokens(usage.cachedRead)}</dd>
+        <dt>Written to cache</dt>
+        <dd>{tokens(usage.cacheWrite)}</dd>
+        <dt>Received</dt>
+        <dd>{tokens(usage.output)}</dd>
+      </dl>
+      <p>{cost}</p>
+      <p className="storage-note">Estimate only.</p>
+      {unpriced && <p className="storage-note">Requests to models without a price here are not included.</p>}
+    </section>
+  );
+}
+
 export default function SettingsView({ projectId }: { projectId: string | null }) {
   const settings = useSettings();
   const [error, setError] = useState<string | null>(null);
@@ -228,6 +256,7 @@ export default function SettingsView({ projectId }: { projectId: string | null }
           onSave={(deep) => void save({ models: { deep } })}
         />
       </section>
+      <UsageSection />
     </main>
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildContext, estimateWholeBook } from './context';
+import { buildContext, estimateWholeBook, sceneNumbers } from './context';
 import type { BibleEntry, ContextInput, ContextScene } from './context';
 import type { BinderNode, SceneMeta } from '../project/types';
 
@@ -252,5 +252,17 @@ describe('estimateWholeBook', () => {
   it('a scene whose text was not loaded is refused rather than counted as empty', () => {
     const scenes = input().scenes.map((s) => (s.meta.id === 's2' ? { meta: s.meta } : s));
     expect(() => estimateWholeBook(input({ scenes }))).toThrow('The text of every scene is needed.');
+  });
+});
+
+describe('sceneNumbers', () => {
+  it('numbers the scenes as the whole-book check does, in manuscript order, skipping scenes not given', () => {
+    const scenes = input().scenes.filter((s) => s.meta.id !== 's2');
+    expect(sceneNumbers({ manifest: { binder }, scenes })).toEqual([
+      { position: 1, id: 's1', title: 'Title s1' },
+      { position: 3, id: 's3', title: 'Crossing' },
+      { position: 4, id: 's4', title: 'Title s4' },
+    ]);
+    expect(estimateWholeBook({ ...input(), scenes }).volatile).toContain('## Scene 3: Crossing');
   });
 });

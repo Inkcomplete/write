@@ -115,3 +115,10 @@ describe('loadContextScenes', () => {
     expect(scenes.map((s) => s.meta.id)).toEqual(ids);
   });
 });
+
+describe('loadContextScenes for the whole book', () => {
+  it('with no scene open, reads every scene from the store, with its text when asked', async () => {
+    const scenes = await loadContextScenes(store, pid, await manifest(), null, { allText: true });
+    expect(scenes.map((s) => s.body)).toEqual(['Body of One', 'Body of Two', 'Body of Three']);
+  });
+});

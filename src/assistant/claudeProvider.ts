@@ -8,6 +8,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import type {
   BetaIterationsUsage,
   BetaMessage,
+  BetaMessageParam,
   BetaOutputConfig,
   BetaRawMessageStreamEvent,
   BetaTextBlockParam,
@@ -75,6 +76,12 @@ function system(req: Shape): BetaTextBlockParam[] {
   const blocks: BetaTextBlockParam[] = [req.instructions, ...req.stable].map((text) => ({ type: 'text', text }));
   blocks[blocks.length - 1] = { ...blocks[blocks.length - 1], cache_control: { type: 'ephemeral' } };
   return blocks;
+}
+
+/** The conversation: earlier turns, then the newest (`volatile`). */
+function messages(req: Shape): BetaMessageParam[] {
+  const earlier = (req.history ?? []).map((t): BetaMessageParam => ({ role: t.role, content: t.text }));
+  return [...earlier, { role: 'user', content: req.volatile }];
 }
 
 function outputConfig(req: Shape): BetaOutputConfig {
@@ -213,7 +220,7 @@ export function createClaudeProvider(deps: ClaudeDeps = defaultDeps): AssistantP
       model: await modelId(deps, req.model),
       max_tokens: req.maxTokens,
       system: system(req),
-      messages: [{ role: 'user', content: req.volatile }],
+      messages: messages(req),
       output_config: outputConfig(req),
       // On every request, so a model chosen in settings is covered whatever its kind; a model
       // without fallback support simply runs alone.
@@ -228,7 +235,7 @@ export function createClaudeProvider(deps: ClaudeDeps = defaultDeps): AssistantP
    */
   function finish(m: BetaMessage, signal: AbortSignal): { text: string; usage: Usage } {
     const usage = billed(m.usage);
-    addUsage(usage);
+    addUsage(usage, m.model);
     if (signal.aborted) throw abortError();
     reportStatus('ok'); // The API answered, whatever the answer.
     if (m.stop_reason === 'end_turn' || m.stop_reason === 'stop_sequence') return { text: textOf(m), usage };
@@ -254,7 +261,8 @@ export function createClaudeProvider(deps: ClaudeDeps = defaultDeps): AssistantP
 
     async stream(req: AssistantRequest, onText: (delta: string) => void, onReset: () => void): Promise<AssistantResult> {
       return call(req.signal, async (client) => {
-        const s = client.beta.messages.stream(await params(req), requestOptions(req));
+        const p = await params(req);
+        const s = client.beta.messages.stream(p, requestOptions(req));
         // Usage reported so far, counted if the stream ends early: input from message_start,
         // output from the last message_delta.
         let seen: Usage | null = null;
@@ -282,7 +290,7 @@ export function createClaudeProvider(deps: ClaudeDeps = defaultDeps): AssistantP
         try {
           m = await s.finalMessage();
         } catch (e) {
-          if (seen) addUsage(seen);
+          if (seen) addUsage(seen, p.model);
           throw e;
         }
         const { text, usage } = finish(m, req.signal);
@@ -295,7 +303,7 @@ export function createClaudeProvider(deps: ClaudeDeps = defaultDeps): AssistantP
         const p: MessageCountTokensParams = {
           model: await modelId(deps, req.model),
           system: system(req),
-          messages: [{ role: 'user', content: req.volatile }],
+          messages: messages(req),
           output_config: outputConfig(req),
         };
         return (await client.beta.messages.countTokens(p)).input_tokens;

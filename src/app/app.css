@@ -574,6 +574,31 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .continue-actions button { min-height: 36px; padding: 4px 12px; font-size: var(--text-sm); }
 .assistant-continue { display: flex; }
 .assistant-section h2 { margin: 0; }
+.ask-turns { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.ask-turn { display: flex; flex-direction: column; gap: 4px; padding-left: 10px; border-left: 3px solid var(--accent-soft); }
+.ask-turn p, .ask-answer { margin: 0; overflow-wrap: anywhere; }
+.ask-question { font-weight: 600; white-space: pre-wrap; }
+/* An answer is plain text: its line breaks are kept, nothing in it is markup. */
+.ask-answer { white-space: pre-wrap; }
+.ask-meta, .ask-hint { font-size: var(--text-sm); margin: 0; }
+.ask-notice, .ask-reason { margin: 0; overflow-wrap: anywhere; }
+.ask-form { display: flex; flex-direction: column; gap: 6px; }
+.ask-label { font-weight: 600; }
+.ask-field { resize: vertical; min-height: calc(3lh + 22px); }
+.ask-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.ask-book { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+.ask-book:focus { outline: none; }
+.ask-book h3, .book-finding h4 { margin: 0; }
+.ask-book p { margin: 0; overflow-wrap: anywhere; }
+.ask-confirm { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--accent-soft); border-radius: var(--radius); }
+.ask-confirm:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.book-findings { display: flex; flex-direction: column; gap: 12px; }
+.book-finding h4 { font-size: var(--text-sm); }
+.book-finding ul { margin: 4px 0 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 4px; }
+.book-finding li { overflow-wrap: anywhere; }
+.usage-list { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+.usage-list dt { font-weight: 600; }
+.usage-list dd { margin: 0; font-variant-numeric: tabular-nums; }
 /* The global field rule stretches every input; checkboxes and radios keep their natural size. */
 .assistant input[type='checkbox'], .assistant input[type='radio'] { flex: none; width: auto; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); }
 .field { display: flex; flex-direction: column; gap: 6px; }

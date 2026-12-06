@@ -11,7 +11,7 @@ import {
 } from '@anthropic-ai/sdk';
 import { createClaudeProvider, type ClaudeDeps, type SdkClient } from './claudeProvider';
 import { AssistantUnavailable, type AssistantRequest } from './types';
-import { getUsage, resetUsageForTests } from './usage';
+import { getUsage, getUsageByModel, resetUsageForTests } from './usage';
 import { getAssistantStatus, resetAssistantStatusForTests, setAssistantStatus } from './status';
 
 const KEY = 'sk-ant-api03-SECRET-test-key-0123456789';
@@ -476,6 +476,33 @@ describe('Claude provider', () => {
     expect(p).toMatchObject({ model: DEEP, messages: [{ role: 'user', content: 'V' }] });
     expect(p.system).toHaveLength(2);
     expect(p).not.toHaveProperty('max_tokens');
+  });
+
+  it('sends earlier turns of a conversation after the cache breakpoint, before the new question', async () => {
+    const history = [
+      { role: 'user' as const, text: 'Q1' },
+      { role: 'assistant' as const, text: 'A1' },
+    ];
+    await createClaudeProvider(deps).complete(req({ history }));
+    expect(sent().messages).toEqual([
+      { role: 'user', content: 'Q1' },
+      { role: 'assistant', content: 'A1' },
+      { role: 'user', content: 'SCENE AND QUESTION' },
+    ]);
+    expect(JSON.stringify(sent().messages)).not.toContain('cache_control');
+    await createClaudeProvider(deps).countTokens({ model: 'deep', stable: [], volatile: 'V', instructions: 'I', history });
+    expect(s.countTokens.mock.calls[0][0].messages).toHaveLength(3);
+  });
+
+  it('records usage under the model that answered, for the cost estimate', async () => {
+    const p = createClaudeProvider(deps);
+    await p.complete(req());
+    s.setStream([{ type: 'message_start', message: { usage: { input_tokens: 40, output_tokens: 0 } } }], new InternalServerError(529, undefined, 'busy', new Headers()));
+    await p.stream(req({ model: 'deep' }), () => {}, () => {}).catch(() => {});
+    expect(getUsageByModel()).toEqual({
+      [FAST]: { input: 10, cachedRead: 5, cacheWrite: 3, output: 7 },
+      [DEEP]: { input: 40, cachedRead: 0, cacheWrite: 0, output: 0 },
+    });
   });
 
   it('the API key is read from the vault per request and appears in no thrown error or log', async () => {

@@ -19,18 +19,19 @@ export interface LoadOptions {
 
 /**
  * The scenes of the manuscript in binder order (trashed scenes are not in the binder), with
- * `current` — the editor's copy — standing for the scene being written.
+ * `current` — the editor's copy — standing for the scene being written (none for the whole book
+ * when no scene is open).
  */
 export async function loadContextScenes(
   store: Pick<ProjectStore, 'readScene'>,
   projectId: string,
   manifest: Pick<Manifest, 'binder'>,
-  current: Scene,
+  current: Scene | null,
   options: LoadOptions = {},
 ): Promise<ContextScene[]> {
   const scenes: ContextScene[] = [];
   for (const id of sceneIds(manifest.binder)) {
-    if (id === current.meta.id) {
+    if (current && id === current.meta.id) {
       scenes.push(current);
       continue;
     }

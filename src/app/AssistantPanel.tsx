@@ -7,6 +7,7 @@
 // writer used a control in the panel (the unlock dialog).
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import UnlockDialog from './UnlockDialog';
+import AskSection from './AskSection';
 import { settingsHref } from './router';
 import {
   STATUS_TEXT,
@@ -372,11 +373,6 @@ export function NotesSection({
   );
 }
 
-/** Questions about the open scene and their answers (Task 11). */
-export function AskSection() {
-  return <Section title="Ask Claude" empty="Questions about this scene will appear here." />;
-}
-
 const MAY_SUGGEST: ReadonlySet<AssistantStatus> = new Set(['ok', 'overloaded', 'rate-limit']);
 
 const SETTINGS_FIXES: ReadonlySet<AssistantStatus> = new Set(['no-key', 'bad-key', 'off']);
@@ -478,7 +474,8 @@ export default function AssistantPanel({
         }}
         onCheckNow={() => sceneId && getNotesActions(sceneId)?.checkNow()}
       />
-      <AskSection />
+      {/* One conversation per book: a different book starts afresh. */}
+      <AskSection key={projectId} projectId={projectId} sceneId={sceneId} />
       {unlocking && (
         <UnlockDialog
           onUnlocked={() => {

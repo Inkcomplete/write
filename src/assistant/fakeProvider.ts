@@ -68,7 +68,8 @@ export class FakeAssistant implements AssistantProvider {
       throw new AssistantUnavailable(step.fail, step.retryAfterMs);
     }
     const usage: Usage = { input: 0, cachedRead: 0, cacheWrite: 0, output: 0, ...step.usage };
-    addUsage(usage);
+    const model = step.model ?? `fake-${req.model}`;
+    addUsage(usage, model);
     reportStatus('ok');
     let value = step.value;
     if (on && step.deltas) {
@@ -84,7 +85,7 @@ export class FakeAssistant implements AssistantProvider {
       }
       value = text;
     }
-    return { value, usage, model: step.model ?? `fake-${req.model}` };
+    return { value, usage, model };
   }
 
   async complete<T = string>(req: AssistantRequest): Promise<AssistantResult<T>> {

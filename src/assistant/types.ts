@@ -11,6 +11,11 @@ export interface AssistantRequest {
   /** Standing instructions. Sent first of all, before `stable`. */
   instructions: string;
   /**
+   * Earlier turns of a conversation, oldest first, starting with the writer's. Sent after the cache
+   * breakpoint and before `volatile`, which is the newest turn.
+   */
+  history?: Array<{ role: 'user' | 'assistant'; text: string }>;
+  /**
    * A JSON schema: the answer is constrained to it and returned parsed. Structured outputs accept
    * a subset of JSON Schema: every object needs `additionalProperties: false` and `required`, and
    * keywords such as `minLength`, `minimum` or `pattern` are rejected (the request fails as

@@ -20,6 +20,8 @@ import { createVault } from '../vault/crypto';
 import { fakePasskeys, TEST_API_KEY as KEY, TEST_PASSPHRASE as PASS } from '../vault/testing';
 import { DAMAGED_TEXT, NOTICE_REMOVED, SETTINGS_SYNC_TEXT, useSettingsSync } from '../settings/settingsSync';
 import { getStore } from './store';
+import { addUsage, resetUsageForTests } from '../assistant/usage';
+import { act } from '@testing-library/react';
 
 // Fast PBKDF2 for tests; crypto.iterations.test.ts checks the real count.
 vi.mock('../vault/params', () => ({ PBKDF2_ITERATIONS: 1000 }));
@@ -102,6 +104,26 @@ describe('settings screen', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not save on this device.');
     expect(screen.getByRole('radio', { name: 'Ask me first' })).not.toBeChecked();
     expect(radioIn('Fix spelling and typos', 'Off')).toBeChecked();
+  });
+});
+
+describe('usage this session', () => {
+  beforeEach(() => resetUsageForTests());
+
+  it('settings show this session’s tokens: sent, read from cache, written, and "about $<n>" using the price table in defaults.ts with the note "Estimate only."', async () => {
+    addUsage({ input: 200_000, cachedRead: 1_000_000, cacheWrite: 100_000, output: 50_000 }, DEFAULT_DEEP_MODEL);
+    addUsage({ input: 1_000_000, cachedRead: 0, cacheWrite: 0, output: 0 }, DEFAULT_FAST_MODEL);
+    openApp('#/settings');
+    const card = within(await screen.findByRole('region', { name: 'Usage this session' }));
+    expect(card.getByText('Sent').nextSibling).toHaveTextContent('1,200,000 tokens');
+    expect(card.getByText('Read from cache').nextSibling).toHaveTextContent('1,000,000 tokens');
+    expect(card.getByText('Written to cache').nextSibling).toHaveTextContent('100,000 tokens');
+    expect(card.getByText('Received').nextSibling).toHaveTextContent('50,000 tokens');
+    // 0.2 M × $4 + 1 M × $0.20 + 0.1 M × $5 + 0.05 M × $20 + 1 M × $0.10
+    expect(card.getByText('About $2.60')).toBeVisible();
+    expect(card.getByText('Estimate only.')).toBeVisible();
+    act(() => addUsage({ input: 10, cachedRead: 0, cacheWrite: 0, output: 0 }, 'a-model-without-a-price'));
+    expect(card.getByText('Requests to models without a price here are not included.')).toBeVisible();
   });
 });
 
