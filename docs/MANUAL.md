@@ -88,7 +88,6 @@ The scene card in the inspector holds what you know about a scene besides its te
 | POV | Whose eyes the scene is seen through (point of view). |
 | Place | Where it happens. |
 | Word target | How long you want the scene to be. |
-
 | Facts | Short facts about the scene, for example "Mara has a broken wrist." Claude can add them (section 21). You can edit and remove them, and add your own. |
 
 None of it appears in the scene's text.
@@ -116,9 +115,12 @@ Inside the zip, every scene is a plain text file you can open in any text editor
 project.json     the book's title and the order of chapters and scenes
 manuscript/      one file per scene
 trash/           scenes you moved to the trash, and the copies described in section 13
+settings.json    your Inkcomplete settings: the assistant switches and models
 ```
 
 Each scene file starts with a few lines between `---` marks that hold the scene card, including its title. The text follows.
+
+**Settings in the zip.** The zip also holds your settings (section 18), but never your Claude API key. When you open a zip whose settings are newer than the ones in use, Inkcomplete asks "Use the settings in this zip?". Choose **Use these settings** to take them, or **Cancel** to keep yours. If the assistant was turned off for the book where you exported it, it stays off for the opened book, without asking.
 
 **Export the books you care about regularly**, unless you keep them in your own storage (section 9). For a book kept on this device only, the zip is the only copy outside your browser.
 
@@ -282,21 +284,31 @@ Inkcomplete can use Claude, an AI made by Anthropic, to help as you write. It ne
 3. Choose a passphrase of at least 12 characters and type it into **Passphrase** and **Repeat passphrase**. This passphrase is your backup. It unlocks your key on any device, including where a passkey is not available. If you forget it, enter your API key again. Nobody can recover it for you.
 4. Choose **Save key**. The screen then says "Key saved · ends in ••••" and the last four characters of your key.
 
-Your key is encrypted on your device before it is stored. Only the encrypted copy is ever kept. It is sent only to Anthropic, straight from your browser, with each request. When you save your first key, **Fix spelling and typos**, **Continue my sentence** and **Notes on my scene** are switched **On**.
+Your key is encrypted on your device before it is stored. It is sent only to Anthropic, straight from your browser, with each request. When you save your first key, **Fix spelling and typos**, **Continue my sentence** and **Notes on my scene** are switched **On**.
 
-**Unlock.** After you choose **Forget on this device**, and on a device where the key has not been unlocked, the screen says "Key saved · locked on this device" and the Assistant tab says "Unlock your Claude API key to switch the assistant on." Choose **Unlock**, type your passphrase and choose **Unlock** again, or choose **Use a passkey** if you have added one. A wrong passphrase says "That passphrase did not unlock your key." Your writing is never held up by a locked key.
+**This device remembers your key.** Once you have saved or unlocked your key on a device, Inkcomplete remembers how to open it there. After a reload, or the next day, it works without the passphrase. This means anyone who can use your browser profile on that device can use your key. Lock your device. To stop this on one device, choose **Forget on this device**; the passphrase or a passkey is then needed again there.
 
-**A passkey (optional).** With the key unlocked, if your device supports it, **Add passkey** lets you unlock with your fingerprint, face, device PIN or security key instead of typing the passphrase. The button appears only where it can work. The passphrase still works. A passkey is tied to the device and browser you add it on.
+**Unlock.** After you choose **Forget on this device**, and on a new device, the screen says "Key saved · locked on this device" and the Assistant tab says "Unlock your Claude API key to switch the assistant on." Choose **Unlock**, type your passphrase and choose **Unlock** again, or choose **Use a passkey** if you have added one. A wrong passphrase says "That passphrase did not unlock your key." Your writing is never held up by a locked key.
 
-**Change the passphrase.** Choose **Change passphrase**, type the current one and the new one twice. This makes a new inner key. Your passkeys stop working and the screen says "Your passkeys were removed with the old passphrase. Add them again below." Older copies of your key file may remain in your storage's version history and still open with the old passphrase. If someone else may know the old passphrase, make a new API key at Anthropic and replace it here with **Replace key**.
+**A passkey (optional).** A passkey is a sign-in your device keeps for you. With the key unlocked, if your device supports it, **Also use a passkey on this device** lets you unlock with your fingerprint, face, device PIN or security key instead of typing the passphrase. The button appears only where it can work. The passphrase still works. A passkey is tied to the device and browser you add it on.
+
+**Change the passphrase.** Choose **Change passphrase**, type the current one and the new one twice. Your key is then locked in a new way, so the old passphrase no longer opens it. Your passkeys stop working and the screen says "Your passkeys were removed with the old passphrase. Add them again below." Older copies of your key file may remain in your storage's version history and still open with the old passphrase. If someone else may know the old passphrase, make a new API key at Anthropic and replace it here with **Replace key**.
 
 **Replace or remove.** **Replace key** saves a different key and passphrase. **Remove key** asks "Remove your API key?" and, once you confirm, the assistant stops until you add a key again.
 
-**A second device.** The encrypted key reaches your other devices only through Google Drive or OneDrive, with your settings, while a book kept there is open. It is never in a zip export and never in a folder on your computer. On the other device, open a book from the same storage and choose **Settings**. It says "A Claude key from another device is waiting. Enter its passphrase to use it here." Type the passphrase under **Passphrase used on the other device** and choose **Use that key**. After that, the assistant works there with no key typed. If you change the passphrase on one device, type the new passphrase once on each other device, and add passkeys again there. If you have a different key on two devices, Settings offers **Keep this device's key instead**, which replaces the key stored for your other devices after a confirmation.
+**A second device.** The encrypted key reaches your other devices only through Google Drive or OneDrive, with your settings. It is never in a zip export and never in a folder on your computer.
+
+It is sent to your storage while a book kept there is open, and while **Settings** is open: as soon as you save or remove a key there, and when the screen opens. You do not need to go back to the book first. (**Settings** on the home screen uses the storage your books are kept in.)
+
+On the other device, open a book from the same storage and choose **Settings**. It says "A Claude key from another device is waiting. Enter its passphrase to use it here." Type the passphrase under **Passphrase used on the other device** and choose **Use that key**. After that, the assistant works there with no key typed.
+
+If you change the passphrase on one device, type the new passphrase once on each other device, and add passkeys again there. If you have a different key on two devices, Settings offers **Keep this device's key instead**. After a confirmation, it replaces the key stored for your other devices. If you save a new key with **Replace key** on a device while another device's key is waiting, the new key wins and goes to your other devices.
 
 If you remove the key on one device, it is removed on the others too, and they say "Your Claude key was removed on another device, so it has been removed here too. You can add it again in Settings."
 
-**Settings travel with you.** For a book kept in Google Drive or OneDrive, Settings says "Settings follow you to your other devices through Google Drive or OneDrive. If you change the same setting on two devices, the latest change wins." For a book kept in a folder it says "Settings stay on this device with folder storage."
+If the key in your storage was saved by a newer version of Inkcomplete, Settings says "The Claude key stored for your other devices was saved by a newer version of Inkcomplete, so this device keeps its own. Update the app to use it." Reload the page to get the newest version. The newer key is never overwritten.
+
+**Settings travel with you.** For a book kept in Google Drive or OneDrive, Settings says "Settings follow you to your other devices through Google Drive or OneDrive. If you change the same setting on two devices, the latest change wins." A change reaches your other open devices within a few minutes. For a book kept in a folder it says "Settings stay on this device with folder storage."
 
 ## 18. The assistant: switches and the Assistant tab
 
@@ -308,7 +320,7 @@ In **Settings**, under **Assistant**, each help has its own switch:
 | Continue my sentence | On, Off | Offers a few words to carry on from where you stopped. |
 | Notes on my scene | On, Off | Leaves notes and questions about the scene once you pause. |
 
-Under them, **Assistant off for this book** turns all of it off for the open book, whatever the switches say. A book you have switched off never sends text.
+Under them, **Assistant off for this book** turns all of it off for the open book, whatever the switches say. A book you have switched off never sends text. This holds at once in every tab on this device, and for the book opened from a zip you export from it. Your other devices follow once your settings have synced, within a few minutes.
 
 Under **Models**, **Model for fixes and continuations** and **Model for notes and questions** name the Claude models used. The defaults are `claude-haiku-5-5` (small and quick) and `claude-opus-5-5` (larger and more careful). Change them only if you know why; **Reset to default** puts one back.
 
@@ -326,7 +338,7 @@ The **Assistant** tab in the inspector has four parts: **Fixes**, **Notes**, **A
 
 When the assistant is back after a pause it says so to screen readers: "The assistant is back on."
 
-The assistant never changes your words except in three ways: a typo fix, a continuation you accept, and a note's **Apply** button you press. Each is one undo step with **Ctrl+Z** (⌘Z). While you are typing in a paragraph, nothing is sent about it, and nothing is sent while the browser tab is hidden or the text has not changed since the last request.
+The assistant never changes your words except in three ways: a typo fix, a continuation you accept, and a note's **Apply** button you press. Each is one undo step with **Ctrl+Z** (⌘Z). While you are typing in a paragraph, nothing is sent about it. Fixes, continuations and notes are not asked for while the browser tab is hidden, or when the text has not changed since the last request. A question or a whole-book check you started keeps going if you switch tabs.
 
 ## 19. Typo fixes
 
@@ -334,17 +346,19 @@ With **Fix spelling and typos** On, once a paragraph has been still for about a 
 
 The **Fixes** list in the Assistant tab shows each fix, newest first, with **Undo**. **Ctrl+Z** also undoes it. Once you have undone a fix, it is not made again in that place. If you change the word afterwards, the row says "This text has changed since the fix." and offers nothing to press. With **Ask me first**, a fix is only suggested, with **Accept** and **Dismiss**; nothing changes until you accept.
 
-Fixes are careful on purpose. A fix never rewords, changes meaning or changes style. Claude's answer is checked on your device and thrown away if it would:
+Fixes are careful on purpose. A fix never rewords, changes meaning or changes style. Claude's answer is checked on your device, and a fix is thrown away if it would:
 
 - change a name, or any capitalised word in the middle of a sentence;
-- change a word that has an apostrophe, add an apostrophe to an ordinary word (it will fix "dont" to "don't" but never "its" to "it's"), or change capital letters, except a lone "i" and the first letter of a sentence;
+- change a word that has an apostrophe;
+- add an apostrophe to an ordinary word (it will fix "dont" to "don't" but never "its" to "it's");
+- change capital letters, except a lone "i" and the first letter of a sentence;
 - add or remove an accent, or change a word with accented or non-English letters;
-- change punctuation other than spaces around it, a doubled mark ("..", ",,") and a missing full stop at the very end of a paragraph; commas, dashes, quote marks and ellipses are never touched;
+- change punctuation. Only three things are allowed: spaces around a mark, a doubled mark ("..", ",,") and a missing full stop at the very end of a paragraph. Commas, dashes, quote marks and ellipses are never touched;
 - swap British and American spellings, either way ("colour" and "color", "-ise" and "-ize", "centre" and "center", "grey" and "gray").
 
-**What the guard cannot catch.** Two kinds of slip stay as they are. **Real-word slips**, such as "now" for "not": the word is spelt correctly, so there is nothing for the guard to hold on to, and Claude is told to change a real word only if the sentence is broken without the change. And **irregular British and American spelling pairs** are not told apart: the guard rejects the common patterns, but a pair that follows no pattern could still be swapped, so read the Fixes list now and then. Fixes are a best effort, not a proofread. Every fix is listed, and every fix can be undone.
+**What the checks cannot catch.** Two kinds of slip stay as they are. **Real-word slips**, such as "now" for "not": the word is spelt correctly, so there is nothing to check it against. Claude is told to change a real word only if the sentence is broken without the change. And **irregular British and American spelling pairs** are not told apart. The checks reject the common patterns, but a pair that follows no pattern could still be swapped, so read the Fixes list now and then. Fixes are a best effort, not a proofread. Every fix is listed, and every fix can be undone.
 
-Paragraphs shorter than 3 characters and longer than 4,000 are not checked; for a long one the Assistant tab says "A paragraph in this scene is too long to check for slips, so Claude has left it as it is." If you paste in more than three paragraphs, they are not checked until you edit them. If Claude is busy or at its limit, one test request is sent now and then, waiting longer each time, and writing carries on.
+Paragraphs shorter than 3 characters and longer than 4,000 are not checked; for a long one the Assistant tab says "A paragraph in this scene is too long to check for slips, so Claude has left it as it is." If you paste in more than three paragraphs, they are not checked until you edit them. If Claude is busy or at its limit, one test request is sent now and then for the open scene, whether a fix, a continuation or a notes check, waiting longer each time. Nothing tries again on its own in between, and writing carries on.
 
 ## 20. Continue from here
 
@@ -355,7 +369,7 @@ With **Continue my sentence** On, when your cursor has been at the end of your t
 - **Ctrl+Enter** (⌘Enter) asks at once, even for text it has already been asked about.
 - **Accept** and **Dismiss** buttons sit just under the text, so a touch screen can use it too.
 
-A continuation waits until the typo check for your last paragraph has finished. On a device where no keyboard has been used yet, such as a tablet, Continue does not ask by itself. Choose **Suggest the next sentence** in the Assistant tab instead. A screen reader says "Suggestion: …" with the sentence, then "Press Tab to accept." Very long scenes are skipped, and the tab says "This scene is too long for Claude to suggest a next sentence."
+A continuation waits until the typo check for your last paragraph has finished. While Claude is busy or at its limit, a continuation waits its turn with the other requests for the scene (section 19), and a waiting typo check goes first. On a device where no keyboard has been used yet, such as a tablet, Continue does not ask by itself. Choose **Suggest the next sentence** in the Assistant tab instead. A screen reader says "Suggestion: …" with the sentence, then "Press Tab to accept." Very long scenes are skipped, and the tab says "This scene is too long for Claude to suggest a next sentence."
 
 ## 21. Notes and facts
 
@@ -367,9 +381,9 @@ With **Notes on my scene** On, Claude reads the open scene and leaves notes of t
 
 If the passage has changed since the note, the row says "This text has changed since the note." and **Apply** goes away.
 
-Notes arrive by themselves once the scene has been still for 20 seconds, but only when there is something new to read. To keep this cheap, there are limits: at least 300 characters of change since the last check, at least 5 minutes since the last check of the same scene, and no more than 12 automatic checks an hour for one book. Applying a note, or a typo fix landing, does not count as a change. **Check this scene** asks at once and is never held back by these limits. Typing while a check is running stops it, and nothing is shown from it. Messages you may see: "Claude has no new notes on this scene.", "This scene is too short to check yet.", "This scene is too long for Claude to check." and "Claude declined to comment on this scene."
+Notes arrive by themselves once the scene has been still for 20 seconds, but only when there is something new to read. To keep this cheap, there are limits: at least 300 characters of change since the last check, at least 5 minutes since the last automatic check of the same scene, and no more than 12 automatic checks an hour for one book. The 5-minute wait and the hourly count start again when you reload the page. Applying a note, or a typo fix landing, does not count as a change. **Check this scene** asks at once and is never held back by these limits. Typing while a check is running stops it, and nothing is shown from it. Messages you may see: "Claude has no new notes on this scene.", "This scene is too short to check yet.", "This scene is too long for Claude to check." and "Claude declined to comment on this scene."
 
-**Facts.** The scene card has a **Facts** list: short statements about the scene, such as who is there and what has changed. Claude keeps it up to date when it checks a scene, and other scenes' facts are part of what it reads when it answers about your book. You can change them. Edit one in its box, **Remove** one, or type a new one under **Add fact** and choose **Add**. A fact you remove is not added again by Claude. If you are typing in the facts, Claude's update waits.
+**Facts.** The scene card has a **Facts** list: short statements about the scene, such as who is there and what has changed. Claude keeps it up to date when it checks a scene, and other scenes' facts are part of what it reads when it answers about your book. You can change them. Edit one in its box, **Remove** one, or type a new one in the empty box at the end of the list and choose **Add**. A fact you empty is removed when you leave the list; an empty fact is never saved. A fact you remove is not added again by Claude. If you are typing in the facts, Claude's update waits.
 
 ## 22. Ask Claude, and check the whole book
 
@@ -377,32 +391,34 @@ Notes arrive by themselves once the scene has been still for 20 seconds, but onl
 
 1. Open a scene. (With none open it says "Open a scene to ask about it.")
 2. Type your question under **Your question**. **Enter** sends it; **Shift+Enter** starts a new line. Or choose **Ask**.
-3. The answer streams in under your question, with "About N words sent with this question." when it is done. **Stop** ends it early.
+3. The answer appears bit by bit under your question, with "About N words sent with this question." when it is done. **Stop** ends it early.
 
-Claude sees your question, the open scene, short notes about the other scenes (their synopses and facts), and the questions and answers so far in this book. The conversation is kept per book, in memory only; it is gone when you close the tab, and **Clear** empties it earlier. Each earlier question is labelled with the scene you asked it in. A question never changes your text, and typing while it streams does not stop it. While the assistant is paused, **Ask** is greyed out and the reason is written beside it.
+Claude sees your question, the open scene, short notes about the other scenes (their titles, synopses and facts), and the questions and answers so far in this book. The conversation is kept per book, in memory only; it is gone when you close the tab, and **Clear** empties it earlier. Each earlier question is labelled with the scene you asked it in. A question never changes your text, and typing while the answer arrives does not stop it. While the assistant is paused, **Ask** is greyed out and the reason is written beside it.
 
-**Check the whole book** sends the whole book to Claude, to look for things that disagree with each other, loose ends and repetition across scenes. Nothing is sent when you choose **Check the whole book**. You first see a confirmation, for example "This sends the whole book to Claude (claude-opus-5-5): about 80,000 words, about 140,000 tokens (estimated). It costs about $0.56 to send, up to $0.88 with the answer." The size is counted on your device and made 35% larger to be safe, so it is an estimate. Only if you choose **Send the whole book** is anything sent. **Cancel**, or **Escape**, sends nothing.
+**Check the whole book** sends the whole book to Claude, with every scene's title and synopsis, to look for things that disagree with each other, loose ends and repetition across scenes. Nothing is sent when you choose **Check the whole book**. You first see a confirmation, for example "This sends the whole book to Claude (claude-opus-5-5): about 80,000 words, about 160,000 tokens (estimated). It costs about $0.64 to send, up to $0.96 with the answer." (Tokens are the pieces of text Claude counts and bills by; a word is one or two.) The size is counted on your device and made 35% larger to be safe, so it is an estimate. For a very small book on a cheap model it says "It costs less than $0.01, even with the answer." Only if you choose **Send the whole book** is anything sent. **Cancel**, or **Escape**, sends nothing.
 
 After you confirm, Inkcomplete asks Anthropic for an exact count first. If it is more than 10% above the figure you agreed to, you are asked again with the exact number. A book of more than 900,000 tokens is too long for one check, and the screen says so. While it runs, "Checking the whole book…" is shown, with **Stop checking**. The findings are listed scene by scene, with links; "Claude found nothing to point out in this book." means just that. Nothing is changed in your text.
 
 ## 23. What it costs, what is sent, and the limits
 
-**Cost.** You pay Anthropic, at its list prices, for what the assistant sends and receives. Roughly:
+**Cost.** You pay Anthropic, at its list prices, for what the assistant sends and receives. The figures below are rough estimates worked out from those prices, not measured:
 
 - Typo fixes and continuations use the small model on a paragraph or a scene. Each costs a small fraction of a cent.
-- Notes and questions use the larger model and send the scene plus short notes on the rest of the book. A note check costs more, and is the biggest cost of everyday writing: about $1.50 to $9 for an hour of writing if it ran on every pause. The automatic limits in section 21 keep it well below that.
+- Notes and questions use the larger model and send the scene plus short notes on the rest of the book. A note check costs more, and is the biggest cost of everyday writing. As a rough estimate, it would be about $1.50 to $9 for an hour of writing if it ran on every pause. The automatic limits in section 21 keep it well below that.
 - A whole-book check costs the most. It shows its estimate before it sends anything.
 
 **The usage counter.** **Settings**, under **Usage this session**, lists what was **Sent**, **Read from cache**, **Written to cache** and **Received**, in tokens, as Anthropic reported them, and an estimated cost: "About $0.00" or "Less than $0.01". It says "Estimate only." It counts requests you stopped, and attempts a busy model declined, because Anthropic bills them. It starts again from zero each time you open the app, and is kept in memory only. Your Anthropic console is the exact record.
 
 **Stop.** **Stop** ends an answer to a question, and **Stop checking** ends a whole-book check. Both keep what was already received, and what was already sent is still billed. Typing in the text cancels a typo check, a continuation and a notes check that concern that text, and those results are thrown away.
 
-**What is sent, and when.** Only with a saved key, and only for a feature that is switched on, in a book where the assistant is not turned off, on a visible tab, and online:
+**What is sent, and when.** Only with a saved key, only for a feature that is switched on, in a book where the assistant is not turned off, and online. Fixes, continuations and notes are asked for only on a visible tab; a question or whole-book check you started carries on if you switch tabs.
 
 - a typo check sends the paragraph, with a little of the paragraphs either side;
-- a continuation sends the scene so far, with short notes on the other scenes;
-- notes and questions send the open scene and short notes on the other scenes;
-- a whole-book check sends the whole book, after you confirm.
+- a continuation sends the scene so far and its title, with short notes on the other scenes (their titles, synopses and facts);
+- notes and questions send the open scene, its title and synopsis, and the same short notes on the other scenes;
+- a whole-book check sends the whole book, with every scene's title and synopsis, after you confirm.
+
+Other scenes are read afresh for each request, so a change you made, or one that arrived by sync, is what Claude sees.
 
 It all goes straight from your browser to Anthropic, under Anthropic's own terms and privacy policy. It never goes to Inkcomplete. Anthropic may keep what it receives under its own terms; check them before sending anything private. See also the [privacy page](../public/privacy.html).
 
@@ -437,12 +453,13 @@ It all goes straight from your browser to Anthropic, under Anthropic's own terms
 | "Key saved · locked on this device" | The key is saved but not unlocked here. Choose **Unlock** and type your passphrase. |
 | "That passphrase did not unlock your key." | Check the passphrase. If you have forgotten it, choose **Replace key** and enter your API key again. |
 | "Your Claude key was changed on another device. Enter the new passphrase to use it here." | You changed the passphrase or key on another device. Type the new passphrase once here (section 17). |
+| "The Claude key stored for your other devices was saved by a newer version of Inkcomplete, so this device keeps its own. Update the app to use it." | Another device has a newer Inkcomplete. Reload the page here to get the newest version. The key in your storage is not touched. |
 | "Your API key was not accepted. Check it in Settings." | Anthropic refused the key. Check it at console.anthropic.com and choose **Replace key**. |
 | "Claude could not be reached. Trying again shortly." | Anthropic is busy or unreachable. Nothing is lost and writing is not held up. It tries again by itself. |
 | "You have reached your Claude usage limit for now." | Wait a while, or look at the limits on your key at Anthropic. |
 | "This text has changed since the fix." or "… since the note." | You edited the text after Claude's change or note, so it offers nothing to press any more. |
-| A grey sentence does not appear | Continue only asks after about two seconds at the end of the text, with a keyboard in use. On a tablet choose **Suggest the next sentence**. It does not ask in a very long scene, while a fix is being checked, or for text it already asked about (**Ctrl+Enter** asks again). |
-| A real slip was not fixed | See "What the guard cannot catch" in section 19. |
+| A grey sentence does not appear | Continue only asks after about two seconds at the end of the text, with a keyboard in use. On a tablet choose **Suggest the next sentence**. It does not ask in a very long scene, while a fix is being checked, while Claude is busy and the scene's one test request is waiting, or for text it already asked about (**Ctrl+Enter** asks again). |
+| A real slip was not fixed | See "What the checks cannot catch" in section 19. |
 
 Found a bug or want to ask for something? Open an issue at https://github.com/Inkcomplete/write/issues.
 
@@ -451,4 +468,4 @@ Found a bug or want to ask for something? Open an issue at https://github.com/In
 - **Deleting files by hand in your storage.** If you delete or empty a scene's file yourself in your storage (in Google Drive, OneDrive or the folder), and another device has not synced for a while, that device can put its older text back on top of newer text when it next syncs. Delete scenes inside Inkcomplete instead, where they go to the trash.
 - **A folder on your computer has no bin or version history.** Google Drive and OneDrive keep deleted files in their bin, and earlier versions of files, for a while, so you can get older text back there. A folder on your computer keeps nothing like that: a file overwritten or deleted there is gone. Keep backups: export the book as a zip now and then (section 7).
 - **The assistant is a helper, not an editor.** Typo fixes miss real-word slips and some British and American spelling pairs (section 19). Notes and answers can be wrong. Nothing the assistant writes is saved except the fixes, continuations and notes you let it apply, which are ordinary edits in your book.
-- **The key and a shared address.** Every site published under the same GitHub account address, `inkcomplete.github.io`, can read this app's browser storage. This matters only if someone publishes another site under that account; if you run your own copy, publish it under an account or domain that holds nothing else.
+- **The key and a shared address.** Every site published under the same GitHub account address, `inkcomplete.github.io`, can read this app's browser storage. While your key is remembered on the device (section 17), such a site could also use it. This matters only if someone publishes another site under that account; if you run your own copy, publish it under an account or domain that holds nothing else.
