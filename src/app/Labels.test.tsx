@@ -7,6 +7,11 @@ import { flushPendingSave } from './autosave';
 import { useProject } from './useProject';
 import type { ProjectStore } from '../store/projectStore';
 import type { BinderNode } from '../project/types';
+import { ProjectStore as Store } from '../store/projectStore';
+import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
+import { setProviders } from '../storage/providers';
+import { linkProject, openRemoteProject, syncOnce } from '../sync/syncEngine';
+import { requestSync, whenSyncIdle } from '../sync/syncScheduler';
 
 let store: ProjectStore;
 let pid: string;
@@ -42,6 +47,14 @@ async function openMenu(name: string) {
 }
 
 describe('labels in the binder', () => {
+  it('a screen reader hears a comma between two labels, not one run-together name', async () => {
+    await store.setLabel(pid, s1, 'rework', true);
+    await store.setLabel(pid, s1, 'needs-review', true);
+    await openBook();
+    expect(binder().getByRole('link', { name: 'Low water Rework, Needs review' })).toBeVisible();
+    expect(within(binder().getByRole('link', { name: /^Low water/ })).getByText(',')).toHaveClass('sr-only');
+  });
+
   it('shows a label after the title by name and a complete mark before it; an unknown label id is not shown', async () => {
     await store.setLabel(pid, s1, 'rework', true);
     await store.setLabel(pid, s1, 'gone-label', true);
@@ -120,6 +133,28 @@ describe('labels in the binder', () => {
     await user.click(binder().getByRole('button', { name: 'Mark as complete' }));
     expect(await binder().findByRole('button', { name: 'Complete The ferry' })).toBeVisible();
     expect((await folderOf()).done).toBe(true);
+  });
+
+  it('a scene whose last typing could not be saved is not marked, and a banner says so until it is saved', async () => {
+    await openBook(bookHref(pid, s1));
+    const { editor } = await findEditor();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const write = vi.spyOn(store, 'writeScene').mockRejectedValue(new Error('disk full'));
+    typeAtEnd(editor, ' Then it stopped.');
+    const user = userEvent.setup();
+    await user.click(binder().getByRole('link', { name: 'High tide' }));
+    await findEditor();
+    await (await openMenu('Low water')).click(binder().getByRole('button', { name: 'Mark as complete' }));
+    const banner = await screen.findByText('“Low water” was not marked: its last changes could not be saved on this device yet. Try again once they are saved.');
+    expect(banner).toHaveAttribute('role', 'alert');
+    expect(banner).toBeVisible();
+    expect((await store.readScene(pid, s1)).meta.done).toBeUndefined();
+    expect(binder().getByRole('link', { name: 'Low water' })).toBeVisible();
+    // Once the typing is saved, the banner goes.
+    write.mockRestore();
+    await act(() => flushPendingSave());
+    await waitFor(() => expect(screen.queryByText(/was not marked/)).toBeNull());
+    expect((await store.readScene(pid, s1)).body).toBe('The river dropped. Then it stopped.');
   });
 
   it('offers Mark chapter as complete once every scene in it is complete; one press marks it', async () => {
@@ -330,5 +365,50 @@ describe('labels on the corkboard and the plot grid', () => {
     expect(row).toHaveTextContent('Complete');
     expect(within(row).getByRole('link', { name: 'Complete Low water' })).toBeVisible();
     expect(within(screen.getByRole('rowheader', { name: /High tide/ })).getByText('Needs review')).toHaveClass('label-pill');
+  });
+});
+
+describe('labels on two devices, in the real editor', () => {
+  afterEach(async () => {
+    await whenSyncIdle();
+    setProviders(null);
+  });
+
+  it('typing in the open scene while a pass joins the other device’s label: the words and both labels are kept', async () => {
+    const backing: MemoryBacking = new Map();
+    const provider = new MemoryProvider(backing, 'gdrive');
+    setProviders({ gdrive: provider });
+    const { ref } = await linkProject(store, provider, pid);
+    await openBook(bookHref(pid, s1));
+    const { editor } = await findEditor();
+    await whenSyncIdle();
+    // The other device puts a label on the scene and syncs.
+    const other = new Store(`other-${Date.now()}`);
+    await other.open();
+    const otherProvider = new MemoryProvider(backing, 'gdrive');
+    await openRemoteProject(other, otherProvider, ref);
+    await other.setLabel(pid, s1, 'needs-review', true);
+    await syncOnce(other, otherProvider, pid);
+    // This device puts another label on it (through its card), and the writer types while the next pass reads the scene.
+    await act(() => useProject.getState().setLabel(s1, 'rework', true));
+    const read = provider.read.bind(provider);
+    let typed = false;
+    vi.spyOn(provider, 'read').mockImplementation(async (r, path) => {
+      const got = await read(r, path);
+      if (path === `manuscript/${s1}.md` && !typed) {
+        typed = true;
+        typeAtEnd(editor, ' Typed during the pass.');
+      }
+      return got;
+    });
+    requestSync('now');
+    await whenSyncIdle();
+    expect(typed).toBe(true);
+    await act(() => flushPendingSave());
+    expect(await store.listConflicts(pid)).toEqual([]);
+    const scene = await store.readScene(pid, s1);
+    expect(scene.body).toBe('The river dropped. Typed during the pass.');
+    expect(new Set(scene.meta.labels)).toEqual(new Set(['rework', 'needs-review']));
+    expect(await binder().findByRole('link', { name: /^Low water/ })).toHaveAccessibleName(/Needs review/);
   });
 });

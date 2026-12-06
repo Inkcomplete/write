@@ -189,7 +189,9 @@ export function CellEditor({
     const snapshot = textRef.current;
     const stored = storedNote(sceneId, plotLineId);
     if (untouched({ text: snapshot, ...opened.current })) {
-      // Nothing typed: leave the book's note (which may have changed since) alone.
+      // Nothing typed: leave the book's note (which may have changed since) alone. A note kept from
+      // a failed save and typed back to the book's note is not needed any more.
+      if (snapshot.trim() === stored) dropNote({ projectId, sceneId, plotLineId });
       finish(focusCell);
       return;
     }

@@ -285,6 +285,24 @@ describe('Plot grid: editing a note', () => {
     await cell('Debt', 'Low water', 'Keep me.');
   });
 
+  it('a failed note typed back to what the cell opened with is no longer kept', async () => {
+    await open();
+    const user = userEvent.setup();
+    await user.click(await cell('Debt', 'Low water'));
+    await user.type(screen.getByRole('textbox'), 'Foo');
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'setCell').mockRejectedValueOnce(new Error('disk'));
+    await user.keyboard('{Enter}');
+    expect(await screen.findByText('Could not save this note. Your text is still here. Try again.')).toBeVisible();
+    expect(useKeptNotes.getState().notes).toHaveLength(1);
+    err.mockRestore();
+    useProject.setState({ failed: false });
+    await user.clear(screen.getByRole('textbox'));
+    await user.keyboard('{Enter}');
+    expect(useKeptNotes.getState().notes).toEqual([]);
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
   it('stops typing at 2,000 characters and says why', async () => {
     await open();
     const user = userEvent.setup();

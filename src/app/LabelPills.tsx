@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import type { Label } from '../project/types';
 
 /**
@@ -21,12 +22,16 @@ export function LabelPills({
     <>
       {' '}
       <span className="label-pills">
-      {shown.map((l) => {
+      {shown.map((l, i) => {
         const note = notes?.[l.id];
         return (
-          <span key={l.id} className={`label-pill label-${l.colour}`} title={note ? `${l.title}: ${note}` : l.title}>
-            {l.title}
-          </span>
+          <Fragment key={l.id}>
+            {/* Heard between two pills, so screen readers do not run the names together. */}
+            {i > 0 && <><span className="sr-only">,</span>{' '}</>}
+            <span className={`label-pill label-${l.colour}`} title={note ? `${l.title}: ${note}` : l.title}>
+              {l.title}
+            </span>
+          </Fragment>
         );
       })}
       </span>
