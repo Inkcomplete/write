@@ -75,6 +75,8 @@ export const NOTES_SCHEMA = {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isString = (v: unknown): v is string => typeof v === 'string';
+/** A letter, digit or combining mark: part of a word. */
+export const isWordChar = (c: string | undefined): boolean => c !== undefined && /[\p{L}\p{N}\p{M}]/u.test(c);
 
 /** Line breaks, control and invisible format characters: never put into the text by a note's button. */
 const UNSAFE = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
@@ -91,8 +93,15 @@ function readSuggestion(quote: string, s: unknown): NoteAnswer['suggestion'] {
   const { find, replace } = s;
   if (find === '' || find === replace || UNSAFE.test(find) || UNSAFE.test(replace)) return undefined;
   if (occurrences(quote, find) !== 1) return undefined;
+  // A small change: never a long passage written in.
+  if (replace.length > find.length + NOTES_LIMITS.suggestionGrowth) return undefined;
+  // Whole words only: "gree" in "green" would leave half a word behind.
+  const at = quote.indexOf(find);
+  if (isWordChar(find[0]) && isWordChar(quote[at - 1])) return undefined;
+  if (isWordChar(find[find.length - 1]) && isWordChar(quote[at + find.length])) return undefined;
   return { find, replace };
 }
+
 
 /** The key a note is remembered by (dismissed notes do not come back for the same passage). */
 export function noteKey(n: Pick<NoteAnswer, 'kind' | 'quote'>): string {
@@ -145,12 +154,17 @@ const sameFact = (text: string): string => oneLine(text.normalize('NFC')).toLowe
  * The scene's facts once the assistant's are replaced by `machine`: every fact the writer added or
  * edited (listed in `factsEdited`) stays as it is and where it is; the assistant's go into the
  * places of its old ones, then after. A machine fact that repeats a writer's fact, is blank or too
- * long is left out, and at most NOTES_LIMITS.maxFacts are kept. `factsEdited` is not changed.
+ * long, or one the writer deleted (`deleted`, any wording that is the same fact) is left out, and
+ * at most NOTES_LIMITS.maxFacts are kept. `factsEdited` is not changed.
  * Null when the facts would stay the same, so nothing needs saving.
  */
-export function mergeFacts(meta: Pick<SceneMeta, 'facts' | 'factsEdited'>, machine: readonly string[]): string[] | null {
+export function mergeFacts(
+  meta: Pick<SceneMeta, 'facts' | 'factsEdited'>,
+  machine: readonly string[],
+  deleted: ReadonlySet<string> = new Set(),
+): string[] | null {
   const writers = new Set(meta.factsEdited);
-  const taken = new Set(meta.facts.filter((f) => writers.has(f)).map(sameFact));
+  const taken = new Set([...meta.facts.filter((f) => writers.has(f)), ...deleted].map(sameFact));
   const fresh: string[] = [];
   for (const raw of machine) {
     if (fresh.length >= NOTES_LIMITS.maxFacts) break;
@@ -167,4 +181,27 @@ export function mergeFacts(meta: Pick<SceneMeta, 'facts' | 'factsEdited'>, machi
   }
   next.push(...fresh.slice(i));
   return next.length === meta.facts.length && next.every((f, j) => f === meta.facts[j]) ? null : next;
+}
+
+/**
+ * The assistant's facts that a change of the scene card by the writer took away (removed, or
+ * reworded: the old wording is gone): the assistant must not add them again.
+ */
+export function deletedMachineFacts(before: Pick<SceneMeta, 'facts' | 'factsEdited'>, after: readonly string[]): string[] {
+  const writers = new Set(before.factsEdited);
+  const kept = new Set(after);
+  return before.facts.filter((f) => !writers.has(f) && !kept.has(f));
+}
+
+/**
+ * How much `b` differs from `a`, cheaply: the characters removed plus the characters added
+ * between their common start and common end.
+ */
+export function editSize(a: string, b: string): number {
+  let start = 0;
+  const shorter = Math.min(a.length, b.length);
+  while (start < shorter && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < shorter - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  return a.length - start - end + (b.length - start - end);
 }

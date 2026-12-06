@@ -186,6 +186,17 @@ export class ProjectStore {
     return id;
   }
 
+  /**
+   * Where scene `sceneId`'s file stands with sync: the remote revision its local copy is based on,
+   * and the remote revision of an open conflict about it. Changes whenever a pass pulls, pushes or
+   * finds a conflict for the scene.
+   */
+  async sceneSyncState(projectId: string, sceneId: string): Promise<string> {
+    const key: [string, string] = [projectId, manuscriptPath(sceneId)];
+    const [row, conflict] = await Promise.all([this.db.files.get(key), this.db.conflicts.get(key)]);
+    return `${row?.remoteRev ?? ''}\u0000${conflict?.remoteRev ?? ''}`;
+  }
+
   async readScene(projectId: string, sceneId: string): Promise<{ meta: SceneMeta; body: string }> {
     const row = await this.db.files.get([projectId, manuscriptPath(sceneId)]);
     if (!row) throw new NotFoundError(`Scene ${sceneId} not found`);

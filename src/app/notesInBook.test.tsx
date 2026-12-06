@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addScene, findEditor, freshStore, openApp } from './testing';
-import { flushPendingSave } from './autosave';
+import { editCount, flushPendingSave } from './autosave';
 import { getStore } from './store';
 import { JOURNAL_PREFIX } from './unsavedJournal';
 import { bookHref } from './router';
@@ -87,7 +87,9 @@ describe('notes in the book', () => {
     expect(req.stable.join('\n')).not.toContain('The river dropped.');
     expect(req.volatile).toContain(BODY);
     expect(req.volatile).toContain('- Mara fears boats');
-    expect(req.volatile).not.toContain('Old machine fact');
+    // Claude's own facts from before go back after the breakpoint, so it keeps their wording.
+    expect(req.volatile).toContain("Facts you listed for this scene before:\n- Old machine fact");
+    expect(req.stable.join('\n')).not.toContain('Old machine fact');
 
     expect(notesRegion().getByText('Her eyes were grey in Low water.')).toBeVisible();
     expect(notesRegion().getByText('Continuity')).toBeVisible();
@@ -133,13 +135,36 @@ describe('notes in the book', () => {
     });
     expect(notesRegion().getByText('This text has changed since the note.')).toBeVisible();
     expect(notesRegion().queryByRole('button', { name: /Apply note 1/ })).toBeNull();
+    expect(notesRegion().queryByRole('button', { name: /Show in text/ })).toBeNull();
+  });
+
+  it('a suggestion that only removes words says so in its button’s name', async () => {
+    fake.script(answer([{ ...eyes, note: 'One adjective too many.', suggestion: { find: 'green ', replace: '' } }]));
+    const { user, editor } = await openNotes();
+    await user.click(notesRegion().getByRole('button', { name: 'Check this scene' }));
+    await user.click(await notesRegion().findByRole('button', { name: 'Apply note 1: remove “green ”' }));
+    expect(editor.getText()).toBe(BODY.replace('green ', ''));
+  });
+
+  it('"Check this scene" says it is busy while a check is on its way, and does nothing more', async () => {
+    let release!: () => void;
+    fake.script({ ...answer([]), gate: new Promise<void>((r) => (release = r)) }, answer([]));
+    const { user } = await openNotes();
+    const check = notesRegion().getByRole('button', { name: 'Check this scene' });
+    expect(check).not.toHaveAttribute('aria-disabled');
+    await user.click(check);
+    await waitFor(() => expect(check).toHaveAttribute('aria-disabled', 'true'));
+    await user.click(check);
+    expect(fake.requests).toHaveLength(1);
+    release();
+    await waitFor(() => expect(check).not.toHaveAttribute('aria-disabled'));
   });
 
   it('each note is reachable by keyboard; Show moves the caret to its passage; Dismiss removes it and its mark', async () => {
     fake.script(answer([eyes]));
     const { user, box, editor } = await openNotes();
     await user.click(notesRegion().getByRole('button', { name: 'Check this scene' }));
-    const show = await notesRegion().findByRole('button', { name: 'Show note 1 in the text' });
+    const show = await notesRegion().findByRole('button', { name: 'Show in text: note 1' });
     const caret = editor.state.selection.head;
     expect(editor.state.selection.head).toBe(caret); // nothing moved by itself
     show.focus();
@@ -192,7 +217,7 @@ describe('notes in the book', () => {
     const { editor } = await openNotes();
     act(() => {
       editor.commands.setTextSelection(editor.state.doc.content.size - 1);
-      editor.commands.insertContent(' Then it rained.');
+      editor.commands.insertContent(' Then it rained.'.repeat(20));
     });
     await waitFor(() => expect(fake.requests).toHaveLength(1));
     const signal = fake.requests[0]!.signal;
@@ -207,6 +232,30 @@ describe('notes in the book', () => {
     await act(() => flushPendingSave());
     expect((await getStore().readScene(pid, other)).meta.facts).toEqual([]);
     expect((await getStore().readScene(pid, sceneId)).meta.facts).not.toContain('Late fact');
+  });
+
+  it('the same facts again change nothing: no edit, no journal, no save', async () => {
+    fake.script(answer([], ['Old machine fact']));
+    const { user } = await openNotes();
+    const before = editCount();
+    await user.click(notesRegion().getByRole('button', { name: 'Check this scene' }));
+    await waitFor(() => expect(fake.requests).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(editCount()).toBe(before);
+    expect(localStorage.getItem(`${JOURNAL_PREFIX}${pid}/${sceneId}`)).toBeNull();
+  });
+
+  it('a fact the writer deleted is never added back by Claude', async () => {
+    fake.script(answer([], ['Old machine fact', 'The quay floods']));
+    const { user } = await openNotes();
+    await user.click(screen.getByRole('tab', { name: 'Scene card' }));
+    await user.click(screen.getByRole('button', { name: 'Remove fact 1' }));
+    expect(screen.getByRole('textbox', { name: 'Fact 1' })).toHaveValue('Mara fears boats');
+    await user.click(screen.getByRole('tab', { name: 'Assistant' }));
+    await user.click(notesRegion().getByRole('button', { name: 'Check this scene' }));
+    await waitFor(() => expect(localStorage.getItem(`${JOURNAL_PREFIX}${pid}/${sceneId}`) ?? '').toContain('The quay floods'));
+    await act(() => flushPendingSave());
+    expect((await getStore().readScene(pid, sceneId)).meta.facts).toEqual(['Mara fears boats', 'The quay floods']);
   });
 
   it('a refusal shows the exact sentence in the panel and changes nothing else', async () => {

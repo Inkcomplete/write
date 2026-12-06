@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import TopBar from './TopBar';
 import Binder from './Binder';
-import Inspector, { rememberTab, rememberedTab, tabPanelId, whenFactsIdle, type InspectorTab } from './Inspector';
+import Inspector, { editingFacts, rememberTab, rememberedTab, tabPanelId, type InspectorTab } from './Inspector';
 import AssistantPanel, { AssistantGate } from './AssistantPanel';
 import ConflictView from './ConflictView';
 import { BookStorage } from './StorageView';
@@ -14,7 +14,8 @@ import { holdBook } from './bookLock';
 import { recoverBook } from './unsavedJournal';
 import { getStore } from './store';
 import { bookContext } from './bookContext';
-import { mergeFacts } from '../assistant/notes';
+import { deletedMachineFacts, mergeFacts } from '../assistant/notes';
+import { deletedFacts, rememberDeletedFacts } from '../editor/notesPlugin';
 import { navigate } from './router';
 import { sceneNumber } from '../project/binder';
 import { countWords } from '../project/wordCount';
@@ -302,14 +303,15 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
                       return { facts: meta?.facts ?? [], factsEdited: meta?.factsEdited ?? [] };
                     },
                     // Through the scene draft, like the writer's edits to the card: one writer of
-                    // the scene file, journalled, saved and synced. The writer's facts stay.
+                    // the scene file, journalled, saved and synced. The writer's facts stay, the
+                    // ones the writer deleted are not added again, and an unchanged list is not saved.
                     onFacts: (machine) =>
-                      whenFactsIdle(() =>
-                        editMeta(draft.meta.id, (meta) => {
-                          const facts = mergeFacts(meta, machine);
-                          return facts ? { facts } : null;
-                        }),
-                      ),
+                      editMeta(draft.meta.id, (meta) => {
+                        const facts = mergeFacts(meta, machine, deletedFacts(projectId, draft.meta.id));
+                        return facts ? { facts } : null;
+                      }),
+                    revision: () => getStore().sceneSyncState(projectId, draft.meta.id),
+                    factsBusy: editingFacts,
                   },
                 }}
               />
@@ -324,7 +326,13 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
         </main>
         <Inspector
           meta={draft?.meta ?? null}
-          onChange={(meta) => draft && edit(draft.meta.id, { meta })}
+          onChange={(meta) => {
+            if (!draft) return;
+            // The assistant's facts the writer removed or reworded are never added back.
+            const before = metaOf(draft.meta.id);
+            if (before && meta.facts) rememberDeletedFacts(projectId, draft.meta.id, deletedMachineFacts(before, meta.facts));
+            edit(draft.meta.id, { meta });
+          }}
           tab={tab}
           onTab={setTab}
           assistant={

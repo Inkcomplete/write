@@ -9,6 +9,7 @@ import Italic from '@tiptap/extension-italic';
 import History from '@tiptap/extension-history';
 import { undo } from '@tiptap/pm/history';
 import { Notes, resetNotesMemoryForTests, type NotesOptions } from './notesPlugin';
+import { ownKey } from './fixItems';
 import { FixAsYouType, resetFixMemoryForTests } from './fixPlugin';
 import { Continue, resetContinueMemoryForTests } from './continuePlugin';
 import { docToMd } from './markdown';
@@ -41,6 +42,9 @@ let fake: FakeAssistant;
 let editors: Editor[] = [];
 let given: string[][] = [];
 let facts: { facts: string[]; factsEdited: string[] };
+let rev: string | null;
+/** Enough writing (over NOTES_LIMITS.minChange characters) for an automatic run. */
+const MORE = ' More.' + ' The water kept rising over the stones.'.repeat(8);
 
 async function settings(notes: 'on' | 'off', extra: { fix?: 'on' | 'off'; continue?: 'on' | 'off' } = {}) {
   vi.useRealTimers();
@@ -57,6 +61,7 @@ beforeEach(async () => {
   resetContinueMemoryForTests();
   resetKeyboardForTests();
   given = [];
+  rev = 'rev-1';
   facts = { facts: ['Mara is afraid of boats'], factsEdited: ['Mara is afraid of boats'] };
   fake = new FakeAssistant();
   setAssistant(fake);
@@ -84,6 +89,7 @@ function options(over: Partial<NotesOptions> = {}): NotesOptions {
     loadContext,
     facts: () => facts,
     onFacts: (f) => void given.push(f),
+    revision: () => Promise.resolve(rev),
     ...over,
   };
 }
@@ -122,7 +128,7 @@ describe('when notes are asked for', () => {
     const editor = makeEditor();
     await idle();
     expect(fake.requests).toHaveLength(0); // opening a scene is not a change
-    typeEnd(editor, ' More.');
+    typeEnd(editor, MORE);
     await vi.advanceTimersByTimeAsync(TIMINGS.notesIdleMs - 1);
     typeEnd(editor, ' Again.');
     await vi.advanceTimersByTimeAsync(TIMINGS.notesIdleMs - 1);
@@ -134,9 +140,11 @@ describe('when notes are asked for', () => {
     expect(req.maxRetries).toBe(0);
     expect(req.instructions).toBe(NOTES_TEXT.instructions);
     expect(req.stable).toEqual(['STABLE CONTEXT']);
-    expect(req.volatile).toContain(`${P2} More. Again.`);
+    expect(req.volatile).toContain(`${P2}${MORE} Again.`);
     expect(req.volatile).toContain(`${NOTES_TEXT.writerFacts}:\n- Mara is afraid of boats`);
     expect(req.schema).toBeDefined();
+    expect(req.maxTokens).toBe(16_000);
+    expect(NOTES_LIMITS.maxTokens).toBe(16_000);
 
     // Typed and taken back: the text is the one already checked, so no request.
     typeEnd(editor, 'x');
@@ -153,11 +161,11 @@ describe('when notes are asked for', () => {
     expect(fake.requests[1]!.instructions).toBe(req.instructions);
   });
 
-  it('editing starts a new 20 s wait and aborts a running request; a late answer is never shown', async () => {
+  it('editing aborts a running request (a late answer is never shown); the next automatic run keeps the 5-minute gap', async () => {
     let release!: () => void;
     fake.script({ ...answer([eyes]), gate: new Promise<void>((r) => (release = r)) }, answer([]));
     const editor = makeEditor();
-    typeEnd(editor, ' More.');
+    typeEnd(editor, MORE);
     await idle();
     expect(fake.requests).toHaveLength(1);
     expect(getSceneNotes(SID).running).toBe(true);
@@ -166,10 +174,14 @@ describe('when notes are asked for', () => {
     release();
     await vi.advanceTimersByTimeAsync(0);
     expect(notes()).toEqual([]);
-    await vi.advanceTimersByTimeAsync(TIMINGS.notesIdleMs - 1);
+    await idle();
+    expect(fake.requests).toHaveLength(1);
+    // The aborted run was asked, so it counts towards the gap.
+    await vi.advanceTimersByTimeAsync(TIMINGS.notesGapMs - TIMINGS.notesIdleMs - 1);
     expect(fake.requests).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(fake.requests).toHaveLength(2);
+    expect(TIMINGS.notesGapMs).toBe(300_000);
   });
 
   it('no request: notes off, book off, status not allowing, tab hidden, empty or very short scene', async () => {
@@ -191,7 +203,7 @@ describe('when notes are asked for', () => {
     setAssistantStatus('ok');
 
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
-    typeEnd(editor, ' y');
+    typeEnd(editor, MORE);
     await idle();
     expect(fake.requests).toHaveLength(0);
     // Back in view: the change waiting is checked.
@@ -217,7 +229,7 @@ describe('when notes are asked for', () => {
     let releaseFix!: () => void;
     fake.script({ value: { fixes: [] }, gate: new Promise<void>((r) => (releaseFix = r)) }, answer([]));
     const editor = makeEditor(HTML, { extra: [FixAsYouType.configure({ projectId: PID, sceneId: SID })] });
-    typeEnd(editor, ' More.');
+    typeEnd(editor, MORE);
     await vi.advanceTimersByTimeAsync(TIMINGS.fixIdleMs);
     expect(fake.requests).toHaveLength(1); // the fix
     await idle();
@@ -228,12 +240,12 @@ describe('when notes are asked for', () => {
     expect(fake.requests[1]!.model).toBe('deep');
 
     // A composition: nothing until it ends.
-    fake.script(answer([]));
-    typeEnd(editor, ' Then.');
+    const both = { value: { fixes: [], notes: [], facts: [] } };
+    fake.script(both, both);
+    typeEnd(editor, MORE);
     await vi.advanceTimersByTimeAsync(TIMINGS.fixIdleMs);
-    fake.script({ value: { fixes: [] } });
     Object.defineProperty(editor.view, 'composing', { configurable: true, get: () => true });
-    await idle();
+    await vi.advanceTimersByTimeAsync(TIMINGS.notesGapMs);
     const sent = fake.requests.filter((r) => r.model === 'deep').length;
     expect(sent).toBe(1);
     Object.defineProperty(editor.view, 'composing', { configurable: true, get: () => false });
@@ -248,7 +260,7 @@ describe('when notes are asked for', () => {
     fake.script({ value: '', deltas: [' It rained.'], gate: new Promise<void>((r) => (releaseContinue = r)) }, answer([]));
     const editor = makeEditor(HTML, { extra: [Continue.configure({ projectId: PID, sceneId: SID, loadContext })] });
     editor.view.focus();
-    typeEnd(editor, ' More.');
+    typeEnd(editor, MORE);
     await vi.advanceTimersByTimeAsync(TIMINGS.continueIdleMs);
     expect(fake.requests).toHaveLength(1);
     await idle();
@@ -269,7 +281,7 @@ describe('when notes are asked for', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(fake.requests).toHaveLength(1);
     // A fix waiting meanwhile does not go before the probe wait is over.
-    typeEnd(editor, ' More.');
+    typeEnd(editor, MORE);
     await vi.advanceTimersByTimeAsync(TIMINGS.fixRetryMs - 1);
     expect(fake.requests).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
@@ -315,6 +327,125 @@ describe('when notes are asked for', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(fake.requests).toHaveLength(2);
     expect(fake.requests[1]!.model).toBe('fast');
+  });
+});
+
+describe('how often notes run by themselves', () => {
+  it('only after at least 300 characters of change since the last run; text typed and taken away does not count', async () => {
+    fake.script(answer([]), answer([]));
+    const editor = makeEditor();
+    expect(NOTES_LIMITS.minChange).toBe(300);
+    typeEnd(editor, ' ' + 'x'.repeat(NOTES_LIMITS.minChange - 2));
+    await vi.advanceTimersByTimeAsync(TIMINGS.notesGapMs);
+    expect(fake.requests).toHaveLength(0);
+    // Taken away again: many characters typed, but the text is barely changed.
+    editor.commands.undo();
+    typeEnd(editor, 'y');
+    await vi.advanceTimersByTimeAsync(TIMINGS.notesGapMs);
+    expect(fake.requests).toHaveLength(0);
+    typeEnd(editor, MORE);
+    await idle();
+    expect(fake.requests).toHaveLength(1);
+    // Counted afresh from the run.
+    typeEnd(editor, ' Short.');
+    await vi.advanceTimersByTimeAsync(TIMINGS.notesGapMs);
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it('at least 5 minutes between automatic runs of a scene; "Check this scene" is not held back', async () => {
+    fake.script(answer([]), answer([]), answer([]));
+    const editor = makeEditor();
+    typeEnd(editor, MORE);
+    await idle();
+    expect(fake.requests).toHaveLength(1);
+    const first = Date.now();
+    typeEnd(editor, MORE);
+    await vi.advanceTimersByTimeAsync(TIMINGS.notesGapMs - (Date.now() - first) - 1);
+    expect(fake.requests).toHaveLength(1);
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.requests).toHaveLength(2);
+    // The check settled the text: there is nothing new for an automatic run.
+    await vi.advanceTimersByTimeAsync(TIMINGS.notesGapMs);
+    expect(fake.requests).toHaveLength(2);
+    typeEnd(editor, MORE);
+    await idle();
+    expect(fake.requests).toHaveLength(3);
+  });
+
+  it('an applied note or a landed fix neither counts as change nor stops a run on its way', async () => {
+    let release!: () => void;
+    fake.script(answer([eyes]), { ...answer([]), gate: new Promise<void>((r) => (release = r)) }, answer([]));
+    const editor = makeEditor();
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.requests).toHaveLength(2);
+    getNotesActions(SID)!.apply(notes()[0]!.id);
+    // A landed fix, as the fix plugin marks it.
+    const at = editor.getText().indexOf('quay') + 1;
+    editor.view.dispatch(editor.state.tr.insertText('harbour ', at).setMeta(ownKey, true));
+    expect(fake.requests[1]!.signal.aborted).toBe(false);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getSceneNotes(SID).running).toBe(false);
+    // The writer's own change is still counted from nothing.
+    typeEnd(editor, ' ' + 'x'.repeat(NOTES_LIMITS.minChange - 2));
+    await vi.advanceTimersByTimeAsync(TIMINGS.notesGapMs);
+    expect(fake.requests).toHaveLength(2);
+    typeEnd(editor, 'xx');
+    await idle();
+    expect(fake.requests).toHaveLength(3);
+  });
+
+  it('at most 12 automatic runs an hour per book; "Check this scene" still works', async () => {
+    expect(NOTES_LIMITS.autoPerWindow).toBe(12);
+    expect(TIMINGS.notesWindowMs).toBe(3_600_000);
+    const many = Array.from({ length: NOTES_LIMITS.autoPerWindow + 1 }, (_, i) => makeEditor(HTML, { over: { sceneId: `s-${i}` } }));
+    fake.script(...many.map(() => answer([])), answer([]), answer([]));
+    for (const e of many.slice(0, -1)) typeEnd(e, MORE);
+    await idle();
+    expect(fake.requests).toHaveLength(NOTES_LIMITS.autoPerWindow);
+    const start = Date.now(); // when the twelve went
+    typeEnd(many.at(-1)!, MORE);
+    await vi.advanceTimersByTimeAsync(TIMINGS.notesGapMs * 2);
+    expect(fake.requests).toHaveLength(NOTES_LIMITS.autoPerWindow);
+    // Another book is not held back.
+    const other = makeEditor(HTML, { over: { projectId: 'book-2', sceneId: 'other' } });
+    typeEnd(other, MORE);
+    await idle();
+    expect(fake.requests).toHaveLength(NOTES_LIMITS.autoPerWindow + 1);
+    getNotesActions('s-12')!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.requests).toHaveLength(NOTES_LIMITS.autoPerWindow + 2);
+    typeEnd(many.at(-1)!, MORE);
+    await vi.advanceTimersByTimeAsync(start + TIMINGS.notesWindowMs - Date.now() - 1);
+    expect(fake.requests).toHaveLength(NOTES_LIMITS.autoPerWindow + 2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.requests).toHaveLength(NOTES_LIMITS.autoPerWindow + 3);
+  });
+
+  it('the hourly cap is checked again as a run goes: other scenes may have used it up meanwhile', async () => {
+    const many = Array.from({ length: NOTES_LIMITS.autoPerWindow }, (_, i) => makeEditor(HTML, { over: { sceneId: `s-${i}` } }));
+    fake.script(...many.map(() => answer([])), answer([]));
+    for (const e of many) typeEnd(e, MORE);
+    await vi.advanceTimersByTimeAsync(TIMINGS.notesIdleMs / 2);
+    const late = makeEditor(HTML, { over: { sceneId: 'late' } });
+    typeEnd(late, MORE); // due before the others have gone
+    await idle();
+    expect(fake.requests).toHaveLength(NOTES_LIMITS.autoPerWindow);
+  });
+
+  it('a run Claude could not take (busy) does not count towards the gap', async () => {
+    fake.script({ fail: 'overloaded' }, answer([]));
+    const editor = makeEditor();
+    typeEnd(editor, MORE);
+    await idle();
+    expect(fake.requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(TIMINGS.fixRetryMs);
+    expect(fake.requests).toHaveLength(2);
+    expect(TIMINGS.fixRetryMs).toBeLessThan(TIMINGS.notesGapMs);
   });
 });
 
@@ -497,13 +628,13 @@ describe('outcomes', () => {
     getNotesActions(SID)!.checkNow();
     await vi.advanceTimersByTimeAsync(0);
     expect(given).toEqual([['A fact']]);
-    typeEnd(editor, ' More.');
+    typeEnd(editor, MORE);
     await idle();
     expect(getSceneNotes(SID).notice).toBe(NOTES_REFUSED_TEXT);
     expect(NOTES_REFUSED_TEXT).toBe('Claude declined to comment on this scene.');
     expect(notes()).toHaveLength(1);
     expect(given).toHaveLength(1);
-    expect(editor.getText()).toBe(`${P1}\n\n${P2} More.`);
+    expect(editor.getText()).toBe(`${P1}\n\n${P2}${MORE}`);
   });
 
   it('too long: one plain note in the panel, no request; the API saying so gives the same note', async () => {
@@ -521,22 +652,33 @@ describe('outcomes', () => {
     expect(getSceneNotes('scene-2').notice).toBe(NOTES_TOO_LONG_TEXT);
   });
 
-  it.each(['incomplete', 'truncated', 'other'] as const)('%s: nothing shown, and the same text is not asked again by itself', async (reason) => {
+  it.each(['incomplete', 'other'] as const)('%s: nothing shown, and the same text is not asked again by itself', async (reason) => {
     fake.script({ fail: reason });
     const editor = makeEditor();
-    typeEnd(editor, ' More.');
+    typeEnd(editor, MORE);
     await idle();
     expect(getSceneNotes(SID).notice).toBeNull();
     expect(notes()).toEqual([]);
-    await idle();
+    await vi.advanceTimersByTimeAsync(TIMINGS.notesGapMs);
     expect(fake.requests).toHaveLength(1);
     expect(editor.getText()).toContain('More.');
+  });
+
+  it('cut short at the token limit (thinking counts against it): the plain "too long" note, not asked again by itself', async () => {
+    fake.script({ fail: 'truncated' });
+    makeEditor();
+    typeEnd(editors[0]!, MORE);
+    await idle();
+    expect(getSceneNotes(SID).notice).toBe(NOTES_TOO_LONG_TEXT);
+    expect(notes()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(TIMINGS.notesGapMs);
+    expect(fake.requests).toHaveLength(1);
   });
 
   it('rate limit or busy: no message of its own, asked again once Claude can be asked', async () => {
     fake.script({ fail: 'rate-limit' }, answer([boats]));
     const editor = makeEditor();
-    typeEnd(editor, ' More.');
+    typeEnd(editor, MORE);
     await idle();
     expect(getSceneNotes(SID).notice).toBeNull();
     await vi.advanceTimersByTimeAsync(TIMINGS.fixRetryMs);
@@ -564,9 +706,83 @@ describe('facts', () => {
     getNotesActions(SID)!.checkNow();
     await vi.advanceTimersByTimeAsync(0);
     expect(given).toEqual([['The quay floods', 'Two boats lost']]);
-    typeEnd(editor, ' More.');
+    typeEnd(editor, MORE);
     await idle();
     expect(given).toEqual([['The quay floods', 'Two boats lost'], []]);
+  });
+
+  it('the assistant’s earlier facts go back after the cache breakpoint, apart from the writer’s, asking for the same wording', async () => {
+    facts = { facts: ['Mara is afraid of boats', 'The quay floods'], factsEdited: ['Mara is afraid of boats'] };
+    fake.script(answer([]));
+    makeEditor();
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    const req = fake.requests[0]!;
+    expect(req.volatile).toContain(`${NOTES_TEXT.writerFacts}:\n- Mara is afraid of boats\n\n${NOTES_TEXT.earlierFacts}:\n- The quay floods`);
+    expect(req.stable.join('')).not.toContain('The quay floods');
+    expect(req.instructions).toContain('keep the exact wording');
+  });
+
+  it('facts are dropped if sync changed the scene file since the run began', async () => {
+    let release!: () => void;
+    fake.script({ ...answer([], ['The quay floods']), gate: new Promise<void>((r) => (release = r)) }, answer([], ['Again']));
+    makeEditor();
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    rev = 'rev-2';
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(given).toEqual([]);
+    expect(notes()).toEqual([]); // the notes themselves are still shown
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(given).toEqual([['Again']]);
+  });
+
+  it('facts wait while the writer is editing the facts, then check sync again before going', async () => {
+    let busy = true;
+    let calls = 0;
+    fake.script(answer([], ['The quay floods']));
+    makeEditor(HTML, {
+      over: {
+        factsBusy: () => busy,
+        revision: () => {
+          calls += 1;
+          if (calls === 2) sync.running = true; // a pass starts while the revision is read
+          return Promise.resolve(rev);
+        },
+      },
+    });
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(given).toEqual([]);
+    expect(calls).toBe(1);
+    busy = false;
+    document.dispatchEvent(new Event('focusout'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(2);
+    expect(given).toEqual([]); // held again: the pass
+    sync.running = false;
+    for (const l of [...sync.listeners]) l();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(given).toEqual([['The quay floods']]);
+  });
+
+  it('a held facts update rechecks the sync pass when the writer leaves the facts', async () => {
+    let busy = true;
+    fake.script(answer([], ['The quay floods']));
+    makeEditor(HTML, { over: { factsBusy: () => busy } });
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    sync.running = true;
+    busy = false;
+    document.dispatchEvent(new Event('focusout'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(given).toEqual([]);
+    sync.running = false;
+    for (const l of [...sync.listeners]) l();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(given).toEqual([['The quay floods']]);
   });
 
   it('facts wait while a sync pass is running, and are dropped if the scene closes first', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findOnce, mergeFacts, notesAnnouncement, readNotesAnswer, NOTES_SCHEMA } from './notes';
+import { deletedMachineFacts, editSize, findOnce, mergeFacts, notesAnnouncement, readNotesAnswer, NOTES_SCHEMA } from './notes';
 import { NOTES_LIMITS } from './defaults';
 
 const note = (quote: string, extra: object = {}) => ({ quote, kind: 'continuity', note: 'Her eyes were grey in scene 2.', ...extra });
@@ -93,5 +93,42 @@ describe('announcing notes', () => {
   it('says only how many new notes there are', () => {
     expect(notesAnnouncement(1)).toBe('Claude left 1 note on this scene.');
     expect(notesAnnouncement(3)).toBe('Claude left 3 notes on this scene.');
+  });
+});
+
+describe('fix round 1', () => {
+  const read = (quote: string, suggestion: unknown) => readNotesAnswer({ notes: [note(quote, { suggestion })], facts: [] })!.notes[0]!;
+
+  it('a suggestion’s "find" must be whole words inside the quote', () => {
+    expect(read('her green eyes', { find: 'gree', replace: 'grey' }).suggestion).toBeUndefined();
+    expect(read('her green eyes', { find: 'reen', replace: 'rey' }).suggestion).toBeUndefined();
+    expect(read('her green eyes', { find: 'green', replace: 'grey' }).suggestion).toEqual({ find: 'green', replace: 'grey' });
+    expect(read('her green eyes', { find: 'her green', replace: 'his grey' }).suggestion).toBeDefined();
+    expect(read('“Run,” she said', { find: '“Run,”', replace: '“Go,”' }).suggestion).toBeDefined();
+  });
+
+  it('a suggestion’s replacement is at most 200 characters longer than what it replaces', () => {
+    expect(read('her green eyes', { find: 'green', replace: 'g'.repeat(205) }).suggestion).toBeDefined();
+    expect(read('her green eyes', { find: 'green', replace: 'g'.repeat(206) }).suggestion).toBeUndefined();
+  });
+
+  it('a fact the writer deleted is never added again by the assistant', () => {
+    const meta = { facts: ['Mine'], factsEdited: ['Mine'] };
+    expect(mergeFacts(meta, ['Gone fact', 'Kept fact'], new Set(['gone  FACT']))).toEqual(['Mine', 'Kept fact']);
+  });
+
+  it('the assistant’s facts the writer removed or reworded are the deleted wordings', () => {
+    const before = { facts: ['Machine A', 'Mine', 'Machine B'], factsEdited: ['Mine'] };
+    expect(deletedMachineFacts(before, ['Mine', 'Machine B'])).toEqual(['Machine A']);
+    expect(deletedMachineFacts(before, ['Machine A!', 'Mine', 'Machine B'])).toEqual(['Machine A']);
+    expect(deletedMachineFacts(before, ['Machine A', 'Machine B'])).toEqual([]); // a writer's fact is not remembered
+  });
+
+  it('edit size: characters removed plus characters added between the two texts', () => {
+    expect(editSize('abcdef', 'abcdef')).toBe(0);
+    expect(editSize('abcdef', 'abXYcdef')).toBe(2);
+    expect(editSize('abcdef', 'abef')).toBe(2);
+    expect(editSize('abcdef', 'abQQef')).toBe(4);
+    expect(editSize('', 'x'.repeat(300))).toBe(300);
   });
 });

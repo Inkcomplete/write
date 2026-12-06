@@ -17,6 +17,10 @@ export const TIMINGS = {
   continueIdleMs: 2000,
   /** Notes, after the scene is idle and has changed. */
   notesIdleMs: 20_000,
+  /** Automatic notes runs of one scene are at least this far apart ("Check this scene" is not held back). */
+  notesGapMs: 300_000,
+  /** The window of NOTES_LIMITS.autoPerWindow. */
+  notesWindowMs: 3_600_000,
   /** A connection failure while the browser says it is online (a captive portal, say) is tried again after this. */
   offlineRetryMs: 60_000,
   /** A fix request that found Claude busy or at its usage limit is tried again after this, if the paragraph is unchanged. */
@@ -70,7 +74,14 @@ export const NOTES_LIMITS = {
   minChars: 100,
   /** As for continuations: stable context and scene together estimated above this many tokens are not sent. */
   maxInputTokens: 100_000,
-  maxTokens: 4096,
+  /** Room for the answer and the deep model's thinking, which counts against it. */
+  maxTokens: 16_000,
+  /** An automatic run needs at least this much change (characters removed plus added) since the last run. */
+  minChange: 300,
+  /** At most this many automatic runs per book in TIMINGS.notesWindowMs; then none until the window moves. */
+  autoPerWindow: 12,
+  /** A note's suggested replacement may be at most this many characters longer than what it replaces. */
+  suggestionGrowth: 200,
   /** Of the notes in one answer, at most this many are shown. */
   maxNotes: 10,
   /** Facts written by the assistant, at most this many per scene (the writer's own facts do not count). */

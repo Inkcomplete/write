@@ -33,7 +33,7 @@ export interface EditorAssistant {
   /** The context for continuations and notes; without it the editor offers neither. */
   loadContext?: ContextLoader;
   /** The scene's facts, read and written for notes; without them the editor leaves no notes. */
-  notes?: Pick<NotesOptions, 'facts' | 'onFacts'>;
+  notes?: Pick<NotesOptions, 'facts' | 'onFacts' | 'revision' | 'factsBusy'>;
 }
 
 function buildExtensions(assistant: EditorAssistant | undefined) {

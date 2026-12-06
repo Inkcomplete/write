@@ -312,7 +312,7 @@ export function NotesSection({
     <Section title="Notes" empty="No notes on this scene yet.">
       {canCheck && (
         <div className="notes-check">
-          <button type="button" onClick={onCheckNow}>
+          <button type="button" aria-disabled={running || undefined} onClick={() => !running && onCheckNow()}>
             Check this scene
           </button>
           {running && <span className="muted">Checking this scene…</span>}
@@ -348,14 +348,18 @@ export function NotesSection({
               {n.changed && <p className="note-changed muted">{NOTE_CHANGED_TEXT}</p>}
               <span className="fix-actions">
                 {n.anchored && (
-                  <button type="button" aria-label={`Show note ${n.number} in the text`} onClick={() => onShow(n.id)}>
+                  <button type="button" aria-label={`Show in text: note ${n.number}`} onClick={() => onShow(n.id)}>
                     Show in text
                   </button>
                 )}
                 {n.suggestion && n.anchored && !n.changed && (
                   <button
                     type="button"
-                    aria-label={`Apply note ${n.number}: “${n.suggestion.find}” to “${n.suggestion.replace}”`}
+                    aria-label={
+                      n.suggestion.replace
+                        ? `Apply note ${n.number}: “${n.suggestion.find}” to “${n.suggestion.replace}”`
+                        : `Apply note ${n.number}: remove “${n.suggestion.find}”`
+                    }
                     onClick={() => after(i, () => onApply(n.id))}
                   >
                     Apply

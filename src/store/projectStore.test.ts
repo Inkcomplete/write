@@ -284,6 +284,20 @@ describe('ProjectStore sync support', () => {
     expect((await store.readScene(m.id, s.id)).body).toBe('three');
   });
 
+  it('sceneSyncState changes when sync moves the scene file or records a conflict on it, not when the writer edits', async () => {
+    const { store } = await fresh();
+    const { m, s, path } = await bookWithScene(store);
+    const first = await store.sceneSyncState(m.id, s.id);
+    await store.writeScene(m.id, s, 'two');
+    expect(await store.sceneSyncState(m.id, s.id)).toBe(first);
+    const row = (await fileRow(store, m.id, path))!;
+    await store.markPushed(m.id, path, row.localRev, 'r1', row.text);
+    const pushed = await store.sceneSyncState(m.id, s.id);
+    expect(pushed).not.toBe(first);
+    await store.recordConflict(m.id, path, 'theirs', 'r2');
+    expect(await store.sceneSyncState(m.id, s.id)).not.toBe(pushed);
+  });
+
   it('markPushed keeps the pushed text as baseText for project.json only', async () => {
     const { store } = await fresh();
     const { m } = await bookWithScene(store);

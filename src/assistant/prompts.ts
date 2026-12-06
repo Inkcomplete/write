@@ -58,8 +58,10 @@ export const NOTES_TEXT = {
     '"note" says plainly, in one or two sentences, what the writer may want to look at and why. Write in the same spelling variety (British or American) as the scene.',
     'Add "suggestion" only when a small, concrete change would settle the note: "find" is an exact piece of the quote, and "replace" is what could stand in its place. Keep the writer’s voice. Leave it out otherwise.',
     '"facts" lists the concrete facts this scene states that later scenes must agree with, each short and on its own (for example "Mara: green eyes", "The ferry leaves at dawn"). At most twelve, the most important first. Leave out the facts the writer has already listed for this scene.',
+    'If facts you listed for this scene before are given, keep the exact wording of each one the scene still states, and leave out any it no longer states.',
   ].join('\n'),
   writerFacts: 'Facts the writer has listed for this scene',
+  earlierFacts: 'Facts you listed for this scene before',
 } as const;
 
 /** What a question in "Ask Claude" says. The stable context comes first, then earlier turns, then the scene and the question. */

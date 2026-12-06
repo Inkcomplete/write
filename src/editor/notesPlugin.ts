@@ -37,7 +37,9 @@ import {
   NOTES_TOO_LONG_TEXT,
   NOTES_TOO_SHORT_TEXT,
   NO_NOTES_TEXT,
+  editSize,
   findOnce,
+  isWordChar,
   noteKey,
   notesAnnouncement,
   readNotesAnswer,
@@ -46,6 +48,7 @@ import {
 import { announce, clearSceneNotes, registerNotesActions, setSceneNotes, type NoteItem } from '../assistant/assistantStore';
 import { getSettings, subscribeSettings } from '../settings/settings';
 import { onPassDone, syncPassRunning } from '../sync/syncScheduler';
+import { ownKey } from './fixItems';
 import type { SceneMeta } from '../project/types';
 
 export interface NotesOptions {
@@ -57,6 +60,13 @@ export interface NotesOptions {
   facts(): Pick<SceneMeta, 'facts' | 'factsEdited'>;
   /** Facts Claude found in the scene; the open book merges them with the writer's and saves them. */
   onFacts(facts: string[]): void;
+  /**
+   * Where the scene file stands with sync (its remote revision, an open conflict). Facts are
+   * dropped if this changed between the start of the run and writing them.
+   */
+  revision(): Promise<string | null>;
+  /** The writer is editing the scene's facts: facts wait until focus leaves them. */
+  factsBusy?(): boolean;
 }
 
 /** Statuses in which a request may be made (a request is what clears overloaded and rate-limit). */
@@ -74,16 +84,63 @@ interface Kept extends NoteAnswer {
 interface Memory {
   notes: Kept[];
   dismissed: Set<string>;
-  /** The scene's text at its last completed notes run. */
+  /** The scene's text at its last completed notes run (or as first opened this session). */
   lastRun: string | null;
+  /** How much the writer changed (characters removed plus added) since the last completed run. */
+  changed: number;
+  /** When the last automatic run went. */
+  lastAutoAt: number;
+  /** The assistant's facts the writer deleted or reworded: never added again. */
+  deletedFacts: Set<string>;
 }
 
 const memory = new Map<string, Memory>();
-/** Per scene, at most this many remembered dismissals; the oldest go first. */
+/** When each automatic run of a book went, within the last TIMINGS.notesWindowMs. */
+const autoRuns = new Map<string, number[]>();
+/** Per scene, at most this many remembered dismissals and deleted facts; the oldest go first. */
 const DISMISSED_LIMIT = 500;
+
+function memoryOf(projectId: string, sceneId: string): Memory {
+  const key = `${projectId}/${sceneId}`;
+  let mem = memory.get(key);
+  if (!mem) memory.set(key, (mem = { notes: [], dismissed: new Set(), lastRun: null, changed: 0, lastAutoAt: -Infinity, deletedFacts: new Set() }));
+  return mem;
+}
+
+function remember(set: Set<string>, value: string): void {
+  set.delete(value);
+  set.add(value);
+  if (set.size > DISMISSED_LIMIT) set.delete(set.values().next().value!);
+}
+
+/** The writer deleted (or reworded) these facts of the assistant's in the scene card. */
+export function rememberDeletedFacts(projectId: string, sceneId: string, facts: readonly string[]): void {
+  const mem = memoryOf(projectId, sceneId);
+  for (const f of facts) remember(mem.deletedFacts, f);
+}
+
+/** The assistant's facts the writer deleted from the scene this session. */
+export function deletedFacts(projectId: string, sceneId: string): ReadonlySet<string> {
+  return memoryOf(projectId, sceneId).deletedFacts;
+}
+
+/** The automatic runs of the book still inside the window. */
+function recentAutoRuns(projectId: string, now: number): number[] {
+  const runs = (autoRuns.get(projectId) ?? []).filter((t) => t > now - TIMINGS.notesWindowMs);
+  autoRuns.set(projectId, runs);
+  return runs;
+}
+
+/** Characters removed plus added by the transaction's steps. */
+function stepSize(tr: Transaction): number {
+  let n = 0;
+  for (const map of tr.mapping.maps) map.forEach((a, b, c, d) => (n += b - a + (d - c)));
+  return n;
+}
 
 export function resetNotesMemoryForTests(): void {
   memory.clear();
+  autoRuns.clear();
 }
 
 let nextId = 0;
@@ -115,7 +172,6 @@ interface MarksMeta {
 
 export const notesKey = new PluginKey<MarksState>('inkcompleteNotes');
 
-const isWordChar = (c: string | undefined): boolean => c !== undefined && /[\p{L}\p{N}\p{M}]/u.test(c);
 
 /** Whether the passage at from–to is exactly `quote`, not cut out of a longer word. */
 function liveAt(doc: PmNode, from: number, to: number, quote: string): boolean {
@@ -192,6 +248,8 @@ interface Run {
   abort: AbortController;
   text: string;
   forced: boolean;
+  /** An automatic run: what to put back if Claude could not be asked after all. */
+  auto: { at: number; previous: number } | null;
 }
 
 export class NotesController {
@@ -203,6 +261,8 @@ export class NotesController {
   private forced = false;
   private destroyed = false;
   private published = '';
+  /** The writer's last change to the text. */
+  private lastInput = 0;
   private readonly mem: Memory;
   private readonly probe: Probe;
   private readonly stops: Array<() => void> = [];
@@ -211,10 +271,9 @@ export class NotesController {
     private readonly view: EditorView,
     private readonly opts: NotesOptions,
   ) {
-    const key = `${opts.projectId}/${opts.sceneId}`;
-    let mem = memory.get(key);
-    if (!mem) memory.set(key, (mem = { notes: [], dismissed: new Set(), lastRun: null }));
-    this.mem = mem;
+    this.mem = memoryOf(opts.projectId, opts.sceneId);
+    // Change is counted from the text as first opened this session.
+    this.mem.lastRun ??= textKey(view.state.doc);
     const held = holdProbe(opts.projectId, opts.sceneId);
     this.probe = held.probe;
     this.stops.push(
@@ -288,14 +347,42 @@ export class NotesController {
 
   onTransactions(trs: readonly Transaction[]): void {
     if (this.destroyed) return;
-    if (trs.some((tr) => tr.docChanged)) {
+    // A landed fix or an applied note is the assistant's change, not the writer's: it neither
+    // cancels a run nor counts towards the next.
+    const writers = trs.filter((tr) => tr.docChanged && !tr.getMeta(ownKey) && !tr.getMeta(notesKey));
+    if (writers.length) {
       // The text the run is about is gone: cancel it, and wait for the writer to pause again.
       this.cancel();
       this.forced = false;
-      this.due = Date.now() + TIMINGS.notesIdleMs;
-      this.schedule();
+      this.mem.changed += writers.reduce((n, tr) => n + stepSize(tr), 0);
+      this.lastInput = Date.now();
+      this.arm();
     }
     this.publish();
+  }
+
+  /** How much the writer changed since the last completed run (never more than the text differs). */
+  private changedEnough(text: string): boolean {
+    if (this.mem.changed < NOTES_LIMITS.minChange) return false;
+    return editSize(this.mem.lastRun ?? '', text) >= NOTES_LIMITS.minChange;
+  }
+
+  /**
+   * When the next automatic run may go, or null if the writer has not changed enough: after the
+   * writer's pause, at least TIMINGS.notesGapMs after the scene's last automatic run, and with at
+   * most NOTES_LIMITS.autoPerWindow automatic runs per book in the window.
+   */
+  private autoDue(text: string): number | null {
+    if (!this.changedEnough(text)) return null; // never for the text last run on: it differs by nothing
+    const runs = recentAutoRuns(this.opts.projectId, Date.now());
+    const capFree = runs.length >= NOTES_LIMITS.autoPerWindow ? runs[0]! + TIMINGS.notesWindowMs : 0;
+    return Math.max(this.lastInput + TIMINGS.notesIdleMs, this.mem.lastAutoAt + TIMINGS.notesGapMs, capFree);
+  }
+
+  /** Sets when the next automatic run is due, if any. */
+  private arm(): void {
+    if (!this.forced) this.due = this.autoDue(textKey(this.view.state.doc));
+    this.schedule();
   }
 
   private clearTimer(): void {
@@ -335,9 +422,12 @@ export class NotesController {
     if (!this.mayAsk() || this.due === null) return this.schedule();
     const text = textKey(this.view.state.doc);
     const forced = this.forced;
-    if (!forced && text === this.mem.lastRun) {
-      this.due = null;
-      return;
+    const now = Date.now();
+    let auto: Run['auto'] = null;
+    if (!forced) {
+      // Checked again as it goes: another scene of the book may have used up the hour meanwhile.
+      this.due = this.autoDue(text);
+      if (this.due === null || now < this.due) return this.schedule();
     }
     if (text.trim().length < NOTES_LIMITS.minChars) {
       this.due = null;
@@ -347,7 +437,12 @@ export class NotesController {
     }
     this.due = null;
     this.forced = false;
-    const run: Run = { abort: new AbortController(), text, forced };
+    if (!forced) {
+      auto = { at: now, previous: this.mem.lastAutoAt };
+      this.mem.lastAutoAt = now;
+      recentAutoRuns(this.opts.projectId, now).push(now);
+    }
+    const run: Run = { abort: new AbortController(), text, forced, auto };
     this.run = run;
     setSceneNotes(this.opts.sceneId, { running: true });
     const token = this.probe.started();
@@ -367,15 +462,22 @@ export class NotesController {
 
   private async ask(run: Run, token: number | null): Promise<void> {
     const doc = this.view.state.doc;
-    const context = await this.opts.loadContext(docToMd(doc.toJSON()));
+    const [context, revision] = await Promise.all([
+      this.opts.loadContext(docToMd(doc.toJSON())),
+      this.opts.revision().catch(() => null),
+    ]);
     if (!this.live(run)) return;
     const { facts, factsEdited } = this.opts.facts();
-    const writers = facts.filter((f) => factsEdited.includes(f));
-    const volatile = writers.length
-      ? `${context.scene}\n\n${NOTES_TEXT.writerFacts}:\n${writers.map((f) => `- ${f}`).join('\n')}`
-      : context.scene;
+    const list = (heading: string, items: string[]) => (items.length ? [`${heading}:\n${items.map((f) => `- ${f}`).join('\n')}`] : []);
+    // After the cache breakpoint: the writer's facts, and the assistant's own from before (so it
+    // keeps their wording and the saved list stays the same when nothing changed).
+    const volatile = [
+      context.scene,
+      ...list(NOTES_TEXT.writerFacts, facts.filter((f) => factsEdited.includes(f))),
+      ...list(NOTES_TEXT.earlierFacts, facts.filter((f) => !factsEdited.includes(f))),
+    ].join('\n\n');
     if (estimateTokens([NOTES_TEXT.instructions, ...context.stable, volatile]) > NOTES_LIMITS.maxInputTokens) {
-      this.mem.lastRun = run.text;
+      this.completed(run);
       setSceneNotes(this.opts.sceneId, { notice: NOTES_TOO_LONG_TEXT });
       return;
     }
@@ -400,8 +502,14 @@ export class NotesController {
     }
     if (!this.live(run)) return;
     this.probe.reset();
+    this.completed(run);
+    this.answered(run, value, revision);
+  }
+
+  /** The run settled the text it was about: change is counted afresh from it. */
+  private completed(run: Run): void {
     this.mem.lastRun = run.text;
-    this.answered(run, value);
+    this.mem.changed = 0;
   }
 
   private failed(run: Run, token: number | null, e: unknown): void {
@@ -409,18 +517,26 @@ export class NotesController {
       if (statusForReason(e.reason)) {
         // Claude could not be asked (busy, limit, key, connection): asked again once it can be.
         if (e.reason === 'overloaded' || e.reason === 'rate-limit') this.probe.busy(token, e.retryAfterMs);
+        if (run.auto) {
+          // Nothing was asked, so it does not count as an automatic run.
+          this.mem.lastAutoAt = run.auto.previous;
+          const runs = recentAutoRuns(this.opts.projectId, Date.now());
+          const i = runs.indexOf(run.auto.at);
+          if (i >= 0) runs.splice(i, 1);
+        }
         this.due = Date.now();
         this.forced = run.forced;
         return;
       }
       if (e.reason === 'refused') setSceneNotes(this.opts.sceneId, { notice: NOTES_REFUSED_TEXT });
-      if (e.reason === 'too-long') setSceneNotes(this.opts.sceneId, { notice: NOTES_TOO_LONG_TEXT });
+      // Cut short at the token limit: the scene (with Claude's thinking) did not fit either.
+      if (e.reason === 'too-long' || e.reason === 'truncated') setSceneNotes(this.opts.sceneId, { notice: NOTES_TOO_LONG_TEXT });
     }
     // Refused, too long, cut short, unfinished or unexpected: not asked again for this text.
-    this.mem.lastRun = run.text;
+    this.completed(run);
   }
 
-  private answered(run: Run, value: unknown): void {
+  private answered(run: Run, value: unknown, revision: string | null): void {
     const read = readNotesAnswer(value);
     if (!read) return;
     const before = this.mem.notes;
@@ -436,22 +552,48 @@ export class NotesController {
     setSceneNotes(this.opts.sceneId, { notice: null });
     if (added) announce(notesAnnouncement(added));
     else if (run.forced) announce(NO_NOTES_TEXT);
-    this.giveFacts(read.facts);
+    void this.giveFacts(read.facts, revision).catch(() => undefined);
   }
 
-  /** Hands the facts to the book, once no sync pass is running; dropped if the scene closes first. */
-  private giveFacts(facts: string[]): void {
-    if (this.destroyed) return;
-    if (!syncPassRunning(this.opts.projectId)) {
+  /**
+   * Hands the facts to the book once no sync pass is running and the writer is not editing the
+   * facts; dropped if the scene closes first, or if sync changed the scene file since the run
+   * began (a facts-only change on top of a stale copy would raise a conflict the writer never made).
+   */
+  private async giveFacts(facts: string[], revision: string | null): Promise<void> {
+    for (;;) {
+      if (this.destroyed) return;
+      if (syncPassRunning(this.opts.projectId)) {
+        await this.until((done) => onPassDone(() => setTimeout(done, 0))); // `running` is cleared just after the listeners
+        continue;
+      }
+      if (this.opts.factsBusy?.()) {
+        await this.until((done) => this.listen(document, 'focusout', () => setTimeout(done, 0)));
+        continue;
+      }
+      const now = await this.opts.revision().catch(() => null);
+      if (this.destroyed || now !== revision) return;
+      // Checked again: a pass may have started, or focus come into the facts, meanwhile.
+      if (syncPassRunning(this.opts.projectId) || this.opts.factsBusy?.()) continue;
       this.opts.onFacts(facts);
       return;
     }
-    const stop = onPassDone(() => {
-      stop();
-      // `running` is cleared just after the listeners.
-      setTimeout(() => this.giveFacts(facts), 0);
+  }
+
+  /** Waits for the first call of `done` given to `subscribe`; never resolves once the controller is gone. */
+  private until(subscribe: (done: () => void) => () => void): Promise<void> {
+    return new Promise((resolve) => {
+      const stop = subscribe(() => {
+        stop();
+        if (!this.destroyed) resolve();
+      });
+      this.stops.push(stop);
     });
-    this.stops.push(stop);
+  }
+
+  private listen(target: EventTarget, type: string, handler: () => void): () => void {
+    target.addEventListener(type, handler);
+    return () => target.removeEventListener(type, handler);
   }
 
   // -- Marks and the panel --
@@ -494,7 +636,7 @@ export class NotesController {
         kind: n.kind,
         quote: n.quote,
         note: n.note,
-        anchored: mark !== null,
+        anchored: !!mark?.live,
         changed: n.anchored && !mark?.live,
       };
       if (n.suggestion) item.suggestion = n.suggestion;
@@ -562,6 +704,7 @@ export const Notes = Extension.create<NotesOptions, { controller: NotesControlle
     loadContext: () => Promise.reject(new Error('No context.')),
     facts: () => ({ facts: [], factsEdited: [] }),
     onFacts: () => undefined,
+    revision: () => Promise.resolve(null),
   }),
   addStorage: () => ({ controller: null }),
   addProseMirrorPlugins() {
