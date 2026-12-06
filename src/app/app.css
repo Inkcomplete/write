@@ -757,7 +757,6 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .conflicts { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 980px; margin: 0 auto; padding: 28px 20px 48px; }
 .conflicts h1 { font-size: var(--text-h1); line-height: 1.2; }
-.conflicts h1:focus, .conflicts h2:focus { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius-sm); }
 .conflict-status { min-height: 1.45em; color: var(--accent-strong); font-weight: 600; }
 .conflict-lead, .conflict-note, .conflict-meta { color: var(--fg-soft); }
 .conflict-meta { font-size: var(--text-sm); color: var(--muted); }
@@ -783,7 +782,6 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 /* ---------- Storage screens ---------- */
 .storage { display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: 980px; margin: 0 auto; padding: 28px 20px 48px; }
 .storage h1, .storage-page h1 { font-size: var(--text-h1); font-weight: 600; line-height: 1.2; }
-.storage h1:focus, .storage-page h1:focus, .remote-books h2:focus { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius-sm); }
 .storage-back { align-self: flex-start; margin-left: -14px; }
 .storage-lead { max-width: 62ch; color: var(--fg-soft); font-size: var(--text-lg); }
 .storage-status { min-height: 1.45em; color: var(--accent-strong); font-weight: 600; }
@@ -1006,3 +1004,8 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .card-labels { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .card-labels legend { padding: 0; margin-bottom: 6px; }
 .card-labels > button { align-self: flex-start; min-height: 36px; padding: 0 12px; }
+
+/* Page headings take focus when a screen opens so a screen reader announces it. They are not
+   controls and are not in the tab order, so they show no focus ring. */
+h1[tabindex="-1"]:focus, h1[tabindex="-1"]:focus-visible,
+h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
