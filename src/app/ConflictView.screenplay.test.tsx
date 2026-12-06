@@ -65,4 +65,42 @@ describe('conflict screen: a screenplay scene', () => {
     expect(await screen.findByText(/Nothing was changed for “Dock”: its last changes could not be saved on this device yet\./)).toBeVisible();
     expect(await store.listConflicts(pid)).toHaveLength(1);
   });
+
+  it('shows both versions as plain monospace text, without the front matter; “Keep both” adds a second .fountain scene', async () => {
+    await conflict('EXT. PIER - DAY\n\nMARA\nGone.\n');
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Dock' });
+    const texts = [...card.querySelectorAll<HTMLElement>('.conflict-text')];
+    expect(texts).toHaveLength(2);
+    for (const t of texts) {
+      expect(t).toHaveClass('script');
+      expect(t.textContent).not.toMatch(/^---|title:|status:|updated:/m);
+    }
+    expect(texts[0]!.textContent).toContain('INT. DOCK - NIGHT');
+    expect(texts[1]!.textContent).toContain('EXT. PIER - DAY');
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep both' }));
+    await screen.findByText('Nothing needs your attention.');
+    const scenes = (await store.filePaths(pid)).filter((p) => p.startsWith('manuscript/'));
+    expect(scenes).toHaveLength(2);
+    expect(scenes.every((p) => p.endsWith('.fountain'))).toBe(true);
+  });
+});
+
+describe('conflict screen: a novel scene is unchanged', () => {
+  it('shows the versions in the prose face and “Keep both” adds a .md scene', async () => {
+    const nstore = await freshStore();
+    const npid = (await nstore.createProject('The Salt Road', 'novel')).id;
+    const nid = await addScene(nstore, npid, null, 'Low water', 'The river dropped.');
+    const local = (await nstore.syncSnapshot(npid)).files.find((f) => f.path === `manuscript/${nid}.md`)!;
+    const { meta } = parseSceneFile(local.text);
+    await nstore.recordConflict(npid, `manuscript/${nid}.md`, serializeSceneFile({ ...meta, updated: '2026-03-02T12:00:00.000Z' }, 'The river rose.'), 'rev-1');
+    openApp(`#/p/${npid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Low water' });
+    for (const t of card.querySelectorAll('.conflict-text')) expect(t).not.toHaveClass('script');
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep both' }));
+    await screen.findByText('Nothing needs your attention.');
+    const scenes = (await nstore.filePaths(npid)).filter((p) => p.startsWith('manuscript/'));
+    expect(scenes).toHaveLength(2);
+    expect(scenes.every((p) => p.endsWith('.md'))).toBe(true);
+  });
 });

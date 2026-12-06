@@ -27,6 +27,8 @@ interface Card {
   title: string;
   /** A story bible entry (in bible/, or in the trash) rather than a scene. */
   entry: boolean;
+  /** A Fountain scene: its versions are shown as plain monospace text. */
+  script: boolean;
   /** The scene or entry is in the trash: every choice keeps both texts there. */
   trashed: boolean;
   /** This device has no file at the path (the scene was removed here). */
@@ -117,6 +119,7 @@ function cardOf(c: Conflict, labelName: LabelNames): Card {
   return {
     path: c.path,
     entry,
+    script: parsePath(c.path)?.ext === 'fountain',
     title: (c.localText !== '' && local.title) || remote.title || (entry ? 'Untitled entry' : 'Untitled scene'),
     trashed: isTrashPath(c.path),
     removedHere: c.localText === '',
@@ -134,7 +137,7 @@ function cardOf(c: Conflict, labelName: LabelNames): Card {
   };
 }
 
-function Version({ label, side, changed }: { label: string; side: Side; changed: Set<number> }) {
+function Version({ label, side, changed, script }: { label: string; side: Side; changed: Set<number>; script: boolean }) {
   return (
     <section className="conflict-side" aria-label={label}>
       <h3>{label}</h3>
@@ -142,7 +145,7 @@ function Version({ label, side, changed }: { label: string; side: Side; changed:
         {formatWords(side.words)}
         {side.changed && ` · Last changed ${side.changed}`}
       </p>
-      <div className="conflict-text">
+      <div className={script ? 'conflict-text script' : 'conflict-text'}>
         {side.paragraphs.map((p, i) => (
           <p key={i} className={changed.has(i) ? 'changed' : undefined}>
             {changed.has(i) && <span className="sr-only">Changed</span>}
@@ -407,9 +410,9 @@ export default function ConflictView({ projectId }: { projectId: string }) {
                   <p className="conflict-meta">Removed</p>
                 </section>
               ) : (
-                <Version label="This device" side={card.local} changed={card.localChanged} />
+                <Version label="This device" side={card.local} changed={card.localChanged} script={card.script} />
               )}
-              <Version label="Other device" side={card.remote} changed={card.remoteChanged} />
+              <Version label="Other device" side={card.remote} changed={card.remoteChanged} script={card.script} />
             </div>
             <div className="conflict-actions">
               <button type="button" disabled={busy} onClick={() => void settle(card, 'local')}>

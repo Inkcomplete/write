@@ -1,0 +1,102 @@
+// The shared screens in a screenplay (Task 9): binder rows, Make a Scene and Plotris use the scene
+// heading as the title (F11, F34, F38); the scene card has no word target; import is a Fountain file.
+// Each assertion has a novel-side twin.
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { cleanup, screen, within } from '@testing-library/react';
+import { addScene, findEditor, freshStore, openApp } from './testing';
+import { bookHref } from './router';
+import type { ProjectStore } from '../store/projectStore';
+
+let store: ProjectStore;
+beforeEach(async () => {
+  store = await freshStore();
+  localStorage.clear();
+});
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
+
+async function screenplay() {
+  const pid = (await store.createProject('Harbour Lights', 'screenplay')).id;
+  const a = await addScene(store, pid, null, 'Stored one', 'INT. DOCK - NIGHT\n\nRain.\n');
+  const b = await addScene(store, pid, null, '', 'Mara waits.\n');
+  return { pid, a, b };
+}
+async function novel() {
+  const pid = (await store.createProject('The Salt Road', 'novel')).id;
+  const a = await addScene(store, pid, null, 'Low water', 'The river dropped.');
+  return { pid, a };
+}
+const binder = () => within(document.querySelector<HTMLElement>('.binder')!);
+
+describe('a screenplay on the shared screens', () => {
+  it('the binder shows each scene’s heading only: no number, no “Scenes” heading', async () => {
+    const { pid, a } = await screenplay();
+    openApp(bookHref(pid, a));
+    await findEditor();
+    const link = await binder().findByRole('link', { name: /INT\. DOCK - NIGHT/ });
+    expect(link.textContent).toBe('INT. DOCK - NIGHT');
+    expect(binder().queryByText('Stored one')).toBeNull();
+    expect(binder().queryByRole('heading', { name: /^Scenes$/ })).toBeNull();
+    expect(binder().queryByText(/^\d+ · /)).toBeNull();
+  });
+
+  it('Make a Scene cards use the heading, with the Untitled scene fallback for display only', async () => {
+    const { pid, b } = await screenplay();
+    openApp(`#/p/${pid}/corkboard`);
+    expect(await screen.findByRole('link', { name: /INT\. DOCK - NIGHT/ })).toBeVisible();
+    expect(screen.getByRole('link', { name: /Untitled scene/ })).toBeVisible();
+    expect((await store.readScene(pid, b)).meta.title).toBe('');
+  });
+
+  it('Plotris rows use the heading, with the Untitled scene fallback', async () => {
+    const { pid } = await screenplay();
+    openApp(`#/p/${pid}/plot`);
+    const heading = await screen.findByRole('link', { name: /INT\. DOCK - NIGHT/ });
+    expect(heading.closest('th')!.textContent).toMatch(/^1\s+INT\. DOCK - NIGHT/);
+    expect(screen.getByRole('link', { name: /Untitled scene/ })).toBeVisible();
+  });
+
+  it('the scene card hides Word target and keeps synopsis, status, POV and place', async () => {
+    const { pid, a } = await screenplay();
+    openApp(bookHref(pid, a));
+    await findEditor();
+    const card = within(document.querySelector<HTMLElement>('.inspector')!);
+    expect(card.queryByLabelText('Word target')).toBeNull();
+    for (const name of ['Synopsis', 'Status', 'POV', 'Place']) expect(card.getByLabelText(name)).toBeTruthy();
+  });
+
+  it('Import a manuscript is absent', async () => {
+    const { pid, a } = await screenplay();
+    openApp(bookHref(pid, a));
+    await findEditor();
+    expect(screen.queryByLabelText('Import a manuscript')).toBeNull();
+    expect(screen.getByLabelText('Import a Fountain file')).toBeTruthy();
+  });
+});
+
+describe('a novel on the same screens is unchanged', () => {
+  it('binder shows the title; Word target and Import a manuscript stay', async () => {
+    const { pid, a } = await novel();
+    openApp(bookHref(pid, a));
+    await findEditor();
+    expect(await binder().findByRole('link', { name: 'Low water' })).toBeVisible();
+    const card = within(document.querySelector<HTMLElement>('.inspector')!);
+    expect(card.getByLabelText('Word target')).toBeTruthy();
+    expect(screen.getByLabelText('Import a manuscript')).toBeTruthy();
+    expect(screen.queryByLabelText('Import a Fountain file')).toBeNull();
+  });
+
+  it('Make a Scene shows the title', async () => {
+    const { pid } = await novel();
+    openApp(`#/p/${pid}/corkboard`);
+    expect(await screen.findByRole('link', { name: /Low water/ })).toBeVisible();
+  });
+
+  it('Plotris shows the title', async () => {
+    const { pid } = await novel();
+    openApp(`#/p/${pid}/plot`);
+    expect(await screen.findByRole('link', { name: /Low water/ })).toBeVisible();
+  });
+});
