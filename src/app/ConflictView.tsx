@@ -256,6 +256,11 @@ export default function ConflictView({ projectId }: { projectId: string }) {
       if (sceneId && choice !== 'local' && state.manifest?.id === projectId && state.openSceneId === sceneId) {
         state.showPulledScene(projectId, sceneId, await store.readScene(projectId, sceneId));
       }
+      // The same for an open story bible entry.
+      const entryId = /^bible\/([^/]+)\.md$/.exec(card.path)?.[1];
+      if (entryId && choice !== 'local' && state.manifest?.id === projectId && state.openBibleId === entryId) {
+        state.showPulledBibleEntry(projectId, entryId, await store.readBibleEntry(projectId, entryId));
+      }
       requestSync('now');
       const at = cards?.findIndex((c) => c.path === card.path) ?? 0;
       await refresh((fresh) => {

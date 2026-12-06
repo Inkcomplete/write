@@ -3,11 +3,16 @@ import { getStore } from './store';
 import { NotFoundError, StorageUnavailableError } from '../store/projectStore';
 import type { SceneIndexEntry } from '../store/projectStore';
 import { findNode, moveNode } from '../project/binder';
-import type { BinderNode, FolderLevel, Manifest, SceneMeta } from '../project/types';
+import type { BibleMeta, BinderNode, FolderLevel, Manifest, SceneMeta } from '../project/types';
 import { requestSync } from '../sync/syncScheduler';
 
 export interface OpenScene {
   meta: SceneMeta;
+  body: string;
+}
+
+export interface OpenBibleEntry {
+  meta: BibleMeta;
   body: string;
 }
 
@@ -19,6 +24,13 @@ export interface ProjectState {
   index: SceneIndexEntry[];
   openSceneId: string | null;
   scene: OpenScene | null;
+  /**
+   * The story bible entry open in the editor, kept apart from the open scene. The view opens
+   * one or the other from the route: it calls openScene(null) for an entry and
+   * openBibleEntry(null) for a scene.
+   */
+  openBibleId: string | null;
+  bibleEntry: OpenBibleEntry | null;
   // Actions never reject: an unexpected failure sets `failed` (or status 'error'
   // for load) and the actions that return an id resolve to null.
   load(projectId: string): Promise<void>;
@@ -31,6 +43,12 @@ export interface ProjectState {
   /** Closes the open scene, if it is still open (sync removed its file). */
   closeScene(projectId: string, sceneId: string): void;
   openScene(id: string | null): Promise<void>;
+  /** Reads a story bible entry into `bibleEntry` (null closes it); an entry with no file opens as nothing. */
+  openBibleEntry(id: string | null): Promise<void>;
+  /** As showPulledScene, for the open story bible entry. */
+  showPulledBibleEntry(projectId: string, id: string, entry: OpenBibleEntry): void;
+  /** As closeScene, for the open story bible entry. */
+  closeBibleEntry(projectId: string, id: string): void;
   addScene(parentId: string | null): Promise<string | null>;
   addFolder(parentId: string | null, level: FolderLevel): Promise<string | null>;
   renameFolder(id: string, title: string): Promise<void>;
@@ -42,6 +60,8 @@ export interface ProjectState {
    * rejects on any other write failure.
    */
   saveScene(meta: SceneMeta, body: string, projectId?: string): Promise<boolean>;
+  /** As saveScene, for a story bible entry. */
+  saveBibleEntry(meta: BibleMeta, body: string, projectId?: string): Promise<boolean>;
 }
 
 const initial = {
@@ -51,11 +71,14 @@ const initial = {
   index: [],
   openSceneId: null,
   scene: null,
+  openBibleId: null,
+  bibleEntry: null,
 };
 
 let loadToken = 0;
 let refreshToken = 0;
 let openToken = 0;
+let openBibleToken = 0;
 
 export const useProject = create<ProjectState>()((set, get) => {
   const pid = (): string => {
@@ -81,6 +104,9 @@ export const useProject = create<ProjectState>()((set, get) => {
 
   const isOpen = (projectId: string, sceneId: string) =>
     get().manifest?.id === projectId && get().openSceneId === sceneId;
+  const isBibleOpen = (projectId: string, id: string) => get().manifest?.id === projectId && get().openBibleId === id;
+  const same = (a: { meta: object; body: string } | null, b: { meta: object; body: string }) =>
+    !!a && a.body === b.body && JSON.stringify(a.meta) === JSON.stringify(b.meta);
 
   /** Runs an action; an unexpected failure is shown rather than thrown. */
   const guard = async <T>(action: () => Promise<T>): Promise<T | null> => {
@@ -158,6 +184,38 @@ export const useProject = create<ProjectState>()((set, get) => {
       }
     },
 
+    showPulledBibleEntry(projectId, id, entry) {
+      if (!isBibleOpen(projectId, id) || same(get().bibleEntry, entry)) return;
+      openBibleToken++; // a read still in flight must not put the older text back
+      set({ bibleEntry: entry });
+    },
+
+    closeBibleEntry(projectId, id) {
+      if (isBibleOpen(projectId, id)) {
+        openBibleToken++;
+        set({ openBibleId: null, bibleEntry: null });
+      }
+    },
+
+    async openBibleEntry(id) {
+      const token = ++openBibleToken;
+      set({ openBibleId: id, bibleEntry: null });
+      if (id === null) return;
+      const projectId = get().manifest?.id;
+      if (!projectId) return;
+      try {
+        const bibleEntry = await getStore().readBibleEntry(projectId, id);
+        if (token === openBibleToken) set({ bibleEntry });
+      } catch (e) {
+        if (token !== openBibleToken) return;
+        if (e instanceof NotFoundError) set({ openBibleId: null });
+        else {
+          console.error(e);
+          set({ failed: true });
+        }
+      }
+    },
+
     addScene(parentId) {
       return guard(async () => {
         const projectId = pid();
@@ -223,6 +281,16 @@ export const useProject = create<ProjectState>()((set, get) => {
       }
       await guard(() => refresh(projectId));
       return written;
+    },
+
+    async saveBibleEntry(meta, body, projectId = pid()) {
+      try {
+        await getStore().writeBibleEntry(projectId, meta, body);
+      } catch (e) {
+        if (!(e instanceof NotFoundError)) throw e;
+        return false;
+      }
+      return true;
     },
   };
 });

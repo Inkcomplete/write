@@ -3,6 +3,8 @@ import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addScene, freshStore, openApp, findEditor, typeAtEnd } from './testing';
 import { parseHash } from './router';
+import { useProject } from './useProject';
+import { scheduleSave } from './autosave';
 import { serializeSceneFile, parseSceneFile } from '../project/sceneFile';
 import { parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { linkProject } from '../sync/syncEngine';
@@ -361,6 +363,32 @@ describe('conflict screen for story bible entries', () => {
     const copy = (await store.syncSnapshot(pid)).files.find((f) => f.path.startsWith('trash/'))!;
     expect(parseBibleFile(copy.text)).toMatchObject({ meta: { title: 'Mara (this device)', type: 'character' }, body: parseBibleFile(local).body });
     expect((await store.bibleIndex(pid)).map((e) => e.id)).toEqual([entry.id]);
+  });
+
+  it('after “Keep other device” the open entry shows the chosen text, so no stale text is written back', async () => {
+    const { entry } = await entryConflict();
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Mara' });
+    await act(() => useProject.getState().openBibleEntry(entry.id));
+    expect(useProject.getState().bibleEntry?.body).toBe('Keeps the lighthouse.\n\nTall.');
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep other device' }));
+    await screen.findByText('Nothing needs your attention.');
+    expect(useProject.getState().bibleEntry).toMatchObject({ meta: { id: entry.id, type: 'place' }, body: 'Keeps the ferry.\n\nTall.' });
+  });
+
+  it('words typed into an entry just before are shown, and “Keep other device” keeps them in the trash, never over the choice', async () => {
+    const { entry, path, remote } = await entryConflict();
+    const stored = await store.readBibleEntry(pid, entry.id);
+    scheduleSave({ kind: 'bible', projectId: pid, meta: stored.meta, body: 'Keeps the lighthouse.\n\nTall. Typed just now.' });
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Mara' });
+    expect(within(card).getByText(/Typed just now\./)).toBeVisible();
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep other device' }));
+    await screen.findByText('Nothing needs your attention.');
+    await new Promise((r) => setTimeout(r, 700)); // past the autosave delay: nothing late lands
+    expect((await store.syncSnapshot(pid)).files.find((f) => f.path === path)!.text).toBe(remote);
+    const trash = (await store.listFiles(pid)).filter((f) => f.path.startsWith('trash/'));
+    expect(trash.map((f) => parseBibleFile(f.text).body.includes('Typed just now.'))).toEqual([true]);
   });
 
   it('an entry with no title is called “Untitled entry”', async () => {
