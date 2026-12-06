@@ -324,10 +324,18 @@ let queue: Promise<unknown> = Promise.resolve();
 /** Told after each save made on this device (not after settings from elsewhere). */
 const saveListeners = new Set<(settings: Settings) => void>();
 
+/**
+ * `next` reads the stored settings and works out the new ones; the read and the write are one
+ * read-write transaction, so another tab (a pull, a switch turned off) cannot write in between and
+ * be overwritten by what this tab read before it.
+ */
 function serial(next: () => Promise<Settings>, local = false): Promise<Settings> {
   const run = async () => {
-    const value = await next();
-    await settingsDb.rows.put({ id: ROW_ID, value: settingsFile(value) });
+    const value = await settingsDb.transaction('rw', settingsDb.rows, async () => {
+      const merged = await next();
+      await settingsDb.rows.put({ id: ROW_ID, value: settingsFile(merged) });
+      return merged;
+    });
     useStore.setState({ settings: value, hydrated: true });
     announce();
     if (local) saveListeners.forEach((listener) => listener(value));

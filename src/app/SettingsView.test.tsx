@@ -24,6 +24,8 @@ import { addUsage, resetUsageForTests } from '../assistant/usage';
 import { act } from '@testing-library/react';
 import { setProviders } from '../storage/providers';
 import { MemoryProvider } from '../storage/memoryProvider';
+import { GDriveProvider } from '../storage/gdriveProvider';
+import { fakeDrive } from '../storage/testing/fakeDrive';
 
 // Fast PBKDF2 for tests; crypto.iterations.test.ts checks the real count.
 vi.mock('../vault/params', () => ({ PBKDF2_ITERATIONS: 1000 }));
@@ -481,7 +483,7 @@ describe('settings and other devices', () => {
   });
 
   it('the vault and settings sentences use straight apostrophes', () => {
-    const texts = [...Object.values(PENDING_TEXT), NOTICE_REMOVED, DAMAGED_TEXT, NEWER_TEXT, SETTINGS_SYNC_TEXT];
+    const texts = [...Object.values(PENDING_TEXT), NOTICE_REMOVED, DAMAGED_TEXT, ...Object.values(NEWER_TEXT), SETTINGS_SYNC_TEXT];
     for (const text of texts) expect(text).not.toMatch(/[‘’]/);
   });
 
@@ -499,14 +501,17 @@ describe('settings and other devices', () => {
     useSettingsSync.setState({ newer: true });
     openApp('#/settings');
     const card = within(await screen.findByRole('region', { name: 'Your Claude API key' }));
-    expect(await card.findByText(NEWER_TEXT)).toBeVisible();
+    // No key here: nothing claims this device keeps one.
+    expect(await card.findByText(NEWER_TEXT.noKey)).toBeVisible();
+    expect(card.queryByText(NEWER_TEXT.withKey)).toBeNull();
     expect(card.queryByRole('button', { name: "Keep this device's key instead" })).toBeNull();
     cleanup();
     await setApiKey(KEY, PASS);
     useSettingsSync.setState({ newer: true, damaged: true });
     openApp('#/settings');
     const again = within(await screen.findByRole('region', { name: 'Your Claude API key' }));
-    expect(await again.findByText(NEWER_TEXT)).toBeVisible();
+    expect(await again.findByText(NEWER_TEXT.withKey)).toBeVisible();
+    expect(again.queryByText(NEWER_TEXT.noKey)).toBeNull();
     expect(again.queryByText(DAMAGED_TEXT)).toBeNull();
     expect(again.queryByRole('button', { name: "Keep this device's key instead" })).toBeNull();
   });
@@ -562,6 +567,37 @@ describe('settings reach storage while the Settings screen is open', () => {
     await waitFor(async () => expect(await remote('settings.json')).not.toBeNull());
     await enterKey(user);
     await waitFor(async () => expect((await remote('vault.json'))?.wraps).toBeDefined());
+  });
+
+  it('never asks for a sign-in: with no token held (after a reload), opening Settings, saving and removing a key ask Google for nothing', async () => {
+    const user = userEvent.setup();
+    const drive = fakeDrive();
+    const inner = drive.auth();
+    let signedIn = false;
+    const getToken = vi.fn((interactive: boolean) => inner.getToken(interactive));
+    const auth = { getToken, invalidate: inner.invalidate, hasToken: () => signedIn };
+    const storage = new GDriveProvider(auth, drive.fetch, { sleep: async () => {} });
+    setProviders({ gdrive: storage });
+    await getStore().setBinding(pid, 'gdrive', { id: 'folder-1', title: 'The Salt Road' });
+
+    for (const route of [`#/p/${pid}/settings`, '#/settings']) {
+      openApp(route);
+      await enterKey(user);
+      await user.click(await screen.findByRole('button', { name: 'Remove key' }));
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove key' }));
+      await waitFor(async () => expect((await getVault()).state).toBe('none'));
+      await new Promise((r) => setTimeout(r, 50));
+      cleanup();
+    }
+    expect(getToken).not.toHaveBeenCalled();
+
+    // Signed in (a book signed in this session): the same screen sends the key.
+    signedIn = true;
+    openApp(`#/p/${pid}/settings`);
+    await enterKey(user);
+    await waitFor(async () => expect(JSON.parse((await storage.appData!.readAppFile('vault.json'))!.text).wraps).toBeDefined());
+    expect(getToken).toHaveBeenCalled();
+    expect(getToken.mock.calls.every(([interactive]) => interactive === false)).toBe(true);
   });
 
   it('a book kept on this device or in a folder syncs nothing', async () => {

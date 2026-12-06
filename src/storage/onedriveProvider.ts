@@ -45,7 +45,7 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_NAME_TRIES = 100;
 
 /** The part of MicrosoftAuth the provider uses (a MicrosoftAuth fits). */
-export type GraphAuth = Pick<MicrosoftAuth, 'getToken' | 'invalidate'>;
+export type GraphAuth = Pick<MicrosoftAuth, 'getToken' | 'invalidate'> & { hasToken?(): boolean };
 
 export interface OneDriveOptions {
   /** Backoff wait; tests replace it. */
@@ -174,6 +174,11 @@ export class OneDriveProvider implements StorageProvider {
 
   isConnected(): boolean {
     return this.connected;
+  }
+
+  /** Whether a token is held, so a request now needs no sign-in. */
+  hasToken(): boolean {
+    return this.auth.hasToken?.() ?? false;
   }
 
   /** Every folder in the app folder is a book (the app folder is Inkcomplete's alone). */

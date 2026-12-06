@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
+import Dexie from 'dexie';
 import { DEFAULT_DEEP_MODEL, DEFAULT_FAST_MODEL } from '../assistant/defaults';
 import {
   UnsupportedSettingsError,
@@ -238,6 +239,31 @@ describe('two tabs', () => {
     expect(a.getSettings().assistant.fix).toBe('off');
     stop();
     expect(saves).toEqual([]);
+  });
+
+  it('a pull in one tab and "off for this book" in another, at the same moment, both survive', async () => {
+    const a = await otherTab();
+    const b = await otherTab();
+    await a.loadSettings();
+    await b.loadSettings();
+    const remote = defaultSettings();
+    remote.assistant.fix = 'on';
+    remote.stamps['assistant.fix'] = new Date(Date.now() + 1000).toISOString();
+    remote.updated = remote.stamps['assistant.fix'];
+    let bSaved: Promise<unknown> = Promise.resolve();
+    const get = a.settingsDb.rows.get.bind(a.settingsDb.rows);
+    const spy = vi.spyOn(a.settingsDb.rows, 'get').mockImplementationOnce(((key: string) => {
+      const read = get(key);
+      // The other tab switches the book off while this tab's pull is between its read and its write.
+      bSaved = Dexie.ignoreTransaction(() => b.saveSettings({ perBook: { memoir: { assistantOff: true } } }));
+      return read;
+    }) as typeof a.settingsDb.rows.get);
+    await a.applyRemoteSettings(remote);
+    await bSaved;
+    spy.mockRestore();
+    const stored = await b.loadSettings();
+    expect(stored.perBook.memoir?.assistantOff).toBe(true);
+    expect(stored.assistant.fix).toBe('on');
   });
 
   it('without BroadcastChannel, a tab catches up when it is shown again', async () => {

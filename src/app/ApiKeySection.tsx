@@ -473,7 +473,8 @@ function DamagedRemote() {
 /** The key in storage was saved by a newer version of the app: nothing here may overwrite it. */
 function NewerRemote() {
   const newer = useSettingsSync((s) => s.newer);
-  return newer ? <p className="storage-note">{NEWER_TEXT}</p> : null;
+  const { state } = useVault();
+  return newer ? <p className="storage-note">{state === 'none' ? NEWER_TEXT.noKey : NEWER_TEXT.withKey}</p> : null;
 }
 
 /** What happened to the key on another device (settings sync), until dismissed. */

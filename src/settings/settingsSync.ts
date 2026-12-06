@@ -44,8 +44,12 @@ export const SETTINGS_SYNC_TEXT =
   'Settings follow you to your other devices through Google Drive or OneDrive. If you change the same setting on two devices, the latest change wins.';
 export const DAMAGED_TEXT =
   'The Claude key stored for your other devices could not be read, so this device keeps its own.';
-export const NEWER_TEXT =
-  'The Claude key stored for your other devices was saved by a newer version of Inkcomplete, so this device keeps its own. Update the app to use it.';
+/** With a key on this device, and without one. */
+export const NEWER_TEXT = {
+  withKey:
+    'The Claude key stored for your other devices was saved by a newer version of Inkcomplete, so this device keeps its own. Update the app to use it.',
+  noKey: 'The Claude key stored for your other devices was saved by a newer version of Inkcomplete. Update the app to use it here.',
+} as const;
 export const FOLDER_SETTINGS_TEXT = 'Settings stay on this device with folder storage.';
 export const REFUSED_TEXT: Record<'gdrive' | 'onedrive', string> = {
   gdrive: 'Google Drive did not let Inkcomplete keep settings there, so they stay on this device.',
@@ -176,7 +180,12 @@ async function syncSettingsFile(store: AppDataStore): Promise<SettingsSyncResult
  * SETTINGS_SYNC_INTERVAL_MS. It never asks for a sign-in, never delays book sync and never
  * changes the book's sync status; failures are only logged. `passes` is for tests.
  */
-export function followSettings(provider: StorageProvider, passes: typeof onPassDone = onPassDone): () => void {
+export function followSettings(
+  provider: StorageProvider,
+  passes: typeof onPassDone = onPassDone,
+  /** Checked before each sync: false skips it (the next change or pass tries again). */
+  ready: () => boolean = () => true,
+): () => void {
   let reachable = false;
   let running = false;
   let again = false;
@@ -184,7 +193,7 @@ export function followSettings(provider: StorageProvider, passes: typeof onPassD
   let lastRun = Number.NEGATIVE_INFINITY;
 
   const run = () => {
-    if (stopped || !reachable) return;
+    if (stopped || !reachable || !ready()) return;
     lastRun = Date.now();
     if (running) {
       again = true;
@@ -221,14 +230,19 @@ export function followSettings(provider: StorageProvider, passes: typeof onPassD
 }
 
 /**
- * As followSettings, for the Settings screen, where no book is open and so no book sync runs: the
- * storage counts as reached at once, so settings and the vault sync when the screen opens and
- * after each change made there (a key saved or removed, a switch). Never asks for a sign-in;
- * failures are only logged.
+ * As followSettings, for the Settings screen, where no book is open and so no book sync runs:
+ * settings and the vault sync when the screen opens and after each change made there (a key saved
+ * or removed, a switch), but only while the storage already holds a sign-in token. Never asks for
+ * a sign-in (Google's would open a window): without a token nothing is tried, and the change is
+ * sent when a book next syncs. Failures are only logged.
  */
 export function followSettingsHere(provider: StorageProvider): () => void {
-  return followSettings(provider, (listener) => {
-    listener(provider, true);
-    return () => undefined;
-  });
+  return followSettings(
+    provider,
+    (listener) => {
+      listener(provider, true);
+      return () => undefined;
+    },
+    () => provider.hasToken?.() ?? true,
+  );
 }

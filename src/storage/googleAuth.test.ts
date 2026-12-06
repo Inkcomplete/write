@@ -113,6 +113,18 @@ describe('GoogleAuth', () => {
     expect(fake.requests).toHaveLength(2);
   });
 
+  it('hasToken reports a usable token without asking Google for anything', async () => {
+    vi.useFakeTimers();
+    const { auth, fake } = setup();
+    expect(auth.hasToken()).toBe(false);
+    expect(fake.requests).toHaveLength(0);
+    await auth.getToken(true);
+    expect(auth.hasToken()).toBe(true);
+    vi.advanceTimersByTime(3600_000 - 59_000);
+    expect(auth.hasToken()).toBe(false);
+    expect(fake.requests).toHaveLength(1);
+  });
+
   it('getToken(false) refreshes silently (prompt "") and throws AuthRequiredError if Google needs interaction', async () => {
     const { auth, fake } = setup();
     await auth.getToken(false);

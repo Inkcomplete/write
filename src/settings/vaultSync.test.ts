@@ -181,9 +181,11 @@ describe.each(backends)('vault sync through %s', (_name, backend) => {
         expect(await getApiKey()).toBe(OTHER_KEY);
         expect(useSettingsSync.getState()).toMatchObject({ newer: true, damaged: false });
       }
-      expect(NEWER_TEXT).toBe(
-        'The Claude key stored for your other devices was saved by a newer version of Inkcomplete, so this device keeps its own. Update the app to use it.',
-      );
+      expect(NEWER_TEXT).toEqual({
+        withKey:
+          'The Claude key stored for your other devices was saved by a newer version of Inkcomplete, so this device keeps its own. Update the app to use it.',
+        noKey: 'The Claude key stored for your other devices was saved by a newer version of Inkcomplete. Update the app to use it here.',
+      });
       // Once storage holds a vault this version can read again, the message goes.
       await putRemote({ version: 1, removed: new Date().toISOString(), rotation: 0 });
       await sync();

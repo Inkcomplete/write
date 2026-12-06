@@ -298,7 +298,7 @@ Your key is encrypted on your device before it is stored. It is sent only to Ant
 
 **A second device.** The encrypted key reaches your other devices only through Google Drive or OneDrive, with your settings. It is never in a zip export and never in a folder on your computer.
 
-It is sent to your storage while a book kept there is open, and while **Settings** is open: as soon as you save or remove a key there, and when the screen opens. You do not need to go back to the book first. (**Settings** on the home screen uses the storage your books are kept in.)
+It is sent to your storage while a book kept there is open, and while **Settings** is open: as soon as you save or remove a key there, and when the screen opens. You do not need to go back to the book first. (**Settings** on the home screen uses the storage your books are kept in.) **Settings** never asks you to sign in. If this device is not signed in to that storage (for example, after the page was reloaded), the change is sent the next time a book kept there syncs.
 
 On the other device, open a book from the same storage and choose **Settings**. It says "A Claude key from another device is waiting. Enter its passphrase to use it here." Type the passphrase under **Passphrase used on the other device** and choose **Use that key**. After that, the assistant works there with no key typed.
 

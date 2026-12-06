@@ -68,4 +68,9 @@ export interface StorageProvider {
   remove(project: ProjectRef, path: string, ifRevision: string): Promise<void>;
   /** Present only for storage with a place outside the books (Google Drive, OneDrive). */
   appData?: AppDataStore;
+  /**
+   * Cloud storage: whether a sign-in token is held, so a request now cannot ask for a sign-in.
+   * Absent for storage that never signs in.
+   */
+  hasToken?(): boolean;
 }
