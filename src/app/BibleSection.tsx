@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import ModuleName from './ModuleName';
 import { BIBLE_GROUP_LABELS, BIBLE_TYPE_LABELS, UNTITLED_ENTRY, defaultEntryTitle } from './bibleLabels';
 import { bookHref } from './router';
 import { useProject } from './useProject';
@@ -6,8 +7,9 @@ import { BIBLE_TYPES } from '../project/types';
 import type { BibleMeta, BibleType } from '../project/types';
 
 /**
- * The binder's Story bible: entries grouped by type (a group with no entries is hidden), and a
- * button that opens a small menu of the four types. A new entry is created at once and opened.
+ * The binder's story bible, headed “Sideworld · story bible” with its tagline: entries grouped by
+ * type (a group with no entries is hidden), and a button that opens a small menu of the four
+ * types. A new entry is created at once and opened.
  */
 export default function BibleSection({
   projectId,
@@ -50,7 +52,12 @@ export default function BibleSection({
 
   return (
     <section className="bible" aria-labelledby={headingId}>
-      <h2 id={headingId}>Story bible</h2>
+      <div className="bible-head">
+        <h2 id={headingId}>
+          <ModuleName module="bible" />
+        </h2>
+        <p className="bible-tagline">In the beginning there was a map. The book came later. Much later.</p>
+      </div>
       <div
         ref={root}
         className="bible-add"
@@ -86,7 +93,12 @@ export default function BibleSection({
           </div>
         )}
       </div>
-      {entries.length === 0 && <p className="muted">Nothing here yet. Add the people and places of your book.</p>}
+      {entries.length === 0 && (
+        <>
+          <p className="dry-line">No sidequests yet. The main quest thanks you.</p>
+          <p className="muted">Nothing here yet. Add the people and places of your book.</p>
+        </>
+      )}
       {BIBLE_TYPES.map((type) => {
         const group = entries.filter((e) => e.type === type);
         if (group.length === 0) return null;

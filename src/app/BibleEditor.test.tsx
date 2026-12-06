@@ -36,8 +36,12 @@ const journal = (id: string) => JSON.parse(localStorage.getItem(`inkcomplete:uns
 describe('Story bible in the binder', () => {
   it('shows a heading and an empty note when there are no entries', async () => {
     await openApp(bookHref(pid));
-    expect(await binder().findByRole('heading', { name: 'Story bible' })).toBeVisible();
-    expect(binder().getByText('Nothing here yet. Add the people and places of your book.')).toBeVisible();
+    const heading = await binder().findByRole('heading', { name: 'Sideworld story bible' });
+    expect(heading).toHaveTextContent('Sideworld · story bible');
+    expect(binder().getByText('In the beginning there was a map. The book came later. Much later.')).toBeVisible();
+    const plain = binder().getByText('Nothing here yet. Add the people and places of your book.');
+    expect(plain).toBeVisible();
+    expect(binder().getByText('No sidequests yet. The main quest thanks you.').nextElementSibling).toBe(plain);
     for (const name of ['Characters', 'Places', 'Notes', 'Research']) {
       expect(binder().queryByRole('heading', { name })).toBeNull();
     }
@@ -53,6 +57,8 @@ describe('Story bible in the binder', () => {
     expect(binder().queryByRole('heading', { name: 'Notes' })).toBeNull();
     expect(binder().queryByRole('heading', { name: 'Research' })).toBeNull();
     expect(binder().queryByText('Nothing here yet. Add the people and places of your book.')).toBeNull();
+    expect(binder().queryByText('No sidequests yet. The main quest thanks you.')).toBeNull();
+    expect(binder().getByText('In the beginning there was a map. The book came later. Much later.')).toBeVisible();
     expect(binder().getByRole('link', { name: 'Mara' })).toHaveAttribute('href', bookHref(pid, { bibleId: mara.id }));
     expect(binder().getByRole('link', { name: 'The Keep' })).toHaveAttribute('href', `#/p/${pid}/b/${keep.id}`);
     const group = binder().getByRole('heading', { name: 'Characters' }).parentElement!;

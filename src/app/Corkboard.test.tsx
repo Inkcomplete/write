@@ -60,7 +60,12 @@ describe('Corkboard', () => {
 
   it('says so when the book has no scenes', async () => {
     openApp(`#/p/${pid}/corkboard`);
-    expect(await screen.findByText('No scenes yet. Add a scene to start your corkboard.')).toBeVisible();
+    const plain = await screen.findByText('No scenes yet. Add a scene to start your corkboard.');
+    expect(plain).toBeVisible();
+    // One dry line above the plain instruction, never instead of it.
+    const dry = screen.getByText('No drama yet. Give it time.');
+    expect(dry.nextElementSibling).toBe(plain);
+    expect(screen.getByRole('heading', { name: 'Make a Scene corkboard', level: 2 })).toHaveTextContent('Make a Scene · corkboard');
   });
 
   it('Move down reorders the binder through updateBinder, leaves scene files alone, keeps focus and announces', async () => {
@@ -318,7 +323,7 @@ describe('Corkboard', () => {
     openApp(`#/p/${pid}/s/${id}`);
     const { editor } = await findEditor();
     typeAtEnd(editor, ' Then it rose.');
-    await userEvent.setup().click(screen.getByRole('link', { name: 'Corkboard' }));
+    await userEvent.setup().click(screen.getByRole('link', { name: /corkboard/i }));
     const card = (await screen.findByRole('link', { name: 'Low water' })).closest('li')!;
     await waitFor(() => expect(card).toHaveTextContent('6 words'));
     await userEvent.setup().click(within(card).getByRole('link', { name: 'Low water' }));

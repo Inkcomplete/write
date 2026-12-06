@@ -25,8 +25,8 @@ async function bookWithChapters(page: Page) {
     buffer: Buffer.from(MANUSCRIPT),
   });
   await expect(page.getByRole('status').filter({ hasText: 'Imported' })).toBeVisible();
-  await page.getByRole('link', { name: 'Corkboard' }).click();
-  await expect(page.getByRole('heading', { name: 'Corkboard', level: 2 })).toBeVisible();
+  await page.getByRole('link', { name: /corkboard/i }).click();
+  await expect(page.getByRole('heading', { name: 'Make a Scene corkboard', level: 2 })).toBeVisible();
 }
 
 const titles = (page: Page, group: string) =>
@@ -80,7 +80,7 @@ test('open a scene from its card and come back', async ({ page }) => {
   await bookWithChapters(page);
   await page.getByRole('link', { name: 'Mist' }).click();
   await expect(page.getByLabel('Scene text')).toContainText('D e.');
-  await page.getByRole('link', { name: 'Corkboard' }).click();
+  await page.getByRole('link', { name: /corkboard/i }).click();
   await expect(page.getByRole('link', { name: 'Mist' })).toBeVisible();
 });
 
@@ -89,7 +89,12 @@ test('empty book, add scene, and no sideways scroll at 390 px', async ({ page })
   await page.goto('./');
   await page.getByLabel('Book title').fill('Empty');
   await page.getByRole('button', { name: 'Create book' }).click();
-  await page.getByRole('link', { name: 'Corkboard' }).click();
+  // At phone width the tab shows “Make a Scene”; the plain word is still in its name.
+  await expect(page.getByRole('link', { name: 'Make a Scene corkboard' })).toHaveText('Make a Scene · corkboard');
+  const plain = await page.getByRole('link', { name: 'Make a Scene corkboard' }).locator('.module-plain').boundingBox();
+  expect(plain!.width).toBeLessThanOrEqual(1);
+  await page.getByRole('link', { name: /corkboard/i }).click();
+  await expect(page.getByText('No drama yet. Give it time.')).toBeVisible();
   await expect(page.getByText('No scenes yet. Add a scene to start your corkboard.')).toBeVisible();
   await page.getByRole('button', { name: 'Add scene' }).click();
   await expect(page.getByRole('link', { name: 'Untitled scene' })).toBeFocused();
@@ -124,7 +129,7 @@ test('reorder by touch at 390 px, with no sideways scroll', async ({ browser }) 
 test('a drop outside every group moves nothing', async ({ page }) => {
   await bookWithChapters(page);
   const h = (await page.getByRole('button', { name: 'Drag “Dawn”' }).boundingBox())!;
-  const top = (await page.getByRole('heading', { name: 'Corkboard', level: 2 }).boundingBox())!;
+  const top = (await page.getByRole('heading', { name: 'Make a Scene corkboard', level: 2 }).boundingBox())!;
   await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
   await page.mouse.down();
   await page.mouse.move(h.x + 20, h.y + 20, { steps: 4 });

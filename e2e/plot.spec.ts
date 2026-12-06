@@ -18,8 +18,8 @@ async function book(page: Page, scenes = true) {
     });
     await expect(page.getByRole('status').filter({ hasText: 'Imported' })).toBeVisible();
   }
-  await page.getByRole('link', { name: 'Plot grid' }).click();
-  await expect(page.getByRole('heading', { name: 'Plot grid', level: 2 })).toBeVisible();
+  await page.getByRole('link', { name: /plot grid/i }).click();
+  await expect(page.getByRole('heading', { name: 'Plotris plot grid', level: 2 })).toBeVisible();
 }
 
 async function addLine(page: Page, name: string) {
@@ -59,7 +59,7 @@ test('lines, notes, beats and a reload, with a mouse', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Money, Scene 1-1: Owes Kell. Pays half.' })).toBeFocused();
   await page.getByRole('button', { name: 'Secret, Scene 2-2: empty' }).click();
   await page.keyboard.type('Blur saves this.');
-  await page.getByRole('heading', { name: 'Plot grid', level: 2 }).click();
+  await page.getByRole('heading', { name: 'Plotris plot grid', level: 2 }).click();
   await expect(page.getByRole('button', { name: 'Secret, Scene 2-2: Blur saves this.' })).toBeVisible();
 
   // Beats.
@@ -164,6 +164,7 @@ test('a note longer than 2,000 characters shows whole in a field that can be sho
 test('an empty book, and no sideways scroll at 390 px', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await book(page, false);
+  await expect(page.getByText('Nothing to fit together yet. No plot holes either.')).toBeVisible();
   await expect(page.getByText('No scenes yet.')).toBeVisible();
   await expect(page.getByText(/^No plot lines yet\./)).toBeVisible();
   expect(await noSideways(page)).toBe(true);

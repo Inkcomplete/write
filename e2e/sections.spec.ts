@@ -55,7 +55,7 @@ test('a section holds scenes (numbered 1.1.2) and a note page stays out of the n
   await page.reload();
   await expect(binder(page).getByRole('link', { name: 'Note page Dawn' })).toBeVisible();
 
-  await page.getByRole('link', { name: 'Corkboard' }).click();
+  await page.getByRole('link', { name: /corkboard/i }).click();
   const river = page.getByRole('region', { name: /River/ });
   await expect(river.getByRole('heading')).toContainText('2 scenes');
   const noon = river.getByRole('link', { name: 'Noon' }).locator('xpath=ancestor::li');
@@ -63,7 +63,7 @@ test('a section holds scenes (numbered 1.1.2) and a note page stays out of the n
   await expect(noon.getByText('Section 1.1 · Untitled section')).toBeVisible();
   await expect(page.getByRole('link', { name: 'Dawn' })).toHaveCount(0);
 
-  await page.getByRole('link', { name: 'Plot grid' }).click();
+  await page.getByRole('link', { name: /plot grid/i }).click();
   await expect(page.getByRole('rowheader', { name: /Noon/ })).toContainText('1.1.2');
   await expect(page.getByRole('rowheader', { name: /Dawn/ })).toHaveCount(0);
 });

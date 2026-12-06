@@ -42,7 +42,7 @@ const headers = () => within(screen.getByRole('table')).getAllByRole('columnhead
 describe('Plot grid: structure', () => {
   it('is a table with a hidden caption, column headers, and a linked row header per scene', async () => {
     await open();
-    expect(screen.getByRole('heading', { name: 'Plot grid', level: 2 })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Plotris plot grid', level: 2 })).toBeVisible();
     expect(
       screen.getByText('Rows are scenes. Columns are plot lines. Empty cells show where a thread goes quiet.'),
     ).toBeVisible();
@@ -83,6 +83,8 @@ describe('Plot grid: structure', () => {
     const empty = (await store.createProject('Empty', 'novel')).id;
     openApp(`#/p/${empty}/plot`);
     expect(await screen.findByText('No scenes yet.')).toBeVisible();
+    // One dry line above the plain instructions, never instead of them.
+    expect(screen.getByText('Nothing to fit together yet. No plot holes either.').nextElementSibling).toHaveTextContent('No scenes yet.');
     expect(
       screen.getByText('No plot lines yet. Add one for each thread you want to follow, such as a debt, a romance or a secret.'),
     ).toBeVisible();
@@ -95,6 +97,7 @@ describe('Plot grid: structure', () => {
     await store.removePlotLine(pid, romance);
     await open();
     expect(screen.getByText(/^No plot lines yet\./)).toBeVisible();
+    expect(screen.getByText('Nothing to fit together yet. No plot holes either.')).toBeVisible();
     expect(within(screen.getByRole('table')).getAllByRole('rowheader')).toHaveLength(3);
   });
 });
@@ -549,7 +552,7 @@ describe('Plot grid: typed text never vanishes', () => {
     const views = () => within(screen.getByRole('navigation', { name: 'Views' }));
     await user.click(views().getByRole('link', { name: 'Write' }));
     await waitFor(() => expect(useKeptNotes.getState().notes).toHaveLength(1));
-    await user.click(views().getByRole('link', { name: 'Plot grid' }));
+    await user.click(views().getByRole('link', { name: /plot grid/i }));
     const box = await screen.findByRole('textbox', { name: 'Debt, Low water' });
     expect(box).toHaveValue('Kept words.');
     expect(box).toHaveAttribute('readonly');

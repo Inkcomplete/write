@@ -108,7 +108,7 @@ export default function ProjectList() {
           <BrandMark />
           Inkcomplete
         </h1>
-        <p>Every book starts unfinished.</p>
+        <p>Novel excuses for not finishing.</p>
       </div>
       <div className="home-panel">
         <form onSubmit={create} className="new-book" noValidate>

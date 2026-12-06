@@ -17,6 +17,9 @@ async function addEntry(page: Page, type: string) {
 
 test('story bible: add, rename, alias, write, reload, switch, trash', async ({ page }) => {
   await newBook(page, 'The Salt Road');
+  await expect(page.getByRole('heading', { name: 'Sideworld story bible' })).toBeVisible();
+  await expect(page.getByText('In the beginning there was a map. The book came later. Much later.')).toBeVisible();
+  await expect(page.getByText('No sidequests yet. The main quest thanks you.')).toBeVisible();
   await expect(page.getByText('Nothing here yet. Add the people and places of your book.')).toBeVisible();
 
   await addEntry(page, 'Character');

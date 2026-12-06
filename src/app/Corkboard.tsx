@@ -13,6 +13,7 @@ import type { Announcements, CollisionDetection, DragEndEvent } from '@dnd-kit/c
 import { SortableContext, rectSortingStrategy, sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import CorkCard from './CorkCard';
 import { CompleteMark, LabelPills } from './LabelPills';
+import ModuleName from './ModuleName';
 import type { MoveChoice } from './CorkCard';
 import { useProject } from './useProject';
 import { useDismissOutside } from './useMenu';
@@ -180,7 +181,9 @@ export default function Corkboard({
   return (
     <main className="view-pane corkboard" ref={root}>
       <div className="cork-head">
-        <h2>Corkboard</h2>
+        <h2>
+          <ModuleName module="corkboard" />
+        </h2>
         <button type="button" className="btn-primary" onClick={() => void addScene()}>
           Add scene
         </button>
@@ -189,7 +192,12 @@ export default function Corkboard({
       <p role="status" aria-label="Corkboard changes" className="sr-only">
         {announcement}
       </p>
-      {empty && <p className="cork-empty">No scenes yet. Add a scene to start your corkboard.</p>}
+      {empty && (
+        <>
+          <p className="dry-line">No drama yet. Give it time.</p>
+          <p className="cork-empty">No scenes yet. Add a scene to start your corkboard.</p>
+        </>
+      )}
       <DndContext
         sensors={sensors}
         collisionDetection={collide}

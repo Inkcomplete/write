@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import ModuleName from './ModuleName';
 import ConfirmDialog from './ConfirmDialog';
 import GapNotes from './GapNotes';
 import KeptNotes from './KeptNotes';
@@ -198,7 +199,9 @@ export default function PlotGrid({
   return (
     <main className={menu ? 'view-pane plot-grid menu-open' : 'view-pane plot-grid'} ref={root}>
       <div className="plot-head">
-        <h2>Plot grid</h2>
+        <h2>
+          <ModuleName module="plot" />
+        </h2>
         <div className="plot-tools">
           <label className="plot-template">
             <span>Beat template</span>
@@ -227,6 +230,9 @@ export default function PlotGrid({
         <p role="alert" className="plot-note-error">
           {notice}
         </p>
+      )}
+      {(rows.length === 0 || lines.length === 0) && (
+        <p className="dry-line">Nothing to fit together yet. No plot holes either.</p>
       )}
       {rows.length === 0 && <p className="plot-empty">No scenes yet.</p>}
       {lines.length === 0 && (

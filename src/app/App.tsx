@@ -40,7 +40,7 @@ export default function App() {
               <BrandMark />
               Inkcomplete
             </h1>
-            <p>Every book starts unfinished.</p>
+            <p>Novel excuses for not finishing.</p>
           </div>
           <p role="alert" className="error">
             This browser is blocking on-device storage, so nothing you write here can be saved.
@@ -57,7 +57,7 @@ export default function App() {
             <BrandMark />
             Inkcomplete
           </h1>
-          <p>Every book starts unfinished.</p>
+          <p>Novel excuses for not finishing.</p>
         </div>
       </main>
     );

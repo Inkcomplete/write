@@ -31,7 +31,7 @@ describe('App', () => {
     render(<App />);
     expect(await screen.findByText('No books on this device yet.')).toBeVisible();
     expect(screen.getByRole('heading', { name: 'Inkcomplete' })).toBeVisible();
-    expect(screen.getByText('Every book starts unfinished.')).toBeVisible();
+    expect(screen.getByText('Novel excuses for not finishing.')).toBeVisible();
   });
 
   it('creates a book and opens it', async () => {
@@ -55,12 +55,12 @@ describe('App', () => {
     const views = await screen.findByRole('navigation', { name: 'Views' });
     expect(within(views).getByRole('link', { name: 'Write' })).toHaveAttribute('aria-current', 'page');
     const id = location.hash.replace('#/p/', '');
-    await user.click(within(views).getByRole('link', { name: 'Corkboard' }));
-    expect(await screen.findByRole('heading', { name: 'Corkboard' })).toBeVisible();
+    await user.click(within(views).getByRole('link', { name: /corkboard/i }));
+    expect(await screen.findByRole('heading', { name: 'Make a Scene corkboard' })).toBeVisible();
     expect(screen.queryByRole('navigation', { name: 'Binder' })).toBeNull();
-    expect(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', { name: 'Corkboard' })).toHaveAttribute('aria-current', 'page');
-    await user.click(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', { name: 'Plot grid' }));
-    expect(await screen.findByRole('heading', { name: 'Plot grid' })).toBeVisible();
+    expect(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', { name: /corkboard/i })).toHaveAttribute('aria-current', 'page');
+    await user.click(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', { name: /plot grid/i }));
+    expect(await screen.findByRole('heading', { name: 'Plotris plot grid' })).toBeVisible();
     expect(location.hash).toBe(`#/p/${id}/plot`);
     location.hash = `#/p/${id}/storage`;
     await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Views' })).toBeNull());

@@ -62,13 +62,13 @@ test('labels and complete marks, set by keyboard, show in the binder, corkboard 
   await page.reload();
   await expect(binder(page).getByRole('link', { name: 'Complete Dawn Check facts' })).toBeVisible();
 
-  await page.getByRole('link', { name: 'Corkboard' }).click();
+  await page.getByRole('link', { name: /corkboard/i }).click();
   const river = page.getByRole('region', { name: /River/ });
   await expect(river.getByRole('heading')).toContainText('2 of 2 complete');
   await expect(river.getByRole('link', { name: 'Complete Dawn' })).toBeVisible();
   await expect(river.locator('.label-pill', { hasText: 'Check facts' })).toHaveClass(/label-violet/);
 
-  await page.getByRole('link', { name: 'Plot grid' }).click();
+  await page.getByRole('link', { name: /plot grid/i }).click();
   const row = page.getByRole('rowheader', { name: /Dawn/ });
   await expect(row.getByRole('link', { name: 'Complete Dawn' })).toBeVisible();
   await expect(row.locator('.label-pill')).toHaveText('Check facts');
