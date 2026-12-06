@@ -784,17 +784,31 @@ export function readCopied(json: string, text: string): OwnLine[] | null {
     if (typeof l !== 'object' || l === null) return null;
     const { text: t, type, whole } = l as Record<string, unknown>;
     if (typeof t !== 'string' || EOL.test(t) || typeof type !== 'string' || !LINE_TYPES.has(type) || typeof whole !== 'boolean') return null;
-    // only the first and last line can be selected in part
-    if (!whole && i > 0 && i < n - 1) return null;
+    // only the first and last line can be selected in part; a copy never holds a whole line of empty text
+    // (an empty line writes nothing and is left out), so one would only swallow blank rows (review 3, N1)
+    if ((!whole && i > 0 && i < n - 1) || (whole && t === '')) return null;
     lines.push({ text: t, type: type as LineType, whole });
   }
   // (a whole line of blank text writes its forcing mark, if it has one, or nothing: then its bytes are its text)
   const fits = (row: string, l: CopiedLine) => (l.whole ? spells(row, l.type, l.text) || (isGapRow(l.text) && row === l.text) : row === l.text);
+  /**
+   * The row of a line between the first and the last: after blank rows, the first row that spells it.
+   * A whole line of blank text that wrote a mark ("@\t") spells only its bytes, which can come after
+   * blank rows equal to its text; only when none does is it a blank row itself (it wrote nothing).
+   */
+  const rowOf = (l: CopiedLine, from: number) => {
+    let j = from;
+    while (j < rows.length && isGapRow(rows[j]!)) j++;
+    if (j < rows.length && fits(rows[j]!, l)) return j;
+    if (!isGapRow(l.text)) return j;
+    j = from;
+    while (j < rows.length && isGapRow(rows[j]!) && rows[j] !== l.text) j++;
+    return j;
+  };
   const out: OwnLine[] = [];
   let at = -1;
   for (const [i, l] of lines.entries()) {
-    let j = i === 0 ? 0 : i === n - 1 ? rows.length - 1 : at + 1;
-    if (i > 0 && i < n - 1) while (j < rows.length && !fits(rows[j]!, l) && isGapRow(rows[j]!)) j++;
+    const j = i === 0 ? 0 : i === n - 1 ? rows.length - 1 : rowOf(l, at + 1);
     if (j <= at || j >= rows.length || !fits(rows[j]!, l)) return null;
     const between = rows.slice(at + 1, j);
     if (!between.every(isGapRow)) return null;
@@ -907,8 +921,13 @@ export function settleTransaction(state: EditorState): Transaction | null {
       let next: LineAttrs;
       let text = want.text;
       if (attrs.chosen === null) {
-        const read = originOf(want);
-        if (read.forced && read.type !== 'centred' && attrs.origin?.source !== undefined) {
+        const own = derivedBytes(attrs.origin, node.textContent);
+        let read = originOf(want);
+        // Written other than as its own bytes: a line starting with U+FEFF that is the file's start for
+        // now (the line above it emptied) gets a "!" so its first character is not read as a byte order
+        // mark. The line is still its own bytes: the "!" goes again once it is not at the start (X1, P3).
+        if (want.source !== own && want.text === own) read = { type: want.type, text: own, source: own };
+        else if (read.forced && read.type !== 'centred' && attrs.origin?.source !== undefined) {
           const side = markSide(attrs.origin.source, read, attrs.origin);
           if (side) read[side] = true;
         }

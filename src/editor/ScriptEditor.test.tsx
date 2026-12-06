@@ -481,6 +481,20 @@ describe('ScriptEditor: a derived type is never frozen into a mark (review C1, r
     expect(shown(box).map(([t]) => t)).toEqual(types);
   });
 
+  // (review 3, X1; property seeds 77 and 90817) emptied, the first line writes nothing, so the U+FEFF
+  // line below is the file's start for a moment and is saved with a "!" to stay text; that "!" must go
+  // again once the line above is back
+  it.each(['a\n﻿x\n', '#\n﻿\n', ')\n﻿\rx\n'])('%j: the line above a U+FEFF line deleted and typed again gives back the bytes', async (body) => {
+    const { editor, box } = await setup(body);
+    const types = shown(box).map(([t]) => t);
+    caret(editor, 0, 1);
+    deleteBefore(editor);
+    expect(docText(editor.state.doc)).toContain('﻿');
+    typeIn(editor, body[0]!);
+    expect(docText(editor.state.doc)).toBe(body);
+    expect(shown(box).map(([t]) => t)).toEqual(types);
+  });
+
   it('while the boneyard is open its lines read as script; closed again, nothing of it is printed', async () => {
     const body = CONSTRUCTS[0]!;
     const { editor, box } = await setup(body);
@@ -948,6 +962,8 @@ describe('ScriptEditor: the clipboard HTML is untrusted (review R1, ruling P7)',
     ['more lines than text/plain', 'x\nz', JSON.stringify({ lines: [{ text: 'x', type: 'action', whole: false }, { text: 'y', type: 'action', whole: true }, { text: 'z', type: 'action', whole: false }] })],
     ['a gap row that is a line ("  ") in text/plain', 'x\n  \nz', JSON.stringify({ lines: [{ text: 'x', type: 'action', whole: false }, { text: 'z', type: 'action', whole: false }] })],
     ['a huge list of lines', 'hello', JSON.stringify({ lines: Array.from({ length: 200000 }, (_, i) => ({ text: `l${i}`, type: 'action', whole: true })) })],
+    // (review 3, N1: a real copy never writes a whole line of empty text; matched to blank rows, it swallowed them)
+    ['whole lines of empty text', 'x\n\n\nz', JSON.stringify({ lines: [{ text: 'x', type: 'action', whole: false }, { text: '', type: 'scene', whole: true }, { text: '', type: 'scene', whole: true }, { text: 'z', type: 'action', whole: false }] })],
   ])('%s: the paste is text/plain alone', async (_name, plain, json) => {
     await expectPlainOnly(plain, json);
   });
@@ -978,6 +994,20 @@ describe('ScriptEditor: the clipboard HTML is untrusted (review R1, ruling P7)',
     pasteClipboard(editor, clip);
     expect(shown(box)[2]).toEqual(['action', 'Rain.\t']); // the mark does not come with it
     expect(shownLines(box)).toEqual(reloadOf(onChange.mock.lastCall![0] as string));
+  });
+
+  it("a whole blank line written with a mark (\"@\\t\") after blank rows that equal its text is still the editor's own copy (seed 4242)", async () => {
+    const { editor } = await setup('5 sg Film\n\t\n\t\n \n@\t\n\nRain.\n');
+    expect(shown(editor.view.dom)[1]).toEqual(['character', '\t']);
+    selectLines(editor, 0, 0, 2, 0);
+    const clip = clipboard(editor, 'copy');
+    expect(clip['text/plain']).toBe('5 sg Film\n\t\n\t\n \n@\t\n\n');
+    const json = new DOMParser().parseFromString(clip['text/html']!, 'text/html').querySelector('[data-script-copy]')!.getAttribute('data-script-copy')!;
+    expect(readCopied(json, clip['text/plain']!)).toEqual([
+      { text: '5 sg Film', type: 'action', whole: true, gap: '' },
+      { text: '\t', type: 'character', whole: true, gap: '\n\t\n\t\n \n' },
+      { text: '', type: 'action', whole: false, gap: '\n\n' },
+    ]);
   });
 
   it('a huge copy that does match text/plain pastes, and saves what it shows', async () => {
