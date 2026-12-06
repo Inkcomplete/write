@@ -820,3 +820,50 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
   .settings-page { padding: 20px 16px 40px; }
   .setting-options { flex-direction: column; align-self: stretch; }
 }
+
+/* ---------- Plot grid ---------- */
+.plot-grid { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 1280px; margin: 0 auto; min-width: 0; }
+.plot-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.plot-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.plot-template { display: flex; align-items: center; gap: 8px; font-size: var(--text-md); }
+.plot-template select { width: auto; }
+.plot-hint, .plot-empty { color: var(--muted); }
+.plot-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); max-width: 100%; }
+.plot-grid.menu-open .plot-scroll { min-height: 240px; }
+.plot-table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: var(--text-sm); }
+.plot-table th, .plot-table td { border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); vertical-align: top; text-align: left; padding: 0; background: var(--surface); }
+.plot-table tr:last-child > * { border-bottom: 0; }
+.plot-table th:last-child, .plot-table td:last-child { border-right: 0; }
+.plot-table thead th { font-weight: 600; font-size: var(--text-sm); color: var(--fg-soft); background: var(--surface-sunk); padding: 8px 10px; }
+.plot-table thead th.plot-line-head { position: relative; }
+.plot-scene-head, .plot-scene { position: sticky; left: 0; z-index: 2; width: 220px; min-width: 220px; max-width: 220px; box-shadow: 1px 0 0 var(--border); }
+.plot-scene { padding: 8px 10px; font-weight: 500; font-size: var(--text-md); overflow-wrap: anywhere; }
+.plot-num { color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.plot-beat-head, .plot-beat { min-width: 170px; width: 170px; }
+.plot-beat { padding: 6px; }
+.plot-beat select { font-size: var(--text-sm); min-height: 36px; padding: 0 6px; }
+.plot-line-head { min-width: 180px; width: 180px; }
+.plot-line-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.plot-line-title { overflow-wrap: anywhere; }
+.plot-line-top input { min-height: 36px; font-size: var(--text-sm); }
+.plot-line-menu { min-width: 36px; min-height: 36px; padding: 0; flex: none; }
+.plot-menu { position: absolute; z-index: 6; right: 4px; top: calc(100% - 4px); display: flex; flex-direction: column; gap: 4px; min-width: 170px; padding: 6px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-pop); font-weight: 500; }
+.plot-menu button { justify-content: flex-start; white-space: normal; text-align: left; }
+.plot-cell { min-width: 180px; width: 180px; }
+.plot-cell-btn { display: block; width: 100%; min-height: var(--control); height: 100%; padding: 8px 10px; border: 0; border-radius: 0; background: transparent; font-size: var(--text-sm); font-weight: 400; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; justify-content: flex-start; align-items: flex-start; overflow: hidden; scroll-margin-left: 230px; }
+.plot-cell-text { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; width: 100%; }
+.plot-editor textarea { scroll-margin-left: 230px; }
+.plot-cell-btn.empty { color: var(--muted); }
+.plot-cell-btn:focus-visible { outline-offset: -3px; }
+.plot-cell:has(.plot-editor) { min-width: 260px; }
+.plot-editor { display: flex; flex-direction: column; gap: 4px; padding: 6px; }
+.plot-editor textarea { font-size: var(--text-sm); min-height: 72px; resize: vertical; }
+.plot-note-hint { font-size: var(--text-xs); color: var(--muted); }
+.plot-note-error { font-size: var(--text-sm); color: var(--danger); }
+.plot-orphan { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: 520px; padding: 8px; border: 1px solid var(--danger); border-radius: var(--radius); background: var(--surface); }
+.plot-orphan .plot-editor { align-self: stretch; }
+@media (max-width: 760px) {
+  .plot-scene-head, .plot-scene { width: 130px; min-width: 130px; max-width: 130px; }
+  .plot-cell-btn, .plot-editor textarea { scroll-margin-left: 140px; }
+  .plot-grid { padding-left: 12px; padding-right: 12px; }
+}
