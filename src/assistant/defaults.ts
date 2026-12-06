@@ -44,8 +44,12 @@ export const FIX_LIMITS = {
 export const CONTINUE_LIMITS = {
   /** One sentence needs far fewer; the answer is cut to its first sentence anyway. */
   maxTokens: 200,
-  /** Stable context and scene together longer than this (in characters) are not sent, and the panel says so once. */
-  maxChars: 400_000,
+  /**
+   * Stable context and scene together estimated above this many tokens are not sent, and the panel
+   * says so once. The estimate is a quarter of a token per ASCII character and one per other
+   * character (generous for Chinese, Japanese and Korean text).
+   */
+  maxInputTokens: 100_000,
   /** Of the scene's last paragraph, at most this much is quoted again as the exact end of the text. */
   endChars: 300,
 } as const;

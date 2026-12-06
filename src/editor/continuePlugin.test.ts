@@ -13,7 +13,8 @@ import { docToMd } from './markdown';
 import { FakeAssistant } from '../assistant/fakeProvider';
 import { setAssistant } from '../assistant/claudeProvider';
 import { resetAssistantStatusForTests, setAssistantStatus } from '../assistant/status';
-import { getAnnouncement, getSceneAssist, resetAssistantStoreForTests } from '../assistant/assistantStore';
+import { getAnnouncement, getContinueActions, getSceneAssist, resetAssistantStoreForTests } from '../assistant/assistantStore';
+import { resetKeyboardForTests } from './keyboard';
 import { getUsage, resetUsageForTests } from '../assistant/usage';
 import { resetSettingsForTests, saveSettings } from '../settings/settings';
 import { CONTINUE_LIMITS, TIMINGS } from '../assistant/defaults';
@@ -49,6 +50,7 @@ beforeEach(async () => {
   resetContinueMemoryForTests();
   resetFixMemoryForTests();
   resetUsageForTests();
+  resetKeyboardForTests();
   loaded = [];
   fake = new FakeAssistant();
   setAssistant(fake);
@@ -61,6 +63,7 @@ afterEach(() => {
   setAssistant(null);
   vi.useRealTimers();
   vi.restoreAllMocks();
+  delete (window as { matchMedia?: unknown }).matchMedia;
 });
 
 function makeEditor(html: string, { withFix = false, context = loadContext } = {}): Editor {
@@ -426,7 +429,7 @@ describe('continue', () => {
     const editor = makeEditor('<p>The river dropped.</p>');
     typeEnd(editor, ' Then');
     await idle();
-    stream.calls[0]!.text(' the boats');
+    stream.calls[0]!.text(' the boats ');
     key(editor, 'Tab');
     expect(editor.getText()).toBe('The river dropped. Then the boats');
     expect(stream.calls[0]!.req.signal.aborted).toBe(true);
@@ -493,7 +496,7 @@ describe('continue', () => {
     expect(CONTINUE_TOO_LONG_NOTICE).toBe('This scene is too long for Claude to suggest a next sentence.');
     // Too long to send at all: not sent.
     const big = makeEditor('<p>Big.</p>', {
-      context: async (body) => ({ stable: ['x'.repeat(CONTINUE_LIMITS.maxChars)], scene: body }),
+      context: async (body) => ({ stable: ['x'.repeat(CONTINUE_LIMITS.maxInputTokens * 4)], scene: body }),
     });
     typeEnd(big, ' b');
     await idle();
@@ -545,6 +548,192 @@ describe('continue', () => {
   });
 });
 
+describe('continue and fixes on the same pause', () => {
+  const fixAnswer = (find: string, replace: string) => ({ value: { fixes: [{ find, replace, kind: 'typo' }] } });
+
+  async function fixOn() {
+    await saveSettingsKeepingTimers({ assistant: { continue: 'on', fix: 'on' } });
+  }
+
+  it('never starts while a fix is out; a fix landing late gives one continuation, shown once', async () => {
+    let release!: () => void;
+    const editor = makeEditor('<p>The river dropped.</p>', { withFix: true });
+    await fixOn();
+    fake.script({ ...fixAnswer('teh', 'the'), gate: new Promise<void>((r) => (release = r)) }, reply(' Gulls came.'));
+    typeEnd(editor, ' Then teh boats');
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(fake.requests.map((r) => (r.schema ? 'fix' : 'continue'))).toEqual(['fix']);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(fake.requests).toHaveLength(1); // still waiting for the fix
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(editor.getText()).toBe('The river dropped. Then the boats');
+    await vi.advanceTimersByTimeAsync(TIMINGS.continueIdleMs - 1);
+    expect(fake.requests).toHaveLength(1); // the wait counts from the fix settling
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.requests.map((r) => (r.schema ? 'fix' : 'continue'))).toEqual(['fix', 'continue']);
+    expect(fake.requests[1]!.volatile).toContain('Then the boats');
+    expect(ghostText(editor)).toBe(' Gulls came.');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fake.requests).toHaveLength(2);
+    // Shown, and announced, once (after the fix's own announcement).
+    expect(getAnnouncement()).toEqual({ text: CONTINUE_ANNOUNCEMENT, n: 2 });
+  });
+
+  it('a fix check with nothing to fix also restarts the wait from when it settled', async () => {
+    let release!: () => void;
+    const editor = makeEditor('<p>The river dropped.</p>', { withFix: true });
+    await fixOn();
+    fake.script({ value: { fixes: [] }, gate: new Promise<void>((r) => (release = r)) }, reply(' Gulls came.'));
+    typeEnd(editor, ' Then the boats');
+    await vi.advanceTimersByTimeAsync(2500);
+    release();
+    await vi.advanceTimersByTimeAsync(TIMINGS.continueIdleMs - 1);
+    expect(fake.requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.requests).toHaveLength(2);
+    expect(ghostText(editor)).toBe(' Gulls came.');
+  });
+});
+
+describe('without a hardware keyboard', () => {
+  function touchOnly() {
+    window.matchMedia = ((query: string) =>
+      ({ matches: query === '(pointer: coarse)', media: query }) as MediaQueryList) as typeof window.matchMedia;
+  }
+
+  it('is not requested automatically until a key only a hardware keyboard has is pressed', async () => {
+    touchOnly();
+    fake.script(reply(' Gulls came.'));
+    const editor = makeEditor('<p>The river dropped.</p>');
+    typeEnd(editor, ' Then');
+    // Keys an on-screen keyboard also sends do not count.
+    for (const k of ['a', 'Backspace', 'Enter', 'Shift']) window.dispatchEvent(new KeyboardEvent('keydown', { key: k }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Unidentified', keyCode: 229 } as KeyboardEventInit));
+    await idle();
+    expect(fake.requests).toHaveLength(0);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+    caretTo(editor, end(editor));
+    typeEnd(editor, ' x');
+    await idle();
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it('a device that may have a keyboard (or cannot tell) asks automatically', async () => {
+    fake.script(reply(' Gulls came.'));
+    const editor = makeEditor('<p>The river dropped.</p>');
+    typeEnd(editor, ' Then');
+    await idle();
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it('the suggest action asks at once, from the end of the scene, without focus in the text', async () => {
+    touchOnly();
+    fake.script(reply(' Gulls came.'), reply(' Rain.'));
+    const editor = makeEditor('<p>The river dropped.</p>');
+    caretTo(editor, 3);
+    editor.view.dom.blur();
+    getContinueActions(SID)!.suggest();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.requests).toHaveLength(1);
+    expect(ghostText(editor)).toBe(' Gulls came.');
+    expect(getSceneAssist(SID).continueShown).toBe(true);
+    // The buttons' actions: Accept puts it in, as one edit.
+    getContinueActions(SID)!.accept();
+    expect(editor.getText()).toBe('The river dropped. Gulls came.');
+    expect(getSceneAssist(SID).continueShown).toBe(false);
+    getContinueActions(SID)!.suggest();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ghostText(editor)).toBe(' Rain.');
+    getContinueActions(SID)!.dismiss();
+    expect(ghost(editor)).toBeNull();
+    expect(getSceneAssist(SID).continueShown).toBe(false);
+  });
+});
+
+describe('review minors', () => {
+  it('a shown suggestion goes when a composition starts or the text loses focus', async () => {
+    fake.script(reply(' One.'), reply(' Two.'));
+    const editor = makeEditor('<p>The river dropped.</p>');
+    typeEnd(editor, ' a');
+    await idle();
+    expect(ghostText(editor)).toBe(' One.');
+    editor.view.dom.dispatchEvent(new CompositionEvent('compositionstart'));
+    expect(ghost(editor)).toBeNull();
+    editor.view.dom.dispatchEvent(new CompositionEvent('compositionend'));
+    await vi.advanceTimersByTimeAsync(100);
+    typeEnd(editor, ' b');
+    await idle();
+    expect(ghostText(editor)).toBe(' Two.');
+    editor.view.dom.blur();
+    expect(ghost(editor)).toBeNull();
+  });
+
+  it('going back to a recent text (backspace, undo) does not ask again', async () => {
+    fake.script(reply(' One.'), reply(' Two.'));
+    const editor = makeEditor('<p>The river dropped.</p>');
+    typeEnd(editor, ' a');
+    await idle();
+    typeEnd(editor, 'b');
+    await idle();
+    expect(fake.requests).toHaveLength(2);
+    editor.view.dispatch(editor.state.tr.delete(end(editor) - 1, end(editor)));
+    await idle();
+    expect(fake.requests).toHaveLength(2);
+  });
+
+  it('Escape while nothing is shown yet cancels but keeps its normal behaviour', async () => {
+    const stream = new ManualStream();
+    setAssistant(stream);
+    const editor = makeEditor('<p>The river dropped.</p>');
+    typeEnd(editor, ' a');
+    await idle();
+    expect(key(editor, 'Escape').defaultPrevented).toBe(false);
+    expect(stream.calls[0]!.req.signal.aborted).toBe(true);
+  });
+
+  it('Tab during the stream accepts whole words only', async () => {
+    const stream = new ManualStream();
+    setAssistant(stream);
+    const editor = makeEditor('<p>The river dropped.</p>');
+    typeEnd(editor, ' Then');
+    await idle();
+    stream.calls[0]!.text(' the bo');
+    expect(key(editor, 'Tab').defaultPrevented).toBe(true);
+    expect(editor.getText()).toBe('The river dropped. Then the');
+  });
+
+  it('Tab before the first word is whole leaves the grey text where it is', async () => {
+    const stream = new ManualStream();
+    setAssistant(stream);
+    const editor = makeEditor('<p>The river dropped.</p>');
+    typeEnd(editor, ' Then');
+    await idle();
+    stream.calls[0]!.text(' th');
+    expect(key(editor, 'Tab').defaultPrevented).toBe(true);
+    expect(editor.getText()).toBe('The river dropped. Then');
+    expect(ghostText(editor)).toBe(' th');
+  });
+
+  it('dismissing an announced suggestion takes the announcement back', async () => {
+    fake.script(reply(' One.'));
+    const editor = makeEditor('<p>The river dropped.</p>');
+    typeEnd(editor, ' a');
+    await idle();
+    expect(getAnnouncement()?.text).toBe(CONTINUE_ANNOUNCEMENT);
+    key(editor, 'Escape');
+    expect(getAnnouncement()?.text).toBe('');
+  });
+
+  it('control and invisible characters never reach the text; a line or paragraph separator ends it', async () => {
+    fake.script(reply(' The​ boats\tsat\u0007. Next'));
+    const editor = makeEditor('<p>The river dropped.</p>');
+    typeEnd(editor, ' Then');
+    await idle();
+    expect(ghostText(editor)).toBe(' The boats sat.');
+  });
+});
+
 describe('firstSentence', () => {
   it('cuts at the first sentence end that the next sentence confirms', () => {
     expect(firstSentence(' sat in mud. Gulls', true)).toEqual({ text: ' sat in mud.', complete: true });
@@ -557,6 +746,8 @@ describe('firstSentence', () => {
     expect(firstSentence('Wait… What?', true)).toEqual({ text: 'Wait…', complete: true });
     expect(firstSentence('One line\nTwo', false)).toEqual({ text: 'One line', complete: true });
     expect(firstSentence('Ends here.  ', true)).toEqual({ text: 'Ends here.', complete: true });
+    expect(firstSentence('J. R. Hale came. He', false)).toEqual({ text: 'J. R. Hale came.', complete: true });
+    expect(firstSentence('One\rTwo', false)).toEqual({ text: 'One', complete: true });
   });
 });
 

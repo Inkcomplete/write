@@ -24,6 +24,16 @@ export interface SceneAssist {
   notice: string | null;
   /** A plain note about continuations, such as the scene being too long to send. */
   continueNotice?: string | null;
+  /** A suggested next sentence is showing in the text (the editor shows Accept and Dismiss). */
+  continueShown?: boolean;
+}
+
+/** What the continuation buttons do; registered by the editor holding the scene. */
+export interface ContinueActions {
+  accept(): void;
+  dismiss(): void;
+  /** Asks for a next sentence now, at the end of the scene (the panel's button). */
+  suggest(): void;
 }
 
 /** What the panel's buttons do; registered by the editor holding the scene. */
@@ -62,6 +72,30 @@ export function setSceneNotice(sceneId: string, notice: string | null): void {
 
 export function setSceneContinueNotice(sceneId: string, continueNotice: string | null): void {
   update(sceneId, { continueNotice });
+}
+
+export function setSceneContinueShown(sceneId: string, continueShown: boolean): void {
+  if ((useStore.getState().scenes[sceneId]?.continueShown ?? false) !== continueShown) update(sceneId, { continueShown });
+}
+
+const continueActions = new Map<string, ContinueActions>();
+
+/** Registers the continuation actions for a scene; returns a function that removes them (only if still these). */
+export function registerContinueActions(sceneId: string, a: ContinueActions): () => void {
+  continueActions.set(sceneId, a);
+  return () => {
+    if (continueActions.get(sceneId) === a) continueActions.delete(sceneId);
+  };
+}
+
+export function getContinueActions(sceneId: string): ContinueActions | null {
+  return continueActions.get(sceneId) ?? null;
+}
+
+/** Takes back `text` if it is still the latest thing said (it no longer holds). */
+export function withdrawAnnouncement(text: string): void {
+  const now = useStore.getState().announcement;
+  if (now?.text === text) useStore.setState({ announcement: { text: '', n: now.n + 1 } });
 }
 
 /** Forgets the scene's fixes and notice (its editor closed). */
@@ -109,4 +143,5 @@ export function getFixActions(sceneId: string): FixActions | null {
 export function resetAssistantStoreForTests(): void {
   useStore.setState({ scenes: {}, announcement: null });
   actions.clear();
+  continueActions.clear();
 }

@@ -5,7 +5,7 @@ import { addScene, findEditor, freshStore, openApp } from './testing';
 import { flushPendingSave } from './autosave';
 import { getStore } from './store';
 import { JOURNAL_PREFIX } from './unsavedJournal';
-import { resetAssistantStoreForTests } from '../assistant/assistantStore';
+import { announce, resetAssistantStoreForTests } from '../assistant/assistantStore';
 import { resetFixMemoryForTests } from '../editor/fixPlugin';
 import { bookHref, settingsHref } from './router';
 import { INSPECTOR_TAB_KEY } from './Inspector';
@@ -470,6 +470,20 @@ describe('announcing the assistant status', () => {
     act(() => setAssistantStatus('ok'));
     expect(live()).toHaveTextContent('The assistant is back on.');
     expect(box).toHaveFocus();
+  });
+
+  it('says a repeated announcement again (the same fix twice in a row)', async () => {
+    openApp(bookHref(pid, sceneId));
+    await findEditor();
+    act(() => announce('Fixed “teh” to “the”.'));
+    const first = live().firstElementChild;
+    expect(first).toHaveTextContent('Fixed “teh” to “the”.');
+    act(() => announce('Fixed “teh” to “the”.'));
+    const second = live().firstElementChild;
+    expect(second).toHaveTextContent('Fixed “teh” to “the”.');
+    // A new node in the live region, so screen readers speak it again.
+    expect(second).not.toBe(first);
+    expect(first!.isConnected).toBe(false);
   });
 
   it('the live region is outside the inspector, so it speaks on small screens with the column folded', async () => {

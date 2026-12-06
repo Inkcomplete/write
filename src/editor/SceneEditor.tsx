@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { Extension } from '@tiptap/core';
 import Document from '@tiptap/extension-document';
@@ -10,7 +10,8 @@ import History from '@tiptap/extension-history';
 import Placeholder from '@tiptap/extension-placeholder';
 import { docToMd, mdToDoc } from './markdown';
 import { FixAsYouType } from './fixPlugin';
-import { Continue } from './continuePlugin';
+import { Continue, type ContextLoader } from './continuePlugin';
+import { getContinueActions, useSceneAssist } from '../assistant/assistantStore';
 
 /**
  * The scene schema has no hard break (the Markdown writer keeps only paragraph
@@ -28,6 +29,8 @@ const LineBreaks = Extension.create({
 export interface EditorAssistant {
   projectId: string;
   sceneId: string;
+  /** The context for continuations; without it the editor offers none. */
+  loadContext?: ContextLoader;
 }
 
 function buildExtensions(assistant: EditorAssistant | undefined) {
@@ -41,7 +44,8 @@ function buildExtensions(assistant: EditorAssistant | undefined) {
     Placeholder.configure({ placeholder: 'Start writing…' }),
     LineBreaks,
   ];
-  if (assistant) extensions.push(FixAsYouType.configure(assistant), Continue.configure(assistant));
+  if (assistant) extensions.push(FixAsYouType.configure(assistant));
+  if (assistant?.loadContext) extensions.push(Continue.configure({ ...assistant, loadContext: assistant.loadContext }));
   return extensions;
 }
 
@@ -65,6 +69,7 @@ export default function SceneEditor({
     onChangeRef.current = onChange;
   }, [onChange]);
   const [extensions] = useState(() => buildExtensions(assistant));
+  const wrap = useRef<HTMLDivElement>(null);
 
   const editor = useEditor({
     extensions,
@@ -75,5 +80,55 @@ export default function SceneEditor({
     onUpdate: ({ editor: e }) => onChangeRef.current(docToMd(e.getJSON())),
   });
 
-  return <EditorContent editor={editor} />;
+  return (
+    <div className="scene-text" ref={wrap}>
+      <EditorContent editor={editor} />
+      {assistant && <ContinueButtons editor={editor} sceneId={assistant.sceneId} wrap={wrap} />}
+    </div>
+  );
+}
+
+/**
+ * Accept and Dismiss for a suggested next sentence, just under its last line, outside the text.
+ * For mouse and touch: they never take focus from the text (Tab and Escape do the same from the
+ * keyboard), so they are left out of the Tab order.
+ */
+function ContinueButtons({
+  editor,
+  sceneId,
+  wrap,
+}: {
+  editor: ReturnType<typeof useEditor>;
+  sceneId: string;
+  wrap: React.RefObject<HTMLDivElement | null>;
+}) {
+  const shown = useSceneAssist(sceneId).continueShown === true;
+  const [top, setTop] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (!shown || !editor) return;
+    const place = () => {
+      const ghost = editor.view.dom.querySelector('.continue-ghost');
+      const box = wrap.current?.getBoundingClientRect();
+      const lines = ghost?.getClientRects();
+      const last = lines && lines.length ? lines[lines.length - 1] : ghost?.getBoundingClientRect();
+      if (box && last) setTop(last.bottom - box.top + 6);
+    };
+    place();
+    editor.on('transaction', place);
+    return () => {
+      editor.off('transaction', place);
+    };
+  }, [shown, editor, wrap]);
+  if (!shown) return null;
+  const keep = (e: React.MouseEvent) => e.preventDefault(); // focus stays in the text
+  return (
+    <div className="continue-actions" style={top === null ? undefined : { top }}>
+      <button type="button" tabIndex={-1} onMouseDown={keep} onClick={() => getContinueActions(sceneId)?.accept()}>
+        Accept
+      </button>
+      <button type="button" tabIndex={-1} onMouseDown={keep} onClick={() => getContinueActions(sceneId)?.dismiss()}>
+        Dismiss
+      </button>
+    </div>
+  );
 }

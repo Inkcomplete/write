@@ -11,6 +11,7 @@ import { bookHref } from './router';
 import { resetAssistantStoreForTests } from '../assistant/assistantStore';
 import { resetFixMemoryForTests } from '../editor/fixPlugin';
 import { CONTINUE_ANNOUNCEMENT, CONTINUE_TOO_LONG_NOTICE, resetContinueMemoryForTests } from '../editor/continuePlugin';
+import { resetKeyboardForTests } from '../editor/keyboard';
 import { FakeAssistant } from '../assistant/fakeProvider';
 import { setAssistant } from '../assistant/claudeProvider';
 import { resetAssistantStatusForTests } from '../assistant/status';
@@ -40,6 +41,7 @@ beforeEach(async () => {
   resetAssistantStoreForTests();
   resetFixMemoryForTests();
   resetContinueMemoryForTests();
+  resetKeyboardForTests();
   fake = new FakeAssistant();
   setAssistant(fake);
   await setApiKey(KEY, PASS); // switches the assistant on
@@ -48,6 +50,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup();
+  delete (window as { matchMedia?: unknown }).matchMedia;
   setAssistant(null);
   vi.restoreAllMocks();
 });
@@ -66,6 +69,13 @@ async function typeAtEndOfScene(text: string) {
 }
 
 const words = () => document.querySelector('.scene-header')!;
+
+const live = () => screen.getByTestId('assistant-live');
+
+function touchOnly() {
+  window.matchMedia = ((query: string) =>
+    ({ matches: query === '(pointer: coarse)', media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList) as typeof window.matchMedia;
+}
 
 describe('continue in the book', () => {
   it('sends the other scenes’ cards and this scene, keeps the grey text out of the saved text, and Tab saves it like typing', async () => {
@@ -95,6 +105,65 @@ describe('continue in the book', () => {
     expect(localStorage.getItem(`${JOURNAL_PREFIX}${pid}/${sceneId}`)).toContain('The tide rose. Then The quay flooded.');
     await act(() => flushPendingSave());
     expect((await getStore().readScene(pid, sceneId)).body).toBe('The tide rose. Then The quay flooded.');
+  });
+
+  it('every suggestion is announced, even when the words are the same as last time', async () => {
+    fake.script({ value: '', deltas: [' One.'] }, { value: '', deltas: [' Two.'] });
+    const { box, editor } = await typeAtEndOfScene(' Then');
+    await waitFor(() => expect(live()).toHaveTextContent(CONTINUE_ANNOUNCEMENT));
+    const first = live().firstElementChild;
+    act(() => {
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      editor.commands.insertContent(' x');
+    });
+    await waitFor(() => expect(box.querySelector('.continue-ghost')).toHaveTextContent('Two.'));
+    await waitFor(() => expect(live().firstElementChild).not.toBe(first));
+    expect(live()).toHaveTextContent(CONTINUE_ANNOUNCEMENT);
+  });
+
+  it('Accept and Dismiss buttons beside the suggestion work by mouse or touch without taking focus from the text', async () => {
+    fake.script({ value: '', deltas: [' The quay flooded.'] }, { value: '', deltas: [' Rain.'] });
+    const user = userEvent.setup();
+    const { box, editor } = await typeAtEndOfScene(' Then');
+    const accept = await screen.findByRole('button', { name: 'Accept' });
+    const dismiss = screen.getByRole('button', { name: 'Dismiss' });
+    expect(box).not.toContainElement(accept); // outside the text
+    expect(accept).toHaveAttribute('tabindex', '-1'); // not in the Tab order; Tab in the text accepts
+    expect(dismiss).toHaveAttribute('tabindex', '-1');
+    await user.click(accept);
+    expect(editor.getText()).toBe('The tide rose. Then The quay flooded.');
+    expect(document.activeElement).toBe(box);
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
+    act(() => {
+      editor.commands.insertContent(' x');
+    });
+    await user.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    expect(box.querySelector('.continue-ghost')).toBeNull();
+    expect(editor.getText()).toBe('The tide rose. Then The quay flooded. x');
+    expect(document.activeElement).toBe(box);
+  });
+
+  it('without a hardware keyboard nothing is asked by itself; the panel offers "Suggest the next sentence"', async () => {
+    touchOnly();
+    fake.script({ value: '', deltas: [' The quay flooded.'] });
+    const user = userEvent.setup();
+    const { box, editor } = await typeAtEndOfScene(' Then');
+    await act(() => new Promise((r) => setTimeout(r, 200)));
+    expect(fake.requests).toHaveLength(0);
+    const panel = within(screen.getByRole('tabpanel', { name: 'Assistant' }));
+    await user.click(panel.getByRole('button', { name: 'Suggest the next sentence' }));
+    await waitFor(() => expect(box.querySelector('.continue-ghost')).toHaveTextContent('The quay flooded.'));
+    expect(fake.requests).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Accept' }));
+    expect(editor.getText()).toBe('The tide rose. Then The quay flooded.');
+    await act(() => flushPendingSave());
+    expect((await getStore().readScene(pid, sceneId)).body).toBe('The tide rose. Then The quay flooded.');
+  });
+
+  it('with a keyboard the panel does not offer the button', async () => {
+    await typeAtEndOfScene(' Then');
+    const panel = within(screen.getByRole('tabpanel', { name: 'Assistant' }));
+    expect(panel.queryByRole('button', { name: 'Suggest the next sentence' })).toBeNull();
   });
 
   it('a scene too long for Claude is noted once in the assistant panel', async () => {

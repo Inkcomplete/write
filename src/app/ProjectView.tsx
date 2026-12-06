@@ -13,6 +13,7 @@ import { useProject } from './useProject';
 import { holdBook } from './bookLock';
 import { recoverBook } from './unsavedJournal';
 import { getStore } from './store';
+import { bookContext } from './bookContext';
 import { navigate } from './router';
 import { sceneNumber } from '../project/binder';
 import { countWords } from '../project/wordCount';
@@ -135,6 +136,7 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
   };
   const pane = useRef<HTMLElement>(null);
   const binderToggle = useRef<HTMLButtonElement>(null);
+  const assistantToggle = useRef<HTMLButtonElement>(null);
   // Where focus goes once the binder has folded away: a scene's text, or (null) the Binder button.
   const focusAfterFold = useRef<{ sceneId: string | null } | null>(null);
   useEffect(() => {
@@ -267,6 +269,7 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
         </button>
         <button
           type="button"
+          ref={assistantToggle}
           aria-expanded={panel === 'assistant'}
           aria-controls={tabPanelId('assistant')}
           onClick={() => toggle('assistant')}
@@ -288,7 +291,7 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
                 key={draft.key}
                 body={draft.body}
                 onChange={(body) => edit(draft.meta.id, { body })}
-                assistant={{ projectId, sceneId: draft.meta.id }}
+                assistant={{ projectId, sceneId: draft.meta.id, loadContext: bookContext(projectId, draft.meta.id) }}
               />
             </article>
           ) : (
@@ -304,7 +307,18 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
           onChange={(meta) => draft && edit(draft.meta.id, { meta })}
           tab={tab}
           onTab={setTab}
-          assistant={<AssistantPanel projectId={projectId} sceneId={draft?.meta.id ?? null} />}
+          assistant={
+            <AssistantPanel
+              projectId={projectId}
+              sceneId={draft?.meta.id ?? null}
+              onSuggest={() => {
+                // On small screens the panel covers the text: fold it so the suggestion shows.
+                if (panelNow.current !== 'assistant') return;
+                setPanel(null);
+                assistantToggle.current?.focus();
+              }}
+            />
+          }
         />
       </div>
     </div>

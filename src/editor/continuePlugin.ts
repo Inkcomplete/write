@@ -13,6 +13,11 @@
 //   it out, the editor is not focused, an IME composition is in progress, the selection is not
 //   an empty caret at the very end, or the scene is empty; and, unless the writer presses
 //   Ctrl/Cmd+Enter, never twice for the same text of a scene in this session.
+// - Never while a fix request for the scene is out: a fix landing changes the text and would throw
+//   the continuation away. The pause is counted from the later of the last change and the moment
+//   the fix check of the last paragraph settled.
+// - On a device without a hardware keyboard (keyboard.ts), nothing is asked by itself: the panel
+//   offers "Suggest the next sentence", and Accept and Dismiss buttons sit beside the text.
 import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
@@ -24,13 +29,16 @@ import { getAssistantStatus, subscribeAssistantStatus, type AssistantStatus } fr
 import { AssistantUnavailable } from '../assistant/types';
 import { CONTINUE_LIMITS, TIMINGS } from '../assistant/defaults';
 import { CONTINUE_TEXT } from '../assistant/prompts';
-import { announce, setSceneContinueNotice } from '../assistant/assistantStore';
-import { buildContext } from '../assistant/context';
-import { loadContextScenes } from '../assistant/contextScenes';
+import {
+  announce,
+  registerContinueActions,
+  setSceneContinueNotice,
+  setSceneContinueShown,
+  withdrawAnnouncement,
+} from '../assistant/assistantStore';
+import { fixInFlight, subscribeFixSettled } from '../assistant/fixActivity';
 import { getSettings, subscribeSettings } from '../settings/settings';
-import { useProject } from '../app/useProject';
-import { pendingSaveFor } from '../app/autosave';
-import { getStore } from '../app/store';
+import { hasHardwareKeyboard, subscribeKeyboard } from './keyboard';
 
 /** Gives the stable context and the scene (with `body` as its text) for a request. */
 export type ContextLoader = (body: string) => Promise<{ stable: string[]; scene: string }>;
@@ -38,8 +46,8 @@ export type ContextLoader = (body: string) => Promise<{ stable: string[]; scene:
 export interface ContinueOptions {
   projectId: string;
   sceneId: string;
-  /** Where the context comes from; by default the open book. */
-  loadContext?: ContextLoader;
+  /** Where the context comes from (the open book: src/app/bookContext.ts). */
+  loadContext: ContextLoader;
 }
 
 /** Said politely once a continuation is complete. */
@@ -114,6 +122,8 @@ function ghostPlugin(start: (view: EditorView) => { destroy(): void }, onMouseDo
 
 /** Words that end in a full stop without ending the sentence. */
 const ABBREVIATION = /(?:^|[\s(“"‘'])(?:Mr|Mrs|Ms|Mx|Dr|St|Mt|Prof|Rev|Capt|Col|Gen|Lt|Sgt|Sr|Jr)$/;
+/** A single capital letter: an initial, as in "J. R. Hale". */
+const INITIAL = /(?:^|[\s(“"‘'])\p{Lu}$/u;
 
 /**
  * The first sentence of `raw`. A sentence ends at `.`, `!`, `?` or `…` (with any closing quotes or
@@ -123,13 +133,14 @@ const ABBREVIATION = /(?:^|[\s(“"‘'])(?:Mr|Mrs|Ms|Mx|Dr|St|Mt|Prof|Rev|Capt|
  * shown without the spaces after it, and is not yet complete.
  */
 export function firstSentence(raw: string, final: boolean): { text: string; complete: boolean } {
-  const lineEnd = raw.indexOf('\n');
+  const lineEnd = raw.search(/[\n\r\u2028\u2029]/);
   const line = lineEnd >= 0 ? raw.slice(0, lineEnd) : raw;
   const settled = final || lineEnd >= 0;
   const ends = /[.!?…]+["'”’)\]]*/g;
   let m: RegExpExecArray | null;
   while ((m = ends.exec(line))) {
-    if (m[0].startsWith('.') && !m[0].startsWith('..') && ABBREVIATION.test(line.slice(0, m.index))) continue;
+    const before = line.slice(0, m.index);
+    if (m[0].startsWith('.') && !m[0].startsWith('..') && (ABBREVIATION.test(before) || INITIAL.test(before))) continue;
     const stop = m.index + m[0].length;
     const rest = line.slice(stop);
     if (rest !== '' && !/^\s/.test(rest)) continue; // "3.5", "?!x": not an end
@@ -143,7 +154,9 @@ export function firstSentence(raw: string, final: boolean): { text: string; comp
 
 // ---- Per scene, for this session: the text last asked about --------------------------------------
 
-const askedTexts = new Map<string, string>();
+/** The last few texts asked about, per scene, so going back to one (backspace, undo) does not ask again. */
+const askedTexts = new Map<string, string[]>();
+const ASKED_KEPT = 3;
 
 export function resetContinueMemoryForTests(): void {
   askedTexts.clear();
@@ -188,18 +201,27 @@ function spaced(raw: string, lastText: string): string {
   return text;
 }
 
-/** The context from the open book: the other scenes' cards from the store, unsaved edits first. */
-function bookContext(projectId: string, sceneId: string): ContextLoader {
-  return async (body) => {
-    const { manifest, scene } = useProject.getState();
-    if (!manifest || manifest.id !== projectId) throw new Error('The book is not open.');
-    const meta = pendingSaveFor(projectId, sceneId)?.meta ?? (scene?.meta.id === sceneId ? scene.meta : null);
-    if (!meta) throw new Error('The scene is not open.');
-    const scenes = await loadContextScenes(getStore(), projectId, manifest, { meta, body }, {
-      unsaved: (id) => pendingSaveFor(projectId, id),
-    });
-    return buildContext({ manifest, scenes, currentSceneId: sceneId, bible: [] });
-  };
+/** Rough token count: a quarter per ASCII character, one per other character. */
+function estimateTokens(parts: string[]): number {
+  let n = 0;
+  for (const part of parts) {
+    const ascii = part.replace(/[^\x00-\x7f]/g, '').length;
+    n += ascii / 4 + (part.length - ascii);
+  }
+  return n;
+}
+
+/** Control and invisible characters never go into the text; line and paragraph separators end it. */
+function clean(raw: string): string {
+  return raw
+    .replace(/[\r\u2028\u2029]/g, '\n')
+    .replace(/\t/g, ' ')
+    .replace(/[\p{Cc}\p{Cf}]/gu, (c) => (c === '\n' ? c : ''));
+}
+
+/** While the answer is still arriving, only whole words are accepted. */
+function wholeWords(text: string): string {
+  return text.replace(/[\p{L}\p{N}\p{M}’'-]+$/u, '').trimEnd();
 }
 
 export class ContinueController {
@@ -210,14 +232,28 @@ export class ContinueController {
   private readonly sceneKey: string;
   private readonly loadContext: ContextLoader;
   private readonly stops: Array<() => void> = [];
+  /** The last change to the text or caret, and when the last paragraph's fix check settled. */
+  private lastInputAt = Date.now();
+  private fixSettledAt = 0;
+  private shown = false;
 
   constructor(
     private readonly view: EditorView,
     private readonly opts: ContinueOptions,
   ) {
     this.sceneKey = `${opts.projectId}/${opts.sceneId}`;
-    this.loadContext = opts.loadContext ?? bookContext(opts.projectId, opts.sceneId);
+    this.loadContext = opts.loadContext;
     this.stops.push(
+      registerContinueActions(opts.sceneId, {
+        accept: () => void this.accept(),
+        dismiss: () => this.dismiss(),
+        suggest: () => this.suggest(),
+      }),
+      subscribeFixSettled(opts.projectId, opts.sceneId, ({ lastParagraph }) => {
+        if (lastParagraph) this.fixSettledAt = Date.now();
+        this.schedule();
+      }),
+      subscribeKeyboard(() => this.schedule()),
       subscribeAssistantStatus(() => {
         if (!this.allowed()) this.dismiss();
         this.schedule();
@@ -245,6 +281,7 @@ export class ContinueController {
     if (this.req && !this.req.done) this.req.abort.abort();
     this.req = null;
     for (const stop of this.stops) stop();
+    setSceneContinueShown(this.opts.sceneId, false);
   }
 
   // -- Conditions --
@@ -255,17 +292,27 @@ export class ContinueController {
     return document.visibilityState !== 'hidden' && MAY_ASK.has(getAssistantStatus());
   }
 
+  /** `forced`: Ctrl/Cmd+Enter (asks again for text already asked about). Automatic asking also needs a hardware keyboard. */
   private mayAsk(forced: boolean): boolean {
+    const { state } = this.view;
+    return (
+      this.mayAskAnywhere() &&
+      this.view.hasFocus() &&
+      atEnd(state) &&
+      (forced || (hasHardwareKeyboard() && !(askedTexts.get(this.sceneKey) ?? []).includes(textKey(state.doc))))
+    );
+  }
+
+  /** What every request needs, wherever the caret is. */
+  private mayAskAnywhere(): boolean {
     const { state } = this.view;
     return (
       !this.destroyed &&
       !this.req &&
       this.allowed() &&
-      this.view.hasFocus() &&
       !this.view.composing &&
-      atEnd(state) &&
-      state.doc.textContent.trim() !== '' &&
-      (forced || askedTexts.get(this.sceneKey) !== textKey(state.doc))
+      !fixInFlight(this.opts.projectId, this.opts.sceneId) &&
+      state.doc.textContent.trim() !== ''
     );
   }
 
@@ -273,10 +320,21 @@ export class ContinueController {
 
   onTransactions(trs: readonly Transaction[]): void {
     if (this.destroyed) return;
-    if (!trs.some((tr) => tr.docChanged || tr.selectionSet)) return;
-    // Typing, moving the caret, a change from elsewhere: whatever was asked is no longer wanted.
-    this.dismiss();
-    this.schedule();
+    if (trs.some((tr) => tr.docChanged || tr.selectionSet)) {
+      // Typing, moving the caret, a change from elsewhere: whatever was asked is no longer wanted.
+      this.lastInputAt = Date.now();
+      this.dismiss();
+      this.schedule();
+    }
+    this.publishShown();
+  }
+
+  /** Tells the editor's Accept and Dismiss buttons whether there is grey text. */
+  private publishShown(): void {
+    const shown = !!ghostKey.getState(this.view.state)?.ghost;
+    if (shown === this.shown) return;
+    this.shown = shown;
+    setSceneContinueShown(this.opts.sceneId, shown);
   }
 
   private clearTimer(): void {
@@ -286,11 +344,12 @@ export class ContinueController {
 
   private schedule(): void {
     this.clearTimer();
-    if (!this.mayAsk(false)) return;
+    if (!this.mayAsk(false)) return; // fix settling, status, visibility and keyboard call back here
+    const due = Math.max(this.lastInputAt, this.fixSettledAt) + TIMINGS.continueIdleMs;
     this.timer = setTimeout(() => {
       this.timer = null;
       if (this.mayAsk(false)) this.ask();
-    }, TIMINGS.continueIdleMs);
+    }, Math.max(0, due - Date.now()));
   }
 
   /** Removes the grey text and cancels its request. */
@@ -298,12 +357,14 @@ export class ContinueController {
     const req = this.req;
     this.req = null;
     if (req && !req.done) req.abort.abort();
+    // A screen reader that has not yet read it out should not invite a Tab that now leaves the text.
+    if (req?.announced) withdrawAnnouncement(CONTINUE_ANNOUNCEMENT);
     if (!this.destroyed && ghostKey.getState(this.view.state)?.ghost) this.setGhost(null);
   }
 
   // -- Keys --
 
-  /** Tab: puts the grey text in, if there is any. */
+  /** Tab or the Accept button: puts the grey text in, if there is any (while it streams, whole words only). */
   accept(): boolean {
     const req = this.req;
     const ghost = ghostKey.getState(this.view.state)?.ghost;
@@ -313,10 +374,12 @@ export class ContinueController {
       this.dismiss();
       return false;
     }
+    const text = req.done ? ghost.text : wholeWords(ghost.text);
+    if (!text) return true; // not a whole word yet: the grey text stays
     this.req = null;
     if (!req.done) req.abort.abort();
-    const tr = state.tr.insertText(ghost.text, req.pos);
-    tr.setSelection(TextSelection.create(tr.doc, req.pos + ghost.text.length))
+    const tr = state.tr.insertText(text, req.pos);
+    tr.setSelection(TextSelection.create(tr.doc, req.pos + text.length))
       .setMeta(ghostKey, { ghost: null })
       .scrollIntoView();
     this.view.dispatch(closeHistory(tr));
@@ -328,8 +391,20 @@ export class ContinueController {
   /** Escape: dismisses the grey text or the request on its way, if there is one. */
   escape(): boolean {
     if (!this.req) return false;
+    const visible = !!ghostKey.getState(this.view.state)?.ghost;
     this.dismiss();
-    return true;
+    return visible; // with nothing on screen to dismiss, Escape keeps its normal behaviour
+  }
+
+  /** The panel's "Suggest the next sentence": asks now, from the end of the scene. */
+  suggest(): void {
+    if (!this.mayAskAnywhere()) return;
+    this.clearTimer();
+    if (!atEnd(this.view.state)) {
+      const { doc } = this.view.state;
+      this.view.dispatch(this.view.state.tr.setSelection(TextSelection.create(doc, doc.content.size - 1)).scrollIntoView());
+    }
+    this.ask();
   }
 
   /** Ctrl/Cmd+Enter: asks now, even for text already asked about. */
@@ -349,7 +424,8 @@ export class ContinueController {
 
   private ask(): void {
     const { state } = this.view;
-    askedTexts.set(this.sceneKey, textKey(state.doc));
+    const asked = (askedTexts.get(this.sceneKey) ?? []).filter((t) => t !== textKey(state.doc));
+    askedTexts.set(this.sceneKey, [...asked, textKey(state.doc)].slice(-ASKED_KEPT));
     const req: Pending = {
       id: ++nextId,
       abort: new AbortController(),
@@ -371,8 +447,7 @@ export class ContinueController {
     const context = await this.loadContext(docToMd(req.doc.toJSON()));
     if (!this.live(req)) return;
     const volatile = `${context.scene}\n\n${ending(req.lastText)}`;
-    const size = [CONTINUE_TEXT.instructions, ...context.stable, volatile].reduce((n, part) => n + part.length, 0);
-    if (size > CONTINUE_LIMITS.maxChars) {
+    if (estimateTokens([CONTINUE_TEXT.instructions, ...context.stable, volatile]) > CONTINUE_LIMITS.maxInputTokens) {
       this.noteTooLong();
       this.dismiss();
       return;
@@ -414,7 +489,7 @@ export class ContinueController {
 
   /** Shows the answer so far as grey text; once its first sentence is complete, stops the rest. */
   private show(req: Pending, final: boolean): void {
-    const { text, complete } = firstSentence(spaced(req.raw, req.lastText), final);
+    const { text, complete } = firstSentence(spaced(clean(req.raw), req.lastText), final);
     if (!this.view.state.doc.eq(req.doc)) return this.dismiss();
     if (complete) {
       req.done = true;
@@ -444,7 +519,7 @@ export const Continue = Extension.create<ContinueOptions, { controller: Continue
   name: 'continueSentence',
   // Before the default keymaps, so Tab, Escape and Ctrl/Cmd+Enter reach it first.
   priority: 150,
-  addOptions: () => ({ projectId: '', sceneId: '', loadContext: undefined }),
+  addOptions: () => ({ projectId: '', sceneId: '', loadContext: () => Promise.reject(new Error('No context.')) }),
   addStorage: () => ({ controller: null }),
   addKeyboardShortcuts() {
     const ask = () => this.storage.controller?.askNow() ?? false;

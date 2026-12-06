@@ -18,7 +18,8 @@ import {
 import { useSettings, useSettingsReady } from '../settings/settings';
 import { PENDING_TEXT, getVault, subscribeVault, useVault } from '../vault/vault';
 import { TIMINGS } from '../assistant/defaults';
-import { CHANGED_TEXT, getFixActions, useAnnouncement, useSceneAssist, type FixItem } from '../assistant/assistantStore';
+import { useHardwareKeyboard } from '../editor/keyboard';
+import { CHANGED_TEXT, getContinueActions, getFixActions, useAnnouncement, useSceneAssist, type FixItem } from '../assistant/assistantStore';
 
 /** Announced when the assistant can work again after being idle. */
 const BACK_ON = 'The assistant is back on.';
@@ -144,7 +145,9 @@ function useAssistantGate(projectId: string): boolean {
 export function AssistantGate({ projectId }: { projectId: string }) {
   const ready = useAssistantGate(projectId);
   const status = useAssistantStatus();
-  const [said, setSaid] = useState('');
+  // Each thing said is a new node, so a repeat of the same words is spoken again.
+  const [said, setSaidNow] = useState<{ text: string; n: number }>({ text: '', n: 0 });
+  const setSaid = (text: string) => setSaidNow((prev) => ({ text, n: prev.n + 1 }));
   const last = useRef<AssistantStatus | null>(null);
   useEffect(() => {
     if (!ready) return;
@@ -167,7 +170,7 @@ export function AssistantGate({ projectId }: { projectId: string }) {
   }, [announcement]);
   return (
     <p className="sr-only" role="status" aria-live="polite" data-testid="assistant-live">
-      {said}
+      {said.text && <span key={said.n}>{said.text}</span>}
     </p>
   );
 }
@@ -267,11 +270,31 @@ export function AskSection() {
   return <Section title="Ask Claude" empty="Questions about this scene will appear here." />;
 }
 
+const MAY_SUGGEST: ReadonlySet<AssistantStatus> = new Set(['ok', 'overloaded', 'rate-limit']);
+
 const SETTINGS_FIXES: ReadonlySet<AssistantStatus> = new Set(['no-key', 'bad-key', 'off']);
 
 /** The Assistant tab's content, for the scene open in the editor (if any). */
-export default function AssistantPanel({ projectId, sceneId }: { projectId: string; sceneId: string | null }) {
+export default function AssistantPanel({
+  projectId,
+  sceneId,
+  onSuggest,
+}: {
+  projectId: string;
+  sceneId: string | null;
+  /** After "Suggest the next sentence": show the text, where the suggestion appears. */
+  onSuggest?: () => void;
+}) {
   const status = useAssistantStatus();
+  const settings = useSettings();
+  const keyboard = useHardwareKeyboard();
+  // Without a hardware keyboard Continue does not ask by itself (and Ctrl/Cmd+Enter is not there).
+  const offerSuggest =
+    sceneId !== null &&
+    !keyboard &&
+    settings.assistant.continue === 'on' &&
+    !settings.perBook[projectId]?.assistantOff &&
+    MAY_SUGGEST.has(status);
   const { fixes, notice, continueNotice } = useSceneAssist(sceneId);
   const { pending } = useVault();
   const settingsLinkShown = status !== 'ok' && SETTINGS_FIXES.has(status);
@@ -305,6 +328,19 @@ export default function AssistantPanel({ projectId, sceneId }: { projectId: stri
               Go to Settings
             </a>
           )}
+        </div>
+      )}
+      {offerSuggest && (
+        <div className="assistant-continue">
+          <button
+            type="button"
+            onClick={() => {
+              getContinueActions(sceneId)?.suggest();
+              onSuggest?.();
+            }}
+          >
+            Suggest the next sentence
+          </button>
         </div>
       )}
       {continueNotice && <p className="muted">{continueNotice}</p>}

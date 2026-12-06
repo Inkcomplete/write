@@ -25,6 +25,7 @@ import type { Node as PmNode } from '@tiptap/pm/model';
 import { getAssistant } from '../assistant/claudeProvider';
 import { getAssistantStatus, statusForReason, subscribeAssistantStatus, type AssistantStatus } from '../assistant/status';
 import { AssistantUnavailable } from '../assistant/types';
+import { fixSettled, fixStarted } from '../assistant/fixActivity';
 import { FIX_LIMITS, TIMINGS } from '../assistant/defaults';
 import { FIX_TEXT } from '../assistant/prompts';
 import { getSettings, subscribeSettings } from '../settings/settings';
@@ -376,6 +377,8 @@ export class FixController {
     remember(this.checked, text);
     this.inFlight++;
     const index = doc.resolve(para.pos).index(0);
+    const lastParagraph = index === doc.childCount - 1;
+    fixStarted(this.opts.projectId, this.opts.sceneId);
     const neighbour = (i: number) => (i >= 0 && i < doc.childCount ? doc.child(i).textContent.trim() : '');
     const before = neighbour(index - 1);
     const after = neighbour(index + 1);
@@ -410,6 +413,8 @@ export class FixController {
       .catch(() => undefined) // never into the editor
       .finally(() => {
         this.inFlight--;
+        // Continue waits for this (it counts its pause from here when it was the last paragraph).
+        fixSettled(this.opts.projectId, this.opts.sceneId, lastParagraph);
         this.schedule();
       });
   }
