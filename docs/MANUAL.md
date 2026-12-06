@@ -293,5 +293,5 @@ Found a bug or want to ask for something? Open an issue at https://github.com/In
 
 ## 18. Known limits
 
-- **Deleting files by hand in your storage.** If you delete a scene's file yourself in your storage (in Google Drive, OneDrive or the folder), and another device has not synced for a while, that device can put its older text back on top of newer text when it next syncs. Delete scenes inside Inkcomplete instead, where they go to the trash.
+- **Deleting files by hand in your storage.** If you delete or empty a scene's file yourself in your storage (in Google Drive, OneDrive or the folder), and another device has not synced for a while, that device can put its older text back on top of newer text when it next syncs. Delete scenes inside Inkcomplete instead, where they go to the trash.
 - **A folder on your computer has no bin or version history.** Google Drive and OneDrive keep deleted files in their bin, and earlier versions of files, for a while, so you can get older text back there. A folder on your computer keeps nothing like that: a file overwritten or deleted there is gone. Keep backups: export the book as a zip now and then (section 7).
