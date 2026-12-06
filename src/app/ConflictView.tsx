@@ -4,7 +4,8 @@ import { formatWords } from './format';
 import { bookHref } from './router';
 import { getStore } from './store';
 import { useProject } from './useProject';
-import { parseSceneFile } from '../project/sceneFile';
+import { parseSceneFile, sceneDone, sceneLabels } from '../project/sceneFile';
+import { labelsOf } from '../project/manifest';
 import { isBibleText, parseBibleFile } from '../project/bibleFile';
 import { countWords } from '../project/wordCount';
 import { dismissClash, requestSync, useSyncStatus } from '../sync/syncScheduler';
@@ -48,12 +49,17 @@ const ENTRY_FIELDS: { name: string; get: (m: BibleMeta) => string }[] = [
   { name: 'Also called', get: (m) => m.aliases.join(', ') },
 ];
 
-const FIELDS: { name: string; get: (m: SceneMeta) => string }[] = [
+/** A label's name by id; undefined for an id the book no longer has (not shown). */
+type LabelNames = (id: string) => string | undefined;
+
+const FIELDS: { name: string; get: (m: SceneMeta, labelName: LabelNames) => string }[] = [
   { name: 'Title', get: (m) => m.title },
   { name: 'Status', get: (m) => m.status },
   { name: 'Synopsis', get: (m) => m.synopsis },
   { name: 'POV', get: (m) => m.pov },
   { name: 'Place', get: (m) => m.place },
+  { name: 'Labels', get: (m, labelName) => sceneLabels(m).flatMap((id) => labelName(id) ?? []).join(', ') },
+  { name: 'Complete', get: (m) => (sceneDone(m) ? 'Yes' : 'No') },
 ];
 
 const paragraphsOf = (body: string): string[] =>
@@ -67,10 +73,12 @@ function formatDate(iso: string): string | null {
   return iso && !Number.isNaN(d.getTime()) ? d.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : null;
 }
 
-function sideOf(text: string, entry: boolean): Side & { title: string; fields: Map<string, string> } {
+function sideOf(text: string, entry: boolean, labelName: LabelNames): Side & { title: string; fields: Map<string, string> } {
   const { meta, body } = entry ? parseBibleFile(text) : parseSceneFile(text);
   const fields = new Map(
-    entry ? ENTRY_FIELDS.map((f) => [f.name, f.get(meta as BibleMeta)]) : FIELDS.map((f) => [f.name, f.get(meta as SceneMeta)]),
+    entry
+      ? ENTRY_FIELDS.map((f) => [f.name, f.get(meta as BibleMeta)])
+      : FIELDS.map((f) => [f.name, f.get(meta as SceneMeta, labelName)]),
   );
   const paragraphs = paragraphsOf(body);
   return { text, paragraphs, words: countWords(body), changed: formatDate(meta.updated), title: meta.title, fields };
@@ -98,11 +106,11 @@ export function differingParagraphs(a: string[], b: string[]): { a: Set<number>;
   return { a: onlyA, b: onlyB };
 }
 
-function cardOf(c: Conflict): Card {
+function cardOf(c: Conflict, labelName: LabelNames): Card {
   const entry =
     c.path.startsWith('bible/') || (c.path.startsWith('trash/') && isBibleText(c.localText !== '' ? c.localText : c.remoteText));
-  const local = sideOf(c.localText, entry);
-  const remote = sideOf(c.remoteText, entry);
+  const local = sideOf(c.localText, entry, labelName);
+  const remote = sideOf(c.remoteText, entry, labelName);
   const diff = differingParagraphs(local.paragraphs, remote.paragraphs);
   return {
     path: c.path,
@@ -186,8 +194,10 @@ export default function ConflictView({ projectId }: { projectId: string }) {
   const ready = useRef(false);
 
   const load = useCallback(async (): Promise<Card[]> => {
-    const list = await getStore().listConflicts(projectId);
-    return list.sort((a, b) => a.path.localeCompare(b.path)).map(cardOf);
+    const store = getStore();
+    const [list, manifest] = await Promise.all([store.listConflicts(projectId), store.loadManifest(projectId)]);
+    const names = new Map(labelsOf(manifest).map((l) => [l.id, l.title]));
+    return list.sort((a, b) => a.path.localeCompare(b.path)).map((c) => cardOf(c, (id) => names.get(id)));
   }, [projectId]);
 
   /** Reads the list again; `then` runs in the same render as the new list. A read overtaken by a newer one is not shown. */

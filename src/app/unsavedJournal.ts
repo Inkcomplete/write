@@ -101,8 +101,39 @@ function parseEntry(raw: string | null, id: string, kind: DraftKind): Entry | nu
     (m.factsEdited === undefined || (Array.isArray(m.factsEdited) && m.factsEdited.every(isString))) &&
     extraOk;
   if (!valid) return null;
-  const read = { ...(meta as SceneMeta), factsEdited: (m.factsEdited as string[] | undefined) ?? [] };
+  const read = withMarks({ ...(meta as SceneMeta), factsEdited: (m.factsEdited as string[] | undefined) ?? [] });
   return { meta: read, body, at, token, ...(duringWrite ? { duringWrite } : {}) };
+}
+
+const isLabelList = (v: unknown): v is string[] => Array.isArray(v) && v.every(isString);
+
+/**
+ * A scene record holds its labels and complete mark twice: as fields, and in `extra`, where an
+ * older version of the app (which knows neither) finds them and writes them back into the scene
+ * file if it recovers the record. Read back, they are fields again.
+ */
+function mirrorMarks(meta: SceneMeta): SceneMeta {
+  if (!meta.labels?.length && meta.done !== true) return meta;
+  const extra = { ...meta.extra };
+  if (meta.labels?.length) extra.labels = meta.labels;
+  if (meta.done === true) extra.done = true;
+  return { ...meta, extra };
+}
+
+function withMarks(meta: SceneMeta): SceneMeta {
+  const { extra, ...rest } = meta;
+  const out: SceneMeta = { ...rest };
+  const labels = isLabelList(meta.labels) ? meta.labels : isLabelList(extra?.labels) ? extra.labels : [];
+  const done = meta.done === true || (meta.done === undefined && extra?.done === true);
+  delete out.labels;
+  delete out.done;
+  if (labels.length) out.labels = labels;
+  if (done) out.done = true;
+  if (extra) {
+    const { labels: _l, done: _d, ...others } = extra;
+    if (Object.keys(others).length) out.extra = others;
+  }
+  return out;
 }
 
 /** The seq of an entry written by this tab, or null for another tab's entry. */
@@ -126,7 +157,7 @@ export function journalBibleEdit(projectId: string, meta: BibleMeta, body: strin
 }
 
 function record(kind: DraftKind, projectId: string, meta: SceneMeta | BibleMeta, body: string, seq: number, duringWrite: boolean): void {
-  const entry: Entry = { meta, body, at: new Date().toISOString(), token: tokenOf(seq) };
+  const entry: Entry = { meta: kind === 'scene' ? mirrorMarks(meta as SceneMeta) : meta, body, at: new Date().toISOString(), token: tokenOf(seq) };
   if (duringWrite) entry.duringWrite = true;
   const key = keyOf(projectId, meta.id, kind);
   if (attempt((s) => s.setItem(key, JSON.stringify(entry))) === null) attempt((s) => s.removeItem(key));
@@ -236,7 +267,7 @@ function splitKey(key: string): { kind: DraftKind; projectId: string; id: string
 }
 
 const sceneCard = (m: SceneMeta) =>
-  JSON.stringify([m.title, m.synopsis, m.status, m.pov, m.place, m.wordTarget, m.facts, m.factsEdited]);
+  JSON.stringify([m.title, m.synopsis, m.status, m.pov, m.place, m.wordTarget, m.facts, m.factsEdited, m.labels ?? [], m.done === true]);
 const bibleCard = (m: BibleMeta) => JSON.stringify([m.title, m.type, m.aliases]);
 
 /** Applies one entry if it is newer than the stored scene or story bible entry. Resolves true if it changed. */

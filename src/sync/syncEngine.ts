@@ -193,6 +193,18 @@ export async function openRemoteProject(store: ProjectStore, provider: StoragePr
   return id;
 }
 
+/**
+ * Whether `remote` lacks the label list that `local` has. This version never removes the key once
+ * written; an older version of the app drops it when it merges project.json (it does not know it).
+ */
+function labelsDropped(local: string, remote: string): boolean {
+  try {
+    return parseManifest(local).labels !== undefined && parseManifest(remote).labels === undefined;
+  } catch {
+    return false;
+  }
+}
+
 /** A readable manifest of another book. */
 function isForeignManifest(text: string, projectId: string): boolean {
   try {
@@ -338,6 +350,8 @@ class Pass {
       return;
     }
     if (!local.dirty) {
+      // An older version of the app drops the label list when it merges project.json; never take it over ours.
+      if (path === MANIFEST && labelsDropped(local.text, got.text)) return this.mergeIntoManifest(local, got);
       if (path === MANIFEST) return this.pullManifest(got, local.localRev);
       if (await this.store.applyPull(this.projectId, path, got.text, got.revision, local.localRev)) this.pulled(path, got.text);
       return;

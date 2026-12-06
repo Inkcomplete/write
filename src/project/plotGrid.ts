@@ -9,6 +9,9 @@ export interface PlotRow {
   /** "2.1", from the binder's one number formatter. */
   number: string;
   title: string;
+  /** The scene's label ids and complete mark. */
+  labels: string[];
+  done: boolean;
   /** The scene's beat, or null. It may not belong to the chosen template. */
   beatId: string | null;
   /** The note for each plot line of the book, '' when there is none. */
@@ -33,6 +36,8 @@ export function plotRows(
         sceneId,
         number: formatSceneNumber(manifest.binder, sceneId) ?? '',
         title: row.title || UNTITLED_SCENE,
+        labels: row.labels ?? [],
+        done: row.done === true,
         beatId: beats[sceneId] ?? null,
         cells: Object.fromEntries(manifest.plotLines.map((p) => [p.id, manifest.cells[cellKey(sceneId, p.id)] ?? ''])),
       },

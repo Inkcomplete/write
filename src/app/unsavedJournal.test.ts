@@ -16,6 +16,8 @@ import { ProjectStore } from '../store/projectStore';
 import { setBookLocks } from './bookLock';
 import { memoryLocks } from './testing';
 import type { BibleMeta, SceneMeta } from '../project/types';
+import { stringify } from 'yaml';
+import { parseSceneFile } from '../project/sceneFile';
 
 let n = 0;
 let store: ProjectStore;
@@ -39,6 +41,43 @@ afterEach(() => {
 const keyFor = (sceneId: string, projectId = pid) => `${JOURNAL_PREFIX}${projectId}/${sceneId}`;
 const entry = (sceneId: string) => JSON.parse(localStorage.getItem(keyFor(sceneId)) ?? 'null');
 const later = (iso: string, ms: number) => new Date(Date.parse(iso) + ms).toISOString();
+
+describe('unsaved journal: labels and the complete mark', () => {
+  it('a scene record keeps its labels and complete mark, read back as they were', () => {
+    journalEdit(pid, { ...meta, labels: ['rework'], done: true }, 'Typed.', 1);
+    const back = journalEntry(pid, meta.id)!;
+    expect(back.meta.labels).toEqual(['rework']);
+    expect(back.meta.done).toBe(true);
+    expect(back.meta.extra).toBeUndefined();
+  });
+
+  it('an older version of the app, recovering the record, writes the labels and mark back into the scene file', async () => {
+    journalEdit(pid, { ...meta, labels: ['rework'], done: true }, 'Typed in the new version.', 1);
+    // As the step 3 app recovers (a59741e): the record's meta spread as it is, then its
+    // serializeSceneFile, which writes only the keys it knows plus `extra`.
+    const record = JSON.parse(localStorage.getItem(keyFor(meta.id))!);
+    const { id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited, extra } = { ...record.meta };
+    const front = { ...extra, id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited };
+    await store.writeRawFile(pid, `manuscript/${meta.id}.md`, `---\n${stringify(front)}---\n${record.body}`);
+    const { meta: read, body } = await store.readScene(pid, meta.id);
+    expect(body).toBe('Typed in the new version.');
+    expect(read.labels).toEqual(['rework']);
+    expect(read.done).toBe(true);
+    expect(parseSceneFile(`---\n${stringify(front)}---\n`).meta.extra).toBeUndefined();
+  });
+
+  it('a change only to the labels or the complete mark counts as a difference while a write was in flight', async () => {
+    for (const change of [{ labels: ['rework'] }, { done: true }]) {
+      const stored = (await store.readScene(pid, meta.id)).meta;
+      localStorage.setItem(
+        keyFor(meta.id),
+        JSON.stringify({ meta: { ...stored, ...change }, body: 'Stored.', at: later(stored.updated, -1000), token: 'x', duringWrite: true }),
+      );
+      expect(await recoverUnsaved(store)).toBe(1);
+      expect((await store.readScene(pid, meta.id)).meta).toMatchObject(change);
+    }
+  });
+});
 
 describe('unsaved journal', () => {
   it('records each edit synchronously with its meta, body, time and token', () => {

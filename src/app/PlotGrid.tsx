@@ -15,7 +15,8 @@ import { BEAT_TEMPLATES, beatTemplateOf } from '../project/beats';
 import { cellKey, splitCellKey } from '../project/manifest';
 import { gapCellKeys, gapStarts, plotGaps, plotRows } from '../project/plotGrid';
 import { UNTITLED_SCENE } from '../project/corkboard';
-import type { Manifest, PlotLine } from '../project/types';
+import type { Label, Manifest, PlotLine } from '../project/types';
+import { CompleteMark, LabelPills } from './LabelPills';
 import type { SceneIndexEntry } from '../store/projectStore';
 
 const BEAT_NONE = '—';
@@ -27,10 +28,13 @@ export default function PlotGrid({
   projectId,
   manifest,
   index,
+  labels = [],
 }: {
   projectId: string;
   manifest: Manifest;
   index: SceneIndexEntry[];
+  /** The book's labels, as shown. */
+  labels?: readonly Label[];
 }) {
   const actions = useProject.getState;
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -283,9 +287,11 @@ export default function PlotGrid({
                     <th scope="row" className="plot-scene">
                       <span className="plot-num">{r.number}</span>{' '}
                       <a href={bookHref(projectId, r.sceneId)}>
+                        <CompleteMark done={r.done} />
                         {r.title}
                         {name !== r.title && <span className="sr-only">, scene {r.number}</span>}
                       </a>
+                      <LabelPills ids={r.labels} labels={labels} />
                     </th>
                     {template && (
                       <td className="plot-beat">

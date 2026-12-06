@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { BinderNode, Manifest } from '../project/types';
+import type { BinderNode, Label, Manifest } from '../project/types';
 import { findNode, insertNode, moveNode, removeNode, sceneIds } from '../project/binder';
 import { mergeManifest } from './mergeManifest';
 import { beatsOf, cellKey } from '../project/manifest';
@@ -685,5 +685,164 @@ describe('mergeManifest', () => {
     }
     // The generator must actually exercise the cycle guard.
     expect(cycles).toBeGreaterThanOrEqual(20);
+  });
+
+  describe('labels and complete marks', () => {
+    const STARTERS: Label[] = [
+      { id: 'needs-review', title: 'Needs review', colour: 'amber' },
+      { id: 'rework', title: 'Rework', colour: 'red' },
+      { id: 'sent-for-proofreading', title: 'Sent for proofreading', colour: 'blue' },
+    ];
+    type Folder = Extract<BinderNode, { type: 'folder' }>;
+    const ch = (marks: Partial<Folder> = {}, title = 'Chapter 1'): BinderNode => ({ ...(f('ch1', [s('s1')], title) as Folder), level: 'chapter', ...marks });
+    const book = (marks: Partial<Folder> = {}, extra: Partial<Manifest> = { labels: STARTERS }, title?: string) =>
+      deepFreeze(manifest([ch(marks, title), s('s4')], extra));
+    const folderOf = (m: Manifest) => findNode(m.binder, 'ch1')?.node as Folder | undefined;
+    const withLabel = (id: string, change: Partial<Label>) => STARTERS.map((l) => (l.id === id ? { ...l, ...change } : l));
+
+    it('a label renamed on one device and recoloured on the other keeps both changes', () => {
+      const b = book();
+      const { merged, clashes } = mergeManifest(b, book({}, { labels: withLabel('rework', { title: 'Redo' }) }), book({}, { labels: withLabel('rework', { colour: 'violet' }) }));
+      expect(merged.labels).toEqual(withLabel('rework', { title: 'Redo', colour: 'violet' }));
+      expect(clashes).toEqual([]);
+    });
+
+    it('labels added on each device are both kept, this device’s first', () => {
+      const mine = { id: 'mine00000001', title: 'Mine', colour: 'teal' as const };
+      const theirs = { id: 'their0000001', title: 'Theirs', colour: 'grey' as const };
+      const { merged, clashes } = mergeManifest(book(), book({}, { labels: [...STARTERS, mine] }), book({}, { labels: [...STARTERS, theirs] }));
+      expect(merged.labels).toEqual([...STARTERS, mine, theirs]);
+      expect(clashes).toEqual([]);
+    });
+
+    it('a label renamed or recoloured differently on both keeps this device’s, and says so', () => {
+      const a = mergeManifest(book(), book({}, { labels: withLabel('rework', { title: 'Redo' }) }), book({}, { labels: withLabel('rework', { title: 'Again' }) }));
+      expect(a.merged.labels).toEqual(withLabel('rework', { title: 'Redo' }));
+      expect(a.clashes).toEqual(['The label “Rework” was renamed on both devices. It keeps this device’s name, “Redo”.']);
+      const c = mergeManifest(book(), book({}, { labels: withLabel('rework', { colour: 'teal' }) }), book({}, { labels: withLabel('rework', { colour: 'violet' }) }));
+      expect(c.merged.labels).toEqual(withLabel('rework', { colour: 'teal' }));
+      expect(c.clashes).toEqual(['The label “Rework” was given a different colour on each device. It keeps this device’s colour.']);
+    });
+
+    it('a label deleted on one device and left alone on the other is deleted', () => {
+      const fewer = STARTERS.filter((l) => l.id !== 'rework');
+      expect(mergeManifest(book(), book({}, { labels: fewer }), book()).merged.labels).toEqual(fewer);
+      expect(mergeManifest(book(), book(), book({}, { labels: fewer })).merged.labels).toEqual(fewer);
+    });
+
+    it('a label deleted here but put on a chapter there is kept, and comes back on every chapter it was on', () => {
+      const ch2 = (labels?: string[]): BinderNode => ({ ...(f('ch2', [s('s3')], 'Chapter 2') as Folder), level: 'chapter', ...(labels ? { labels } : {}) });
+      const b = deepFreeze(manifest([ch(), ch2(['rework'])], { labels: STARTERS }));
+      const fewer = STARTERS.filter((l) => l.id !== 'rework');
+      const local = deepFreeze(manifest([ch(), ch2()], { labels: fewer })); // deleting took it off chapter 2
+      const remote = deepFreeze(manifest([ch({ labels: ['rework'] }), ch2(['rework'])], { labels: STARTERS }));
+      const { merged, clashes } = mergeManifest(b, local, remote);
+      expect(merged.labels).toEqual(STARTERS);
+      expect(folderOf(merged)!.labels).toEqual(['rework']);
+      expect((findNode(merged.binder, 'ch2')!.node as Folder).labels).toEqual(['rework']);
+      expect(clashes).toEqual(['The label “Rework” was deleted on this device but changed or used on the other, so it was kept.']);
+      // And the other way round.
+      const back = mergeManifest(b, remote, local);
+      expect(back.merged.labels).toEqual(STARTERS);
+      expect(back.clashes).toEqual(['The label “Rework” was deleted on the other device but changed or used on this one, so it was kept.']);
+    });
+
+    it('a label deleted on one device but renamed, or given a note, on the other is kept', () => {
+      const fewer = STARTERS.filter((l) => l.id !== 'rework');
+      expect(mergeManifest(book(), book({}, { labels: fewer }), book({}, { labels: withLabel('rework', { title: 'Redo' }) })).merged.labels).toEqual(withLabel('rework', { title: 'Redo' }));
+      const b = book({ labels: ['rework'] });
+      const noted = mergeManifest(b, book({}, { labels: fewer }), book({ labels: ['rework'], labelNotes: { rework: 'why' } }));
+      expect(noted.merged.labels).toEqual(STARTERS);
+      expect(folderOf(noted.merged)).toMatchObject({ labels: ['rework'], labelNotes: { rework: 'why' } });
+    });
+
+    it('a book with no labels key on either side gets none; one side’s change to the starters lands', () => {
+      const old = deepFreeze(manifest([ch(), s('s4')]));
+      expect('labels' in mergeManifest(old, old, old).merged).toBe(false);
+      const changed = book({}, { labels: withLabel('rework', { title: 'Redo' }) });
+      expect(mergeManifest(old, old, changed).merged.labels).toEqual(withLabel('rework', { title: 'Redo' }));
+      expect(mergeManifest(old, changed, old).merged.labels).toEqual(withLabel('rework', { title: 'Redo' }));
+    });
+
+    it('a side without the labels key that the base had (an older version dropped it) changes nothing', () => {
+      const mine = [...STARTERS, { id: 'mine00000001', title: 'Mine', colour: 'teal' as const }];
+      const b = book({}, { labels: mine });
+      const older = deepFreeze(manifest([ch({}, 'Renamed by the old app'), s('s4')]));
+      const { merged, clashes } = mergeManifest(b, b, older);
+      expect(merged.labels).toEqual(mine);
+      expect(folderOf(merged)!.title).toBe('Renamed by the old app');
+      expect(clashes).toEqual([]);
+      expect(mergeManifest(b, older, b).merged.labels).toEqual(mine);
+    });
+
+    it('a label put on a chapter here and the chapter marked complete there both land', () => {
+      const { merged, clashes } = mergeManifest(book(), book({ labels: ['rework'] }), book({ done: true }));
+      expect(folderOf(merged)).toMatchObject({ labels: ['rework'], done: true });
+      expect(clashes).toEqual([]);
+    });
+
+    it('labels put on and taken off a chapter merge one by one; a rename there lands too', () => {
+      const b = book({ labels: ['rework', 'needs-review'] });
+      const local = book({ labels: ['needs-review', 'sent-for-proofreading'] }); // took off rework, put on proofreading
+      const remote = book({ labels: ['rework', 'needs-review', 'x-unknown'] }, { labels: STARTERS }, 'Renamed');
+      const { merged, clashes } = mergeManifest(b, local, remote);
+      expect(folderOf(merged)).toMatchObject({ title: 'Renamed', labels: ['needs-review', 'sent-for-proofreading', 'x-unknown'] });
+      expect(clashes).toEqual([]);
+    });
+
+    it('marks taken off on one side are omitted, not written empty', () => {
+      const b = book({ labels: ['rework'], done: true, labelNotes: { rework: 'x' } });
+      const { merged } = mergeManifest(b, book(), b);
+      expect(Object.keys(folderOf(merged)!).sort()).toEqual(['children', 'id', 'level', 'title', 'type']);
+    });
+
+    it('a label note changed on one side lands; changed on both keeps both versions and says so', () => {
+      const b = book({ labels: ['rework'], labelNotes: { rework: 'sent' } });
+      expect(folderOf(mergeManifest(b, b, book({ labels: ['rework'], labelNotes: { rework: 'sent to Anna' } })).merged)!.labelNotes).toEqual({ rework: 'sent to Anna' });
+      const both = mergeManifest(b, book({ labels: ['rework'], labelNotes: { rework: 'to Anna' } }), book({ labels: ['rework'], labelNotes: { rework: 'to Sam' } }));
+      expect(folderOf(both.merged)!.labelNotes).toEqual({ rework: 'to Anna / to Sam' });
+      expect(both.clashes).toEqual(['The note for the label “Rework” on “Chapter 1” was changed on both devices. It now holds both versions.']);
+      const longer = mergeManifest(b, book({ labels: ['rework'], labelNotes: { rework: 'sent 3 March' } }), book({ labels: ['rework'], labelNotes: { rework: 'sent 3 March, again 9 March' } }));
+      expect(folderOf(longer.merged)!.labelNotes).toEqual({ rework: 'sent 3 March, again 9 March' });
+      expect(longer.clashes).toEqual(['The note for the label “Rework” on “Chapter 1” was changed on both devices. The longer version is kept.']);
+    });
+
+    it('a label note removed on one side and changed on the other is kept', () => {
+      const b = book({ labels: ['rework'], labelNotes: { rework: 'sent' } });
+      const { merged, clashes } = mergeManifest(b, book({ labels: ['rework'] }), book({ labels: ['rework'], labelNotes: { rework: 'sent twice' } }));
+      expect(folderOf(merged)!.labelNotes).toEqual({ rework: 'sent twice' });
+      expect(clashes).toEqual(['The note for the label “Rework” on “Chapter 1” was removed on one device but changed on the other, so it was kept.']);
+    });
+
+    it('a chapter removed on one device but labelled, marked or noted on the other is kept', () => {
+      const b = book();
+      for (const marks of [{ labels: ['rework'] }, { done: true }, { labelNotes: { rework: 'n' } }]) {
+        const removed = deepFreeze(manifest([s('s1'), s('s4')], { labels: STARTERS }));
+        const { merged, clashes } = mergeManifest(b, removed, book(marks));
+        expect(folderOf(merged), JSON.stringify(marks)).toMatchObject(marks);
+        expect(clashes).toEqual(['“Chapter 1” was removed on this device but changed on the other, so it was kept.']);
+      }
+    });
+
+    it('with no base, labels on a chapter are joined; a different complete mark keeps this device’s and says so', () => {
+      const { merged, clashes } = mergeManifest(null, book({ labels: ['rework'], done: true }), book({ labels: ['needs-review'] }));
+      expect(folderOf(merged)).toMatchObject({ labels: ['rework', 'needs-review'], done: true });
+      expect(clashes).toContain('“Chapter 1” was labelled differently on the other device. This device’s labels are kept.');
+    });
+
+    it('the labels list is merged per label, not taken whole from this device', () => {
+      const remoteOnly = book({}, { labels: withLabel('needs-review', { title: 'Check' }) });
+      expect(mergeManifest(book(), book(), remoteOnly).merged.labels).toEqual(withLabel('needs-review', { title: 'Check' }));
+    });
+  });
+});
+
+
+describe('mergeManifest keeps a folder’s keys in local’s order', () => {
+  it('an unchanged folder with marks serialises to the same bytes', () => {
+    const folder = { id: 'ch1', type: 'folder', title: 'C', children: [], done: true, labels: ['rework'] } as unknown as BinderNode;
+    const m: Manifest = { formatVersion: 1, id: 'book00000001', title: 'B', kind: 'novel', binder: [folder], plotLines: [], cells: {}, beatTemplate: null };
+    const changed = { ...m, title: 'B2' };
+    expect(JSON.stringify(mergeManifest(m, m, changed).merged.binder)).toBe(JSON.stringify(m.binder));
   });
 });

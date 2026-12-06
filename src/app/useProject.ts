@@ -4,7 +4,8 @@ import { CellTooLongError, NotFoundError, PlotLineNotFoundError, SceneNotFoundEr
 import type { SceneIndexEntry } from '../store/projectStore';
 import { findNode, moveNode } from '../project/binder';
 import { dropTarget } from '../project/corkboard';
-import type { BibleMeta, BibleType, BinderNode, FolderLevel, Manifest, SceneMeta } from '../project/types';
+import type { BibleMeta, BibleType, BinderNode, FolderLevel, LabelColour, Manifest, SceneMeta } from '../project/types';
+import { editOpenScene, flushPendingSave } from './autosave';
 import { defaultEntryTitle } from './bibleLabels';
 import { requestSync } from '../sync/syncScheduler';
 import type { BeatTemplate } from '../project/beats';
@@ -107,6 +108,21 @@ export interface ProjectState {
   setBeatTemplate(id: BeatTemplate['id'] | null): Promise<void>;
   /** Sets a scene's beat (null clears it). Resolves false when the scene is no longer in the binder. */
   setBeat(sceneId: string, beatId: string | null): Promise<boolean>;
+  // Labels and complete marks. A label list or folder change is one project.json read-modify-write;
+  // a scene's marks go through its draft when it is open in the editor (F43), else its pending
+  // save is written first and then its file. Each asks for a sync if it wrote, and refreshes.
+  /** Adds a label (an empty title becomes “New label”); resolves its id (null on failure). */
+  addLabel(title?: string, colour?: LabelColour): Promise<string | null>;
+  renameLabel(id: string, title: string): Promise<void>;
+  setLabelColour(id: string, colour: LabelColour): Promise<void>;
+  /** Deletes a label and takes it off every chapter. */
+  removeLabel(id: string): Promise<void>;
+  /** Puts a label on a chapter or scene, or takes it off. Resolves false when the chapter or scene is gone. */
+  setLabel(nodeId: string, labelId: string, on: boolean): Promise<boolean>;
+  /** Marks a chapter or scene complete or not. Resolves false when it is gone. */
+  setDone(nodeId: string, done: boolean): Promise<boolean>;
+  /** Sets the note for a label on a chapter (empty removes it). Resolves false when the chapter is gone. */
+  setFolderLabelNote(folderId: string, labelId: string, text: string): Promise<boolean>;
 }
 
 const initial = {
@@ -178,6 +194,36 @@ export const useProject = create<ProjectState>()((set, get) => {
       await refresh(projectId);
       return result;
     })) ?? 'failed';
+
+  /** A mark on a chapter or scene: false when it is gone (another tab or a sync); other failures are shown. */
+  const mark = async (change: (projectId: string) => Promise<boolean>): Promise<boolean> =>
+    (await guard(async () => {
+      const projectId = pid();
+      let found = true;
+      try {
+        if (await change(projectId)) changed();
+      } catch (e) {
+        if (!(e instanceof NotFoundError)) throw e;
+        found = false;
+      }
+      await refresh(projectId);
+      return found;
+    })) ?? false;
+
+  /** A scene's marks: through the open scene's draft if it is open (F43), else after its pending save lands. */
+  const markScene = async (
+    nodeId: string,
+    draftChange: (meta: SceneMeta) => Partial<SceneMeta> | null,
+    storeChange: (projectId: string) => Promise<boolean>,
+  ): Promise<boolean> => {
+    const projectId = get().manifest?.id;
+    if (projectId && editOpenScene(projectId, nodeId, draftChange)) {
+      await flushPendingSave(); // the binder shows it now, not after the autosave delay
+      return true;
+    }
+    await flushPendingSave();
+    return mark(storeChange);
+  };
 
   /** Runs an action; an unexpected failure is shown rather than thrown. */
   const guard = async <T>(action: () => Promise<T>): Promise<T | null> => {
@@ -446,6 +492,52 @@ export const useProject = create<ProjectState>()((set, get) => {
 
     async setBeat(sceneId, beatId) {
       return (await changeBook((projectId) => getStore().setBeat(projectId, sceneId, beatId))) === 'saved';
+    },
+
+    async addLabel(title, colour) {
+      let id: string | null = null;
+      const result = await changeBook(async (projectId) => {
+        id = (await getStore().addLabel(projectId, title, colour)).id;
+        return true;
+      });
+      return result === 'saved' ? id : null;
+    },
+
+    async renameLabel(id, title) {
+      await changeBook((projectId) => getStore().renameLabel(projectId, id, title));
+    },
+
+    async setLabelColour(id, colour) {
+      await changeBook((projectId) => getStore().setLabelColour(projectId, id, colour));
+    },
+
+    async removeLabel(id) {
+      await changeBook((projectId) => getStore().removeLabel(projectId, id));
+    },
+
+    async setLabel(nodeId, labelId, on) {
+      return markScene(
+        nodeId,
+        (meta) => {
+          const has = meta.labels?.includes(labelId) ?? false;
+          if (has === on) return null;
+          const labels = on ? [...(meta.labels ?? []), labelId] : meta.labels!.filter((l) => l !== labelId);
+          return { labels: labels.length ? labels : undefined };
+        },
+        (projectId) => getStore().setLabel(projectId, nodeId, labelId, on),
+      );
+    },
+
+    async setDone(nodeId, done) {
+      return markScene(
+        nodeId,
+        (meta) => ((meta.done === true) === done ? null : { done: done || undefined }),
+        (projectId) => getStore().setDone(projectId, nodeId, done),
+      );
+    },
+
+    async setFolderLabelNote(folderId, labelId, text) {
+      return mark((projectId) => getStore().setFolderLabelNote(projectId, folderId, labelId, text));
     },
   };
 });

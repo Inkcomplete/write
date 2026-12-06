@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BinderNode } from './types';
-import { findNode, insertNode, moveNode, removeNode, sceneIds, sceneNumber, formatSceneNumber, folderNumber } from './binder';
+import { findNode, insertNode, moveNode, removeNode, sceneIds, sceneNumber, formatSceneNumber, folderNumber, scenePositionLabel, updateFolder } from './binder';
 import { countWords } from './wordCount';
 
 const s = (id: string): BinderNode => ({ id, type: 'scene' });
@@ -95,5 +95,37 @@ describe('countWords', () => {
     expect(folderNumber(tree, 'ch3')).toBe(3);
     expect(folderNumber(tree, 'nope')).toBeNull();
     expect(folderNumber([{ id: 'x', type: 'folder', title: 'x', children: [] }], 'x')).toBeNull();
+  });
+});
+
+describe('updateFolder', () => {
+  const tree = (): BinderNode[] => [
+    { id: 'a', type: 'folder', title: 'A', children: [{ id: 'b', type: 'folder', title: 'B', children: [{ id: 's', type: 'scene' }] }] },
+    { id: 's2', type: 'scene' },
+  ];
+  it('changes a nested folder and keeps every other node as it was', () => {
+    const before = tree();
+    const after = updateFolder(before, 'b', (f) => ({ ...f, done: true }));
+    expect(after).not.toBe(before);
+    const a = after[0] as Extract<BinderNode, { type: 'folder' }>;
+    expect(a.children[0]).toMatchObject({ id: 'b', done: true });
+    expect(after[1]).toBe(before[1]);
+  });
+  it('returns the same tree when nothing changes or the folder is gone', () => {
+    const before = tree();
+    expect(updateFolder(before, 'b', (f) => f)).toBe(before);
+    expect(updateFolder(before, 'gone', (f) => ({ ...f, done: true }))).toBe(before);
+  });
+});
+
+describe('scenePositionLabel', () => {
+  it('names the chapter and scene, or the scene alone outside a chapter', () => {
+    const tree: BinderNode[] = [
+      { id: 's0', type: 'scene' },
+      { id: 'c', type: 'folder', title: 'C', level: 'chapter', children: [{ id: 's1', type: 'scene' }, { id: 's2', type: 'scene' }] },
+    ];
+    expect(scenePositionLabel(tree, 's2')).toBe('Chapter 1 · Scene 2');
+    expect(scenePositionLabel(tree, 's0')).toBe('Scene 1');
+    expect(scenePositionLabel(tree, 'gone')).toBeNull();
   });
 });

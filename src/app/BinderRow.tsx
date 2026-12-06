@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { useDraggable, useDroppable } from '@dnd-kit/core';
 import { bookHref } from './router';
-import type { BinderNode } from '../project/types';
+import { CompleteMark, LabelPills } from './LabelPills';
+import type { BinderNode, Label } from '../project/types';
 
 const levelLabel = (node: Extract<BinderNode, { type: 'folder' }>) =>
   node.level ? node.level[0]!.toUpperCase() + node.level.slice(1) : 'Folder';
@@ -25,6 +26,24 @@ export interface RowContext {
   startRename(id: string): void;
   finishRename(id: string, title: string | null): void;
   trash(node: BinderNode): void;
+  /** The book's labels, as shown. */
+  labels: readonly Label[];
+  /** A row's labels, complete mark and (for a folder) label notes. */
+  marksOf(node: BinderNode): Marks;
+  /** The label the binder is filtered by (rows without it are dimmed), or null for all. */
+  filter: string | null;
+  /** Whether a row takes labels and a complete mark: scenes and chapters (sections in 10B). */
+  canMark(node: BinderNode): boolean;
+  openLabels(node: BinderNode): void;
+  setDone(node: BinderNode, done: boolean): void;
+  /** A chapter not marked complete whose scenes all are: it offers a one-press mark. */
+  offersCompleteHint(node: BinderNode): boolean;
+}
+
+export interface Marks {
+  labels: readonly string[];
+  done: boolean;
+  notes?: Record<string, string>;
 }
 
 /** A Move into… target: a folder, or the top level (id null). */
@@ -72,9 +91,19 @@ function BinderRow({ node, place, count, ctx }: { node: BinderNode; place: Place
   const drop = useDroppable({ id: node.id, data: place });
   const menuOpen = ctx.menu === node.id;
   const menuId = `menu-${node.id}`;
-  const rowClass = ['binder-row', drop.isOver && !drag.isDragging && 'drop-target', drag.isDragging && 'dragging']
+  const marks = ctx.marksOf(node);
+  const dimmed = ctx.filter !== null && !marks.labels.includes(ctx.filter);
+  const rowClass = ['binder-row', drop.isOver && !drag.isDragging && 'drop-target', drag.isDragging && 'dragging', dimmed && 'dimmed']
     .filter(Boolean)
     .join(' ');
+  // The title with its marks: a check before it (“Complete”), the labels after it, by name.
+  const marked = (
+    <>
+      <CompleteMark done={marks.done} />
+      <span className="row-title">{title}</span>
+      <LabelPills ids={marks.labels} labels={ctx.labels} notes={marks.notes} />
+    </>
+  );
   const style = drag.transform ? { transform: `translate(${drag.transform.x}px, ${drag.transform.y}px)` } : undefined;
 
   return (
@@ -107,7 +136,7 @@ function BinderRow({ node, place, count, ctx }: { node: BinderNode; place: Place
               aria-current={ctx.openSceneId === node.id ? 'page' : undefined}
               onClick={() => ctx.select(null)}
             >
-              {title}
+              {marked}
             </a>
           ) : ctx.renaming === node.id ? (
             <RenameField
@@ -124,7 +153,7 @@ function BinderRow({ node, place, count, ctx }: { node: BinderNode; place: Place
               aria-pressed={ctx.selected === node.id}
               onClick={() => ctx.select(ctx.selected === node.id ? null : node.id)}
             >
-              {title}
+              {marked}
             </button>
           )}
           <button
@@ -167,12 +196,27 @@ function BinderRow({ node, place, count, ctx }: { node: BinderNode; place: Place
                 Rename
               </button>
             )}
+            {ctx.canMark(node) && (
+              <>
+                <button type="button" onClick={() => ctx.openLabels(node)}>
+                  Labels…
+                </button>
+                <button type="button" onClick={() => ctx.setDone(node, !marks.done)}>
+                  {marks.done ? 'Mark as not complete' : 'Mark as complete'}
+                </button>
+              </>
+            )}
             <button type="button" onClick={() => ctx.trash(node)}>
               Move to trash
             </button>
           </div>
         )}
       </div>
+      {node.type === 'folder' && ctx.offersCompleteHint(node) && (
+        <button type="button" className="row-hint" onClick={() => ctx.setDone(node, true)}>
+          Mark {node.level ?? 'folder'} as complete
+        </button>
+      )}
       {node.type === 'folder' && <BinderList nodes={node.children} parentId={node.id} ctx={ctx} />}
     </li>
   );

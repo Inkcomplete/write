@@ -1,6 +1,10 @@
-import type { BinderNode, Manifest, PlotLine } from '../project/types';
+import type { BinderNode, Label, Manifest, PlotLine } from '../project/types';
 import { findNode, insertNode, removeNode, sceneIds } from '../project/binder';
-import { beatsOf, splitCellKey } from '../project/manifest';
+import { beatsOf, splitCellKey, STARTER_LABELS } from '../project/manifest';
+
+type Folder = Extract<BinderNode, { type: 'folder' }>;
+/** Labels kept although one side deleted them, with the side that deleted them. */
+type Revived = Map<string, 'local' | 'remote'>;
 
 /** Said when a plot grid note typed on one device belongs to a scene that went to the trash. */
 export const TRASHED_NOTE = 'A note on the plot grid belongs to a scene that is now in the trash. The note is kept with the scene.';
@@ -42,7 +46,8 @@ export function mergeManifest(
   const beat = merge3(hasBase, base?.beatTemplate, local.beatTemplate, remote.beatTemplate);
   if (beat.clash) clashes.push('The beat template was changed on both devices. It keeps this device’s choice.');
 
-  const binder = mergeBinder(base?.binder ?? null, local.binder, remote.binder, clashes);
+  const labels = mergeLabels(base, local, remote, clashes);
+  const binder = mergeBinder(base?.binder ?? null, local.binder, remote.binder, clashes, labels);
   const { plotLines, revived } = mergePlotLines(base, local, remote, clashes);
   const cells = mergeCells(base, local, remote, revived, clashes);
   const beats = mergeBeats(base, local, remote, clashes);
@@ -59,6 +64,8 @@ export function mergeManifest(
   };
   // An optional key is written only once a book uses it (absent means empty).
   if ('beats' in local || 'beats' in remote || Object.keys(beats).length) known.beats = beats;
+  // Absent means the starters (F34): written only once a side has changed a label.
+  if (labels.list !== undefined) known.labels = labels.list;
 
   const merged = assemble(base, local, remote, known);
   const { sceneFile } = options;
@@ -114,7 +121,7 @@ function assemble(base: Manifest | null, local: Manifest, remote: Manifest, know
   return out as unknown as Manifest;
 }
 
-const KNOWN_KEYS = new Set(['formatVersion', 'id', 'title', 'kind', 'binder', 'plotLines', 'cells', 'beatTemplate', 'beats']);
+const KNOWN_KEYS = new Set(['formatVersion', 'id', 'title', 'kind', 'binder', 'plotLines', 'cells', 'beatTemplate', 'beats', 'labels']);
 
 /** `undefined` means absent. On a real disagreement local wins, unless local removed what remote changed. */
 function merge3<T>(hasBase: boolean, b: T | undefined, l: T | undefined, r: T | undefined): { value: T | undefined; clash: boolean } {
@@ -276,6 +283,153 @@ function mergeBeats(base: Manifest | null, local: Manifest, remote: Manifest, cl
   return out;
 }
 
+// ---- labels ----
+
+interface LabelMerge {
+  /** The merged list, or undefined when neither side has the key (the book still shows the starters). */
+  list: Label[] | undefined;
+  revived: Revived;
+  /** A label's name as merged, for sentences; undefined for an id no side knows. */
+  nameOf(id: string): string | undefined;
+}
+
+const folderIndex = (tree: BinderNode[] | null | undefined): Map<string, Folder> => {
+  const out = new Map<string, Folder>();
+  const walk = (nodes: BinderNode[]) => {
+    for (const n of nodes) {
+      if (n.type !== 'folder') continue;
+      if (!out.has(n.id)) out.set(n.id, n);
+      walk(n.children);
+    }
+  };
+  walk(tree ?? []);
+  return out;
+};
+
+/** Label ids `side` put on a folder, or whose note on a folder it changed, since `base`. */
+function labelsUsed(base: Manifest | null, side: Manifest): Set<string> {
+  const before = folderIndex(base?.binder);
+  const out = new Set<string>();
+  for (const [id, folder] of folderIndex(side.binder)) {
+    const b = before.get(id);
+    for (const label of folder.labels ?? []) if (!b?.labels?.includes(label)) out.add(label);
+    for (const [label, note] of Object.entries(folder.labelNotes ?? {})) if (b?.labelNotes?.[label] !== note) out.add(label);
+  }
+  return out;
+}
+
+/**
+ * The label list merges per id, title and colour each with the three-way rule, so a rename here and
+ * a new colour there both land. A side with no `labels` key has the base's list: either the book
+ * never changed a label (the starters), or an older version of the app dropped the key while
+ * merging (it never removes a label, so this counts as no change). A label deleted on one side and
+ * renamed, recoloured, put on a chapter or given a note on the other is kept (`revived`).
+ */
+function mergeLabels(base: Manifest | null, local: Manifest, remote: Manifest, clashes: string[]): LabelMerge {
+  const baseList: readonly unknown[] = base ? (base.labels ?? STARTER_LABELS) : [];
+  const listOf = (m: Manifest): readonly unknown[] => m.labels ?? base?.labels ?? STARTER_LABELS;
+  const byId = (list: readonly unknown[]) =>
+    new Map(
+      list.flatMap((v) => {
+        const l = v as Label | null;
+        return l && typeof l === 'object' && typeof l.id === 'string' ? [[l.id, l] as const] : [];
+      }),
+    );
+  const [b, l, r] = [byId(baseList), byId(listOf(local)), byId(listOf(remote))];
+  const hasBase = base !== null;
+  const used = { local: labelsUsed(base, local), remote: labelsUsed(base, remote) };
+  const revived: Revived = new Map();
+  const kept = new Map<string, Label>();
+  for (const id of new Set([...l.keys(), ...r.keys()])) {
+    const [bl, ll, rl] = [b.get(id), l.get(id), r.get(id)];
+    const name = (bl ?? rl ?? ll)!.title;
+    if (ll && rl) {
+      const title = merge3(hasBase, bl?.title, ll.title, rl.title);
+      const colour = merge3(hasBase, bl?.colour, ll.colour, rl.colour);
+      if (title.clash) clashes.push(`The label “${name}” was renamed on both devices. It keeps this device’s name, “${ll.title}”.`);
+      if (colour.clash) clashes.push(`The label “${title.value ?? ll.title}” was given a different colour on each device. It keeps this device’s colour.`);
+      kept.set(id, { ...ll, title: title.value ?? ll.title, colour: colour.value ?? ll.colour });
+      continue;
+    }
+    const [side, other, item] = ll ? (['local', 'remote', ll] as const) : (['remote', 'local', rl!] as const);
+    if (!bl) {
+      kept.set(id, item); // added on one side
+      continue;
+    }
+    const changed = item.title !== bl.title || item.colour !== bl.colour || used[side].has(id);
+    if (!changed) continue; // deleted on the other side, left alone here
+    revived.set(id, other);
+    kept.set(id, item);
+    clashes.push(
+      other === 'local'
+        ? `The label “${name}” was deleted on this device but changed or used on the other, so it was kept.`
+        : `The label “${name}” was deleted on the other device but changed or used on this one, so it was kept.`,
+    );
+  }
+  const ids = (list: readonly unknown[]) => [...byId(list).keys()].filter((id) => kept.has(id));
+  const order = mergeOrder(ids(listOf(local)), ids(listOf(remote)), new Set(b.keys()));
+  const list = local.labels !== undefined || remote.labels !== undefined ? order.map((id) => kept.get(id)!) : undefined;
+  return { list, revived, nameOf: (id) => (kept.get(id) ?? b.get(id) ?? l.get(id) ?? r.get(id))?.title };
+}
+
+/** A folder's marks, compared to tell whether a side changed them. */
+const marksOf = (f: Folder | undefined) => JSON.stringify([f?.labels ?? [], f?.done === true, f?.labelNotes ?? {}]);
+
+/**
+ * A folder's labels, complete mark and label notes, merged three-way against the base copy of the
+ * folder. Labels merge one by one (with no base, both sides' are joined). A note changed on both
+ * keeps both versions. A label revived by the list merge comes back where its deleting side took
+ * it off. The complete mark only clashes without a base: this device's is kept.
+ */
+function mergeFolderMarks(
+  b: Folder | undefined,
+  hasBase: boolean,
+  l: Folder,
+  r: Folder,
+  labels: LabelMerge,
+  name: string,
+  clashes: string[],
+): Pick<Folder, 'labels' | 'done' | 'labelNotes'> {
+  const as = (has: boolean) => (has ? true : undefined);
+  const [bl, ll, rl] = [b?.labels ?? [], l.labels ?? [], r.labels ?? []];
+  const restored = (side: 'local' | 'remote', id: string, has: boolean, inBase: boolean) =>
+    has || (labels.revived.get(id) === side && inBase);
+  const merged = [...ll, ...rl.filter((id) => !ll.includes(id))].filter((id) => {
+    const inB = bl.includes(id);
+    return merge3(hasBase, as(inB), as(restored('local', id, ll.includes(id), inB)), as(restored('remote', id, rl.includes(id), inB))).value === true;
+  });
+
+  const done = merge3(hasBase, b?.done === true, l.done === true, r.done === true);
+  if (done.clash) clashes.push(`${name} was labelled differently on the other device. This device’s labels are kept.`);
+
+  const [bn, ln, rn] = [b?.labelNotes ?? {}, l.labelNotes ?? {}, r.labelNotes ?? {}];
+  const notes: Record<string, string> = {};
+  for (const id of new Set([...Object.keys(ln), ...Object.keys(rn)])) {
+    const before = own(bn, id);
+    let mine = own(ln, id);
+    let theirs = own(rn, id);
+    if (labels.revived.get(id) === 'local' && mine === undefined) mine = before;
+    if (labels.revived.get(id) === 'remote' && theirs === undefined) theirs = before;
+    const res = merge3(hasBase, before, mine, theirs);
+    let value = res.value;
+    const label = labels.nameOf(id);
+    const what = label === undefined ? `The note for a label on ${name}` : `The note for the label “${label}” on ${name}`;
+    if (res.clash && (mine === undefined || theirs === undefined)) {
+      clashes.push(`${what} was removed on one device but changed on the other, so it was kept.`);
+    } else if (res.clash) {
+      const longer = mine!.includes(theirs!) ? mine! : theirs!.includes(mine!) ? theirs! : null;
+      value = longer ?? `${mine} / ${theirs}`;
+      clashes.push(`${what} was changed on both devices. ${longer === null ? 'It now holds both versions.' : 'The longer version is kept.'}`);
+    }
+    if (value !== undefined) notes[id] = value;
+  }
+  return {
+    ...(merged.length ? { labels: merged } : {}),
+    ...(done.value ? { done: true } : {}),
+    ...(Object.keys(notes).length ? { labelNotes: notes } : {}),
+  };
+}
+
 function own(record: Record<string, string>, key: string): string | undefined {
   return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
 }
@@ -316,6 +470,7 @@ function mergeBinder(
   localTree: BinderNode[],
   remoteTree: BinderNode[],
   clashes: string[],
+  labels: LabelMerge,
 ): BinderNode[] {
   const B = index(baseTree ?? []);
   const L = index(localTree);
@@ -343,7 +498,12 @@ function mergeBinder(
   const renamed = (side: Map<string, Entry>, id: string) => {
     const s = side.get(id)?.node;
     const b = B.get(id)?.node;
-    return !!s && !!b && s.type === 'folder' && (b.type !== 'folder' || s.title !== b.title || s.level !== b.level);
+    return (
+      !!s &&
+      !!b &&
+      s.type === 'folder' &&
+      (b.type !== 'folder' || s.title !== b.title || s.level !== b.level || marksOf(s) !== marksOf(b))
+    );
   };
   const touched = (side: Map<string, Entry>, id: string) => moved(side, id) || renamed(side, id);
 
@@ -400,9 +560,15 @@ function mergeBinder(
     const level = merge3(nodeHasBase, bf?.level, l.level, r.level);
     if (title.clash) clashes.push(`${describe(id)} was renamed on both devices. It keeps this device’s name, “${l.title}”.`);
     else if (level.clash) clashes.push(`${describe(id)} was changed on both devices. It stays as this device has it.`);
-    const out = { ...l, title: title.value ?? l.title };
+    const out: Folder = { ...l, title: title.value ?? l.title };
     if (level.value === undefined) delete out.level;
     else out.level = level.value;
+    // Keys keep local's order (a key new here goes last), so an unchanged folder keeps its bytes.
+    const marks = mergeFolderMarks(bf, nodeHasBase, l, r, labels, describe(id), clashes);
+    for (const key of ['labels', 'done', 'labelNotes'] as const) {
+      if (marks[key] === undefined) delete out[key];
+      else (out as Record<string, unknown>)[key] = marks[key];
+    }
     return out;
   };
 

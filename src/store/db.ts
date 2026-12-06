@@ -31,6 +31,9 @@ export interface SceneIndexRow {
   status: SceneStatus;
   pov: string;
   words: number;
+  /** Absent in rows written by an older version (read again from the file then). */
+  labels?: string[];
+  done?: boolean;
 }
 
 export type ProviderId = 'gdrive' | 'onedrive' | 'local';

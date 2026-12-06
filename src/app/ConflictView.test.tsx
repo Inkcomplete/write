@@ -280,6 +280,17 @@ describe('conflict screen', () => {
     expect(within(list).queryByText(/Synopsis/)).toBeNull();
   });
 
+  it('lists labels and the complete mark when they differ, by label name', async () => {
+    const local = (await store.syncSnapshot(pid)).files.find((f) => f.path === scenePath(sceneId))!;
+    const { meta, body } = parseSceneFile(local.text);
+    await store.recordConflict(pid, scenePath(sceneId), serializeSceneFile({ ...meta, labels: ['rework', 'needs-review', 'unknown-id'], done: true }, body), 'rev-1');
+    openApp(`#/p/${pid}/conflicts`);
+    const scene = await screen.findByRole('article', { name: 'Low water' });
+    const list = within(scene).getByRole('list', { name: 'Details that differ' });
+    expect(list).toHaveTextContent('Labels: (empty) on this device, “Rework, Needs review” on the other device.');
+    expect(list).toHaveTextContent('Complete: “No” on this device, “Yes” on the other device.');
+  });
+
   it('does not claim a trash copy for a trashed scene whose two texts are identical', async () => {
     await store.trash(pid, sceneId);
     const path = `trash/${sceneId}.md`;

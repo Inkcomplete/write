@@ -1,5 +1,6 @@
 import { newId } from './ids';
-import type { Manifest, ProjectKind } from './types';
+import { LABEL_COLOURS } from './types';
+import type { Label, LabelColour, Manifest, ProjectKind } from './types';
 
 export class UnsupportedVersionError extends Error {
   constructor(public readonly version: number) {
@@ -15,8 +16,28 @@ export class InvalidProjectError extends Error {
   }
 }
 
+/**
+ * The labels every book starts with. Their ids are fixed, so two devices that each show them for a
+ * book written before labels existed agree on them (preflight F34).
+ */
+export const STARTER_LABELS: readonly Label[] = [
+  { id: 'needs-review', title: 'Needs review', colour: 'amber' },
+  { id: 'rework', title: 'Rework', colour: 'red' },
+  { id: 'sent-for-proofreading', title: 'Sent for proofreading', colour: 'blue' },
+];
+
 export function createManifest(title: string, kind: ProjectKind): Manifest {
-  return { formatVersion: 1, id: newId(), title, kind, binder: [], plotLines: [], cells: {}, beatTemplate: null };
+  return {
+    formatVersion: 1,
+    id: newId(),
+    title,
+    kind,
+    binder: [],
+    plotLines: [],
+    cells: {},
+    beatTemplate: null,
+    labels: STARTER_LABELS.map((l) => ({ ...l })),
+  };
 }
 
 export function parseManifest(text: string): Manifest {
@@ -39,7 +60,8 @@ export function parseManifest(text: string): Manifest {
     !Array.isArray(m.plotLines) ||
     typeof m.cells !== 'object' || m.cells === null || Array.isArray(m.cells) ||
     !(m.beatTemplate === null || typeof m.beatTemplate === 'string') ||
-    (m.beats !== undefined && !isStringMap(m.beats))
+    (m.beats !== undefined && !isStringMap(m.beats)) ||
+    (m.labels !== undefined && !Array.isArray(m.labels))
   ) {
     throw new InvalidProjectError();
   }
@@ -53,6 +75,26 @@ function isStringMap(v: unknown): v is Record<string, string> {
 /** Scene id → beat id. Absent in books that never had a beat set (the key is written only when used). */
 export function beatsOf(m: Manifest): Record<string, string> {
   return m.beats ?? {};
+}
+
+/** A label colour as shown: one this version does not know (a newer version's) shows as grey. */
+export function labelColour(colour: unknown): LabelColour {
+  return LABEL_COLOURS.includes(colour as LabelColour) ? (colour as LabelColour) : 'grey';
+}
+
+/**
+ * The book's labels as shown. A book with no `labels` key (written before labels existed, and no
+ * label changed since) has the starters; the key is written on the first change. An entry without
+ * a text id and title is left in the file and not shown.
+ */
+export function labelsOf(m: Manifest): Label[] {
+  if (m.labels === undefined) return STARTER_LABELS.map((l) => ({ ...l }));
+  return (m.labels as unknown[]).flatMap((v) => {
+    const l = v as Partial<Label> | null;
+    return l && typeof l === 'object' && typeof l.id === 'string' && typeof l.title === 'string'
+      ? [{ id: l.id, title: l.title, colour: labelColour(l.colour) }]
+      : [];
+  });
 }
 
 /** The key of the plot grid cell where plot line `plotLineId` meets scene `sceneId` in `Manifest.cells`. */

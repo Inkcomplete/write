@@ -4,7 +4,9 @@ import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
 import { AuthRequiredError, OfflineError, type ProjectRef } from '../storage/types';
 import { serializeSceneFile } from '../project/sceneFile';
 import { moveNode, sceneIds } from '../project/binder';
-import type { SceneMeta } from '../project/types';
+import type { BinderNode, SceneMeta } from '../project/types';
+import { LABEL_COLOURS } from '../project/types';
+import { labelsOf } from '../project/manifest';
 import { GDriveProvider } from '../storage/gdriveProvider';
 import { LocalProvider, type DirectoryHandleLike } from '../storage/localProvider';
 import { OneDriveProvider } from '../storage/onedriveProvider';
@@ -1197,6 +1199,47 @@ describe('syncEngine', () => {
     });
   });
 
+  describe('labels', () => {
+    it('a project.json from an older version that dropped the labels list does not take the labels away', async () => {
+      const { A, B, id, sync, remoteFiles } = await twoDevices(1);
+      const mine = await A.store.addLabel(id, 'Ask Sam', 'violet');
+      await sync(A);
+      await sync(B);
+      expect((await B.store.loadManifest(id)).labels).toContainEqual(mine);
+      // B runs an older version of the app: its manifest merge rebuilt project.json without `labels`.
+      const m = await B.store.loadManifest(id);
+      delete m.labels;
+      await B.store.saveManifest(id, { ...m, title: 'Renamed on the old app' });
+      await sync(B);
+      expect(JSON.parse(remoteFiles().get('project.json')!.text).labels).toBeUndefined();
+
+      // A has no change of its own: it still keeps its labels and takes the rename.
+      await sync(A);
+      const a = await A.store.loadManifest(id);
+      expect(a.title).toBe('Renamed on the old app');
+      expect(a.labels).toContainEqual(mine);
+      expect(JSON.parse(remoteFiles().get('project.json')!.text).labels).toContainEqual(mine);
+      await sync(B);
+      expect((await B.store.loadManifest(id)).labels).toContainEqual(mine);
+    });
+
+    it('a label put on a chapter on one device and the chapter renamed on the other both land', async () => {
+      const { A, B, id, sync } = await twoDevices(1);
+      const ch = await A.store.createFolder(id, null, 'One', 'chapter');
+      await sync(A);
+      await sync(B);
+      await A.store.setLabel(id, ch, 'rework', true);
+      await A.store.setDone(id, ch, true);
+      await B.store.updateBinder(id, (b) => b.map((n) => (n.id === ch && n.type === 'folder' ? { ...n, title: 'First' } : n)));
+      await sync(A);
+      await sync(B);
+      await sync(A);
+      for (const d of [A, B]) {
+        expect((await d.store.loadManifest(id)).binder.find((n) => n.id === ch)).toMatchObject({ title: 'First', labels: ['rework'], done: true });
+      }
+    });
+  });
+
   it('converges: after random edits on A and B and alternating syncs with no conflicts pending, both stores hold identical files', async () => {
     const seeds = Number(process.env.SEEDS ?? 300);
     const failures: string[] = [];
@@ -1259,10 +1302,31 @@ async function convergeRun(seed: number): Promise<string | null> {
     if (!lineOps.has(line)) lineOps.set(line, { removed: new Set(), touched: new Set(), unclear: false });
     return lineOps.get(line)!;
   };
+  /**
+   * Labels and complete marks. Per chapter mark (`folder|label` or `folder|done`) and per scene: the
+   * devices that changed it and the last value. Per label: the devices that removed it (with the
+   * chapters that carried it there and then) and those that renamed or recoloured it. Per scene
+   * file: the devices that wrote it. A project.json or scene file written with its answer lost
+   * leaves the marks it holds unclear (the device takes its own earlier push for the other's change).
+   */
+  const markOps = new Map<string, { by: Set<string>; last: boolean | string }>();
+  const markOf = (key: string, d: Device, value: boolean | string) => {
+    const ops = markOps.get(key) ?? { by: new Set<string>(), last: false };
+    markOps.set(key, { by: ops.by.add(name(d)), last: value });
+  };
+  const labelRemovals = new Map<string, { by: string; seen: Set<string> }[]>();
+  const labelTouched = new Map<string, Set<string>>();
+  const sceneWriters = new Map<string, Set<string>>();
+  const wroteScene = (sceneId: string, d: Device) => sceneWriters.set(sceneId, (sceneWriters.get(sceneId) ?? new Set()).add(name(d)));
+  let manifestUnclear = false;
+  const unclearScenes = new Set<string>();
   for (const d of [A, B])
     d.provider.onLost = (path, text) => {
+      const scene = /^manuscript\/(.+)\.md$/.exec(path)?.[1];
+      if (scene) unclearScenes.add(scene);
       if (path !== 'project.json') return;
       log.push(`LOST ${name(d)} project.json`);
+      manifestUnclear = true;
       for (const line of JSON.parse(text).plotLines as { id: string }[]) lineOpsOf(line.id).unclear = true;
     };
   /** Per scene: the devices that set or cleared its beat, and the last choice made. */
@@ -1273,10 +1337,75 @@ async function convergeRun(seed: number): Promise<string | null> {
   let uid = 0;
   const fail = (what: string) => `seed ${seed}: ${what}\n  ${log.slice(-Number(process.env.LOGLINES ?? 25)).join('\n  ')}`;
 
+  /** A label or complete-mark change: on the book's labels, a chapter or a scene. */
+  const markOp = async (d: Device, tag: string, scenes: string[]) => {
+    const m = await d.store.loadManifest(id);
+    const labels = labelsOf(m).map((l) => l.id);
+    const folders = m.binder.flatMap((n) => (n.type === 'folder' ? [n] : []));
+    const p = rand();
+    if (p < 0.08 || !labels.length) {
+      const l = await d.store.addLabel(id, `Lab${uid++}`);
+      log.push(`${tag}${name(d)} label add ${l.id}`);
+    } else if (p < 0.16) {
+      const l = pick(labels);
+      if (rand() < 0.5) await d.store.renameLabel(id, l, `Lab${uid++}`);
+      else await d.store.setLabelColour(id, l, pick([...LABEL_COLOURS]));
+      labelTouched.set(l, (labelTouched.get(l) ?? new Set()).add(name(d)));
+      log.push(`${tag}${name(d)} label change ${l}`);
+    } else if (p < 0.22) {
+      const l = pick(labels);
+      const seen = new Set(folders.filter((f) => f.labels?.includes(l) || f.labelNotes?.[l]).map((f) => f.id));
+      labelRemovals.set(l, [...(labelRemovals.get(l) ?? []), { by: name(d), seen }]);
+      await d.store.removeLabel(id, l);
+      log.push(`${tag}${name(d)} label remove ${l} seen ${[...seen]}`);
+    } else if (p < 0.3 || (!folders.length && p < 0.6)) {
+      const f = await d.store.createFolder(id, null, `Ch${uid++}`, 'chapter');
+      log.push(`${tag}${name(d)} folder add ${f}`);
+    } else if (p < 0.6) {
+      const f = pick(folders);
+      const q = rand();
+      if (q < 0.6) {
+        const [l, on] = [pick(labels), rand() < 0.7];
+        await d.store.setLabel(id, f.id, l, on);
+        markOf(`${f.id}|${l}`, d, on);
+        log.push(`${tag}${name(d)} folder label ${f.id} ${l} ${on}`);
+      } else if (q < 0.85) {
+        const done = rand() < 0.6;
+        await d.store.setDone(id, f.id, done);
+        markOf(`${f.id}|done`, d, done);
+        log.push(`${tag}${name(d)} folder done ${f.id} ${done}`);
+      } else {
+        const l = pick(labels);
+        const text = rand() < 0.2 ? '' : `LN${uid++}${name(d)}`;
+        await d.store.setFolderLabelNote(id, f.id, l, text);
+        labelTouched.set(l, (labelTouched.get(l) ?? new Set()).add(name(d)));
+        log.push(`${tag}${name(d)} folder note ${f.id} ${l} ${text}`);
+      }
+    } else if (scenes.length) {
+      const sceneId = pick(scenes);
+      const before = (await d.store.readScene(id, sceneId)).body;
+      if (rand() < 0.6) {
+        const [l, on] = [pick(labels), rand() < 0.7];
+        await d.store.setLabel(id, sceneId, l, on);
+        markOf(`${sceneId}|${l}`, d, on);
+        log.push(`${tag}${name(d)} scene label ${sceneId} ${l} ${on}`);
+      } else {
+        const done = rand() < 0.6;
+        await d.store.setDone(id, sceneId, done);
+        markOf(`${sceneId}|done`, d, done);
+        log.push(`${tag}${name(d)} scene done ${sceneId} ${done}`);
+      }
+      wroteScene(sceneId, d);
+      const after = (await d.store.readScene(id, sceneId)).body;
+      if (after !== before) throw new Error(`a mark changed the text of ${sceneId}`);
+    }
+  };
+
   const randomOp = async (d: Device, tag = '') => {
     const have = new Set((await d.store.listFiles(id)).map((f) => f.path));
     const scenes = (await binderScenes(d, id)).filter((s) => have.has(scenePath(s)));
     const entries = (await d.store.bibleIndex(id)).map((e) => e.id);
+    if (rand() < 0.2) return markOp(d, tag, scenes);
     if (rand() < 0.25) {
       // The plot grid: plot lines, cells, the beat template and beats, all in project.json.
       const m = await d.store.loadManifest(id);
@@ -1359,6 +1488,7 @@ async function convergeRun(seed: number): Promise<string | null> {
       const { meta, body: old } = await d.store.readScene(id, sceneId);
       const text = `W${seed}_${uid++}_${name(d)}.`;
       await d.store.writeScene(id, meta, text);
+      wroteScene(sceneId, d);
       live.delete(old);
       live.add(text);
       log.push(`${tag}${name(d)} edit ${sceneId} ${old} -> ${text}`);
@@ -1366,6 +1496,7 @@ async function convergeRun(seed: number): Promise<string | null> {
       const s = await d.store.createScene(id, null, 'New');
       const text = `N${seed}_${uid++}_${name(d)}.`;
       await d.store.writeScene(id, s, text);
+      wroteScene(s.id, d);
       live.add(text);
       log.push(`${tag}${name(d)} create ${s.id} ${text}`);
     } else if (r < 0.8 && scenes.length > 1) {
@@ -1379,6 +1510,7 @@ async function convergeRun(seed: number): Promise<string | null> {
       for (const t of cellsBefore.match(/C\d+_\d+_[AB]/g) ?? []) ops.seen.add(t);
       trashOps.set(sceneId, ops);
       await d.store.trash(id, sceneId);
+      wroteScene(sceneId, d);
       log.push(`${tag}${name(d)} trash ${sceneId}`);
     } else if (scenes.length > 1) {
       const sceneId = pick(scenes);
@@ -1405,6 +1537,8 @@ async function convergeRun(seed: number): Promise<string | null> {
       if (scenes.length) {
         const gone = pick(scenes);
         remoteFiles().delete(gone);
+        const handScene = /^manuscript\/(.+)\.md$/.exec(gone)?.[1];
+        if (handScene) unclearScenes.add(handScene);
         const handEntry = entryOfPath(gone);
         if (handEntry) opsOf(handEntry).unclear = true;
         log.push(`HAND remove ${gone}`);
@@ -1421,6 +1555,8 @@ async function convergeRun(seed: number): Promise<string | null> {
         if (d.provider.calls === failAt) {
           if (failAfter && (op === 'write' || op === 'remove')) {
             d.provider.failAfterNext(failErr);
+            const lostScene = path && /^manuscript\/(.+)\.md$/.exec(path)?.[1];
+            if (lostScene) unclearScenes.add(lostScene);
             // This call lands but its answer is lost: the device cannot tell its own change from another's.
             const lost = entryOfPath(path);
             if (lost) opsOf(lost).unclear = true;
@@ -1522,6 +1658,67 @@ async function convergeRun(seed: number): Promise<string | null> {
   const beats = manifest.beats ?? {};
   for (const [scene, { by, last }] of beatOps) {
     if (by.size === 1 && inBinder.has(scene) && (beats[scene] ?? null) !== last) return fail(`beat of ${scene}: ${beats[scene]} != ${last}`);
+  }
+  // Labels and complete marks.
+  const labelIds = new Set(labelsOf(manifest).map((l) => l.id));
+  const folderById = new Map<string, Extract<BinderNode, { type: 'folder' }>>();
+  const walkFolders = (nodes: BinderNode[]) =>
+    nodes.forEach((n) => {
+      if (n.type === 'folder') {
+        folderById.set(n.id, n);
+        walkFolders(n.children);
+      }
+    });
+  walkFolders(manifest.binder);
+  for (const f of folderById.values()) {
+    for (const l of [...(f.labels ?? []), ...Object.keys(f.labelNotes ?? {})])
+      if (!labelIds.has(l)) return fail(`chapter ${f.id} carries ${l}, which the book no longer has`);
+  }
+  const neverRemoved = (l: string) => !labelRemovals.has(l);
+  for (const [key, { by, last }] of markOps) {
+    if (by.size !== 1) continue;
+    const [node, what] = key.split('|') as [string, string];
+    const folder = folderById.get(node);
+    if (folder) {
+      // A chapter mark changed on one device only is that device's last choice, unless a label
+      // removal took it off (a label removed on the device that did not use it: checked below).
+      if (manifestUnclear) continue;
+      if (what === 'done') {
+        if ((folder.done === true) !== last) return fail(`done of chapter ${node}: ${folder.done} != ${last}`);
+      } else if (neverRemoved(what) && (folder.labels ?? []).includes(what) !== last) {
+        return fail(`label ${what} on chapter ${node}: ${!last} != ${last}`);
+      }
+    } else if (inBinder.has(node) && sceneWriters.get(node)?.size === 1 && !unclearScenes.has(node) && !trashOps.has(node)) {
+      // A scene whose file only one device wrote keeps that device's marks. Left out: a scene that
+      // was trashed, which can come back with an older copy while the newer one (marks and text)
+      // is kept in the trash (task-4a-report.md).
+      const meta = (await A.store.readScene(id, node)).meta;
+      const has = what === 'done' ? meta.done === true : (meta.labels ?? []).includes(what);
+      if (has !== last) return fail(`${what} on scene ${node}: ${has} != ${last}`);
+    }
+  }
+  // A label removed once, on one device, while the other device (and only it) put it on a chapter
+  // the remover did not see it on: the label is kept, and so is its place on that chapter.
+  if (!manifestUnclear) {
+    for (const [l, removals] of labelRemovals) {
+      if (removals.length !== 1) continue;
+      const { by: remover, seen } = removals[0]!;
+      for (const [key, { by, last }] of markOps) {
+        const [node, what] = key.split('|') as [string, string];
+        if (what !== l || !folderById.has(node) || seen.has(node) || by.size !== 1 || by.has(remover) || last !== true) continue;
+        if (!labelIds.has(l)) return fail(`label ${l} removed on ${remover} while used on ${node} by the other device: lost`);
+        if (!folderById.get(node)!.labels?.includes(l)) return fail(`label ${l} removed on ${remover}: gone from ${node}`);
+      }
+    }
+    // A label removed on one device and never changed or used on the other stays removed.
+    for (const [l, removals] of labelRemovals) {
+      const remover = removals[0]!.by;
+      const other = remover === 'A' ? 'B' : 'A';
+      const usedByOther = [...markOps].some(([key, { by }]) => key.endsWith(`|${l}`) && by.has(other));
+      if (removals.every((r) => r.by === remover) && !labelTouched.get(l)?.has(other) && !usedByOther && labelIds.has(l)) {
+        return fail(`label ${l} removed on ${remover} came back`);
+      }
+    }
   }
   return null;
 }

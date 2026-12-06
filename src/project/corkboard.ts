@@ -12,6 +12,9 @@ export interface CorkScene {
   pov: string;
   status: SceneStatus;
   words: number;
+  /** The scene's label ids (unknown ids included; the view skips them) and complete mark. */
+  labels: string[];
+  done: boolean;
   /** The binder folder the scene sits in (null = top level) and its place there. */
   parentId: string | null;
   index: number;
@@ -25,6 +28,10 @@ export interface CorkGroup {
   label: string;
   scenes: CorkScene[];
   words: number;
+  /** The folder's own marks; none for “No chapter”. */
+  labels: string[];
+  done: boolean;
+  labelNotes?: Record<string, string>;
 }
 
 export const NO_CHAPTER = 'No chapter';
@@ -63,6 +70,8 @@ export function corkGroups(binder: BinderNode[], index: SceneIndexEntry[]): Cork
           pov: row.pov,
           status: row.status,
           words: row.words,
+          labels: row.labels ?? [],
+          done: row.done === true,
           parentId: p.parentId,
           index: p.index,
         },
@@ -74,25 +83,39 @@ export function corkGroups(binder: BinderNode[], index: SceneIndexEntry[]): Cork
   const loose = build(
     binder.flatMap((n, i) => (n.type === 'scene' ? [{ id: n.id, parentId: null, index: i }] : [])),
   );
-  if (loose.length) groups.push({ folderId: null, title: NO_CHAPTER, label: '', scenes: loose, words: total(loose) });
+  if (loose.length) groups.push({ folderId: null, title: NO_CHAPTER, label: '', scenes: loose, words: total(loose), labels: [], done: false });
   for (const n of binder) {
     if (n.type !== 'folder') continue;
     const scenes = build(flatten(n.children, n.id, []));
     const num = folderNumber(binder, n.id);
     const label = n.level && num !== null ? `${n.level[0]!.toUpperCase()}${n.level.slice(1)} ${num}` : '';
-    groups.push({ folderId: n.id, title: n.title, label, scenes, words: total(scenes) });
+    groups.push({
+      folderId: n.id,
+      title: n.title,
+      label,
+      scenes,
+      words: total(scenes),
+      labels: n.labels ?? [],
+      done: n.done === true,
+      ...(n.labelNotes ? { labelNotes: n.labelNotes } : {}),
+    });
   }
   return groups;
 }
 
-/** “Chapter 2 · The storm · 3 scenes · 1,203 words”; “outline only” when nothing is written. */
+/**
+ * “Chapter 2 · The storm · 3 scenes · 1,203 words”; “outline only” when nothing is written; and
+ * “· 1 of 3 complete” once any of its scenes is marked complete.
+ */
 export function groupHeading(g: CorkGroup): string {
   const k = g.scenes.length;
+  const done = g.scenes.filter((sc) => sc.done).length;
   return [
     g.label,
     g.title,
     `${k} ${k === 1 ? 'scene' : 'scenes'}`,
     g.words === 0 ? 'outline only' : formatWords(g.words),
+    done > 0 ? `${done} of ${k} complete` : '',
   ]
     .filter(Boolean)
     .join(' · ');

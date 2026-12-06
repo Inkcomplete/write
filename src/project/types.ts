@@ -3,8 +3,31 @@ export type FolderLevel = 'act' | 'part' | 'chapter';
 export type SceneStatus = 'to-write' | 'outline' | 'first-draft' | 'revised' | 'final';
 
 export type BinderNode =
-  | { id: string; type: 'folder'; title: string; level?: FolderLevel; children: BinderNode[] }
+  | {
+      id: string;
+      type: 'folder';
+      title: string;
+      level?: FolderLevel;
+      children: BinderNode[];
+      /** Label ids, in the order applied. Omitted when none. An id not in the book's labels is kept and not shown. */
+      labels?: string[];
+      /** The writer's own complete mark (separate from scene status). Omitted when not complete. */
+      done?: boolean;
+      /** A short note per label id (for example "sent to Anna 3 March"). Omitted when none. */
+      labelNotes?: Record<string, string>;
+    }
   | { id: string; type: 'scene' };
+
+export type LabelColour = 'teal' | 'amber' | 'red' | 'blue' | 'violet' | 'grey';
+export const LABEL_COLOURS: readonly LabelColour[] = ['teal', 'amber', 'red', 'blue', 'violet', 'grey'];
+
+/** A label the writer puts on scenes and chapters, alongside (never instead of) a scene's status. */
+export interface Label {
+  id: string;
+  title: string;
+  /** One of LABEL_COLOURS; a colour from a newer version is kept in the file and shown as grey. */
+  colour: LabelColour;
+}
 
 export interface PlotLine {
   id: string;
@@ -24,6 +47,8 @@ export interface Manifest {
   beatTemplate: string | null;
   /** Scene id → beat id. Optional: absent until a beat is first set; read it with `beatsOf`. */
   beats?: Record<string, string>;
+  /** The book's labels. Optional: absent until a label is first changed; read it with `labelsOf`. */
+  labels?: Label[];
 }
 
 export interface SceneMeta {
@@ -39,6 +64,10 @@ export interface SceneMeta {
   facts: string[];
   /** The facts the writer added or edited; the assistant never replaces these. */
   factsEdited: string[];
+  /** Label ids. Absent (and not written) when none; read with `sceneLabels`. */
+  labels?: string[];
+  /** The writer's own complete mark, separate from status. Absent (and not written) when not complete. */
+  done?: boolean;
   /** Unknown front-matter keys, preserved on round trip. */
   extra?: Record<string, unknown>;
 }

@@ -63,17 +63,37 @@ export function parseSceneFile(text: string): { meta: SceneMeta; body: string } 
   meta.factsEdited = Array.isArray(d.factsEdited)
     ? [...new Set(d.factsEdited.filter((f): f is string => typeof f === 'string' && meta.facts.includes(f)))]
     : [];
+  // Labels and the complete mark: written only when there are labels / it is complete. A value
+  // this version cannot read stays in the file as an unknown key.
+  const readable = { labels: isLabelList(d.labels), done: typeof d.done === 'boolean' };
+  if (readable.labels && (d.labels as string[]).length) meta.labels = [...(d.labels as string[])];
+  if (d.done === true) meta.done = true;
   const extra: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(d)) if (!KNOWN_KEYS.includes(k)) extra[k] = v;
+  for (const [k, v] of Object.entries(d)) {
+    if (k === 'labels' || k === 'done') {
+      if (!readable[k]) extra[k] = v;
+    } else if (!KNOWN_KEYS.includes(k)) extra[k] = v;
+  }
   if (Object.keys(extra).length) meta.extra = extra;
   return { meta, body: text.slice(m[0].length) };
 }
 
-/** A blank fact (one the writer is emptying to retype) is never written. */
+const isLabelList = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+
+/** A scene's label ids (none when the file has none). */
+export const sceneLabels = (meta: SceneMeta): string[] => meta.labels ?? [];
+/** Whether the writer marked the scene complete (separate from its status). */
+export const sceneDone = (meta: SceneMeta): boolean => meta.done === true;
+
+/** A blank fact (one the writer is emptying to retype) is never written; nor are empty labels or a false complete mark. */
 export function serializeSceneFile(meta: SceneMeta, body: string): string {
   const { id, title, synopsis, status, pov, place, wordTarget, updated, extra } = meta;
   const facts = meta.facts.filter((f) => f.trim() !== '');
   const factsEdited = meta.factsEdited.filter((f) => f.trim() !== '');
-  const front = { ...extra, id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited };
+  const front: Record<string, unknown> = { ...extra, id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited };
+  delete front.labels;
+  delete front.done;
+  if (sceneLabels(meta).length) front.labels = sceneLabels(meta);
+  if (sceneDone(meta)) front.done = true;
   return `---\n${stringify(front)}---\n${body}`;
 }

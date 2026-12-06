@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasFrontMatter, parseSceneFile, serializeSceneFile } from './sceneFile';
+import { hasFrontMatter, parseSceneFile, sceneDone, sceneLabels, serializeSceneFile } from './sceneFile';
 import { newId } from './ids';
 import type { SceneMeta } from './types';
 
@@ -83,5 +83,45 @@ describe('scene file', () => {
     const again = parseSceneFile(serializeSceneFile(meta, body));
     expect(again.meta).toEqual(meta);
     expect(again.meta.factsEdited).toEqual(['Mara has a scar']);
+  });
+
+  describe('labels and the complete mark', () => {
+    it('a file without them reads as no labels and not complete, and is written back byte for byte', () => {
+      const text = serializeSceneFile(baseMeta, 'Body.');
+      const { meta } = parseSceneFile(text);
+      expect('labels' in meta || 'done' in meta).toBe(false);
+      expect(sceneLabels(meta)).toEqual([]);
+      expect(sceneDone(meta)).toBe(false);
+      expect(text).not.toMatch(/labels|done/);
+      expect(serializeSceneFile(meta, 'Body.')).toBe(text);
+    });
+
+    it('round trip, written after the facts; empty labels and false are not written', () => {
+      const meta = { ...baseMeta, labels: ['rework', 'gone-label'], done: true };
+      const text = serializeSceneFile(meta, 'Body.');
+      expect(text).toContain('factsEdited: []\nlabels:\n  - rework\n  - gone-label\ndone: true\n---\n');
+      expect(parseSceneFile(text)).toEqual({ meta, body: 'Body.' });
+      expect(serializeSceneFile({ ...baseMeta, labels: [], done: false }, 'Body.')).toBe(serializeSceneFile(baseMeta, 'Body.'));
+    });
+
+    it('labels and done written by this version are known keys, not unknown extras', () => {
+      const { meta } = parseSceneFile(serializeSceneFile({ ...baseMeta, labels: ['a'], done: true }, ''));
+      expect(meta.extra).toBeUndefined();
+    });
+
+    it('as an older version wrote them back (unknown keys first), they still read', () => {
+      const text = `---\nlabels:\n  - rework\ndone: true\n${serializeSceneFile(baseMeta, 'B').slice(4)}`;
+      const { meta } = parseSceneFile(text);
+      expect(meta.labels).toEqual(['rework']);
+      expect(meta.done).toBe(true);
+      expect(meta.extra).toBeUndefined();
+    });
+
+    it('unreadable values read as none', () => {
+      const text = serializeSceneFile({ ...baseMeta, extra: { labels: 'rework', done: 'yes' } }, '');
+      const { meta } = parseSceneFile(text);
+      expect(sceneLabels(meta)).toEqual([]);
+      expect(sceneDone(meta)).toBe(false);
+    });
   });
 });

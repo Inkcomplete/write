@@ -12,13 +12,14 @@ import {
 import type { Announcements, CollisionDetection, DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, rectSortingStrategy, sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import CorkCard from './CorkCard';
+import { CompleteMark, LabelPills } from './LabelPills';
 import type { MoveChoice } from './CorkCard';
 import { useProject } from './useProject';
 import { useDismissOutside } from './useMenu';
 import { corkGroups, dropFromOver, dropTarget, groupHeading, groupKey, groupLabel, positionInGroup } from '../project/corkboard';
 import type { CorkGroup } from '../project/corkboard';
 import { findNode } from '../project/binder';
-import type { BinderNode } from '../project/types';
+import type { BinderNode, Label } from '../project/types';
 import type { SceneIndexEntry } from '../store/projectStore';
 
 /** Cards win over the group behind them; the keyboard has no pointer, so it falls back to the nearest. */
@@ -31,12 +32,26 @@ const collide: CollisionDetection = (args) => {
   return cards.length ? cards : found;
 };
 
-function Group({ group, heading, children }: { group: CorkGroup; heading: string; children: React.ReactNode }) {
+function Group({
+  group,
+  heading,
+  labels,
+  children,
+}: {
+  group: CorkGroup;
+  heading: string;
+  labels: readonly Label[];
+  children: React.ReactNode;
+}) {
   const drop = useDroppable({ id: groupKey(group) });
   const labelId = `cork-heading-${group.folderId ?? 'root'}`;
   return (
     <section aria-labelledby={labelId} className={drop.isOver ? 'cork-group drop-target' : 'cork-group'} ref={drop.setNodeRef}>
-      <h3 id={labelId}>{heading}</h3>
+      <h3 id={labelId}>
+        <CompleteMark done={group.done} />
+        {heading}
+        <LabelPills ids={group.labels} labels={labels} notes={group.labelNotes} />
+      </h3>
       {children}
     </section>
   );
@@ -46,10 +61,13 @@ export default function Corkboard({
   projectId,
   binder,
   index,
+  labels = [],
 }: {
   projectId: string;
   binder: BinderNode[];
   index: SceneIndexEntry[];
+  /** The book's labels, as shown. */
+  labels?: readonly Label[];
 }) {
   const groups = useMemo(() => corkGroups(binder, index), [binder, index]);
   const [menu, setMenu] = useState<string | null>(null);
@@ -186,7 +204,7 @@ export default function Corkboard({
         }}
       >
         {groups.map((g) => (
-          <Group key={groupKey(g)} group={g} heading={groupHeading(g)}>
+          <Group key={groupKey(g)} group={g} heading={groupHeading(g)} labels={labels}>
             <SortableContext items={g.scenes.map((s) => s.id)} strategy={rectSortingStrategy}>
               {g.scenes.length === 0 && <p className="cork-empty-group">No scenes here yet.</p>}
               {g.scenes.length > 0 && <ul className="cork-grid">
@@ -195,6 +213,7 @@ export default function Corkboard({
                     key={s.id}
                     projectId={projectId}
                     scene={s}
+                    labels={labels}
                     menuOpen={menu === s.id}
                     choices={choicesFor(g, at)}
                     onToggleMenu={() => setMenu((m) => (m === s.id ? null : s.id))}

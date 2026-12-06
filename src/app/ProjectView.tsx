@@ -10,6 +10,7 @@ import { BookStorage } from './StorageView';
 import { useBookSync } from './bookSync';
 import BibleEditor from './BibleEditor';
 import ConfirmDialog from './ConfirmDialog';
+import LabelDialogs, { labelUsage } from './LabelPicker';
 import SceneEditor from '../editor/SceneEditor';
 import {
   flushPendingSave,
@@ -29,17 +30,12 @@ import { currentBibleNames, bookContext } from './bookContext';
 import { deletedMachineFacts, mergeFacts } from '../assistant/notes';
 import { deletedFacts, rememberDeletedFacts } from '../editor/notesPlugin';
 import { bookHref, navigate, rememberBookTarget, type BookView } from './router';
-import { sceneNumber } from '../project/binder';
+import { scenePositionLabel } from '../project/binder';
+import { labelsOf } from '../project/manifest';
 import { countWords } from '../project/wordCount';
-import type { BinderNode, SceneMeta } from '../project/types';
+import type { SceneMeta } from '../project/types';
 
 export { flushPendingSave };
-
-function positionLabel(binder: BinderNode[], sceneId: string): string | null {
-  const n = sceneNumber(binder, sceneId);
-  if (!n) return null;
-  return n.chapter === null ? `Scene ${n.scene}` : `Chapter ${n.chapter} · Scene ${n.scene}`;
-}
 
 function countLabel(body: string, meta: SceneMeta): string {
   const words = formatWords(countWords(body));
@@ -146,6 +142,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   const [freshEntry, setFreshEntry] = useState<string | null>(null);
   const freshRef = useRef<string | null>(null);
   const [confirmTrash, setConfirmTrash] = useState(false);
+  const [managingLabels, setManagingLabels] = useState(false);
   const bibleMissing = useProject((s) => s.bibleMissing);
   // Said to screen readers when an entry is added or moved to the trash.
   const [announcement, setAnnouncement] = useState('');
@@ -332,16 +329,17 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           </p>
         )}
         {view === 'corkboard' ? (
-          <Corkboard projectId={projectId} binder={manifest.binder} index={index} />
+          <Corkboard projectId={projectId} binder={manifest.binder} index={index} labels={labelsOf(manifest)} />
         ) : (
-          <PlotGrid projectId={projectId} manifest={manifest} index={index} />
+          <PlotGrid projectId={projectId} manifest={manifest} index={index} labels={labelsOf(manifest)} />
         )}
       </div>
     );
   }
 
   const hasScenes = index.length > 0;
-  const position = draft && positionLabel(manifest.binder, draft.meta.id);
+  const labels = labelsOf(manifest);
+  const position = draft && scenePositionLabel(manifest.binder, draft.meta.id);
   return (
     <div className="book">
       <TopBar title={manifest.title} projectId={projectId} view={view} />
@@ -395,6 +393,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           index={index}
           openSceneId={openSceneId}
           bible={bible}
+          labels={labels}
           openBibleId={openBibleId}
           onBibleAdded={(id, title) => {
             freshRef.current = id;
@@ -479,6 +478,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           }}
           tab={tab}
           onTab={setTab}
+          labels={labels}
+          onManageLabels={() => setManagingLabels(true)}
           assistant={
             <AssistantPanel
               projectId={projectId}
@@ -496,6 +497,17 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           }
         />
       </div>
+      {managingLabels && (
+        <LabelDialogs
+          target={null}
+          labels={labels}
+          usage={(id) => labelUsage(manifest.binder, index, id)}
+          onClose={() => {
+            setManagingLabels(false);
+            document.querySelector<HTMLElement>('[data-card-manage-labels]')?.focus();
+          }}
+        />
+      )}
       {confirmTrash && entry && (
         <ConfirmDialog
           text={`Move “${entryTitle}” to the trash?`}

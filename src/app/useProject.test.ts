@@ -311,3 +311,55 @@ describe('useProject', () => {
     });
   });
 });
+
+describe('useProject labels and complete marks', () => {
+  async function book() {
+    const ch = await store.createFolder(pid, null, 'One', 'chapter');
+    const sc = await store.createScene(pid, ch, 'Scene');
+    await store.writeScene(pid, sc, 'Words.');
+    await s().load(pid);
+    vi.mocked(requestSync).mockClear();
+    return { ch, sc: sc.id };
+  }
+
+  it('each label action changes the store, asks for a sync and refreshes', async () => {
+    const { ch, sc } = await book();
+    const id = (await s().addLabel('Ask Sam'))!;
+    expect(s().manifest!.labels!.at(-1)).toMatchObject({ id, title: 'Ask Sam' });
+    await s().renameLabel(id, 'Ask Anna');
+    await s().setLabelColour(id, 'violet');
+    expect(s().manifest!.labels!.at(-1)).toEqual({ id, title: 'Ask Anna', colour: 'violet' });
+    expect(await s().setLabel(ch, id, true)).toBe(true);
+    expect(await s().setFolderLabelNote(ch, id, 'by Friday')).toBe(true);
+    expect(s().manifest!.binder[0]).toMatchObject({ labels: [id], labelNotes: { [id]: 'by Friday' } });
+    expect(await s().setLabel(sc, id, true)).toBe(true);
+    expect(await s().setDone(sc, true)).toBe(true);
+    expect(s().index.find((e) => e.id === sc)).toMatchObject({ labels: [id], done: true });
+    await s().removeLabel(id);
+    expect(s().manifest!.labels!.some((l) => l.id === id)).toBe(false);
+    expect(vi.mocked(requestSync).mock.calls.length).toBe(8);
+  });
+
+  it('a mark for a node that is gone resolves false and does not fail the view', async () => {
+    const { sc } = await book();
+    await store.trash(pid, sc);
+    expect(await s().setDone(sc, true)).toBe(false);
+    expect(await s().setLabel('gone00000000', 'rework', true)).toBe(false);
+    expect(await s().setFolderLabelNote('gone00000000', 'rework', 'x')).toBe(false);
+    expect(s().failed).toBe(false);
+  });
+
+  it('a scene with a save waiting has it written first, so the mark is not overwritten by older text', async () => {
+    const { sc } = await book();
+    const { meta } = await store.readScene(pid, sc);
+    const { scheduleSave, resetAutosave } = await import('./autosave');
+    scheduleSave({ projectId: pid, meta, body: 'Words typed just now.' });
+    expect(await s().setDone(sc, true)).toBe(true);
+    await new Promise((r) => setTimeout(r, 600)); // past the autosave delay
+    const after = await store.readScene(pid, sc);
+    expect(after.body).toBe('Words typed just now.');
+    expect(after.meta.done).toBe(true);
+    resetAutosave();
+  });
+});
+

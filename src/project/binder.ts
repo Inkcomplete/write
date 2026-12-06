@@ -115,3 +115,36 @@ export function folderNumber(tree: BinderNode[], folderId: string): number | nul
   level = found.level;
   return walk(tree);
 }
+
+type Folder = Extract<BinderNode, { type: 'folder' }>;
+
+/**
+ * The tree with folder `folderId` replaced by `change(folder)`. Returns the same tree when the
+ * folder is not there or `change` returns it unchanged, so callers can tell nothing changed.
+ */
+export function updateFolder(tree: BinderNode[], folderId: string, change: (folder: Folder) => Folder): BinderNode[] {
+  let changed = false;
+  const walk = (nodes: BinderNode[]): BinderNode[] => {
+    let touched = false;
+    const out = nodes.map((n) => {
+      if (n.type !== 'folder') return n;
+      let next: Folder = n;
+      if (n.id === folderId) next = change(n);
+      const children = walk(next.children);
+      if (children !== next.children) next = { ...next, children };
+      if (next !== n) touched = true;
+      return next;
+    });
+    if (touched) changed = true;
+    return touched ? out : nodes;
+  };
+  const out = walk(tree);
+  return changed ? out : tree;
+}
+
+/** "Chapter 1 · Scene 2", or "Scene 2" outside a chapter: the open scene's place, over its text. */
+export function scenePositionLabel(tree: BinderNode[], sceneId: string): string | null {
+  const n = sceneNumber(tree, sceneId);
+  if (!n) return null;
+  return n.chapter === null ? `Scene ${n.scene}` : `Chapter ${n.chapter} · Scene ${n.scene}`;
+}

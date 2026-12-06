@@ -5,6 +5,8 @@ import { formatWords } from './format';
 import { STATUS_LABELS } from './Inspector';
 import { UNTITLED_SCENE } from '../project/corkboard';
 import type { CorkScene } from '../project/corkboard';
+import type { Label } from '../project/types';
+import { CompleteMark, LabelPills } from './LabelPills';
 
 const reducedMotion = () =>
   typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -20,6 +22,7 @@ export interface MoveChoice {
 export default function CorkCard({
   projectId,
   scene,
+  labels = [],
   menuOpen,
   choices,
   onToggleMenu,
@@ -28,6 +31,7 @@ export default function CorkCard({
 }: {
   projectId: string;
   scene: CorkScene;
+  labels?: readonly Label[];
   menuOpen: boolean;
   choices: MoveChoice[];
   onToggleMenu(): void;
@@ -60,9 +64,11 @@ export default function CorkCard({
         <span className="cork-status">{STATUS_LABELS[scene.status]}</span>
       </div>
       <a className="cork-title" href={bookHref(projectId, scene.id)} data-card-link={scene.id}>
+        <CompleteMark done={scene.done} />
         {scene.title}
         {name !== scene.title && <span className="sr-only">, scene {scene.number}</span>}
       </a>
+      <LabelPills ids={scene.labels} labels={labels} />
       {scene.synopsis && <p className="cork-synopsis">{scene.synopsis}</p>}
       <p className="cork-meta">
         {scene.pov && <span>{scene.pov}</span>}

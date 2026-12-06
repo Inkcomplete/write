@@ -3,7 +3,8 @@ import { DndContext, PointerSensor, pointerWithin, useSensor, useSensors } from 
 import type { DragEndEvent } from '@dnd-kit/core';
 import BibleSection from './BibleSection';
 import { BinderList } from './BinderRow';
-import type { Destination, Place, RowContext } from './BinderRow';
+import type { Destination, Marks, Place, RowContext } from './BinderRow';
+import LabelDialogs, { labelUsage, type LabelTarget } from './LabelPicker';
 import ConfirmDialog from './ConfirmDialog';
 import { flushPendingSave, pendingSaveFor } from './autosave';
 import { formatWords } from './format';
@@ -11,7 +12,7 @@ import { bookHref, navigate } from './router';
 import { useProject } from './useProject';
 import { findNode, sceneIds } from '../project/binder';
 import { countWords } from '../project/wordCount';
-import type { BibleMeta, BinderNode } from '../project/types';
+import type { BibleMeta, BinderNode, Label } from '../project/types';
 import type { SceneIndexEntry } from '../store/projectStore';
 
 export default function Binder({
@@ -22,10 +23,13 @@ export default function Binder({
   bible = [],
   openBibleId = null,
   onBibleAdded = () => {},
+  labels = [],
 }: {
   projectId: string;
   binder: BinderNode[];
   index: SceneIndexEntry[];
+  /** The book's labels, as shown (labelsOf). */
+  labels?: readonly Label[];
   openSceneId: string | null;
   bible?: BibleMeta[];
   openBibleId?: string | null;
@@ -36,6 +40,10 @@ export default function Binder({
   const [menuMode, setMenuMode] = useState<RowContext['menuMode']>('actions');
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ node: BinderNode; title?: string; text: string } | null>(null);
+  const [labelTarget, setLabelTarget] = useState<LabelTarget | null>(null);
+  const [chosenFilter, setFilter] = useState<string | null>(null);
+  // A label deleted (here or by a sync) no longer filters.
+  const filter = chosenFilter !== null && labels.some((l) => l.id === chosenFilter) ? chosenFilter : null;
   const nav = useRef<HTMLElement>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
@@ -65,7 +73,14 @@ export default function Binder({
   }, [menu]);
 
   const titles = new Map(index.map((e) => [e.id, e.title]));
+  const rows = new Map(index.map((e) => [e.id, e]));
   const actions = useProject.getState;
+  const NONE: readonly string[] = [];
+  const marksOf = (node: BinderNode): Marks =>
+    node.type === 'folder'
+      ? { labels: node.labels ?? NONE, done: node.done === true, notes: node.labelNotes }
+      : { labels: rows.get(node.id)?.labels ?? NONE, done: rows.get(node.id)?.done === true };
+  const usage = (labelId: string) => labelUsage(binder, index, labelId);
 
   const trashNode = async (node: BinderNode) => {
     const ids = node.type === 'scene' ? [node.id] : sceneIds(node.children);
@@ -134,6 +149,24 @@ export default function Binder({
         focusLater(`[data-row="${id}"]`, false);
       }
     },
+    labels,
+    marksOf,
+    filter,
+    canMark: (node) => node.type === 'scene' || node.level === 'chapter' || (node.level as string | undefined) === 'section',
+    openLabels: (node) => {
+      setMenu(null);
+      setLabelTarget({ id: node.id, kind: node.type, title: ctx.titleOf(node) });
+    },
+    setDone: (node, done) => {
+      setMenu(null);
+      focusLater(menu === node.id ? `[data-actions="${node.id}"]` : `[data-row="${node.id}"]`, node.type === 'folder');
+      void actions().setDone(node.id, done);
+    },
+    offersCompleteHint: (node) => {
+      if (node.type !== 'folder' || node.done || !ctx.canMark(node)) return false;
+      const ids = sceneIds(node.children);
+      return ids.length > 0 && ids.every((id) => rows.get(id)?.done === true);
+    },
     trash: (node) => {
       setMenu(null);
       const name = ctx.titleOf(node);
@@ -197,11 +230,41 @@ export default function Binder({
           Add scene
         </button>
       </div>
+      {labels.length > 0 && (
+        <div className="binder-filter">
+          <label htmlFor="binder-filter">Show:</label>
+          <select id="binder-filter" value={filter ?? ''} onChange={(e) => setFilter(e.target.value || null)}>
+            <option value="">All</option>
+            {labels.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.title}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={onDragEnd}>
         <BinderList nodes={binder} parentId={null} ctx={ctx} />
       </DndContext>
       <BibleSection projectId={projectId} entries={bible} openBibleId={openBibleId} onAdded={onBibleAdded} />
       <p className="binder-total">{formatWords(total)}</p>
+      {labelTarget && (
+        <LabelDialogs
+          target={labelTarget}
+          labels={labels}
+          applied={findNode(binder, labelTarget.id) ? marksOf(findNode(binder, labelTarget.id)!.node).labels : []}
+          notes={(() => {
+            const n = findNode(binder, labelTarget.id)?.node;
+            return n?.type === 'folder' ? (n.labelNotes ?? {}) : {};
+          })()}
+          usage={usage}
+          onClose={() => {
+            const id = labelTarget.id;
+            setLabelTarget(null);
+            nav.current?.querySelector<HTMLElement>(`[data-actions="${id}"]`)?.focus();
+          }}
+        />
+      )}
       {confirm && (
         <ConfirmDialog
           title={confirm.title}

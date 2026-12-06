@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import Dexie from 'dexie';
 import { ProjectStore, StorageUnavailableError, NotFoundError, PlotLineNotFoundError, SceneNotFoundError, CellTooLongError } from './projectStore';
-import { createManifest, MAX_CELL_LENGTH, serializeManifest } from '../project/manifest';
+import { createManifest, labelsOf, MAX_CELL_LENGTH, serializeManifest } from '../project/manifest';
+import type { BinderNode } from '../project/types';
 import { parseSceneFile, readFrontMatter, serializeSceneFile } from '../project/sceneFile';
 import { parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { sceneIds } from '../project/binder';
@@ -1313,5 +1314,154 @@ describe('ProjectStore plot grid', () => {
     const { store } = await fresh();
     await expect(store.addPlotLine('zzzzzzzzzzzz', 'A')).rejects.toBeInstanceOf(NotFoundError);
     await expect(store.setBeatTemplate('zzzzzzzzzzzz', null)).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe('ProjectStore labels and complete marks', () => {
+  async function book() {
+    const { store, name } = await fresh();
+    const m = await store.createProject('P', 'novel');
+    const ch = await store.createFolder(m.id, null, 'Chapter one', 'chapter');
+    const s1 = await store.createScene(m.id, ch, 'One');
+    await store.writeScene(m.id, s1, 'Words of one.');
+    return { store, name, id: m.id, ch, s1: s1.id };
+  }
+  const folder = async (store: ProjectStore, id: string, folderId: string) =>
+    (await store.loadManifest(id)).binder.find((n) => n.id === folderId) as Extract<BinderNode, { type: 'folder' }>;
+  /** A book written before labels existed: no labels key. */
+  async function olderBook() {
+    const { store, id, ch, s1 } = await book();
+    const m = await store.loadManifest(id);
+    delete m.labels;
+    await store.saveManifest(id, m);
+    return { store, id, ch, s1 };
+  }
+
+  it('addLabel, renameLabel and setLabelColour each write once and say whether they wrote', async () => {
+    const { store, id } = await book();
+    const added = await store.addLabel(id, '  Ask Sam ', 'violet');
+    expect(added).toMatchObject({ title: 'Ask Sam', colour: 'violet' });
+    expect(added.id).toMatch(/^[a-z0-9]{12}$/);
+    expect((await store.addLabel(id, '   ')).title).toBe('New label');
+    expect(await store.renameLabel(id, added.id, ' Ask Anna ')).toBe(true);
+    expect(await store.renameLabel(id, added.id, 'Ask Anna')).toBe(false);
+    expect(await store.renameLabel(id, added.id, '  ')).toBe(false);
+    expect(await store.renameLabel(id, 'gone00000000', 'X')).toBe(false);
+    expect(await store.setLabelColour(id, added.id, 'teal')).toBe(true);
+    expect(await store.setLabelColour(id, added.id, 'teal')).toBe(false);
+    const labels = labelsOf(await store.loadManifest(id));
+    expect(labels.map((l) => l.title)).toEqual(['Needs review', 'Rework', 'Sent for proofreading', 'Ask Anna', 'New label']);
+    expect(labels.find((l) => l.id === added.id)!.colour).toBe('teal');
+  });
+
+  it('a new label takes the first colour no label has yet', async () => {
+    const { store, id } = await book();
+    expect((await store.addLabel(id, 'A')).colour).toBe('teal'); // starters are amber, red and blue
+    expect((await store.addLabel(id, 'B')).colour).toBe('violet');
+    expect((await store.addLabel(id, 'C')).colour).toBe('grey');
+    expect((await store.addLabel(id, 'D')).colour).toBe('grey');
+  });
+
+  it('an older book keeps its bytes until the first label change, which writes the starters with it', async () => {
+    const { store, id, ch } = await olderBook();
+    const before = (await store.listFiles(id)).find((f) => f.path === 'project.json')!.text;
+    await store.setLabel(id, ch, 'rework', true); // a folder mark does not need the list written
+    const m = await store.loadManifest(id);
+    expect('labels' in m).toBe(false);
+    expect(before).not.toContain('"labels"');
+    await store.renameLabel(id, 'rework', 'Redo');
+    expect((await store.loadManifest(id)).labels).toEqual([
+      { id: 'needs-review', title: 'Needs review', colour: 'amber' },
+      { id: 'rework', title: 'Redo', colour: 'red' },
+      { id: 'sent-for-proofreading', title: 'Sent for proofreading', colour: 'blue' },
+    ]);
+  });
+
+  it('a colour from a newer version stays in the file when another label changes', async () => {
+    const { store, id } = await book();
+    const m = await store.loadManifest(id);
+    await store.saveManifest(id, { ...m, labels: [...m.labels!, { id: 'x1', title: 'Odd', colour: 'fuchsia' as never }] });
+    await store.renameLabel(id, 'rework', 'Redo');
+    expect((await store.loadManifest(id)).labels!.at(-1)).toEqual({ id: 'x1', title: 'Odd', colour: 'fuchsia' });
+  });
+
+  it('setLabel and setDone mark a chapter in project.json, in the order applied, and write nothing when unchanged', async () => {
+    const { store, id, ch } = await book();
+    expect(await store.setLabel(id, ch, 'rework', true)).toBe(true);
+    expect(await store.setLabel(id, ch, 'needs-review', true)).toBe(true);
+    expect(await store.setLabel(id, ch, 'rework', true)).toBe(false);
+    expect(await store.setDone(id, ch, true)).toBe(true);
+    expect(await store.setDone(id, ch, true)).toBe(false);
+    expect(await folder(store, id, ch)).toMatchObject({ labels: ['rework', 'needs-review'], done: true });
+    await store.setLabel(id, ch, 'rework', false);
+    await store.setLabel(id, ch, 'needs-review', false);
+    await store.setDone(id, ch, false);
+    const f = await folder(store, id, ch);
+    expect('labels' in f || 'done' in f).toBe(false); // omitted when empty / not complete
+  });
+
+  it('setLabel and setDone mark a scene in its file, leaving its text and card alone', async () => {
+    const { store, id, s1 } = await book();
+    const before = await store.readScene(id, s1);
+    expect(await store.setLabel(id, s1, 'rework', true)).toBe(true);
+    expect(await store.setDone(id, s1, true)).toBe(true);
+    expect(await store.setDone(id, s1, true)).toBe(false);
+    const after = await store.readScene(id, s1);
+    expect(after.body).toBe('Words of one.');
+    expect(after.meta).toEqual({ ...before.meta, labels: ['rework'], done: true, updated: after.meta.updated });
+    expect((await store.sceneIndex(id)).find((e) => e.id === s1)).toMatchObject({ labels: ['rework'], done: true });
+  });
+
+  it('setLabel, setDone and setFolderLabelNote throw NotFoundError for a node that is gone, writing nothing', async () => {
+    const { store, id, s1 } = await book();
+    await store.trash(id, s1);
+    await expect(store.setLabel(id, s1, 'rework', true)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(store.setDone(id, 'gone00000000', true)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(store.setFolderLabelNote(id, 'gone00000000', 'rework', 'x')).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('setFolderLabelNote trims, removes an empty note, and keeps the note when the label is taken off', async () => {
+    const { store, id, ch } = await book();
+    await store.setLabel(id, ch, 'sent-for-proofreading', true);
+    expect(await store.setFolderLabelNote(id, ch, 'sent-for-proofreading', '  sent to Anna 3 March ')).toBe(true);
+    expect(await store.setFolderLabelNote(id, ch, 'sent-for-proofreading', 'sent to Anna 3 March')).toBe(false);
+    expect((await folder(store, id, ch)).labelNotes).toEqual({ 'sent-for-proofreading': 'sent to Anna 3 March' });
+    await store.setLabel(id, ch, 'sent-for-proofreading', false);
+    expect((await folder(store, id, ch)).labelNotes).toEqual({ 'sent-for-proofreading': 'sent to Anna 3 March' });
+    await store.setFolderLabelNote(id, ch, 'sent-for-proofreading', ' ');
+    expect('labelNotes' in (await folder(store, id, ch))).toBe(false);
+  });
+
+  it('removeLabel takes the label and its notes off every folder in the same write; scene files keep the id, not shown', async () => {
+    const { store, id, ch, s1 } = await book();
+    const sub = await store.createFolder(id, ch, 'Inner', 'chapter');
+    await store.setLabel(id, ch, 'rework', true);
+    await store.setLabel(id, sub, 'rework', true);
+    await store.setLabel(id, sub, 'needs-review', true);
+    await store.setFolderLabelNote(id, sub, 'rework', 'why');
+    await store.setLabel(id, s1, 'rework', true);
+    const rev = async () => (await store.syncSnapshot(id)).files.find((f) => f.path === 'project.json')!.localRev;
+    const r0 = await rev();
+    expect(await store.removeLabel(id, 'rework')).toBe(true);
+    expect(await rev()).toBe(r0 + 1);
+    const m = await store.loadManifest(id);
+    expect(labelsOf(m).map((l) => l.id)).toEqual(['needs-review', 'sent-for-proofreading']);
+    const top = m.binder[0] as Extract<BinderNode, { type: 'folder' }>;
+    expect('labels' in top).toBe(false);
+    const inner = top.children.find((c) => c.id === sub) as Extract<BinderNode, { type: 'folder' }>;
+    expect(inner.labels).toEqual(['needs-review']);
+    expect('labelNotes' in inner).toBe(false);
+    expect((await store.readScene(id, s1)).meta.labels).toEqual(['rework']);
+    expect(await store.removeLabel(id, 'rework')).toBe(false);
+  });
+
+  it('the scene index reads labels and done; a row written by an older version is read again from its file', async () => {
+    const { store, id, s1 } = await book();
+    await store.setLabel(id, s1, 'rework', true);
+    // An older version indexes the scene without the new fields.
+    await store.db.sceneIndex.update([id, s1], { labels: undefined, done: undefined });
+    const row = (await store.sceneIndex(id)).find((e) => e.id === s1)!;
+    expect(row).toMatchObject({ labels: ['rework'], done: false });
+    expect((await store.db.sceneIndex.get([id, s1]))!.labels).toEqual(['rework']);
   });
 });

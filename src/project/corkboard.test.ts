@@ -76,6 +76,25 @@ describe('groupHeading', () => {
   it('says “outline only” when there are no words', () => {
     expect(groupHeading(g[3]!)).toBe('Chapter 3 · C3 · 0 scenes · outline only');
   });
+  it('counts complete scenes once any scene is marked complete', () => {
+    const marked = corkGroups(make(), index.map((e) => (e.id === 's2' ? { ...e, done: true } : e)));
+    expect(groupHeading(marked[1]!)).toBe('Chapter 1 · C1 · 2 scenes · 30 words · 1 of 2 complete');
+    expect(groupHeading(marked[2]!)).toBe('Act 1 · A1 · 2 scenes · 70 words');
+  });
+});
+
+describe('marks on the corkboard', () => {
+  it('cards carry the scene’s labels and complete mark; groups carry their folder’s', () => {
+    const tree: BinderNode[] = [
+      { id: 'c', type: 'folder', title: 'C', level: 'chapter', labels: ['rework'], done: true, labelNotes: { rework: 'why' }, children: [s('a')] },
+    ];
+    const [g] = corkGroups(tree, [entry('a', 1, { labels: ['x'], done: true })]);
+    expect(g!.scenes[0]).toMatchObject({ labels: ['x'], done: true });
+    expect(g).toMatchObject({ labels: ['rework'], done: true, labelNotes: { rework: 'why' } });
+    const [plain] = corkGroups([f('d', 'chapter', [s('b')])], [entry('b', 1)]);
+    expect(plain!.scenes[0]).toMatchObject({ labels: [], done: false });
+    expect(plain).toMatchObject({ labels: [], done: false });
+  });
 });
 
 /** The scene ids of the whole tree, to check nothing is lost or doubled. */

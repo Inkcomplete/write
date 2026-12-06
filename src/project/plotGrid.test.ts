@@ -36,6 +36,13 @@ describe('plotRows', () => {
     ]);
   });
 
+  it('carries each scene’s labels and complete mark', () => {
+    const marked = index.map((e) => (e.id === 's1' ? { ...e, labels: ['rework'], done: true } : e));
+    const rows = plotRows(book(), marked);
+    expect(rows[1]).toMatchObject({ labels: ['rework'], done: true });
+    expect(rows[0]).toMatchObject({ labels: [], done: false });
+  });
+
   it('gives each scene a cell per plot line, empty when there is no note', () => {
     const m = book({ cells: { [cellKey('s1', 'p2')]: 'Kiss at the ford.' } });
     const rows = plotRows(m, index);

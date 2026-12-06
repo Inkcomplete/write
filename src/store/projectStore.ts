@@ -5,19 +5,33 @@ import {
   beatsOf,
   cellKey,
   createManifest,
+  labelsOf,
   MAX_CELL_LENGTH,
+  STARTER_LABELS,
   parseManifest,
   serializeManifest,
   splitCellKey,
 } from '../project/manifest';
 import type { BeatTemplate } from '../project/beats';
-import { findNode, insertNode, removeNode, sceneIds } from '../project/binder';
+import { findNode, insertNode, removeNode, sceneIds, updateFolder } from '../project/binder';
 import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { parseSceneFile, serializeSceneFile } from '../project/sceneFile';
 import { countWords } from '../project/wordCount';
 import { newId } from '../project/ids';
-import { BIBLE_TYPES } from '../project/types';
-import type { BibleMeta, BibleType, BinderNode, FolderLevel, Manifest, PlotLine, ProjectKind, SceneMeta, SceneStatus } from '../project/types';
+import { BIBLE_TYPES, LABEL_COLOURS } from '../project/types';
+import type {
+  BibleMeta,
+  BibleType,
+  BinderNode,
+  FolderLevel,
+  Label,
+  LabelColour,
+  Manifest,
+  PlotLine,
+  ProjectKind,
+  SceneMeta,
+  SceneStatus,
+} from '../project/types';
 
 export interface ProjectSummary {
   id: string;
@@ -33,6 +47,10 @@ export interface SceneIndexEntry {
   status: SceneStatus;
   pov: string;
   words: number;
+  /** Label ids from the scene file (always filled in by `sceneIndex`). */
+  labels?: string[];
+  /** The writer's complete mark (always filled in by `sceneIndex`). */
+  done?: boolean;
 }
 
 export type { ProviderId } from './db';
@@ -117,6 +135,30 @@ function sameTrashText(kept: string, text: string): boolean {
   return title && a.body === b.body && a.meta.type === b.meta.type && JSON.stringify(a.meta.aliases) === JSON.stringify(b.meta.aliases);
 }
 const now = () => new Date().toISOString();
+
+type FolderNode = Extract<BinderNode, { type: 'folder' }>;
+
+/** The folder with `key` set, or taken out when `value` is undefined (an empty mark is not written). */
+function withField<K extends 'labels' | 'done' | 'labelNotes'>(f: FolderNode, key: K, value: FolderNode[K] | undefined): FolderNode {
+  const next = { ...f };
+  if (value === undefined) delete next[key];
+  else next[key] = value;
+  return next;
+}
+
+/** The folder without label `id` and its note. */
+function withoutLabel(f: FolderNode, id: string): FolderNode {
+  let next = f;
+  if (f.labels?.includes(id)) {
+    const labels = f.labels.filter((l) => l !== id);
+    next = withField(next, 'labels', labels.length ? labels : undefined);
+  }
+  if (f.labelNotes && Object.hasOwn(f.labelNotes, id)) {
+    const { [id]: _gone, ...notes } = f.labelNotes;
+    next = withField(next, 'labelNotes', Object.keys(notes).length ? notes : undefined);
+  }
+  return next;
+}
 
 export class ProjectStore {
   readonly db: InkDb;
@@ -298,6 +340,151 @@ export class ProjectStore {
     });
   }
 
+  // ---- Labels and complete marks. The label list and folder marks live in project.json, a scene's
+  // marks in its own file; each change is one read-modify-write that says whether it wrote. ----
+
+  /** The book's label list as stored, the starters when the book has none yet (written on the first change). */
+  private static labelList(m: Manifest): Label[] {
+    return m.labels ?? STARTER_LABELS.map((l) => ({ ...l }));
+  }
+
+  /**
+   * Adds a label at the end of the list. The title is trimmed; an empty one becomes “New label”.
+   * Without a colour it takes the first colour no label has yet, else grey.
+   */
+  async addLabel(projectId: string, title = '', colour?: LabelColour): Promise<Label> {
+    const label: Label = { id: newId(), title: title.trim() || 'New label', colour: colour ?? 'grey' };
+    await this.updateManifest(projectId, (m) => {
+      const list = ProjectStore.labelList(m);
+      if (!colour) {
+        const used = new Set(labelsOf(m).map((l) => l.colour));
+        label.colour = LABEL_COLOURS.find((c) => !used.has(c)) ?? 'grey';
+      }
+      return { ...m, labels: [...list, label] };
+    });
+    return label;
+  }
+
+  /** Renames a label (trimmed). An empty title, or a label that is gone, changes nothing. */
+  async renameLabel(projectId: string, id: string, title: string): Promise<boolean> {
+    const name = title.trim();
+    return this.updateManifest(projectId, (m) => {
+      const list = ProjectStore.labelList(m);
+      if (!name || !list.some((l) => l.id === id && l.title !== name)) return m;
+      return { ...m, labels: list.map((l) => (l.id === id ? { ...l, title: name } : l)) };
+    });
+  }
+
+  /** Gives a label another colour; a label that is gone changes nothing. */
+  async setLabelColour(projectId: string, id: string, colour: LabelColour): Promise<boolean> {
+    return this.updateManifest(projectId, (m) => {
+      const list = ProjectStore.labelList(m);
+      if (!list.some((l) => l.id === id && l.colour !== colour)) return m;
+      return { ...m, labels: list.map((l) => (l.id === id ? { ...l, colour } : l)) };
+    });
+  }
+
+  /**
+   * Deletes a label and, in the same write, takes it and its notes off every folder. Scene files
+   * keep the id (it is no longer shown): rewriting them would race the open editor and sync, and
+   * the id comes back into view if a sync keeps the label.
+   */
+  async removeLabel(projectId: string, id: string): Promise<boolean> {
+    return this.updateManifest(projectId, (m) => {
+      const list = ProjectStore.labelList(m);
+      if (!list.some((l) => l.id === id)) return m;
+      const strip = (nodes: BinderNode[]): BinderNode[] =>
+        nodes.map((n) => (n.type === 'folder' ? withoutLabel({ ...n, children: strip(n.children) }, id) : n));
+      return { ...m, labels: list.filter((l) => l.id !== id), binder: strip(m.binder) };
+    });
+  }
+
+  /**
+   * Puts label `labelId` on a chapter or scene (`on`), or takes it off. A folder is marked in
+   * project.json, a scene in its own file (text and card untouched). Throws NotFoundError if the
+   * folder is not in the binder or the scene file is gone, writing nothing.
+   */
+  async setLabel(projectId: string, nodeId: string, labelId: string, on: boolean): Promise<boolean> {
+    const apply = (labels: string[] | undefined): string[] | undefined => {
+      const has = labels?.includes(labelId) ?? false;
+      if (has === on) return labels;
+      const next = on ? [...(labels ?? []), labelId] : labels!.filter((l) => l !== labelId);
+      return next;
+    };
+    return this.markNode(
+      projectId,
+      nodeId,
+      (f) => {
+        const labels = apply(f.labels);
+        return labels === f.labels ? f : withField(f, 'labels', labels!.length ? labels : undefined);
+      },
+      (meta) => {
+        const labels = apply(meta.labels);
+        return labels === meta.labels ? null : { labels: labels!.length ? labels : undefined };
+      },
+    );
+  }
+
+  /** Marks a chapter or scene complete or not complete (the writer's own mark, separate from status). As setLabel otherwise. */
+  async setDone(projectId: string, nodeId: string, done: boolean): Promise<boolean> {
+    return this.markNode(
+      projectId,
+      nodeId,
+      (f) => ((f.done === true) === done ? f : withField(f, 'done', done || undefined)),
+      (meta) => ((meta.done === true) === done ? null : { done: done || undefined }),
+    );
+  }
+
+  /** Sets the note for label `labelId` on folder `folderId` (trimmed; empty removes it). NotFoundError if the folder is gone. */
+  async setFolderLabelNote(projectId: string, folderId: string, labelId: string, text: string): Promise<boolean> {
+    const value = text.trim();
+    return this.updateManifest(projectId, (m) => {
+      if (findNode(m.binder, folderId)?.node.type !== 'folder') throw new NotFoundError(`Folder ${folderId} not found`);
+      const binder = updateFolder(m.binder, folderId, (f) => {
+        const notes = { ...f.labelNotes };
+        if ((notes[labelId] ?? '') === value) return f;
+        if (value) notes[labelId] = value;
+        else delete notes[labelId];
+        return withField(f, 'labelNotes', Object.keys(notes).length ? notes : undefined);
+      });
+      return binder === m.binder ? m : { ...m, binder };
+    });
+  }
+
+  /** A mark on a folder (in project.json) or on a scene (in its file). */
+  private async markNode(
+    projectId: string,
+    nodeId: string,
+    folder: (f: Extract<BinderNode, { type: 'folder' }>) => Extract<BinderNode, { type: 'folder' }>,
+    scene: (meta: SceneMeta) => Partial<SceneMeta> | null,
+  ): Promise<boolean> {
+    if (await this.db.files.get([projectId, manuscriptPath(nodeId)])) return this.updateScene(projectId, nodeId, scene);
+    return this.updateManifest(projectId, (m) => {
+      if (findNode(m.binder, nodeId)?.node.type !== 'folder') throw new NotFoundError(`Node ${nodeId} not found`);
+      const binder = updateFolder(m.binder, nodeId, folder);
+      return binder === m.binder ? m : { ...m, binder };
+    });
+  }
+
+  /**
+   * Read-modify-write of a scene's card in one transaction; `change` returns the fields to change,
+   * or null for none (nothing written). The text is written back as it is. NotFoundError if the file is gone.
+   */
+  private async updateScene(projectId: string, sceneId: string, change: (meta: SceneMeta) => Partial<SceneMeta> | null): Promise<boolean> {
+    return this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
+      const row = await this.db.files.get([projectId, manuscriptPath(sceneId)]);
+      if (!row) throw new NotFoundError(`Scene ${sceneId} not found`);
+      const { meta, body } = parseSceneFile(row.text);
+      const fields = change(meta);
+      if (!fields) return false;
+      const next: SceneMeta = { ...meta, ...fields, updated: now() };
+      for (const key of ['labels', 'done'] as const) if (next[key] === undefined) delete next[key];
+      await this.putFile(projectId, manuscriptPath(sceneId), serializeSceneFile(next, body));
+      await this.db.projects.update(projectId, { updated: next.updated });
+      return true;
+    });
+  }
+
   /** The paths of every file of a book, without reading their text. */
   async filePaths(projectId: string): Promise<string[]> {
     return (await this.db.files.where('projectId').equals(projectId).primaryKeys()).map((key) => key[1]);
@@ -377,9 +564,22 @@ export class ProjectStore {
     });
   }
 
+  /**
+   * The scene index of a book. A row written by an older version has no `labels` field: it is read
+   * again from its file, and stored, so labels and complete marks always show.
+   */
   async sceneIndex(projectId: string): Promise<SceneIndexEntry[]> {
-    const rows = await this.db.sceneIndex.where('projectId').equals(projectId).toArray();
-    return rows.map(({ projectId: _p, ...entry }) => entry);
+    let rows = await this.db.sceneIndex.where('projectId').equals(projectId).toArray();
+    if (rows.some((r) => r.labels === undefined)) {
+      await this.tx('rw', [this.db.files, this.db.sceneIndex], async () => {
+        for (const r of rows.filter((x) => x.labels === undefined)) {
+          const file = await this.db.files.get([projectId, manuscriptPath(r.id)]);
+          if (file) await this.indexScene(projectId, file.path, file.text);
+        }
+      });
+      rows = await this.db.sceneIndex.where('projectId').equals(projectId).toArray();
+    }
+    return rows.map(({ projectId: _p, ...entry }) => ({ ...entry, labels: entry.labels ?? [], done: entry.done ?? false }));
   }
 
   async trash(projectId: string, nodeId: string): Promise<void> {
@@ -866,6 +1066,8 @@ export class ProjectStore {
         status: meta.status,
         pov: meta.pov,
         words: countWords(body),
+        labels: meta.labels ?? [],
+        done: meta.done === true,
       };
       await this.db.sceneIndex.put(entry);
     }

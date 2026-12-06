@@ -185,7 +185,34 @@ let draftVersion = 0;
 export function useSceneDraft(projectId: string) {
   const scene = useProject((s) => s.scene);
   const openSceneId = useProject((s) => s.openSceneId);
-  return useDraft(projectId, scene, openSceneId, pendingSaveFor, (meta, body) => scheduleSave({ projectId, meta, body }));
+  const draft = useDraft(projectId, scene, openSceneId, pendingSaveFor, (meta, body) => scheduleSave({ projectId, meta, body }));
+  // Card changes made outside the scene card (a label or the complete mark, from the binder) go
+  // through this draft while it is open, so its next save cannot put the old card back (F43).
+  useLayoutEffect(() => {
+    const editor = { projectId, editMeta: draft.editMeta, metaOf: draft.metaOf };
+    openSceneEditor = editor;
+    return () => {
+      if (openSceneEditor === editor) openSceneEditor = null;
+    };
+  });
+  return draft;
+}
+
+let openSceneEditor: {
+  projectId: string;
+  editMeta(sceneId: string, change: (meta: SceneMeta) => Partial<SceneMeta> | null): void;
+  metaOf(sceneId: string): SceneMeta | null;
+} | null = null;
+
+/**
+ * Changes the card of scene `sceneId` through its draft, if it is the scene open in the editor
+ * (journalled and saved like the writer's own edits). Resolves false, changing nothing, otherwise.
+ */
+export function editOpenScene(projectId: string, sceneId: string, change: (meta: SceneMeta) => Partial<SceneMeta> | null): boolean {
+  const editor = openSceneEditor;
+  if (!editor || editor.projectId !== projectId || !editor.metaOf(sceneId)) return false;
+  editor.editMeta(sceneId, change);
+  return true;
 }
 
 /**

@@ -36,6 +36,19 @@
   --on-danger: #ffffff;
   --scrim: rgb(27 36 40 / 0.45);
   --shadow-pop: 0 6px 24px rgb(27 36 40 / 0.12), 0 1px 3px rgb(27 36 40 / 0.08);
+  /* Label pills: a tint with dark text of the same hue; every pair is at least 4.5:1 (labelColours.test.ts). */
+  --label-teal-bg: #d9efec;
+  --label-teal-fg: #0b4d4a;
+  --label-amber-bg: #fbecc8;
+  --label-amber-fg: #6b4700;
+  --label-red-bg: #fbe1de;
+  --label-red-fg: #8a1f19;
+  --label-blue-bg: #dde8fa;
+  --label-blue-fg: #1d4580;
+  --label-violet-bg: #ebe2f8;
+  --label-violet-fg: #55308a;
+  --label-grey-bg: #e6eaeb;
+  --label-grey-fg: #3b464b;
 
   /* Type */
   --sans: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -95,6 +108,18 @@
     --on-danger: #210b09;
     --scrim: rgb(0 0 0 / 0.6);
     --shadow-pop: 0 6px 24px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
+    --label-teal-bg: #143b39;
+    --label-teal-fg: #9de0d8;
+    --label-amber-bg: #3d3010;
+    --label-amber-fg: #f3d58a;
+    --label-red-bg: #44201d;
+    --label-red-fg: #ffb8af;
+    --label-blue-bg: #1b2e4a;
+    --label-blue-fg: #a9c8f5;
+    --label-violet-bg: #33244a;
+    --label-violet-fg: #d4bff5;
+    --label-grey-bg: #2a3336;
+    --label-grey-fg: #c9d2d4;
   }
 }
 
@@ -883,3 +908,79 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .plot-gap .plot-cell-btn.empty { color: var(--warn-fg); }
 /* Forced colours drop backgrounds and shadows: a dashed outline keeps the mark. */
 @media (forced-colors: active) { .plot-table td.plot-gap { outline: 2px dashed CanvasText; outline-offset: -3px; } }
+
+/* ---------- Labels and the complete mark ---------- */
+/* A pill always carries the label's name, so colour is never the only signal. */
+.label-pills { display: inline-flex; flex-wrap: wrap; gap: 4px; vertical-align: middle; }
+.label-pill {
+  display: inline-block;
+  max-width: 14em;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+.label-teal { background: var(--label-teal-bg); color: var(--label-teal-fg); }
+.label-amber { background: var(--label-amber-bg); color: var(--label-amber-fg); }
+.label-red { background: var(--label-red-bg); color: var(--label-red-fg); }
+.label-blue { background: var(--label-blue-bg); color: var(--label-blue-fg); }
+.label-violet { background: var(--label-violet-bg); color: var(--label-violet-fg); }
+.label-grey { background: var(--label-grey-bg); color: var(--label-grey-fg); }
+.complete-mark { display: inline-flex; vertical-align: -2px; color: var(--accent); }
+
+/* Binder rows: the title gives way first, then the pills, so the row never grows sideways. */
+.binder-row > a, .binder-folder { display: flex; align-items: center; gap: 6px; }
+/* Each pill shortens with its own ellipsis (its full name is in the row's name and its tooltip). */
+.row-title { flex: 0 1 auto; min-width: 4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.binder-row .label-pills { flex: 0 1 auto; min-width: 0; flex-wrap: nowrap; overflow: hidden; }
+.binder-row .label-pill { flex: 0 1 auto; min-width: 2.75em; max-width: 9em; }
+.binder-row .complete-mark { flex: none; }
+.binder-row.dimmed > a, .binder-row.dimmed > .binder-folder { color: var(--muted); font-weight: 400; }
+.binder-filter { display: flex; align-items: center; gap: 8px; padding: 0 10px; font-size: var(--text-sm); color: var(--fg-soft); }
+.binder-filter select { flex: 1; min-width: 0; min-height: 32px; }
+.row-hint {
+  display: block;
+  margin: 2px 0 4px 10px;
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--accent);
+  background: none;
+  border: 1px dashed var(--border-strong);
+}
+.row-hint:hover:not(:disabled) { color: var(--accent-strong); background: var(--hover); }
+
+/* Corkboard and plot grid */
+.cork-group h3 .label-pills { margin-left: 4px; }
+.cork-card > .label-pills { margin-top: -2px; }
+.plot-scene .label-pills { margin-top: 4px; display: flex; }
+
+/* The Labels… dialog, Manage labels and the scene card's labels */
+.label-choices, .label-rows, .card-labels ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.label-choice { display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; }
+.label-choice input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); }
+.label-choice .label-pill { font-size: var(--text-sm); line-height: 22px; max-width: 100%; }
+.label-note { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 6px 28px; font-size: var(--text-sm); color: var(--fg-soft); }
+.label-note input { min-height: 36px; padding: 0 8px; }
+.label-rows { gap: 10px; }
+.label-rows li { display: grid; grid-template-areas: 'swatch name colour remove'; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 8px; }
+.label-rows input { grid-area: name; min-width: 0; min-height: 36px; padding: 0 8px; }
+.label-rows select { grid-area: colour; min-height: 36px; }
+.label-rows button { grid-area: remove; min-height: 36px; padding: 0 12px; }
+.label-swatch { grid-area: swatch; width: 18px; height: 18px; border-radius: 50%; border: 2px solid currentColor; }
+@media (max-width: 520px) {
+  .label-rows li { grid-template-areas: 'swatch name name' '. colour remove'; grid-template-columns: auto 1fr auto; }
+}
+.label-manager { max-width: 480px; max-height: calc(100vh - 32px); overflow-y: auto; }
+.field-check label { display: flex; align-items: center; gap: 10px; min-height: 36px; font-weight: 500; }
+.field-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.card-labels { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.card-labels legend { padding: 0; margin-bottom: 6px; }
+.card-labels > button { align-self: flex-start; min-height: 36px; padding: 0 12px; }
