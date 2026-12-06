@@ -54,6 +54,9 @@ test('a section holds scenes (numbered 1.1.2) and a note page stays out of the n
 
   await page.reload();
   await expect(binder(page).getByRole('link', { name: 'Note page Dawn' })).toBeVisible();
+  // After the reload the book's total still leaves the note page's three words out.
+  await expect(binder(page).locator('.binder-total')).toHaveText('6 words');
+  await expect(binder(page).getByRole('button', { name: /^Untitled section/ })).toBeVisible();
 
   await page.getByRole('link', { name: /corkboard/i }).click();
   const river = page.getByRole('region', { name: /River/ });

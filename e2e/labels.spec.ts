@@ -73,3 +73,25 @@ test('labels and complete marks, set by keyboard, show in the binder, corkboard 
   await expect(row.getByRole('link', { name: 'Complete Dawn' })).toBeVisible();
   await expect(row.locator('.label-pill')).toHaveText('Check facts');
 });
+
+test('a chapter labelled “Needs review” by keyboard keeps its label after a reload, in the binder and on the corkboard', async ({ page }) => {
+  await book(page);
+  await binder(page).getByRole('button', { name: 'Actions for River' }).focus();
+  await page.keyboard.press('Enter');
+  await binder(page).getByRole('button', { name: 'Labels…' }).focus();
+  await page.keyboard.press('Enter');
+  const picker = page.getByRole('dialog', { name: 'Labels for “River”' });
+  await expect(picker.getByRole('checkbox', { name: 'Needs review' })).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(picker.getByRole('checkbox', { name: 'Needs review' })).toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(binder(page).getByRole('button', { name: 'Actions for River' })).toBeFocused();
+  await expect(binder(page).getByRole('button', { name: 'River Needs review' })).toBeVisible();
+
+  await page.reload();
+  await expect(binder(page).getByRole('button', { name: 'River Needs review' })).toBeVisible();
+  await expect(binder(page).getByRole('button', { name: 'Town', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: /corkboard/i }).click();
+  await expect(page.getByRole('region', { name: /River/ }).locator('.label-pill', { hasText: 'Needs review' })).toBeVisible();
+  await expect(page.getByRole('region', { name: /Town/ }).locator('.label-pill')).toHaveCount(0);
+});
