@@ -365,22 +365,37 @@ async function store(
   fileChanged();
 }
 
-
 /**
  * Creates or replaces the vault with a new data key; passkey wraps go. The rotation count goes on
- * from the key it replaces or the last removal, so it wins over older files on other devices. A
- * key waiting from another device stays waiting. The first key saved switches the assistant on.
+ * from the key it replaces or the last removal, so it wins over older files on other devices.
+ * Replacing a key this device had: it also goes above a key waiting from another device, which is
+ * dropped, so the new key reaches the other devices. A first key on this device leaves a waiting
+ * key waiting (the 'different' notice). The first key saved switches the assistant on.
  */
 export function setApiKey(apiKey: string, passphrase: string): Promise<void> {
   return change(async () => {
     const before = file;
-    const next = await createVault(apiKey, passphrase, rotationAbove(before?.rotation, removed));
+    const p = pending;
+    const replacesWaiting = !!before && !!p;
+    const rotation = replacesWaiting ? rotationAbove(before.rotation, removed, p.rotation) : rotationAbove(before?.rotation, removed);
+    const next = await createVault(apiKey, passphrase, rotation);
     // Entered afresh: the writer's choice for storage. Saved while another key waits: say so.
-    const beside = !before && pending ? pending.keyId : null;
-    await store(before, next, async () => {
-      await settingsDb.vault.put({ id: UPLOAD_OVER, value: next.file.keyId });
-      if (beside) await settingsDb.vault.put({ id: PENDING_BESIDE, value: beside });
-    });
+    const beside = !before && p ? p.keyId : null;
+    await store(
+      before,
+      next,
+      async () => {
+        await settingsDb.vault.put({ id: UPLOAD_OVER, value: next.file.keyId });
+        if (beside) await settingsDb.vault.put({ id: PENDING_BESIDE, value: beside });
+        if (replacesWaiting) await settingsDb.vault.bulkDelete([PENDING, PENDING_BESIDE]);
+      },
+      replacesWaiting ? p : undefined,
+    );
+    if (replacesWaiting) {
+      pending = null;
+      pendingBeside = null;
+      publish();
+    }
     if (beside) {
       pendingBeside = beside;
       publish();

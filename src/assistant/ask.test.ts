@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askFailureText, askParts, groupFindings, type Turn } from './ask';
+import { askFailureText, askParts, bookConfirmText, bookRecountText, groupFindings, type Turn } from './ask';
 
 const turn = (id: number, state: Turn['state']): Turn => ({ id, question: `Q${id}`, answer: `A${id}`, state, words: 1, sceneTitle: `S${id}` });
 
@@ -59,5 +59,22 @@ describe('askFailureText', () => {
     expect(askFailureText('too-long', true)).toBe(
       'This question, with the scene and the conversation so far, is too long for Claude. Clear the conversation and ask again.',
     );
+  });
+});
+
+describe('the cost sentence', () => {
+  const confirm = (send: number, withAnswer: number) =>
+    bookConfirmText({ words: 900, tokens: 1_500, model: 'claude-haiku-5-5', cost: { send, withAnswer } });
+
+  it('never says "less than $0.01" twice: a tiny book on a cheap model is less than $0.01 even with the answer', () => {
+    expect(confirm(0.0002, 0.004)).toMatch(/ It costs less than \$0\.01, even with the answer\.$/);
+    expect(bookRecountText({ tokens: 1_500, cost: { send: 0.0002, withAnswer: 0.004 } })).toMatch(
+      / It costs less than \$0\.01, even with the answer\.$/,
+    );
+  });
+
+  it('otherwise gives both figures', () => {
+    expect(confirm(0.004, 0.32)).toMatch(/ It costs less than \$0\.01 to send, up to \$0\.32 with the answer\.$/);
+    expect(confirm(0.56, 0.88)).toMatch(/ It costs about \$0\.56 to send, up to \$0\.88 with the answer\.$/);
   });
 });

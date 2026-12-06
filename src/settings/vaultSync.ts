@@ -19,7 +19,8 @@
 // 5. a lower rotation in storage (stale storage or a stale device wrote it) is overwritten;
 // 6. no vault.previous.json: the pending slot replaces it.
 // A damaged vault in storage is never applied, and overwritten only by the writer's choice (Keep
-// this device's key instead).
+// this device's key instead). A vault written by a newer version of the app is neither applied nor
+// ever overwritten: the writer is asked to update the app.
 import { STORAGE_MAX_ROTATION, isRotation, validateVaultFile, type VaultFile } from '../vault/crypto';
 import {
   applyRemovalFromElsewhere,
@@ -45,13 +46,16 @@ export interface VaultSyncOutcome {
   damaged: boolean;
   /** Its rotation, when that much could be read: "Keep this device's key instead" goes above it. */
   damagedRotation: number | null;
+  /** The vault in storage was written by a newer version of the app (shown while true). */
+  newer: boolean;
 }
 
 type RemoteVault =
   | { kind: 'missing' }
   | { kind: 'removed'; rotation: number }
   | { kind: 'file'; file: VaultFile }
-  | { kind: 'damaged'; rotation: number | null };
+  | { kind: 'damaged'; rotation: number | null }
+  | { kind: 'newer' };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -63,6 +67,8 @@ function readRemoteVault(text: string | null): RemoteVault {
   } catch {
     return { kind: 'damaged', rotation: null };
   }
+  // A newer app's file (or removal marker): not damaged, and never written over.
+  if (isObject(raw) && typeof raw.version === 'number' && raw.version > 1) return { kind: 'newer' };
   const fromStorage = (v: unknown): v is number => isRotation(v) && v <= STORAGE_MAX_ROTATION;
   const rotation = isObject(raw) && fromStorage(raw.rotation) ? raw.rotation : null;
   if (isObject(raw) && raw.version === 1 && typeof raw.removed === 'string' && !('secret' in raw)) {
@@ -122,8 +128,14 @@ const outcome = (result: VaultSyncOutcome['result'], notice?: string): VaultSync
   ...(notice ? { notice } : {}),
   damaged: false,
   damagedRotation: null,
+  newer: false,
 });
-const damaged = (rotation: number | null): VaultSyncOutcome => ({ result: 'same', damaged: true, damagedRotation: rotation });
+const damaged = (rotation: number | null): VaultSyncOutcome => ({
+  result: 'same',
+  damaged: true,
+  damagedRotation: rotation,
+  newer: false,
+});
 
 /** Brings this device's vault and vault.json in step, by the rules above. */
 export async function syncVaultFile(store: AppDataStore): Promise<VaultSyncOutcome> {
@@ -146,6 +158,10 @@ export async function syncVaultFile(store: AppDataStore): Promise<VaultSyncOutco
         return outcome('same');
       }
       return push();
+
+    case 'newer':
+      console.warn('The Claude key saved in your storage was made by a newer version of Inkcomplete; the one on this device is kept.');
+      return { ...outcome('same'), newer: true };
 
     case 'damaged':
       if (local.file && local.uploadOver === local.file.keyId) return push(); // the writer's choice

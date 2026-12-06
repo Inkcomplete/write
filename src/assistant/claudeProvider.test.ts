@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_DEEP_MODEL, DEFAULT_FAST_MODEL } from './defaults';
 import {
   APIConnectionError,
   APIConnectionTimeoutError,
@@ -181,6 +182,20 @@ describe('Claude provider', () => {
   it('fast requests carry it too, so an Opus model chosen for fast in settings is covered', async () => {
     await createClaudeProvider(deps).complete(req({ model: 'fast' }));
     expect(sent()).toMatchObject({ betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
+  });
+
+  it('requests to the default fast model (Haiku, which has no fallback) carry neither', async () => {
+    deps.loadSettings = vi.fn(async () => ({ models: { fast: DEFAULT_FAST_MODEL, deep: DEFAULT_DEEP_MODEL } })) as typeof deps.loadSettings;
+    await createClaudeProvider(deps).complete(req({ model: 'fast' }));
+    expect(sent().model).toBe(DEFAULT_FAST_MODEL);
+    expect(sent()).not.toHaveProperty('fallbacks');
+    expect(sent()).not.toHaveProperty('betas');
+    await createClaudeProvider(deps).complete(req({ model: 'deep' }));
+    expect(s.create.mock.calls[1][0]).toMatchObject({
+      model: DEFAULT_DEEP_MODEL,
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+    });
   });
 
   it('returns the text and the model that answered', async () => {

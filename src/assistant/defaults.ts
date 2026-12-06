@@ -6,6 +6,12 @@ export const DEFAULT_FAST_MODEL = 'claude-haiku-5-5';
 /** Notes and questions. */
 export const DEFAULT_DEEP_MODEL = 'claude-opus-5-5';
 
+/**
+ * Models with no server-side fallback: their requests carry neither the fallback beta nor
+ * `fallbacks` (it would do nothing). Any other model, the writer's own choice included, carries both.
+ */
+export const MODELS_WITHOUT_FALLBACK: ReadonlySet<string> = new Set([DEFAULT_FAST_MODEL]);
+
 /** `output_config.effort` per kind of request. */
 export const EFFORT = { fast: 'low', deep: 'medium' } as const;
 

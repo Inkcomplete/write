@@ -32,7 +32,7 @@ import {
   samePassphrase,
 } from '../vault/crypto';
 import { PasskeyCancelledError } from '../vault/passkey';
-import { DAMAGED_TEXT, dismissSettingsNotice, useSettingsSync } from '../settings/settingsSync';
+import { DAMAGED_TEXT, NEWER_TEXT, dismissSettingsNotice, useSettingsSync } from '../settings/settingsSync';
 
 const SAVE_FAILED = 'Could not save on this device.';
 const PASSKEY_ADDED = 'Passkey added. It can unlock your key on this device.';
@@ -460,7 +460,7 @@ function PendingKey({ hasKeyHere }: { hasKeyHere: boolean }) {
 
 /** The key in storage cannot be used: this device keeps its own, unless the writer replaces it there. */
 function DamagedRemote() {
-  const damaged = useSettingsSync((s) => s.damaged);
+  const damaged = useSettingsSync((s) => s.damaged && !s.newer);
   if (!damaged) return null;
   return (
     <div className="setting" role="group" aria-labelledby="damaged-key-text">
@@ -468,6 +468,12 @@ function DamagedRemote() {
       <KeepThisDevicesKey />
     </div>
   );
+}
+
+/** The key in storage was saved by a newer version of the app: nothing here may overwrite it. */
+function NewerRemote() {
+  const newer = useSettingsSync((s) => s.newer);
+  return newer ? <p className="storage-note">{NEWER_TEXT}</p> : null;
 }
 
 /** What happened to the key on another device (settings sync), until dismissed. */
@@ -535,6 +541,7 @@ export default function ApiKeySection() {
       <KeySyncNotice />
       <PendingKey hasKeyHere={state !== 'none'} />
       {state !== 'none' && pending === 'none' && <DamagedRemote />}
+      <NewerRemote />
       {state === 'none' || replacing ? (
         <KeyForm
           onSaved={() => {

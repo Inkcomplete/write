@@ -2,7 +2,7 @@
 // devices share one Google Drive (fakeDrive) or OneDrive (fakeGraph). A vault file from storage is
 // never adopted until this device has proved it opens; a different key waits as "pending".
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NOTICE_REMOVED, syncSettings, useSettingsSync } from './settingsSync';
+import { NEWER_TEXT, NOTICE_REMOVED, syncSettings, useSettingsSync } from './settingsSync';
 import { resetSettingsForTests, settingsDb } from './settings';
 import {
   PENDING_TEXT,
@@ -164,6 +164,31 @@ describe.each(backends)('vault sync through %s', (_name, backend) => {
       expect(await remoteFile()).toEqual(await savedVaultFile());
       expect(useSettingsSync.getState().damaged).toBe(false);
       expect(await getApiKey()).toBe(KEY);
+    });
+
+    it('a vault from a newer app version is never overwritten, even a key entered afresh, and the writer is told to update', async () => {
+      await setApiKey(KEY, PASS);
+      await sync();
+      for (const newer of [
+        { ...(await remoteFile()), version: 2, rotation: 0 },
+        { version: 3, removed: new Date().toISOString(), rotation: 0 },
+      ]) {
+        await putRemote(newer);
+        const text = await remoteText();
+        await setApiKey(OTHER_KEY, OTHER_PASS); // the writer's choice for storage, for a damaged vault
+        expect(await sync()).toBe('same');
+        expect(await remoteText()).toBe(text);
+        expect(await getApiKey()).toBe(OTHER_KEY);
+        expect(useSettingsSync.getState()).toMatchObject({ newer: true, damaged: false });
+      }
+      expect(NEWER_TEXT).toBe(
+        'The Claude key stored for your other devices was saved by a newer version of Inkcomplete, so this device keeps its own. Update the app to use it.',
+      );
+      // Once storage holds a vault this version can read again, the message goes.
+      await putRemote({ version: 1, removed: new Date().toISOString(), rotation: 0 });
+      await sync();
+      expect(await remoteFile()).toEqual(await savedVaultFile());
+      expect(useSettingsSync.getState().newer).toBe(false);
     });
 
     it('a forged removal marker with a huge rotation removes nothing', async () => {
@@ -406,6 +431,27 @@ describe.each(backends)('vault sync through %s', (_name, backend) => {
       );
       await sync();
       expect((await getVault()).pending).toBe('different');
+    });
+
+    it('a new key saved on a device that already has one goes above a key waiting from another device', async () => {
+      const { a, b } = await bothWithKey();
+      await to(a);
+      await changePassphrase(PASS, OTHER_PASS); // rotation 1
+      await sync();
+      await to(b);
+      await sync();
+      expect((await getVault()).pending).toBe('changed');
+      await setApiKey(OTHER_KEY, THIRD_PASS);
+      const saved = (await savedVaultFile())!;
+      expect(saved.rotation).toBe(2); // above both its own (0) and the waiting one (1)
+      expect(await getVault()).toMatchObject({ state: 'unlocked', pending: 'none' });
+      await sync();
+      expect(await remoteFile()).toEqual(saved);
+      await to(a);
+      await sync();
+      expect(await getVault()).toMatchObject({ pending: 'changed' });
+      await adoptPendingKey({ passphrase: THIRD_PASS });
+      expect(await getApiKey()).toBe(OTHER_KEY);
     });
 
     it('two devices that each saved a first key: the second to sync keeps its own and uploads nothing', async () => {

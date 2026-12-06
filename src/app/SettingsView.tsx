@@ -7,7 +7,14 @@ import { DEFAULT_DEEP_MODEL, DEFAULT_FAST_MODEL } from '../assistant/defaults';
 import { useUsage, useUsageCost } from '../assistant/usage';
 import { saveSettings, useSettings, type DeepPartial, type Settings } from '../settings/settings';
 import ApiKeySection from './ApiKeySection';
-import { FOLDER_SETTINGS_TEXT, REFUSED_TEXT, SETTINGS_SYNC_TEXT, useSettingsSync } from '../settings/settingsSync';
+import {
+  FOLDER_SETTINGS_TEXT,
+  REFUSED_TEXT,
+  SETTINGS_SYNC_TEXT,
+  followSettingsHere,
+  useSettingsSync,
+} from '../settings/settingsSync';
+import { getProvider } from '../storage/providers';
 import type { ProviderId } from '../store/projectStore';
 
 const SAVE_FAILED = 'Could not save on this device.';
@@ -121,6 +128,33 @@ function SettingsSyncNote({ projectId }: { projectId: string | null }) {
   return text ? <p className="storage-note">{text}</p> : null;
 }
 
+/**
+ * While the screen is open, settings and the encrypted key sync with the Google Drive or OneDrive
+ * the book is kept in (from the home screen: those the writer's books are kept in), so a key saved
+ * or removed here reaches storage without going back to a book.
+ */
+function useSettingsFollow(projectId: string | null): void {
+  useEffect(() => {
+    let live = true;
+    const stops: Array<() => void> = [];
+    void (async () => {
+      const store = getStore();
+      const ids = projectId ? [projectId] : (await store.listProjects()).map((p) => p.id);
+      const clouds = new Set<'gdrive' | 'onedrive'>();
+      for (const id of ids) {
+        const provider = (await store.getBinding(id))?.provider;
+        if (provider === 'gdrive' || provider === 'onedrive') clouds.add(provider);
+      }
+      if (!live) return;
+      for (const cloud of clouds) stops.push(followSettingsHere(getProvider(cloud)));
+    })().catch((e: unknown) => console.error(e));
+    return () => {
+      live = false;
+      for (const stop of stops) stop();
+    };
+  }, [projectId]);
+}
+
 const tokens = (n: number): string => `${n.toLocaleString('en-GB')} tokens`;
 
 /** This session's tokens, as the API reported them, and what they cost at list prices. Memory only. */
@@ -153,6 +187,7 @@ export default function SettingsView({ projectId }: { projectId: string | null }
   const [error, setError] = useState<string | null>(null);
   const [bookTitle, setBookTitle] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  useSettingsFollow(projectId);
 
   useEffect(() => heading.current?.focus(), []);
   useEffect(() => {

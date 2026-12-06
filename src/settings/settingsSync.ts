@@ -44,6 +44,8 @@ export const SETTINGS_SYNC_TEXT =
   'Settings follow you to your other devices through Google Drive or OneDrive. If you change the same setting on two devices, the latest change wins.';
 export const DAMAGED_TEXT =
   'The Claude key stored for your other devices could not be read, so this device keeps its own.';
+export const NEWER_TEXT =
+  'The Claude key stored for your other devices was saved by a newer version of Inkcomplete, so this device keeps its own. Update the app to use it.';
 export const FOLDER_SETTINGS_TEXT = 'Settings stay on this device with folder storage.';
 export const REFUSED_TEXT: Record<'gdrive' | 'onedrive', string> = {
   gdrive: 'Google Drive did not let Inkcomplete keep settings there, so they stay on this device.',
@@ -59,6 +61,8 @@ interface SettingsSyncState {
   damaged: boolean;
   /** That vault's rotation, if it could be read: keeping this device's key goes above it. */
   damagedRotation: number | null;
+  /** The vault in storage was written by a newer version of the app (NEWER_TEXT); never overwritten. */
+  newer: boolean;
 }
 
 export const useSettingsSync = create<SettingsSyncState>()(() => ({
@@ -66,6 +70,7 @@ export const useSettingsSync = create<SettingsSyncState>()(() => ({
   refused: null,
   damaged: false,
   damagedRotation: null,
+  newer: false,
 }));
 
 export function dismissSettingsNotice(): void {
@@ -112,6 +117,7 @@ async function syncOnce(store: AppDataStore): Promise<SettingsSyncResult> {
   useSettingsSync.setState({
     damaged: vault.damaged,
     damagedRotation: vault.damagedRotation,
+    newer: vault.newer,
     ...(vault.notice ? { notice: vault.notice } : {}),
   });
   if (settings === 'unsupported') return 'unsupported';
@@ -212,4 +218,17 @@ export function followSettings(provider: StorageProvider, passes: typeof onPassD
     stopSettings();
     stopVault();
   };
+}
+
+/**
+ * As followSettings, for the Settings screen, where no book is open and so no book sync runs: the
+ * storage counts as reached at once, so settings and the vault sync when the screen opens and
+ * after each change made there (a key saved or removed, a switch). Never asks for a sign-in;
+ * failures are only logged.
+ */
+export function followSettingsHere(provider: StorageProvider): () => void {
+  return followSettings(provider, (listener) => {
+    listener(provider, true);
+    return () => undefined;
+  });
 }

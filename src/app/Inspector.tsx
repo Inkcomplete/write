@@ -33,7 +33,8 @@ function withFacts(meta: SceneMeta, facts: string[], touched?: { text: string; i
 /**
  * The scene's facts as a list the writer can edit; every fact the writer types in is marked as
  * theirs. "Add fact" adds only a fact that is not blank and not already there. A fact emptied or
- * made to repeat another is removed when focus leaves the facts.
+ * made to repeat another is removed when focus leaves the facts for another part of the page (not
+ * when the writer switches to another window); a blank one is never saved (serializeSceneFile).
  */
 function Facts({ meta, onChange }: { meta: SceneMeta; onChange(change: FactsChange): void }) {
   const group = useRef<HTMLFieldSetElement>(null);
@@ -48,7 +49,7 @@ function Facts({ meta, onChange }: { meta: SceneMeta; onChange(change: FactsChan
   }, [focusIndex]);
   const { facts } = meta;
 
-  /** The facts with the "Add fact" text added, if it is a new fact. */
+  /** The facts with the "New fact" text added, if it is a new fact. */
   const withDraft = (): string[] => {
     const text = draft.trim();
     return text && !repeats(facts, text) ? [...facts, text] : facts;
@@ -73,6 +74,8 @@ function Facts({ meta, onChange }: { meta: SceneMeta; onChange(change: FactsChan
       ref={group}
       className="facts"
       onBlur={(e) => {
+        // Switching to another window blurs too; the writer has not left the facts.
+        if (!document.hasFocus()) return;
         if (!group.current?.contains(e.relatedTarget as Node | null)) leave();
       }}
     >
@@ -98,7 +101,7 @@ function Facts({ meta, onChange }: { meta: SceneMeta; onChange(change: FactsChan
               onMouseDown={keepFocus}
               onClick={() => {
                 onChange(withFacts(meta, facts.filter((_, j) => j !== i)));
-                // The next fact, else the one before, else "Add fact".
+                // The next fact, else the one before, else "New fact".
                 setFocusIndex(i < facts.length - 1 ? i : i - 1 >= 0 ? i - 1 : facts.length);
               }}
             >
@@ -110,14 +113,14 @@ function Facts({ meta, onChange }: { meta: SceneMeta; onChange(change: FactsChan
       <div className="facts-add">
         <input
           ref={addField}
-          aria-label="Add fact"
+          aria-label="New fact"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') add();
           }}
         />
-        <button type="button" onMouseDown={keepFocus} onClick={add}>
+        <button type="button" aria-label="Add fact" onMouseDown={keepFocus} onClick={add}>
           Add
         </button>
       </div>

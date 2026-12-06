@@ -18,10 +18,12 @@ import {
 } from '../vault/vault';
 import { createVault } from '../vault/crypto';
 import { fakePasskeys, TEST_API_KEY as KEY, TEST_PASSPHRASE as PASS } from '../vault/testing';
-import { DAMAGED_TEXT, NOTICE_REMOVED, SETTINGS_SYNC_TEXT, useSettingsSync } from '../settings/settingsSync';
+import { DAMAGED_TEXT, NEWER_TEXT, NOTICE_REMOVED, SETTINGS_SYNC_TEXT, useSettingsSync } from '../settings/settingsSync';
 import { getStore } from './store';
 import { addUsage, resetUsageForTests } from '../assistant/usage';
 import { act } from '@testing-library/react';
+import { setProviders } from '../storage/providers';
+import { MemoryProvider } from '../storage/memoryProvider';
 
 // Fast PBKDF2 for tests; crypto.iterations.test.ts checks the real count.
 vi.mock('../vault/params', () => ({ PBKDF2_ITERATIONS: 1000 }));
@@ -39,7 +41,7 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   location.hash = '';
-  useSettingsSync.setState({ notice: null, refused: null, damaged: false });
+  useSettingsSync.setState({ notice: null, refused: null, damaged: false, newer: false });
   vi.restoreAllMocks();
 });
 
@@ -479,7 +481,7 @@ describe('settings and other devices', () => {
   });
 
   it('the vault and settings sentences use straight apostrophes', () => {
-    const texts = [...Object.values(PENDING_TEXT), NOTICE_REMOVED, DAMAGED_TEXT, SETTINGS_SYNC_TEXT];
+    const texts = [...Object.values(PENDING_TEXT), NOTICE_REMOVED, DAMAGED_TEXT, NEWER_TEXT, SETTINGS_SYNC_TEXT];
     for (const text of texts) expect(text).not.toMatch(/[‘’]/);
   });
 
@@ -491,5 +493,84 @@ describe('settings and other devices', () => {
     expect(await card.findByText(DAMAGED_TEXT)).toBeVisible();
     expect(card.getByRole('button', { name: "Keep this device's key instead" })).toBeVisible();
     expect((await getVault()).pending).toBe('none');
+  });
+
+  it('a key in storage from a newer version of the app asks the writer to update, with nothing to overwrite it', async () => {
+    useSettingsSync.setState({ newer: true });
+    openApp('#/settings');
+    const card = within(await screen.findByRole('region', { name: 'Your Claude API key' }));
+    expect(await card.findByText(NEWER_TEXT)).toBeVisible();
+    expect(card.queryByRole('button', { name: "Keep this device's key instead" })).toBeNull();
+    cleanup();
+    await setApiKey(KEY, PASS);
+    useSettingsSync.setState({ newer: true, damaged: true });
+    openApp('#/settings');
+    const again = within(await screen.findByRole('region', { name: 'Your Claude API key' }));
+    expect(await again.findByText(NEWER_TEXT)).toBeVisible();
+    expect(again.queryByText(DAMAGED_TEXT)).toBeNull();
+    expect(again.queryByRole('button', { name: "Keep this device's key instead" })).toBeNull();
+  });
+});
+
+describe('settings reach storage while the Settings screen is open', () => {
+  afterEach(() => setProviders(null));
+
+  async function cloud(provider: 'gdrive' | 'onedrive' = 'gdrive') {
+    const storage = new MemoryProvider(new Map(), provider);
+    setProviders({ [provider]: storage });
+    await getStore().setBinding(pid, provider, { id: 'folder-1', title: 'The Salt Road' });
+    const remote = async (name: string) => {
+      const text = (await storage.appData!.readAppFile(name))?.text;
+      return text === undefined ? null : (JSON.parse(text) as Record<string, unknown>);
+    };
+    return remote;
+  }
+
+  async function enterKey(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(await screen.findByLabelText('Claude API key'), KEY);
+    await user.type(screen.getByLabelText('Passphrase'), PASS);
+    await user.type(screen.getByLabelText('Repeat passphrase'), PASS);
+    await user.click(screen.getByRole('button', { name: 'Save key' }));
+  }
+
+  it('a book’s Settings: syncs on open, and a saved key, a switch and a removed key reach storage without going back to the book', async () => {
+    const user = userEvent.setup();
+    const remote = await cloud('onedrive');
+    openApp(`#/p/${pid}/settings`);
+    await waitFor(async () => expect(await remote('settings.json')).not.toBeNull());
+    expect(await remote('vault.json')).toBeNull();
+
+    await enterKey(user);
+    await waitFor(async () => expect((await remote('vault.json'))?.wraps).toBeDefined());
+    expect(JSON.stringify(await remote('vault.json'))).not.toContain(KEY);
+
+    await user.click(screen.getByRole('checkbox', { name: 'Assistant off for this book' }));
+    await waitFor(async () =>
+      expect((await remote('settings.json'))?.perBook).toMatchObject({ [pid]: { assistantOff: true } }),
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Remove key' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove key' }));
+    await waitFor(async () => expect((await remote('vault.json'))?.removed).toBeDefined());
+    expect((await remote('vault.json'))?.wraps).toBeUndefined();
+  });
+
+  it('the home screen’s Settings syncs with the storage the writer’s books are kept in', async () => {
+    const user = userEvent.setup();
+    const remote = await cloud('gdrive');
+    openApp('#/settings');
+    await waitFor(async () => expect(await remote('settings.json')).not.toBeNull());
+    await enterKey(user);
+    await waitFor(async () => expect((await remote('vault.json'))?.wraps).toBeDefined());
+  });
+
+  it('a book kept on this device or in a folder syncs nothing', async () => {
+    const storage = new MemoryProvider(new Map(), 'gdrive');
+    const read = vi.spyOn(storage.appData!, 'readAppFile');
+    setProviders({ gdrive: storage });
+    openApp(`#/p/${pid}/settings`);
+    await screen.findByRole('heading', { level: 1, name: 'Settings' });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(read).not.toHaveBeenCalled();
   });
 });

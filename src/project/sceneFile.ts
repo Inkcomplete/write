@@ -44,7 +44,7 @@ export function parseSceneFile(text: string): { meta: SceneMeta; body: string } 
   meta.place = str(d.place);
   meta.wordTarget = typeof d.wordTarget === 'number' && Number.isFinite(d.wordTarget) ? d.wordTarget : null;
   meta.updated = str(d.updated);
-  meta.facts = Array.isArray(d.facts) ? d.facts.map((f) => str(f)) : [];
+  meta.facts = Array.isArray(d.facts) ? d.facts.map((f) => str(f)).filter((f) => f.trim() !== '') : [];
   // Missing in files from before writer-edited facts were tracked: none counts as edited.
   meta.factsEdited = Array.isArray(d.factsEdited)
     ? [...new Set(d.factsEdited.filter((f): f is string => typeof f === 'string' && meta.facts.includes(f)))]
@@ -55,8 +55,11 @@ export function parseSceneFile(text: string): { meta: SceneMeta; body: string } 
   return { meta, body: text.slice(m[0].length) };
 }
 
+/** A blank fact (one the writer is emptying to retype) is never written. */
 export function serializeSceneFile(meta: SceneMeta, body: string): string {
-  const { id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited, extra } = meta;
+  const { id, title, synopsis, status, pov, place, wordTarget, updated, extra } = meta;
+  const facts = meta.facts.filter((f) => f.trim() !== '');
+  const factsEdited = meta.factsEdited.filter((f) => f.trim() !== '');
   const front = { ...extra, id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited };
   return `---\n${stringify(front)}---\n${body}`;
 }

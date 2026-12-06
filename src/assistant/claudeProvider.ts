@@ -17,7 +17,7 @@ import type {
 } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 import { getApiKey, getVault } from '../vault/vault';
 import { loadSettings } from '../settings/settings';
-import { EFFORT } from './defaults';
+import { EFFORT, MODELS_WITHOUT_FALLBACK } from './defaults';
 import {
   AssistantUnavailable,
   abortError,
@@ -220,16 +220,16 @@ export function createClaudeProvider(deps: ClaudeDeps = defaultDeps): AssistantP
   }
 
   async function params(req: AssistantRequest): Promise<MessageCreateParamsNonStreaming> {
+    const model = await modelId(deps, req.model);
     return {
-      model: await modelId(deps, req.model),
+      model,
       max_tokens: req.maxTokens,
       system: system(req),
       messages: messages(req),
       output_config: outputConfig(req),
-      // On every request, so a model chosen in settings is covered whatever its kind; a model
-      // without fallback support simply runs alone.
-      betas: [FALLBACK_BETA],
-      fallbacks: 'default',
+      // By model, not by kind, so a model chosen in settings is covered whatever its slot; only
+      // models known to have no fallback (the default Haiku) go without.
+      ...(MODELS_WITHOUT_FALLBACK.has(model) ? {} : { betas: [FALLBACK_BETA], fallbacks: 'default' as const }),
     };
   }
 

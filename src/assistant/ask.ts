@@ -71,9 +71,13 @@ export function bookTooLargeText(tokens: number): string {
 
 const dollars = (x: number): string => (x < 0.01 ? 'less than $0.01' : `about $${x.toFixed(2)}`);
 
-/** "It costs about $x to send, up to $y with the answer." — empty when the model has no price. */
+/**
+ * "It costs about $x to send, up to $y with the answer." ("It costs less than $0.01, even with the
+ * answer." when both are that small) — empty when the model has no price.
+ */
 function costText(cost: { send: number; withAnswer: number } | null): string {
   if (!cost) return '';
+  if (cost.withAnswer < 0.01) return ' It costs less than $0.01, even with the answer.';
   return ` It costs ${dollars(cost.send)} to send, up to ${dollars(cost.withAnswer).replace(/^about /, '')} with the answer.`;
 }
 
