@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshStore, addScene } from './testing';
 import { loadBookScripts } from './bookScripts';
 import { scheduleSave } from './autosave';
-import type { ProjectStore } from '../store/projectStore';
+import { NotFoundError, type ProjectStore } from '../store/projectStore';
 
 let store: ProjectStore;
 beforeEach(async () => {
@@ -34,5 +34,24 @@ describe('loadBookScripts', () => {
     scheduleSave({ projectId: pid, meta, body: 'INT. DOCK - NIGHT\n\nTyped just now.', kind: 'script' });
     const { scripts } = await loadBookScripts(pid);
     expect(texts(scripts)).toEqual(['INT. DOCK - NIGHT\nTyped just now.']);
+  });
+
+  // (Task 6 review M3) the export must never go out with a scene silently missing
+  it('fails when a scene cannot be read, rather than leave it out', async () => {
+    const pid = (await store.createProject('Harbour Lights', 'screenplay')).id;
+    await addScene(store, pid, null, 'a', 'INT. DOCK - NIGHT');
+    const b = await addScene(store, pid, null, 'b', 'INT. OFFICE - DAY');
+    const read = store.readScene.bind(store);
+    vi.spyOn(store, 'readScene').mockImplementation((p, id) => (id === b ? Promise.reject(new Error('IndexedDB broke')) : read(p, id)));
+    await expect(loadBookScripts(pid)).rejects.toThrow('IndexedDB broke');
+  });
+
+  it('leaves out a scene deleted since the binder was read', async () => {
+    const pid = (await store.createProject('Harbour Lights', 'screenplay')).id;
+    await addScene(store, pid, null, 'a', 'INT. DOCK - NIGHT');
+    const b = await addScene(store, pid, null, 'b', 'INT. OFFICE - DAY');
+    const read = store.readScene.bind(store);
+    vi.spyOn(store, 'readScene').mockImplementation((p, id) => (id === b ? Promise.reject(new NotFoundError('gone')) : read(p, id)));
+    expect(texts((await loadBookScripts(pid)).scripts)).toEqual(['INT. DOCK - NIGHT']);
   });
 });
