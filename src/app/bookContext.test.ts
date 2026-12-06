@@ -6,7 +6,7 @@ import { addScene, freshStore } from './testing';
 import { useProject } from './useProject';
 import { getStore } from './store';
 import { scheduleSave, flushPendingSave } from './autosave';
-import { askContext, bookContext, wholeBookInput, bibleNames } from './bookContext';
+import { askContext, bookContext, wholeBookInput, bibleNames, currentBibleNames } from './bookContext';
 import { estimateWholeBook } from '../assistant/context';
 import { resetSettingsForTests, saveSettings } from '../settings/settings';
 import type { ProjectStore } from '../store/projectStore';
@@ -96,5 +96,22 @@ describe('the bible in the context', () => {
     expect(bibleNames(useProject.getState().bible).sort()).toEqual(
       ['Grey', 'Grey Quay', 'Mira', 'Mirabel', 'Quay', 'Thorne'].sort(),
     );
+  });
+
+  it('of a longer name only its capitalised words of four letters or more, so “the” in a title stays fixable', () => {
+    const names = bibleNames([
+      { title: 'The Salt Road', aliases: ['the ferryman', 'Lord of the Marsh'] },
+      { title: 'Will', aliases: ['hope'] },
+    ]);
+    expect(names.sort()).toEqual(['Lord', 'Lord of the Marsh', 'Marsh', 'Road', 'Salt', 'The Salt Road', 'Will', 'hope', 'the ferryman'].sort());
+  });
+
+  it('a rename waiting for its save already counts as a name', () => {
+    const meta = useProject.getState().bible.find((b) => b.title === 'Thorne')!;
+    scheduleSave({ kind: 'bible', projectId: pid, meta: { ...meta, title: 'Thornfield', aliases: ['Old Thorn'] }, body: '' });
+    const names = currentBibleNames(pid);
+    expect(names).toContain('Thornfield');
+    expect(names).toContain('Old Thorn');
+    expect(names).not.toContain('Thorne');
   });
 });

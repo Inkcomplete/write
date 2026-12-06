@@ -360,6 +360,7 @@ describe('Check the whole book', () => {
     const confirm = await confirmGroup();
     // Every word sent: the scenes' headings, titles and synopses as well as their text.
     expect(confirm).toHaveTextContent('about 35 words');
+    expect(confirm).not.toHaveTextContent('story bible');
     expect(confirm).toHaveTextContent(/about [\d,]+ tokens \(estimated\)/);
     expect(confirm).toHaveTextContent(DEFAULT_DEEP_MODEL);
     expect(confirm).toHaveTextContent(/(about \$[\d.]+|less than \$0\.01) to send, up to \$0\.3\d with the answer\./);
@@ -522,6 +523,7 @@ describe('the story bible in questions and the whole-book check', () => {
     await user.click(ask().getByRole('button', { name: 'Check the whole book' }));
     const confirm = await ask().findByRole('group', { name: /This sends the whole book to Claude/ });
     expect(confirm).toHaveTextContent(/about (?!35 )\d+ words/); // more than the scenes alone
+    expect(confirm).toHaveTextContent('This sends the whole book to Claude (claude-opus-5-5), with your story bible: about');
     await user.click(within(confirm).getByRole('button', { name: 'Send the whole book' }));
     await ask().findByText('Claude found nothing to point out in this book.');
     for (const sent of [fake.counted[0]!, fake.requests[0]!]) {

@@ -28,7 +28,7 @@ beforeEach(async () => {
   const store = await freshStore();
   pid = (await store.createProject('The Salt Road', 'novel')).id;
   sceneId = await addScene(store, pid, null, 'High tide', 'The tide rose.');
-  for (const [title, aliases] of [['Mirabel', ['Mira']], ['Grey Quay', []]] as const) {
+  for (const [title, aliases] of [['Mirabel', ['Mira']], ['The Salt Road', ['ferryman']]] as const) {
     const meta = { ...(await store.createBibleEntry(pid, 'character', title)), aliases: [...aliases] };
     await store.writeBibleEntry(pid, meta, 'Someone.');
   }
@@ -56,19 +56,20 @@ const answer = (...fixes: Array<[string, string]>) => ({
 });
 
 describe('fix as you type in the book', () => {
-  it('leaves names, aliases and each word of a two-word name alone, and still fixes a plain slip', async () => {
-    fake.script(answer(['Mirabell', 'Mirabel'], ['Mirra', 'Mira'], ['Gray Quay', 'Grey Quay'], ['Quey', 'Quay'], ['teh', 'the']));
+  it('leaves a name, an alias and a capitalised word of a title alone, and still fixes teh and the like', async () => {
+    // Lower-case, mid-sentence slips, which the capital rule alone would allow: only the story
+    // bible's names keep them (an alias "ferryman", the word "Salt" of "The Salt Road").
+    fake.script(answer(['ferrymann', 'ferryman'], ['slat', 'salt'], ['teh', 'the'], ['adn', 'and']));
     openApp(bookHref(pid, sceneId));
     const { box, editor } = await findEditor();
     act(() => {
       box.focus();
       editor.commands.setTextSelection(editor.state.doc.content.size - 1);
-      editor.commands.insertContent(' Mirabell and Mirra reached Gray Quay and Quey, teh end.');
+      editor.commands.insertContent(' The ferrymann hauled slat adn rope, teh end.');
       editor.commands.splitBlock();
       editor.commands.insertContent('Next.');
     });
     await waitFor(() => expect(editor.getText()).toContain('the end.'));
-    const text = editor.getText();
-    expect(text).toContain('Mirabell and Mirra reached Gray Quay and Quey, the end.');
+    expect(editor.getText()).toContain('The ferrymann hauled slat and rope, the end.');
   });
 });

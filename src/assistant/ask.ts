@@ -82,8 +82,15 @@ function costText(cost: { send: number; withAnswer: number } | null): string {
 }
 
 /** What the writer is asked before the whole book is sent: an estimate made on this device. */
-export function bookConfirmText(c: { words: number; tokens: number; model: string; cost: { send: number; withAnswer: number } | null }): string {
-  return `This sends the whole book to Claude (${c.model}): about ${n(c.words)} words, about ${n(c.tokens)} tokens (estimated).${costText(c.cost)}`;
+export function bookConfirmText(c: {
+  words: number;
+  tokens: number;
+  model: string;
+  cost: { send: number; withAnswer: number } | null;
+  /** The story bible goes too. */
+  bible?: boolean;
+}): string {
+  return `This sends the whole book to Claude (${c.model})${c.bible ? ', with your story bible' : ''}: about ${n(c.words)} words, about ${n(c.tokens)} tokens (estimated).${costText(c.cost)}`;
 }
 
 /** Asked again when Claude's exact count is well above the estimate the writer agreed to. */

@@ -113,6 +113,17 @@ describe('notes in the book', () => {
     expect(fake.requests[0]!.stable.join('\n')).not.toContain('harbour clerk');
   });
 
+  it('reads no bible entry while Notes is off', async () => {
+    const meta = await getStore().createBibleEntry(pid, 'character', 'Mara');
+    await getStore().writeBibleEntry(pid, meta, 'The ferrywoman.');
+    await saveSettings({ assistant: { notes: 'off' } });
+    const read = vi.spyOn(getStore(), 'readBibleEntry');
+    await openNotes();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(fake.requests).toHaveLength(0);
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it('notes are per device and are not written to the scene file, the journal or the word count', async () => {
     fake.script(answer([eyes]));
     const { user } = await openNotes();

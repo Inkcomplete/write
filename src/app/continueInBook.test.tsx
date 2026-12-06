@@ -188,4 +188,17 @@ describe('continue with the story bible', () => {
     expect(stable).toContain('## Mirabel\nThe ferrywoman.');
     expect(stable).not.toContain('harbour clerk');
   });
+
+  it('reads no bible entry while Continue is off, or the book’s assistant is off', async () => {
+    const meta = await getStore().createBibleEntry(pid, 'character', 'Mirabel');
+    await getStore().writeBibleEntry(pid, meta, 'The ferrywoman.');
+    const read = vi.spyOn(getStore(), 'readBibleEntry');
+    await saveSettings({ assistant: { continue: 'off' } });
+    await typeAtEndOfScene(' Then Mirabel');
+    await new Promise((r) => setTimeout(r, 150));
+    await saveSettings({ assistant: { continue: 'on' }, perBook: { [pid]: { assistantOff: true } } });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(fake.requests).toHaveLength(0);
+    expect(read).not.toHaveBeenCalled();
+  });
 });

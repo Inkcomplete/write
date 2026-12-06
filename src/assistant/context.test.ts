@@ -184,6 +184,41 @@ describe('buildContext', () => {
     expect(buildContext(input({ bible: [mara, { ...others[0]!, text: 'Edited.' }] })).stable).toEqual(base.stable);
   });
 
+  it('a different set of named entries leaves the other-scenes block byte-identical', () => {
+    const bible: BibleEntry[] = [
+      { name: 'Mara', aliases: [], text: 'The ferrywoman.' },
+      { name: 'Joss', aliases: [], text: 'The clerk.' },
+    ];
+    const withBody = (extra: string) =>
+      input({ bible, scenes: input().scenes.map((s) => (s.meta.id === 's3' ? { ...s, body: extra } : s)) });
+    const a = buildContext(withBody('Mara.'));
+    const b = buildContext(withBody('Joss.'));
+    expect(a.stable).toHaveLength(2);
+    expect(b.stable[0]).toBe(a.stable[0]);
+    expect(b.stable[1]).not.toBe(a.stable[1]);
+  });
+
+  it('matches a name typed with a curly or a straight apostrophe, and its possessive', () => {
+    const bible: BibleEntry[] = [{ name: 'O\u2019Neil', aliases: [], text: 'The harbourmaster.' }];
+    for (const said of ["O'Neil came.", 'O\u2019Neil came.', 'It was O\u2019Neil\u2019s boat.']) {
+      const scenes = input().scenes.map((s) => (s.meta.id === 's3' ? { ...s, body: said } : s));
+      expect(joined(buildContext(input({ bible, scenes })))).toContain('The harbourmaster.');
+    }
+  });
+
+  it('keeps the named entries within the limit: nearest the end of the scene first, each whole or left out', () => {
+    const big = (n: number) => `Entry ${n}. ${'word '.repeat(2000)}`; // about 2,500 tokens each
+    const bible: BibleEntry[] = ['Ann', 'Ben', 'Cal', 'Dee'].map((name, i) => ({ name, aliases: [], text: big(i) }));
+    const scenes = input().scenes.map((s) => (s.meta.id === 's3' ? { ...s, body: 'Ann, Ben, Cal and Dee.' } : s));
+    const stable = buildContext(input({ bible, scenes })).stable.join('\n');
+    // 6,000 tokens fits two. Dee and Cal are mentioned last, so they stay.
+    expect(stable).toContain('## Dee');
+    expect(stable).toContain('## Cal');
+    expect(stable).not.toContain('## Ben');
+    expect(stable).not.toContain('## Ann');
+    expect(stable).toContain(big(3).trim()); // whole, not cut
+  });
+
   it('stable is the same whatever order the scenes and bible entries arrive in, and ignores dates, ids and unknown keys', () => {
     const bible: BibleEntry[] = [
       { name: 'Mara', aliases: ['the ferrywoman'], text: 'A.' },

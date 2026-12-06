@@ -45,9 +45,20 @@ export function bibleNames(bible: readonly Pick<BibleMeta, 'title' | 'aliases'>[
     const whole = name.trim();
     if (!whole) continue;
     names.add(whole);
-    for (const word of whole.split(/[^\p{L}\p{N}'’]+/u)) if (word) names.add(word);
+    // Of a longer name, only its capitalised words of four letters or more ("The Salt Road":
+    // Salt, Road), so "the", "of" and "and" in a title do not stop their own typos being fixed.
+    for (const word of whole.split(/[^\p{L}\p{N}'’]+/u)) {
+      if (word.length > 3 && /^\p{Lu}/u.test(word)) names.add(word);
+    }
   }
   return [...names];
+}
+
+/** The names the typo fixer protects now: the index, with entries that have an unsaved edit as edited. */
+export function currentBibleNames(projectId: string): string[] {
+  return bibleNames(
+    useProject.getState().bible.map((b) => pendingBibleSaveFor(projectId, b.id)?.meta ?? b),
+  );
 }
 
 export function bookContext(projectId: string, sceneId: string): ContextLoader {

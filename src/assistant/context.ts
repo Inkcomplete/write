@@ -5,6 +5,8 @@
 import { sceneIds } from '../project/binder';
 import type { Manifest, SceneMeta } from '../project/types';
 import { CONTEXT_TEXT as T } from './prompts';
+import { BIBLE_LIMITS } from './defaults';
+import { estimateTokens } from './estimateTokens';
 
 export interface ContextScene {
   meta: SceneMeta;
@@ -73,10 +75,33 @@ const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\
  * Whether `name` appears in `text` as a whole word (not inside a longer word), ignoring case and
  * the Unicode form either was typed in. `text` must already be NFC.
  */
-function mentions(text: string, name: string): boolean {
-  const n = name.normalize('NFC').trim();
-  if (!n) return false;
-  return new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(n)}(?![\\p{L}\\p{N}_])`, 'iu').test(text);
+const straight = (s: string): string => s.replace(/[\u2018\u2019\u02BC]/g, "'");
+
+/** Where `name` last appears in `text` as a whole word (curly and straight apostrophes alike), or -1. */
+function lastMention(text: string, name: string): number {
+  const n = straight(name.normalize('NFC').trim());
+  if (!n) return -1;
+  const re = new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(n)}(?![\\p{L}\\p{N}_])`, 'giu');
+  let at = -1;
+  for (const m of text.matchAll(re)) at = m.index;
+  return at;
+}
+
+/**
+ * The named entries that fit BIBLE_LIMITS: those mentioned nearest the end of the scene first
+ * (then by name), each whole or not at all. The block is still ordered by `bibleBlock`.
+ */
+function withinLimit(found: { e: BibleEntry; at: number }[]): BibleEntry[] {
+  const ranked = [...found].sort((a, b) => b.at - a.at || byCodePoint(a.e.name, b.e.name) || byCodePoint(a.e.text, b.e.text));
+  const kept: BibleEntry[] = [];
+  let used = 0;
+  for (const { e } of ranked) {
+    const cost = estimateTokens([bibleBlock('', [e]).join('')]);
+    if (used + cost > BIBLE_LIMITS.maxTokens) continue;
+    used += cost;
+    kept.push(e);
+  }
+  return kept;
 }
 
 /**
@@ -90,8 +115,13 @@ export function buildContext(input: ContextInput): { stable: string[]; scene: st
   if (!current) throw new Error('The scene being written is not in the manuscript.');
   const { meta, body = '' } = current;
 
-  const said = `${meta.title}\n${meta.synopsis}\n${body}`.normalize('NFC');
-  const named = input.bible.filter((e) => [e.name, ...e.aliases].some((n) => mentions(said, n)));
+  const said = straight(`${meta.title}\n${meta.synopsis}\n${body}`.normalize('NFC'));
+  const named = withinLimit(
+    input.bible.flatMap((e) => {
+      const at = Math.max(...[e.name, ...e.aliases].map((n) => lastMention(said, n)));
+      return at < 0 ? [] : [{ e, at }];
+    }),
+  );
 
   const cards = ordered.map(({ position, scene }) =>
     scene === current ? T.currentHere : cardLines(position, scene.meta).join('\n'),
