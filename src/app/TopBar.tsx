@@ -1,7 +1,7 @@
 import { ExportButton, ImportManuscript } from './ImportExport';
 import BrandMark from './BrandMark';
 import SyncStatus from './SyncStatus';
-import { storageHref } from './router';
+import { settingsHref, storageHref } from './router';
 
 export default function TopBar({ title, projectId }: { title: string; projectId: string }) {
   return (
@@ -18,6 +18,9 @@ export default function TopBar({ title, projectId }: { title: string; projectId:
         <ImportManuscript projectId={projectId} />
         <a href={storageHref(projectId)} className="button-link">
           Storage
+        </a>
+        <a href={settingsHref(projectId)} className="button-link">
+          Settings
         </a>
         <SyncStatus projectId={projectId} />
       </div>

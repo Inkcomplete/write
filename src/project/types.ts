@@ -31,7 +31,10 @@ export interface SceneMeta {
   place: string;
   wordTarget: number | null;
   updated: string;
+  /** Short facts the scene establishes (names, looks, places), shown on the card and sent to the assistant. */
   facts: string[];
+  /** The facts the writer added or edited; the assistant never replaces these. */
+  factsEdited: string[];
   /** Unknown front-matter keys, preserved on round trip. */
   extra?: Record<string, unknown>;
 }

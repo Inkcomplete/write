@@ -1,10 +1,10 @@
 # For you to check
 
-Inkcomplete's tests use stand-ins for Google Drive, OneDrive and the browser's folder picker, because they cannot sign in to real accounts. The checks below are the ones that need you, your accounts and your devices. They are in order of importance: the first ones stop people using Inkcomplete at all if they fail, the later ones would cause annoyance. Together they take about half an hour.
+Inkcomplete's tests use stand-ins for Google Drive, OneDrive and the browser's folder picker, because they cannot sign in to real accounts. The checks below are the ones that need you, your accounts and your devices. They are in order of importance: the first ones stop people using Inkcomplete at all if they fail, the later ones would cause annoyance. Together they take about half an hour, plus about 40 minutes for section 7 (the Claude assistant).
 
 Use a test book with two or three short scenes, not your real manuscript. If a check does not do what it says, note what you saw (the exact words on screen help most) and open an issue at https://github.com/Inkcomplete/write/issues. In every case your writing stays safe on the device.
 
-Last updated: 5 December 2026.
+Last updated: 6 December 2026.
 
 ## 1. Settings on GitHub and Microsoft (5 minutes)
 
@@ -68,9 +68,59 @@ Do this after check 1 (the return page). Use a personal Microsoft account first.
 
 - [ ] Open the storage screen and the conflict screen on a phone, and on a computer with the device set to dark mode. **Should happen:** everything is readable, nothing is cut off, and the buttons are easy to press.
 
+## 7. The Claude assistant (step 3)
+
+These need a real Claude API key (from console.anthropic.com), and some need a second device or a passkey. Use a test book with two or three short scenes. Use a key with a small spending limit set at Anthropic, because the checks send real requests. Nothing here can lose your writing: every change the assistant makes is one undo step.
+
+- [ ] **Shared web address (an owner decision, nothing to click).** Every GitHub Pages site under the Inkcomplete account shares the address `inkcomplete.github.io`. Another site published there could read this app's browser storage (your books and the remembered, encrypted key) and ask for the passkey. **Should be true:** this account holds only this one site, or you have moved the app to a custom domain. If not, do one of the two before real writers use the assistant.
+
+- [ ] **Save a key.** On https://inkcomplete.github.io/write/, open a test book, choose **Settings**, paste your key under **Claude API key**, choose a passphrase of at least 12 characters twice, and choose **Save key**. **Should happen:** the screen says "Key saved · ends in ••••" and the last four characters of your key. The three switches (Fix spelling and typos, Continue my sentence, Notes on my scene) are all **On**. In the browser's developer tools, Application tab, look at IndexedDB and Local storage for this site: your key must not appear in plain text anywhere.
+
+- [ ] **Both models answer.** Type a paragraph with a plain slip such as "teh" in the middle of a sentence, and pause for two seconds. **Should happen:** the slip is fixed (the fast model, `claude-haiku-5-5`). Then choose the **Assistant** tab, then **Check this scene**. **Should happen:** notes appear, or "Claude has no new notes on this scene." (the deep model, `claude-opus-5-5`). If either shows "Claude could not be reached. Trying again shortly." for more than a minute, note the exact words: the model name may not be available to your key.
+
+- [ ] **Where the key goes.** With the Network tab open, filter for `anthropic`. **Should happen:** requests go to `https://api.anthropic.com/v1/messages` and nowhere else at Anthropic; the key is in a request header (the SDK in this build sends it as `Authorization: Bearer …`; the older name is `x-api-key`; either is fine), never in the address. Requests to the deep model (`claude-opus-5-5`) also carry `anthropic-beta: server-side-fallback-2026-07-01` and `"fallbacks": "default"` in the body. Requests to the default fast model (`claude-haiku-5-5`) carry neither, because it has no fallback; a model you type in Settings carries both. Token counts (`count_tokens`) carry neither. No request leaves before you saved a key.
+
+- [ ] **Fixes.** Type "teh cat" at the end of a paragraph and stop. **Should happen:** within a few seconds it becomes "the cat", the Assistant tab lists the fix under **Fixes**, and Ctrl+Z (⌘Z) brings back "teh cat". Choose **Ask me first** in Settings and repeat: the fix is only suggested, with **Accept** and **Dismiss**.
+
+- [ ] **Continue.** Type half a sentence and stop for two seconds. **Should happen:** a short grey continuation appears; **Tab** accepts it; any other key makes it go away; **Ctrl+Enter** (⌘Enter) asks again at once. Reload the page after accepting: the sentence is still there.
+
+- [ ] **Continue on a long scene is not empty.** Paste about 5,000 words into one scene, put the cursor at the very end and stop for two seconds, three times over (type a word in between). **Should happen:** a grey sentence appears each time. The fast model thinks before it answers and its thinking counts against the answer's limit (2,000 tokens); if nothing ever appears on a long scene but the usage counter goes up, note it.
+
+- [ ] **Notes and facts.** Write 300 or more characters of new text in a scene, wait 20 seconds. **Should happen:** a note or two appear under **Notes** (or "Claude has no new notes on this scene."), and the scene card's **Facts** list may fill with short facts. A note with a suggestion has **Apply**; Ctrl+Z undoes it.
+
+- [ ] **Ask Claude.** In the Assistant tab, type a question about the scene and choose **Ask**. **Should happen:** the answer streams in; the manuscript is not changed; **Stop** ends the answer early; "About N words sent with this question." appears under it. Ask a second question that refers to the first ("and who else is there?"): the answer should make sense of it.
+
+- [ ] **Check the whole book.** Choose **Check the whole book**. **Should happen:** a confirmation first, with a size and a price marked "(estimated)", and nothing sent yet (check the Network tab: no request to Anthropic until you choose **Send the whole book**). After you choose it, findings are listed per scene, with links. Try **Stop checking** once on a second run.
+
+- [ ] **The usage counter.** After the checks above, open **Settings** and look at **Usage this session**. **Should happen:** the numbers are close to what Anthropic's console shows for the same requests (console.anthropic.com, Usage), and the cost is about the same. Note any large gap; a gap on declined or stopped requests is the thing to look for (see the table below).
+
+- [ ] **Cached tokens.** In a book with several scenes that have synopses, choose **Check this scene** twice within five minutes without changing anything. **Should happen:** after the second check, **Read from cache** in **Usage this session** has gone up. If it stays at 0 tokens, the shared part may be below the model's minimum length for caching; try a book with more scenes, and note it if it still stays at 0.
+
+- [ ] **Wrong key and offline.** Replace the key with a made-up one (**Replace key**) and type a slip. **Should happen:** the Assistant tab says "Your API key was not accepted. Check it in Settings." and no raw error appears. Put the real key back. Then turn the network off: "You are offline. The assistant will be back when you are." Typing is never held up in either case.
+
+- [ ] **This device remembers the key (an owner decision).** With the key saved, reload the page, or close the browser and open it again. **Should happen:** the key works with no passphrase typed ("Key saved · ends in ••••"). Then choose **Forget on this device** and reload: "Key saved · locked on this device", and the passphrase or a passkey is needed. There is no setting to make it ask every time; if you want one, that is a change to make.
+
+- [ ] **A passkey (needs a device with a passkey that supports the PRF extension, for example Chrome with a recent phone, security key or Windows Hello).** The end-to-end tests cover this with Chromium's virtual authenticator; this check is for a real one. In Settings, with the key unlocked, choose **Also use a passkey on this device** and approve it. Choose **Forget on this device**, reload, and unlock with the passkey instead of the passphrase. **Should happen:** it unlocks. If the device cannot do this, the button does not appear, which is fine; note which browser and device.
+
+- [ ] **Passkey edge cases.** (1) Cancel the system's passkey prompt when adding: **Should happen:** "The passkey was not added." and the key still works. (2) Cancel it when unlocking: "The passkey was not used. You can unlock with your passphrase instead." (3) On a device whose passkey does not return the PRF result when it is made, the browser may ask a second time to finish; note whether it does and whether it works. (4) Use a passkey that belongs to another key or was removed by a passphrase change: "That passkey cannot unlock your key. Your passphrase still works." (5) In Safari and Firefox, note whether **Also use a passkey on this device** appears at all. (6) With a passkey that syncs (for example in Google Password Manager or iCloud Keychain), add it on one device, then on the second device, after taking the waiting key with the passphrase, try **Use a passkey**: note whether it opens there.
+
+- [ ] **A second device.** Keep the test book in Google Drive (section 3) or OneDrive (section 4), on a device where the key is saved. The key reaches your storage while the book or **Settings** is open; wait a few seconds after saving it before closing the tab. On the other device, open the book from storage and choose **Settings**. **Should happen:** "A Claude key from another device is waiting. Enter its passphrase to use it here." A wrong passphrase says "That passphrase did not unlock your key." and writing still works; the right one says "Key saved", and fixes work with no key typed. Then change the passphrase on the first device (**Change passphrase**): on the second, the pending text appears again and needs the new passphrase once; passkeys have to be added again there. A book kept only in a folder or a zip never carries the key. Finally choose **Remove key** on the first device, stay on **Settings** for a few seconds, and close the tab without going back to the book (do not reload the page first: after a reload Settings does not sign in, so the removal waits until the book next syncs): on the second device, after reopening the book, "Your Claude key was removed on another device, so it has been removed here too. You can add it again in Settings." Settings changes may take up to five minutes to reach a device that already has the book open.
+
+- [ ] **The hidden app folder refused.** At your Google account (Security, Your connections to third-party apps and services), remove Inkcomplete's access, then sign in again from a Drive book and untick the permission for the hidden app folder (only the "files Inkcomplete creates" box stays ticked). **Should happen:** books still save to Drive, and **Settings** for that book says "Google Drive did not let Inkcomplete keep settings there, so they stay on this device." Sign in again with both boxes ticked to put it back.
+
+- [ ] **Firefox and Safari.** Repeat "Save a key", "Fixes", "Continue" and "Ask Claude" in Firefox and in Safari on a computer. **Should happen:** the same. Calls from the browser to Anthropic need Anthropic to allow it (it does for keys used this way); if a request is blocked, note the browser and the words on screen.
+
+- [ ] **Accept and Dismiss on iOS Safari.** On an iPhone or iPad (no keyboard attached), choose **Suggest the next sentence** in the Assistant tab. **Should happen:** a grey sentence appears with **Accept** and **Dismiss** buttons just under the text; **Accept** puts it in, and the keyboard and cursor stay where they were. If tapping the button makes the keyboard drop or the cursor move, note it.
+
+- [ ] **The Assistant tab on a phone.** On a phone (about 390 px wide), in portrait, and in dark mode if the phone uses it, open a scene and its **Assistant** tab. **Should happen:** **Fixes**, **Notes** and **Ask Claude** fit the width with no text cut off or overlapping, buttons can be tapped, and the text is readable in dark mode. Take a screenshot if not.
+
+- [ ] **Work and school keys and limits.** If your key has a low rate limit, send a few questions quickly. **Should happen:** "You have reached your Claude usage limit for now." appears in the Assistant tab, and typing is not held up.
+
+- [ ] **The flaky end-to-end test.** `e2e/sync.spec.ts:198` failed once in one full run of the end-to-end tests and passed on every rerun; the cause is not established. It is a test of two devices syncing, not of the assistant. If it fails for you, rerun it alone three times (`npx playwright test e2e/sync.spec.ts:198`) and note what you see.
+
 ## Appendix: details written from memory (developer detail)
 
-The Google and Microsoft documentation could not be reached while Inkcomplete's storage code was written, so the details below were written from memory. Each one is exercised by the checks above. If a check fails, start here. The full tables are in the task reports for this step.
+The Google and Microsoft documentation could not be reached while Inkcomplete's storage code was written, so the details below were written from memory. Each one is exercised by the checks above. If a check fails, start here. The full tables are in the task reports for each step.
 
 | Service | Detail assumed | Most likely to matter in check |
 |---|---|---|
@@ -94,3 +144,17 @@ The Google and Microsoft documentation could not be reached while Inkcomplete's 
 | Microsoft Graph | Errors `{error:{code,message}}`; 429 and 503 with `Retry-After` in seconds (readable through CORS or not; the code falls back to 1, 2, 4, 8 s); 507 `quotaLimitReached`; 403 for a missing permission (work or school accounts without app folders), which the app shows as a plain final message, not as "sign in again" | 4 (work or school) |
 | Microsoft Graph | `Files.ReadWrite.AppFolder` works for work and school OneDrive as well as personal | 4 (work or school) |
 | Folder | A folder handle kept in the browser's database survives a reload, and Chrome asks for permission again (or keeps it) | 5 |
+| Claude API | Model ids `claude-haiku-5-5` and `claude-opus-5-5` answer from the browser; `dangerouslyAllowBrowser` requests are accepted (CORS) | 7 (both models answer) |
+| Claude API | `fallbacks: "default"` with the beta `server-side-fallback-2026-07-01` is accepted on the deep model; multi-turn `messages` with plain string content work alongside it | 7 (both models answer, Ask) |
+| Claude API | `output_config.format` (JSON schema) works with `effort: "low"` on the fast model; a schema may leave a property out of `required` (the optional note suggestion); `enum` and `type: "integer"` are accepted | 7 (fixes, notes, whole book) |
+| Claude API | `count_tokens` accepts `output_config.format` and is free and rate-limited apart from messages | 7 (whole book) |
+| Claude API | Billing of declined fallback attempts (`usage.iterations`) and of requests the writer stopped or that were thrown away; the app counts what the API reported by the time the request ended | 7 (usage counter) |
+| Claude API | Haiku's higher price above 100,000 prompt tokens: whether "prompt" means input plus cache reads and writes (assumed) or input alone | 7 (usage counter, long book) |
+| Claude API | Cache prices: Opus read $0.20 per million (from the reference), write $5 per million assumed; Haiku read $0.01 and write $0.125 assumed (0.1 and 1.25 times input). A second identical request reports cached tokens (needs a stable start above the model's minimum cacheable length) | 7 (usage counter) |
+| Claude API | Opus context window 1 million tokens (basis of the 900,000-token whole-book limit) | 7 (whole book) |
+| Claude API | The key is sent as `Authorization: Bearer` by the SDK version in this build (the earlier reports said `x-api-key`) | 7 (where the key goes) |
+| Claude API | The fast model may think before answering even at `effort: "low"`, and thinking counts against `max_tokens`, so continuations allow 2,000 tokens; the app stops the stream once the first sentence is complete. An over-long prompt comes back as a context-window stop, not a 400 error | 7 (continue, long scene) |
+| Claude API | Requests to `claude-haiku-5-5` without `fallbacks` and without the fallback beta are accepted as before | 7 (both models answer) |
+| Passkey | PRF extension: `extensions.prf = { eval: { first } }` at creation and sign-in, result `prf.results.first` (32 bytes); `PublicKeyCredential.getClientCapabilities()` with `"extension:prf"`; cancellation is `NotAllowedError`; the relying-party id is the host name `inkcomplete.github.io` | 7 (passkey) |
+| Google Drive | Hidden app folder: `spaces=appDataFolder` to list, `'appDataFolder' in parents` in queries, `parents: ['appDataFolder']` on create, get and update by id; a refusal without `drive.appdata` is a 403 | 7 (second device) |
+| Microsoft Graph | `/me/drive/special/approot:/settings.json` (and `vault.json`) read returns 404 when absent; create with `conflictBehavior=fail` answers 409 when it exists; update with `If-Match` answers 412 when stale | 7 (second device) |

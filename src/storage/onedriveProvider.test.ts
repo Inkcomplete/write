@@ -3,6 +3,7 @@ import { GraphError, OneDriveProvider } from './onedriveProvider';
 import { providerContract } from './providerContract';
 import { GRAPH, fakeGraph, type FakeGraph, type FakeGraphItem } from './testing/fakeGraph';
 import {
+  AppDataUnavailableError,
   AuthRequiredError,
   ConflictError,
   FileMissingError,
@@ -67,7 +68,7 @@ providerContract('onedrive', async () => {
     b: make(),
     deleteProject: async (ref) => graph.remove(ref.id),
   };
-});
+}, { appData: true });
 
 describe('OneDriveProvider', () => {
   it('has the onedrive id and is connected only after connect(), which alone signs in interactively', async () => {
@@ -381,5 +382,28 @@ describe('the download link', () => {
     await provider.write(project, 'manuscript/a.md', 'text', null);
     expect((await provider.read(project, 'manuscript/a.md')).text).toBe('text');
     expect(fetched.filter((u) => u.startsWith('http:'))).toEqual([]);
+  });
+});
+
+describe('OneDriveProvider app files', () => {
+  it('keeps them at the root of the app folder, where they never count as books', async () => {
+    const { graph, provider, project } = await connected();
+    await provider.appData.writeAppFile('settings.json', '{"version":1}', null);
+    expect(child(graph, graph.approotId(), 'settings.json')?.content).not.toBeNull();
+    expect(await provider.listProjects()).toEqual([project]);
+  });
+
+  it('an update sends If-Match, so OneDrive itself refuses a stale one', async () => {
+    const { graph, provider } = await connected();
+    const first = await provider.appData.writeAppFile('vault.json', 'v1', null);
+    await provider.appData.writeAppFile('vault.json', 'v2', first.revision);
+    const puts = graph.requests.filter((r) => r.method === 'PUT' && r.url.includes('/content'));
+    expect(puts.at(-1)?.ifMatch).toBe(first.revision);
+  });
+
+  it('a 403 for an app file is AppDataUnavailableError', async () => {
+    const { graph, provider } = await connected();
+    graph.failWith(403, 1, undefined, 'accessDenied');
+    await expect(provider.appData.readAppFile('settings.json')).rejects.toBeInstanceOf(AppDataUnavailableError);
   });
 });

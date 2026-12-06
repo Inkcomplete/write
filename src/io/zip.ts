@@ -6,6 +6,8 @@ import { newId } from '../project/ids';
 import type { BinderNode, SceneMeta } from '../project/types';
 
 const MANIFEST_PATH = 'project.json';
+/** The writer's settings, beside the book (never the API key: no vault file goes in a zip). */
+const SETTINGS_PATH = 'settings.json';
 const ID_RE = /^[a-z0-9]{12}$/;
 const IMPORTABLE_RE = /^(manuscript|bible|trash)\/([a-z0-9]{12})\.(md|fountain)$/;
 const MAX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024;
@@ -24,14 +26,18 @@ function decodeText(data: Uint8Array): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
 
-/** Zips every file of a project (project.json first). Only path and text are exported, never store bookkeeping. */
-export async function exportZip(store: ProjectStore, projectId: string): Promise<Uint8Array> {
+/**
+ * Zips every file of a project (project.json first). Only path and text are exported, never store
+ * bookkeeping. `settings` (the settings JSON) is added as settings.json, so it travels with the book.
+ */
+export async function exportZip(store: ProjectStore, projectId: string, settings?: string): Promise<Uint8Array> {
   await store.loadManifest(projectId); // throws NotFoundError for an unknown project
   const files = (await store.listFiles(projectId)).sort((a, b) =>
     a.path === MANIFEST_PATH ? -1 : b.path === MANIFEST_PATH ? 1 : a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
   );
   const entries: Record<string, Uint8Array> = {};
   for (const { path, text } of files) entries[path] = strToU8(text);
+  if (settings !== undefined) entries[SETTINGS_PATH] = strToU8(settings);
   return zipSync(entries);
 }
 
@@ -68,7 +74,8 @@ function wrapperPrefix(names: string[]): string {
   return real.every((n) => n.includes('/') && n.split('/')[0] === first) ? `${first}/` : '';
 }
 
-function readZip(bytes: Uint8Array): Map<string, string> {
+/** The book's files by path, and settings.json (null when absent) apart from them. */
+function readZip(bytes: Uint8Array): { files: Map<string, string>; settings: string | null } {
   // Pass 1: read only the zip directory, enforcing limits on declared sizes before anything is inflated.
   const names: string[] = [];
   let total = 0;
@@ -92,7 +99,7 @@ function readZip(bytes: Uint8Array): Map<string, string> {
   for (const name of names) {
     if (!name.startsWith(prefix)) continue;
     const path = name.slice(prefix.length);
-    if (path === MANIFEST_PATH || IMPORTABLE_RE.test(path)) wanted.set(name, path);
+    if (path === MANIFEST_PATH || path === SETTINGS_PATH || IMPORTABLE_RE.test(path)) wanted.set(name, path);
   }
 
   // Pass 2: inflate only the entries we import.
@@ -103,13 +110,39 @@ function readZip(bytes: Uint8Array): Map<string, string> {
     throw new InvalidProjectError('Zip file is corrupt');
   }
   const files = new Map<string, string>();
-  for (const [name, data] of Object.entries(raw)) files.set(wanted.get(name)!, decodeText(data));
-  return files;
+  let settings: string | null = null;
+  for (const [name, data] of Object.entries(raw)) {
+    const path = wanted.get(name)!;
+    if (path !== SETTINGS_PATH) files.set(path, decodeText(data));
+    else {
+      try {
+        settings = decodeText(data);
+      } catch {
+        // Unreadable settings never stop the book from opening.
+      }
+    }
+  }
+  return { files, settings };
+}
+
+/** The settings.json a zip carries, or null. Throws InvalidProjectError if it is not a readable zip. */
+export function settingsInZip(bytes: Uint8Array): string | null {
+  return readZip(bytes).settings;
+}
+
+/** The id the book had where the zip was made, or null if the zip has no readable project.json. */
+export function bookIdInZip(bytes: Uint8Array): string | null {
+  try {
+    const text = readZip(bytes).files.get(MANIFEST_PATH);
+    return text === undefined ? null : parseManifest(text).id;
+  } catch {
+    return null;
+  }
 }
 
 /** Imports a project zip as a new project and returns its new id. Creates nothing if the zip is invalid. */
 export async function importZip(store: ProjectStore, bytes: Uint8Array): Promise<string> {
-  const files = readZip(bytes);
+  const { files } = readZip(bytes);
 
   const manifestText = files.get(MANIFEST_PATH);
   if (manifestText === undefined) throw new InvalidProjectError('project.json is missing');
@@ -137,7 +170,7 @@ export async function importZip(store: ProjectStore, bytes: Uint8Array): Promise
     if (files.has(path)) continue;
     const meta: SceneMeta = {
       id, title: '', synopsis: '', status: 'to-write', pov: '', place: '', wordTarget: null,
-      updated: new Date().toISOString(), facts: [],
+      updated: new Date().toISOString(), facts: [], factsEdited: [],
     };
     toWrite.push({ path, text: serializeSceneFile(meta, '') });
   }

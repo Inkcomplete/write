@@ -72,8 +72,12 @@ function parseEntry(raw: string | null, sceneId: string): Entry | null {
     (m.wordTarget === null || typeof m.wordTarget === 'number') &&
     Array.isArray(m.facts) &&
     m.facts.every(isString) &&
+    // Absent in entries written before writer-edited facts were tracked.
+    (m.factsEdited === undefined || (Array.isArray(m.factsEdited) && m.factsEdited.every(isString))) &&
     (m.extra === undefined || (typeof m.extra === 'object' && m.extra !== null));
-  return valid ? { meta: meta as SceneMeta, body, at, token, ...(duringWrite ? { duringWrite } : {}) } : null;
+  if (!valid) return null;
+  const read = { ...(meta as SceneMeta), factsEdited: (m.factsEdited as string[] | undefined) ?? [] };
+  return { meta: read, body, at, token, ...(duringWrite ? { duringWrite } : {}) };
 }
 
 /** The seq of an entry written by this tab, or null for another tab's entry. */
@@ -191,7 +195,7 @@ async function recoverEntry(store: ProjectStore, key: string): Promise<boolean> 
       const stored = await store.readScene(projectId!, sceneId!);
       const newer = Date.parse(entry.at) > Date.parse(stored.meta.updated);
       const card = (m: SceneMeta) =>
-        JSON.stringify([m.title, m.synopsis, m.status, m.pov, m.place, m.wordTarget, m.facts]);
+        JSON.stringify([m.title, m.synopsis, m.status, m.pov, m.place, m.wordTarget, m.facts, m.factsEdited]);
       const differs = entry.body !== stored.body || card(entry.meta) !== card(stored.meta);
       if (newer || (entry.duringWrite && differs)) {
         await store.writeScene(projectId!, entry.meta, entry.body);

@@ -121,6 +121,23 @@ test('a book written on device A opens on device B with the same text', async ({
   await expect(b.page.getByLabel('Scene text')).toHaveText('Nobody spoke at the ford.');
 });
 
+test('settings chosen on device A reach device B through the Drive app-data folder', async ({ google }) => {
+  const a = await google.device('A');
+  const b = await google.device('B');
+  await newBook(a.page, 'The Salt Road');
+  await a.page.getByRole('link', { name: 'Settings' }).click();
+  await a.page.getByRole('radio', { name: 'Ask me first' }).click(); // saved, then shown as checked
+  await expect(a.page.getByRole('radio', { name: 'Ask me first' })).toBeChecked();
+  await a.page.getByRole('link', { name: 'Back to the book' }).click();
+  await linkToDrive(a.page);
+  await expect.poll(() => google.appFile('settings.json')).toContain('"fix":"ask"');
+  expect(google.bookFolders().map((f) => f.name)).toEqual(['The Salt Road']);
+
+  await openFromDrive(b.page, 'The Salt Road');
+  await b.page.getByRole('link', { name: 'Settings' }).click();
+  await expect(b.page.getByRole('radio', { name: 'Ask me first' })).toBeChecked();
+});
+
 test('no request leaves the app before Drive is chosen', async ({ google }) => {
   const a = await google.device('A');
   const page = a.page;
@@ -487,6 +504,8 @@ test('B typing in the scene when A’s change arrives keeps both texts as a choi
   await expect(b.page.getByLabel('Scene text')).toHaveText('Base. From B. More B.');
   await b.page.reload();
   await expect(b.page.getByLabel('Scene text')).toHaveText('Base. From B. More B.');
+  // After a reload the status reads "Saving…" (not a button) until the first pass has run.
+  await expect(status(b.page)).toHaveText('Needs your attention');
   await status(b.page).click();
   await expect(b.page.getByRole('region', { name: 'This device' })).toContainText('More B.');
   await expect(b.page.getByRole('region', { name: 'Other device' })).toContainText('From A.');

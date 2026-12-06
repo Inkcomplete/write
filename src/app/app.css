@@ -312,6 +312,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 }
 .dialog h2 { font-size: var(--text-h2); font-weight: 600; line-height: 1.3; }
 .dialog p { color: var(--fg-soft); }
+.dialog p.error { color: var(--danger); }
 .dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 4px; }
 
 /* ---------- Book view ---------- */
@@ -478,7 +479,135 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
   border-left: 1px solid var(--border);
 }
 .scene-card { display: flex; flex-direction: column; gap: 14px; }
+
+/* Inspector tabs: the scene card and the assistant. Below 760 px the Scene card and Assistant buttons choose instead. */
+.inspector-tabs { display: flex; gap: 4px; margin: -8px -4px 16px; border-bottom: 1px solid var(--border); }
+.inspector-tabs [role='tab'] {
+  flex: 0 1 auto;
+  min-height: var(--control);
+  margin-bottom: -1px;
+  padding: 0 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: none;
+  color: var(--fg-soft);
+}
+.inspector-tabs [role='tab']:hover:not(:disabled) { background: var(--hover); color: var(--fg); }
+.inspector-tabs [role='tab'][aria-selected='true'] { border-bottom-color: var(--accent); color: var(--accent-strong); font-weight: 600; }
+.inspector-tabs [role='tab']:focus-visible { outline-offset: -2px; }
+.inspector [role='tabpanel']:focus-visible { outline-offset: 4px; border-radius: var(--radius-sm); }
+
+/* Assistant tab */
+.assistant { display: flex; flex-direction: column; gap: 18px; }
+.assistant:focus-visible { outline: none; }
+.assistant-idle {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  border-radius: var(--radius);
+}
+.assistant-idle p { overflow-wrap: anywhere; }
+/* A notice beside the idle states (a key waiting from another device): quieter than they are. */
+.assistant-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--accent-soft);
+  border-radius: var(--radius);
+}
+.assistant-notice p { overflow-wrap: anywhere; margin: 0; }
+.assistant-section { display: flex; flex-direction: column; gap: 8px; }
+.fix-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.fix-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.fix-change { overflow-wrap: anywhere; }
+.fix-change del { color: var(--muted); }
+.fix-change ins { text-decoration: none; font-weight: 600; }
+.fix-actions { display: flex; gap: 6px; }
+.fix-changed { flex-basis: 100%; font-size: 0.9em; }
+/* A fix in the text: a quiet dotted underline; a suggestion waiting for Accept: a wavy one. */
+.manuscript .fix-applied { text-decoration: underline dotted var(--accent); text-underline-offset: 3px; }
+.manuscript .fix-suggested { text-decoration: underline wavy var(--accent); text-underline-offset: 3px; }
+/* A suggested next sentence after the caret: grey, never underlined or styled like the writer's own marks. */
+.manuscript .continue-ghost { color: var(--muted); font-weight: normal; font-style: normal; text-decoration: none; pointer-events: none; user-select: none; }
+@media (forced-colors: active) { .manuscript .continue-ghost { color: GrayText; } }
+/* Accept and Dismiss under the suggestion's last line, outside the text. */
+.scene-text { position: relative; }
+.manuscript .note-anchor { background: var(--warn-bg); box-shadow: 0 1px 0 var(--warn-fg); border-radius: 2px; }
+.manuscript .note-marker {
+  position: absolute;
+  right: -22px;
+  min-width: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  font-family: var(--sans);
+  font-size: var(--text-xs);
+  font-style: normal;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  pointer-events: none;
+  user-select: none;
+}
+@media (forced-colors: active) {
+  .manuscript .note-anchor { background: none; text-decoration: underline; }
+  .manuscript .note-marker { border: 1px solid CanvasText; }
+}
+.notes-check { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.note-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.note-row { display: flex; flex-direction: column; gap: 4px; padding-left: 10px; border-left: 3px solid var(--warn-fg); }
+.note-row p, .note-row blockquote { margin: 0; overflow-wrap: anywhere; }
+.note-head { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); font-weight: 600; }
+.note-number { min-width: 18px; padding: 0 4px; border-radius: 999px; background: var(--warn-bg); color: var(--warn-fg); font-size: var(--text-xs); line-height: 18px; text-align: center; }
+.note-quote { font-family: var(--serif); color: var(--muted); }
+.note-changed { font-size: 0.9em; }
+.note-row .fix-actions { flex-wrap: wrap; }
+.continue-actions { position: absolute; right: 0; display: flex; gap: 6px; z-index: 1; }
+.continue-actions button { min-height: 36px; padding: 4px 12px; font-size: var(--text-sm); }
+.assistant-continue { display: flex; }
+.assistant-section h2 { margin: 0; }
+.ask-turns { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.ask-turn { display: flex; flex-direction: column; gap: 4px; padding-left: 10px; border-left: 3px solid var(--accent-soft); }
+.ask-turn p, .ask-answer { margin: 0; overflow-wrap: anywhere; }
+.ask-question { font-weight: 600; white-space: pre-wrap; }
+/* An answer is plain text: its line breaks are kept, nothing in it is markup. */
+.ask-answer { white-space: pre-wrap; }
+.ask-meta, .ask-hint { font-size: var(--text-sm); margin: 0; }
+.ask-notice, .ask-reason { margin: 0; overflow-wrap: anywhere; }
+.ask-form { display: flex; flex-direction: column; gap: 6px; }
+.ask-label { font-weight: 600; }
+.ask-field { resize: vertical; min-height: calc(3lh + 22px); }
+.ask-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.ask-book { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+.ask-book:focus { outline: none; }
+.ask-book:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.ask-book h3, .book-finding h4 { margin: 0; }
+.ask-book p { margin: 0; overflow-wrap: anywhere; }
+.ask-confirm { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--accent-soft); border-radius: var(--radius); }
+.ask-confirm:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.book-findings { display: flex; flex-direction: column; gap: 12px; }
+.book-finding h4 { font-size: var(--text-sm); }
+.book-finding ul { margin: 4px 0 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 4px; }
+.book-finding li { overflow-wrap: anywhere; }
+.usage-list { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+.usage-list dt { font-weight: 600; }
+.usage-list dd { margin: 0; font-variant-numeric: tabular-nums; }
+/* The global field rule stretches every input; checkboxes and radios keep their natural size. */
+.assistant input[type='checkbox'], .assistant input[type='radio'] { flex: none; width: auto; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); }
 .field { display: flex; flex-direction: column; gap: 6px; }
+.facts { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.facts legend { padding: 0; margin-bottom: 6px; }
+.facts ul { display: flex; flex-direction: column; gap: 6px; align-self: stretch; margin: 0; padding: 0; list-style: none; }
+.facts li, .facts-add { display: flex; gap: 6px; align-self: stretch; }
+.facts li input, .facts-add input { flex: 1 1 auto; min-width: 0; }
 .field-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
 .scene-card textarea { resize: vertical; min-height: calc(4lh + 22px); field-sizing: content; }
 /* No spin buttons on the word target: they crowd the field and invite stray clicks. */
@@ -511,10 +640,13 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
   .book-body { display: flex; flex-direction: column; }
   .binder, .inspector { display: none; border: 0; border-bottom: 1px solid var(--border); }
   .book-body.show-binder .binder,
-  .book-body.show-inspector .inspector { display: flex; }
+  .book-body.show-inspector .inspector,
+  .book-body.show-assistant .inspector { display: flex; }
   .inspector { flex-direction: column; }
-  /* The open scene card takes the editor's place, so what is seen follows the tab order. */
-  .book-body.show-inspector .editor-pane { display: none; }
+  .inspector-tabs { display: none; }
+  /* The open scene card or assistant takes the editor's place, so what is seen follows the tab order. */
+  .book-body.show-inspector .editor-pane,
+  .book-body.show-assistant .editor-pane { display: none; }
   .binder { padding: 16px; }
   .binder-row, .binder-row > a, .binder-folder { min-height: 40px; }
   .binder-row > a, .binder-folder { padding-top: 9px; padding-bottom: 9px; }
@@ -522,6 +654,8 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
   .binder-total { margin-top: 4px; }
   .editor-pane { padding: 24px 16px 40px; }
   .manuscript { min-height: 50vh; }
+  /* The margin is 16 px here: a smaller marker fits in it. */
+  .manuscript .note-marker { right: -15px; min-width: 14px; padding: 0 2px; font-size: 10px; line-height: 14px; }
 
   .home { padding: 24px 16px; }
   .open-book { padding-left: 0; border-left: 0; }
@@ -602,4 +736,29 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
   .storage { padding: 20px 16px 40px; }
   .storage-options { grid-template-columns: minmax(0, 1fr); }
   .topbar-actions .button-link { min-height: 40px; }
+}
+
+/* ---------- Settings ---------- */
+.settings-page { max-width: 640px; }
+.settings-page .storage-card { gap: 18px; }
+.setting { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.setting h3 { font-size: var(--text-lg); font-weight: 600; }
+.setting .field { align-self: stretch; }
+.setting input:not([type]), .setting input[type='text'] { min-height: var(--control); }
+.setting-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.setting-option { display: inline-flex; align-items: center; gap: 8px; min-height: var(--control); padding: 0 14px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); color: var(--fg); cursor: pointer; }
+.setting-option:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.setting-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.setting-option input { flex: none; width: auto; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); }
+.setting-option input:focus-visible { outline: none; }
+.key-form { align-items: stretch; gap: 12px; }
+.key-form input { min-height: var(--control); }
+.key-status { font-weight: 600; }
+.setting-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.dialog-form { display: flex; flex-direction: column; gap: 12px; }
+.dialog-form input { min-height: var(--control); }
+.dialog-or { text-align: center; font-size: var(--text-sm); }
+@media (max-width: 760px) {
+  .settings-page { padding: 20px 16px 40px; }
+  .setting-options { flex-direction: column; align-self: stretch; }
 }

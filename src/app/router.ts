@@ -5,10 +5,14 @@ export type Route =
   | { name: 'book'; projectId: string; sceneId: string | null }
   | { name: 'conflicts'; projectId: string }
   | { name: 'storage'; projectId: string }
+  | { name: 'settings'; projectId: string | null }
   | { name: 'open' };
 
 export function parseHash(hash: string): Route {
   if (/^#\/storage\/?$/.test(hash)) return { name: 'open' };
+  if (/^#\/settings\/?$/.test(hash)) return { name: 'settings', projectId: null };
+  const st = /^#\/p\/([^/]+)\/settings\/?$/.exec(hash);
+  if (st) return { name: 'settings', projectId: st[1]! };
   const c = /^#\/p\/([^/]+)\/(conflicts|storage)\/?$/.exec(hash);
   if (c) return { name: c[2] === 'storage' ? 'storage' : 'conflicts', projectId: c[1]! };
   const m = /^#\/p\/([^/]+)(?:\/s\/([^/]+))?\/?$/.exec(hash);
@@ -26,6 +30,10 @@ export function conflictsHref(projectId: string): string {
 
 export function storageHref(projectId: string): string {
   return `#/p/${projectId}/storage`;
+}
+
+export function settingsHref(projectId?: string | null): string {
+  return projectId ? `#/p/${projectId}/settings` : '#/settings';
 }
 
 /** The home screen's "Open a book from storage". */

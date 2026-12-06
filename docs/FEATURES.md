@@ -2,7 +2,7 @@
 
 What Inkcomplete does today and what is planned. This file is kept up to date with every release: a feature moves from "Planned" to "Available" only when it is live at https://inkcomplete.github.io/write/.
 
-Last updated: 5 December 2026.
+Last updated: 6 December 2026.
 
 ## Available now
 
@@ -27,11 +27,21 @@ Last updated: 5 December 2026.
 
 ### Bringing work in and out
 - **Import a manuscript.** Word (.docx), Markdown or plain text. Headings become chapters and scenes.
-- **Export a book as a zip file,** and open a zip on another device. The zip holds the whole book as plain text files you can read without Inkcomplete.
+- **Export a book as a zip file,** and open a zip on another device. The zip holds the whole book as plain text files you can read without Inkcomplete, and your settings (never your Claude key). A book with the assistant turned off stays off when it is opened from the zip.
+
+### Claude, with your own key
+Everything here is optional, has its own switch in Settings, and does nothing until you add your own Claude API key. Anthropic bills your key.
+- **Your key, kept safe.** You choose a passphrase when you save the key, and can add a passkey on a device that supports one. The key is encrypted on your device before it is stored. Kept in Google Drive or OneDrive, the encrypted key follows you to your other devices; you type the passphrase once on each. A device remembers how to open the key until you choose Forget on this device. It never goes in a zip export.
+- **Quiet typo fixes.** Once you pause, obvious spelling slips, typos and missing full stops in a paragraph are fixed. It never rewords. Every fix is listed in the Assistant tab with Undo, and Ctrl+Z undoes it too. You can choose to be asked first.
+- **Continue from here.** After a pause at the end of your text, a grey sentence is offered. Tab or the Accept button takes it; any other key, or Dismiss, drops it. Ctrl+Enter asks at once.
+- **Notes on a scene.** Margin notes on continuity, pacing and repetition, each with Show in text and Dismiss, and sometimes an Apply button for a small fix. Notes also keep a short list of facts about the scene on its card, which you can edit. Automatic notes are limited so they stay cheap; Check this scene asks at once.
+- **Ask Claude.** Questions about the open scene, with streamed answers and a Stop button. Nothing in your text is changed by a question.
+- **Check the whole book.** Claude reads the whole book and points to places to look at. It shows a size and an estimated price first, and sends nothing until you choose Send the whole book.
+- **A usage counter and a switch per book.** Settings shows what this session has used and an estimated cost. A book can have the assistant turned off.
 
 ### Yours
 - **Free and open source** (AGPL-3.0). You can run your own copy.
-- **No tracking.** No analytics and no advertising. The app talks only to its own address, and to Google or Microsoft when you use Google Drive or OneDrive.
+- **No tracking.** No analytics and no advertising. The app talks only to its own address, to Google or Microsoft when you use Google Drive or OneDrive, and to Anthropic when you have added a Claude key and switched an assistant feature on.
 
 ## Planned
 
@@ -39,7 +49,6 @@ In the order they will arrive. Each numbered step has a written plan in `docs/su
 
 | Step | What you get |
 |---|---|
-| 3. Claude | With your own Claude key: quiet typo fixes as you type, "continue from here", margin notes on continuity and pacing, and questions about your own book. Your key is stored encrypted, unlocked with a passphrase or a passkey. |
 | 4. Planning | Story bible (characters, places, notes, research). Corkboard with a card per scene. Plot grid with plot lines, beat templates and a note where a thread goes quiet. Labels such as "Needs review", complete marks, sections, and note pages that are not part of the book. |
 | 5. Screenplay | A script editor where Tab changes the line type and Enter starts the line that usually follows; page count; export to PDF, Final Draft and Fountain. |
 | 6. More storage and export | Any S3-compatible storage. Export a novel as a Word document or Markdown. |

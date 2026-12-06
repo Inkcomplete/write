@@ -11,12 +11,18 @@
 //   `nextPageToken` while more remain; a page token only works with the same `q`;
 // - `files/generateIds?count=n&space=drive` hands out ids a create may use as `id`; a create
 //   with an id that already exists answers 409, one that was never handed out answers 400;
-// - errors carry `{ error: { code, message, errors: [{ domain, reason, message }] } }`.
+// - errors carry `{ error: { code, message, errors: [{ domain, reason, message }] } }`;
+// - the hidden app-data folder: `'appDataFolder'` is accepted as its alias in `q` and in
+//   `parents`; files.list sees only one space, `spaces=drive` (the default) or
+//   `spaces=appDataFolder`; without the drive.appdata scope (`appDataAllowed = false`) every
+//   request that touches it answers 403 insufficientPermissions.
 // It runs in Node and in the browser (no Node-only APIs), so Playwright can use it too.
 
 export const FOLDER_MIME = 'application/vnd.google-apps.folder';
 /** The real id of "My Drive"; `'root'` is accepted as its alias in `q` and in `parents`. */
 export const MY_DRIVE_ID = 'my-drive-root';
+/** The real id of the hidden app-data folder; `'appDataFolder'` is its alias. */
+export const APP_DATA_ID = 'app-data-folder-root';
 
 export interface FakeDriveFile {
   id: string;
@@ -234,7 +240,7 @@ function parseQuery(q: string, isTrashed: (f: FakeDriveFile) => boolean): Predic
     if (t.kind === 'str') {
       expect('word', 'in');
       expect('word', 'parents');
-      const id = t.value === 'root' ? MY_DRIVE_ID : t.value;
+      const id = t.value === 'root' ? MY_DRIVE_ID : t.value === 'appDataFolder' ? APP_DATA_ID : t.value;
       return (f) => f.parents.includes(id);
     }
     if (t.kind === 'word' && (t.value === 'name' || t.value === 'mimeType')) {
@@ -377,6 +383,10 @@ export interface FakeDrive {
   generateIdsStatus: number | null;
   /** When true, a create that carries an `id` answers 400. */
   rejectClientIds: boolean;
+  /** When false (the drive.appdata scope was not granted), the app-data folder answers 403. */
+  appDataAllowed: boolean;
+  /** Test reading: whether the file is in the app-data folder. */
+  inAppData(file: FakeDriveFile): boolean;
   /** Ends the search lag: every file becomes visible to files.list. */
   catchUpSearch(): void;
   /** A valid access token. */
@@ -422,6 +432,23 @@ export function fakeDrive(): FakeDrive {
       current = current.parents.map((p) => files.get(p)).find((p) => p !== undefined);
     }
     return false;
+  }
+
+  function inAppData(file: FakeDriveFile): boolean {
+    const seen = new Set<string>();
+    let current: FakeDriveFile | undefined = file;
+    while (current && !seen.has(current.id)) {
+      if (current.parents.includes(APP_DATA_ID)) return true;
+      seen.add(current.id);
+      current = current.parents.map((p) => files.get(p)).find((p) => p !== undefined);
+    }
+    return false;
+  }
+
+  function checkAppData(touches: boolean): void {
+    if (touches && !drive.appDataAllowed) {
+      throw new HttpError(403, 'insufficientPermissions', 'Request had insufficient authentication scopes.');
+    }
   }
 
   function setBytes(file: FakeDriveFile, bytes: Uint8Array) {
@@ -510,8 +537,9 @@ export function fakeDrive(): FakeDrive {
       if (!Array.isArray(parents) || parents.length !== 1 || typeof parents[0] !== 'string') {
         bad('parents must be an array with one id');
       }
-      const parent = parents[0] === 'root' ? MY_DRIVE_ID : parents[0];
-      if (parent !== MY_DRIVE_ID) {
+      const parent = parents[0] === 'root' ? MY_DRIVE_ID : parents[0] === 'appDataFolder' ? APP_DATA_ID : parents[0];
+      checkAppData(parent === APP_DATA_ID);
+      if (parent !== MY_DRIVE_ID && parent !== APP_DATA_ID) {
         const folder = getFile(parent);
         if (folder.mimeType !== FOLDER_MIME) bad('Parent is not a folder');
       }
@@ -544,9 +572,12 @@ export function fakeDrive(): FakeDrive {
   }
 
   function list(url: URL): Response {
-    allowParams(url, ['q', 'fields', 'pageSize', 'pageToken']);
+    allowParams(url, ['q', 'fields', 'pageSize', 'pageToken', 'spaces']);
     const q = url.searchParams.get('q');
     if (q === null) bad('This fake requires q');
+    const space = url.searchParams.get('spaces') ?? 'drive';
+    if (space !== 'drive' && space !== 'appDataFolder') bad('spaces must be drive or appDataFolder');
+    checkAppData(space === 'appDataFolder');
     const pageSizeRaw = url.searchParams.get('pageSize');
     const pageSize = pageSizeRaw === null ? 100 : Number(pageSizeRaw);
     if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 1000)
@@ -565,7 +596,9 @@ export function fakeDrive(): FakeDrive {
       if (parsed.q !== q) bad('pageToken used with a different q');
       offset = parsed.offset;
     }
-    const matches = [...files.values()].filter((f) => !hiddenFromSearch.has(f.id) && predicate(f));
+    const matches = [...files.values()].filter(
+      (f) => !hiddenFromSearch.has(f.id) && inAppData(f) === (space === 'appDataFolder') && predicate(f),
+    );
     const page = matches.slice(offset, offset + Math.min(pageSize, PAGE_LIMIT));
     const end = offset + page.length;
     const body: Record<string, unknown> = {
@@ -644,6 +677,7 @@ export function fakeDrive(): FakeDrive {
     if (method === 'GET' && getId !== null) {
       allowParams(url, ['fields', 'alt']);
       const file = getFile(getId);
+      checkAppData(inAppData(file));
       const alt = url.searchParams.get('alt');
       if (alt !== null) {
         if (alt !== 'media') bad('alt must be media');
@@ -727,6 +761,7 @@ export function fakeDrive(): FakeDrive {
         'text/markdown or application/json with charset',
       );
       const file = getFile(uploadId);
+      checkAppData(inAppData(file));
       if (file.mimeType === FOLDER_MIME) bad('Cannot upload into a folder');
       setBytes(file, await bytesOf(request));
       const fields = parseFields(url.searchParams.get('fields'), false)?.top ?? null;
@@ -749,6 +784,7 @@ export function fakeDrive(): FakeDrive {
       const meta = checkMetadata(raw, ['trashed']);
       if (typeof meta.trashed !== 'boolean') bad('trashed must be a boolean');
       const file = getFile(patchId);
+      checkAppData(inAppData(file));
       file.trashed = meta.trashed;
       return json(project(file, parseFields(url.searchParams.get('fields'), false)?.top ?? null));
     }
@@ -763,6 +799,8 @@ export function fakeDrive(): FakeDrive {
     hideNewFilesFromSearch: false,
     generateIdsStatus: null,
     rejectClientIds: false,
+    appDataAllowed: true,
+    inAppData,
     catchUpSearch() {
       hiddenFromSearch.clear();
     },

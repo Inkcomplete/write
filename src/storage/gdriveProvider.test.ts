@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { GDriveProvider, safeFolderName, type DuplicateReport } from './gdriveProvider';
 import { providerContract } from './providerContract';
-import { FOLDER_MIME, MY_DRIVE_ID, fakeDrive, type FakeDrive } from './testing/fakeDrive';
+import { APP_DATA_ID, FOLDER_MIME, MY_DRIVE_ID, fakeDrive, type FakeDrive } from './testing/fakeDrive';
 import {
+  AppDataUnavailableError,
   AuthRequiredError,
   ConflictError,
   FileMissingError,
@@ -79,7 +80,7 @@ providerContract('gdrive', async () => {
       }
     },
   };
-});
+}, { appData: true });
 
 describe('GDriveProvider', () => {
   it('has the gdrive id and is connected only after connect()', async () => {
@@ -914,5 +915,62 @@ describe('safeFolderName', () => {
     const name = safeFolderName(`${'b'.repeat(99)}😀😀`);
     expect(name).toBe(`${'b'.repeat(99)}😀`);
     expect(name.isWellFormed()).toBe(true);
+  });
+});
+
+describe('GDriveProvider app files', () => {
+  it('keeps them in the hidden app-data folder, searched with spaces=appDataFolder, never in My Drive', async () => {
+    const { drive, provider, project } = await connected();
+    await provider.appData.writeAppFile('settings.json', '{"version":1}', null);
+    const [file] = [...drive.files.values()].filter((f) => f.name === 'settings.json');
+    expect(file?.parents).toEqual([APP_DATA_ID]);
+    expect(file?.mimeType).toBe('application/json');
+    expect(drive.inAppData(file!)).toBe(true);
+    const searches = drive.requests.filter((r) => r.method === 'GET' && new URL(r.url).searchParams.has('q'));
+    const appSearches = searches.filter((r) => new URL(r.url).searchParams.get('q')!.includes("'appDataFolder' in parents"));
+    expect(appSearches.length).toBeGreaterThan(0);
+    for (const r of appSearches) expect(new URL(r.url).searchParams.get('spaces')).toBe('appDataFolder');
+    expect(await provider.listProjects()).toEqual([project]);
+    expect(await provider.list(project)).toEqual([]);
+  });
+
+  it('finds a file it just made even while Drive search lags behind', async () => {
+    const { drive, provider } = await connected();
+    drive.hideNewFilesFromSearch = true;
+    const { revision } = await provider.appData.writeAppFile('vault.json', 'v1', null);
+    expect(await provider.appData.readAppFile('vault.json')).toEqual({ text: 'v1', revision });
+    await expect(provider.appData.writeAppFile('vault.json', 'again', null)).rejects.toBeInstanceOf(ConflictError);
+  });
+
+  it('sees a file another device made, by search', async () => {
+    const drive = fakeDrive();
+    const a = setup(drive).provider;
+    const b = setup(drive).provider;
+    await a.appData.writeAppFile('settings.json', 'from a', null);
+    expect((await b.appData.readAppFile('settings.json'))?.text).toBe('from a');
+  });
+
+  it('a refused app-data folder (drive.appdata not allowed) is AppDataUnavailableError, and books still work', async () => {
+    const { drive, provider, project } = await connected();
+    drive.appDataAllowed = false;
+    await expect(provider.appData.readAppFile('settings.json')).rejects.toBeInstanceOf(AppDataUnavailableError);
+    await expect(provider.appData.writeAppFile('settings.json', 'x', null)).rejects.toBeInstanceOf(AppDataUnavailableError);
+    await provider.write(project, 'project.json', '{}', null);
+    expect((await provider.read(project, 'project.json')).text).toBe('{}');
+  });
+
+  it('a rate-limit 403 on an app file is retried, not taken as a refusal', async () => {
+    const { drive, provider, sleeps } = await connected();
+    drive.failWith(403, 1, 'userRateLimitExceeded');
+    expect(await provider.appData.readAppFile('settings.json')).toBeNull();
+    expect(sleeps).toHaveLength(1);
+  });
+
+  it('a 401 on an app file signs in again silently, as for books', async () => {
+    const { drive, provider, auth } = await connected();
+    drive.expireTokens();
+    expect(await provider.appData.readAppFile('settings.json')).toBeNull();
+    expect(auth.invalidations).toBe(1);
+    expect(auth.interactiveCalls).toBe(1);
   });
 });

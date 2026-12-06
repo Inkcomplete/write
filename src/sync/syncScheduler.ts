@@ -165,6 +165,23 @@ export async function dismissClash(projectId: string, sentence: string): Promise
   if (open === 0 && state === 'attention') useSyncStatus.setState({ state: provider ? 'saved' : 'device' });
 }
 
+type PassListener = (provider: StorageProvider, reachedStorage: boolean) => void;
+const passListeners = new Set<PassListener>();
+
+/**
+ * Calls `listener` after each pass, with the session's provider and whether the pass reached the
+ * storage (signed in and online). Listeners run after the status is set and must not throw or wait.
+ */
+export function onPassDone(listener: PassListener): () => void {
+  passListeners.add(listener);
+  return () => passListeners.delete(listener);
+}
+
+/** Whether a sync pass is queued or running for this book (it may pull new text into the open scene). */
+export function syncPassRunning(projectId: string): boolean {
+  return session !== null && session.projectId === projectId && !session.stopped && session.running;
+}
+
 /** Resolves once no pass is queued or running. */
 export async function whenSyncIdle(): Promise<void> {
   let seen: Promise<void>;
@@ -297,6 +314,15 @@ async function onePass(s: Session): Promise<void> {
     }
     if (s.stopped) return;
     await updateStatus(store, s, result, failure);
+    if (s.stopped) return;
+    const reached = !failure && result?.outcome === 'ok';
+    for (const listener of passListeners) {
+      try {
+        listener(s.provider, reached);
+      } catch (e) {
+        console.error(e);
+      }
+    }
   } catch (e) {
     if (!s.stopped) {
       console.error(e);

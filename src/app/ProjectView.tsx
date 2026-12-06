@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import TopBar from './TopBar';
 import Binder from './Binder';
-import Inspector from './Inspector';
+import Inspector, { editingFacts, rememberTab, rememberedTab, tabPanelId, type InspectorTab } from './Inspector';
+import AssistantPanel, { AssistantGate } from './AssistantPanel';
 import ConflictView from './ConflictView';
 import { BookStorage } from './StorageView';
 import { useBookSync } from './bookSync';
@@ -12,6 +13,9 @@ import { useProject } from './useProject';
 import { holdBook } from './bookLock';
 import { recoverBook } from './unsavedJournal';
 import { getStore } from './store';
+import { bookContext } from './bookContext';
+import { deletedMachineFacts, mergeFacts } from '../assistant/notes';
+import { deletedFacts, rememberDeletedFacts } from '../editor/notesPlugin';
 import { navigate } from './router';
 import { sceneNumber } from '../project/binder';
 import { countWords } from '../project/wordCount';
@@ -33,6 +37,8 @@ function countLabel(body: string, meta: SceneMeta): string {
 /** Matches the breakpoint in app.css below which the binder and scene card fold away. */
 const SMALL_SCREEN = '(max-width: 760px)';
 const isSmallScreen = () => typeof window.matchMedia === 'function' && window.matchMedia(SMALL_SCREEN).matches;
+
+type Panel = 'binder' | 'inspector' | 'assistant';
 
 const RELEASE_TIMEOUT_MS = 5_000;
 
@@ -108,20 +114,31 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
   const openSceneId = useProject((s) => s.openSceneId);
   const failed = useProject((s) => s.failed);
   const saveFailed = useSaveStatus((s) => s.failed);
-  const { draft: anyDraft, edit } = useSceneDraft(projectId);
+  const { draft: anyDraft, edit, editMeta, metaOf } = useSceneDraft(projectId);
   // Only the routed scene is ever editable: while it loads, the scene left behind is not shown.
   const draft = anyDraft && anyDraft.meta.id === sceneId ? anyDraft : null;
   const loadedId = manifest?.id ?? null;
 
-  // On small screens the binder and scene card fold away; at most one is open.
-  const [panel, setPanel] = useState<'binder' | 'inspector' | null>(null);
+  // On small screens the binder and the inspector column fold away; at most one is open.
+  // 'inspector' shows the column on its scene card tab, 'assistant' on its assistant tab.
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [tab, setTabNow] = useState<InspectorTab>(rememberedTab);
+  const setTab = (next: InspectorTab) => {
+    setTabNow(next);
+    rememberTab(next);
+  };
   const panelNow = useRef(panel);
   useEffect(() => {
     panelNow.current = panel;
   }, [panel]);
-  const toggle = (which: 'binder' | 'inspector') => setPanel((p) => (p === which ? null : which));
+  const toggle = (which: Panel) => {
+    const opening = panel !== which;
+    setPanel(opening ? which : null);
+    if (opening && which !== 'binder') setTab(which === 'assistant' ? 'assistant' : 'card');
+  };
   const pane = useRef<HTMLElement>(null);
   const binderToggle = useRef<HTMLButtonElement>(null);
+  const assistantToggle = useRef<HTMLButtonElement>(null);
   // Where focus goes once the binder has folded away: a scene's text, or (null) the Binder button.
   const focusAfterFold = useRef<{ sceneId: string | null } | null>(null);
   useEffect(() => {
@@ -247,12 +264,22 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
         <button
           type="button"
           aria-expanded={panel === 'inspector'}
-          aria-controls="inspector"
+          aria-controls={tabPanelId('card')}
           onClick={() => toggle('inspector')}
         >
           Scene card
         </button>
+        <button
+          type="button"
+          ref={assistantToggle}
+          aria-expanded={panel === 'assistant'}
+          aria-controls={tabPanelId('assistant')}
+          onClick={() => toggle('assistant')}
+        >
+          Assistant
+        </button>
       </div>
+      <AssistantGate projectId={projectId} />
       <div className={`book-body${panel ? ` show-${panel}` : ''}`}>
         <Binder projectId={projectId} binder={manifest.binder} index={index} openSceneId={openSceneId} />
         <main className="editor-pane" ref={pane}>
@@ -262,7 +289,32 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
                 {position && <span>{position}</span>}
                 <span>{countLabel(draft.body, draft.meta)}</span>
               </header>
-              <SceneEditor key={draft.key} body={draft.body} onChange={(body) => edit(draft.meta.id, { body })} />
+              <SceneEditor
+                key={draft.key}
+                body={draft.body}
+                onChange={(body) => edit(draft.meta.id, { body })}
+                assistant={{
+                  projectId,
+                  sceneId: draft.meta.id,
+                  loadContext: bookContext(projectId, draft.meta.id),
+                  notes: {
+                    facts: () => {
+                      const meta = metaOf(draft.meta.id);
+                      return { facts: meta?.facts ?? [], factsEdited: meta?.factsEdited ?? [] };
+                    },
+                    // Through the scene draft, like the writer's edits to the card: one writer of
+                    // the scene file, journalled, saved and synced. The writer's facts stay, the
+                    // ones the writer deleted are not added again, and an unchanged list is not saved.
+                    onFacts: (machine) =>
+                      editMeta(draft.meta.id, (meta) => {
+                        const facts = mergeFacts(meta, machine, deletedFacts(projectId, draft.meta.id));
+                        return facts ? { facts } : null;
+                      }),
+                    revision: () => getStore().sceneSyncState(projectId, draft.meta.id),
+                    factsBusy: editingFacts,
+                  },
+                }}
+              />
             </article>
           ) : (
             !openSceneId && (
@@ -272,7 +324,33 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
             )
           )}
         </main>
-        <Inspector meta={draft?.meta ?? null} onChange={(meta) => draft && edit(draft.meta.id, { meta })} />
+        <Inspector
+          meta={draft?.meta ?? null}
+          onChange={(meta) => {
+            if (!draft) return;
+            // The assistant's facts the writer removed or reworded are never added back.
+            const before = metaOf(draft.meta.id);
+            if (before && meta.facts) rememberDeletedFacts(projectId, draft.meta.id, deletedMachineFacts(before, meta.facts));
+            edit(draft.meta.id, { meta });
+          }}
+          tab={tab}
+          onTab={setTab}
+          assistant={
+            <AssistantPanel
+              projectId={projectId}
+              sceneId={draft?.meta.id ?? null}
+              onSuggest={() => {
+                // On small screens the panel covers the text: fold it so the suggestion shows.
+                if (panelNow.current !== 'assistant') return;
+                setPanel(null);
+                assistantToggle.current?.focus();
+              }}
+              onShowText={() => {
+                if (panelNow.current === 'assistant') setPanel(null);
+              }}
+            />
+          }
+        />
       </div>
     </div>
   );

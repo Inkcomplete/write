@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { SCENE_STATUSES } from '../project/types';
 import type { SceneMeta, SceneStatus } from '../project/types';
 
@@ -10,7 +10,126 @@ const STATUS_LABELS: Record<SceneStatus, string> = {
   final: 'Final',
 };
 
-type CardChange = Partial<Pick<SceneMeta, 'title' | 'synopsis' | 'status' | 'pov' | 'place' | 'wordTarget'>>;
+type CardChange = Partial<
+  Pick<SceneMeta, 'title' | 'synopsis' | 'status' | 'pov' | 'place' | 'wordTarget' | 'facts' | 'factsEdited'>
+>;
+type FactsChange = Pick<SceneMeta, 'facts' | 'factsEdited'>;
+
+const isBlank = (fact: string): boolean => fact.trim() === '';
+/** Whether `fact` repeats one of `facts` other than the one at `except`. */
+const repeats = (facts: string[], fact: string, except = -1): boolean =>
+  facts.some((f, j) => j !== except && f.trim() === fact.trim());
+
+/**
+ * New facts, with `touched` now the writer's unless it is blank or repeats another fact.
+ * factsEdited follows the facts' order and drops facts that are gone.
+ */
+function withFacts(meta: SceneMeta, facts: string[], touched?: { text: string; index: number }): FactsChange {
+  const edited = new Set(meta.factsEdited);
+  if (touched && !isBlank(touched.text) && !repeats(facts, touched.text, touched.index)) edited.add(touched.text);
+  return { facts, factsEdited: [...new Set(facts.filter((f) => edited.has(f)))] };
+}
+
+/**
+ * The scene's facts as a list the writer can edit; every fact the writer types in is marked as
+ * theirs. "Add fact" adds only a fact that is not blank and not already there. A fact emptied or
+ * made to repeat another is removed when focus leaves the facts for another part of the page (not
+ * when the writer switches to another window); a blank one is never saved (serializeSceneFile).
+ */
+function Facts({ meta, onChange }: { meta: SceneMeta; onChange(change: FactsChange): void }) {
+  const group = useRef<HTMLFieldSetElement>(null);
+  const addField = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState('');
+  const [focusIndex, setFocusIndex] = useState<number | null>(null);
+  useEffect(() => {
+    if (focusIndex === null) return;
+    const fields = group.current?.querySelectorAll<HTMLInputElement>('li input');
+    (fields?.[focusIndex] ?? addField.current)?.focus();
+    setFocusIndex(null);
+  }, [focusIndex]);
+  const { facts } = meta;
+
+  /** The facts with the "New fact" text added, if it is a new fact. */
+  const withDraft = (): string[] => {
+    const text = draft.trim();
+    return text && !repeats(facts, text) ? [...facts, text] : facts;
+  };
+  const add = () => {
+    const next = withDraft();
+    if (next !== facts) onChange(withFacts(meta, next, { text: next.at(-1)!, index: next.length - 1 }));
+    setDraft('');
+  };
+  const leave = () => {
+    const next = withDraft();
+    const kept = next.filter((f, i) => !isBlank(f) && !repeats(next.slice(0, i), f));
+    const added = next !== facts ? { text: next.at(-1)!, index: kept.length - 1 } : undefined;
+    if (kept.length !== facts.length || kept.some((f, i) => f !== facts[i])) onChange(withFacts(meta, kept, added));
+    setDraft('');
+  };
+  // Remove and Add keep focus where it is, so a click never moves the list under the pointer.
+  const keepFocus = (e: React.MouseEvent) => e.preventDefault();
+
+  return (
+    <fieldset
+      ref={group}
+      className="facts"
+      onBlur={(e) => {
+        // Switching to another window blurs too; the writer has not left the facts.
+        if (!document.hasFocus()) return;
+        if (!group.current?.contains(e.relatedTarget as Node | null)) leave();
+      }}
+    >
+      <legend className="lbl">Facts</legend>
+      {facts.length === 0 && <p className="muted">No facts yet.</p>}
+      <ul>
+        {facts.map((fact, i) => (
+          <li key={i}>
+            <input
+              aria-label={`Fact ${i + 1}`}
+              value={fact}
+              onChange={(e) => {
+                const text = e.target.value;
+                onChange(withFacts(meta, facts.map((f, j) => (j === i ? text : f)), { text, index: i }));
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') addField.current?.focus();
+              }}
+            />
+            <button
+              type="button"
+              aria-label={`Remove fact ${i + 1}`}
+              onMouseDown={keepFocus}
+              onClick={() => {
+                onChange(withFacts(meta, facts.filter((_, j) => j !== i)));
+                // The next fact, else the one before, else "New fact".
+                setFocusIndex(i < facts.length - 1 ? i : i - 1 >= 0 ? i - 1 : facts.length);
+              }}
+            >
+              Remove
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="facts-add">
+        <input
+          ref={addField}
+          aria-label="New fact"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') add();
+          }}
+        />
+        <button type="button" aria-label="Add fact" onMouseDown={keepFocus} onClick={add}>
+          Add
+        </button>
+      </div>
+    </fieldset>
+  );
+}
+
+/** Whether the writer is editing the scene's facts (focus is in them): the assistant's facts wait. */
+export const editingFacts = (): boolean => document.activeElement?.closest('fieldset.facts') != null;
 
 function parseTarget(value: string): number | null {
   const n = Number.parseInt(value, 10);
@@ -49,9 +168,9 @@ function fitHeight(el: HTMLTextAreaElement) {
 }
 
 /** The scene card for the open scene; every change is reported straight away. */
-export default function Inspector({ meta, onChange }: { meta: SceneMeta | null; onChange(change: CardChange): void }) {
+function SceneCard({ meta, onChange }: { meta: SceneMeta | null; onChange(change: CardChange): void }) {
   return (
-    <aside aria-label="Inspector" id="inspector" className="inspector">
+    <>
       {!meta ? (
         <p className="muted">Open a scene to see its card.</p>
       ) : (
@@ -105,8 +224,105 @@ export default function Inspector({ meta, onChange }: { meta: SceneMeta | null; 
               onChange={(e) => onChange({ wordTarget: parseTarget(e.target.value) })}
             />
           </div>
+          <Facts key={meta.id} meta={meta} onChange={onChange} />
         </form>
       )}
+    </>
+  );
+}
+
+export type InspectorTab = 'card' | 'assistant';
+
+/** Where this device remembers the chosen inspector tab. */
+export const INSPECTOR_TAB_KEY = 'inkcomplete:inspector-tab';
+
+/** The tab this device last chose; the scene card when none (or storage is unavailable). */
+export function rememberedTab(): InspectorTab {
+  try {
+    return localStorage.getItem(INSPECTOR_TAB_KEY) === 'assistant' ? 'assistant' : 'card';
+  } catch {
+    return 'card';
+  }
+}
+
+export function rememberTab(tab: InspectorTab): void {
+  try {
+    localStorage.setItem(INSPECTOR_TAB_KEY, tab);
+  } catch {
+    // Not remembered; the choice still holds until the page is left.
+  }
+}
+
+const TABS: { id: InspectorTab; label: string }[] = [
+  { id: 'card', label: 'Scene card' },
+  { id: 'assistant', label: 'Assistant' },
+];
+
+const tabId = (tab: InspectorTab) => `inspector-tab-${tab}`;
+export const tabPanelId = (tab: InspectorTab) => `inspector-${tab}`;
+
+/**
+ * The inspector column: the scene card and the assistant as tabs (WAI-ARIA tabs pattern: arrow
+ * keys, Home and End move and choose; only the chosen tab is in the tab order). Both panels stay
+ * mounted, so what the assistant shows survives switching tabs.
+ */
+export default function Inspector({
+  meta,
+  onChange,
+  tab,
+  onTab,
+  assistant,
+}: {
+  meta: SceneMeta | null;
+  onChange(change: CardChange): void;
+  tab: InspectorTab;
+  onTab(tab: InspectorTab): void;
+  assistant: ReactNode;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const onKeyDown = (e: KeyboardEvent) => {
+    const at = TABS.findIndex((t) => t.id === tab);
+    const to =
+      e.key === 'ArrowRight' ? (at + 1) % TABS.length
+      : e.key === 'ArrowLeft' ? (at - 1 + TABS.length) % TABS.length
+      : e.key === 'Home' ? 0
+      : e.key === 'End' ? TABS.length - 1
+      : null;
+    if (to === null) return;
+    e.preventDefault();
+    onTab(TABS[to]!.id);
+    list.current?.querySelector<HTMLElement>(`#${tabId(TABS[to]!.id)}`)?.focus();
+  };
+  return (
+    <aside aria-label="Inspector" id="inspector" className="inspector">
+      <div ref={list} role="tablist" aria-label="Inspector sections" className="inspector-tabs" onKeyDown={onKeyDown}>
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            id={tabId(t.id)}
+            aria-selected={tab === t.id}
+            aria-controls={tabPanelId(t.id)}
+            tabIndex={tab === t.id ? 0 : -1}
+            onClick={() => onTab(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel" id={tabPanelId('card')} aria-labelledby={tabId('card')} hidden={tab !== 'card'}>
+        <SceneCard meta={meta} onChange={onChange} />
+      </div>
+      <div
+        role="tabpanel"
+        id={tabPanelId('assistant')}
+        aria-labelledby={tabId('assistant')}
+        hidden={tab !== 'assistant'}
+        tabIndex={0}
+      >
+        {assistant}
+      </div>
     </aside>
   );
 }

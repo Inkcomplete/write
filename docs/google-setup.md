@@ -31,8 +31,10 @@ Branding / Audience / Data access**):
   - `https://www.googleapis.com/auth/drive.file` — see and change only the files Inkcomplete
     creates. This is what books are saved with.
   - `https://www.googleapis.com/auth/drive.appdata` — a hidden app-data folder in the writer's
-    Drive, only for Inkcomplete. Nothing is kept there yet; it is requested now so that the
-    later settings sync does not need a second consent screen.
+    Drive, only for Inkcomplete. The app keeps two small files there, `settings.json` (the
+    writer's assistant settings) and `vault.json` (the writer's Claude API key, encrypted on the
+    device before it is uploaded). Books are not kept there. Without this scope the app still
+    saves books; settings and the encrypted key then stay on the device.
 
   Google classes both as non-sensitive (the console shows the class when you add them; check it),
   so the app needs no restricted-scope security assessment. The app asks for both in one request (see `src/storage/googleAuth.ts`); if you add
@@ -99,5 +101,16 @@ If you serve your own copy of Inkcomplete from another address:
   hour; the token model has no silent refresh, so the writer may be asked to press "Sign in to
   keep saving" now and then. Books keep saving on the device meanwhile.
 - Books live in a folder called `Inkcomplete` in the writer's own My Drive, one folder per book.
+- Settings and the encrypted Claude key live in the hidden app-data folder, as `settings.json`
+  and `vault.json`. Google can see the file (it is in the writer's Drive account) but the key
+  inside is encrypted with a passphrase Google never receives. A writer who removes Inkcomplete's
+  access in their Google account loses nothing but the sync.
+- The assistant itself does not talk to Google. When the writer has saved a Claude API key and
+  switched an assistant feature on, the browser calls Anthropic (`https://api.anthropic.com`)
+  directly with the writer's own key. The text sent is the paragraph, scene or book the feature
+  works on (see `public/privacy.html`, "What Anthropic receives"). Nothing of that goes to Google.
+- On the consent screen and the privacy policy, say that the app sends text to Anthropic only
+  on the writer's own request and key. The privacy page already does; if you run your own copy,
+  keep that section true for your copy.
 - A writer can withdraw access at any time: Google Account → Security → Your connections to
   third-party apps & services (older pages call it Third-party access).

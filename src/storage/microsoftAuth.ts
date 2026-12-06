@@ -201,6 +201,11 @@ export class MicrosoftAuth {
     return Promise.reject(new MicrosoftAuthRequiredError('Sign in to Microsoft to keep saving.', 'sign_in_needed'));
   }
 
+  /** Whether a token is held: a live access token, or a refresh token that renews one without any window. */
+  hasToken(): boolean {
+    return (this.accessToken !== null && Date.now() < this.expiry - EXPIRY_MARGIN_MS) || this.refreshToken !== null;
+  }
+
   /** The access token was refused: forget it (the refresh token stays, so a new one is quiet). */
   invalidate(): void {
     this.accessToken = null;

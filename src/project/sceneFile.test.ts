@@ -5,7 +5,7 @@ import type { SceneMeta } from './types';
 
 const baseMeta: SceneMeta = {
   id: 'abc123def456', title: 'T', synopsis: '', status: 'outline', pov: '', place: '',
-  wordTarget: null, updated: '2026-12-05T10:00:00.000Z', facts: [],
+  wordTarget: null, updated: '2026-12-05T10:00:00.000Z', facts: [], factsEdited: [],
 };
 
 describe('ids', () => {
@@ -16,14 +16,14 @@ describe('scene file', () => {
   it('round-trips', () => {
     const meta = { id: 'abc123def456', title: 'Midstream: "night"', synopsis: 'Line one\nLine two',
       status: 'first-draft', pov: 'Joss', place: 'The ferry', wordTarget: 1200,
-      updated: '2026-12-05T10:00:00.000Z', facts: ['Mara: green eyes'] } as SceneMeta;
+      updated: '2026-12-05T10:00:00.000Z', facts: ['Mara: green eyes'], factsEdited: [] } as SceneMeta;
     const body = 'First paragraph.\n\nSecond *one*.';
     expect(parseSceneFile(serializeSceneFile(meta, body))).toEqual({ meta, body });
   });
   it('a file with no front matter is a body with default meta', () => {
     const { meta, body } = parseSceneFile('Just text.');
     expect(body).toBe('Just text.');
-    expect(meta).toMatchObject({ title: '', status: 'to-write', wordTarget: null, facts: [] });
+    expect(meta).toMatchObject({ title: '', status: 'to-write', wordTarget: null, facts: [], factsEdited: [] });
   });
   it('hasFrontMatter tells a scene card from plain or broken text', () => {
     expect(hasFrontMatter(serializeSceneFile(baseMeta, 'Body.'))).toBe(true);
@@ -53,5 +53,35 @@ describe('scene file', () => {
     const out = parseSceneFile(serializeSceneFile({ ...meta, extra: { ...meta.extra, title: 'X' } }, body));
     expect(out.meta.extra).toEqual({ colour: 'red' });
     expect(out.meta.title).toBe('A');
+  });
+
+  it('facts and the facts the writer edited round-trip through the scene file', () => {
+    const meta: SceneMeta = { ...baseMeta, facts: ['Mara: green eyes', 'The ferry leaks'], factsEdited: ['The ferry leaks'] };
+    const text = serializeSceneFile(meta, 'Body.');
+    expect(parseSceneFile(text)).toEqual({ meta, body: 'Body.' });
+  });
+  it('facts are always written, even when empty', () => {
+    const text = serializeSceneFile(baseMeta, 'Body.');
+    expect(text).toContain('facts: []');
+    expect(text).toContain('factsEdited: []');
+  });
+  it('a file without factsEdited reads as no fact edited by the writer', () => {
+    const { meta } = parseSceneFile('---\ntitle: A\nfacts:\n  - "Mara: green eyes"\n---\nBody');
+    expect(meta.facts).toEqual(['Mara: green eyes']);
+    expect(meta.factsEdited).toEqual([]);
+    expect(meta.extra).toBeUndefined();
+  });
+  it('factsEdited keeps only facts the scene has', () => {
+    const { meta } = parseSceneFile('---\nfacts: [a, b]\nfactsEdited: [b, gone, 3]\n---\n');
+    expect(meta.factsEdited).toEqual(['b']);
+    expect(parseSceneFile('---\nfacts: [a]\nfactsEdited: a\n---\n').meta.factsEdited).toEqual([]);
+  });
+  it('a scene file with facts written by a newer app but unknown keys still keeps its unknown keys', () => {
+    const text = '---\ntitle: A\nfacts: [Mara has a scar]\nfactsEdited: [Mara has a scar]\nfactOrigins: {x: 1}\nmood: grim\n---\nBody';
+    const { meta, body } = parseSceneFile(text);
+    expect(meta.extra).toEqual({ factOrigins: { x: 1 }, mood: 'grim' });
+    const again = parseSceneFile(serializeSceneFile(meta, body));
+    expect(again.meta).toEqual(meta);
+    expect(again.meta.factsEdited).toEqual(['Mara has a scar']);
   });
 });

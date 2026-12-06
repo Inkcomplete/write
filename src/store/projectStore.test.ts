@@ -214,7 +214,7 @@ describe('ProjectStore sync support', () => {
     const m = createManifest('Old Book', 'novel');
     const sceneId = 'abcdefabcdef';
     const manifest = { ...m, binder: [{ id: sceneId, type: 'scene' as const }] };
-    const meta = { id: sceneId, title: 'Old scene', synopsis: '', status: 'to-write' as const, pov: '', place: '', wordTarget: null, updated: '', facts: [] };
+    const meta = { id: sceneId, title: 'Old scene', synopsis: '', status: 'to-write' as const, pov: '', place: '', wordTarget: null, updated: '', facts: [], factsEdited: [] };
     const v1 = new Dexie(name);
     v1.version(1).stores({ projects: 'id, updated', files: '[projectId+path], projectId', sceneIndex: '[projectId+id], projectId' });
     await v1.open();
@@ -284,6 +284,20 @@ describe('ProjectStore sync support', () => {
     expect((await store.readScene(m.id, s.id)).body).toBe('three');
   });
 
+  it('sceneSyncState changes when sync moves the scene file or records a conflict on it, not when the writer edits', async () => {
+    const { store } = await fresh();
+    const { m, s, path } = await bookWithScene(store);
+    const first = await store.sceneSyncState(m.id, s.id);
+    await store.writeScene(m.id, s, 'two');
+    expect(await store.sceneSyncState(m.id, s.id)).toBe(first);
+    const row = (await fileRow(store, m.id, path))!;
+    await store.markPushed(m.id, path, row.localRev, 'r1', row.text);
+    const pushed = await store.sceneSyncState(m.id, s.id);
+    expect(pushed).not.toBe(first);
+    await store.recordConflict(m.id, path, 'theirs', 'r2');
+    expect(await store.sceneSyncState(m.id, s.id)).not.toBe(pushed);
+  });
+
   it('markPushed keeps the pushed text as baseText for project.json only', async () => {
     const { store } = await fresh();
     const { m } = await bookWithScene(store);
@@ -347,7 +361,7 @@ describe('ProjectStore sync support', () => {
     const m = await store.createProject('P', 'novel');
     const id = 'newscene1234';
     const path = scenePath(id);
-    const remote = serializeSceneFile({ id, title: 'From afar', synopsis: '', status: 'outline', pov: '', place: '', wordTarget: null, updated: '', facts: [] }, 'two words');
+    const remote = serializeSceneFile({ id, title: 'From afar', synopsis: '', status: 'outline', pov: '', place: '', wordTarget: null, updated: '', facts: [], factsEdited: [] }, 'two words');
     expect(await store.applyPull(m.id, path, remote, 'r1', null)).toBe(true);
     expect(await fileRow(store, m.id, path)).toMatchObject({ text: remote, localRev: 1, remoteRev: 'r1', dirty: false, baseText: null });
     expect(await store.sceneIndex(m.id)).toEqual([expect.objectContaining({ id, title: 'From afar', status: 'outline', words: 2 })]);

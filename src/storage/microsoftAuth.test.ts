@@ -161,6 +161,16 @@ describe('MicrosoftAuth', () => {
     expect(s.frames).toHaveLength(0);
   });
 
+  it('hasToken stays true after the access token expires, because the refresh token is kept', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(1_000_000);
+    const s = await signedIn();
+    expect(s.auth.hasToken()).toBe(true);
+    vi.setSystemTime(1_000_000 + 7200_000);
+    expect(s.auth.hasToken()).toBe(true);
+    expect(s.graph.tokenRequests).toHaveLength(1);
+  });
+
   it('a failed silent refresh throws AuthRequiredError', async () => {
     const s = await signedIn();
     s.auth.invalidate();

@@ -1,0 +1,132 @@
+// What is sent with each request. Pure and deterministic: the same book gives the same bytes
+// whatever order its parts arrive in, and nothing here reads a clock, a random source or an id
+// that is not the writer's. Any change before the cache breakpoint makes the writer pay for a
+// fresh cache, so only what the writer wrote decides the stable part.
+import { sceneIds } from '../project/binder';
+import type { Manifest, SceneMeta } from '../project/types';
+import { CONTEXT_TEXT as T } from './prompts';
+
+export interface ContextScene {
+  meta: SceneMeta;
+  /** The full text; only the scene being written needs it (and every scene for the whole book). */
+  body?: string;
+}
+
+export interface BibleEntry {
+  name: string;
+  aliases: string[];
+  text: string;
+}
+
+export interface ContextInput {
+  /** Only the binder is read: it gives manuscript order, and a trashed scene is not in it. */
+  manifest: Pick<Manifest, 'binder'>;
+  scenes: ContextScene[];
+  currentSceneId: string;
+  /** The story bible (step 4); an empty list until then. */
+  bible: BibleEntry[];
+}
+
+/** Code-point order: the same on every device, unlike a locale-aware comparison. */
+const byCodePoint = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/** One line: line breaks become single spaces, so a synopsis or fact cannot pass for a heading. */
+const oneLine = (text: string): string => text.replace(/\s*[\r\n]+\s*/g, ' ').trim();
+
+/** A scene's title on one line, or the untitled label. */
+export const titleOf = (meta: Pick<SceneMeta, 'title'>): string => oneLine(meta.title) || T.untitled;
+
+/** Scenes in manuscript order; scenes not in the binder (trashed) are left out. */
+function inOrder(input: ContextInput): { position: number; scene: ContextScene }[] {
+  const byId = new Map(input.scenes.map((s) => [s.meta.id, s]));
+  return sceneIds(input.manifest.binder).flatMap((id, i) => {
+    const scene = byId.get(id);
+    return scene ? [{ position: i + 1, scene }] : [];
+  });
+}
+
+function cardLines(position: number, meta: SceneMeta): string[] {
+  const lines = [`## ${T.scene} ${position}: ${titleOf(meta)}`];
+  if (oneLine(meta.synopsis)) lines.push(`${T.synopsis}: ${oneLine(meta.synopsis)}`);
+  const facts = meta.facts.map(oneLine).filter((f) => f !== '');
+  if (facts.length) lines.push(`${T.facts}:`, ...facts.map((f) => `- ${f}`));
+  return lines;
+}
+
+function bibleBlock(heading: string, entries: BibleEntry[]): string[] {
+  if (entries.length === 0) return [];
+  const sorted = [...entries].sort(
+    (a, b) =>
+      byCodePoint(a.name, b.name) || byCodePoint(a.aliases.join('\n'), b.aliases.join('\n')) || byCodePoint(a.text, b.text),
+  );
+  const parts = sorted.map((e) => {
+    const aliases = e.aliases.map((a) => a.trim()).filter((a) => a !== '');
+    const head = aliases.length ? `## ${e.name.trim()} (${T.alsoCalled}: ${aliases.join(', ')})` : `## ${e.name.trim()}`;
+    return `${head}\n${e.text.trim()}`;
+  });
+  return [`# ${heading}\n\n${parts.join('\n\n')}`];
+}
+
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Whether `name` appears in `text` as a whole word (not inside a longer word), ignoring case and
+ * the Unicode form either was typed in. `text` must already be NFC.
+ */
+function mentions(text: string, name: string): boolean {
+  const n = name.normalize('NFC').trim();
+  if (!n) return false;
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(n)}(?![\\p{L}\\p{N}_])`, 'iu').test(text);
+}
+
+/**
+ * The context for a request about the scene being written. `stable` (every other scene's title,
+ * synopsis and facts — never their text — then the story bible entries named in the scene) goes
+ * before the cache breakpoint; `scene` (its title, synopsis and full text) goes after it.
+ */
+export function buildContext(input: ContextInput): { stable: string[]; scene: string } {
+  const ordered = inOrder(input);
+  const current = ordered.find(({ scene }) => scene.meta.id === input.currentSceneId)?.scene;
+  if (!current) throw new Error('The scene being written is not in the manuscript.');
+  const { meta, body = '' } = current;
+
+  const said = `${meta.title}\n${meta.synopsis}\n${body}`.normalize('NFC');
+  const named = input.bible.filter((e) => [e.name, ...e.aliases].some((n) => mentions(said, n)));
+
+  const cards = ordered.map(({ position, scene }) =>
+    scene === current ? T.currentHere : cardLines(position, scene.meta).join('\n'),
+  );
+  const others = ordered.length > 1 ? [`# ${T.otherScenes}\n\n${cards.join('\n\n')}`] : [];
+
+  const synopsis = oneLine(meta.synopsis) ? [`${T.synopsis}: ${oneLine(meta.synopsis)}`] : [];
+  const scene = [`# ${T.currentScene}: ${titleOf(meta)}`, ...synopsis, '', body].join('\n');
+
+  // The bible block goes last: the names used change as the writer types, the other scenes do not.
+  return { stable: [...others, ...bibleBlock(T.bible, named)], scene };
+}
+
+/**
+ * What the whole-book check sends, and so what `countTokens` is asked to count: every bible entry
+ * as the stable part, then every scene's title, synopsis and full text in manuscript order.
+ * `currentSceneId` is not used. Every scene in the manuscript must come with its text.
+ */
+export function estimateWholeBook(input: ContextInput): { stable: string[]; volatile: string } {
+  const scenes = inOrder(input).map(({ position, scene }) => {
+    if (scene.body === undefined) throw new Error('The text of every scene is needed.');
+    const card = cardLines(position, { ...scene.meta, facts: [] });
+    return `${card.join('\n')}\n\n${scene.body}`;
+  });
+  return { stable: bibleBlock(T.wholeBible, input.bible), volatile: `# ${T.wholeBook}\n\n${scenes.join('\n\n')}` };
+}
+
+/**
+ * The scenes as the whole-book check numbers them ("Scene 3"), in manuscript order, so a finding
+ * that names a number can be shown with its scene.
+ */
+export function sceneNumbers(input: Pick<ContextInput, 'manifest' | 'scenes'>): { position: number; id: string; title: string }[] {
+  return inOrder({ ...input, currentSceneId: '', bible: [] }).map(({ position, scene }) => ({
+    position,
+    id: scene.meta.id,
+    title: titleOf(scene.meta),
+  }));
+}

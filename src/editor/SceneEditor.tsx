@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { Extension } from '@tiptap/core';
 import Document from '@tiptap/extension-document';
@@ -9,6 +9,10 @@ import Italic from '@tiptap/extension-italic';
 import History from '@tiptap/extension-history';
 import Placeholder from '@tiptap/extension-placeholder';
 import { docToMd, mdToDoc } from './markdown';
+import { FixAsYouType } from './fixPlugin';
+import { Continue, type ContextLoader } from './continuePlugin';
+import { Notes, type NotesOptions } from './notesPlugin';
+import { getContinueActions, useSceneAssist } from '../assistant/assistantStore';
 
 /**
  * The scene schema has no hard break (the Markdown writer keeps only paragraph
@@ -22,27 +26,57 @@ const LineBreaks = Extension.create({
   },
 });
 
-const extensions = [
-  Document,
-  Paragraph,
-  Text,
-  Bold,
-  Italic,
-  History,
-  Placeholder.configure({ placeholder: 'Start writing…' }),
-  LineBreaks,
-];
+/** Which scene of which book the editor holds, for the assistant's plugins. */
+export interface EditorAssistant {
+  projectId: string;
+  sceneId: string;
+  /** The context for continuations and notes; without it the editor offers neither. */
+  loadContext?: ContextLoader;
+  /** The scene's facts, read and written for notes; without them the editor leaves no notes. */
+  notes?: Pick<NotesOptions, 'facts' | 'onFacts' | 'revision' | 'factsBusy'>;
+}
+
+function buildExtensions(assistant: EditorAssistant | undefined) {
+  const extensions = [
+    Document,
+    Paragraph,
+    Text,
+    Bold,
+    Italic,
+    History,
+    Placeholder.configure({ placeholder: 'Start writing…' }),
+    LineBreaks,
+  ];
+  if (assistant) extensions.push(FixAsYouType.configure(assistant));
+  if (assistant?.loadContext) extensions.push(Continue.configure({ ...assistant, loadContext: assistant.loadContext }));
+  if (assistant?.loadContext && assistant.notes) {
+    const { projectId, sceneId, loadContext, notes } = assistant;
+    extensions.push(Notes.configure({ projectId, sceneId, loadContext, ...notes }));
+  }
+  return extensions;
+}
 
 /**
- * Edits one scene body. `body` is read once, when the editor mounts; give the
- * component a new `key` to load different content. This way a parent re-render
- * can never reset the document or move the caret while the writer is typing.
+ * Edits one scene body. `body` and `assistant` are read once, when the editor
+ * mounts; give the component a new `key` to load different content. This way a
+ * parent re-render can never reset the document or move the caret while the
+ * writer is typing. Without `assistant` the editor has no assistant features.
  */
-export default function SceneEditor({ body, onChange }: { body: string; onChange(body: string): void }) {
+export default function SceneEditor({
+  body,
+  onChange,
+  assistant,
+}: {
+  body: string;
+  onChange(body: string): void;
+  assistant?: EditorAssistant;
+}) {
   const onChangeRef = useRef(onChange);
   useEffect(() => {
     onChangeRef.current = onChange;
   }, [onChange]);
+  const [extensions] = useState(() => buildExtensions(assistant));
+  const wrap = useRef<HTMLDivElement>(null);
 
   const editor = useEditor({
     extensions,
@@ -53,5 +87,55 @@ export default function SceneEditor({ body, onChange }: { body: string; onChange
     onUpdate: ({ editor: e }) => onChangeRef.current(docToMd(e.getJSON())),
   });
 
-  return <EditorContent editor={editor} />;
+  return (
+    <div className="scene-text" ref={wrap}>
+      <EditorContent editor={editor} />
+      {assistant && <ContinueButtons editor={editor} sceneId={assistant.sceneId} wrap={wrap} />}
+    </div>
+  );
+}
+
+/**
+ * Accept and Dismiss for a suggested next sentence, just under its last line, outside the text.
+ * For mouse and touch: they never take focus from the text (Tab and Escape do the same from the
+ * keyboard), so they are left out of the Tab order.
+ */
+function ContinueButtons({
+  editor,
+  sceneId,
+  wrap,
+}: {
+  editor: ReturnType<typeof useEditor>;
+  sceneId: string;
+  wrap: React.RefObject<HTMLDivElement | null>;
+}) {
+  const shown = useSceneAssist(sceneId).continueShown === true;
+  const [top, setTop] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (!shown || !editor) return;
+    const place = () => {
+      const ghost = editor.view.dom.querySelector('.continue-ghost');
+      const box = wrap.current?.getBoundingClientRect();
+      const lines = ghost?.getClientRects();
+      const last = lines && lines.length ? lines[lines.length - 1] : ghost?.getBoundingClientRect();
+      if (box && last) setTop(last.bottom - box.top + 6);
+    };
+    place();
+    editor.on('transaction', place);
+    return () => {
+      editor.off('transaction', place);
+    };
+  }, [shown, editor, wrap]);
+  if (!shown) return null;
+  const keep = (e: React.MouseEvent) => e.preventDefault(); // focus stays in the text
+  return (
+    <div className="continue-actions" style={top === null ? undefined : { top }}>
+      <button type="button" tabIndex={-1} onMouseDown={keep} onClick={() => getContinueActions(sceneId)?.accept()}>
+        Accept
+      </button>
+      <button type="button" tabIndex={-1} onMouseDown={keep} onClick={() => getContinueActions(sceneId)?.dismiss()}>
+        Dismiss
+      </button>
+    </div>
+  );
 }

@@ -1,9 +1,11 @@
 import type { ProviderId } from '../store/projectStore';
 import {
+  checkAppFileName,
   ConflictError,
   FileMissingError,
   OfflineError,
   RemoteGoneError,
+  type AppDataStore,
   type ProjectRef,
   type RemoteFile,
   type StorageProvider,
@@ -23,16 +25,56 @@ interface MemoryProject {
 /** Shared between instances so that two providers can act as two devices. */
 export type MemoryBacking = Map<string, MemoryProject>;
 
+/** App files per backing, so instances over one backing share them as they share books. */
+const appFiles = new WeakMap<MemoryBacking, Map<string, MemoryFile>>();
+
 export class MemoryProvider implements StorageProvider {
   private connected = false;
   private offline = false;
   private nextError: Error | null = null;
   private afterError: Error | null = null;
 
+  readonly appData?: AppDataStore;
+
+  /** `appData: false` stands in for storage without app files (the folder provider). */
   constructor(
     private readonly backing: MemoryBacking,
     readonly id: ProviderId = 'local',
-  ) {}
+    options: { appData?: boolean } = {},
+  ) {
+    if (options.appData !== false) {
+      this.appData = {
+        readAppFile: (name) => this.readAppFile(name),
+        writeAppFile: (name, text, ifRevision) => this.writeAppFile(name, text, ifRevision),
+      };
+    }
+  }
+
+  private appFiles(): Map<string, MemoryFile> {
+    let files = appFiles.get(this.backing);
+    if (!files) appFiles.set(this.backing, (files = new Map()));
+    return files;
+  }
+
+  private async readAppFile(name: string): Promise<{ text: string; revision: string } | null> {
+    checkAppFileName(name);
+    this.gate();
+    const file = this.appFiles().get(name);
+    return file ? { text: file.text, revision: file.revision } : null;
+  }
+
+  private async writeAppFile(name: string, text: string, ifRevision: string | null): Promise<{ revision: string }> {
+    checkAppFileName(name);
+    this.gate();
+    const current = this.appFiles().get(name);
+    if (ifRevision === null ? current : current?.revision !== ifRevision) {
+      throw new ConflictError(`Revision mismatch for ${name}`);
+    }
+    const revision = crypto.randomUUID();
+    this.appFiles().set(name, { text, revision, modified: new Date().toISOString() });
+    this.finish();
+    return { revision };
+  }
 
   /** Test hook: the next call (of any kind) rejects with `error`. */
   failNext(error: Error): void {

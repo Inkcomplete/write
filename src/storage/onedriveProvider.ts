@@ -9,17 +9,23 @@
 // from a listing. Writes are conditional on OneDrive's side (If-Match with the item's eTag;
 // creates with conflictBehavior=fail), so another device's change is never overwritten.
 //
+// App files (settings.json, vault.json) sit at the root of the app folder, beside the book
+// folders; only folders count as books, so they never show up as one.
+//
 // The API details were written from memory of Graph v1.0 (the documentation could not be
-// reached); every one is listed in the Task 12 report for a human to check.
+// reached); every one is listed in the Task 12 report (and step 3 Task 4's) for a human to check.
 import { isOwnFile, parsePath, safeFolderName } from './gdriveProvider';
 import type { MicrosoftAuth } from './microsoftAuth';
 import type { ProviderId } from '../store/projectStore';
 import {
+  AppDataUnavailableError,
   AuthRequiredError,
+  checkAppFileName,
   ConflictError,
   FileMissingError,
   OfflineError,
   RemoteGoneError,
+  type AppDataStore,
   type ProjectRef,
   type RemoteFile,
   type StorageProvider,
@@ -39,7 +45,7 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_NAME_TRIES = 100;
 
 /** The part of MicrosoftAuth the provider uses (a MicrosoftAuth fits). */
-export type GraphAuth = Pick<MicrosoftAuth, 'getToken' | 'invalidate'>;
+export type GraphAuth = Pick<MicrosoftAuth, 'getToken' | 'invalidate'> & { hasToken?(): boolean };
 
 export interface OneDriveOptions {
   /** Backoff wait; tests replace it. */
@@ -145,6 +151,11 @@ export class OneDriveProvider implements StorageProvider {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly timeoutMs: number;
 
+  readonly appData: AppDataStore = {
+    readAppFile: (name) => this.readAppFile(name),
+    writeAppFile: (name, text, ifRevision) => this.writeAppFile(name, text, ifRevision),
+  };
+
   constructor(
     private readonly auth: GraphAuth,
     fetchImpl?: typeof fetch,
@@ -163,6 +174,11 @@ export class OneDriveProvider implements StorageProvider {
 
   isConnected(): boolean {
     return this.connected;
+  }
+
+  /** Whether a token is held, so a request now needs no sign-in. */
+  hasToken(): boolean {
+    return this.auth.hasToken?.() ?? false;
   }
 
   /** Every folder in the app folder is a book (the app folder is Inkcomplete's alone). */
@@ -308,6 +324,57 @@ export class OneDriveProvider implements StorageProvider {
       if (reply.status === 412) throw new ConflictError(`Revision mismatch for ${path}`);
       this.seenIn(project.id).delete(path);
     });
+  }
+
+  // ---------- app files ----------
+
+  private async readAppFile(name: string): Promise<{ text: string; revision: string } | null> {
+    checkAppFileName(name);
+    return this.retrying(() =>
+      this.appFile(async () => {
+        const item = await this.item(`${APPROOT}:/${encodeURIComponent(name)}`);
+        if (!item?.file) return null;
+        return { text: await this.download(item), revision: this.revisionOf(item) };
+      }),
+    );
+  }
+
+  /** Conditional on OneDrive's side, as `write`: If-Match for an update, conflictBehavior=fail for a create. */
+  private async writeAppFile(name: string, text: string, ifRevision: string | null): Promise<{ revision: string }> {
+    checkAppFileName(name);
+    const bytes = encoder.encode(text);
+    return this.retrying(() =>
+      this.appFile(async () => {
+        let written: GraphItem | null;
+        if (ifRevision === null) {
+          const reply = await this.send(
+            'PUT',
+            `${APPROOT}:/${encodeURIComponent(name)}:/content?${encodeURIComponent('@microsoft.graph.conflictBehavior')}=fail`,
+            { headers: { 'Content-Type': mediaType(name) }, body: chunk(bytes, 0, bytes.length) },
+            [409],
+          );
+          written = reply.status === 409 ? null : this.parse<GraphItem>(reply);
+        } else {
+          const current = await this.item(`${APPROOT}:/${encodeURIComponent(name)}`);
+          written =
+            current?.file && this.revisionOf(current) === ifRevision
+              ? await this.replace(current.id, name, bytes, ifRevision)
+              : null;
+        }
+        if (!written) throw new ConflictError(`Revision mismatch for ${name}`);
+        return { revision: this.revisionOf(written) };
+      }),
+    );
+  }
+
+  /** A 403 for an app file: this account may not use the app folder. Signing in again does not help. */
+  private async appFile<T>(run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (error) {
+      if (error instanceof GraphError && error.status === 403) throw new AppDataUnavailableError(error.message);
+      throw error;
+    }
   }
 
   // ---------- creates and updates ----------

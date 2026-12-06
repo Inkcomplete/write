@@ -138,6 +138,11 @@ export class GoogleAuth {
     return entry.promise;
   }
 
+  /** Whether a token is held that getToken would return without asking Google (so nothing can prompt). */
+  hasToken(): boolean {
+    return this.token !== null && Date.now() < this.expiry - EXPIRY_MARGIN_MS;
+  }
+
   invalidate(): void {
     this.generation += 1;
     this.token = null;

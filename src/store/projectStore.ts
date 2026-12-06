@@ -166,6 +166,7 @@ export class ProjectStore {
       wordTarget: null,
       updated: now(),
       facts: [],
+      factsEdited: [],
     };
     await this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
       const m = await this.loadManifest(projectId);
@@ -183,6 +184,17 @@ export class ProjectStore {
       await this.putManifest(projectId, this.appendNode(m, parentId, node));
     });
     return id;
+  }
+
+  /**
+   * Where scene `sceneId`'s file stands with sync: the remote revision its local copy is based on,
+   * and the remote revision of an open conflict about it. Changes whenever a pass pulls, pushes or
+   * finds a conflict for the scene.
+   */
+  async sceneSyncState(projectId: string, sceneId: string): Promise<string> {
+    const key: [string, string] = [projectId, manuscriptPath(sceneId)];
+    const [row, conflict] = await Promise.all([this.db.files.get(key), this.db.conflicts.get(key)]);
+    return `${row?.remoteRev ?? ''}\u0000${conflict?.remoteRev ?? ''}`;
   }
 
   async readScene(projectId: string, sceneId: string): Promise<{ meta: SceneMeta; body: string }> {

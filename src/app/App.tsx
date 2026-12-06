@@ -8,6 +8,7 @@ import './app.css';
 
 // The editor, binder and inspector load only when a book is opened.
 const ProjectView = lazy(() => import('./ProjectView'));
+const SettingsView = lazy(() => import('./SettingsView'));
 const OpenFromStorage = lazy(() => import('./StorageView'));
 
 export default function App() {
@@ -72,6 +73,8 @@ export default function App() {
     >
       {route.name === 'open' ? (
         <OpenFromStorage />
+      ) : route.name === 'settings' ? (
+        <SettingsView projectId={route.projectId} />
       ) : (
         <ProjectView
           projectId={route.projectId}

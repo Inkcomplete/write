@@ -104,4 +104,133 @@ describe('Inspector (scene card)', () => {
     await screen.findByLabelText('Book title');
     await vi.waitFor(async () => expect((await store.readScene(pid, b)).meta.synopsis).toBe('Then home.'));
   });
+
+  it('inspector lists facts, lets the writer edit, add and remove them, and saves through autosave', async () => {
+    const id = await addScene(store, pid, null, 'Low water', 'The river dropped.', {
+      facts: ['Mara: green eyes', 'The ferry leaks'],
+    });
+    openApp(bookHref(pid, id));
+    await findEditor();
+    const user = userEvent.setup();
+    const facts = within(inspector().getByRole('group', { name: 'Facts' }));
+    expect(facts.getByLabelText('Fact 1')).toHaveValue('Mara: green eyes');
+    expect(facts.getByLabelText('Fact 2')).toHaveValue('The ferry leaks');
+
+    await user.type(facts.getByLabelText('Fact 1'), ', scar on chin');
+    await user.type(facts.getByLabelText('New fact'), 'The ford is shallow');
+    await user.click(facts.getByRole('button', { name: 'Add fact' }));
+    expect(facts.getByLabelText('Fact 3')).toHaveValue('The ford is shallow');
+    expect(facts.getByLabelText('New fact')).toHaveValue('');
+    await user.click(facts.getByRole('button', { name: 'Remove fact 2' }));
+    await act(() => flushPendingSave());
+
+    const saved = await store.readScene(pid, id);
+    expect(saved.meta.facts).toEqual(['Mara: green eyes, scar on chin', 'The ford is shallow']);
+    // Both are now the writer's: the assistant must never replace them.
+    expect(saved.meta.factsEdited).toEqual(['Mara: green eyes, scar on chin', 'The ford is shallow']);
+    expect(saved.body).toBe('The river dropped.');
+
+    await user.click(facts.getByRole('button', { name: 'Remove fact 1' }));
+    await user.click(facts.getByRole('button', { name: 'Remove fact 1' }));
+    expect(facts.getByText('No facts yet.')).toBeVisible();
+    await act(() => flushPendingSave());
+    expect((await store.readScene(pid, id)).meta).toMatchObject({ facts: [], factsEdited: [] });
+  });
+
+  it('a fact the writer has not touched stays unmarked', async () => {
+    const id = await addScene(store, pid, null, 'Low water', '', { facts: ['From Claude'] });
+    openApp(bookHref(pid, id));
+    await findEditor();
+    const user = userEvent.setup();
+    const facts = within(inspector().getByRole('group', { name: 'Facts' }));
+    await user.type(facts.getByLabelText('New fact'), 'Mine{Enter}');
+    await act(() => flushPendingSave());
+    expect((await store.readScene(pid, id)).meta).toMatchObject({ facts: ['From Claude', 'Mine'], factsEdited: ['Mine'] });
+  });
+
+  it('by keyboard: Enter adds a fact, and removing the last fact leaves focus on "New fact"', async () => {
+    const id = await addScene(store, pid, null, 'Low water');
+    openApp(bookHref(pid, id));
+    await findEditor();
+    const user = userEvent.setup();
+    const facts = within(inspector().getByRole('group', { name: 'Facts' }));
+    await user.click(facts.getByLabelText('New fact'));
+    await user.keyboard('One{Enter}Two{Enter}');
+    expect(facts.getByLabelText('New fact')).toHaveFocus();
+    expect([facts.getByLabelText('Fact 1'), facts.getByLabelText('Fact 2')].map((f) => (f as HTMLInputElement).value)).toEqual(['One', 'Two']);
+
+    facts.getByRole('button', { name: 'Remove fact 2' }).focus();
+    await user.keyboard('{Enter}');
+    expect(facts.getByLabelText('Fact 1')).toHaveFocus();
+    facts.getByRole('button', { name: 'Remove fact 1' }).focus();
+    await user.keyboard('{Enter}');
+    expect(facts.getByText('No facts yet.')).toBeVisible();
+    expect(facts.getByLabelText('New fact')).toHaveFocus();
+  });
+
+  it('blank facts are not saved and exact duplicates are not added; neither is marked as the writer’s', async () => {
+    const id = await addScene(store, pid, null, 'Low water', '', { facts: ['From Claude', 'Also Claude'] });
+    openApp(bookHref(pid, id));
+    await findEditor();
+    const user = userEvent.setup();
+    const facts = within(inspector().getByRole('group', { name: 'Facts' }));
+    const add = facts.getByLabelText('New fact');
+    await user.type(add, '   {Enter}');
+    expect(facts.queryByLabelText('Fact 3')).toBeNull();
+    await user.type(add, ' From Claude {Enter}');
+    expect(facts.queryByLabelText('Fact 3')).toBeNull();
+
+    // Emptying a fact, or making it repeat another, removes it once the writer leaves the facts.
+    await user.clear(facts.getByLabelText('Fact 2'));
+    await user.type(add, 'Kept');
+    await user.click(inspector().getByLabelText('Scene title'));
+    await act(() => flushPendingSave());
+    expect((await store.readScene(pid, id)).meta).toMatchObject({ facts: ['From Claude', 'Kept'], factsEdited: ['Kept'] });
+
+    await user.clear(facts.getByLabelText('Fact 2'));
+    await user.type(facts.getByLabelText('Fact 2'), 'From Claude');
+    await user.click(inspector().getByLabelText('Scene title'));
+    await act(() => flushPendingSave());
+    expect((await store.readScene(pid, id)).meta).toMatchObject({ facts: ['From Claude'], factsEdited: [] });
+  });
+
+  it('a fact emptied while the writer is still in it is never saved blank', async () => {
+    const id = await addScene(store, pid, null, 'Low water', '', { facts: ['From Claude', 'Also Claude'] });
+    openApp(bookHref(pid, id));
+    await findEditor();
+    const user = userEvent.setup();
+    const facts = within(inspector().getByRole('group', { name: 'Facts' }));
+    await user.clear(facts.getByLabelText('Fact 2'));
+    await act(() => flushPendingSave());
+    expect((await store.readScene(pid, id)).meta.facts).toEqual(['From Claude']);
+    expect(facts.getByLabelText('Fact 2')).toHaveFocus();
+  });
+
+  it('switching to another window does not remove a fact emptied mid-edit; leaving the facts does', async () => {
+    const id = await addScene(store, pid, null, 'Low water', '', { facts: ['From Claude', 'Also Claude'] });
+    openApp(bookHref(pid, id));
+    await findEditor();
+    const user = userEvent.setup();
+    const facts = within(inspector().getByRole('group', { name: 'Facts' }));
+    const field = facts.getByLabelText('Fact 2');
+    await user.clear(field);
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    act(() => field.blur());
+    expect(facts.getByLabelText('Fact 2')).toHaveValue('');
+    hasFocus.mockRestore();
+    await user.click(facts.getByLabelText('Fact 2'));
+    await user.type(facts.getByLabelText('Fact 2'), 'Rewritten');
+    await user.click(inspector().getByLabelText('Scene title'));
+    await act(() => flushPendingSave());
+    expect((await store.readScene(pid, id)).meta).toMatchObject({ facts: ['From Claude', 'Rewritten'], factsEdited: ['Rewritten'] });
+  });
+
+  it('the add button says what it adds', async () => {
+    const id = await addScene(store, pid, null, 'Low water');
+    openApp(bookHref(pid, id));
+    await findEditor();
+    const facts = within(inspector().getByRole('group', { name: 'Facts' }));
+    expect(facts.getByRole('button', { name: 'Add fact' })).toHaveTextContent('Add');
+    expect(facts.getByRole('textbox', { name: 'New fact' })).toBeVisible();
+  });
 });

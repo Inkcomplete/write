@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
 import { unzipSync, strFromU8, zipSync, strToU8 } from 'fflate';
@@ -12,6 +12,11 @@ import { setProviders } from '../storage/providers';
 import { MemoryProvider } from '../storage/memoryProvider';
 import { linkProject } from '../sync/syncEngine';
 import { startSync, whenSyncIdle } from '../sync/syncScheduler';
+import { loadSettings, normaliseSettings, resetSettingsForTests, saveSettings, settingsFile, type Settings } from '../settings/settings';
+import { resetVaultForTests, setApiKey } from '../vault/vault';
+import { TEST_API_KEY, TEST_PASSPHRASE } from '../vault/testing';
+
+vi.mock('../vault/params', () => ({ PBKDF2_ITERATIONS: 1000 }));
 
 let store: ProjectStore;
 let pid: string;
@@ -20,6 +25,8 @@ let revoked: string[];
 let blobs: Map<string, Blob>;
 
 beforeEach(async () => {
+  await resetSettingsForTests();
+  await resetVaultForTests();
   store = await freshStore();
   pid = (await store.createProject('The Salt Road', 'novel')).id;
   downloads = [];
@@ -282,5 +289,133 @@ describe('manuscript import', () => {
     f.text = () => Promise.reject(new Error('boom'));
     upload('Import a manuscript', f);
     expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong. Nothing was imported.');
+  });
+});
+
+describe('settings travel with the zip', () => {
+  const fromZip: Settings = normaliseSettings({
+    version: 1,
+    assistant: { fix: 'ask', continue: 'off', notes: 'on' },
+    models: { fast: 'fast-model', deep: 'deep-model' },
+    perBook: { elsewhere: { assistantOff: false } },
+    updated: '2026-11-01T10:00:00.000Z',
+  });
+  async function zipWithSettings(settings: unknown): Promise<File> {
+    const other = await store.createProject('From Elsewhere', 'novel');
+    const bytes = await exportZip(store, other.id, JSON.stringify(settings));
+    await store.deleteProject(other.id);
+    return file(bytes as BlobPart, 'book.zip');
+  }
+
+  it('zip export contains settings.json and never vault.json or any key material', async () => {
+    await setApiKey(TEST_API_KEY, TEST_PASSPHRASE);
+    const settings = await saveSettings({ models: { deep: 'my-deep-model' } });
+    openApp(bookHref(pid));
+    await userEvent.click(await screen.findByRole('button', { name: 'Export book' }));
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    const files = unzipSync(new Uint8Array(await downloads[0].blob.arrayBuffer()));
+    expect(JSON.parse(strFromU8(files['settings.json']))).toEqual(settings);
+    expect(Object.keys(files).some((k) => k.includes('vault'))).toBe(false);
+    const everything = Object.values(files).map((f) => strFromU8(f)).join('\n');
+    for (const secret of [TEST_API_KEY, TEST_PASSPHRASE, '"wraps"', '"secret"']) expect(everything).not.toContain(secret);
+  });
+
+  it('zip import applies settings.json only when the writer agrees', async () => {
+    const mine = await saveSettings({ assistant: { fix: 'on' } });
+    openApp('#/');
+    upload('Open a book from a zip file', await zipWithSettings(fromZip));
+    const dialog = await screen.findByRole('dialog', { name: 'Use the settings in this zip?' });
+    expect(await screen.findByText('Added “From Elsewhere”.')).toBeVisible();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(await loadSettings()).toEqual(mine);
+
+    upload('Open a book from a zip file', await zipWithSettings(fromZip));
+    const again = await screen.findByRole('dialog', { name: 'Use the settings in this zip?' });
+    await userEvent.click(within(again).getByRole('button', { name: 'Use these settings' }));
+    expect(await screen.findByText('The newer settings from the zip are now in use.')).toBeVisible();
+    // Merged field by field, as settings from another device are: the change made here since is kept.
+    expect(await loadSettings()).toMatchObject({
+      assistant: { fix: 'on', continue: 'off', notes: 'on' },
+      models: fromZip.models,
+    });
+    expect(mine.stamps['assistant.fix']).toBe((await loadSettings()).stamps['assistant.fix']);
+  });
+
+  it('zip import never replaces this device’s per-book switches, and brings no other book’s switch', async () => {
+    const mine = await saveSettings({ perBook: { [pid]: { assistantOff: true } } });
+    openApp('#/');
+    upload(
+      'Open a book from a zip file',
+      await zipWithSettings({ ...fromZip, perBook: { [pid]: { assistantOff: false } }, updated: new Date(Date.now() + 60_000).toISOString() }),
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Use the settings in this zip?' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Use these settings' }));
+    await screen.findByText('The newer settings from the zip are now in use.');
+    const after = await loadSettings();
+    expect(after.perBook[pid]).toEqual(mine.perBook[pid]);
+    expect(after.perBook.elsewhere).toBeUndefined();
+  });
+
+  it('a book exported with the assistant off is off under its new id at once, without asking', async () => {
+    const other = await store.createProject('Memoir', 'novel');
+    await saveSettings({ perBook: { [other.id]: { assistantOff: true } } });
+    const bytes = await exportZip(store, other.id, JSON.stringify(settingsFile(await loadSettings())));
+    await store.deleteProject(other.id);
+    await resetSettingsForTests();
+    openApp('#/');
+    await screen.findByLabelText('Open a book from a zip file');
+    upload('Open a book from a zip file', file(bytes as BlobPart, 'book.zip'));
+    expect(await screen.findByText('Added “Memoir”.')).toBeVisible();
+    const imported = (await store.listProjects()).find((p) => p.title === 'Memoir')!;
+    expect(imported.id).not.toBe(other.id);
+    await waitFor(async () => expect((await loadSettings()).perBook[imported.id]?.assistantOff).toBe(true));
+    expect((await loadSettings()).perBook[other.id]).toBeUndefined();
+  });
+
+  it('the settings offered apply to the imported book under its new id', async () => {
+    const other = await store.createProject('Memoir', 'novel');
+    const zipped = { ...fromZip, perBook: { [other.id]: { assistantOff: false, updated: new Date().toISOString() } } };
+    const bytes = await exportZip(store, other.id, JSON.stringify(zipped));
+    await store.deleteProject(other.id);
+    openApp('#/');
+    await screen.findByLabelText('Open a book from a zip file');
+    upload('Open a book from a zip file', file(bytes as BlobPart, 'book.zip'));
+    const dialog = await screen.findByRole('dialog', { name: 'Use the settings in this zip?' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Use these settings' }));
+    await screen.findByText('The newer settings from the zip are now in use.');
+    const imported = (await store.listProjects()).find((p) => p.title === 'Memoir')!;
+    const after = await loadSettings();
+    expect(after.perBook[imported.id]?.assistantOff).toBe(false);
+    expect(after.perBook[other.id]).toBeUndefined();
+    expect(after.models).toEqual(fromZip.models);
+  });
+
+  it('does not ask when nothing in the zip is newer than the settings in use', async () => {
+    await saveSettings({ assistant: { fix: 'on', continue: 'on', notes: 'on' }, models: { fast: 'fast-model', deep: 'deep-model' } });
+    await saveSettings({ assistant: { notes: 'off' }, perBook: { elsewhere: { assistantOff: true } } });
+    openApp('#/');
+    upload('Open a book from a zip file', await zipWithSettings(fromZip));
+    expect(await screen.findByText('Added “From Elsewhere”.')).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('does not ask when the zip holds the settings already in use, or none', async () => {
+    await saveSettings({ assistant: { fix: 'on' } });
+    openApp('#/');
+    upload('Open a book from a zip file', await zipWithSettings(await loadSettings()));
+    expect(await screen.findByText('Added “From Elsewhere”.')).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('settings from a newer version are not used, and the writer is told', async () => {
+    const mine = await saveSettings({ assistant: { fix: 'on' } });
+    openApp('#/');
+    upload('Open a book from a zip file', await zipWithSettings({ ...fromZip, version: 2 }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Use these settings' }));
+    expect(
+      await screen.findByText('Those settings were saved by a newer version of Inkcomplete, so they were not used.'),
+    ).toBeVisible();
+    expect(await loadSettings()).toEqual(mine);
   });
 });
