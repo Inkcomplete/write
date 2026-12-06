@@ -243,6 +243,18 @@ describe('App', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'This browser is blocking on-device storage, so nothing you write here can be saved.',
     );
+    expect(screen.getByRole('heading', { name: 'Inkcomplete' })).toBeVisible();
+    expect(screen.getByText('Novel excuses for not finishing.')).toBeVisible();
+  });
+
+  it('shows the name and tagline while the store opens', async () => {
+    let open!: () => void;
+    vi.spyOn(store, 'open').mockReturnValue(new Promise<void>((r) => (open = r)));
+    render(<App />);
+    expect(screen.getByRole('heading', { name: 'Inkcomplete' })).toBeVisible();
+    expect(screen.getByText('Novel excuses for not finishing.')).toBeVisible();
+    open();
+    expect(await screen.findByText('No books on this device yet.')).toBeVisible();
   });
 
   it('says so when the book is not on this device, and links back', async () => {

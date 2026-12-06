@@ -13,7 +13,7 @@ function same(a: unknown, b: unknown): boolean {
   }
   if (a && b && typeof a === 'object' && typeof b === 'object') {
     const [ka, kb] = [Object.keys(a), Object.keys(b)];
-    return ka.length === kb.length && ka.every((k) => k in b && same((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+    return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && same((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
   }
   return false;
 }

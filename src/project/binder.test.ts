@@ -210,6 +210,19 @@ describe('sections and note pages', () => {
     expect(scenePositionLabel([sec('s1', [s('a')])], 'a')).toBe('Section 1 · Scene 1');
   });
 
+  it('at the top of the book and inside an act, loose scenes and sections also share one sequence', () => {
+    const root: BinderNode[] = [s('a'), sec('sx', [s('p'), s('q')]), s('b')];
+    expect(formatSceneNumber(root, 'a')).toBe('1');
+    expect(formatFolderNumber(root, 'sx')).toBe('2');
+    expect(formatSceneNumber(root, 'q')).toBe('2.2');
+    expect(formatSceneNumber(root, 'b')).toBe('3');
+    const inAct: BinderNode[] = [f('act', 'act', [s('a'), sec('sx', [s('p')]), s('b')])];
+    expect(formatSceneNumber(inAct, 'a')).toBe('1');
+    expect(formatFolderNumber(inAct, 'sx')).toBe('2');
+    expect(formatSceneNumber(inAct, 'p')).toBe('2.1');
+    expect(formatSceneNumber(inAct, 'b')).toBe('3');
+  });
+
   it('sceneIds can leave out note pages', () => {
     expect(sceneIds(tree)).toContain('n1');
     expect(sceneIds(tree, notes)).not.toContain('n1');

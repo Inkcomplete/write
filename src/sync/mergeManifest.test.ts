@@ -1035,7 +1035,7 @@ describe('mergeManifest with sections', () => {
     const { merged, clashes } = mergeManifest(b, l, r);
     expect(findNode(merged.binder, 'sx')!.node).toMatchObject({ title: 'Storm', level: 'section' });
     expect(clashes.join(' ')).toContain('was removed on this device but changed on the other, so it was kept.');
-    expect(allIds(merged.binder).filter((id) => id === 'a').length).toBeLessThanOrEqual(1);
+    expect(allIds(merged.binder).filter((id) => id === 'a')).toHaveLength(0); // removed with its section on this device, untouched on the other
   });
 
   it('a section moved to two different chapters stays where this device put it, with a sentence', () => {

@@ -42,6 +42,30 @@ describe('mergeSceneMarks', () => {
     expect(ab.done).toBe(ba.done);
   });
 
+  it('merges files that differ only in key order, quoting, spacing and comments besides the marks', () => {
+    const local = file({ labels: ['rework'] });
+    const remote = [
+      '---',
+      '# the other device wrote its keys in another order',
+      "updated: '2026-12-02T10:00:00.000Z'",
+      'title: "Low water"',
+      "id: 's1'",
+      'status:   first-draft',
+      'synopsis: ""',
+      "pov: ''",
+      'place: ""',
+      'wordTarget: ~',
+      'facts: [ ]',
+      'factsEdited: []',
+      'done: true',
+      '---',
+      'The tide went out.',
+    ].join('\n');
+    const r = mergeSceneMarks(local, remote);
+    expect(r?.sentence).toBe(MARKS_MERGED);
+    expect(parseSceneFile(r!.text).meta).toMatchObject({ labels: ['rework'], done: true, updated: '2026-12-02T10:00:00.000Z' });
+  });
+
   it('says nothing when the marks agree and only the time differs', () => {
     const r = mergeSceneMarks(file({ done: true, updated: '2026-12-02T10:00:00.000Z' }), file({ done: true }))!;
     expect(r.sentence).toBeNull();

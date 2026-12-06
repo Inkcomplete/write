@@ -37,6 +37,21 @@ async function twoChapters() {
 }
 
 describe('Corkboard', () => {
+  it('words typed just before going to the corkboard are there on return to Write, and saved', async () => {
+    const { a } = await twoChapters();
+    openApp(`#/p/${pid}/s/${a}`);
+    const { editor } = await findEditor();
+    typeAtEnd(editor, ' Then it stopped.');
+    const user = userEvent.setup();
+    const views = () => within(screen.getByRole('navigation', { name: 'Views' }));
+    await user.click(views().getByRole('link', { name: /corkboard/i }));
+    expect(await screen.findByRole('heading', { name: 'Make a Scene corkboard' })).toBeVisible();
+    await user.click(views().getByRole('link', { name: 'Write' }));
+    const { box } = await findEditor();
+    expect(box).toHaveTextContent('The river dropped. Then it stopped.');
+    await waitFor(async () => expect((await store.readScene(pid, a)).body).toBe('The river dropped. Then it stopped.'));
+  });
+
   it('shows each scene as a card with number, title link, synopsis, POV, status and words', async () => {
     const { a } = await twoChapters();
     openApp(`#/p/${pid}/corkboard`);

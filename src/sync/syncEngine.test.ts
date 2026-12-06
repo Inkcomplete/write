@@ -1484,7 +1484,6 @@ async function convergeRun(seed: number): Promise<string | null> {
    * leaves the marks it holds unclear (the device takes its own earlier push for the other's change).
    */
   const markOps = new Map<string, { by: Set<string>; last: boolean | string }>();
-  /** Folders some device removed: one kept by the other device's change comes back as that device has it. */
   /** Folders trashed, by the devices that trashed them. */
   const foldersRemoved = new Map<string, Set<string>>();
   /** Marks some device took off (a label unticked, complete unmarked). */
