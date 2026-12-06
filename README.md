@@ -2,6 +2,12 @@
 
 *Every book starts unfinished.*
 
+## May I ask a favor?
+
+Inkcomplete does not track you or how you use it, in any way. So I have no idea whether anyone other than me is using it.
+
+If you are, please **star this repository** (the ☆ Star button at the top of the page). It is the only way I can tell.
+
 ## Why this exists
 
 I wanted to write a book. I tried Word. I tried Google Docs. I even paid for Scrivener. Nothing got written.
@@ -9,6 +15,8 @@ I wanted to write a book. I tried Word. I tried Google Docs. I even paid for Scr
 So, to procrastinate properly, I built my own writing tool instead.
 
 I'm sure the writing will get done as soon as the tool is perfected.
+
+[Read more about why I did this](docs/backstory.md)
 
 *Claude built this. Claude built himself in. If you don't write, Claude might.*
 
