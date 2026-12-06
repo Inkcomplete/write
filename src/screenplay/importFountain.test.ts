@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseFountain, titlePageLines } from './fountain';
+import { parseFountain, parseFountainMidFile, titlePageLines } from './fountain';
 import { fountainText } from './exportFountain';
-import { importScenes, splitFountain } from './importFountain';
+import { fountainBody, importScenes, splitFountain } from './importFountain';
 import { generate, rng } from './testing/generate';
 import { freshStore } from '../app/testing';
 
@@ -41,6 +41,35 @@ describe('splitFountain', () => {
     expect(splitFountain('Title: T\n\nINT. A - DAY\n\nx').author).toBeNull();
     // a title page and nothing else holds no scene
     expect(splitFountain('Title: T\nAuthor: A\n')).toEqual({ scenes: [], author: 'A' });
+  });
+
+  it('drops only title-page key lines and their indented lines; other lines in the block are kept (7B-a)', () => {
+    // a heading inside the block is a heading, and starts the first scene
+    expect(splitFountain('Title: X\nAuthor: Y\nINT. A - DAY\n\nOne.\n')).toEqual({ scenes: ['INT. A - DAY\n\nOne.\n'], author: 'Y' });
+    // `Notes:` is a title-page key to the parser: that line goes, the line under it is a first scene
+    expect(scenes('Notes: remember the dog\nThe dog barks.\n\nINT. A - DAY\n\nOne.')).toEqual(['The dog barks.\n', 'INT. A - DAY\n\nOne.']);
+    // indented lines under a key go with it; a non-key line between keys stays, joined to what follows by the blank line
+    expect(splitFountain('Title: T\nAuthors:\n    Ann\nKeep me\nContact: x\n   y\n\nINT. A - DAY\n\nOne.')).toEqual({
+      scenes: ['Keep me\n', 'INT. A - DAY\n\nOne.'],
+      author: 'Ann',
+    });
+    // an indented line under a kept line is kept too
+    expect(scenes('Title: T\nKeep\n   this\n')).toEqual(['Keep\n   this\n']);
+    // a key after the block is text, as the parser reads it
+    expect(scenes('Title: T\n\nNotes: x\n\nINT. A - DAY\n\nOne.')).toEqual(['Notes: x\n', 'INT. A - DAY\n\nOne.']);
+    // CRLF endings are kept as they are
+    expect(scenes('Title: X\r\nINT. A - DAY\r\n\r\nOne.\r\n')).toEqual(['INT. A - DAY\r\n\r\nOne.\r\n']);
+  });
+
+  it('keeps a first part made only of a non-breaking space or the two-space line; drops only blank lines', () => {
+    expect(scenes('\u00a0\n\nINT. A - DAY\n\nx')).toEqual(['\u00a0\n', 'INT. A - DAY\n\nx']);
+    expect(scenes('  \n\nINT. A - DAY\n\nx')).toEqual(['  \n', 'INT. A - DAY\n\nx']);
+    expect(scenes('  ')).toEqual(['  ']);
+    expect(scenes(' \t \n\n\t\nINT. A - DAY\n\nx')).toEqual(['INT. A - DAY\n\nx']);
+  });
+
+  it('removes no line ending before a heading that has no blank line before it', () => {
+    expect(scenes('INT. A - DAY\n\nOne.\n.B POV\n\nx')).toEqual(['INT. A - DAY\n\nOne.\n', '.B POV\n\nx']);
   });
 
   it('keeps text between the title page and the first heading as a first scene', () => {
@@ -86,45 +115,87 @@ describe('export then import', () => {
   });
 });
 
-describe('nothing but the title page and the separating line endings is lost', () => {
-  /** `kept` is `from` with only line endings taken out (at most `max`), after any blank text before it. */
-  function onlyEndingsMissing(from: string, kept: string, max: number): boolean {
-    if (kept === '') return /^\s*$/.test(from);
-    for (let lead = 0; lead <= from.length && (lead === 0 || /\s/.test(from[lead - 1]!)); lead++) {
-      let i = lead;
-      let missed = 0;
-      let ok = true;
-      for (let k = 0; k < kept.length && ok; k++, i++) {
-        while (i < from.length && from[i] !== kept[k]) {
-          if (from[i] !== '\n' && from[i] !== '\r') ok = false;
-          if (!ok) break;
-          missed++;
-          i++;
-        }
-        if (i >= from.length) ok = false;
-      }
-      if (ok && missed <= 2 * max && /^[\r\n]*$/.test(from.slice(i))) return true;
+describe('nothing but title-page key lines and the separating line endings is lost', () => {
+  const EOL = /\r\n|\r|\n/;
+  const KEY = /^(?:title|credit|authors?|source|draft date|contact|copyright|notes|revision)[ \t]*:/i;
+  const textLines = (s: string) => s.split(EOL);
+
+  const isLine = (l: string) => l === '  ' || !/^[ \t]*$/.test(l);
+  const startsOf = ({ lines, gaps }: ReturnType<typeof parseFountain>) => {
+    const starts: number[] = [];
+    let p = gaps[0]!.length;
+    lines.forEach((l, i) => {
+      starts.push(p);
+      p += l.source!.length + gaps[i + 1]!.length;
+    });
+    return starts;
+  };
+
+  /** The title-page block's lines that are not key lines or indented lines under a key. */
+  function keptBlockLines(script: ReturnType<typeof parseFountain>, title: number): string[] {
+    let underKey = false;
+    return script.lines.slice(0, title).flatMap((l) => {
+      if (KEY.test(l.source!)) underKey = true;
+      else if (!(underKey && /^[ \t]+\S/.test(l.source!))) underKey = false;
+      return underKey ? [] : [l.source!];
+    });
+  }
+
+  /**
+   * The scenes laid end to end are `body` exactly, except: a first part with no line in it by
+   * Fountain's reading may be left out, and one line ending goes before each later scene exactly
+   * when its heading had a blank line before it.
+   */
+  function onlyAllowedMissing(body: string, parts: string[]): string | null {
+    const read = parseFountainMidFile(body);
+    const starts = startsOf(read);
+    const headingAt = new Map(read.lines.flatMap((l, i) => (l.type === 'scene' ? [[starts[i]!, i] as const] : [])));
+    let pos = 0;
+    let k = 0;
+    if (parts.length === 0) return parseFountainMidFile(body).lines.length === 0 ? null : 'all text dropped';
+    if (!body.startsWith(parts[0]!, 0)) {
+      // the first part was blank and left out: the first scene starts at the first heading
+      const first = [...headingAt.keys()][0];
+      if (first === undefined || first === 0) return 'first scene changed';
+      if (parseFountainMidFile(body.slice(0, first)).lines.length > 0) return 'non-blank first part dropped';
+      pos = first;
     }
-    return false;
+    for (; k < parts.length; k++) {
+      const part = parts[k]!;
+      if (k > 0) {
+        // a later scene starts at a heading; one ending went before it only after a blank line
+        const gapEndings = (h: number) => (read.gaps[headingAt.get(h)!]!.match(/\r\n|\r|\n/g) ?? []).length;
+        const ending = /^(?:\r\n|\r|\n)/.exec(body.slice(pos))?.[0];
+        if (headingAt.has(pos) && gapEndings(pos) < 2) {
+          /* no ending removed */
+        } else if (ending && headingAt.has(pos + ending.length) && gapEndings(pos + ending.length) >= 2) pos += ending.length;
+        else return `scene ${k} does not start at a heading`;
+      }
+      if (!body.startsWith(part, pos)) return `scene ${k} differs from the text`;
+      pos += part.length;
+    }
+    return pos === body.length ? null : 'text missing at the end';
   }
 
   it('holds for 4,000 generated texts', () => {
     const r = rng(7);
     for (let n = 0; n < 4000; n++) {
       const text = generate(r);
-      const t = text.startsWith('﻿') ? text.slice(1) : text;
+      const t = text.startsWith('\uFEFF') ? text.slice(1) : text;
+      const body = fountainBody(t);
+      // the body is the file without its title-page key lines (and the lines under them): every other line is kept
       const script = parseFountain(t);
       const title = titlePageLines(script);
-      let rest = t;
-      if (title > 0) {
-        // the block and its blank lines go; the text after starts at the next line
-        let pos = script.gaps[0]!.length;
-        for (let i = 0; i < title; i++) pos += script.lines[i]!.source!.length + script.gaps[i + 1]!.length;
-        rest = t.slice(pos);
+      if (title === 0) expect(body).toBe(t);
+      else {
+        const restAt = title < script.lines.length ? startsOf(script)[title]! : t.length;
+        const rest = t.slice(restAt);
+        expect(body.endsWith(rest)).toBe(true);
+        expect(textLines(body).filter(isLine)).toEqual([...keptBlockLines(script, title), ...textLines(rest).filter(isLine)]);
       }
       const parts = splitFountain(text).scenes;
-      const joined = parts.join('');
-      if (!onlyEndingsMissing(rest, joined, parts.length)) throw new Error(`lost text in ${JSON.stringify(text)} -> ${JSON.stringify(parts)}`);
+      const wrong = onlyAllowedMissing(body, parts);
+      if (wrong) throw new Error(`${wrong} in ${JSON.stringify(text)} -> ${JSON.stringify(parts)}`);
       // every scene after the first begins at a scene heading
       for (const p of parts.slice(1)) expect(parseFountain(p).lines[0]?.type).toBe('scene');
     }
@@ -138,7 +209,6 @@ describe('size', () => {
     const t0 = performance.now();
     const r = splitFountain(text);
     const ms = performance.now() - t0;
-    console.info(`split ${text.length} chars into ${r.scenes.length} scenes in ${ms.toFixed(0)} ms`);
     expect(r.scenes.length).toBe(Math.ceil((300 * 55) / 12));
     expect(ms).toBeLessThan(2000);
   });
@@ -168,9 +238,7 @@ describe('importScenes', () => {
     const store = await freshStore();
     const pid = (await store.createProject('Film', 'screenplay')).id;
     const parts = Array.from({ length: 150 }, (_, i) => `INT. PLACE ${i} - DAY\n\nAction.\n`);
-    const t0 = performance.now();
     await importScenes(store, pid, { scenes: parts, author: null });
-    console.info(`imported 150 scenes into the store in ${(performance.now() - t0).toFixed(0)} ms`);
     expect((await store.loadManifest(pid)).binder).toHaveLength(150);
   });
 });

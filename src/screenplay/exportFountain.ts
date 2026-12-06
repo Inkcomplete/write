@@ -15,20 +15,23 @@ const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 
 /** The text of the .fountain file. */
 export function fountainText(manifest: Pick<Manifest, 'title' | 'author'>, scripts: readonly Script[]): string {
+  const title = oneLine(manifest.title);
+  const author = oneLine(manifest.author ?? '');
   const parts = scripts
     .map((script) => {
       const text = serialiseFountain(script);
       const eol = LAST_ENDING.exec(text)?.[1] ?? lineEnding(script);
-      return { body: text.replace(TRAILING, ''), eol, open: endsInOpenBoneyard(script) };
+      return { body: text.replace(TRAILING, ''), eol, script };
     })
     .filter((s) => s.body !== '')
+    // judged as the scene sits in the file: only the first scene of a file with no title block is
+    // at its start, where a `Notes:` line opens a title page (and hides a `/*` under it)
+    .map(({ script, ...s }, i) => ({ ...s, open: endsInOpenBoneyard(script, { titlePage: i === 0 && !title && !author }) }))
     // A scene is parsed on its own in the app, so a comment it leaves open ends with it; in one
     // file it would swallow every later scene. Ruling 7A-a: close it with a `*/` line (the only
     // change to a scene's text). The last scene has nothing after it to swallow: left as written.
     .map((s, i, all) => (s.open && i < all.length - 1 ? { ...s, body: `${s.body}${s.eol}*/` } : s));
   const eol = parts[0]?.eol ?? '\n';
-  const title = oneLine(manifest.title);
-  const author = oneLine(manifest.author ?? '');
   const head = [title && `Title: ${title}`, author && `Author: ${author}`].filter(Boolean).map((l) => l + eol).join('');
   // each scene ends with its newline; the blank line between two scenes is one more of the same kind
   const scenes = parts.map((s, i) => s.body + s.eol + (i < parts.length - 1 ? s.eol : '')).join('');

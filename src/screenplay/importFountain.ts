@@ -3,8 +3,9 @@
 // note, or one that is not alone on its line, is not). Each scene gets its text up to the next
 // heading, with the one blank line that separates it from the next removed. Text before the first
 // heading is a first scene unless it is blank; a file with no heading is one scene. The title-page
-// block is not imported as text: it is read for the author. Nothing else is dropped (F23).
-import { parseFountain, titlePageLines } from './fountain';
+// block's key lines (and the indented lines under them) are not imported as text: they are read for
+// the author. Every other line is kept, including one inside the block (ruling 7B-a, F23).
+import { parseFountain, parseFountainMidFile, titlePageLines, TITLE_KEY, type Script } from './fountain';
 import type { ProjectStore } from '../store/projectStore';
 import { headingTitle } from '../project/sceneTitle';
 
@@ -17,6 +18,7 @@ export interface FountainImport {
 
 const BOM = '﻿';
 const LINE_ENDING = /(\r\n|\r|\n)$/;
+const INDENTED = /^[ \t]+\S/;
 const AUTHOR_KEY = /^authors?[ \t]*:[ \t]*(.*)$/i;
 const ENDINGS = /\r\n|\r|\n/g;
 const endings = (s: string) => s.match(ENDINGS)?.length ?? 0;
@@ -26,41 +28,76 @@ function titleAuthor(sources: readonly string[]): string | null {
   const at = sources.findIndex((l) => AUTHOR_KEY.test(l));
   if (at < 0) return null;
   const parts = [AUTHOR_KEY.exec(sources[at]!)![1]!];
-  for (let i = at + 1; i < sources.length && /^[ \t]+\S/.test(sources[i]!); i++) parts.push(sources[i]!);
+  for (let i = at + 1; i < sources.length && INDENTED.test(sources[i]!); i++) parts.push(sources[i]!);
   const name = parts.map((p) => p.trim()).filter(Boolean).join(', ');
   return name || null;
 }
 
-/** Splits a Fountain file's text into scenes. */
-export function splitFountain(input: string): FountainImport {
-  const text = input.startsWith(BOM) ? input.slice(1) : input;
-  const { lines, gaps } = parseFountain(text);
-  const title = titlePageLines({ lines, gaps });
-  const author = title > 0 ? titleAuthor(lines.slice(0, title).map((l) => l.source!)) : null;
-
-  // where each line starts in the text
+/** Where each line starts in the text. */
+function lineStarts({ lines, gaps }: Script): number[] {
   const start: number[] = [];
   let pos = gaps[0]!.length;
   for (let i = 0; i < lines.length; i++) {
     start.push(pos);
     pos += lines[i]!.source!.length + gaps[i + 1]!.length;
   }
-  // the text after the title page and the blank lines that follow it
-  const begin = title === 0 ? 0 : title < lines.length ? start[title]! : text.length;
+  return start;
+}
+
+/**
+ * The file's text with its title-page key lines taken out (ruling 7B-a): a line in the title-page
+ * block that starts with a key the parser knows (`Title:`, `Author:`, `Notes:` ...) goes, with the
+ * indented lines under it. Every other line of the block is text and stays, each with the line
+ * ending after it; the last one kept is followed by the blank line that ended the block, so it
+ * stays apart from what comes next. The text after the block is untouched.
+ */
+export function fountainBody(text: string): string {
+  const script = parseFountain(text);
+  const title = titlePageLines(script);
+  if (title === 0) return text;
+  const { lines, gaps } = script;
+  const kept: number[] = [];
+  let underKey = false;
+  for (let i = 0; i < title; i++) {
+    const source = lines[i]!.source!;
+    if (TITLE_KEY.test(source)) underKey = true;
+    else if (!(underKey && INDENTED.test(source))) {
+      underKey = false;
+      kept.push(i);
+    }
+  }
+  const head = kept.map((k, j) => lines[k]!.source! + (j < kept.length - 1 ? gaps[k + 1]! : gaps[title]!)).join('');
+  const rest = title < lines.length ? lineStarts(script)[title]! : text.length;
+  return head + text.slice(rest);
+}
+
+/** Splits a Fountain file's text into scenes. */
+export function splitFountain(input: string): FountainImport {
+  const text = input.startsWith(BOM) ? input.slice(1) : input;
+  const script = parseFountain(text);
+  const title = titlePageLines(script);
+  const author = title > 0 ? titleAuthor(script.lines.slice(0, title).map((l) => l.source!)) : null;
+
+  // the rest is read as it sits in the file, after the title page: a `Title:` line in it is text
+  const body = fountainBody(text);
+  const { lines, gaps } = (title === 0 ? parseFountain : parseFountainMidFile)(body);
+  const start = lineStarts({ lines, gaps });
   // a scene ends before its heading; the blank line that separated them is not part of it
   const cut = (from: number, headingLine: number | null): string => {
-    const end = headingLine === null ? text.length : start[headingLine]!;
-    const part = text.slice(from, end);
+    const end = headingLine === null ? body.length : start[headingLine]!;
+    const part = body.slice(from, end);
     return headingLine !== null && endings(gaps[headingLine]!) >= 2 ? part.replace(LINE_ENDING, '') : part;
   };
-  const headings = lines.flatMap((l, i) => (i >= title && l.type === 'scene' ? [i] : []));
+  const headings = lines.flatMap((l, i) => (l.type === 'scene' ? [i] : []));
   const scenes: string[] = [];
-  if (headings.length === 0) scenes.push(cut(begin, null));
+  if (headings.length === 0) scenes.push(cut(0, null));
   else {
-    scenes.push(cut(begin, headings[0]!));
+    scenes.push(cut(0, headings[0]!));
     headings.forEach((h, k) => scenes.push(cut(start[h]!, headings[k + 1] ?? null)));
   }
-  return { scenes: scenes.filter((s) => s.trim() !== ''), author };
+  // only a part with no line in it by Fountain's reading is dropped: empty, or lines of spaces and
+  // tabs. A non-breaking space or the two-space line is a line, and is kept (7B Minor 2).
+  return { scenes: scenes.filter((s) => parseFountainMidFile(s).lines.length > 0), author };
 }
 
 /**

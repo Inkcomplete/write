@@ -81,6 +81,17 @@ describe('fountainText', () => {
     expect(fountainText({ title: '' }, scripts(multi, 'INT. E - DAY'))).toBe(`${multi}\n\nINT. E - DAY\n`);
   });
 
+  it('judges an open comment as the scene sits in the file: a scene starting with a title-page key (7B Minor 1)', () => {
+    const a = 'INT. A - DAY\n\nOne.';
+    const b = 'Notes: rewrite\n/* old version\n';
+    const c = 'INT. C - DAY\n\nThree.';
+    const out = fountainText({ title: 'T' }, scripts(a, b, c));
+    expect(out).toBe(`Title: T\n\n${a}\n\nNotes: rewrite\n/* old version\n*/\n\n${c}\n`);
+    expect(parseFountain(out).lines.slice(-2).map((l) => l.type)).toEqual(['scene', 'action']);
+    // the first scene of a file with no title block is at the start of the file: there the key does open a title page
+    expect(fountainText({ title: '' }, scripts(b, c))).toBe(`Notes: rewrite\n/* old version\n\n${c}\n`);
+  });
+
   it('encodes UTF-8 bytes', () => {
     const bytes = exportFountain({ title: 'T' }, scripts('Café 😀'));
     expect(new TextDecoder('utf-8', { fatal: true }).decode(bytes)).toBe('Title: T\n\nCafé 😀\n');

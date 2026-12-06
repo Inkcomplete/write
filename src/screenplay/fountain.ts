@@ -44,7 +44,8 @@ export interface EmphasisRun {
 const BOM = '﻿';
 const EOL = /\r\n|\r|\n/g;
 const HAS_EOL = /\r\n|\r|\n/;
-const TITLE_KEY = /^(?:title|credit|authors?|source|draft date|contact|copyright|notes|revision)[ \t]*:/i;
+/** A title-page key line (`Title:`, `Author:` ...). */
+export const TITLE_KEY = /^(?:title|credit|authors?|source|draft date|contact|copyright|notes|revision)[ \t]*:/i;
 const SCENE_PREFIX = /^(?:int\.\/ext|int\/ext|int|ext|est|i\/e)[. ]/i;
 const FORCED_SCENE = /^\.[\p{L}\p{N}]/u;
 const INLINE_NOTE = /\[\[[\s\S]*?\]\]|\/\*[\s\S]*?\*\//g;
@@ -148,8 +149,25 @@ function readLine(content: string, ctx: LineContext, st: ReadState): Read {
 
 const newState = (): ReadState => ({ boneyard: false, note: false, dialogue: false, titlePage: false });
 
+export interface ParseOptions {
+  /**
+   * Whether the text may open with a title-page block (default true, as a file does). False reads
+   * the text as it sits in the middle of a file, after a blank line, where a `Title:` line is text.
+   */
+  titlePage?: boolean;
+}
+
 /** Lines (with their exact source) and the gaps between them. */
 export function parseFountain(text: string): Script {
+  return parseText(text, true);
+}
+
+/** As parseFountain, for text that sits in the middle of a file (after a title page): no title page is read. */
+export function parseFountainMidFile(text: string): Script {
+  return parseText(text, false);
+}
+
+function parseText(text: string, titlePage: boolean): Script {
   let body = text;
   let lead = '';
   if (body.startsWith(BOM)) {
@@ -175,17 +193,20 @@ export function parseFountain(text: string): Script {
   const st = newState();
   const n = sources.length;
   const lines = sources.map((source, i): ScriptLine => {
-    const r = readLine(source, contextAt(gaps, n, i), st);
+    const r = readLine(source, contextAt(gaps, n, i, titlePage), st);
     return r.forced ? { type: r.type, text: r.text, source, forced: true } : { type: r.type, text: r.text, source };
   });
   return { lines, gaps };
 }
 
-/** True when the script's last line leaves a boneyard comment open (`/*` with no `*\/`): the parser reads on inside it. */
-export function endsInOpenBoneyard(script: Script): boolean {
+/**
+ * True when the script's last line leaves a boneyard comment open (`/*` with no `*\/`): the parser
+ * reads on inside it. `titlePage: false` judges the text as it sits in the middle of a file.
+ */
+export function endsInOpenBoneyard(script: Script, options: ParseOptions = {}): boolean {
   const st = newState();
   const n = script.lines.length;
-  script.lines.forEach((l, i) => readLine(l.source ?? l.text, contextAt(script.gaps, n, i), st));
+  script.lines.forEach((l, i) => readLine(l.source ?? l.text, contextAt(script.gaps, n, i, options.titlePage ?? true), st));
   return st.boneyard;
 }
 
@@ -202,11 +223,11 @@ export function titlePageLines(script: Script): number {
   return n;
 }
 
-function contextAt(gaps: readonly string[], n: number, i: number): LineContext {
+function contextAt(gaps: readonly string[], n: number, i: number, titlePage = true): LineContext {
   return {
     blankBefore: i === 0 || lineEndings(gaps[i]!) >= 2,
     blankAfter: i === n - 1 || lineEndings(gaps[i + 1]!) >= 2,
-    titleAllowed: i === 0 && (gaps[0] === '' || gaps[0] === BOM),
+    titleAllowed: titlePage && i === 0 && (gaps[0] === '' || gaps[0] === BOM),
   };
 }
 
