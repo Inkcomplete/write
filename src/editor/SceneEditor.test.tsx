@@ -25,6 +25,14 @@ describe('SceneEditor', () => {
     expect(paragraphs[1]!.innerHTML).toBe('<strong>Low</strong> water.');
   });
 
+  it('is named Scene text, or the label it is given', async () => {
+    await setup('');
+    expect(screen.getByRole('textbox', { name: 'Scene text' })).toBeVisible();
+    cleanup();
+    render(<SceneEditor body="" onChange={vi.fn()} label="Entry text" />);
+    expect(await screen.findByRole('textbox', { name: 'Entry text' })).toBeVisible();
+  });
+
   it('reports each edit as Markdown', async () => {
     const { editor, onChange } = await setup('One.');
     act(() => {

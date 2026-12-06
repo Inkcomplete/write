@@ -3,7 +3,7 @@ import { getStore } from './store';
 import { NotFoundError, StorageUnavailableError } from '../store/projectStore';
 import type { SceneIndexEntry } from '../store/projectStore';
 import { findNode, moveNode } from '../project/binder';
-import type { BibleMeta, BinderNode, FolderLevel, Manifest, SceneMeta } from '../project/types';
+import type { BibleMeta, BibleType, BinderNode, FolderLevel, Manifest, SceneMeta } from '../project/types';
 import { requestSync } from '../sync/syncScheduler';
 
 export interface OpenScene {
@@ -22,6 +22,8 @@ export interface ProjectState {
   failed: boolean;
   manifest: Manifest | null;
   index: SceneIndexEntry[];
+  /** The story bible index (every entry, sorted by type then title). */
+  bible: BibleMeta[];
   openSceneId: string | null;
   scene: OpenScene | null;
   /**
@@ -49,6 +51,13 @@ export interface ProjectState {
   showPulledBibleEntry(projectId: string, id: string, entry: OpenBibleEntry): void;
   /** As closeScene, for the open story bible entry. */
   closeBibleEntry(projectId: string, id: string): void;
+  /** Creates “Untitled <type>” in the story bible; resolves its id (null on failure). */
+  addBibleEntry(type: BibleType): Promise<string | null>;
+  /**
+   * Moves an entry to the trash and closes it if it is open. The caller flushes pending saves
+   * first, so the trashed copy holds the newest words.
+   */
+  trashBibleEntry(id: string): Promise<void>;
   addScene(parentId: string | null): Promise<string | null>;
   addFolder(parentId: string | null, level: FolderLevel): Promise<string | null>;
   renameFolder(id: string, title: string): Promise<void>;
@@ -69,6 +78,7 @@ const initial = {
   failed: false,
   manifest: null,
   index: [],
+  bible: [],
   openSceneId: null,
   scene: null,
   openBibleId: null,
@@ -95,8 +105,12 @@ export const useProject = create<ProjectState>()((set, get) => {
     if (get().manifest?.id !== projectId) return;
     const token = ++refreshToken;
     const store = getStore();
-    const [manifest, index] = await Promise.all([store.loadManifest(projectId), store.sceneIndex(projectId)]);
-    if (token === refreshToken && get().manifest?.id === projectId) set({ manifest, index });
+    const [manifest, index, bible] = await Promise.all([
+      store.loadManifest(projectId),
+      store.sceneIndex(projectId),
+      store.bibleIndex(projectId),
+    ]);
+    if (token === refreshToken && get().manifest?.id === projectId) set({ manifest, index, bible });
   };
 
   /** The store changed here: a linked book pushes it once the writer pauses. */
@@ -128,8 +142,12 @@ export const useProject = create<ProjectState>()((set, get) => {
       const store = getStore();
       try {
         await store.open();
-        const [manifest, index] = await Promise.all([store.loadManifest(projectId), store.sceneIndex(projectId)]);
-        if (token === loadToken) set({ status: 'ready', manifest, index });
+        const [manifest, index, bible] = await Promise.all([
+          store.loadManifest(projectId),
+          store.sceneIndex(projectId),
+          store.bibleIndex(projectId),
+        ]);
+        if (token === loadToken) set({ status: 'ready', manifest, index, bible });
       } catch (e) {
         if (token !== loadToken) return;
         if (e instanceof StorageUnavailableError) set({ status: 'storage-unavailable' });
@@ -216,6 +234,29 @@ export const useProject = create<ProjectState>()((set, get) => {
       }
     },
 
+    addBibleEntry(type) {
+      return guard(async () => {
+        const projectId = pid();
+        const meta = await getStore().createBibleEntry(projectId, type, `Untitled ${type}`);
+        changed();
+        await refresh(projectId);
+        return meta.id;
+      });
+    },
+
+    async trashBibleEntry(id) {
+      await guard(async () => {
+        const projectId = pid();
+        await getStore().trashBibleEntry(projectId, id);
+        changed();
+        await refresh(projectId);
+        if (get().openBibleId === id) {
+          openBibleToken++;
+          set({ openBibleId: null, bibleEntry: null });
+        }
+      });
+    },
+
     addScene(parentId) {
       return guard(async () => {
         const projectId = pid();
@@ -288,8 +329,10 @@ export const useProject = create<ProjectState>()((set, get) => {
         await getStore().writeBibleEntry(projectId, meta, body);
       } catch (e) {
         if (!(e instanceof NotFoundError)) throw e;
+        await guard(() => refresh(projectId)); // the entry is gone: the index must say so
         return false;
       }
+      await guard(() => refresh(projectId));
       return true;
     },
   };

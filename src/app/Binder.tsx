@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { DndContext, PointerSensor, pointerWithin, useSensor, useSensors } from '@dnd-kit/core';
 import type { DragEndEvent } from '@dnd-kit/core';
+import BibleSection from './BibleSection';
 import { BinderList } from './BinderRow';
 import type { Destination, Place, RowContext } from './BinderRow';
 import ConfirmDialog from './ConfirmDialog';
@@ -10,7 +11,7 @@ import { bookHref, navigate } from './router';
 import { useProject } from './useProject';
 import { findNode, sceneIds } from '../project/binder';
 import { countWords } from '../project/wordCount';
-import type { BinderNode } from '../project/types';
+import type { BibleMeta, BinderNode } from '../project/types';
 import type { SceneIndexEntry } from '../store/projectStore';
 
 export default function Binder({
@@ -18,11 +19,17 @@ export default function Binder({
   binder,
   index,
   openSceneId,
+  bible = [],
+  openBibleId = null,
+  onBibleAdded = () => {},
 }: {
   projectId: string;
   binder: BinderNode[];
   index: SceneIndexEntry[];
   openSceneId: string | null;
+  bible?: BibleMeta[];
+  openBibleId?: string | null;
+  onBibleAdded?(id: string): void;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
@@ -193,6 +200,7 @@ export default function Binder({
       <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={onDragEnd}>
         <BinderList nodes={binder} parentId={null} ctx={ctx} />
       </DndContext>
+      <BibleSection projectId={projectId} entries={bible} openBibleId={openBibleId} onAdded={onBibleAdded} />
       <p className="binder-total">{formatWords(total)}</p>
       {confirm && (
         <ConfirmDialog

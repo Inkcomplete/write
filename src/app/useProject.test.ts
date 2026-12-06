@@ -29,6 +29,29 @@ describe('useProject', () => {
     expect(s().manifest?.title).toBe('P');
   });
 
+  it('keeps the story bible index: loads it, adds, saves a rename, and trashes', async () => {
+    const mara = await store.createBibleEntry(pid, 'character', 'Mara');
+    await s().load(pid);
+    expect(s().bible.map((e) => e.id)).toEqual([mara.id]);
+    const id = (await s().addBibleEntry('place'))!;
+    expect(s().bible.map((e) => e.title)).toEqual(['Mara', 'Untitled place']);
+    expect(await s().saveBibleEntry({ ...mara, title: 'Zed' }, 'x')).toBe(true);
+    expect(s().bible.map((e) => e.title)).toEqual(['Zed', 'Untitled place']);
+    await s().openBibleEntry(id);
+    await s().trashBibleEntry(id);
+    expect(s().bible.map((e) => e.id)).toEqual([mara.id]);
+    expect(s().openBibleId).toBeNull();
+    expect(s().bibleEntry).toBeNull();
+    await s().trashBibleEntry(mara.id); // another entry: the open one is left alone
+  });
+
+  it('refreshes the story bible index when the book is refreshed', async () => {
+    await s().load(pid);
+    await store.createBibleEntry(pid, 'note', 'Tides');
+    await s().refreshBook(pid);
+    expect(s().bible.map((e) => e.title)).toEqual(['Tides']);
+  });
+
   it('reports an unknown project as not-found', async () => {
     await s().load('zzzzzzzzzzzz');
     expect(s().status).toBe('not-found');

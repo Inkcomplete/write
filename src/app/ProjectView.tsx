@@ -6,8 +6,18 @@ import AssistantPanel, { AssistantGate } from './AssistantPanel';
 import ConflictView from './ConflictView';
 import { BookStorage } from './StorageView';
 import { useBookSync } from './bookSync';
+import BibleEditor from './BibleEditor';
+import ConfirmDialog from './ConfirmDialog';
 import SceneEditor from '../editor/SceneEditor';
-import { flushPendingSave, useFlushOnLeave, useSaveStatus, useSceneDraft } from './autosave';
+import {
+  flushPendingSave,
+  pendingBibleSaveFor,
+  useBibleDraft,
+  useFlushOnLeave,
+  useSaveStatus,
+  useSceneDraft,
+} from './autosave';
+import { UNTITLED_ENTRY } from './bibleLabels';
 import { formatWords } from './format';
 import { useProject } from './useProject';
 import { holdBook } from './bookLock';
@@ -16,7 +26,7 @@ import { getStore } from './store';
 import { bookContext } from './bookContext';
 import { deletedMachineFacts, mergeFacts } from '../assistant/notes';
 import { deletedFacts, rememberDeletedFacts } from '../editor/notesPlugin';
-import { navigate, rememberBookTarget, type BookView } from './router';
+import { bookHref, navigate, rememberBookTarget, type BookView } from './router';
 import { sceneNumber } from '../project/binder';
 import { countWords } from '../project/wordCount';
 import type { BinderNode, SceneMeta } from '../project/types';
@@ -119,13 +129,22 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   const status = useProject((s) => s.status);
   const manifest = useProject((s) => s.manifest);
   const index = useProject((s) => s.index);
+  const bible = useProject((s) => s.bible);
   const openSceneId = useProject((s) => s.openSceneId);
+  const openBibleId = useProject((s) => s.openBibleId);
   const failed = useProject((s) => s.failed);
   const saveFailed = useSaveStatus((s) => s.failed);
   const { draft: anyDraft, edit, editMeta, metaOf } = useSceneDraft(projectId);
   // Only the routed scene is ever editable: while it loads, the scene left behind is not shown.
   const draft = anyDraft && anyDraft.meta.id === sceneId ? anyDraft : null;
+  const { draft: anyEntry, edit: editEntry } = useBibleDraft(projectId);
+  const entry = anyEntry && anyEntry.meta.id === bibleId ? anyEntry : null;
   const loadedId = manifest?.id ?? null;
+  // A new entry opens with its title selected; the id waits here until the editor has done that.
+  const [freshEntry, setFreshEntry] = useState<string | null>(null);
+  const freshRef = useRef<string | null>(null);
+  const [confirmTrash, setConfirmTrash] = useState(false);
+  const entryTitle = entry ? entry.meta.title || UNTITLED_ENTRY : '';
 
   // On small screens the binder and the inspector column fold away; at most one is open.
   // 'inspector' shows the column on its scene card tab, 'assistant' on its assistant tab.
@@ -148,21 +167,23 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   const binderToggle = useRef<HTMLButtonElement>(null);
   const assistantToggle = useRef<HTMLButtonElement>(null);
   // Where focus goes once the binder has folded away: a scene's text, or (null) the Binder button.
-  const focusAfterFold = useRef<{ sceneId: string | null } | null>(null);
+  const focusAfterFold = useRef<{ id: string | null } | null>(null);
+  const routedId = sceneId ?? bibleId;
   useEffect(() => {
-    // Choosing, adding or trashing a scene in the binder shows the editor again.
+    // Choosing, adding or trashing a scene or an entry in the binder shows the editor again.
     if (panelNow.current !== 'binder') return;
     setPanel(null);
     // Focus was in the binder, which is now hidden: move it somewhere visible.
-    if (isSmallScreen()) focusAfterFold.current = { sceneId };
-  }, [sceneId]);
+    // A new entry's title takes the focus itself.
+    if (isSmallScreen() && !(routedId && routedId === freshRef.current)) focusAfterFold.current = { id: routedId };
+  }, [routedId]);
   useEffect(() => {
     const target = focusAfterFold.current;
     if (!target) return;
-    if (target.sceneId === null) {
+    if (target.id === null) {
       focusAfterFold.current = null;
       binderToggle.current?.focus();
-    } else if (draft?.meta.id === target.sceneId) {
+    } else if (draft?.meta.id === target.id || entry?.meta.id === target.id) {
       const text = pane.current?.querySelector<HTMLElement>('.manuscript');
       if (text) {
         focusAfterFold.current = null;
@@ -190,8 +211,26 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   useEffect(() => {
     // Save the scene being left before reading the next one, so reopening a
     // scene can never read text older than what was typed into it.
-    if (ready) void flushPendingSave().then(() => useProject.getState().openScene(sceneId));
-  }, [ready, sceneId]);
+    // The same for an entry: the route decides which of the two is open, and the other is closed.
+    if (!ready) return;
+    void flushPendingSave().then(() => {
+      void useProject.getState().openScene(sceneId);
+      void useProject.getState().openBibleEntry(bibleId);
+    });
+  }, [ready, sceneId, bibleId]);
+
+  const trashEntry = async (id: string) => {
+    setConfirmTrash(false);
+    await flushPendingSave(); // so the trashed copy holds the newest words
+    // A save that failed is still pending: keep the entry, and its text, open.
+    if (pendingBibleSaveFor(projectId, id)) return;
+    await useProject.getState().trashBibleEntry(id);
+    navigate(bookHref(projectId));
+    // The entry's own buttons are gone: focus goes to where a new entry is added.
+    requestAnimationFrame(() =>
+      (isSmallScreen() ? binderToggle.current : document.querySelector<HTMLElement>('#binder [data-add-bible]'))?.focus(),
+    );
+  };
 
   if (status === 'storage-unavailable') {
     return (
@@ -311,7 +350,18 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
       </div>
       <AssistantGate projectId={projectId} />
       <div className={`book-body${panel ? ` show-${panel}` : ''}`}>
-        <Binder projectId={projectId} binder={manifest.binder} index={index} openSceneId={openSceneId} />
+        <Binder
+          projectId={projectId}
+          binder={manifest.binder}
+          index={index}
+          openSceneId={openSceneId}
+          bible={bible}
+          openBibleId={openBibleId}
+          onBibleAdded={(id) => {
+            freshRef.current = id;
+            setFreshEntry(id);
+          }}
+        />
         <main className="editor-pane" ref={pane}>
           {draft ? (
             <article className="scene">
@@ -346,16 +396,36 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                 }}
               />
             </article>
+          ) : entry ? (
+            <BibleEditor
+              key={entry.key}
+              meta={entry.meta}
+              body={entry.body}
+              onMeta={(meta) => editEntry(entry.meta.id, { meta })}
+              onBody={(body) => editEntry(entry.meta.id, { body })}
+              onTrash={() => setConfirmTrash(true)}
+              selectTitle={freshEntry === entry.meta.id}
+              onTitleSelected={() => {
+                freshRef.current = null;
+                setFreshEntry(null);
+              }}
+            />
           ) : (
-            !openSceneId && (
+            !openSceneId &&
+            !openBibleId && (
               <p className="empty-note">
-                {hasScenes ? 'Choose a scene from the binder.' : 'Add a scene to start writing.'}
+                {bibleId !== null
+                  ? 'This entry is not here any more. Choose another from the binder.'
+                  : hasScenes
+                    ? 'Choose a scene from the binder.'
+                    : 'Add a scene to start writing.'}
               </p>
             )
           )}
         </main>
         <Inspector
           meta={draft?.meta ?? null}
+          entry={bibleId !== null}
           onChange={(meta) => {
             if (!draft) return;
             // The assistant's facts the writer removed or reworded are never added back.
@@ -382,6 +452,14 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           }
         />
       </div>
+      {confirmTrash && entry && (
+        <ConfirmDialog
+          text={`Move “${entryTitle}” to the trash?`}
+          confirmLabel="Move to trash"
+          onConfirm={() => void trashEntry(entry.meta.id)}
+          onCancel={() => setConfirmTrash(false)}
+        />
+      )}
     </div>
   );
 }

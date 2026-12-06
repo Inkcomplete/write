@@ -66,10 +66,13 @@ export default function SceneEditor({
   body,
   onChange,
   assistant,
+  label = 'Scene text',
 }: {
   body: string;
   onChange(body: string): void;
   assistant?: EditorAssistant;
+  /** The text box's name for screen readers. */
+  label?: string;
 }) {
   const onChangeRef = useRef(onChange);
   useEffect(() => {
@@ -82,7 +85,7 @@ export default function SceneEditor({
     extensions,
     content: mdToDoc(body),
     editorProps: {
-      attributes: { 'aria-label': 'Scene text', 'aria-multiline': 'true', class: 'manuscript' },
+      attributes: { 'aria-label': label, 'aria-multiline': 'true', class: 'manuscript' },
     },
     onUpdate: ({ editor: e }) => onChangeRef.current(docToMd(e.getJSON())),
   });

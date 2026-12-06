@@ -459,6 +459,14 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .row-menu .muted { padding: 6px 10px; }
 .binder-row.dragging { opacity: 0.6; position: relative; z-index: 1; background: var(--surface); box-shadow: var(--shadow-pop); }
 .binder-row.drop-target { outline: 2px dashed var(--accent); outline-offset: -2px; }
+.bible { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 12px; border-top: 1px solid var(--border); }
+.bible h2 { font-size: var(--text-sm); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; padding: 0 10px; }
+.bible h3 { font-size: var(--text-xs); color: var(--muted); font-weight: 600; padding: 4px 10px 2px; }
+.bible-add { display: flex; flex-direction: column; gap: 4px; }
+.bible-add > button { min-height: 36px; padding: 0 10px; font-size: var(--text-sm); }
+.bible > .muted { padding: 0 10px; }
+.bible-group { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bible .binder-row > a { flex: 1; min-width: 0; }
 .binder-total { margin-top: auto; padding: 0 10px; color: var(--muted); font-size: var(--text-sm); }
 
 /* Editor column: the manuscript measure */
@@ -485,6 +493,12 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .manuscript p { margin: 0 0 var(--gap); }
 .manuscript p.is-editor-empty:first-child::before { content: attr(data-placeholder); color: var(--muted); float: left; height: 0; pointer-events: none; }
 .empty-note { max-width: 620px; margin: 0 auto; padding: 24px 0; }
+
+/* Story bible entry editor */
+.bible-entry { display: flex; flex-direction: column; gap: 18px; max-width: 720px; margin: 0 auto; min-width: 0; }
+.bible-fields { display: flex; flex-direction: column; gap: 14px; }
+.bible-fields .help { font-size: var(--text-sm); margin: 0; }
+.bible-actions { display: flex; justify-content: flex-end; }
 
 /* Inspector (scene card) */
 .inspector {

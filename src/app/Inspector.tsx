@@ -268,12 +268,15 @@ export const tabPanelId = (tab: InspectorTab) => `inspector-${tab}`;
  */
 export default function Inspector({
   meta,
+  entry = false,
   onChange,
   tab,
   onTab,
   assistant,
 }: {
   meta: SceneMeta | null;
+  /** A story bible entry is routed: it has no scene card. */
+  entry?: boolean;
   onChange(change: CardChange): void;
   tab: InspectorTab;
   onTab(tab: InspectorTab): void;
@@ -312,7 +315,11 @@ export default function Inspector({
         ))}
       </div>
       <div role="tabpanel" id={tabPanelId('card')} aria-labelledby={tabId('card')} hidden={tab !== 'card'}>
-        <SceneCard meta={meta} onChange={onChange} />
+        {entry ? (
+          <p className="muted">Story bible entries have no scene card.</p>
+        ) : (
+          <SceneCard meta={meta} onChange={onChange} />
+        )}
       </div>
       <div
         role="tabpanel"
