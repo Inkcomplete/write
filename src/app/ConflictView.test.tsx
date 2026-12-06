@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addScene, freshStore, openApp, findEditor, typeAtEnd } from './testing';
@@ -96,6 +96,36 @@ describe('conflict screen', () => {
     expect(await store.listConflicts(pid)).toEqual([]);
     expect((await store.readScene(pid, sceneId)).body).toBe('The river dropped.\n\nShe waited.\n\nNight came.');
     expect(screen.getByText('Kept this device’s version of “Low water”. The other device’s version is kept in the trash.')).toBeVisible();
+  });
+
+  it('a choice is refused while the scene’s last typing could not be saved, and nothing changes', async () => {
+    await conflict('Other words.');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const write = vi.spyOn(store, 'writeScene').mockRejectedValue(new Error('disk full'));
+    const { meta } = await store.readScene(pid, sceneId);
+    scheduleSave({ projectId: pid, meta, body: 'The river dropped.\n\nShe waited.\n\nNight came. Typed just now.' });
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Low water' });
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep other device' }));
+    expect(
+      await screen.findByText('Nothing was changed for “Low water”: its last changes could not be saved on this device yet. Try again once they are saved.'),
+    ).toBeVisible();
+    expect(await store.listConflicts(pid)).toHaveLength(1);
+    expect((await store.readScene(pid, sceneId)).body).toBe('The river dropped.\n\nShe waited.\n\nNight came.');
+    expect((await store.listFiles(pid)).filter((f) => f.path.startsWith('trash/'))).toEqual([]);
+    // Once the typing is saved, the card shows it, and the choice keeps it in the trash.
+    write.mockRestore();
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep other device' }));
+    expect(await screen.findByText('This scene changed while you were looking. Check it again.')).toBeVisible();
+    expect(screen.queryByText(/Nothing was changed for/)).toBeNull();
+    const again = await screen.findByRole('article', { name: 'Low water' });
+    expect(within(again).getByText(/Typed just now\./)).toBeVisible();
+    await userEvent.click(within(again).getByRole('button', { name: 'Keep other device' }));
+    await screen.findByText('Nothing needs your attention.');
+    expect((await store.readScene(pid, sceneId)).body).toBe('Other words.');
+    const trash = (await store.listFiles(pid)).filter((f) => f.path.startsWith('trash/'));
+    expect(trash.map((f) => parseSceneFile(f.text).body)).toEqual(['The river dropped.\n\nShe waited.\n\nNight came. Typed just now.']);
+    vi.restoreAllMocks();
   });
 
   it('"Keep other device" resolves as remote; opening the scene shows that text', async () => {

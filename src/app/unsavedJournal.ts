@@ -29,7 +29,8 @@ interface Entry<M = SceneMeta | BibleMeta> {
   /**
    * Typed while a write of this scene was in flight. That write is stamped
    * when it runs, possibly after `at`, so `at` alone cannot show this edit is
-   * newer; recovery applies it whenever its text differs from what is stored.
+   * newer. Recovery now applies any record whose text or card differs from what
+   * is stored; the flag is still written, for older versions of the app.
    */
   duringWrite?: boolean;
 }
@@ -277,15 +278,18 @@ const sceneCard = (m: SceneMeta) =>
   JSON.stringify([m.title, m.synopsis, m.status, m.pov, m.place, m.wordTarget, m.facts, m.factsEdited, m.labels ?? [], m.done === true, m.page === 'note']);
 const bibleCard = (m: BibleMeta) => JSON.stringify([m.title, m.type, m.aliases]);
 
-/** Applies one entry if it is newer than the stored scene or story bible entry. Resolves true if it changed. */
+/** Applies one entry if it differs from, or is newer than, the stored scene or story bible entry. Resolves true if it changed. */
 async function recoverEntry(store: ProjectStore, key: string): Promise<boolean> {
   const { kind, projectId, id } = splitKey(key);
   const raw = projectId && id ? attempt((s) => s.getItem(key)) : null;
   let changed = false;
   try {
-    // Newer than what is stored, or typed while a write was in flight and different from it.
+    // Different from what is stored, or newer. Times alone cannot tell: the stored time may come from
+    // another device's clock, or be the later of two kept by a marks merge. Text that differs is
+    // never older than the store's: a landed save removes its record, and sync holds back a scene
+    // or entry with a record until this has run.
     const wanted = (entry: Entry, stored: { meta: { updated: string }; body: string }, cardsDiffer: boolean) =>
-      Date.parse(entry.at) > Date.parse(stored.meta.updated) || (!!entry.duringWrite && (entry.body !== stored.body || cardsDiffer));
+      entry.body !== stored.body || cardsDiffer || Date.parse(entry.at) > Date.parse(stored.meta.updated);
     if (kind === 'bible') {
       const entry = parseEntry(raw, id, 'bible');
       if (entry) {

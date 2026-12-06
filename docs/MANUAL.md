@@ -240,7 +240,7 @@ Two kinds of card work a little differently:
 
 If book details changed on both devices, they are listed at the top of the screen with a **Dismiss** button, for example "The book's title was changed on both devices. It keeps this device's title, "…"." For book details, this device's choice is always kept; the sentence tells you what was kept. Choose **Dismiss** once you have read it.
 
-If the scene changes while you are deciding, the screen says "This scene changed while you were looking. Check it again." and shows the new versions. If it was settled meanwhile (for example by a check with your storage), it says "This was settled meanwhile."
+If the scene changes while you are deciding, the screen says "This scene changed while you were looking. Check it again." and shows the new versions. If it was settled meanwhile (for example by a check with your storage), it says "This was settled meanwhile." If your last typing in the scene could not be saved on this device yet, your choice is refused and the screen says "Nothing was changed for “*title*”: its last changes could not be saved on this device yet. Try again once they are saved."
 
 A file in your storage that holds text but no scene card (for example one replaced by another program) never replaces a scene on its own: it is shown here as the other device's version, so you choose. An empty file in your storage (for example from a save that was cut off) holds no text; Inkcomplete writes this device's version back over it. When nothing is left, it says "Nothing needs your attention." with a link back to the book.
 
@@ -569,6 +569,7 @@ A note page is kept in the zip export and synced to your storage like a scene. I
 | "This book is open in another tab" | The book is already open for editing. Close the other tab, or write there. |
 | "Choose a chapter first." under **Add section** | A section always goes inside a chapter. Choose a chapter (or a scene in it) in the binder first, or use **Add section** in the chapter's ⋯ menu (section 28). |
 | "“…” was not marked: its last changes could not be saved on this device yet. Try again once they are saved." | The scene's last typing is still waiting to be saved. Wait a moment and mark it again. If **Not saved** shows in the top bar, see that row below. |
+| "Nothing was changed for “…”: its last changes could not be saved on this device yet. Try again once they are saved." on **Needs your attention** | Your last typing in that scene or story bible entry is still waiting to be saved. Wait a moment and choose again. If **Not saved** shows in the top bar, see that row below. |
 | "Could not move this entry to the trash." | The story bible entry stays open with its text. Try again; if it keeps happening, export the book as a zip. |
 | "This entry is not here any more. Choose another from the binder." | The story bible entry was moved to the trash, here or on another device. It is in the `trash` folder of a zip export. |
 | "Could not save that beat. The scene may have been removed." | The scene was moved to the trash, for example on another device, while you chose its beat. |

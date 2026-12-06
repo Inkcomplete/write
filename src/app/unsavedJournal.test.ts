@@ -204,13 +204,18 @@ describe('unsaved journal', () => {
     expect((await store.readScene(pid, meta.id)).meta.factsEdited).toEqual(['a']);
   });
 
-  it('recoverUnsaved ignores and removes an entry older than the stored scene', async () => {
-    localStorage.setItem(
-      keyFor(meta.id),
-      JSON.stringify({ meta, body: 'Old.', at: later(meta.updated, -1000), token: 'x' }),
-    );
+  it('recoverUnsaved removes, without writing, an entry dated before the stored scene that holds the same text and card', async () => {
+    localStorage.setItem(keyFor(meta.id), JSON.stringify({ meta, body: 'Stored.', at: later(meta.updated, -1000), token: 'x' }));
     expect(await recoverUnsaved(store)).toBe(0);
-    expect((await store.readScene(pid, meta.id)).body).toBe('Stored.');
+    expect((await store.readScene(pid, meta.id)).meta.updated).toBe(meta.updated);
+    expect(entry(meta.id)).toBeNull();
+  });
+
+  it('recoverUnsaved applies an entry dated before the stored scene whose text differs (a stamp from a faster clock)', async () => {
+    // The stored time may come from another device's clock, or be the later of two kept by a marks merge.
+    localStorage.setItem(keyFor(meta.id), JSON.stringify({ meta, body: 'Stored. Typed just before the crash.', at: later(meta.updated, -1000), token: 'x' }));
+    expect(await recoverUnsaved(store)).toBe(1);
+    expect((await store.readScene(pid, meta.id)).body).toBe('Stored. Typed just before the crash.');
     expect(entry(meta.id)).toBeNull();
   });
 
@@ -410,16 +415,23 @@ describe('unsaved journal: story bible entries', () => {
     expect(bibleRaw(entryMeta.id)).toBeNull();
   });
 
+  it('an edit dated before the stored entry (a stamp from a faster clock) is still recovered when its text differs', async () => {
+    put(entryMeta.id, { meta: entryMeta, body: 'Keeps the lighthouse. Typed before the crash.', at: later(entryMeta.updated, -1000), token: 'x' });
+    expect(await recoverUnsaved(store)).toBe(1);
+    expect((await store.readBibleEntry(pid, entryMeta.id)).body).toBe('Keeps the lighthouse. Typed before the crash.');
+  });
+
   it('an in-flight edit that only changes the aliases counts as a difference', async () => {
     put(entryMeta.id, { meta: { ...entryMeta, aliases: ['Mar', 'Vel'] }, body: 'Keeps the lighthouse.', at: later(entryMeta.updated, -1000), token: 'x', duringWrite: true });
     expect(await recoverUnsaved(store)).toBe(1);
     expect((await store.readBibleEntry(pid, entryMeta.id)).meta.aliases).toEqual(['Mar', 'Vel']);
   });
 
-  it('recoverUnsaved ignores and removes an entry older than the stored one', async () => {
-    put(entryMeta.id, { meta: entryMeta, body: 'Old.', at: later(entryMeta.updated, -1000), token: 'x' });
+  it('recoverUnsaved removes, without writing, an entry dated before the stored one that holds the same text and card', async () => {
+    put(entryMeta.id, { meta: entryMeta, body: 'Keeps the lighthouse.', at: later(entryMeta.updated, -1000), token: 'x' });
+    const write = vi.spyOn(store, 'writeBibleEntry');
     expect(await recoverUnsaved(store)).toBe(0);
-    expect((await store.readBibleEntry(pid, entryMeta.id)).body).toBe('Keeps the lighthouse.');
+    expect(write).not.toHaveBeenCalled();
     expect(bibleRaw(entryMeta.id)).toBeNull();
   });
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { flushPendingSave } from './autosave';
+import { flushPendingSave, hasPendingSave } from './autosave';
 import { formatWords } from './format';
 import { bookHref } from './router';
 import { getStore } from './store';
@@ -183,6 +183,8 @@ export default function ConflictView({ projectId }: { projectId: string }) {
   const [announcement, setAnnouncement] = useState('');
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  /** Said when a choice was refused because the scene's or entry's last typing is not saved yet. */
+  const [refused, setRefused] = useState('');
   const clashes = useSyncStatus((s) => s.clashes);
   const syncState = useSyncStatus((s) => s.state);
   const waiting = useSyncStatus((s) => s.waiting);
@@ -246,9 +248,16 @@ export default function ConflictView({ projectId }: { projectId: string }) {
     if (busy) return;
     setBusy(true);
     setFailed(false);
+    setRefused('');
     try {
       // Words typed into a scene are stored first; the store refuses the choice if they differ from what was shown.
       await flushPendingSave();
+      // A save that failed is still pending: a choice now would be undone by it, or lose it.
+      const fileId = /([^/]+)\.md$/.exec(card.path)?.[1];
+      if (fileId && hasPendingSave(projectId, fileId)) {
+        setRefused(`Nothing was changed for “${card.title}”: its last changes could not be saved on this device yet. Try again once they are saved.`);
+        return;
+      }
       const store = getStore();
       const result = await store.resolveConflict(projectId, card.path, choice, card.expected);
       if (result === 'changed') {
@@ -309,6 +318,11 @@ export default function ConflictView({ projectId }: { projectId: string }) {
       {failed && (
         <p role="alert" className="banner error">
           That did not work. Nothing was lost; try again.
+        </p>
+      )}
+      {refused && (
+        <p role="alert" className="banner error">
+          {refused}
         </p>
       )}
       {nothing && (
