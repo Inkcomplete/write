@@ -7,7 +7,7 @@ import type { Destination, Marks, Place, RowContext } from './BinderRow';
 import LabelDialogs, { labelUsage, type LabelTarget } from './LabelPicker';
 import ConfirmDialog from './ConfirmDialog';
 import { flushPendingSave, pendingSaveFor } from './autosave';
-import { formatWords } from './format';
+import { formatPages, formatWords } from './format';
 import { bookHref, navigate } from './router';
 import { useProject } from './useProject';
 import { UNTITLED_NOTE, findNode, sceneIds } from '../project/binder';
@@ -25,6 +25,7 @@ export default function Binder({
   openBibleId = null,
   onBibleAdded = () => {},
   labels = [],
+  pages,
 }: {
   projectId: string;
   binder: BinderNode[];
@@ -35,6 +36,8 @@ export default function Binder({
   bible?: BibleMeta[];
   openBibleId?: string | null;
   onBibleAdded?(id: string, title: string): void;
+  /** A screenplay's length in pages, shown in place of the word total (F24); null until laid out. Absent for a novel. */
+  pages?: number | null;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
@@ -313,7 +316,7 @@ export default function Binder({
         <BinderList nodes={binder} parentId={null} ctx={ctx} />
       </DndContext>
       <BibleSection projectId={projectId} entries={bible} openBibleId={openBibleId} onAdded={onBibleAdded} />
-      <p className="binder-total">{formatWords(total)}</p>
+      <p className="binder-total">{pages === undefined ? formatWords(total) : pages === null ? '' : formatPages(pages)}</p>
       {labelTarget && (
         <LabelDialogs
           target={labelTarget}

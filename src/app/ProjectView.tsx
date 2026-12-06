@@ -14,6 +14,8 @@ import LabelDialogs, { labelUsage } from './LabelPicker';
 import SceneEditor from '../editor/SceneEditor';
 import ScriptEditor, { type ScriptControl } from '../editor/ScriptEditor';
 import { LineTypeSelect } from './LineTypePicker';
+import PageStatus from './PageStatus';
+import { useScriptPages } from './scriptPages';
 import type { LineType } from '../screenplay/fountain';
 import {
   flushPendingSave,
@@ -145,6 +147,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   const draft = anyDraft && anyDraft.meta.id === sceneId ? anyDraft : null;
   const { draft: anyEntry, edit: editEntry } = useBibleDraft(projectId);
   const entry = anyEntry && anyEntry.meta.id === bibleId ? anyEntry : null;
+  // A screenplay's page counts, laid out from the stored scenes and the open scene's unsaved text (null for a novel).
+  const scriptPages = useScriptPages(projectId, manifest, index, draft && { id: draft.meta.id, body: draft.body });
   const loadedId = manifest?.id ?? null;
   // A new entry opens with its title selected; the id waits here until the editor has done that.
   const [freshEntry, setFreshEntry] = useState<string | null>(null);
@@ -329,6 +333,9 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
     );
   }
 
+  // A screenplay shows pages where a novel shows words (F24, F36). No assistant in a screenplay yet
+  // (preflight F14): nothing of it is offered, so no Fountain is sent with prose prompts.
+  const screenplay = manifest.kind === 'screenplay';
   if (view !== 'write') {
     return (
       <div className="book">
@@ -345,7 +352,13 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           </p>
         )}
         {view === 'corkboard' ? (
-          <Corkboard projectId={projectId} binder={manifest.binder} index={index} labels={labelsOf(manifest)} />
+          <Corkboard
+            projectId={projectId}
+            binder={manifest.binder}
+            index={index}
+            labels={labelsOf(manifest)}
+            sceneRows={screenplay ? (scriptPages?.rowsOf ?? null) : undefined}
+          />
         ) : (
           <PlotGrid projectId={projectId} manifest={manifest} index={index} labels={labelsOf(manifest)} />
         )}
@@ -359,8 +372,6 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   // The editor is chosen by the file's extension (preflight F6): a .fountain scene or note page opens
   // in the script editor, never in the Markdown editor, which would rewrite its text.
   const isScript = draft !== null && (draft.ext === 'fountain' || index.find((e) => e.id === draft.meta.id)?.ext === 'fountain');
-  // No assistant in a screenplay yet (preflight F14): nothing of it is offered, so no Fountain is sent with prose prompts.
-  const screenplay = manifest.kind === 'screenplay';
   const position = draft && !isNote && scenePositionLabel(manifest.binder, draft.meta.id, notePageIds(index));
   return (
     <div className="book">
@@ -419,6 +430,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           binder={manifest.binder}
           index={index}
           openSceneId={openSceneId}
+          pages={screenplay ? (scriptPages?.pages ?? null) : undefined}
           bible={bible}
           labels={labels}
           openBibleId={openBibleId}
@@ -434,7 +446,12 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
               <header className="scene-header">
                 {isNote && <span>Note page</span>}
                 {position && <span>{position}</span>}
-                <span>{isNote || isScript ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
+                {isScript && !isNote ? (
+                  // A screenplay scene: where it starts and how long the script is, in place of words (F24).
+                  <PageStatus pages={scriptPages} sceneId={draft.meta.id} />
+                ) : (
+                  <span>{isNote || isScript ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
+                )}
                 {isScript && <LineTypeSelect type={lineType} onChange={(t) => scriptControl.current?.setType(t)} />}
               </header>
               {isScript ? (

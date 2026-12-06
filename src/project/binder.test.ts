@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BinderNode } from './types';
-import { findNode, insertNode, moveNode, removeNode, sceneIds, sceneNumber, formatSceneNumber, folderNumber, scenePositionLabel, updateFolder, formatFolderNumber } from './binder';
+import { bookScenes, findNode, insertNode, moveNode, removeNode, sceneIds, sceneNumber, formatSceneNumber, folderNumber, scenePositionLabel, updateFolder, formatFolderNumber } from './binder';
 import { countWords } from './wordCount';
 
 const s = (id: string): BinderNode => ({ id, type: 'scene' });
@@ -138,6 +138,12 @@ describe('sections and note pages', () => {
     ch('c2', [s('x'), sec('sa', [s('n1'), s('p'), s('q'), s('r')]), sec('sb', [s('t')]), s('y')]),
   ];
   const notes = new Set(['n1']);
+
+  it('bookScenes: the book’s scenes in reading order, note pages and note-only folders left out (F7)', () => {
+    const row = (id: string, page: 'note' | 'text' = 'text') => ({ id, title: '', synopsis: '', status: 'to-write' as const, pov: '', words: 0, page });
+    const withNoteFolder: BinderNode[] = [...tree, ch('c3', [s('n2')])];
+    expect(bookScenes({ binder: withNoteFolder }, [row('n1', 'note'), row('n2', 'note'), row('a')])).toEqual(['a', 'b', 'x', 'p', 'q', 'r', 't', 'y']);
+  });
 
   it('in a chapter with sections, loose scenes and sections share one sequence (scene, section, scene: 2.1, 2.2, 2.3)', () => {
     expect(formatSceneNumber(tree, 'x', notes)).toBe('2.1');

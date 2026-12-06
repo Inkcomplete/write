@@ -63,14 +63,20 @@ export default function Corkboard({
   binder,
   index,
   labels = [],
+  sceneRows,
 }: {
   projectId: string;
   binder: BinderNode[];
   index: SceneIndexEntry[];
   /** The book's labels, as shown. */
   labels?: readonly Label[];
+  /** A screenplay's laid-out rows per scene, for pages in place of words (F36); null until laid out. Absent for a novel. */
+  sceneRows?: ReadonlyMap<string, number> | null;
 }) {
-  const groups = useMemo(() => corkGroups(binder, index), [binder, index]);
+  const groups = useMemo(
+    () => corkGroups(binder, index, sceneRows === undefined ? undefined : (id) => sceneRows?.get(id) ?? null),
+    [binder, index, sceneRows],
+  );
   const [menu, setMenu] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const root = useRef<HTMLElement>(null);

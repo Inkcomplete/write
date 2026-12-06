@@ -220,3 +220,10 @@ export const UNTITLED_NOTE = 'Untitled note';
 /** The ids of the note pages in a scene index. */
 export const notePageIds = (index: readonly SceneIndexEntry[]): Set<string> =>
   new Set(index.filter((e) => e.page === 'note').map((e) => e.id));
+
+/**
+ * The scenes of the book in reading order: note pages left out (preflight F7). The one list that
+ * feeds the screenplay layout, its page counts and (Task 6 on) the exports.
+ */
+export const bookScenes = (manifest: { binder: BinderNode[] }, index: readonly SceneIndexEntry[]): string[] =>
+  sceneIds(manifest.binder, notePageIds(index));
