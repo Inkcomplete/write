@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { JOURNAL_PREFIX, journalDrop, journalEdit, journalSaved, recoverBook, recoverUnsaved } from './unsavedJournal';
+import { JOURNAL_PREFIX, journalDrop, journalEdit, journalEntry, journalSaved, recoverBook, recoverUnsaved } from './unsavedJournal';
 import { ProjectStore } from '../store/projectStore';
 import { setBookLocks } from './bookLock';
 import { memoryLocks } from './testing';
@@ -72,6 +72,40 @@ describe('unsaved journal', () => {
     expect(scene.body).toBe('Recovered.');
     expect(scene.meta.title).toBe('Saved late');
     expect(entry(meta.id)).toBeNull();
+  });
+
+  it('an entry from before writer-edited facts were tracked is still recovered, with no fact marked as edited', async () => {
+    const { factsEdited: _absent, ...oldMeta } = { ...meta, facts: ['Mara: green eyes'] };
+    localStorage.setItem(
+      keyFor(meta.id),
+      JSON.stringify({ meta: oldMeta, body: 'Recovered.', at: later(meta.updated, 1000), token: 'x' }),
+    );
+    expect(journalEntry(pid, meta.id)?.meta.factsEdited).toEqual([]);
+    expect(await recoverUnsaved(store)).toBe(1);
+    const scene = await store.readScene(pid, meta.id);
+    expect(scene.body).toBe('Recovered.');
+    expect(scene.meta.facts).toEqual(['Mara: green eyes']);
+    expect(scene.meta.factsEdited).toEqual([]);
+  });
+
+  it('a malformed factsEdited makes the entry unreadable rather than half-applied', async () => {
+    localStorage.setItem(
+      keyFor(meta.id),
+      JSON.stringify({ meta: { ...meta, factsEdited: 'yes' }, body: 'x', at: later(meta.updated, 1000), token: 'x' }),
+    );
+    expect(await recoverUnsaved(store)).toBe(0);
+    expect((await store.readScene(pid, meta.id)).body).toBe('Stored.');
+  });
+
+  it('a change only to which facts the writer edited counts as a difference while a write was in flight', async () => {
+    await store.writeScene(pid, { ...meta, facts: ['a'] }, 'Stored.');
+    const stored = (await store.readScene(pid, meta.id)).meta;
+    localStorage.setItem(
+      keyFor(meta.id),
+      JSON.stringify({ meta: { ...stored, factsEdited: ['a'] }, body: 'Stored.', at: later(stored.updated, -1000), token: 'x', duringWrite: true }),
+    );
+    expect(await recoverUnsaved(store)).toBe(1);
+    expect((await store.readScene(pid, meta.id)).meta.factsEdited).toEqual(['a']);
   });
 
   it('recoverUnsaved ignores and removes an entry older than the stored scene', async () => {

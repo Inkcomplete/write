@@ -24,7 +24,7 @@ function manifestText(over: Record<string, unknown> = {}): string {
 
 function sceneText(id: string, body = 'x'): string {
   return serializeSceneFile(
-    { id, title: 't', synopsis: '', status: 'to-write', pov: '', place: '', wordTarget: null, updated: '', facts: [] },
+    { id, title: 't', synopsis: '', status: 'to-write', pov: '', place: '', wordTarget: null, updated: '', facts: [], factsEdited: [] },
     body,
   );
 }

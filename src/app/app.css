@@ -480,6 +480,11 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 }
 .scene-card { display: flex; flex-direction: column; gap: 14px; }
 .field { display: flex; flex-direction: column; gap: 6px; }
+.facts { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.facts legend { padding: 0; margin-bottom: 6px; }
+.facts ul { display: flex; flex-direction: column; gap: 6px; align-self: stretch; margin: 0; padding: 0; list-style: none; }
+.facts li { display: flex; gap: 6px; }
+.facts li input { flex: 1 1 auto; min-width: 0; }
 .field-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
 .scene-card textarea { resize: vertical; min-height: calc(4lh + 22px); field-sizing: content; }
 /* No spin buttons on the word target: they crowd the field and invite stray clicks. */

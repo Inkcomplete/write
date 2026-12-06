@@ -104,4 +104,48 @@ describe('Inspector (scene card)', () => {
     await screen.findByLabelText('Book title');
     await vi.waitFor(async () => expect((await store.readScene(pid, b)).meta.synopsis).toBe('Then home.'));
   });
+
+  it('inspector lists facts, lets the writer edit, add and remove them, and saves through autosave', async () => {
+    const id = await addScene(store, pid, null, 'Low water', 'The river dropped.', {
+      facts: ['Mara: green eyes', 'The ferry leaks'],
+    });
+    openApp(bookHref(pid, id));
+    await findEditor();
+    const user = userEvent.setup();
+    const card = inspector();
+    const facts = within(card.getByRole('group', { name: 'Facts' }));
+    expect(facts.getByLabelText('Fact 1')).toHaveValue('Mara: green eyes');
+    expect(facts.getByLabelText('Fact 2')).toHaveValue('The ferry leaks');
+
+    await user.type(facts.getByLabelText('Fact 1'), ', scar on chin');
+    await user.click(facts.getByRole('button', { name: 'Add fact' }));
+    expect(facts.getByLabelText('Fact 3')).toHaveFocus();
+    await user.keyboard('The ford is shallow');
+    await user.click(facts.getByRole('button', { name: 'Remove fact 2' }));
+    await act(() => flushPendingSave());
+
+    const saved = await store.readScene(pid, id);
+    expect(saved.meta.facts).toEqual(['Mara: green eyes, scar on chin', 'The ford is shallow']);
+    // Both are now the writer's: the assistant must never replace them.
+    expect(saved.meta.factsEdited).toEqual(['Mara: green eyes, scar on chin', 'The ford is shallow']);
+    expect(saved.body).toBe('The river dropped.');
+
+    await user.click(facts.getByRole('button', { name: 'Remove fact 1' }));
+    await user.click(facts.getByRole('button', { name: 'Remove fact 1' }));
+    expect(facts.getByText('No facts yet.')).toBeVisible();
+    await act(() => flushPendingSave());
+    expect((await store.readScene(pid, id)).meta).toMatchObject({ facts: [], factsEdited: [] });
+  });
+
+  it('a fact the writer has not touched stays unmarked', async () => {
+    const id = await addScene(store, pid, null, 'Low water', '', { facts: ['From Claude'] });
+    openApp(bookHref(pid, id));
+    await findEditor();
+    const user = userEvent.setup();
+    const facts = within(inspector().getByRole('group', { name: 'Facts' }));
+    await user.click(facts.getByRole('button', { name: 'Add fact' }));
+    await user.keyboard('Mine');
+    await act(() => flushPendingSave());
+    expect((await store.readScene(pid, id)).meta).toMatchObject({ facts: ['From Claude', 'Mine'], factsEdited: ['Mine'] });
+  });
 });

@@ -160,7 +160,7 @@ export async function importZip(store: ProjectStore, bytes: Uint8Array): Promise
     if (files.has(path)) continue;
     const meta: SceneMeta = {
       id, title: '', synopsis: '', status: 'to-write', pov: '', place: '', wordTarget: null,
-      updated: new Date().toISOString(), facts: [],
+      updated: new Date().toISOString(), facts: [], factsEdited: [],
     };
     toWrite.push({ path, text: serializeSceneFile(meta, '') });
   }

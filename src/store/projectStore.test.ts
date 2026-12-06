@@ -214,7 +214,7 @@ describe('ProjectStore sync support', () => {
     const m = createManifest('Old Book', 'novel');
     const sceneId = 'abcdefabcdef';
     const manifest = { ...m, binder: [{ id: sceneId, type: 'scene' as const }] };
-    const meta = { id: sceneId, title: 'Old scene', synopsis: '', status: 'to-write' as const, pov: '', place: '', wordTarget: null, updated: '', facts: [] };
+    const meta = { id: sceneId, title: 'Old scene', synopsis: '', status: 'to-write' as const, pov: '', place: '', wordTarget: null, updated: '', facts: [], factsEdited: [] };
     const v1 = new Dexie(name);
     v1.version(1).stores({ projects: 'id, updated', files: '[projectId+path], projectId', sceneIndex: '[projectId+id], projectId' });
     await v1.open();
@@ -347,7 +347,7 @@ describe('ProjectStore sync support', () => {
     const m = await store.createProject('P', 'novel');
     const id = 'newscene1234';
     const path = scenePath(id);
-    const remote = serializeSceneFile({ id, title: 'From afar', synopsis: '', status: 'outline', pov: '', place: '', wordTarget: null, updated: '', facts: [] }, 'two words');
+    const remote = serializeSceneFile({ id, title: 'From afar', synopsis: '', status: 'outline', pov: '', place: '', wordTarget: null, updated: '', facts: [], factsEdited: [] }, 'two words');
     expect(await store.applyPull(m.id, path, remote, 'r1', null)).toBe(true);
     expect(await fileRow(store, m.id, path)).toMatchObject({ text: remote, localRev: 1, remoteRev: 'r1', dirty: false, baseText: null });
     expect(await store.sceneIndex(m.id)).toEqual([expect.objectContaining({ id, title: 'From afar', status: 'outline', words: 2 })]);

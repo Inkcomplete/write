@@ -2,10 +2,10 @@ import { parse, stringify } from 'yaml';
 import { SCENE_STATUSES } from './types';
 import type { SceneMeta, SceneStatus } from './types';
 
-const KNOWN_KEYS = ['id', 'title', 'synopsis', 'status', 'pov', 'place', 'wordTarget', 'updated', 'facts'];
+const KNOWN_KEYS = ['id', 'title', 'synopsis', 'status', 'pov', 'place', 'wordTarget', 'updated', 'facts', 'factsEdited'];
 
 function defaultMeta(): SceneMeta {
-  return { id: '', title: '', synopsis: '', status: 'to-write', pov: '', place: '', wordTarget: null, updated: '', facts: [] };
+  return { id: '', title: '', synopsis: '', status: 'to-write', pov: '', place: '', wordTarget: null, updated: '', facts: [], factsEdited: [] };
 }
 
 const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v : v == null ? d : String(v));
@@ -45,6 +45,10 @@ export function parseSceneFile(text: string): { meta: SceneMeta; body: string } 
   meta.wordTarget = typeof d.wordTarget === 'number' && Number.isFinite(d.wordTarget) ? d.wordTarget : null;
   meta.updated = str(d.updated);
   meta.facts = Array.isArray(d.facts) ? d.facts.map((f) => str(f)) : [];
+  // Missing in files from before writer-edited facts were tracked: none counts as edited.
+  meta.factsEdited = Array.isArray(d.factsEdited)
+    ? [...new Set(d.factsEdited.filter((f): f is string => typeof f === 'string' && meta.facts.includes(f)))]
+    : [];
   const extra: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(d)) if (!KNOWN_KEYS.includes(k)) extra[k] = v;
   if (Object.keys(extra).length) meta.extra = extra;
@@ -52,7 +56,7 @@ export function parseSceneFile(text: string): { meta: SceneMeta; body: string } 
 }
 
 export function serializeSceneFile(meta: SceneMeta, body: string): string {
-  const { id, title, synopsis, status, pov, place, wordTarget, updated, facts, extra } = meta;
-  const front = { ...extra, id, title, synopsis, status, pov, place, wordTarget, updated, facts };
+  const { id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited, extra } = meta;
+  const front = { ...extra, id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited };
   return `---\n${stringify(front)}---\n${body}`;
 }

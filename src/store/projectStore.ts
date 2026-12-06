@@ -166,6 +166,7 @@ export class ProjectStore {
       wordTarget: null,
       updated: now(),
       facts: [],
+      factsEdited: [],
     };
     await this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
       const m = await this.loadManifest(projectId);

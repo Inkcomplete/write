@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { SCENE_STATUSES } from '../project/types';
 import type { SceneMeta, SceneStatus } from '../project/types';
 
@@ -10,7 +10,65 @@ const STATUS_LABELS: Record<SceneStatus, string> = {
   final: 'Final',
 };
 
-type CardChange = Partial<Pick<SceneMeta, 'title' | 'synopsis' | 'status' | 'pov' | 'place' | 'wordTarget'>>;
+type CardChange = Partial<
+  Pick<SceneMeta, 'title' | 'synopsis' | 'status' | 'pov' | 'place' | 'wordTarget' | 'facts' | 'factsEdited'>
+>;
+type FactsChange = Pick<SceneMeta, 'facts' | 'factsEdited'>;
+
+/** New facts, with `touched` now the writer's; factsEdited follows the facts' order and drops facts that are gone. */
+function withFacts(meta: SceneMeta, facts: string[], touched?: string): FactsChange {
+  const edited = new Set(meta.factsEdited);
+  if (touched !== undefined) edited.add(touched);
+  return { facts, factsEdited: [...new Set(facts.filter((f) => edited.has(f)))] };
+}
+
+/** The scene's facts as a list the writer can edit; every fact the writer types in is marked as theirs. */
+function Facts({ meta, onChange }: { meta: SceneMeta; onChange(change: FactsChange): void }) {
+  const list = useRef<HTMLUListElement>(null);
+  const [focusIndex, setFocusIndex] = useState<number | null>(null);
+  useEffect(() => {
+    if (focusIndex === null) return;
+    list.current?.querySelectorAll('input')[focusIndex]?.focus();
+    setFocusIndex(null);
+  }, [focusIndex]);
+  const { facts } = meta;
+  return (
+    <fieldset className="facts">
+      <legend className="lbl">Facts</legend>
+      {facts.length === 0 && <p className="muted">No facts yet.</p>}
+      <ul ref={list}>
+        {facts.map((fact, i) => (
+          <li key={i}>
+            <input
+              aria-label={`Fact ${i + 1}`}
+              value={fact}
+              onChange={(e) => {
+                const text = e.target.value;
+                onChange(withFacts(meta, facts.map((f, j) => (j === i ? text : f)), text));
+              }}
+            />
+            <button
+              type="button"
+              aria-label={`Remove fact ${i + 1}`}
+              onClick={() => onChange(withFacts(meta, facts.filter((_, j) => j !== i)))}
+            >
+              Remove
+            </button>
+          </li>
+        ))}
+      </ul>
+      <button
+        type="button"
+        onClick={() => {
+          onChange(withFacts(meta, [...facts, ''], ''));
+          setFocusIndex(facts.length);
+        }}
+      >
+        Add fact
+      </button>
+    </fieldset>
+  );
+}
 
 function parseTarget(value: string): number | null {
   const n = Number.parseInt(value, 10);
@@ -105,6 +163,7 @@ export default function Inspector({ meta, onChange }: { meta: SceneMeta | null; 
               onChange={(e) => onChange({ wordTarget: parseTarget(e.target.value) })}
             />
           </div>
+          <Facts meta={meta} onChange={onChange} />
         </form>
       )}
     </aside>
