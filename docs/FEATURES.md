@@ -32,6 +32,7 @@ Last updated: 6 December 2026.
 - **Nothing typed is lost.** Text is noted down the instant you type it, so a closed tab, a crash or a full disk does not lose the last sentence; it is recovered the next time you open the book.
 - **One tab per book.** A book opens for editing in one tab at a time, so two tabs cannot overwrite each other.
 - **Works offline.** Once loaded, the app works without a connection and can be installed like an app.
+- **A manual on the site.** The user manual is published as plain pages at https://inkcomplete.github.io/write/manual/, linked from the storage screen. The pages load nothing from other sites. They need a connection; only the app itself works offline.
 
 ### Bringing work in and out
 - **Import a manuscript.** Word (.docx), Markdown or plain text. Headings become chapters and scenes.

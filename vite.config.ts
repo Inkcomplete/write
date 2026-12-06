@@ -1,11 +1,13 @@
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import { defineConfig } from 'vitest/config';
+import { manualSite } from './scripts/manual/plugin.ts';
 
 export default defineConfig({
   base: '/write/',
   plugins: [
     react(),
+    manualSite(),
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: false,
@@ -17,7 +19,9 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,webmanifest}'],
         navigateFallback: 'index.html',
         // Microsoft's sign-in redirect (auth.html?code=…) must reach the real page, not the app.
-        navigateFallbackDenylist: [/\/auth\.html/],
+        navigateFallbackDenylist: [/\/auth\.html/, /\/manual(\/|$)/],
+        // The manual is plain pages on the same site: not precached, and never answered by the app shell.
+        globIgnores: ['manual/**'],
       },
       manifest: {
         name: 'Inkcomplete',
@@ -35,7 +39,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
-    include: ['src/**/*.test.{ts,tsx}'],
+    include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.ts'],
     // Shared CI runners are several times slower; one zip test compresses 201 MB.
     testTimeout: 30_000,
   },

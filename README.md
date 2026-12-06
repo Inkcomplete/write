@@ -103,7 +103,7 @@ Choose Export book to download the book as a zip file. On the other device, choo
 
 Fork this repository, enable GitHub Pages with the source set to "GitHub Actions", and push to main. The deploy workflow tests, builds and publishes the site. If your repository is not named `write`, change `base` in `vite.config.ts` (and `start_url` and `scope` in the manifest there) to match.
 
-See [the user manual](docs/MANUAL.md) for the full guide and [the feature list](docs/FEATURES.md) for what is available and what is planned.
+See [the user manual](https://inkcomplete.github.io/write/manual/) (its source is [docs/MANUAL.md](docs/MANUAL.md)) for the full guide and [the feature list](docs/FEATURES.md) for what is available and what is planned.
 
 ## What's next
 
