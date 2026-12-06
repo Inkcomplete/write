@@ -3,6 +3,7 @@ import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { ProjectStore } from '../store/projectStore';
 import { InvalidProjectError, UnsupportedVersionError, createManifest, serializeManifest } from '../project/manifest';
 import { serializeSceneFile } from '../project/sceneFile';
+import { parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { exportZip, importZip, settingsInZip } from './zip';
 
 afterEach(() => vi.restoreAllMocks());
@@ -170,6 +171,48 @@ describe('zip export/import', () => {
     const s = await store.readScene(id, ID_A);
     expect(s.meta.id).toBe(ID_A);
     expect(s.body).toBe('body');
+  });
+
+  it('export then import keeps story bible entries, their types and aliases, and entries in the trash', async () => {
+    const store = await fresh();
+    const m = await store.createProject('Bible Book', 'novel');
+    const mara = await store.createBibleEntry(m.id, 'character', 'Mara');
+    await store.writeBibleEntry(m.id, { ...mara, aliases: ['Mar', 'The Ferrywoman'] }, 'Keeps the lighthouse.');
+    const quay = await store.createBibleEntry(m.id, 'place', 'The Quay');
+    await store.writeBibleEntry(m.id, quay, 'Wet stones.');
+    const tides = await store.createBibleEntry(m.id, 'research', 'Tides');
+    await store.writeBibleEntry(m.id, tides, 'Twice a day.');
+    await store.trashBibleEntry(m.id, tides.id);
+    const id2 = await importZip(store, await exportZip(store, m.id));
+    expect((await store.bibleIndex(id2)).map((e) => [e.id, e.title, e.type, e.aliases])).toEqual([
+      [mara.id, 'Mara', 'character', ['Mar', 'The Ferrywoman']],
+      [quay.id, 'The Quay', 'place', []],
+    ]);
+    expect((await store.readBibleEntry(id2, mara.id)).body).toBe('Keeps the lighthouse.');
+    const trashed = (await store.listFiles(id2)).find((f) => f.path === `trash/${tides.id}.md`)!;
+    expect(parseBibleFile(trashed.text)).toMatchObject({ meta: { title: 'Tides', type: 'research' }, body: 'Twice a day.' });
+    expect((await store.loadManifest(id2)).binder).toEqual([]);
+    expect(await store.sceneIndex(id2)).toEqual([]);
+  });
+
+  it('an entry whose front-matter id disagrees with its file name is imported as an entry, not a scene', async () => {
+    const store = await fresh();
+    const entry = (id: string, body: string) =>
+      serializeBibleFile({ id, title: 'Mara', type: 'character', aliases: ['Mar'], updated: '' }, body);
+    const bytes = zipSync({
+      'project.json': strToU8(manifestText()),
+      [`bible/${ID_A}.md`]: strToU8(entry(ID_B, 'Entry words.')),
+      [`trash/${ID_F}.md`]: strToU8(entry(ID_B, 'Trashed words.')),
+    });
+    const id = await importZip(store, bytes);
+    for (const [path, body] of [[`bible/${ID_A}.md`, 'Entry words.'], [`trash/${ID_F}.md`, 'Trashed words.']] as const) {
+      const text = (await store.listFiles(id)).find((f) => f.path === path)!.text;
+      expect(text).not.toMatch(/^status:/m);
+      expect(parseBibleFile(text)).toEqual({
+        meta: { id: path.slice(path.indexOf('/') + 1, -3), title: 'Mara', type: 'character', aliases: ['Mar'], updated: '' },
+        body,
+      });
+    }
   });
 
   it.each([

@@ -5,10 +5,11 @@ import { bookHref } from './router';
 import { getStore } from './store';
 import { useProject } from './useProject';
 import { parseSceneFile } from '../project/sceneFile';
+import { isBibleText, parseBibleFile } from '../project/bibleFile';
 import { countWords } from '../project/wordCount';
 import { dismissClash, requestSync, useSyncStatus } from '../sync/syncScheduler';
 import type { Conflict } from '../store/projectStore';
-import type { SceneMeta } from '../project/types';
+import type { BibleMeta, BibleType, SceneMeta } from '../project/types';
 
 type Choice = 'local' | 'remote' | 'both';
 
@@ -22,7 +23,9 @@ interface Side {
 interface Card {
   path: string;
   title: string;
-  /** The scene is in the trash: every choice keeps both texts there. */
+  /** A story bible entry (in bible/, or in the trash) rather than a scene. */
+  entry: boolean;
+  /** The scene or entry is in the trash: every choice keeps both texts there. */
   trashed: boolean;
   /** This device has no file at the path (the scene was removed here). */
   removedHere: boolean;
@@ -36,6 +39,14 @@ interface Card {
   /** What the writer is shown, handed back to the store so a choice only applies to these versions. */
   expected: { localText: string; remoteRev: string };
 }
+
+const TYPE_LABELS: Record<BibleType, string> = { character: 'Character', place: 'Place', note: 'Note', research: 'Research' };
+
+const ENTRY_FIELDS: { name: string; get: (m: BibleMeta) => string }[] = [
+  { name: 'Title', get: (m) => m.title },
+  { name: 'Type', get: (m) => TYPE_LABELS[m.type] },
+  { name: 'Also called', get: (m) => m.aliases.join(', ') },
+];
 
 const FIELDS: { name: string; get: (m: SceneMeta) => string }[] = [
   { name: 'Title', get: (m) => m.title },
@@ -56,10 +67,13 @@ function formatDate(iso: string): string | null {
   return iso && !Number.isNaN(d.getTime()) ? d.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : null;
 }
 
-function sideOf(text: string): Side & { title: string; meta: SceneMeta } {
-  const { meta, body } = parseSceneFile(text);
+function sideOf(text: string, entry: boolean): Side & { title: string; fields: Map<string, string> } {
+  const { meta, body } = entry ? parseBibleFile(text) : parseSceneFile(text);
+  const fields = new Map(
+    entry ? ENTRY_FIELDS.map((f) => [f.name, f.get(meta as BibleMeta)]) : FIELDS.map((f) => [f.name, f.get(meta as SceneMeta)]),
+  );
   const paragraphs = paragraphsOf(body);
-  return { text, paragraphs, words: countWords(body), changed: formatDate(meta.updated), title: meta.title, meta };
+  return { text, paragraphs, words: countWords(body), changed: formatDate(meta.updated), title: meta.title, fields };
 }
 
 /** Indexes of the paragraphs in `a` and in `b` that are not in their longest common subsequence. */
@@ -85,12 +99,15 @@ export function differingParagraphs(a: string[], b: string[]): { a: Set<number>;
 }
 
 function cardOf(c: Conflict): Card {
-  const local = sideOf(c.localText);
-  const remote = sideOf(c.remoteText);
+  const entry =
+    c.path.startsWith('bible/') || (c.path.startsWith('trash/') && isBibleText(c.localText !== '' ? c.localText : c.remoteText));
+  const local = sideOf(c.localText, entry);
+  const remote = sideOf(c.remoteText, entry);
   const diff = differingParagraphs(local.paragraphs, remote.paragraphs);
   return {
     path: c.path,
-    title: (c.localText !== '' && local.title) || remote.title || 'Untitled scene',
+    entry,
+    title: (c.localText !== '' && local.title) || remote.title || (entry ? 'Untitled entry' : 'Untitled scene'),
     trashed: c.path.startsWith('trash/'),
     removedHere: c.localText === '',
     local,
@@ -100,7 +117,7 @@ function cardOf(c: Conflict): Card {
     fields:
       c.localText === ''
         ? []
-        : FIELDS.map((f) => ({ name: f.name, local: f.get(local.meta), remote: f.get(remote.meta) })).filter(
+        : [...local.fields].map(([name, value]) => ({ name, local: value, remote: remote.fields.get(name)! })).filter(
             (f) => f.local !== f.remote,
           ),
     expected: { localText: c.localText, remoteRev: c.remoteRev },
@@ -227,7 +244,8 @@ export default function ConflictView({ projectId }: { projectId: string }) {
         await refresh((fresh) => {
           const still = fresh.some((c) => c.path === card.path);
           focusNext.current = still ? card.path : (fresh[0]?.path ?? 'page');
-          setAnnouncement(still ? 'This scene changed while you were looking. Check it again.' : 'This was settled meanwhile.');
+          const what = card.entry ? 'entry' : 'scene';
+          setAnnouncement(still ? `This ${what} changed while you were looking. Check it again.` : 'This was settled meanwhile.');
         });
         return;
       }
@@ -262,6 +280,8 @@ export default function ConflictView({ projectId }: { projectId: string }) {
   }
 
   const nothing = cards.length === 0 && clashes.length === 0;
+  const entries = cards.filter((c) => c.entry).length;
+  const changedThings = entries === 0 ? 'These scenes' : entries === cards.length ? 'These story bible entries' : 'These scenes and story bible entries';
   return (
     <main className="conflicts">
       <h1 ref={pageHeading} tabIndex={-1}>
@@ -295,11 +315,14 @@ export default function ConflictView({ projectId }: { projectId: string }) {
       )}
       {cards.length > 0 && (
         <p className="conflict-lead">
-          These scenes were changed on this device and on another. Nothing has been lost: choose which text to keep.
+          {changedThings} were changed on this device and on another. Nothing has been lost: choose which text to keep.
         </p>
       )}
       {cards.map((card) => {
         const id = `conflict-${card.path.replace(/[^a-z0-9]/gi, '-')}`;
+        const what = card.entry ? 'entry' : 'scene';
+        // "Keep both" adds a scene to the binder: there is no such choice for an entry.
+        const offerBoth = !card.trashed && !card.removedHere && !card.entry;
         return (
           <article key={card.path} className="conflict" aria-labelledby={id}>
             <h2
@@ -314,19 +337,24 @@ export default function ConflictView({ projectId }: { projectId: string }) {
             </h2>
             {card.trashed && (
               <p className="conflict-note">
-                This scene is in the trash. Both versions stay in the trash: the one you do not keep is added there as “
+                This {what} is in the trash. Both versions stay in the trash: the one you do not keep is added there as “
                 {card.title} (this device)” or “{card.title} (other device)”.
               </p>
             )}
-            {!card.trashed && !card.removedHere && (
+            {offerBoth && (
               <p className="conflict-note">
                 “Keep this device” and “Keep other device” keep the version you do not choose in the trash. “Keep both”
                 adds the other device’s version as a new scene.
               </p>
             )}
+            {card.entry && !card.trashed && !card.removedHere && (
+              <p className="conflict-note">
+                “Keep this device” and “Keep other device” keep the version you do not choose in the trash.
+              </p>
+            )}
             {card.removedHere && (
               <p className="conflict-note">
-                This scene was removed on this device. “Keep it removed” keeps the other device’s version in the trash.
+                This {what} was removed on this device. “Keep it removed” keeps the other device’s version in the trash.
               </p>
             )}
             {card.fields.length > 0 && (
@@ -357,7 +385,7 @@ export default function ConflictView({ projectId }: { projectId: string }) {
               <button type="button" disabled={busy} onClick={() => void settle(card, 'remote')}>
                 {card.removedHere ? 'Restore other device’s version' : 'Keep other device'}
               </button>
-              {!card.trashed && !card.removedHere && (
+              {offerBoth && (
                 <button type="button" disabled={busy} onClick={() => void settle(card, 'both')}>
                   Keep both
                 </button>

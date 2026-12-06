@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { addScene, freshStore, openApp, findEditor, typeAtEnd } from './testing';
 import { parseHash } from './router';
 import { serializeSceneFile, parseSceneFile } from '../project/sceneFile';
+import { parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { linkProject } from '../sync/syncEngine';
 import { requestSync, startSync, useSyncStatus, whenSyncIdle } from '../sync/syncScheduler';
 import { setProviders } from '../storage/providers';
@@ -318,5 +319,87 @@ describe('with a linked book', () => {
     await whenSyncIdle();
     expect(useSyncStatus.getState().state).toBe('saved');
     expect((await provider.read(ref, scenePath(sceneId))).text).toContain('My words.');
+  });
+});
+
+describe('conflict screen for story bible entries', () => {
+  /** An entry here with an edit from the other device recorded against it; the scene has no conflict. */
+  async function entryConflict(title = 'Mara') {
+    const entry = await store.createBibleEntry(pid, 'character', title);
+    await store.writeBibleEntry(pid, { ...entry, aliases: ['Mar'] }, 'Keeps the lighthouse.\n\nTall.');
+    const path = `bible/${entry.id}.md`;
+    const remote = serializeBibleFile({ ...entry, type: 'place', aliases: ['Mar', 'The Ferrywoman'], updated: '2026-03-02T12:00:00.000Z' }, 'Keeps the ferry.\n\nTall.');
+    await store.recordConflict(pid, path, remote, 'rev-1');
+    return { entry, path, remote };
+  }
+
+  it('shows the entry’s title, its fields that differ, and no “Keep both”', async () => {
+    await entryConflict();
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Mara' });
+    expect(screen.getByText('These story bible entries were changed on this device and on another. Nothing has been lost: choose which text to keep.')).toBeVisible();
+    expect(within(card).getByText('Keeps the lighthouse.')).toBeVisible();
+    expect(within(card).getByText('Keeps the ferry.')).toBeVisible();
+    expect(within(card).queryByText(/^id:|type:|aliases:/)).toBeNull();
+    const list = within(card).getByRole('list', { name: 'Details that differ' });
+    expect(list).toHaveTextContent('Type: “Character” on this device, “Place” on the other device.');
+    expect(list).toHaveTextContent('Also called: “Mar” on this device, “Mar, The Ferrywoman” on the other device.');
+    expect(within(list).queryByText(/Title|Status/)).toBeNull();
+    expect(within(card).getByText('“Keep this device” and “Keep other device” keep the version you do not choose in the trash.')).toBeVisible();
+    expect(within(card).queryByRole('button', { name: 'Keep both' })).toBeNull();
+    expect(within(card).getByRole('button', { name: 'Keep this device' })).toBeVisible();
+  });
+
+  it('“Keep other device” takes the other text and keeps this device’s in the trash as an entry', async () => {
+    const { entry, remote, path } = await entryConflict();
+    const local = (await store.syncSnapshot(pid)).files.find((f) => f.path === path)!.text;
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Mara' });
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep other device' }));
+    expect(await screen.findByText('Kept the other device’s version of “Mara”. This device’s version is kept in the trash.')).toBeVisible();
+    expect((await store.syncSnapshot(pid)).files.find((f) => f.path === path)!.text).toBe(remote);
+    const copy = (await store.syncSnapshot(pid)).files.find((f) => f.path.startsWith('trash/'))!;
+    expect(parseBibleFile(copy.text)).toMatchObject({ meta: { title: 'Mara (this device)', type: 'character' }, body: parseBibleFile(local).body });
+    expect((await store.bibleIndex(pid)).map((e) => e.id)).toEqual([entry.id]);
+  });
+
+  it('an entry with no title is called “Untitled entry”', async () => {
+    await entryConflict('');
+    openApp(`#/p/${pid}/conflicts`);
+    expect(await screen.findByRole('article', { name: 'Untitled entry' })).toBeVisible();
+  });
+
+  it('an entry removed on this device says so; “Keep it removed” keeps the other version in the trash', async () => {
+    const { entry } = await entryConflict();
+    await store.trashBibleEntry(pid, entry.id);
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Mara' });
+    expect(within(card).getByText('This entry was removed on this device. “Keep it removed” keeps the other device’s version in the trash.')).toBeVisible();
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep it removed' }));
+    expect(await screen.findByText('Kept “Mara” removed. The other device’s version is kept in the trash, titled “Mara (other device)”.')).toBeVisible();
+    const titles = (await store.syncSnapshot(pid)).files.filter((f) => f.path.startsWith('trash/')).map((f) => parseBibleFile(f.text).meta);
+    expect(titles).toEqual(expect.arrayContaining([expect.objectContaining({ title: 'Mara (other device)', type: 'place' })]));
+  });
+
+  it('an entry in the trash says so, and offers two choices', async () => {
+    const { entry, path } = await entryConflict();
+    await store.clearConflict(pid, path);
+    await store.trashBibleEntry(pid, entry.id);
+    const trashPath = `trash/${entry.id}.md`;
+    await store.recordConflict(pid, trashPath, serializeBibleFile({ ...entry, title: 'Mara' }, 'Trashed elsewhere with more.'), 'rev-9');
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Mara' });
+    expect(within(card).getByText(/^This entry is in the trash\. Both versions stay in the trash/)).toBeVisible();
+    expect(within(card).queryByRole('button', { name: 'Keep both' })).toBeNull();
+  });
+
+  it('with a scene and an entry, the lead names both', async () => {
+    await entryConflict();
+    await conflict('Other words.');
+    openApp(`#/p/${pid}/conflicts`);
+    expect(
+      await screen.findByText('These scenes and story bible entries were changed on this device and on another. Nothing has been lost: choose which text to keep.'),
+    ).toBeVisible();
+    expect(within(screen.getByRole('article', { name: 'Low water' })).getByRole('button', { name: 'Keep both' })).toBeVisible();
   });
 });

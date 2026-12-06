@@ -2,7 +2,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import Dexie from 'dexie';
 import { ProjectStore, StorageUnavailableError, NotFoundError } from './projectStore';
 import { createManifest, serializeManifest } from '../project/manifest';
-import { parseSceneFile, serializeSceneFile } from '../project/sceneFile';
+import { parseSceneFile, readFrontMatter, serializeSceneFile } from '../project/sceneFile';
+import { parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { sceneIds } from '../project/binder';
 
 /** Settles a conflict as the writer would, after being shown its current versions. */
@@ -901,6 +902,123 @@ describe('ProjectStore sync support', () => {
         'bible/noidnoidnoid.md',
       ]);
       expect((await store.readBibleEntry(m.id, fileId)).body).toBe('Edited.');
+    });
+
+    /** A story bible file keeps its own shape: a type, and no scene card keys. */
+    const bibleShaped = (text: string) => {
+      const data = readFrontMatter(text)!.data;
+      return 'type' in data && !('status' in data) && !('synopsis' in data);
+    };
+    const trashCopies = async (store: ProjectStore, projectId: string, except?: string) =>
+      (await store.listFiles(projectId)).filter((f) => f.path.startsWith('trash/') && f.path !== except);
+
+    /** An entry pushed at r1, edited here, with the other device's edit recorded as a conflict at r2. */
+    async function bibleConflict(store: ProjectStore) {
+      const m = await store.createProject('P', 'novel');
+      const e = await store.createBibleEntry(m.id, 'character', 'Mara');
+      const path = `bible/${e.id}.md`;
+      const pushed = (await fileRow(store, m.id, path))!;
+      await store.markPushed(m.id, path, pushed.localRev, 'r1', pushed.text);
+      await store.writeBibleEntry(m.id, { ...e, aliases: ['Mar'] }, 'local words');
+      const remote = serializeBibleFile({ ...e, title: 'Mara', aliases: ['The Ferrywoman'] }, 'remote words');
+      await store.recordConflict(m.id, path, remote, 'r2');
+      return { m, e, path, remote };
+    }
+
+    for (const choice of ['local', 'remote', 'both'] as const) {
+      it(`resolveConflict ${choice} on an entry keeps the side not kept in the trash, as a story bible entry`, async () => {
+        const { store } = await fresh();
+        const { m, e, path, remote } = await bibleConflict(store);
+        const local = (await fileRow(store, m.id, path))!.text;
+        expect(await resolve(store, m.id, path, choice)).toBe('resolved');
+        // "both" is not offered for an entry; if asked for, it keeps this device's text as "local" does.
+        const keptRemote = choice === 'remote';
+        expect((await fileRow(store, m.id, path))!.text).toBe(keptRemote ? remote : local);
+        const copies = await trashCopies(store, m.id);
+        expect(copies).toHaveLength(1);
+        expect(bibleShaped(copies[0]!.text)).toBe(true);
+        expect(parseBibleFile(copies[0]!.text)).toMatchObject({
+          meta: {
+            title: keptRemote ? 'Mara (this device)' : 'Mara (other device)',
+            type: 'character',
+            aliases: keptRemote ? ['Mar'] : ['The Ferrywoman'],
+          },
+          body: keptRemote ? 'local words' : 'remote words',
+        });
+        expect(copies[0]!.path).not.toBe(`trash/${e.id}.md`);
+        expect((await store.loadManifest(m.id)).binder).toEqual([]);
+        expect(await store.sceneIndex(m.id)).toEqual([]);
+        expect((await store.listFiles(m.id)).some((f) => f.path.startsWith('manuscript/'))).toBe(false);
+        expect(await store.listConflicts(m.id)).toEqual([]);
+      });
+    }
+
+    it('resolveConflict local on an entry trashed here keeps the other device’s text in the trash as an entry', async () => {
+      const { store } = await fresh();
+      const { m, e, path } = await bibleConflict(store);
+      await store.trashBibleEntry(m.id, e.id);
+      await resolve(store, m.id, path, 'local');
+      const theirs = (await trashCopies(store, m.id, `trash/${e.id}.md`))!;
+      expect(theirs).toHaveLength(1);
+      expect(bibleShaped(theirs[0]!.text)).toBe(true);
+      expect(parseBibleFile(theirs[0]!.text)).toMatchObject({ meta: { title: 'Mara (other device)', type: 'character' }, body: 'remote words' });
+      expect((await store.syncSnapshot(m.id)).tombstones).toEqual([{ path, remoteRev: 'r2' }]);
+    });
+
+    it('resolveConflict remote on an entry trashed here restores it as an entry, outside the binder', async () => {
+      const { store } = await fresh();
+      const { m, e, path, remote } = await bibleConflict(store);
+      await store.trashBibleEntry(m.id, e.id);
+      await resolve(store, m.id, path, 'remote');
+      expect((await fileRow(store, m.id, path))!.text).toBe(remote);
+      expect((await store.bibleIndex(m.id)).map((x) => x.id)).toEqual([e.id]);
+      expect((await store.loadManifest(m.id)).binder).toEqual([]);
+    });
+
+    for (const choice of ['local', 'remote'] as const) {
+      it(`resolveConflict ${choice} on an entry’s trash copy keeps the other text as another entry-shaped trash copy`, async () => {
+        const { store } = await fresh();
+        const m = await store.createProject('P', 'novel');
+        const meta = { id: 'aaaaaaaaaaaa', title: 'Mara', type: 'place' as const, aliases: [], updated: '' };
+        const path = `trash/${meta.id}.md`;
+        await store.writeRawFile(m.id, path, serializeBibleFile(meta, 'local words'));
+        await store.recordConflict(m.id, path, serializeBibleFile(meta, 'remote words'), 'r7');
+        await resolve(store, m.id, path, choice);
+        const copies = await trashCopies(store, m.id, path);
+        expect(copies).toHaveLength(1);
+        expect(bibleShaped(copies[0]!.text)).toBe(true);
+        expect(parseBibleFile(copies[0]!.text).meta).toMatchObject({ type: 'place', title: choice === 'remote' ? 'Mara (this device)' : 'Mara (other device)' });
+      });
+    }
+
+    it('keepTrashCopy keeps entry text as an entry, once', async () => {
+      const { store } = await fresh();
+      const m = await store.createProject('P', 'novel');
+      const text = serializeBibleFile({ id: 'aaaaaaaaaaaa', title: 'Mara', type: 'research', aliases: ['M'], updated: '' }, 'notes');
+      await store.keepTrashCopy(m.id, text);
+      await store.keepTrashCopy(m.id, text);
+      const copies = await trashCopies(store, m.id);
+      expect(copies).toHaveLength(1);
+      expect(bibleShaped(copies[0]!.text)).toBe(true);
+      expect(parseBibleFile(copies[0]!.text)).toMatchObject({ meta: { title: 'Mara (this device)', type: 'research', aliases: ['M'] }, body: 'notes' });
+      // A scene is still kept as a scene.
+      await store.keepTrashCopy(m.id, serializeSceneFile({ ...parseSceneFile('').meta, title: 'One' }, 'scene words'));
+      const scene = (await trashCopies(store, m.id)).find((f) => f.text.includes('scene words'))!;
+      expect(parseSceneFile(scene.text).meta.title).toBe('One (this device)');
+      expect(bibleShaped(scene.text)).toBe(false);
+    });
+
+    it('trashBibleEntry keeps a differing earlier trash copy as an entry', async () => {
+      const { store } = await fresh();
+      const m = await store.createProject('P', 'novel');
+      const e = await store.createBibleEntry(m.id, 'character', 'Mara');
+      await store.writeRawFile(m.id, `trash/${e.id}.md`, serializeBibleFile(e, 'older words'));
+      await store.writeBibleEntry(m.id, e, 'newer words');
+      await store.trashBibleEntry(m.id, e.id);
+      const earlier = (await trashCopies(store, m.id, `trash/${e.id}.md`))!;
+      expect(earlier).toHaveLength(1);
+      expect(bibleShaped(earlier[0]!.text)).toBe(true);
+      expect(parseBibleFile(earlier[0]!.text)).toMatchObject({ meta: { title: 'Mara (earlier copy)', type: 'character' }, body: 'older words' });
     });
 
     it('writeBibleEntry after trash rejects and leaves no ghost entry', async () => {

@@ -3,7 +3,7 @@ import { InkDb } from './db';
 import type { FileRow, ProviderId, SceneIndexRow } from './db';
 import { createManifest, parseManifest, serializeManifest } from '../project/manifest';
 import { findNode, insertNode, removeNode, sceneIds } from '../project/binder';
-import { parseBibleFile, serializeBibleFile } from '../project/bibleFile';
+import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { parseSceneFile, serializeSceneFile } from '../project/sceneFile';
 import { countWords } from '../project/wordCount';
 import { newId } from '../project/ids';
@@ -70,6 +70,9 @@ const sceneIdOf = (path: string): string | null =>
   path.startsWith(MANUSCRIPT) && path.endsWith('.md') ? path.slice(MANUSCRIPT.length, -3) : null;
 const BIBLE = 'bible/';
 const biblePath = (id: string) => `${BIBLE}${id}.md`;
+/** What a file holds: decided by its folder, or for trash/ (which holds both) by its front matter. */
+const kindOf = (path: string | null, text: string): 'scene' | 'bible' =>
+  path?.startsWith(BIBLE) ? 'bible' : path?.startsWith(MANUSCRIPT) ? 'scene' : isBibleText(text) ? 'bible' : 'scene';
 const now = () => new Date().toISOString();
 
 export class ProjectStore {
@@ -240,7 +243,7 @@ export class ProjectStore {
           // Never overwrite a trash copy with other words (for example the other device's): keep it as another entry.
           const earlier = await db.files.get([projectId, trashPath(id)]);
           if (earlier && parseSceneFile(earlier.text).body !== parseSceneFile(row.text).body) {
-            await this.addTrashCopy(projectId, earlier.text, 'earlier copy');
+            await this.addTrashCopy(projectId, earlier.path, earlier.text, 'earlier copy');
           }
           await this.putFile(projectId, trashPath(id), row.text);
         }
@@ -305,7 +308,7 @@ export class ProjectStore {
       if (!row) return;
       const earlier = await db.files.get([projectId, trashPath(id)]);
       if (earlier && parseBibleFile(earlier.text).body !== parseBibleFile(row.text).body) {
-        await this.addTrashCopy(projectId, earlier.text, 'earlier copy');
+        await this.addTrashCopy(projectId, earlier.path, earlier.text, 'earlier copy');
       }
       await this.putFile(projectId, trashPath(id), row.text);
       if (row.remoteRev != null) await db.tombstones.put({ projectId, path: row.path, remoteRev: row.remoteRev });
@@ -469,7 +472,7 @@ export class ProjectStore {
       const rows = await db.files.where('projectId').equals(projectId).toArray();
       const { body } = parseSceneFile(text);
       if (rows.some((r) => r.path.startsWith(TRASH) && parseSceneFile(r.text).body === body)) return;
-      await this.addTrashCopy(projectId, text, side);
+      await this.addTrashCopy(projectId, null, text, side);
     });
   }
 
@@ -538,11 +541,12 @@ export class ProjectStore {
    * remote: take the remote text. both (manuscript scenes only, otherwise as local):
    * keep local, and add the remote text as a new scene right after the original. On a trash/
    * path no choice drops text: the side not kept is added as another trash entry; on a manuscript
-   * path local and remote keep the replaced side as a trash entry too.
+   * or bible path local and remote keep the replaced side as a trash entry too (a story bible
+   * entry's copy stays an entry).
    * If the local file is gone (for example trashed): local accepts the deletion, so the
-   * tombstone targets the conflict's remote revision, and the remote text of a scene or trash
-   * copy is kept as a trash entry ("<title> (other device)"); remote and both restore the remote
-   * text at its path (appended to the binder root if a scene not in the binder).
+   * tombstone targets the conflict's remote revision, and the remote text of a scene, entry or
+   * trash copy is kept as a trash entry ("<title> (other device)"); remote and both restore the
+   * remote text at its path (appended to the binder root if a scene not in the binder).
    */
   async resolveConflict(
     projectId: string,
@@ -557,24 +561,27 @@ export class ProjectStore {
       const row = await db.files.get([projectId, path]);
       if (conflict.remoteRev !== expected.remoteRev || (row?.text ?? '') !== expected.localText) return 'changed';
       const trashed = path.startsWith(TRASH);
+      const sceneId = sceneIdOf(path);
+      // A scene or story bible entry: the side a choice replaces is kept in the trash.
+      const keepsReplaced = !trashed && (sceneId !== null || path.startsWith(BIBLE));
       if (!row) {
         if (choice === 'local') {
           // The deletion stands, but the other device's text is kept in the trash, never dropped.
-          if (path.startsWith(TRASH) || sceneIdOf(path)) await this.keepReplaced(projectId, conflict.remoteText, '', 'other device');
+          if (trashed || keepsReplaced) await this.keepReplaced(projectId, path, conflict.remoteText, '', 'other device');
           await db.tombstones.put({ projectId, path, remoteRev: conflict.remoteRev });
         } else {
           await this.restoreRemote(projectId, path, conflict.remoteText, conflict.remoteRev);
         }
       } else if (choice === 'remote') {
         await this.putSynced(projectId, path, conflict.remoteText, conflict.remoteRev, row);
-        if (trashed && row.text !== conflict.remoteText) await this.addTrashCopy(projectId, row.text, 'this device');
-        else if (!trashed && sceneIdOf(path)) await this.keepReplaced(projectId, row.text, conflict.remoteText, 'this device');
+        if (trashed && row.text !== conflict.remoteText) await this.addTrashCopy(projectId, path, row.text, 'this device');
+        else if (keepsReplaced) await this.keepReplaced(projectId, path, row.text, conflict.remoteText, 'this device');
       } else {
         await db.files.put({ ...row, localRev: row.localRev + 1, remoteRev: conflict.remoteRev, dirty: true });
-        const sceneId = sceneIdOf(path);
-        if (choice === 'both' && sceneId && !trashed) await this.addOtherDeviceCopy(projectId, sceneId, conflict.remoteText);
-        if (trashed && row.text !== conflict.remoteText) await this.addTrashCopy(projectId, conflict.remoteText, 'other device');
-        else if (choice === 'local' && !trashed && sceneId) await this.keepReplaced(projectId, conflict.remoteText, row.text, 'other device');
+        const both = choice === 'both' && sceneId !== null && !trashed;
+        if (both) await this.addOtherDeviceCopy(projectId, sceneId, conflict.remoteText);
+        if (trashed && row.text !== conflict.remoteText) await this.addTrashCopy(projectId, path, conflict.remoteText, 'other device');
+        else if (keepsReplaced && !both) await this.keepReplaced(projectId, path, conflict.remoteText, row.text, 'other device');
       }
       await db.conflicts.delete([projectId, path]);
       return 'resolved';
@@ -582,11 +589,11 @@ export class ProjectStore {
   }
 
   /** Keeps text a choice replaced as a trash entry, unless it equals the kept text or a trash file already holds it. */
-  private async keepReplaced(projectId: string, replaced: string, kept: string, side: string): Promise<void> {
+  private async keepReplaced(projectId: string, path: string, replaced: string, kept: string, side: string): Promise<void> {
     if (replaced === kept) return;
     const rows = await this.db.files.where('projectId').equals(projectId).toArray();
     if (rows.some((r) => r.path.startsWith(TRASH) && r.text === replaced)) return;
-    await this.addTrashCopy(projectId, replaced, side);
+    await this.addTrashCopy(projectId, path, replaced, side);
   }
 
   private async restoreRemote(projectId: string, path: string, text: string, remoteRev: string): Promise<void> {
@@ -598,11 +605,21 @@ export class ProjectStore {
     if (!findNode(m.binder, sceneId)) await this.putManifest(projectId, { ...m, binder: [...m.binder, { id: sceneId, type: 'scene' }] });
   }
 
-  /** Keeps the losing side of a trash conflict as one more trash entry, so no choice drops text. */
-  private async addTrashCopy(projectId: string, text: string, side: string): Promise<void> {
+  /**
+   * Keeps `text` (from `path`, or null when not known) as one more trash entry titled
+   * "<title> (<side>)", so no choice drops text. A story bible entry stays an entry, a scene a scene.
+   */
+  private async addTrashCopy(projectId: string, path: string | null, text: string, side: string): Promise<void> {
+    const id = newId();
+    if (kindOf(path, text) === 'bible') {
+      const { meta, body } = parseBibleFile(text);
+      const copy: BibleMeta = { ...meta, id, title: `${meta.title} (${side})`, updated: now() };
+      await this.putFile(projectId, trashPath(id), serializeBibleFile(copy, body));
+      return;
+    }
     const { meta, body } = parseSceneFile(text);
-    const copy: SceneMeta = { ...meta, id: newId(), title: `${meta.title} (${side})`, updated: now() };
-    await this.putFile(projectId, trashPath(copy.id), serializeSceneFile(copy, body));
+    const copy: SceneMeta = { ...meta, id, title: `${meta.title} (${side})`, updated: now() };
+    await this.putFile(projectId, trashPath(id), serializeSceneFile(copy, body));
   }
 
   private async addOtherDeviceCopy(projectId: string, originalId: string, remoteText: string): Promise<void> {

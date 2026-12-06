@@ -46,6 +46,15 @@ export function parseBibleFile(text: string): { meta: BibleMeta; body: string } 
   return { meta, body: fm.body };
 }
 
+/**
+ * Whether `text` is a story bible entry rather than a scene, judged by its front matter alone
+ * (for files in trash/, which hold both): an entry has a `type` and no scene `status`.
+ */
+export function isBibleText(text: string): boolean {
+  const data = readFrontMatter(text)?.data;
+  return !!data && 'type' in data && !('status' in data);
+}
+
 export function serializeBibleFile(meta: BibleMeta, body: string): string {
   const { id, title, type, updated, extra } = meta;
   const front = { ...extra, id, title, type, aliases: cleanAliases(meta.aliases), updated };

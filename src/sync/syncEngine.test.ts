@@ -6,7 +6,12 @@ import { serializeSceneFile } from '../project/sceneFile';
 import { moveNode, sceneIds } from '../project/binder';
 import type { SceneMeta } from '../project/types';
 import { GDriveProvider } from '../storage/gdriveProvider';
+import { LocalProvider, type DirectoryHandleLike } from '../storage/localProvider';
+import { OneDriveProvider } from '../storage/onedriveProvider';
+import type { StorageProvider } from '../storage/types';
+import { createFakeDirectory } from '../storage/testing/fakeDirectory';
 import { fakeDrive } from '../storage/testing/fakeDrive';
+import { fakeGraph } from '../storage/testing/fakeGraph';
 import { AlreadyHereError, linkProject, openRemoteProject, syncOnce } from './syncEngine';
 
 /** Settles a conflict as the writer would, after being shown its current versions. */
@@ -90,6 +95,7 @@ async function device(backing: MemoryBacking): Promise<Device> {
 }
 
 const scenePath = (id: string) => `manuscript/${id}.md`;
+const biblePath = (id: string) => `bible/${id}.md`;
 
 /** Device A with a linked book of `scenes` scenes; device B has opened it. */
 async function twoDevices(scenes = 2) {
@@ -929,6 +935,120 @@ describe('syncEngine', () => {
     expect([A.provider.writes, A.provider.removes, B.provider.writes, B.provider.removes]).toEqual(before);
   });
 
+  describe('story bible entries', () => {
+    /** Two devices with one story bible entry, written on A and synced to B. */
+    async function withEntry() {
+      const t = await twoDevices();
+      const entry = await t.A.store.createBibleEntry(t.id, 'character', 'Mara');
+      await t.A.store.writeBibleEntry(t.id, entry, 'Mara keeps the lighthouse.');
+      await t.sync(t.A);
+      await t.sync(t.B);
+      return { ...t, entry, path: biblePath(entry.id) };
+    }
+
+    it('an entry created on A reaches B, as a bible entry outside the binder', async () => {
+      const { A, B, id, metas, entry, remoteFiles, path } = await withEntry();
+      expect(remoteFiles().has(path)).toBe(true);
+      expect(await B.store.readBibleEntry(id, entry.id)).toMatchObject({
+        meta: { title: 'Mara', type: 'character' },
+        body: 'Mara keeps the lighthouse.',
+      });
+      for (const d of [A, B]) expect(await binderScenes(d, id)).toEqual(metas.map((s) => s.id));
+      expect(sorted(await A.store.listFiles(id))).toEqual(sorted(await B.store.listFiles(id)));
+    });
+
+    it('edits to different entries on A and B both survive', async () => {
+      const { A, B, id, sync, entry } = await withEntry();
+      const other = await A.store.createBibleEntry(id, 'place', 'The Point');
+      await sync(A);
+      await sync(B);
+      await A.store.writeBibleEntry(id, (await A.store.readBibleEntry(id, entry.id)).meta, 'Edited on A.');
+      await B.store.writeBibleEntry(id, (await B.store.readBibleEntry(id, other.id)).meta, 'Edited on B.');
+      await sync(A);
+      await sync(B);
+      await sync(A);
+      for (const d of [A, B]) {
+        expect((await d.store.readBibleEntry(id, entry.id)).body).toBe('Edited on A.');
+        expect((await d.store.readBibleEntry(id, other.id)).body).toBe('Edited on B.');
+        expect(await d.store.listConflicts(id)).toEqual([]);
+      }
+      expect(sorted(await A.store.listFiles(id))).toEqual(sorted(await B.store.listFiles(id)));
+    });
+
+    it('edits to the same entry on A and B: B records a conflict for bible/<id>.md and neither text is lost', async () => {
+      const { A, B, id, sync, entry, path, remoteFiles } = await withEntry();
+      await A.store.writeBibleEntry(id, entry, 'A says she is forty.');
+      await B.store.writeBibleEntry(id, entry, 'B says she is fifty.');
+      await sync(A);
+      expect(await sync(B)).toMatchObject({ conflicts: 1 });
+      const [conflict] = await B.store.listConflicts(id);
+      expect(conflict).toMatchObject({ path });
+      expect(conflict!.localText).toContain('B says she is fifty.');
+      expect(conflict!.remoteText).toContain('A says she is forty.');
+      expect(remoteFiles().get(path)!.text).toContain('A says she is forty.');
+      expect((await B.store.readBibleEntry(id, entry.id)).body).toBe('B says she is fifty.');
+    });
+
+    it('an entry trashed on A leaves B’s story bible and lands in B’s trash, and is not pushed back', async () => {
+      const { A, B, id, sync, entry, path, remoteFiles } = await withEntry();
+      await A.store.trashBibleEntry(id, entry.id);
+      await sync(A);
+      expect(remoteFiles().has(path)).toBe(false);
+      expect(remoteFiles().has(`trash/${entry.id}.md`)).toBe(true);
+      await sync(B);
+      expect(await row(B, id, path)).toBeUndefined();
+      expect(await B.store.bibleIndex(id)).toEqual([]);
+      expect((await row(B, id, `trash/${entry.id}.md`))!.text).toContain('Mara keeps the lighthouse.');
+      expect(remoteFiles().has(path)).toBe(false);
+      await sync(A);
+      expect(await row(A, id, path)).toBeUndefined();
+      expect(sorted(await A.store.listFiles(id))).toEqual(sorted(await B.store.listFiles(id)));
+    });
+
+    it('a trashed entry is not removed remotely while its trash copy failed to arrive', async () => {
+      const { A, id, sync, entry, path, remoteFiles } = await withEntry();
+      await A.store.trashBibleEntry(id, entry.id);
+      // Another trash copy lands just before A writes its own, so A's write is refused.
+      A.provider.onWrite = {
+        at: A.provider.writes + 1,
+        run: () => void remoteFiles().set(`trash/${entry.id}.md`, { text: 'other', revision: 'o1', modified: '' }),
+      };
+      await sync(A);
+      expect(remoteFiles().get(path)!.text).toContain('Mara keeps the lighthouse.');
+      expect((await A.store.syncSnapshot(id)).tombstones).toEqual([{ path, remoteRev: expect.any(String) }]);
+    });
+
+    it('an entry trashed on A while B edits it comes back on A with B’s text; A’s trash copy stays', async () => {
+      const { A, B, id, sync, entry, path, remoteFiles } = await withEntry();
+      await A.store.trashBibleEntry(id, entry.id);
+      await sync(A);
+      await B.store.writeBibleEntry(id, entry, 'B kept writing about Mara.');
+      await sync(B);
+      expect((await B.store.readBibleEntry(id, entry.id)).body).toBe('B kept writing about Mara.');
+      expect(remoteFiles().get(path)!.text).toContain('B kept writing about Mara.');
+      await sync(A);
+      expect(await A.store.readBibleEntry(id, entry.id)).toMatchObject({
+        meta: { title: 'Mara', type: 'character' },
+        body: 'B kept writing about Mara.',
+      });
+      expect((await row(A, id, `trash/${entry.id}.md`))!.text).toContain('Mara keeps the lighthouse.');
+      expect(await binderScenes(A, id)).not.toContain(entry.id);
+      expect(await sync(B)).toMatchObject({ pushed: 0 });
+      expect(sorted(await A.store.listFiles(id))).toEqual(sorted(await B.store.listFiles(id)));
+    });
+
+    it('the binder repair never adds a story bible entry to the binder', async () => {
+      const { A, B, id, sync, metas } = await withEntry();
+      await B.store.createBibleEntry(id, 'note', 'Weather');
+      for (let i = 0; i < 2; i++) for (const d of [A, B]) await sync(d);
+      for (const d of [A, B]) {
+        expect(await binderScenes(d, id)).toEqual(metas.map((s) => s.id));
+        expect((await d.store.loadManifest(id)).binder.every((node) => node.type === 'scene')).toBe(true);
+        expect(await d.store.bibleIndex(id)).toHaveLength(2);
+      }
+    });
+  });
+
   it('converges: after random edits on A and B and alternating syncs with no conflicts pending, both stores hold identical files', async () => {
     const seeds = Number(process.env.SEEDS ?? 300);
     const failures: string[] = [];
@@ -972,6 +1092,31 @@ async function convergeRun(seed: number): Promise<string | null> {
   const randomOp = async (d: Device, tag = '') => {
     const have = new Set((await d.store.listFiles(id)).map((f) => f.path));
     const scenes = (await binderScenes(d, id)).filter((s) => have.has(scenePath(s)));
+    const entries = (await d.store.bibleIndex(id)).map((e) => e.id);
+    if (rand() < 0.3) {
+      // A story bible entry: created, edited or trashed.
+      const b = rand();
+      if (b < 0.3 || !entries.length) {
+        const e = await d.store.createBibleEntry(id, pick(['character', 'place', 'note', 'research'] as const), 'Entry');
+        const text = `BN${seed}_${uid++}_${name(d)}.`;
+        await d.store.writeBibleEntry(id, e, text);
+        live.add(text);
+        log.push(`${tag}${name(d)} bible create ${e.id} ${text}`);
+      } else if (b < 0.8) {
+        const entryId = pick(entries);
+        const { meta, body: old } = await d.store.readBibleEntry(id, entryId);
+        const text = `BW${seed}_${uid++}_${name(d)}.`;
+        await d.store.writeBibleEntry(id, meta, text);
+        live.delete(old);
+        live.add(text);
+        log.push(`${tag}${name(d)} bible edit ${entryId} ${old} -> ${text}`);
+      } else {
+        const entryId = pick(entries);
+        await d.store.trashBibleEntry(id, entryId);
+        log.push(`${tag}${name(d)} bible trash ${entryId}`);
+      }
+      return;
+    }
     const r = rand();
     if (r < 0.45 && scenes.length) {
       const sceneId = pick(scenes);
@@ -1012,7 +1157,7 @@ async function convergeRun(seed: number): Promise<string | null> {
         return !!r && !r.dirty && r.remoteRev === remoteFiles().get(path)!.revision;
       };
       const scenes: string[] = [];
-      for (const p of remoteFiles().keys()) if (p.startsWith('manuscript/') && (await inStepOn(A, p)) && (await inStepOn(B, p))) scenes.push(p);
+      for (const p of remoteFiles().keys()) if (/^(manuscript|bible)\//.test(p) && (await inStepOn(A, p)) && (await inStepOn(B, p))) scenes.push(p);
       if (scenes.length) {
         const gone = pick(scenes);
         remoteFiles().delete(gone);
@@ -1040,7 +1185,8 @@ async function convergeRun(seed: number): Promise<string | null> {
     }
   }
 
-  // Settle: manuscript conflicts keep both texts; trash conflicts take any choice (the store keeps both).
+  // Settle: manuscript conflicts keep both texts; story bible and trash conflicts take any choice
+  // (the store keeps the side not chosen in the trash).
   let quiet = 0;
   for (let i = 0; i < 30 && quiet < 2; i++) {
     let moved = false;
@@ -1069,12 +1215,17 @@ async function convergeRun(seed: number): Promise<string | null> {
     const files = snap.files.map((f) => f.path).filter((p) => p.startsWith('manuscript/')).sort();
     const named = (await binderScenes(d, id)).map(scenePath).sort();
     if (JSON.stringify(files) !== JSON.stringify(named)) return fail(`${name(d)} binder ${named} != files ${files}`);
+    // A story bible entry, kept or in the trash, keeps the bible shape: never turned into a scene card.
+    for (const f of snap.files) {
+      if (f.path.startsWith('bible/') && /\nstatus:/.test(f.text)) return fail(`${name(d)} ${f.path} became a scene`);
+      if (f.path.startsWith('trash/') && /\ntype: /.test(f.text) && /\nstatus:/.test(f.text)) return fail(`${name(d)} ${f.path}: an entry became a scene`);
+    }
   }
   const key = (files: { path: string; text: string }[]) => JSON.stringify(sorted(files));
   const a = key(await A.store.listFiles(id));
   if (key(await B.store.listFiles(id)) !== a) return fail('A and B differ');
   if (key([...remoteFiles()].map(([path, f]) => ({ path, text: f.text }))) !== a) return fail('A and remote differ');
-  const kept = (await A.store.listFiles(id)).filter((f) => /^(manuscript|trash)\//.test(f.path)).map((f) => f.text).join('\n');
+  const kept = (await A.store.listFiles(id)).filter((f) => /^(manuscript|bible|trash)\//.test(f.path)).map((f) => f.text).join('\n');
   for (const t of live) if (!kept.includes(t)) return fail(`text lost: ${t}`);
   return null;
 }
@@ -1210,4 +1361,87 @@ describe('over Google Drive when an answer is cut off on the way', () => {
     expect(await syncOnce(store, provider, m.id)).toMatchObject({ outcome: 'offline' });
     expect((await store.syncSnapshot(m.id)).files.find((f) => f.path === `manuscript/${scene.id}.md`)?.dirty).toBe(true);
   });
+});
+
+describe('a book with story bible entries over each storage', () => {
+  /** Per storage: a factory of connected providers that all reach the same fake storage. */
+  const storages: [string, () => () => Promise<StorageProvider>][] = [
+    [
+      'a local folder',
+      () => {
+        const { root } = createFakeDirectory();
+        return async () => {
+          let saved: DirectoryHandleLike | null = null;
+          const p = new LocalProvider({ pick: async () => root, handles: { load: async () => saved, save: async (h) => void (saved = h) } });
+          await p.connect();
+          return p;
+        };
+      },
+    ],
+    [
+      'Google Drive',
+      () => {
+        const drive = fakeDrive();
+        return async () => {
+          const p = new GDriveProvider(drive.auth(), drive.fetch, { sleep: async () => {} });
+          await p.connect();
+          return p;
+        };
+      },
+    ],
+    [
+      'OneDrive',
+      () => {
+        const graph = fakeGraph();
+        return async () => {
+          const p = new OneDriveProvider(graph.auth(), (i, init) => graph.fetch(i, init), { sleep: async () => {} });
+          await p.connect();
+          return p;
+        };
+      },
+    ],
+  ];
+
+  for (const [name, storage] of storages) {
+    it(`over ${name}: the bible folder is made, listed, pulled and trashed`, async () => {
+      const connect = storage();
+      const make = async () => {
+        const store = new ProjectStore(`bible-${Date.now()}-${n++}`);
+        await store.open();
+        return { store, provider: await connect() };
+      };
+      const A = await make();
+      const B = await make();
+      const m = await A.store.createProject('Bible Book', 'novel');
+      const scene = await A.store.createScene(m.id, null, 'One');
+      const mara = await A.store.createBibleEntry(m.id, 'character', 'Mara');
+      await A.store.writeBibleEntry(m.id, { ...mara, aliases: ['Mar'] }, 'Keeps the lighthouse.');
+      const quay = await A.store.createBibleEntry(m.id, 'place', 'The Quay');
+      const ref = (await linkProject(A.store, A.provider, m.id)).ref;
+      const listed = async () => (await A.provider.list(ref)).map((f) => f.path).sort();
+      expect(await listed()).toEqual(
+        [`bible/${mara.id}.md`, `bible/${quay.id}.md`, `manuscript/${scene.id}.md`, 'project.json'].sort(),
+      );
+
+      await openRemoteProject(B.store, B.provider, ref);
+      expect(await B.store.readBibleEntry(m.id, mara.id)).toMatchObject({
+        meta: { title: 'Mara', type: 'character', aliases: ['Mar'] },
+        body: 'Keeps the lighthouse.',
+      });
+      await B.store.writeBibleEntry(m.id, (await B.store.readBibleEntry(m.id, quay.id)).meta, 'Wet stones.');
+      await syncOnce(B.store, B.provider, m.id);
+      await syncOnce(A.store, A.provider, m.id);
+      expect((await A.store.readBibleEntry(m.id, quay.id)).body).toBe('Wet stones.');
+
+      await A.store.trashBibleEntry(m.id, mara.id);
+      await syncOnce(A.store, A.provider, m.id);
+      expect(await listed()).toEqual([`bible/${quay.id}.md`, `manuscript/${scene.id}.md`, 'project.json', `trash/${mara.id}.md`].sort());
+      await syncOnce(B.store, B.provider, m.id);
+      expect((await B.store.bibleIndex(m.id)).map((e) => e.id)).toEqual([quay.id]);
+      expect((await B.store.listFiles(m.id)).find((f) => f.path === `trash/${mara.id}.md`)!.text).toContain('Keeps the lighthouse.');
+      expect(await syncOnce(B.store, B.provider, m.id)).toMatchObject({ pushed: 0, pulled: 0 });
+      expect(await listed()).not.toContain(`bible/${mara.id}.md`);
+      expect(sorted(await A.store.listFiles(m.id))).toEqual(sorted(await B.store.listFiles(m.id)));
+    });
+  }
 });

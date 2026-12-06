@@ -47,8 +47,17 @@ interface Got {
 const MANIFEST = 'project.json';
 const MANUSCRIPT = 'manuscript/';
 const TRASH = 'trash/';
+const BIBLE = 'bible/';
 const sceneIdOf = (path: string): string | null =>
   path.startsWith(MANUSCRIPT) && path.endsWith('.md') ? path.slice(MANUSCRIPT.length, -3) : null;
+/**
+ * The id of a file that goes to trash/<id>.md when trashed (a scene or a story bible entry), or
+ * null. The one rule for both places that tie a deletion to its trash copy.
+ */
+const trashableId = (path: string): string | null => {
+  const folder = [MANUSCRIPT, BIBLE].find((f) => path.startsWith(f));
+  return folder && path.endsWith('.md') ? path.slice(folder.length, -3) : null;
+};
 const manuscriptPath = (id: string) => `${MANUSCRIPT}${id}.md`;
 const trashPath = (id: string) => `${TRASH}${id}.md`;
 /** Empty or whitespace: a cut-off write holds no text, so it never replaces any. */
@@ -341,14 +350,14 @@ class Pass {
 
   /**
    * A local file the remote folder does not have. It is deleted here only when it is a
-   * scene another device trashed: the listing has its trash copy, that copy is here and in
-   * step, and it is either new from remote in this pass or holds exactly this scene's text
+   * scene or story bible entry another device trashed: the listing has its trash copy, that copy
+   * is here and in step, and it is either new from remote in this pass or holds exactly this text
    * (an older trash copy says nothing about a newer text). Anything else (removed by hand,
    * a partial or emptied folder) is pushed again.
    */
   private async handleRemotelyAbsent(path: string, local: SyncFile): Promise<void> {
-    const sceneId = sceneIdOf(path);
-    const trash = sceneId === null ? null : trashPath(sceneId);
+    const fileId = trashableId(path);
+    const trash = fileId === null ? null : trashPath(fileId);
     const trashedElsewhere =
       !local.dirty &&
       local.remoteRev !== null &&
@@ -383,13 +392,13 @@ class Pass {
   }
 
   /**
-   * Runs after every push. A trashed scene is removed remotely only once this device's trash
+   * Runs after every push. A trashed scene or entry is removed remotely only once this device's trash
    * copy is the one on remote (in step). (A deletion with no trash copy here, such as a
    * conflict resolved by keeping the deletion, has nothing to wait for.)
    */
   private async removeRemote(path: string, revision: string): Promise<void> {
-    const sceneId = sceneIdOf(path);
-    const trash = sceneId && trashPath(sceneId);
+    const fileId = trashableId(path);
+    const trash = fileId && trashPath(fileId);
     if (trash && this.localPaths.has(trash) && !this.inStep.has(trash)) return; // the next pass tries again
     try {
       await this.provider.remove(this.ref, path, revision);
