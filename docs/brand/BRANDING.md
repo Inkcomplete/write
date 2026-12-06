@@ -1,0 +1,61 @@
+# Inkcomplete — naming and tone
+
+**Inkcomplete** is an open source tool for writing books.
+Tagline: *Novel excuses for not finishing.*
+
+## Tone
+
+Sarcastic, and deliberately so. The tool laughs with the writer, never at them, about the fact that writers do everything except write. Keep the jokes in names, headers, empty states and stats. Labels, buttons and actual functionality stay clear and plain. The joke must never make it harder to find a feature.
+
+## Modules
+
+| Module | What it is | Joke |
+|---|---|---|
+| **Procrastinote** | Notes: ideas, research, scraps | Taking notes feels like work, but it isn't writing |
+| **Sideworld** | World building and story bible: places, characters, history, magic systems, maps | The fun sidequest you do instead of the main quest (the book) |
+| **Make a Scene** | Scene builder: plan, order and write scenes | Drama, literally |
+| **Plotris** | Plot structure: fit chapters, scenes and subplots together | Tetris for plots: making it all fit |
+| **Wordn't** | Progress and statistics, shown as "un-progress" | Stats on the writing that didn't happen |
+
+### Sideworld
+
+Header and tagline:
+
+> **Sideworld**
+> *In the beginning there was a map. The book came later. Much later.*
+
+Story-bible sections may use biblical names where they fit, for example **Genesis** for origins and history, and **Revelations** for plot secrets and twists.
+
+### Wordn't: un-progress stats
+
+Real, useful data, presented as gentle mockery:
+
+- **Days since last sentence**: a counter in the style of a "days since last accident" sign.
+- **Lore-to-story ratio**: words written in Sideworld compared with words in the manuscript.
+- **Projected finish date**: moves later every day nothing gets written. *"At this pace: March 2041."*
+- **Darlings killed**: words deleted, shown as negative progress.
+- **Procrastinote time**: hours spent in notes compared with hours in the editor.
+- **Word debt**: how far behind the goal the writer is. It grows each day.
+
+## Full line-up
+
+*Inkcomplete, with Procrastinote, Sideworld, Make a Scene, Plotris and Wordn't.*
+
+## Name check (2026-12-05)
+
+| Name | npm | GitHub | Web |
+|---|---|---|---|
+| Inkcomplete | Free | No repos | Nothing in writing software. Only a fictional tattoo parlour in GTA VI, spelled "Inkomplete" |
+| Procrastinote | Free | A few small hobby repos (5 stars at most) | Nothing in writing software |
+| Sideworld | Free | Small game and AR hobby repos | An early-stage 2D game on itch.io (2019) |
+| Plotris | Free | "Tetris on Plotly" (3 stars) | Nothing relevant |
+| Wordn't | Free (`wordnt`) | A few small word games | Nothing relevant |
+| Make a Scene | Free (`make-a-scene`) | Nothing in writing tools | Not checked (common phrase) |
+
+Module names only appear inside the app, so the small overlaps above don't matter.
+
+## Still to do
+
+- Domains: check inkcomplete.com / .io / .app / .dev at a registrar. This couldn't be checked automatically.
+- Trademark: search "Inkcomplete" directly in TMview (tmdn.org/tmview) and USPTO, classes 9 and 42. A web search found nothing, but that isn't a registry search.
+- Reserve `inkcomplete` on npm and GitHub (org or repo).
