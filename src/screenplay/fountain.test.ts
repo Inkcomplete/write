@@ -43,15 +43,24 @@
  * Emphasis (F18): `*italic*`, `**bold**`, `***bold italic***`, `_underline_`, nested; `\*` and `\_`
  * are literal; a mark with nothing to close it, or nothing inside, is literal.
  *
- * The edit rule: a line without `source` is written from `type` and `text`. It is written bare when
- * that reads back as the same type and text, else with its forcing mark; a `forced` line keeps its
- * mark. Nothing outside the edited line changes.
+ * The edit rule: a line is written as its `source` when that reads back as the same type and text in
+ * its place; otherwise from `type` and `text`: bare when that reads back as the same type and text,
+ * else with its forcing mark (a `forced` line keeps its mark), else as forced action or in whatever
+ * form keeps the text. Every non-blank text reads back exactly; outside an edited line only forcing
+ * marks change. A line with empty or blank text writes nothing. `settle` shows the reload at once.
+ * A line-start `/*` or `[[` without its close, or `Title:` on line 0, that the writer types where no
+ * mark can protect it (dialogue) means what Fountain says: the lines after it become raw (ruling I1).
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  deleteLine,
   editText,
+  insertLine,
+  joinLines,
+  settle,
+  splitLine,
   emphasisRuns,
   lineEnding,
   lineRuns,
@@ -62,6 +71,8 @@ import {
   type Script,
   type ScriptLine,
 } from './fountain';
+import { generate, rng } from './testing/generate';
+import { retype } from './lineTypes';
 
 const types = (text: string) => parseFountain(text).lines.map((l) => l.type);
 const pairs = (text: string) => parseFountain(text).lines.map((l) => [l.type, l.text]);
@@ -396,54 +407,6 @@ describe('round trip: serialiseFountain(parseFountain(text)) === text', () => {
   });
 });
 
-/** mulberry32 */
-function rng(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-const LINES = [
-  'INT. HOUSE - DAY', 'EXT. FIELD - NIGHT #12#', 'EST. CITY', 'INT./EXT. CAR', 'INT/EXT CAR', 'I/E TRAIN',
-  '.SNIPER POV', 'int. kitchen', 'BOB', 'BOB (V.O.)', "MARY (CONT'D)", '@McCLANE', 'BRICK ^', 'HANS (on the radio)',
-  '(beat)', '(quietly)', 'Hello there.', '~Some lyrics', '  ', 'CUT TO:', '>FADE OUT.', '> THE END <', '>', '><',
-  '!INT. NOT A HEADING', 'He walks in.', 'ALL CAPS ACTION', '[[a note]]', 'Text [[inline]] more', '[[open note',
-  'close note]]', '/*', '*/', '/* bone */', 'He /* hidden */ waits.', '# Act One', '## Seq', '= synopsis', '===',
-  'Title: Big Film', 'Author: Someone', '    continued value', 'Notes: x', '*italic* **bold** ***both*** _under_',
-  '\\*escaped\\*', 'tab\there', 'trailing   ', '\ttabbed', '   ', '\t', 'ünïcödé ✓', '日本語の行', 'مرحبا',
-  '😀 emoji 👩‍👩‍👧', 'é', '​ zero width', ' ', '  ls', '\u0000 nul', '\uD800 lone', '', '﻿',
-  '...ellipsis', '.5 seconds', '@', '!', '~', '#', '=', '(', ')', '  @bob', '\t>CUT', '  > x <  ',
-];
-const ENDINGS = ['\n', '\n', '\n', '\n\n', '\n\n', '\r\n', '\r\n\r\n', '\r', '\n\n\n', '', '\n \n', '\n\t\n'];
-const NOISE = [' ', '\t', '\r', '\n', '*', '_', '[', ']', '/', '>', '<', '.', '@', '!', '~', '#', '=', '(', ')', '^',
-  '\\', ':', 'A', 'a', 'TO:', '﻿', ' ', 'INT. ', '\r\n'];
-
-function generate(r: () => number): string {
-  const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!;
-  const mode = r();
-  if (mode < 0.1) {
-    // pure noise: random UTF-16 code units, lone surrogates included
-    let s = '';
-    for (let i = Math.floor(r() * 60); i > 0; i--) s += String.fromCharCode(Math.floor(r() * 0x10000));
-    return s;
-  }
-  let s = r() < 0.1 ? '﻿' : '';
-  for (let i = Math.floor(r() * 30); i > 0; i--) {
-    let line = pick(LINES);
-    if (r() < 0.15) {
-      const at = Math.floor(r() * (line.length + 1));
-      line = line.slice(0, at) + pick(NOISE) + line.slice(at);
-    }
-    s += line + pick(ENDINGS);
-  }
-  return s;
-}
-
 describe('round trip property', () => {
   it('holds for 4,000 generated texts, and every line keeps its exact source', () => {
     const r = rng(20261206);
@@ -459,15 +422,21 @@ describe('round trip property', () => {
   });
 
   it('a script with every source cleared reads back as the same types and texts', () => {
+    // A line whose text is empty (`>` alone, `@` alone) writes nothing once its source is gone, so
+    // those scripts are left out here; the session property covers them.
     const r = rng(7);
+    let checked = 0;
     for (let n = 0; n < 3000; n++) {
       const s = parseFountain(generate(r));
+      if (s.lines.some((l) => /^[ \t]*$/.test(l.text) && l.text !== '  ')) continue;
+      checked++;
       const cleared: Script = { lines: s.lines.map(({ source: _source, ...l }) => l), gaps: s.gaps };
       const back = parseFountain(serialiseFountain(cleared));
       const want = s.lines.map((l) => [l.type, l.text]);
       const got = back.lines.map((l) => [l.type, l.text]);
       if (JSON.stringify(got) !== JSON.stringify(want)) expect({ text: serialiseFountain(s), got }).toEqual({ text: serialiseFountain(s), got: want });
     }
+    expect(checked).toBeGreaterThan(1500);
   });
 });
 
@@ -647,5 +616,122 @@ describe('plainText and lineRuns', () => {
 
   it('lineRuns carries the emphasis', () => {
     expect(lineRuns({ type: 'dialogue', text: '~*sung*' })).toEqual([{ text: 'sung', italic: true }]);
+  });
+});
+
+describe('fix round 1: an edited script never loses or gains a character of text', () => {
+  const back = (s: Script) => parseFountain(serialiseFountain(s)).lines.map((l) => [l.type, l.text]);
+
+  it('C1a: a leading character of the text is never read as a forcing mark', () => {
+    for (const text of ['!wow', '.5 seconds', '>no', '#1 fan', '@bob says', '/* not sure', '[[ hmm', '=)']) {
+      const s: Script = { lines: [{ type: 'action', text: 'a.' }, { type: 'dialogue', text }], gaps: ['', '\n\n', '\n'] };
+      expect(back(s)).toEqual([['action', 'a.'], ['action', text]]);
+    }
+  });
+
+  it('C1a: a line that cannot keep its type does not change the next line', () => {
+    const s: Script = {
+      lines: [{ type: 'action', text: 'a.' }, { type: 'dialogue', text: '@bob says' }, { type: 'action', text: 'He leaves.' }],
+      gaps: ['', '\n\n', '\n', '\n'],
+    };
+    expect(back(s)).toEqual([['action', 'a.'], ['action', '@bob says'], ['action', 'He leaves.']]);
+  });
+
+  it('C1b: a mark never leaks into the text', () => {
+    const emptied: Script = { lines: [{ type: 'action', text: 'a.' }, { type: 'scene', text: '', forced: true }], gaps: ['', '\n\n', '\n'] };
+    expect(serialiseFountain(emptied)).toBe('a.\n\n\n');
+    const later: Script = { lines: [{ type: 'scene', text: '...later', forced: true }], gaps: ['', '\n'] };
+    expect(back(later)).toEqual([['action', '...later']]);
+    const underDialogue: Script = {
+      lines: [{ type: 'character', text: 'BOB' }, { type: 'dialogue', text: 'Hi.' }, { type: 'action', text: 'BANG', forced: true }, { type: 'centred', text: 'END', forced: true }],
+      gaps: ['', '\n', '\n', '\n', '\n'],
+    };
+    expect(back(underDialogue).map(([, t]) => t)).toEqual(['BOB', 'Hi.', 'BANG', 'END']);
+  });
+
+  it('I3: a neighbour moved into a new context keeps its text (only its mark changes)', () => {
+    const s = parseFountain('BOB\nHi.\n\n!LOUD NOISE\n');
+    const deleted = deleteLine(s, 1);
+    expect(serialiseFountain(deleted)).toBe('BOB\nLOUD NOISE\n');
+    expect(back(deleted)).toEqual([['character', 'BOB'], ['dialogue', 'LOUD NOISE']]);
+    const s2 = parseFountain('\nBOB\n!wow\n');
+    expect(back(deleteLine(s2, 0))).toEqual([['action', '!wow']]);
+  });
+
+  it('I3: an unedited neighbour that would lose its type gets the mark that keeps it', () => {
+    const s = parseFountain('BOB\nHi.\n');
+    const out = serialiseFountain(deleteLine(s, 1));
+    expect(out).toBe('@BOB\n');
+  });
+
+  it('I1 ruling: dialogue typed as an unclosed /* or [[ means what Fountain says, and keeps every byte', () => {
+    const s = parseFountain('BOB\nHi.\n\nHe leaves.\n\nINT. B\n');
+    const edited = settle({ ...s, lines: s.lines.map((l, i) => (i === 1 ? editText(l, '/* not sure') : l)) });
+    expect(edited.lines.map((l) => [l.type, l.text])).toEqual([
+      ['character', 'BOB'],
+      ['raw', '/* not sure'],
+      ['raw', 'He leaves.'],
+      ['raw', 'INT. B'],
+    ]);
+    expect(serialiseFountain(edited)).toBe('BOB\n/* not sure\n\nHe leaves.\n\nINT. B\n');
+  });
+
+  it('M3: a BOM at the start of line 0’s text is kept', () => {
+    const s: Script = { lines: [{ type: 'action', text: '﻿Hello' }], gaps: ['', '\n'] };
+    expect(back(s)).toEqual([['action', '﻿Hello']]);
+  });
+
+  it('M8: editText refuses a line break', () => {
+    expect(() => editText({ type: 'action', text: 'a' }, 'a\nb')).toThrow(RangeError);
+    expect(() => editText({ type: 'action', text: 'a' }, 'a\rb')).toThrow(RangeError);
+  });
+});
+
+describe('settle', () => {
+  it('is the script as a reload reads it, and settling twice changes nothing', () => {
+    const s = parseFountain('BOB\nHi.\n\nShe goes.\n');
+    const changed = settle({ ...s, lines: s.lines.map((l, i) => (i === 1 ? retype(l, 'transition') : l)) });
+    expect(changed.lines.map((l) => [l.type, l.text])).toEqual([
+      ['character', 'BOB'],
+      ['dialogue', 'HI.'],
+      ['action', 'She goes.'],
+    ]);
+    expect(settle(changed)).toEqual(changed);
+  });
+
+  it('keeps an empty line in place (it writes nothing) so the line being typed does not vanish', () => {
+    const s = settle({ lines: [{ type: 'scene', text: 'INT. A - DAY' }, { type: 'action', text: '' }], gaps: ['', '\n\n', '\n'] });
+    expect(s.lines).toEqual([{ type: 'scene', text: 'INT. A - DAY', source: 'INT. A - DAY' }, { type: 'action', text: '' }]);
+    expect(serialiseFountain(s)).toBe('INT. A - DAY\n\n\n');
+  });
+
+  it('leaves an unedited script as parsed', () => {
+    const s = parseFountain('Title: X\n\nINT. A - DAY\n\nBOB\n(beat)\nHi.\n');
+    expect(settle(s)).toEqual(s);
+  });
+});
+
+describe('line helpers', () => {
+  const s = parseFountain('﻿A.\n\nB.\n\nC.\n');
+  const srcs = (x: Script) => serialiseFountain(x);
+
+  it('insertLine puts the gap before the new line (after it at the top)', () => {
+    expect(srcs(insertLine(s, 1, { type: 'action', text: 'x.' }, '\n\n'))).toBe('﻿A.\n\nx.\n\nB.\n\nC.\n');
+    expect(srcs(insertLine(s, 3, { type: 'action', text: 'x.' }, '\n\n'))).toBe('﻿A.\n\nB.\n\nC.\n\nx.\n');
+    expect(srcs(insertLine(s, 0, { type: 'action', text: 'x.' }, '\n\n'))).toBe('﻿x.\n\nA.\n\nB.\n\nC.\n');
+    expect(srcs(insertLine(parseFountain(''), 0, { type: 'action', text: 'x.' }, '\n'))).toBe('x.\n');
+  });
+
+  it('deleteLine keeps the gap before, and never drops the first or last gap', () => {
+    expect(srcs(deleteLine(s, 0))).toBe('﻿B.\n\nC.\n');
+    expect(srcs(deleteLine(s, 1))).toBe('﻿A.\n\nC.\n');
+    expect(srcs(deleteLine(s, 2))).toBe('﻿A.\n\nB.\n');
+    expect(srcs(deleteLine(parseFountain('\nA.\n\n'), 0))).toBe('\n\n\n');
+  });
+
+  it('joinLines joins a line with the next; splitLine splits it with the gap given', () => {
+    expect(srcs(joinLines(s, 1))).toBe('﻿A.\n\nB.C.\n');
+    // 'B' straight before another line reads as a character, so the action gets its mark
+    expect(srcs(splitLine(s, 1, 1, 'action', '\n'))).toBe('﻿A.\n\n!B\n.\n\nC.\n');
   });
 });

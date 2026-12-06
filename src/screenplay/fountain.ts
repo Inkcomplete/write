@@ -198,8 +198,12 @@ export function lineEnding(script: Script): string {
   return '\n';
 }
 
-/** The line with new text: same type, its forcing mark kept, its source dropped. */
+/**
+ * The line with new text: same type, its forcing mark kept, its source dropped. The text is one
+ * line: a line break in it throws (split pasted text into lines first, with splitLine/insertLine).
+ */
 export function editText(line: ScriptLine, text: string): ScriptLine {
+  if (HAS_EOL.test(text)) throw new RangeError('A script line cannot hold a line break; split it into lines.');
   return line.forced ? { type: line.type, text, forced: true } : { type: line.type, text };
 }
 
@@ -212,59 +216,159 @@ function markedForm(type: LineType, text: string): string | null {
   return ws + mark + text.slice(ws.length);
 }
 
-/** The source still says what the line's text says (so an editor that forgot to clear it loses nothing). */
-function sourceFits(line: ScriptLine): boolean {
-  const s = line.source!;
-  if (s === line.text) return true;
-  if (line.type === 'centred') {
-    const t = trimEnd(trimStart(s));
-    return t.length >= 2 && t.startsWith('>') && t.endsWith('<') && t.slice(1, -1) === line.text;
-  }
-  const mark = MARKS[line.type];
-  const ws = leadingSpace(s);
-  return !!mark && s.startsWith(mark, ws.length) && ws + s.slice(ws.length + 1) === line.text;
-}
-
-/** What to write for an edited line: bare when that reads back as its type and text, else with its mark. */
-function writeLine(line: ScriptLine, ctx: LineContext, st: ReadState): string {
+/**
+ * What to write for a line in its context, or null when its (blank) text cannot be written as a
+ * line. The candidates are its source, its bare text and its marked form (marked first for a forced
+ * or centred line), then the text forced as action. The first that reads back here as the same type
+ * and text wins; else the first that keeps the text and is printed; else the first that keeps the
+ * text. A leading character of the text is never read as a mark and a mark never becomes text.
+ */
+function chooseForm(line: ScriptLine, ctx: LineContext, st: ReadState, atFileStart: boolean): string | null {
   const { type, text } = line;
-  if (type === 'raw' || (isBlankLine(text) && !line.forced)) return text;
-  const marked = markedForm(type, text);
   const candidates: string[] = [];
-  if (type === 'centred' || line.forced) {
-    if (marked !== null) candidates.push(marked);
-    if (type !== 'centred') candidates.push(text);
-  } else {
-    candidates.push(text);
-    if (marked !== null) candidates.push(marked);
-  }
-  for (const c of candidates) {
-    if (isBlankLine(c)) continue;
-    const r = readLine(c, ctx, { ...st });
-    if (r.type === type && r.text === text) return c;
-  }
-  return candidates[0]!;
+  if (line.source !== undefined) candidates.push(line.source);
+  const marked = markedForm(type, text);
+  if (marked !== null && (line.forced || type === 'centred')) candidates.push(marked, text);
+  else candidates.push(text, ...(marked !== null ? [marked] : []));
+  candidates.push(markedForm('action', text)!);
+  const reads = candidates
+    // a byte order mark at the very start of the file is read as one, not as text
+    .filter((c) => !isBlankLine(c) && !(atFileStart && c.startsWith(BOM)))
+    .map((c) => ({ c, r: readLine(c, ctx, { ...st }) }));
+  const first = (ok: (r: Read) => boolean) => reads.find(({ r }) => ok(r))?.c;
+  return (
+    first((r) => r.type === type && r.text === text) ??
+    (type !== 'raw' ? first((r) => r.text === text && r.type !== 'raw') : undefined) ??
+    first((r) => r.text === text) ??
+    (isBlankLine(text) ? null : text)
+  );
 }
 
-/** The text of the script: each line's source where it has one, else its type and text with the marks Fountain needs. */
-export function serialiseFountain(script: Script): string {
-  const { lines } = script;
-  const n = lines.length;
-  if (n === 0) return script.gaps[0] ?? '';
+function normalisedGaps(script: Script): string[] {
+  const n = script.lines.length;
   const ending = lineEnding(script);
-  const gaps = Array.from({ length: n + 1 }, (_, i) => {
+  return Array.from({ length: n + 1 }, (_, i) => {
     const g = script.gaps[i] ?? (i === 0 || i === n ? '' : ending);
     return i > 0 && i < n && !HAS_EOL.test(g) ? ending + g : g;
   });
-  const st = newState();
-  let out = gaps[0]!;
-  lines.forEach((line, i) => {
-    const ctx = contextAt(gaps, n, i);
-    const src = line.source !== undefined && sourceFits(line) ? line.source : writeLine(line, ctx, st);
-    if (!isBlankLine(src)) readLine(src, ctx, st);
-    out += src + gaps[i + 1]!;
-  });
-  return out;
+}
+
+/**
+ * The bytes of each line, in its real context. A line with empty or blank text (other than two
+ * spaces) writes only that text, so it is not a line on reload; a blank-text line that would need
+ * bytes to read back as itself becomes such a line too, and the pass runs again with it gone.
+ */
+function render(script: Script): { gaps: string[]; outs: string[] } {
+  const { lines } = script;
+  const gaps = normalisedGaps(script);
+  const vanish = lines.map((l) => isBlankLine(l.text) && (l.source === undefined || isBlankLine(l.source)));
+  for (;;) {
+    const outs = lines.map((l) => l.text);
+    const kept: number[] = [];
+    const effective = [gaps[0]!];
+    lines.forEach((l, i) => {
+      if (vanish[i]) effective[effective.length - 1] += l.text + gaps[i + 1]!;
+      else {
+        kept.push(i);
+        effective.push(gaps[i + 1]!);
+      }
+    });
+    const st = newState();
+    let again = false;
+    kept.forEach((i, k) => {
+      if (again) return;
+      const ctx = contextAt(effective, kept.length, k);
+      const out = chooseForm(lines[i]!, ctx, st, k === 0 && effective[0] === '');
+      if (out === null) {
+        vanish[i] = true;
+        again = true;
+        return;
+      }
+      outs[i] = out;
+      readLine(out, ctx, st);
+    });
+    if (!again) return { gaps, outs };
+  }
+}
+
+const joined = ({ gaps, outs }: { gaps: string[]; outs: string[] }) =>
+  outs.reduce((acc, o, i) => acc + o + gaps[i + 1]!, gaps[0]!);
+
+/**
+ * The text of the script. The contract: every non-blank line's `text` reads back exactly, in order;
+ * a line keeps its type where Fountain can spell it there. A line is written as its `source` when
+ * that reads back as the same type and text in its place; otherwise (edited, or moved into a new
+ * context by an edit next to it) from its type and text, so the only bytes that change outside an
+ * edited line are forcing marks (and, for centred text, the spaces outside its marks).
+ */
+export function serialiseFountain(script: Script): string {
+  if (script.lines.length === 0) return script.gaps[0] ?? '';
+  return joined(render(script));
+}
+
+/**
+ * The script exactly as a reload reads it: parseFountain(serialiseFountain(script)), except that a
+ * line with empty or blank text stays in place (it writes nothing, so the line being typed does not
+ * vanish). The editor calls it after every edit, so a type an edit changes is shown at once.
+ * settle(settle(s)) equals settle(s), and serialiseFountain(settle(s)) equals serialiseFountain(s).
+ */
+export function settle(script: Script): Script {
+  const rendered = render(script);
+  const parsed = parseFountain(joined(rendered));
+  const writes = rendered.outs.map((o) => !isBlankLine(o));
+  if (parsed.lines.length !== writes.filter(Boolean).length) return parsed; // a text held a line break
+  let j = 0;
+  const kept = ({ source: _source, ...l }: ScriptLine): ScriptLine => l; // writes nothing: no source of its own
+  return { lines: script.lines.map((l, i) => (writes[i] ? parsed.lines[j++]! : kept(l))), gaps: rendered.gaps };
+}
+
+/**
+ * The script with `line` inserted at index `at`. `gap` goes between it and the line above (for
+ * `at` 0, between it and the line below), so gaps[0] (a byte order mark, leading blank lines) stays first.
+ */
+export function insertLine(script: Script, at: number, line: ScriptLine, gap: string): Script {
+  const lines = [...script.lines];
+  const gaps = normalisedGaps(script);
+  lines.splice(at, 0, line);
+  gaps.splice(at === 0 ? 1 : at, 0, gap);
+  return { lines, gaps };
+}
+
+/** The script without line i. The gap before it stays; the first and last gaps are never dropped. */
+export function deleteLine(script: Script, i: number): Script {
+  const n = script.lines.length;
+  if (i < 0 || i >= n) return script;
+  const lines = script.lines.filter((_, j) => j !== i);
+  const gaps = normalisedGaps(script);
+  if (n === 1) gaps.splice(0, 2, gaps[0]! + gaps[1]!);
+  else gaps.splice(i === n - 1 ? i : i + 1, 1);
+  return { lines, gaps };
+}
+
+/** Line i joined with the line after it (Backspace at the start of line i+1): line i's type, both texts. */
+export function joinLines(script: Script, i: number): Script {
+  const a = script.lines[i];
+  const b = script.lines[i + 1];
+  if (!a || !b) return script;
+  const lines = [...script.lines];
+  lines.splice(i, 2, editText(a, a.text + b.text));
+  const gaps = normalisedGaps(script);
+  gaps.splice(i + 1, 1);
+  return { lines, gaps };
+}
+
+/**
+ * Line i split at `offset` (Enter or Shift+Enter in the middle of it): the first part keeps the line,
+ * the rest becomes a new line of `type` after `gap` (newLineGap for Enter, lineEnding for Shift+Enter).
+ */
+export function splitLine(script: Script, i: number, offset: number, type: LineType, gap: string): Script {
+  const line = script.lines[i];
+  if (!line) return script;
+  const lines = [...script.lines];
+  lines.splice(i, 1, editText(line, line.text.slice(0, offset)), { type, text: line.text.slice(offset) });
+  const gaps = normalisedGaps(script);
+  gaps.splice(i + 1, 0, gap);
+  return { lines, gaps };
 }
 
 /**
