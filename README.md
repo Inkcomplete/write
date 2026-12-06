@@ -1,6 +1,6 @@
 # Inkcomplete
 
-*Novel excuses for not finishing.*
+*Every book starts unfinished.*
 
 ## Why this exists
 

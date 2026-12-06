@@ -31,7 +31,7 @@ describe('App', () => {
     render(<App />);
     expect(await screen.findByText('No books on this device yet.')).toBeVisible();
     expect(screen.getByRole('heading', { name: 'Inkcomplete' })).toBeVisible();
-    expect(screen.getByText('Novel excuses for not finishing.')).toBeVisible();
+    expect(screen.getByText('Every book starts unfinished.')).toBeVisible();
   });
 
   it('creates a book and opens it', async () => {
@@ -244,7 +244,7 @@ describe('App', () => {
       'This browser is blocking on-device storage, so nothing you write here can be saved.',
     );
     expect(screen.getByRole('heading', { name: 'Inkcomplete' })).toBeVisible();
-    expect(screen.getByText('Novel excuses for not finishing.')).toBeVisible();
+    expect(screen.getByText('Every book starts unfinished.')).toBeVisible();
   });
 
   it('shows the name and tagline while the store opens', async () => {
@@ -252,7 +252,7 @@ describe('App', () => {
     vi.spyOn(store, 'open').mockReturnValue(new Promise<void>((r) => (open = r)));
     render(<App />);
     expect(screen.getByRole('heading', { name: 'Inkcomplete' })).toBeVisible();
-    expect(screen.getByText('Novel excuses for not finishing.')).toBeVisible();
+    expect(screen.getByText('Every book starts unfinished.')).toBeVisible();
     open();
     expect(await screen.findByText('No books on this device yet.')).toBeVisible();
   });
