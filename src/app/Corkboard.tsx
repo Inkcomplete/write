@@ -14,6 +14,7 @@ import { SortableContext, rectSortingStrategy, sortableKeyboardCoordinates } fro
 import CorkCard from './CorkCard';
 import type { MoveChoice } from './CorkCard';
 import { useProject } from './useProject';
+import { useDismissOutside } from './useMenu';
 import { corkGroups, dropFromOver, dropTarget, groupHeading, groupKey, groupLabel, positionInGroup } from '../project/corkboard';
 import type { CorkGroup } from '../project/corkboard';
 import { findNode } from '../project/binder';
@@ -72,15 +73,7 @@ export default function Corkboard({
     }
   });
 
-  // Close an open menu on a click outside it.
-  useEffect(() => {
-    if (!menu) return;
-    const onDown = (e: PointerEvent) => {
-      if (!(e.target as Element).closest(`[data-menu-root="${menu}"]`)) setMenu(null);
-    };
-    document.addEventListener('pointerdown', onDown);
-    return () => document.removeEventListener('pointerdown', onDown);
-  }, [menu]);
+  useDismissOutside(menu, () => setMenu(null));
 
   const titleOf = (id: string) => groups.flatMap((g) => g.scenes).find((s) => s.id === id)?.title ?? 'Untitled scene';
 

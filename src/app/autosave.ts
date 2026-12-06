@@ -1,3 +1,4 @@
+import { cellSavesSettled } from './pendingCellSaves';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { useProject } from './useProject';
@@ -88,7 +89,7 @@ export function flushPendingSave(): Promise<void> {
     bump(keyOf(save.projectId, save.meta.id), 1);
     queue = queue.then(() => write(save));
   }
-  return queue;
+  return queue.then(cellSavesSettled);
 }
 
 /** Replaces the file's pending save with this snapshot and restarts the delay. */

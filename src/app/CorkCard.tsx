@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useMenu } from './useMenu';
 import { useSortable } from '@dnd-kit/sortable';
 import { bookHref } from './router';
 import { formatWords } from './format';
@@ -46,37 +46,14 @@ export default function CorkCard({
     .filter(Boolean)
     .join(' ');
   const menuId = `cork-menu-${scene.id}`;
-  const menu = useRef<HTMLDivElement>(null);
-  // Opening the menu puts focus on its first item, so the keyboard can use it.
-  useEffect(() => {
-    if (menuOpen) menu.current?.querySelector<HTMLElement>('button:not(:disabled)')?.focus();
-  }, [menuOpen]);
-  const stepMenu = (e: React.KeyboardEvent) => {
-    const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
-    if (!keys.includes(e.key)) return;
-    e.preventDefault();
-    const items = Array.from(menu.current?.querySelectorAll<HTMLElement>('button:not(:disabled)') ?? []);
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : at + (e.key === 'ArrowDown' ? 1 : -1);
-    items[(next + items.length) % items.length]?.focus();
-  };
+  const { rootProps, menuProps } = useMenu({ open: menuOpen, onClose: onCloseMenu, onDismiss: onDismissMenu });
   return (
     <li
       ref={sort.setNodeRef}
       style={style}
       className={cls}
       data-menu-root={scene.id}
-      onBlur={(e) => {
-        // Focus left the card: the menu is done.
-        if (menuOpen && !e.currentTarget.contains(e.relatedTarget as Node | null)) onDismissMenu();
-      }}
-      onKeyDown={(e) => {
-        if (!menuOpen) return;
-        if (e.key === 'Escape') {
-          e.stopPropagation();
-          onCloseMenu();
-        }
-      }}
+      {...rootProps}
     >
       <div className="cork-card-top">
         <span className="cork-number">{scene.number}</span>
@@ -120,9 +97,7 @@ export default function CorkCard({
           id={menuId}
           role="group"
           aria-label={`Move “${name}”`}
-          ref={menu}
-          onKeyDown={stepMenu}
-          onMouseDown={(e) => e.preventDefault()} // a click keeps focus in the menu (Safari does not focus buttons)
+          {...menuProps}
         >
           {choices.map((c) => (
             <button key={c.key} type="button" disabled={c.disabled} onClick={c.run}>

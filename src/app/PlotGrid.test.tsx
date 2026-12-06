@@ -3,6 +3,8 @@ import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addScene, freshStore, openApp } from './testing';
 import { useProject } from './useProject';
+import { keptNoteFor, resetKeptNotes, saveNote, useKeptNotes } from './keptNotes';
+import { flushPendingSave } from './autosave';
 import { cellKey } from '../project/manifest';
 import { BEAT_TEMPLATES } from '../project/beats';
 import type { ProjectStore } from '../store/projectStore';
@@ -15,6 +17,8 @@ let debt: string;
 let romance: string;
 
 beforeEach(async () => {
+  sessionStorage.clear();
+  resetKeptNotes();
   store = await freshStore();
   pid = (await store.createProject('The Salt Road', 'novel')).id;
   const one = await store.createFolder(pid, null, 'The river', 'chapter');
@@ -244,7 +248,7 @@ describe('Plot grid: editing a note', () => {
     expect(screen.getByRole('textbox')).toHaveValue('Precious words.');
   });
 
-  it('keeps the text in a note box with a Discard button when its column or row disappears while typing', async () => {
+  it('moves a note into a box with a Discard button (which asks first) when its column disappears while typing', async () => {
     await open();
     const user = userEvent.setup();
     await user.click(await cell('Debt', 'Low water'));
@@ -257,6 +261,8 @@ describe('Plot grid: editing a note', () => {
     expect(box).toHaveValue('Still here.');
     expect(screen.getByText(/^This plot line was removed on another device/)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Discard this note' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Discard this note? It cannot be brought back.');
+    await user.click(screen.getByRole('button', { name: 'Discard note' }));
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 
@@ -462,12 +468,14 @@ describe('Plot grid: plot lines', () => {
     expect(screen.getByRole('status', { name: 'Plot grid changes' })).toHaveTextContent('Deleted the plot line “Romance”.');
   });
 
-  it('deletes a line with no notes at once and returns focus to Add plot line', async () => {
+  it('asks before deleting a line with no notes too, and returns focus to Add plot line', async () => {
     await open();
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Options for plot line “Debt”' }));
     await user.click(screen.getByRole('button', { name: 'Delete plot line' }));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('dialog')).toHaveTextContent('Delete the plot line “Debt”?');
+    expect((await manifest()).plotLines).toHaveLength(2);
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete plot line' }));
     await waitFor(async () => expect((await manifest()).plotLines.map((p) => p.title)).toEqual(['Romance']));
     expect(screen.getByRole('button', { name: 'Add plot line' })).toHaveFocus();
   });
@@ -481,5 +489,158 @@ describe('Plot grid: plot lines', () => {
     cleanup();
     await open();
     expect(await cell('Romance', 'Market day', 'They part.')).toBeVisible();
+  });
+});
+
+const hold = () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  return { gate, release };
+};
+
+describe('Plot grid: typed text never vanishes', () => {
+  it('a late save of one cell does not close the cell opened since, or lose what is typed there', async () => {
+    await open();
+    const user = userEvent.setup();
+    const { gate, release } = hold();
+    const real = store.setCell.bind(store);
+    vi.spyOn(store, 'setCell').mockImplementationOnce(async (...a) => {
+      await gate;
+      return real(...a);
+    });
+    await user.click(await cell('Debt', 'Low water'));
+    await user.type(screen.getByRole('textbox'), 'First.');
+    await user.click(await cell('Romance', 'Mud')); // blur starts the first save; it is held
+    await user.type(await screen.findByRole('textbox', { name: 'Romance, Mud' }), 'Second.');
+    release();
+    await waitFor(async () => expect((await manifest()).cells[cellKey(low, debt)]).toBe('First.'));
+    const second = screen.getByRole('textbox', { name: 'Romance, Mud' });
+    expect(second).toHaveValue('Second.');
+    await user.type(second, '{Enter}');
+    await waitFor(async () => expect((await manifest()).cells[cellKey(mud, romance)]).toBe('Second.'));
+  });
+
+  it('a first save that fails is kept, and shown with its text, when another cell is opened', async () => {
+    await open();
+    const user = userEvent.setup();
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'setCell').mockRejectedValueOnce(new Error('disk'));
+    await user.click(await cell('Debt', 'Low water'));
+    await user.type(screen.getByRole('textbox'), 'Do not lose me.');
+    await user.click(await cell('Romance', 'Mud'));
+    const first = await screen.findByRole('textbox', { name: 'Debt, Low water' });
+    expect(first).toHaveValue('Do not lose me.');
+    expect(screen.getByText('Could not save this note. Your text is still here. Try again.')).toBeVisible();
+    err.mockRestore();
+    useProject.setState({ failed: false });
+    expect(screen.getByRole('textbox', { name: 'Romance, Mud' })).toHaveFocus();
+    // It saves later, and then it is no longer kept.
+    await user.type(first, '{Enter}');
+    await waitFor(async () => expect((await manifest()).cells[cellKey(low, debt)]).toBe('Do not lose me.'));
+    await waitFor(() => expect(useKeptNotes.getState().notes).toEqual([]));
+  });
+
+  it('leaving the Plot tab with a note that cannot be saved keeps it, and the box is there on return', async () => {
+    await open();
+    const user = userEvent.setup();
+    await user.click(await cell('Debt', 'Low water'));
+    await user.type(screen.getByRole('textbox'), 'Kept words.');
+    await store.removePlotLine(pid, debt); // removed elsewhere; this view does not know yet
+    const views = () => within(screen.getByRole('navigation', { name: 'Views' }));
+    await user.click(views().getByRole('link', { name: 'Write' }));
+    await waitFor(() => expect(useKeptNotes.getState().notes).toHaveLength(1));
+    await user.click(views().getByRole('link', { name: 'Plot grid' }));
+    const box = await screen.findByRole('textbox', { name: 'Debt, Low water' });
+    expect(box).toHaveValue('Kept words.');
+    expect(box).toHaveAttribute('readonly');
+    expect(screen.getByText(/^This plot line was removed on another device/)).toBeVisible();
+  });
+
+  it('a kept note survives a reload of the page (sessionStorage) and Escape does not discard it', async () => {
+    await open();
+    const user = userEvent.setup();
+    await user.click(await cell('Debt', 'Low water'));
+    await user.type(screen.getByRole('textbox'), 'Across reload.');
+    await store.removePlotLine(pid, debt);
+    await user.keyboard('{Enter}');
+    await screen.findByText(/^This plot line was removed/);
+    expect(JSON.parse(sessionStorage.getItem('inkcomplete:plot-kept-notes')!)).toHaveLength(1);
+    // A reload starts a fresh in-memory store, which reads sessionStorage.
+    const saved = sessionStorage.getItem('inkcomplete:plot-kept-notes')!;
+    cleanup();
+    useKeptNotes.setState({ notes: [] });
+    sessionStorage.setItem('inkcomplete:plot-kept-notes', saved);
+    useKeptNotes.setState({ notes: JSON.parse(saved) });
+    await open();
+    const box = await screen.findByRole('textbox', { name: 'Debt, Low water' });
+    expect(box).toHaveValue('Across reload.');
+    box.focus();
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('textbox', { name: 'Debt, Low water' })).toHaveValue('Across reload.');
+    expect(screen.queryByText('Escape cancels.')).toBeNull();
+  });
+
+  it('Discard asks first; Cancel keeps the note', async () => {
+    const m = await manifest();
+    void m;
+    await open();
+    await saveNote(pid, low, 'gone-line', 'Orphaned.', 'Old line, Low water');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Discard this note' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('textbox', { name: 'Old line, Low water' })).toHaveValue('Orphaned.');
+    await user.click(screen.getByRole('button', { name: 'Discard this note' }));
+    await user.click(screen.getByRole('button', { name: 'Discard note' }));
+    expect(screen.queryByRole('textbox', { name: 'Old line, Low water' })).toBeNull();
+    expect(useKeptNotes.getState().notes).toEqual([]);
+  });
+
+  it('a note that changed on another device while it was open is not overwritten: both versions go in the field first', async () => {
+    await store.setCell(pid, low, debt, 'Old.');
+    await open();
+    const user = userEvent.setup();
+    await user.click(await cell('Debt', 'Low water', 'Old.'));
+    const box = screen.getByRole('textbox');
+    await user.type(box, ' Mine.');
+    await store.setCell(pid, low, debt, 'Theirs.');
+    await useProject.getState().renamePlotLine(romance, 'Romance'); // any action refreshes the view
+    await user.keyboard('{Enter}');
+    expect(await screen.findByText('A note on the plot grid was changed on both devices. It now holds both versions.')).toBeVisible();
+    expect(box).toHaveValue('Theirs.\n\nOld. Mine.');
+    expect((await manifest()).cells[cellKey(low, debt)]).toBe('Theirs.');
+    await user.keyboard('{Enter}');
+    await waitFor(async () => expect((await manifest()).cells[cellKey(low, debt)]).toBe('Theirs.\n\nOld. Mine.'));
+  });
+
+  it('says a plot line was deleted only when it was', async () => {
+    await open();
+    const user = userEvent.setup();
+    vi.spyOn(store, 'removePlotLine').mockResolvedValueOnce(false);
+    await user.click(screen.getByRole('button', { name: 'Options for plot line “Debt”' }));
+    await user.click(screen.getByRole('button', { name: 'Delete plot line' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete plot line' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add plot line' })).toHaveFocus());
+    expect(screen.getByRole('status', { name: 'Plot grid changes' })).toHaveTextContent('');
+    expect((await manifest()).plotLines).toHaveLength(2);
+  });
+
+  it('flushPendingSave waits for a note save that is still running', async () => {
+    await open();
+    const { gate, release } = hold();
+    const real = store.setCell.bind(store);
+    vi.spyOn(store, 'setCell').mockImplementationOnce(async (...a) => {
+      await gate;
+      return real(...a);
+    });
+    const saving = saveNote(pid, low, debt, 'Late.', 'Debt, Low water');
+    let flushed = false;
+    void flushPendingSave().then(() => (flushed = true));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(flushed).toBe(false);
+    release();
+    await saving;
+    await waitFor(() => expect(flushed).toBe(true));
+    expect((await manifest()).cells[cellKey(low, debt)]).toBe('Late.');
+    expect(keptNoteFor(useKeptNotes.getState().notes, pid, low, debt)).toBeUndefined();
   });
 });

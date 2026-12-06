@@ -1,8 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ConfirmDialog from './ConfirmDialog';
 import GapNotes from './GapNotes';
-import PlotCell, { CellEditor, LINE_GONE, SCENE_GONE, storedNote } from './PlotCell';
+import KeptNotes from './KeptNotes';
+import PlotCell, { CellEditor, storedNote, textToSave } from './PlotCell';
 import type { CellDraft } from './PlotCell';
+import PlotLineHeader from './PlotLineHeader';
+import { dropNote, keptNoteFor, saveNote, useKeptNotes } from './keptNotes';
+import type { KeptNote } from './keptNotes';
+import { useDismissOutside } from './useMenu';
 import { bookHref } from './router';
 import { plural } from './format';
 import { useProject } from './useProject';
@@ -18,139 +23,6 @@ const BEAT_NONE = '—';
 /** A scene's name in labels: untitled scenes are told apart by number, as on the corkboard. */
 const nameOf = (title: string, number: string) => (title === UNTITLED_SCENE ? `${UNTITLED_SCENE} ${number}` : title);
 
-function LineHeader({
-  line,
-  position,
-  count,
-  menuOpen,
-  renaming,
-  onToggleMenu,
-  onCloseMenu,
-  onDismissMenu,
-  onStartRename,
-  onFinishRename,
-  onMove,
-  onDelete,
-}: {
-  line: PlotLine;
-  position: number;
-  count: number;
-  menuOpen: boolean;
-  renaming: boolean;
-  onToggleMenu(): void;
-  /** Closes the menu and puts focus back on its button. */
-  onCloseMenu(): void;
-  onDismissMenu(): void;
-  onStartRename(): void;
-  onFinishRename(text: string | null, focusMenu: boolean): void;
-  onMove(by: -1 | 1): void;
-  onDelete(): void;
-}) {
-  const menu = useRef<HTMLDivElement>(null);
-  const input = useRef<HTMLInputElement>(null);
-  const [name, setName] = useState(line.title);
-  const done = useRef(false);
-  useEffect(() => {
-    if (menuOpen) menu.current?.querySelector<HTMLElement>('button:not(:disabled)')?.focus();
-  }, [menuOpen]);
-  useEffect(() => {
-    if (!renaming) return;
-    done.current = false;
-    setName(line.title);
-    input.current?.focus();
-    input.current?.select();
-    // Only when the rename starts.
-  }, [renaming]);
-  const stepMenu = (e: React.KeyboardEvent) => {
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
-    e.preventDefault();
-    const items = Array.from(menu.current?.querySelectorAll<HTMLElement>('button:not(:disabled)') ?? []);
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : at + (e.key === 'ArrowDown' ? 1 : -1);
-    items[(next + items.length) % items.length]?.focus();
-  };
-  const finish = (text: string | null, focusMenu: boolean) => {
-    if (done.current) return;
-    done.current = true;
-    onFinishRename(text, focusMenu);
-  };
-  return (
-    <th
-      scope="col"
-      className="plot-line-head"
-      data-menu-root={line.id}
-      onBlur={(e) => {
-        if (menuOpen && !e.currentTarget.contains(e.relatedTarget as Node | null)) onDismissMenu();
-      }}
-      onKeyDown={(e) => {
-        if (menuOpen && e.key === 'Escape') {
-          e.stopPropagation();
-          onCloseMenu();
-        }
-      }}
-    >
-      <div className="plot-line-top">
-        {renaming ? (
-          <input
-            ref={input}
-            aria-label="Plot line name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                finish(name, true);
-              } else if (e.key === 'Escape') {
-                e.preventDefault();
-                e.stopPropagation();
-                finish(null, true);
-              }
-            }}
-            onBlur={() => finish(name, false)}
-          />
-        ) : (
-          <span className="plot-line-title">{line.title}</span>
-        )}
-        <button
-          type="button"
-          className="plot-line-menu"
-          data-line-menu={line.id}
-          aria-label={`Options for plot line “${line.title}”`}
-          aria-expanded={menuOpen}
-          aria-controls={menuOpen ? `plot-menu-${line.id}` : undefined}
-          onClick={onToggleMenu}
-        >
-          <span aria-hidden="true">⋯</span>
-        </button>
-      </div>
-      {menuOpen && (
-        <div
-          className="plot-menu"
-          id={`plot-menu-${line.id}`}
-          role="group"
-          aria-label={`Plot line “${line.title}”`}
-          ref={menu}
-          onKeyDown={stepMenu}
-          onMouseDown={(e) => e.preventDefault()}
-        >
-          <button type="button" onClick={onStartRename}>
-            Rename
-          </button>
-          <button type="button" disabled={position === 0} onClick={() => onMove(-1)}>
-            Move left
-          </button>
-          <button type="button" disabled={position === count - 1} onClick={() => onMove(1)}>
-            Move right
-          </button>
-          <button type="button" onClick={onDelete}>
-            Delete plot line
-          </button>
-        </div>
-      )}
-    </th>
-  );
-}
-
 export default function PlotGrid({
   projectId,
   manifest,
@@ -161,6 +33,8 @@ export default function PlotGrid({
   index: SceneIndexEntry[];
 }) {
   const actions = useProject.getState;
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const editingRef = useRef<{ sceneId: string; plotLineId: string } | null>(null);
   const lines = manifest.plotLines;
   const rows = useMemo(() => plotRows(manifest, index), [manifest, index]);
   const gaps = useMemo(() => plotGaps(rows, lines), [rows, lines]);
@@ -173,6 +47,9 @@ export default function PlotGrid({
   const [menu, setMenu] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<{ id: string; title: string; notes: number } | null>(null);
+  const [discarding, setDiscarding] = useState<KeptNote | null>(null);
+  const keptAll = useKeptNotes((st) => st.notes);
+  const kept = useMemo(() => keptAll.filter((n) => n.projectId === projectId), [keptAll, projectId]);
   const [announcement, setAnnouncement] = useState('');
   const [notice, setNotice] = useState('');
   const root = useRef<HTMLElement>(null);
@@ -191,22 +68,15 @@ export default function PlotGrid({
     }
   });
 
-  // Close an open menu on a click outside it.
-  useEffect(() => {
-    if (!menu) return;
-    const onDown = (e: PointerEvent) => {
-      if (!(e.target as Element).closest(`[data-menu-root="${menu}"]`)) setMenu(null);
-    };
-    document.addEventListener('pointerdown', onDown);
-    return () => document.removeEventListener('pointerdown', onDown);
-  }, [menu]);
+  useDismissOutside(menu, closeMenu);
 
-  // A note being typed is saved when the page is hidden or closed, and when this view is left.
+  // A note being typed is saved when the page is hidden or closed. (Leaving this view saves it from
+  // the field itself, as it unmounts.) A save that fails is kept, never dropped.
   useEffect(() => {
     const flush = () => {
       const d = draft.current;
-      if (!d || useProject.getState().manifest?.id !== projectId) return;
-      if (d.text.trim() !== storedNote(d.sceneId, d.plotLineId)) void useProject.getState().setCell(d.sceneId, d.plotLineId, d.text);
+      if (!d || d.projectId !== projectId || useProject.getState().manifest?.id !== projectId) return;
+      if (d.text.trim() !== storedNote(d.sceneId, d.plotLineId)) void saveNote(projectId, d.sceneId, d.plotLineId, textToSave(d), d.label);
     };
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') flush();
@@ -216,7 +86,6 @@ export default function PlotGrid({
     return () => {
       window.removeEventListener('pagehide', flush);
       document.removeEventListener('visibilitychange', onVisibility);
-      flush();
     };
   }, [projectId]);
 
@@ -236,9 +105,14 @@ export default function PlotGrid({
 
   const finishRename = async (line: PlotLine, text: string | null, focusMenu: boolean) => {
     const title = text?.trim() ?? '';
-    if (title && title !== line.title) {
+    if (text !== null && !title) {
+      setAnnouncement(`A plot line needs a name. It is still “${line.title}”.`);
+    } else if (title && title !== line.title) {
       await actions().renamePlotLine(line.id, title);
-      setAnnouncement(`Renamed the plot line to “${title}”.`);
+      // Only said when the book now holds the new name.
+      if (useProject.getState().manifest?.plotLines.find((p) => p.id === line.id)?.title === title) {
+        setAnnouncement(`Renamed the plot line to “${title}”.`);
+      }
     }
     setRenaming(null);
     if (focusMenu) focusAfter(`[data-line-menu="${line.id}"]`);
@@ -262,14 +136,12 @@ export default function PlotGrid({
     setMenu(null);
     focusAfter('[data-add-line]');
     await actions().removePlotLine(line.id);
-    setAnnouncement(`Deleted the plot line “${line.title}”.`);
+    if (!useProject.getState().manifest?.plotLines.some((p) => p.id === line.id)) setAnnouncement(`Deleted the plot line “${line.title}”.`);
   };
 
   const askDelete = (line: PlotLine) => {
     setMenu(null);
-    const notes = noteCount(line.id);
-    if (notes === 0) void deleteLine(line);
-    else setConfirming({ id: line.id, title: line.title, notes });
+    setConfirming({ id: line.id, title: line.title, notes: noteCount(line.id) });
   };
 
   const chooseBeat = async (sceneId: string, value: string) => {
@@ -299,18 +171,23 @@ export default function PlotGrid({
   const tabStop = (sceneId: string, plotLineId: string, first: boolean): 0 | -1 =>
     cursorHere ? (cursorHere.sceneId === sceneId && cursorHere.plotLineId === plotLineId ? 0 : -1) : first ? 0 : -1;
 
-  // A note being typed whose column or row has gone: kept in a box of its own, never dropped.
   const line = (id: string) => lines.find((p) => p.id === id);
-  const orphan =
-    editing && (!line(editing.plotLineId) || !rows.some((r) => r.sceneId === editing.sceneId)) ? editing : null;
-  const sceneTitleOf = (id: string) => {
-    const e = index.find((x) => x.id === id);
-    return e?.title || UNTITLED_SCENE;
-  };
+  const rowIds = useMemo(() => new Set(rows.map((r) => r.sceneId)), [rows]);
+  // A kept note with no cell to sit in (its plot line or scene is gone) goes in a box under the table.
+  const gone = kept.filter((n) => !line(n.plotLineId) || !rowIds.has(n.sceneId));
+  editingRef.current = editing;
 
+  const startEdit = useCallback((sceneId: string, plotLineId: string) => {
+    setCursor({ sceneId, plotLineId });
+    setEditing({ sceneId, plotLineId });
+  }, []);
+
+  // Only the editor of this cell closes: a late save of another cell must not close the one now open.
   const closeEditor = (sceneId: string, plotLineId: string) => (focusCell: boolean) => {
-    setEditing(null);
-    if (focusCell) focusAfter(`button[data-cell][data-scene="${sceneId}"][data-line="${plotLineId}"]`);
+    const cur = editingRef.current;
+    const mine = !!cur && cur.sceneId === sceneId && cur.plotLineId === plotLineId;
+    if (mine) setEditing(null);
+    if (mine && focusCell) focusAfter(`button[data-cell][data-scene="${sceneId}"][data-line="${plotLineId}"]`);
   };
 
   const showTable = lines.length > 0 || rows.length > 0;
@@ -374,7 +251,7 @@ export default function PlotGrid({
                   </th>
                 )}
                 {lines.map((p, i) => (
-                  <LineHeader
+                  <PlotLineHeader
                     key={p.id}
                     line={p}
                     position={i}
@@ -431,16 +308,21 @@ export default function PlotGrid({
                       const here = editing?.sceneId === r.sceneId && editing.plotLineId === p.id;
                       const key = cellKey(r.sceneId, p.id);
                       const gapLength = starts.get(key);
+                      const keptHere = keptNoteFor(kept, projectId, r.sceneId, p.id);
                       return (
                         <td key={p.id} className={quiet.has(key) ? 'plot-cell plot-gap' : 'plot-cell'}>
                           {gapLength !== undefined && <span className="sr-only">Quiet stretch, {plural(gapLength, 'scene')}</span>}
-                          {here ? (
+                          {here || keptHere ? (
                             <CellEditor
+                              projectId={projectId}
                               sceneId={r.sceneId}
                               plotLineId={p.id}
                               label={label}
-                              initial={r.cells[p.id] ?? ''}
+                              initial={keptHere?.text ?? r.cells[p.id] ?? ''}
+                              unsaved={keptHere?.result}
+                              focus={here}
                               draft={draft}
+                              onDiscard={keptHere ? () => setDiscarding(keptHere) : undefined}
                               onClose={closeEditor(r.sceneId, p.id)}
                             />
                           ) : (
@@ -452,10 +334,7 @@ export default function PlotGrid({
                               scene={r.sceneId}
                               line={p.id}
                               tabIndex={tabStop(r.sceneId, p.id, ri === 0 && ci === 0)}
-                              onStart={() => {
-                                setCursor({ sceneId: r.sceneId, plotLineId: p.id });
-                                setEditing({ sceneId: r.sceneId, plotLineId: p.id });
-                              }}
+                              onStart={startEdit}
                             />
                           )}
                         </td>
@@ -469,32 +348,18 @@ export default function PlotGrid({
         </div>
       )}
       <GapNotes projectId={projectId} rows={rows} gaps={gaps} />
-      {orphan && (
-        <section className="plot-orphan" aria-label="A note that could not be saved">
-          <CellEditor
-            key="orphan"
-            sceneId={orphan.sceneId}
-            plotLineId={orphan.plotLineId}
-            label={`${line(orphan.plotLineId)?.title ?? 'Removed plot line'}, ${sceneTitleOf(orphan.sceneId)}`}
-            initial=""
-            draft={draft}
-            reason={line(orphan.plotLineId) ? SCENE_GONE : LINE_GONE}
-            onClose={() => setEditing(null)}
-          />
-          <button
-            type="button"
-            onClick={() => {
-              draft.current = null;
-              setEditing(null);
-            }}
-          >
-            Discard this note
-          </button>
-        </section>
-      )}
+      <KeptNotes
+        notes={gone}
+        lineGone={(n) => !line(n.plotLineId)}
+        onDiscard={setDiscarding}
+      />
       {confirming && (
         <ConfirmDialog
-          text={`Delete the plot line “${confirming.title}” and its ${confirming.notes} ${confirming.notes === 1 ? 'note' : 'notes'}?`}
+          text={
+            confirming.notes === 0
+              ? `Delete the plot line “${confirming.title}”?`
+              : `Delete the plot line “${confirming.title}” and its ${plural(confirming.notes, 'note')}?`
+          }
           confirmLabel="Delete plot line"
           onConfirm={() => {
             const l = line(confirming.id);
@@ -505,6 +370,18 @@ export default function PlotGrid({
             focusAfter(`[data-line-menu="${confirming.id}"]`);
             setConfirming(null);
           }}
+        />
+      )}
+      {discarding && (
+        <ConfirmDialog
+          text="Discard this note? It cannot be brought back."
+          confirmLabel="Discard note"
+          onConfirm={() => {
+            dropNote(discarding);
+            setDiscarding(null);
+            focusAfter('[data-add-line]');
+          }}
+          onCancel={() => setDiscarding(null)}
         />
       )}
     </main>

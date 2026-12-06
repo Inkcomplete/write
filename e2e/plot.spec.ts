@@ -174,6 +174,11 @@ test('at 390 px the grid scrolls inside its own box and the Scene column stays p
   await book(page);
   for (const n of ['Debt', 'Romance', 'Secret', 'Journey']) await addLine(page, n);
   await page.getByLabel('Beat template').selectOption({ label: 'Three acts' });
+  // A note leaves quiet stretches below it: their screen-reader text must not widen the page.
+  await page.getByRole('button', { name: 'Journey, Scene 1-1: empty' }).click();
+  await page.keyboard.type('Starts.');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('td.plot-gap').first()).toBeAttached();
   expect(await noSideways(page)).toBe(true);
   const scroll = page.locator('.plot-scroll');
   expect(await scroll.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);

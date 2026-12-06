@@ -1,39 +1,47 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
 import { useProject } from './useProject';
-import type { PlotSaveResult } from './useProject';
+import { dropNote, problemFor, saveNote } from './keptNotes';
+import type { Unsaved } from './keptNotes';
 import { cellKey, MAX_CELL_LENGTH } from '../project/manifest';
 
 const LIMIT = MAX_CELL_LENGTH.toLocaleString('en-US');
+export const BOTH_VERSIONS = 'A note on the plot grid was changed on both devices. It now holds both versions.';
 
-/** The note being typed. The grid keeps it so a page hide, or a column that vanishes, cannot lose it. */
+/** The note being typed. The grid keeps it so a page hide cannot lose it. */
 export interface CellDraft {
   sceneId: string;
   plotLineId: string;
+  projectId: string;
+  label: string;
   text: string;
-  /** What typing may reach: 2,000, or the length of a longer note that a merge joined. */
-  limit: number;
-}
-
-export const LINE_GONE = 'This plot line was removed on another device, so this note could not be saved. Your text is still here.';
-export const SCENE_GONE = 'This scene was removed, so this note could not be saved. Your text is still here.';
-const TOO_LONG = `This note is too long to save. Shorten it to ${LIMIT} characters or fewer.`;
-const FAILED = 'Could not save this note. Your text is still here. Try again.';
-
-function problemFor(result: PlotSaveResult): string | null {
-  if (result === 'line-gone') return LINE_GONE;
-  if (result === 'scene-gone') return SCENE_GONE;
-  if (result === 'too-long') return TOO_LONG;
-  if (result === 'failed') return FAILED;
-  return null;
+  /** The note as it stood in the book when typing began. */
+  base: string;
 }
 
 /** The note as it stands in the book now ('' when there is none). */
 export const storedNote = (sceneId: string, plotLineId: string) =>
   useProject.getState().manifest?.cells[cellKey(sceneId, plotLineId)] ?? '';
 
+/** What typing and a changed note make together: the one that holds the other, else both, as the merge does. */
+export function bothVersions(typed: string, stored: string): string {
+  const t = typed.trim();
+  if (t.includes(stored)) return t;
+  if (stored.includes(t)) return stored;
+  return `${stored}\n\n${t}`;
+}
+
+/** Whether the book's note changed (to something else) while the writer was typing. */
+const changedUnderneath = (typed: string, stored: string, base: string) => stored !== base && stored !== '' && stored !== typed.trim();
+
+/** The text to save when no one can review it (page hide, leaving): both versions if the note changed meanwhile. */
+export function textToSave(d: Pick<CellDraft, 'sceneId' | 'plotLineId' | 'text' | 'base'>): string {
+  const stored = storedNote(d.sceneId, d.plotLineId);
+  return changedUnderneath(d.text, stored, d.base) ? bothVersions(d.text, stored) : d.text;
+}
+
 /** One cell at rest: a button that reads as the note (or a quiet dot) and opens the editor. */
-export default function PlotCell({
+const PlotCell = memo(function PlotCell({
   label,
   text,
   row,
@@ -51,7 +59,7 @@ export default function PlotCell({
   scene: string;
   line: string;
   tabIndex: 0 | -1;
-  onStart(): void;
+  onStart(sceneId: string, plotLineId: string): void;
 }) {
   return (
     <button
@@ -64,57 +72,83 @@ export default function PlotCell({
       data-scene={scene}
       data-line={line}
       tabIndex={tabIndex}
-      onClick={onStart}
+      onClick={() => onStart(scene, line)}
     >
       {text ? <span className="plot-cell-text">{text}</span> : <span aria-hidden="true">·</span>}
     </button>
   );
-}
+});
+export default PlotCell;
 
 /**
- * The multi-line field for one note. Enter, blur and the grid's page-hide flush save it; Shift+Enter
- * adds a line; Escape cancels. A save that does not happen leaves the text here with a sentence why.
+ * The multi-line field for one note. Enter, blur, page hide and leaving all save it; Shift+Enter adds
+ * a line; Escape cancels. A note that does not save is kept (keptNotes) and stays here with a sentence
+ * why, a Discard button, and no Escape. If the book's note changed while typing, both versions are
+ * put in the field to check before saving.
  */
 export function CellEditor({
+  projectId,
   sceneId,
   plotLineId,
   label,
   initial,
+  unsaved,
+  focus,
   draft,
-  reason,
+  onDiscard,
   onClose,
 }: {
+  projectId: string;
   sceneId: string;
   plotLineId: string;
   label: string;
   initial: string;
+  /** Why a kept note is here, when it is. */
+  unsaved?: Unsaved;
+  /** The writer opened this one: it takes focus and counts as the note being typed. */
+  focus: boolean;
   draft: MutableRefObject<CellDraft | null>;
-  /** Why the note cannot be saved, when its column or row is already gone. */
-  reason?: string;
+  /** Present for a kept note: asks to throw it away. */
+  onDiscard?: () => void;
   onClose(focusCell: boolean): void;
 }) {
-  const start = useRef<CellDraft | null>(null);
-  if (!start.current) {
-    const d = draft.current;
-    start.current =
-      d && d.sceneId === sceneId && d.plotLineId === plotLineId
-        ? d
-        : { sceneId, plotLineId, text: initial, limit: Math.max(MAX_CELL_LENGTH, initial.length) };
-    draft.current = start.current;
-  }
-  const limit = start.current.limit;
-  const [text, setText] = useState(start.current.text);
-  const [problem, setProblem] = useState<string | null>(null);
-  const textRef = useRef(text);
+  const [text, setText] = useState(initial);
+  const [limit, setLimit] = useState(Math.max(MAX_CELL_LENGTH, initial.length));
+  const [problem, setProblem] = useState<string | null>(unsaved ? problemFor(unsaved) : null);
+  const [both, setBoth] = useState(false);
+  const textRef = useRef(initial);
+  const base = useRef(storedNote(sceneId, plotLineId));
+  const own = useRef<CellDraft | null>(null);
   const settled = useRef(false);
   const saving = useRef(false);
+  const typed = useRef(false);
   const box = useRef<HTMLTextAreaElement>(null);
 
+  if (focus && !own.current) {
+    const d = draft.current;
+    own.current =
+      d && d.sceneId === sceneId && d.plotLineId === plotLineId
+        ? d
+        : { sceneId, plotLineId, projectId, label, text: initial, base: base.current };
+    draft.current = own.current;
+  }
+
   useEffect(() => {
+    if (!focus) return;
     const el = box.current!;
     el.focus();
     el.setSelectionRange(el.value.length, el.value.length);
-  }, []);
+  }, [focus]);
+  // Leaving with typed words unsaved (the column went, another cell opened): save them, or keep them.
+  useEffect(
+    () => () => {
+      if (typed.current && !settled.current && !saving.current) {
+        void saveNote(projectId, sceneId, plotLineId, textToSave({ sceneId, plotLineId, text: textRef.current, base: base.current }), label);
+      }
+      if (own.current && draft.current === own.current) draft.current = null;
+    },
+    [],
+  );
   // Grows with the text, so a long note is read whole.
   useLayoutEffect(() => {
     const el = box.current!;
@@ -122,21 +156,39 @@ export function CellEditor({
     el.style.height = `${Math.min(el.scrollHeight + 2, Math.max(160, window.innerHeight * 0.6))}px`;
   }, [text]);
 
+  const setBoth_ = (next: string) => {
+    textRef.current = next;
+    if (own.current) own.current.text = next;
+    setText(next);
+  };
+
   const finish = (focusCell: boolean) => {
     settled.current = true;
-    draft.current = null;
+    if (own.current && draft.current === own.current) draft.current = null;
     onClose(focusCell);
   };
 
   const save = async (focusCell: boolean): Promise<void> => {
     if (settled.current || saving.current) return;
     const snapshot = textRef.current;
-    if (snapshot.trim() === storedNote(sceneId, plotLineId)) {
+    const stored = storedNote(sceneId, plotLineId);
+    if (snapshot.trim() === stored) {
+      dropNote({ projectId, sceneId, plotLineId });
       finish(focusCell);
       return;
     }
+    if (changedUnderneath(snapshot, stored, base.current)) {
+      // Another device changed this note while it was open: show both, and let the writer check.
+      const merged = bothVersions(snapshot, stored);
+      base.current = stored;
+      if (own.current) own.current.base = stored;
+      setLimit((l) => Math.max(l, merged.length));
+      setBoth_(merged);
+      setBoth(true);
+      return;
+    }
     saving.current = true;
-    const result = await useProject.getState().setCell(sceneId, plotLineId, snapshot);
+    const result = await saveNote(projectId, sceneId, plotLineId, snapshot, label);
     saving.current = false;
     if (settled.current) return;
     if (result !== 'saved') {
@@ -144,6 +196,7 @@ export function CellEditor({
       return;
     }
     setProblem(null);
+    setBoth(false);
     // More was typed while the save ran: keep the field and save that too.
     if (textRef.current.trim() !== snapshot.trim()) await save(focusCell);
     else finish(focusCell);
@@ -151,8 +204,10 @@ export function CellEditor({
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Escape') {
-      e.preventDefault();
       e.stopPropagation();
+      // A note that did not save is not thrown away by a key: Discard asks first.
+      if (onDiscard) return;
+      e.preventDefault();
       finish(true);
     } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
@@ -161,29 +216,35 @@ export function CellEditor({
   };
 
   const long = limit > MAX_CELL_LENGTH;
-  const shown = problem ?? reason ?? null;
-  const ids = { hint: `${sceneId}-${plotLineId}-hint`, note: `${sceneId}-${plotLineId}-note`, err: `${sceneId}-${plotLineId}-err` };
+  const ids = { hint: `${sceneId}-${plotLineId}-hint`, note: `${sceneId}-${plotLineId}-note`, err: `${sceneId}-${plotLineId}-err`, both: `${sceneId}-${plotLineId}-both` };
   return (
     <div className="plot-editor">
       <textarea
         ref={box}
         aria-label={label}
-        aria-describedby={[shown && ids.err, (long || text.length >= limit) && ids.note, ids.hint].filter(Boolean).join(' ')}
-        aria-invalid={shown ? true : undefined}
+        aria-describedby={[problem && ids.err, both && ids.both, (long || text.length >= limit) && ids.note, ids.hint].filter(Boolean).join(' ')}
+        aria-invalid={problem ? true : undefined}
         value={text}
         maxLength={limit}
         rows={3}
         onChange={(e) => {
+          typed.current = true;
+          setBoth(false);
           textRef.current = e.target.value;
-          if (draft.current) draft.current.text = e.target.value;
+          if (own.current) own.current.text = e.target.value;
           setText(e.target.value);
         }}
         onKeyDown={onKeyDown}
         onBlur={() => void save(false)}
       />
-      {shown && (
+      {problem && (
         <p id={ids.err} role="alert" className="plot-note-error">
-          {shown}
+          {problem}
+        </p>
+      )}
+      {both && (
+        <p id={ids.both} role="status" className="plot-note-hint">
+          {BOTH_VERSIONS}
         </p>
       )}
       {long ? (
@@ -198,8 +259,13 @@ export function CellEditor({
         )
       )}
       <p id={ids.hint} className="plot-note-hint">
-        Enter saves. Shift+Enter adds a line. Escape cancels.
+        {onDiscard ? 'Enter saves. Shift+Enter adds a line.' : 'Enter saves. Shift+Enter adds a line. Escape cancels.'}
       </p>
+      {onDiscard && (
+        <button type="button" onClick={onDiscard}>
+          Discard this note
+        </button>
+      )}
     </div>
   );
 }
