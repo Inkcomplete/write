@@ -302,8 +302,12 @@ async function onePass(s: Session): Promise<void> {
   watched.applyPull = async (pid, path, text, remoteRev, expectedLocalRev) => {
     const file = fileOf(path);
     if (!file || !(await guarded(file))) return store.applyPull(pid, path, text, remoteRev, expectedLocalRev);
-    const baseRev = (await syncRow(store, pid, path))?.remoteRev ?? null;
+    const before = await syncRow(store, pid, path);
+    const baseRev = before?.remoteRev ?? null;
     const applied = await store.applyPull(pid, path, text, remoteRev, expectedLocalRev);
+    // The scene's own file arriving while the writer types in it (it had only its twin): there is no
+    // earlier revision to make a conflict of, so the typing would replace this text unseen. Keep it.
+    if (applied && !before && file.kind !== 'bible' && busy(file.id)) await store.keepPulledCopy(pid, path, text);
     // At once, not when the pass ends: the editor must never hold older text over a clean pulled row.
     if (applied) await settleFile(store, projectId, file, baseRev, typedIn);
     return applied;

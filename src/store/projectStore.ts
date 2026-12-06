@@ -1082,6 +1082,16 @@ export class ProjectStore {
     });
   }
 
+  /**
+   * Keeps text just pulled for a file the writer is typing into, whose next save will replace it, as
+   * a trash entry "<title> (other device)": the own file of a scene that had only its twin, arriving
+   * while the writer types there, has no earlier revision to make a conflict of (1A re-review 2).
+   */
+  async keepPulledCopy(projectId: string, path: string, text: string): Promise<void> {
+    const { db } = this;
+    await this.tx('rw', [db.projects, db.files, db.sceneIndex], () => this.keepReplaced(projectId, path, text, '', 'other device'));
+  }
+
   /** Keeps text a choice replaced as a trash entry, unless it equals the kept text or a trash file already holds it. */
   private async keepReplaced(projectId: string, path: string, replaced: string, kept: string, side: string): Promise<void> {
     if (replaced === kept) return;

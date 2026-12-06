@@ -285,3 +285,32 @@ describe('a twin file of the other extension arriving by sync (review I1, prefli
     });
   }
 });
+
+describe('the own file arriving while the writer types in a scene that had only its twin (1A re-review 2)', () => {
+  it('the other device’s text of the own file is kept in the trash, not overwritten without a copy', async () => {
+    pid = (await store.createProject('Twins', 'novel')).id;
+    sceneId = await addScene(store, pid, null, 'Only twin', 'Old words.\n');
+    const own = `manuscript/${sceneId}.md`;
+    const twin = scriptPath(sceneId);
+    // a legacy binder entry whose only file has the other extension
+    await store.writeRawFile(pid, twin, (await store.db.files.get([pid, own]))!.text);
+    await store.db.files.delete([pid, own]);
+    await openBook();
+    const { meta } = await store.readScene(pid, sceneId);
+    const theirs = serializeSceneFile({ ...meta, title: 'Theirs' }, 'Words only the other device has.\n');
+    await (await otherDevice()).writeRaw(own, theirs);
+    const read = provider.read.bind(provider);
+    vi.spyOn(provider, 'read').mockImplementation(async (r, path) => {
+      const got = await read(r, path);
+      if (path === own) await edit(sceneId, 'Typed here meanwhile.\n');
+      return got;
+    });
+    await pass();
+    await flushPendingSave();
+    vi.mocked(provider.read).mockRestore();
+    await pass();
+    const files = await store.db.files.where('projectId').equals(pid).toArray();
+    const kept = files.some((f) => f.text.includes('Words only the other device has.')) || (await store.listConflicts(pid)).length > 0;
+    expect(kept).toBe(true);
+  });
+});
