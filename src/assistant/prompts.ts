@@ -25,6 +25,8 @@ export const FIX_TEXT = {
     '"find" is the shortest exact piece of the paragraph that holds the mistake: the word, with any punctuation touching it. It must appear exactly once in the paragraph; if it does not, take in a neighbouring word.',
     '"replace" is the same piece, corrected.',
     'Never reword. Never add, remove or reorder words. Never change style, tense, voice, dialect, slang, invented names or words, or misspellings that are deliberate (for example in dialogue).',
+    'Change a real, correctly spelt word only when the sentence is ungrammatical without the change. Never change names, capitalised words, or words with accents or apostrophes, except to add the missing apostrophe in a word like dont.',
+    'Never add or remove a comma, never turn one sentence mark into another, and never change, add or remove quotation marks, dashes, hyphens or ellipses.',
     'Keep the writer’s spelling variety (British or American) and their choice of quotation marks and dashes.',
     'If nothing needs correcting, return an empty list.',
   ].join('\n'),

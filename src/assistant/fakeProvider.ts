@@ -24,7 +24,7 @@ export type FakeStep =
       /** The answer waits for this; an abort meanwhile rejects with AbortError. */
       gate?: Promise<unknown>;
     }
-  | { fail: UnavailableReason; gate?: Promise<unknown> };
+  | { fail: UnavailableReason; retryAfterMs?: number; gate?: Promise<unknown> };
 
 function untilGateOrAbort(gate: Promise<unknown> | undefined, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.reject(abortError());
@@ -65,7 +65,7 @@ export class FakeAssistant implements AssistantProvider {
     if ('fail' in step) {
       const status = statusForReason(step.fail);
       if (status) reportStatus(status);
-      throw new AssistantUnavailable(step.fail);
+      throw new AssistantUnavailable(step.fail, step.retryAfterMs);
     }
     const usage: Usage = { input: 0, cachedRead: 0, cacheWrite: 0, output: 0, ...step.usage };
     addUsage(usage);

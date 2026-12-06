@@ -14,9 +14,12 @@
 //   paragraph changes meanwhile.
 // - No request while the fix switch is off, the book's assistant is off, the tab is hidden or the
 //   assistant status rules it out; never for a paragraph text already checked in this scene.
+//   While Claude is busy or at its limit, one probe request at a time, with a growing wait.
+// - No fix goes in while a sync pass is running (it could pull new text into the scene).
+// - A paste of more than 3 paragraphs is not checked until the writer edits each paragraph.
 import { Extension } from '@tiptap/core';
-import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
-import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
+import type { Transaction } from '@tiptap/pm/state';
+import type { EditorView } from '@tiptap/pm/view';
 import { closeHistory } from '@tiptap/pm/history';
 import type { Node as PmNode } from '@tiptap/pm/model';
 import { getAssistant } from '../assistant/claudeProvider';
@@ -32,14 +35,25 @@ import {
   setSceneFixes,
   setSceneNotice,
   type FixItem,
-  type FixKind,
 } from '../assistant/assistantStore';
-import { charOps, isFixAnswer, isWordChar, placeOf, planFixes, type CharOp, type PlannedFix } from './fixGuard';
+import { charOps, isFixAnswer, isWordChar, placeOf, planFixes, type PlannedFix } from './fixGuard';
+import { applyOps, itemsKey, itemsPlugin, ownKey, wordAt, type Item, type ItemsMeta } from './fixItems';
+import { onPassDone, syncPassRunning } from '../sync/syncScheduler';
 
 export interface FixOptions {
   projectId: string;
   sceneId: string;
+  /** Story-bible names and aliases, never changed by a fix. None until the story bible exists. */
+  names?: () => readonly string[];
 }
+
+export { CHANGED_TEXT } from '../assistant/assistantStore';
+
+/** Statuses in which only one probe request at a time is made, with a growing wait. */
+const DEGRADED: ReadonlySet<AssistantStatus> = new Set(['overloaded', 'rate-limit']);
+
+/** A paste adding more paragraphs than this is not checked until the writer edits it. */
+const PASTE_CHECK_LIMIT = 3;
 
 /** Said in the panel, once, when a paragraph is skipped for its length. */
 export const TOO_LONG_NOTICE = 'A paragraph in this scene is too long to check for slips, so Claude has left it as it is.';
@@ -68,73 +82,6 @@ export const FIX_SCHEMA = {
   },
 } as const;
 
-// ---- Fixes in the text: underlined, listed, mapped through every transaction -------------------
-
-interface Item {
-  id: string;
-  /** The range holding `after` (applied) or `before` (suggested). */
-  from: number;
-  to: number;
-  before: string;
-  after: string;
-  kind: FixKind;
-  status: 'applied' | 'suggested';
-}
-
-interface ItemsState {
-  items: Item[];
-  /** Items the last transaction took away (with positions in its resulting document); `undone` when the text went back to `before`. */
-  removed: Array<{ item: Item; undone: boolean }>;
-  decorations: DecorationSet;
-}
-
-interface ItemsMeta {
-  add?: Item[];
-  remove?: string[];
-  /** A suggestion accepted: its new range, in the transaction's resulting document. */
-  accept?: { id: string; from: number; to: number };
-}
-
-const itemsKey = new PluginKey<ItemsState>('inkcompleteFixItems');
-/** Marks a transaction made by this plugin to put a fix in (not typing). */
-const ownKey = new PluginKey('inkcompleteFixOwn');
-
-/** Holds the fixes in the text, and runs `start` with the editor view once it exists. */
-function itemsPlugin(start: (view: EditorView) => { destroy(): void }): Plugin<ItemsState> {
-  return new Plugin<ItemsState>({
-    key: itemsKey,
-    view: start,
-    state: {
-      init: () => ({ items: [], removed: [], decorations: DecorationSet.empty }),
-      apply(tr, prev, _old, state) {
-        const meta = tr.getMeta(itemsKey) as ItemsMeta | undefined;
-        if (!tr.docChanged && !meta) return prev.removed.length ? { ...prev, removed: [] } : prev;
-        const items: Item[] = [];
-        const removed: ItemsState['removed'] = [];
-        for (const it of prev.items) {
-          if (meta?.remove?.includes(it.id)) continue;
-          let next: Item = { ...it, from: tr.mapping.map(it.from, 1), to: tr.mapping.map(it.to, -1) };
-          if (meta?.accept?.id === it.id) next = { ...next, from: meta.accept.from, to: meta.accept.to, status: 'applied' };
-          const text = next.from <= next.to ? state.doc.textBetween(next.from, next.to) : null;
-          if (text === (next.status === 'applied' ? next.after : next.before)) items.push(next);
-          else removed.push({ item: next, undone: it.status === 'applied' && text === it.before });
-        }
-        items.push(...(meta?.add ?? []));
-        const decorations = DecorationSet.create(
-          state.doc,
-          items
-            .filter((i) => i.from < i.to)
-            .map((i) => Decoration.inline(i.from, i.to, { class: i.status === 'applied' ? 'fix-applied' : 'fix-suggested' })),
-        );
-        return { items, removed, decorations };
-      },
-    },
-    props: {
-      decorations: (state) => itemsKey.getState(state)?.decorations,
-    },
-  });
-}
-
 // ---- Per scene, for this session: what has been checked and what the writer turned down ---------
 
 const checkedTexts = new Map<string, Set<string>>();
@@ -145,6 +92,13 @@ const memo = (m: Map<string, Set<string>>, key: string): Set<string> => {
   return set;
 };
 const declineKey = (before: string, after: string, place: string) => `${before}\u0000${after}\u0000${place}`;
+/** Per scene, at most this many remembered texts; the oldest go first. */
+const MEMORY_LIMIT = 500;
+function remember(set: Set<string>, value: string): void {
+  set.delete(value);
+  set.add(value);
+  if (set.size > MEMORY_LIMIT) set.delete(set.values().next().value!);
+}
 
 export function resetFixMemoryForTests(): void {
   checkedTexts.clear();
@@ -158,7 +112,7 @@ interface Para {
   pos: number;
   /** When it may be checked; null while a request is out. */
   due: number | null;
-  request: { abort: AbortController; text: string } | null;
+  request: { abort: AbortController; text: string; backoffAtStart: number | null } | null;
 }
 
 /** An answer waiting for a safe moment to go into the text. */
@@ -168,6 +122,8 @@ interface Waiting {
   text: string;
   fixes: PlannedFix[];
   mode: 'on' | 'ask';
+  /** When the answer came: a fix held longer than FIX_LIMITS.holdMs is dropped. */
+  arrived: number;
 }
 
 let nextId = 0;
@@ -223,6 +179,9 @@ export class FixController {
   private readonly checked: Set<string>;
   private readonly declined: Set<string>;
   private readonly stops: Array<() => void> = [];
+  /** While Claude is busy or at its limit: the current wait between probes, and when the next may go. */
+  private backoffMs: number | null = null;
+  private probeAt = 0;
 
   constructor(
     private readonly view: EditorView,
@@ -236,8 +195,11 @@ export class FixController {
       registerFixActions(opts.sceneId, { undo: (id) => this.undo(id), accept: (id) => this.accept(id) }),
       subscribeAssistantStatus((status) => {
         if (status === 'off') this.dropAll();
+        if (status === 'ok') this.resetBackoff();
         this.schedule();
       }),
+      // A pass has ended (`running` is cleared just after the listeners): held fixes may go in.
+      onPassDone(() => void setTimeout(() => this.queueFlush(), 0)),
       subscribeSettings(() => {
         if (this.mode() === 'off') this.dropAll();
       }),
@@ -266,6 +228,15 @@ export class FixController {
     return s.assistant.fix;
   }
 
+  private degraded(): boolean {
+    return DEGRADED.has(getAssistantStatus());
+  }
+
+  private resetBackoff(): void {
+    this.backoffMs = null;
+    this.probeAt = 0;
+  }
+
   private blocked(): boolean {
     return document.visibilityState === 'hidden' || !MAY_ASK.has(getAssistantStatus());
   }
@@ -290,7 +261,12 @@ export class FixController {
       if (tr.getMeta(ownKey)) continue;
       const touched = touchedParagraphs(tr);
       this.waiting = this.waiting.filter((w) => !touched.includes(w.pos));
-      if (this.mode() !== 'off') for (const pos of touched) this.touch(pos);
+      const pasted = tr.getMeta('paste') === true || tr.getMeta('uiEvent') === 'paste';
+      if (pasted && touched.length > PASTE_CHECK_LIMIT) {
+        // Checked only once the writer edits each of them.
+        for (const p of this.paras.filter((q) => touched.includes(q.pos))) this.cancel(p);
+        this.paras = this.paras.filter((q) => !touched.includes(q.pos));
+      } else if (this.mode() !== 'off') for (const pos of touched) this.touch(pos);
     }
     this.mergeParas();
     this.noteUndone();
@@ -330,10 +306,9 @@ export class FixController {
     this.paras = [...byPos.values()];
   }
 
-  /** A fix the writer undid (Ctrl/Cmd+Z) is not offered again in this scene. */
+  /** A fix the writer undid (Ctrl/Cmd+Z) is not offered again in that place. */
   private noteUndone(): void {
-    const state = itemsKey.getState(this.view.state);
-    for (const { item, undone } of state?.removed ?? []) if (undone) this.decline(item);
+    for (const item of itemsKey.getState(this.view.state)?.undone ?? []) this.decline(item);
   }
 
   private published = '[]';
@@ -341,7 +316,7 @@ export class FixController {
   /** Tells the panel, only when what it lists changed (not on every keystroke). */
   private publish(): void {
     const items = itemsKey.getState(this.view.state)?.items ?? [];
-    const shown: FixItem[] = items.map(({ id, before, after, kind, status }) => ({ id, before, after, kind, status }));
+    const shown: FixItem[] = items.map(({ id, before, after, kind, status, changed }) => ({ id, before, after, kind, status, changed }));
     const key = JSON.stringify(shown);
     if (key === this.published) return;
     this.published = key;
@@ -355,10 +330,12 @@ export class FixController {
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
     if (this.blocked()) return; // visibilitychange and status changes call back here
-    if (this.inFlight >= FIX_LIMITS.inFlight) return; // each answer calls back here
+    const degraded = this.degraded();
+    if (this.inFlight >= (degraded ? 1 : FIX_LIMITS.inFlight)) return; // each answer calls back here
     const due = this.paras.filter((p) => !p.request && p.due !== null).map((p) => p.due!);
     if (due.length === 0) return;
-    this.timer = setTimeout(() => this.run(), Math.max(0, Math.min(...due) - Date.now()));
+    const at = Math.max(Math.min(...due), degraded ? this.probeAt : 0);
+    this.timer = setTimeout(() => this.run(), Math.max(0, at - Date.now()));
   }
 
   private run(): void {
@@ -367,8 +344,12 @@ export class FixController {
     if (this.mode() === 'off') return this.dropAll();
     if (this.blocked()) return;
     const now = Date.now();
+    // Busy or at the limit: one probe at a time, once the wait is over.
+    const degraded = this.degraded();
+    if (degraded && now < this.probeAt) return this.schedule();
+    const limit = degraded ? 1 : FIX_LIMITS.inFlight;
     for (const para of [...this.paras]) {
-      if (this.inFlight >= FIX_LIMITS.inFlight) break;
+      if (this.inFlight >= limit) break;
       if (!para.request && para.due !== null && para.due <= now) this.check(para);
     }
     this.schedule();
@@ -385,14 +366,14 @@ export class FixController {
     if (!node || text.trim().length < FIX_LIMITS.minChars || this.checked.has(text)) return this.forget(para);
     if (this.paras.some((p) => p.request?.text === text)) return this.forget(para);
     if (text.length > FIX_LIMITS.maxChars) {
-      this.checked.add(text);
+      remember(this.checked, text);
       this.noteTooLong();
       return this.forget(para);
     }
     const abort = new AbortController();
-    para.request = { abort, text };
+    para.request = { abort, text, backoffAtStart: this.backoffMs };
     para.due = null;
-    this.checked.add(text);
+    remember(this.checked, text);
     this.inFlight++;
     const index = doc.resolve(para.pos).index(0);
     const neighbour = (i: number) => (i >= 0 && i < doc.childCount ? doc.child(i).textContent.trim() : '');
@@ -414,6 +395,8 @@ export class FixController {
         volatile,
         schema: FIX_SCHEMA,
         maxTokens: FIX_LIMITS.maxTokens,
+        // The controller tries again itself (one probe, growing waits); a late fix is worth little.
+        maxRetries: 0,
         signal: abort.signal,
       });
     } catch (e) {
@@ -438,6 +421,7 @@ export class FixController {
   private answered(para: Para, abort: AbortController, text: string, value: unknown): void {
     if (!this.current(para, abort)) return;
     this.forget(para);
+    this.resetBackoff();
     if (!isFixAnswer(value)) return;
     const mode = this.mode();
     if (mode === 'off') return;
@@ -447,22 +431,31 @@ export class FixController {
       this.touch(para.pos);
       return;
     }
-    const fixes = planFixes(text, value.fixes, (b, a, place) => this.declined.has(declineKey(b, a, place)));
+    const fixes = planFixes(text, value.fixes, {
+      declined: (b, a, place) => this.declined.has(declineKey(b, a, place)),
+      names: this.opts.names?.() ?? [],
+    }).filter((fix) => !this.overlapsItem(para.pos, fix));
     if (fixes.length === 0) return;
-    this.waiting.push({ pos: para.pos, text, fixes, mode });
+    this.waiting.push({ pos: para.pos, text, fixes, mode, arrived: Date.now() });
     this.flush();
   }
 
   private failed(para: Para, abort: AbortController, text: string, error: unknown): void {
     if (!this.current(para, abort)) return;
+    const backoffAtStart = para.request!.backoffAtStart;
     para.request = null;
     if (error instanceof AssistantUnavailable) {
       if (error.reason === 'too-long') this.noteTooLong();
       else if (statusForReason(error.reason)) {
         // Claude could not be asked (busy, limit, key, connection): the paragraph was not checked.
+        // It waits in the queue; busy or limit: the next probe waits (Retry-After, else 30 s doubling).
         this.checked.delete(text);
-        const later = error.reason === 'overloaded' || error.reason === 'rate-limit';
-        para.due = Date.now() + (later ? TIMINGS.fixRetryMs : 0);
+        para.due = Date.now();
+        // Requests already out when Claude first said so do not make the wait grow.
+        if ((error.reason === 'overloaded' || error.reason === 'rate-limit') && this.backoffMs === backoffAtStart) {
+          this.backoffMs = this.backoffMs === null ? TIMINGS.fixRetryMs : Math.min(this.backoffMs * 2, TIMINGS.fixRetryMaxMs);
+          this.probeAt = Date.now() + (error.retryAfterMs ?? this.backoffMs);
+        }
         return;
       }
     }
@@ -518,12 +511,19 @@ export class FixController {
           this.waiting = this.waiting.filter((w) => w !== group);
           continue;
         }
+        if (group.mode === 'on' && Date.now() - group.arrived >= FIX_LIMITS.holdMs) {
+          this.waiting = this.waiting.filter((w) => w !== group);
+          continue;
+        }
         if (group.mode === 'ask') {
           this.suggest(group);
           suggested.push(...group.fixes);
           this.waiting = this.waiting.filter((w) => w !== group);
           continue;
         }
+        // A pass may pull new text into this scene: putting a fix in now would look like the
+        // writer's own edit and could make a conflict. onPassDone flushes again.
+        if (syncPassRunning(this.opts.projectId)) continue;
         const caret = this.caretSpan(group.pos, node);
         const kept: PlannedFix[] = [];
         // Last first, so the fixes before keep their offsets.
@@ -536,7 +536,7 @@ export class FixController {
           said.push(fix);
           for (const k of kept) shift(k, delta);
           group.text = paragraphAt(this.view.state.doc, group.pos)?.textContent ?? '';
-          this.checked.add(group.text);
+          remember(this.checked, group.text);
         }
         group.fixes = kept;
         if (kept.length === 0) this.waiting = this.waiting.filter((w) => w !== group);
@@ -562,6 +562,7 @@ export class FixController {
       after: fix.after,
       kind: fix.kind,
       status: 'applied',
+      changed: false,
     };
     tr.setMeta(itemsKey, { add: [item] } satisfies ItemsMeta).setMeta(ownKey, true);
     view.dispatch(closeHistory(tr));
@@ -579,6 +580,7 @@ export class FixController {
       after: fix.after,
       kind: fix.kind,
       status: 'suggested',
+      changed: false,
     }));
     const view = this.view;
     view.dispatch(view.state.tr.setMeta(itemsKey, { add: items } satisfies ItemsMeta).setMeta('addToHistory', false));
@@ -590,48 +592,58 @@ export class FixController {
     const pos = startOfParagraph(doc, item.from);
     const text = paragraphAt(doc, pos)?.textContent ?? '';
     const offset = item.from - pos - 1;
-    this.declined.add(declineKey(item.before, item.after, placeOf(text, offset, offset + item.before.length)));
+    remember(this.declined, declineKey(item.before, item.after, placeOf(text, offset, offset + item.before.length)));
+  }
+
+  /** Whether a planned fix in the paragraph at `pos` overlaps a fix already listed there. */
+  private overlapsItem(pos: number, fix: PlannedFix): boolean {
+    const from = pos + 1 + fix.start;
+    const to = pos + 1 + fix.end;
+    return (itemsKey.getState(this.view.state)?.items ?? []).some((i) => i.from <= to && from <= i.to);
   }
 
   private item(id: string): Item | null {
     return itemsKey.getState(this.view.state)?.items.find((i) => i.id === id) ?? null;
   }
 
-  /** Panel Undo: the inverse change, only while the fixed text is still there; or dismisses a suggestion. */
+  /**
+   * Panel Undo: the inverse change, only while the whole tracked word is still exactly the fixed
+   * word; otherwise nothing (the row says the text has changed). For a suggestion: dismisses it.
+   */
   undo(id: string): void {
     const it = this.item(id);
     if (!it || this.destroyed) return;
     const view = this.view;
-    const tr = view.state.tr.setMeta(itemsKey, { remove: [id] } satisfies ItemsMeta);
-    if (it.status === 'applied' && tr.doc.textBetween(it.from, it.to) === it.after) {
-      applyOps(tr, it.from, charOps(it.after, it.before));
-      view.dispatch(closeHistory(tr));
-      view.dispatch(closeHistory(view.state.tr));
-      this.decline({ ...it, to: it.from + it.before.length });
-    } else {
-      if (it.status === 'suggested') this.decline(it);
-      view.dispatch(tr.setMeta('addToHistory', false));
+    if (it.status === 'suggested') {
+      if (!it.changed) this.decline(it);
+      view.dispatch(view.state.tr.setMeta(itemsKey, { remove: [id] } satisfies ItemsMeta).setMeta('addToHistory', false));
+      return;
     }
+    const word = wordAt(view.state.doc, it.from, it.to);
+    if (it.changed || word?.text !== it.after) return;
+    const tr = view.state.tr.setMeta(itemsKey, { remove: [id] } satisfies ItemsMeta);
+    applyOps(tr, word.from, charOps(it.after, it.before));
+    view.dispatch(closeHistory(tr));
+    view.dispatch(closeHistory(view.state.tr));
+    this.decline({ ...it, from: word.from, to: word.from + it.before.length });
   }
 
-  /** Panel Accept: puts a suggested fix in, only while the text it was about is still there. */
+  /** Panel Accept: puts a suggested fix in, only while the whole tracked word is still the original. */
   accept(id: string): void {
     const it = this.item(id);
     if (!it || it.status !== 'suggested' || this.destroyed) return;
     const view = this.view;
-    if (view.state.doc.textBetween(it.from, it.to) !== it.before) {
-      view.dispatch(view.state.tr.setMeta(itemsKey, { remove: [id] } satisfies ItemsMeta).setMeta('addToHistory', false));
-      return;
-    }
+    const word = wordAt(view.state.doc, it.from, it.to);
+    if (it.changed || word?.text !== it.before) return;
     const tr = view.state.tr;
-    applyOps(tr, it.from, charOps(it.before, it.after));
-    tr.setMeta(itemsKey, { accept: { id, from: it.from, to: it.from + it.after.length } } satisfies ItemsMeta).setMeta(ownKey, true);
+    applyOps(tr, word.from, charOps(it.before, it.after));
+    tr.setMeta(itemsKey, { accept: { id, from: word.from, to: word.from + it.after.length } } satisfies ItemsMeta).setMeta(ownKey, true);
     view.dispatch(closeHistory(tr));
     view.dispatch(closeHistory(view.state.tr));
     // Checked already, unless a request about the paragraph is out or waiting (it will see the change).
-    const pos = startOfParagraph(view.state.doc, it.from);
+    const pos = startOfParagraph(view.state.doc, word.from);
     const para = paragraphAt(view.state.doc, pos);
-    if (para && !this.paras.some((p) => p.pos === pos)) this.checked.add(para.textContent);
+    if (para && !this.paras.some((p) => p.pos === pos)) remember(this.checked, para.textContent);
   }
 }
 
@@ -639,25 +651,6 @@ function shift(fix: PlannedFix, delta: number): void {
   fix.start += delta;
   fix.end += delta;
   fix.ops = fix.ops.map((op) => ({ ...op, at: op.at + delta }));
-}
-
-/**
- * Applies character edits at `base` (the document position of offset 0), last first. A replaced
- * character keeps its own marks; an inserted one takes the marks of the character before it.
- */
-function applyOps(tr: Transaction, base: number, ops: CharOp[]): void {
-  const schema = tr.doc.type.schema;
-  for (const op of [...ops].reverse()) {
-    const pos = base + op.at;
-    if (op.remove) {
-      const marks = tr.doc.nodeAt(pos)?.marks ?? [];
-      if (op.insert) tr.replaceWith(pos, pos + 1, schema.text(op.insert, marks));
-      else tr.delete(pos, pos + 1);
-    } else {
-      const marks = (op.at > 0 ? tr.doc.nodeAt(pos - 1) : tr.doc.nodeAt(pos))?.marks ?? [];
-      tr.insert(pos, schema.text(op.insert, marks));
-    }
-  }
 }
 
 const quoted = (f: { before: string; after: string }) => `“${f.before}” to “${f.after}”`;
@@ -675,7 +668,7 @@ function suggestedText(fixes: Array<{ before: string; after: string }>): string 
 /** The TipTap extension: one controller per editor (and so per open scene). */
 export const FixAsYouType = Extension.create<FixOptions, { controller: FixController | null }>({
   name: 'fixAsYouType',
-  addOptions: () => ({ projectId: '', sceneId: '' }),
+  addOptions: () => ({ projectId: '', sceneId: '', names: () => [] }),
   addStorage: () => ({ controller: null }),
   addProseMirrorPlugins() {
     // Started with the view, so not a keystroke is missed (TipTap's onCreate comes later).

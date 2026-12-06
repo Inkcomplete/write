@@ -7,7 +7,7 @@ import Text from '@tiptap/extension-text';
 import Bold from '@tiptap/extension-bold';
 import Italic from '@tiptap/extension-italic';
 import History from '@tiptap/extension-history';
-import { FixAsYouType, TOO_LONG_NOTICE, resetFixMemoryForTests } from './fixPlugin';
+import { CHANGED_TEXT, FixAsYouType, TOO_LONG_NOTICE, resetFixMemoryForTests } from './fixPlugin';
 import { FakeAssistant } from '../assistant/fakeProvider';
 import { setAssistant } from '../assistant/claudeProvider';
 import { getAssistantStatus, resetAssistantStatusForTests, setAssistantStatus } from '../assistant/status';
@@ -15,6 +15,16 @@ import { getFixActions, getSceneAssist, resetAssistantStoreForTests, getAnnounce
 import { resetSettingsForTests, saveSettings } from '../settings/settings';
 import { FIX_LIMITS, TIMINGS } from '../assistant/defaults';
 import { AssistantUnavailable, abortError, type AssistantProvider, type AssistantResult } from '../assistant/types';
+
+// The sync scheduler, as far as the fix plugin asks: whether a pass is running, and when one ends.
+const sync = vi.hoisted(() => ({ running: false, listeners: new Set<() => void>() }));
+vi.mock('../sync/syncScheduler', () => ({
+  syncPassRunning: () => sync.running,
+  onPassDone: (l: () => void) => {
+    sync.listeners.add(l);
+    return () => sync.listeners.delete(l);
+  },
+}));
 
 const PID = 'book-1';
 const SID = 'scene-1';
@@ -41,6 +51,8 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  sync.running = false;
+  sync.listeners.clear();
   for (const e of editors) if (!e.isDestroyed) e.destroy();
   editors = [];
   setAssistant(null);
@@ -566,5 +578,236 @@ describe('fix as you type', () => {
     typeEnd(editor, 0, ' x');
     await idle();
     expect(texts(editor)).toEqual(['teh cat Start. x']);
+  });
+});
+
+describe('fix round 1', () => {
+  // C-1: a fix is tracked by its whole word.
+  it('Ctrl/Cmd+Z of a fix that removed a letter at the end of a word marks it undone; panel Undo then writes nothing', async () => {
+    const editor = makeEditor('<p>Start.</p>');
+    fake.script(answer(['untill', 'until']));
+    typeAt(editor, 0, 0, 'Wait untill dawn. ');
+    await idle();
+    expect(texts(editor)).toEqual(['Wait until dawn. Start.']);
+    const id = getSceneAssist(SID).fixes[0]!.id;
+    editor.commands.undo();
+    expect(texts(editor)).toEqual(['Wait untill dawn. Start.']);
+    expect(getSceneAssist(SID).fixes).toEqual([]);
+    expect(editor.view.dom.querySelectorAll('.fix-applied')).toHaveLength(0);
+    getFixActions(SID)!.undo(id);
+    expect(texts(editor)).toEqual(['Wait untill dawn. Start.']);
+  });
+
+  it('a fix undone with Ctrl/Cmd+Z is not applied again after an edit elsewhere in the paragraph', async () => {
+    const editor = makeEditor('<p>Start.</p>');
+    fake.script(answer(['untill', 'until']), answer(['untill', 'until']));
+    typeAt(editor, 0, 0, 'Wait untill dawn. ');
+    await idle();
+    editor.commands.undo();
+    typeEnd(editor, 0, ' More.');
+    await idle();
+    expect(fake.requests).toHaveLength(2);
+    expect(texts(editor)).toEqual(['Wait untill dawn. Start. More.']);
+    expect(getSceneAssist(SID).fixes).toEqual([]);
+  });
+
+  it('when the word changed after the fix, panel Undo changes nothing and the row says so', async () => {
+    const editor = makeEditor('<p>Start.</p>');
+    fake.script(answer(['teh', 'the']));
+    typeAt(editor, 0, 0, 'teh cat ');
+    await idle();
+    expect(texts(editor)).toEqual(['the cat Start.']);
+    typeAt(editor, 0, 3, 're'); // "there"
+    const [row] = getSceneAssist(SID).fixes;
+    expect(row).toMatchObject({ before: 'teh', after: 'the', changed: true });
+    expect(CHANGED_TEXT).toBe('This text has changed since the fix.');
+    getFixActions(SID)!.undo(row!.id);
+    expect(texts(editor)).toEqual(['there cat Start.']);
+    expect(editor.view.dom.querySelectorAll('.fix-applied')).toHaveLength(0);
+    // Typed back to the fixed word: the fix is whole again.
+    const p = paraStart(editor, 0) + 1;
+    editor.view.dispatch(editor.state.tr.delete(p + 3, p + 5));
+    expect(getSceneAssist(SID).fixes[0]).toMatchObject({ changed: false });
+    getFixActions(SID)!.undo(row!.id);
+    expect(texts(editor)).toEqual(['teh cat Start.']);
+  });
+
+  // Ruling 2: the caret never moves because a fix landed.
+  it('a fix landing before the caret in its paragraph leaves the caret where it was: the next "." goes there', async () => {
+    const editor = makeEditor('<p>Start.</p><p>Other words.</p>');
+    fake.script(answer(['untill', 'until']));
+    typeAt(editor, 0, 0, 'Wait untill dawn and then');
+    // The caret sits after "then", in the middle of the paragraph.
+    await idle();
+    expect(texts(editor)[0]).toBe('Wait until dawn and thenStart.');
+    editor.view.dispatch(editor.state.tr.insertText('.'));
+    expect(texts(editor)[0]).toBe('Wait until dawn and then.Start.');
+  });
+
+  it('a fix landing in another paragraph leaves the caret where it was', async () => {
+    const editor = makeEditor('<p>One.</p><p>Two words here.</p>');
+    fake.script(answer(['untill', 'until']));
+    typeAt(editor, 0, 0, 'Wait untill dawn ');
+    const p1 = paraStart(editor, 1) + 1;
+    editor.commands.setTextSelection(p1 + 3); // after "Two"
+    await idle();
+    expect(texts(editor)).toEqual(['Wait until dawn One.', 'Two words here.']);
+    editor.view.dispatch(editor.state.tr.insertText('.'));
+    expect(texts(editor)).toEqual(['Wait until dawn One.', 'Two. words here.']);
+  });
+
+  // Ruling 4: no SDK retries; one probe at a time while Claude is busy or at its limit.
+  it('fix requests ask the SDK not to retry by itself', async () => {
+    const editor = makeEditor('<p>Start.</p>');
+    fake.script(answer());
+    typeAt(editor, 0, 0, 'teh cat ');
+    await idle();
+    expect(fake.requests[0]!.maxRetries).toBe(0);
+  });
+
+  // Ruling 3: the prompt keeps real words unless the sentence is ungrammatical without the change.
+  it('tells Claude to change a real word only when the sentence is ungrammatical without the change', async () => {
+    const editor = makeEditor('<p>Start.</p>');
+    fake.script(answer());
+    typeAt(editor, 0, 0, 'teh cat ');
+    await idle();
+    const sent = fake.requests[0]!.instructions;
+    expect(sent).toMatch(/real, correctly spelt word only when the sentence is ungrammatical without the change/);
+    expect(sent).toMatch(/Never add or remove a comma/);
+  });
+
+  it('while busy, one probe at a time: 30 s, then doubling; a success lets the queue go again', async () => {
+    const editor = makeEditor('<p>A.</p><p>B.</p><p>C.</p>');
+    fake.script({ fail: 'overloaded' }, { fail: 'overloaded' }, { fail: 'overloaded' }, answer(), answer(), answer());
+    for (let i = 0; i < 3; i++) typeEnd(editor, i, ' words here');
+    await idle();
+    expect(fake.requests).toHaveLength(2); // both out before Claude said it was busy
+    expect(getAssistantStatus()).toBe('overloaded');
+    await vi.advanceTimersByTimeAsync(TIMINGS.fixRetryMs - 1);
+    expect(fake.requests).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.requests).toHaveLength(3); // one probe, not one per paragraph
+    await vi.advanceTimersByTimeAsync(2 * TIMINGS.fixRetryMs - 1);
+    expect(fake.requests).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.requests).toHaveLength(4); // the probe succeeds
+    expect(getAssistantStatus()).toBe('ok');
+    // (A zero wait set during a fake-timer tick runs 1 ms later.)
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.requests).toHaveLength(6); // the rest of the queue, at once
+  });
+
+  it('the wait between probes stops growing at 10 minutes', async () => {
+    const editor = makeEditor('<p>A.</p>');
+    fake.script(...Array.from({ length: 7 }, () => ({ fail: 'rate-limit' as const })));
+    typeEnd(editor, 0, ' words here');
+    await idle();
+    // 30 s, 60 s, 120 s, 240 s, 480 s, then 600 s (capped), 600 s.
+    for (const wait of [30, 60, 120, 240, 480, 600]) await vi.advanceTimersByTimeAsync(wait * 1000);
+    expect(fake.requests).toHaveLength(7);
+    expect(TIMINGS.fixRetryMaxMs).toBe(600_000);
+  });
+
+  it('honours the Retry-After the API gave', async () => {
+    const editor = makeEditor('<p>A.</p>');
+    fake.script({ fail: 'rate-limit', retryAfterMs: 5_000 }, answer());
+    typeEnd(editor, 0, ' words here');
+    await idle();
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(fake.requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.requests).toHaveLength(2);
+  });
+
+  // Ruling 5: a large paste is not checked until the writer edits it.
+  it('a paste of more than 3 paragraphs is not checked; a pasted paragraph is checked once the writer edits it', async () => {
+    const editor = makeEditor('<p>Start.</p>');
+    fake.script(answer(['teh', 'the']));
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    editor.view.pasteHTML(
+      '<p>teh one here</p><p>teh two here</p><p>teh three here</p><p>teh four here</p>',
+      new Event('paste') as ClipboardEvent,
+    );
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fake.requests).toHaveLength(0);
+    typeEnd(editor, 2, '!');
+    caretToEnd(editor);
+    await idle();
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0]!.volatile).toContain('Paragraph to check:\nteh three here!');
+  });
+
+  it('a small paste (up to 3 paragraphs) is checked like typing', async () => {
+    const editor = makeEditor('<p>Start.</p>');
+    fake.script(answer(), answer());
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    editor.view.pasteHTML('<p>one two</p><p>three four</p>', new Event('paste') as ClipboardEvent);
+    await idle();
+    expect(fake.requests.length).toBeGreaterThan(0);
+  });
+
+  // Ruling 6.
+  it('"ask" mode never lists the same suggestion twice', async () => {
+    await setFix('ask');
+    const editor = makeEditor('<p>Start.</p>');
+    fake.script(answer(['teh', 'the']), answer(['teh', 'the']));
+    typeAt(editor, 0, 0, 'teh cat ');
+    await idle();
+    typeEnd(editor, 0, ' More.');
+    await idle();
+    expect(fake.requests).toHaveLength(2);
+    expect(getSceneAssist(SID).fixes).toHaveLength(1);
+  });
+
+  it('a suggestion whose word changed offers nothing and says so', async () => {
+    await setFix('ask');
+    const editor = makeEditor('<p>Start.</p>');
+    fake.script(answer(['teh', 'the']));
+    typeAt(editor, 0, 0, 'teh cat ');
+    await idle();
+    typeAt(editor, 0, 3, 'n'); // "tehn"
+    const [row] = getSceneAssist(SID).fixes;
+    expect(row).toMatchObject({ changed: true });
+    getFixActions(SID)!.accept(row!.id);
+    expect(texts(editor)[0]).toBe('tehn cat Start.');
+  });
+
+  it('no fix goes in while a sync pass is running; it goes in when the pass ends', async () => {
+    const editor = makeEditor('<p>Start.</p>');
+    fake.script(answer(['teh', 'the']));
+    typeAt(editor, 0, 0, 'teh cat ');
+    sync.running = true;
+    await idle();
+    expect(texts(editor)).toEqual(['teh cat Start.']);
+    sync.running = false;
+    for (const l of sync.listeners) l();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(texts(editor)).toEqual(['the cat Start.']);
+  });
+
+  it('a fix held for the caret is dropped after two minutes', async () => {
+    const editor = makeEditor('<p>Start.</p>');
+    fake.script(answer(['teh', 'the']));
+    typeEnd(editor, 0, ' teh');
+    await idle();
+    await vi.advanceTimersByTimeAsync(FIX_LIMITS.holdMs);
+    editor.commands.setTextSelection(2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(texts(editor)).toEqual(['Start. teh']);
+  });
+
+  it('passes story-bible names to the guard', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const editor = new Editor({
+      element,
+      extensions: [Document, Paragraph, Text, History, FixAsYouType.configure({ projectId: PID, sceneId: SID, names: () => ['thorne'] })],
+      content: '<p>Start.</p>',
+    });
+    editors.push(editor);
+    fake.script(answer(['thorne', 'thorn']));
+    typeAt(editor, 0, 0, 'the thorne grew ');
+    await idle();
+    expect(texts(editor)).toEqual(['the thorne grew Start.']);
   });
 });

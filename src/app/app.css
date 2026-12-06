@@ -530,6 +530,7 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .fix-change del { color: var(--muted); }
 .fix-change ins { text-decoration: none; font-weight: 600; }
 .fix-actions { display: flex; gap: 6px; }
+.fix-changed { flex-basis: 100%; font-size: 0.9em; }
 /* A fix in the text: a quiet dotted underline; a suggestion waiting for Accept: a wavy one. */
 .manuscript .fix-applied { text-decoration: underline dotted var(--accent); text-underline-offset: 3px; }
 .manuscript .fix-suggested { text-decoration: underline wavy var(--accent); text-underline-offset: 3px; }

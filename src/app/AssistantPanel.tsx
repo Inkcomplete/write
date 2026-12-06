@@ -18,7 +18,7 @@ import {
 import { useSettings, useSettingsReady } from '../settings/settings';
 import { PENDING_TEXT, getVault, subscribeVault, useVault } from '../vault/vault';
 import { TIMINGS } from '../assistant/defaults';
-import { getFixActions, useAnnouncement, useSceneAssist, type FixItem } from '../assistant/assistantStore';
+import { CHANGED_TEXT, getFixActions, useAnnouncement, useSceneAssist, type FixItem } from '../assistant/assistantStore';
 
 /** Announced when the assistant can work again after being idle. */
 const BACK_ON = 'The assistant is back on.';
@@ -232,19 +232,22 @@ export function FixesSection({
                 <ins>{f.after}</ins>
                 {f.status === 'suggested' && <span className="muted"> (suggested)</span>}
               </span>
+              {f.changed && <span className="fix-changed muted">{CHANGED_TEXT}</span>}
               <span className="fix-actions">
-                {f.status === 'suggested' && (
+                {f.status === 'suggested' && !f.changed && (
                   <button type="button" aria-label={`Accept fix ${fixLabel(f)}`} onClick={() => after(i, () => onAccept(f.id))}>
                     Accept
                   </button>
                 )}
-                <button
-                  type="button"
-                  aria-label={`${f.status === 'suggested' ? 'Dismiss' : 'Undo'} fix ${fixLabel(f)}`}
-                  onClick={() => after(i, () => onUndo(f.id))}
-                >
-                  {f.status === 'suggested' ? 'Dismiss' : 'Undo'}
-                </button>
+                {(f.status === 'suggested' || !f.changed) && (
+                  <button
+                    type="button"
+                    aria-label={`${f.status === 'suggested' ? 'Dismiss' : 'Undo'} fix ${fixLabel(f)}`}
+                    onClick={() => after(i, () => onUndo(f.id))}
+                  >
+                    {f.status === 'suggested' ? 'Dismiss' : 'Undo'}
+                  </button>
+                )}
               </span>
             </li>
           ))}

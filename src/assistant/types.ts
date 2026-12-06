@@ -18,6 +18,8 @@ export interface AssistantRequest {
    */
   schema?: object;
   maxTokens: number;
+  /** How often the SDK may try again by itself; its default when absent. */
+  maxRetries?: number;
   signal: AbortSignal;
 }
 
@@ -71,10 +73,13 @@ const MESSAGES: Record<UnavailableReason, string> = {
  */
 export class AssistantUnavailable extends Error {
   readonly reason: UnavailableReason;
-  constructor(reason: UnavailableReason) {
+  /** How long the API asked to wait before trying again (its Retry-After), if it said. */
+  readonly retryAfterMs?: number;
+  constructor(reason: UnavailableReason, retryAfterMs?: number) {
     super(MESSAGES[reason]);
     this.name = 'AssistantUnavailable';
     this.reason = reason;
+    if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs;
   }
 }
 

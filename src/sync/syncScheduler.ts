@@ -177,6 +177,11 @@ export function onPassDone(listener: PassListener): () => void {
   return () => passListeners.delete(listener);
 }
 
+/** Whether a sync pass is queued or running for this book (it may pull new text into the open scene). */
+export function syncPassRunning(projectId: string): boolean {
+  return session !== null && session.projectId === projectId && !session.stopped && session.running;
+}
+
 /** Resolves once no pass is queued or running. */
 export async function whenSyncIdle(): Promise<void> {
   let seen: Promise<void>;

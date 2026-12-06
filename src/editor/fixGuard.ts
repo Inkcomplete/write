@@ -5,18 +5,27 @@
 // The guard (all deterministic). A proposed fix { find, replace } is dropped unless:
 // - `find` is not empty, differs from `replace`, and appears exactly once in the paragraph;
 // - neither holds a line break or a character outside the basic multilingual plane;
-// - the words are the same apart from at most one (words: split at spaces and punctuation, with
-//   apostrophes ignored), so spaces are added or removed only around punctuation;
-// - a changed word keeps its first letter (any case), or swaps its first two letters, and needs
-//   at most 1 edit if it has up to 4 letters, 2 up to 8, 3 beyond;
 // - digits are unchanged;
-// - the count of sentence ends (runs of . ! ? …) is unchanged, except one may be added where the
-//   fix ends the paragraph;
+// - punctuation is unchanged, except: spaces added or removed next to a mark; a doubled mark
+//   (two of , . ; : ! ?) reduced to one; a full stop added at the very end of the paragraph.
+//   So no comma is added or removed, no sentence mark becomes another, and no quotation mark,
+//   dash, hyphen or ellipsis is changed, added or removed;
+// - runs of spaces not next to a mark are unchanged (words are never split or joined);
+// - the words are the same apart from at most one, and that one:
+//   - holds no apostrophe, unless the fix only adds one between letters (dont -> don't);
+//   - holds no letter outside ASCII, and gains or loses no diacritic;
+//   - is not a story-bible name or alias (case-insensitive), and is not capitalised unless it
+//     starts a sentence;
+//   - changes no letter's case, except a lone i -> I and the first letter of a sentence;
+//   - keeps its first letter, or swaps its first two letters, and needs at most 1 edit if it has
+//     up to 4 letters, 2 up to 8, 3 beyond;
 // - the whole fix needs at most 3 character edits (insert, delete, replace, swap two neighbours);
 // - it does not overlap a fix already taken, and the writer has not undone the same fix in the
 //   same place (between the same two words) before.
 // Then, for the answer as a whole: if the kept fixes together need more than
 // max(3, paragraph length / 10) edits, the answer is discarded.
+// What it cannot catch: a real word swapped for another real word that passes these rules
+// (now -> not, there -> their); see the report for the full list.
 import type { FixKind } from '../assistant/assistantStore';
 
 export type { FixKind };
@@ -50,7 +59,6 @@ const MAX_EDITS_PER_FIX = 3;
 /** A fix's changed core longer than this is no slip; it also bounds the edit-distance table. */
 const MAX_CORE = 64;
 const WORD_CHAR = /[\p{L}\p{N}'’]/u;
-const SENTENCE_END = /[.!?…]+/g;
 const ASTRAL_OR_BREAK = /[\uD800-\uDFFF\r\n\u2028\u2029]/;
 
 export function isFixAnswer(v: unknown): v is { fixes: ProposedFix[] } {
@@ -130,53 +138,128 @@ export function charOps(a: string, b: string): CharOp[] {
   return align(a.slice(p, a.length - s), b.slice(p, b.length - s)).ops.map((op) => ({ ...op, at: op.at + p }));
 }
 
-function words(s: string): string[] {
-  return s
-    .replace(/['’]/g, '')
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .split(/\s+/)
-    .filter(Boolean);
-}
-
 const editsAllowed = (length: number): number => (length <= 4 ? 1 : length <= 8 ? 2 : 3);
 
-/** Whether find → replace keeps the words, apart from one word corrected as a slip. */
-function wordsKept(find: string, replace: string): boolean {
-  const a = words(find);
-  const b = words(replace);
+/** A word: letters and digits, with apostrophes inside it or one at its end ("don't", "goin'"). */
+const WORD = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*['’]?/gu;
+const APOSTROPHE = /['’]/g;
+const HAS_APOSTROPHE = /['’]/;
+const NON_ASCII_LETTER = /[^\x00-\x7F]/;
+/** Marks that may be doubled by a slip and reduced to one. */
+const DOUBLABLE = new Set([',', '.', ';', ':', '!', '?']);
+/** Skipped when looking back for the end of the previous sentence. */
+const BEFORE_SENTENCE = /[\s"'“”‘’«»()[\]]/;
+
+function wordsOf(s: string): Array<{ word: string; at: number }> {
+  return [...s.matchAll(WORD)].map((m) => ({ word: m[0], at: m.index }));
+}
+
+/** Everything that is neither part of a word nor a space: punctuation, quotation marks, dashes. */
+function marksOf(s: string): string {
+  return s.replace(WORD, '').replace(/\s/g, '');
+}
+
+/** The number of runs of spaces, leaving out spaces next to a mark (which a fix may add or remove). */
+function spaceRuns(s: string): number {
+  const masked = s.replace(WORD, (w) => 'a'.repeat(w.length));
+  const kept = masked.replace(/\s+/g, (run, i: number) => {
+    const before = masked[i - 1];
+    const after = masked[i + run.length];
+    const isMark = (c: string | undefined) => c !== undefined && c !== 'a' && !/\s/.test(c);
+    return isMark(before) || isMark(after) ? '' : ' ';
+  });
+  return kept.match(/ /g)?.length ?? 0;
+}
+
+/** Whether the marks of `find` may become those of `replace`. */
+function marksKept(a: string, b: string, endsParagraph: boolean, replace: string): boolean {
+  if (a === b) return true;
+  // A missing full stop at the very end of the paragraph.
+  if (endsParagraph && b === `${a}.` && replace.endsWith('.')) return true;
+  // A doubled mark (not an ellipsis) reduced to one.
+  if (b.length === a.length - 1) {
+    for (let i = 0; i < a.length; i++) {
+      if (a.slice(0, i) + a.slice(i + 1) !== b) continue;
+      const c = a[i]!;
+      let from = i;
+      let to = i;
+      while (from > 0 && a[from - 1] === c) from--;
+      while (to < a.length - 1 && a[to + 1] === c) to++;
+      if (DOUBLABLE.has(c) && to - from === 1) return true;
+    }
+  }
+  return false;
+}
+
+/** Whether the word at `offset` of `text` begins a sentence. */
+function startsSentence(text: string, offset: number): boolean {
+  let j = offset - 1;
+  while (j >= 0 && BEFORE_SENTENCE.test(text[j]!)) j--;
+  return j < 0 || /[.!?…]/.test(text[j]!);
+}
+
+const nameKey = (s: string): string => s.normalize('NFC').toLowerCase();
+
+/** Whether a slip correction may turn word `w` into `v`, where `w` sits at `offset` in `text`. */
+function wordFixAllowed(w: string, v: string, text: string, offset: number, names: ReadonlySet<string>): boolean {
+  if (Math.max(w.length, v.length) > MAX_CORE) return false;
+  if (HAS_APOSTROPHE.test(w)) return false; // "goin'", "don't" are the writer's
+  if (HAS_APOSTROPHE.test(v) && v.replace(APOSTROPHE, '') !== w) return false; // only "dont" → "don't"
+  if (NON_ASCII_LETTER.test(w.replace(APOSTROPHE, '')) || NON_ASCII_LETTER.test(v.replace(APOSTROPHE, ''))) return false;
+  if (names.has(nameKey(w)) || names.has(nameKey(v))) return false;
+  const first = startsSentence(text, offset);
+  if (/\p{Lu}/u.test(w[0]!) && !first) return false; // a name, or a word the writer capitalised
+  const { distance, ops } = align(w, v);
+  const caseOps = ops.filter((op) => op.remove === 1 && op.insert !== w[op.at] && op.insert.toLowerCase() === w[op.at]!.toLowerCase());
+  if (caseOps.length > 0) {
+    const loneI = w === 'i' && v === 'I';
+    const capitalised = first && caseOps.length === 1 && caseOps[0]!.at === 0 && /\p{Lu}/u.test(caseOps[0]!.insert);
+    if (!loneI && !capitalised) return false;
+  }
+  const sameStart = w[0]!.toLowerCase() === v[0]!.toLowerCase();
+  const swappedStart = w.length > 1 && v.length > 1 && w[0]!.toLowerCase() === v[1]!.toLowerCase() && w[1]!.toLowerCase() === v[0]!.toLowerCase();
+  return (sameStart || swappedStart) && distance <= editsAllowed(w.length);
+}
+
+/** Whether find → replace keeps every word but one, and that one is corrected as a slip. */
+function wordsKept(text: string, at: number, find: string, replace: string, names: ReadonlySet<string>): boolean {
+  const a = wordsOf(find);
+  const b = wordsOf(replace);
   if (a.length !== b.length) return false;
-  const changed = a.flatMap((w, i) => (w === b[i] ? [] : [[w, b[i]!] as const]));
+  const changed = a.flatMap((w, i) => (w.word === b[i]!.word ? [] : [[w, b[i]!] as const]));
   if (changed.length === 0) return true;
   if (changed.length > 1) return false;
   const [w, v] = changed[0]!;
-  if (Math.max(w.length, v.length) > MAX_CORE) return false;
-  const sameStart = w[0]!.toLowerCase() === v[0]!.toLowerCase();
-  const swappedStart = w.length > 1 && v.length > 1 && w[0] === v[1] && w[1] === v[0];
-  return (sameStart || swappedStart) && align(w, v).distance <= editsAllowed(w.length);
+  return wordFixAllowed(w.word, v.word, text, at + w.at, names);
 }
 
 const digits = (s: string): string => s.replace(/\D/g, '');
-const sentenceEnds = (s: string): number => s.match(SENTENCE_END)?.length ?? 0;
+
+export interface GuardOptions {
+  /** Whether the writer undid or dismissed this fix in this place before. */
+  declined?: (before: string, after: string, place: string) => boolean;
+  /** Story-bible names and aliases: words equal to one of them (any case) are never changed. */
+  names?: readonly string[];
+}
 
 /**
  * The fixes that pass the guard, located in `text` (the paragraph exactly as sent). Empty if none
  * pass, or if together they would change too much.
  */
-export function planFixes(
-  text: string,
-  proposed: ProposedFix[],
-  declined: (before: string, after: string, place: string) => boolean,
-): PlannedFix[] {
+export function planFixes(text: string, proposed: ProposedFix[], options: GuardOptions = {}): PlannedFix[] {
+  const declined = options.declined ?? (() => false);
+  const names = new Set((options.names ?? []).map(nameKey));
   const taken: Array<PlannedFix & { span: [number, number] }> = [];
   let total = 0;
   for (const { find, replace, kind } of proposed) {
     if (!find || find === replace || ASTRAL_OR_BREAK.test(find) || ASTRAL_OR_BREAK.test(replace)) continue;
     const at = text.indexOf(find);
     if (at < 0 || text.indexOf(find, at + 1) >= 0) continue;
-    if (!wordsKept(find, replace) || digits(find) !== digits(replace)) continue;
+    if (digits(find) !== digits(replace)) continue;
     const endsParagraph = at + find.length === text.length;
-    const addedEnds = sentenceEnds(replace) - sentenceEnds(find);
-    if (addedEnds !== 0 && !(endsParagraph && addedEnds === 1)) continue;
+    if (!marksKept(marksOf(find), marksOf(replace), endsParagraph, replace)) continue;
+    if (spaceRuns(find) !== spaceRuns(replace)) continue;
+    if (!wordsKept(text, at, find, replace, names)) continue;
 
     let p = 0;
     while (p < find.length && p < replace.length && find[p] === replace[p]) p++;
@@ -188,11 +271,9 @@ export function planFixes(
     const { distance, ops } = align(coreA, coreB);
     if (distance === 0 || distance > MAX_EDITS_PER_FIX) continue;
 
-    // The changed span in the paragraph, widened to whole words for showing and underlining.
-    let start = at + p;
-    let end = at + p + coreA.length;
-    while (start > 0 && isWordChar(text[start - 1])) start--;
-    while (end < text.length && isWordChar(text[end])) end++;
+    // The changed span in the paragraph, widened to everything between spaces (the word and the
+    // punctuation touching it): what is shown, underlined and tracked.
+    const { start, end } = widen(text, at + p, at + p + coreA.length);
     const before = text.slice(start, end);
     const after = text.slice(start, at + p) + coreB + text.slice(at + p + coreA.length, end);
     if (declined(before, after, placeOf(text, start, end))) continue;
@@ -204,4 +285,13 @@ export function planFixes(
   }
   if (total > Math.max(MAX_EDITS_PER_FIX, Math.ceil(text.length / 10))) return [];
   return taken.map(({ span: _span, ...f }) => f);
+}
+
+/** [start, end) widened to the nearest spaces (or the ends of `text`) on both sides. */
+export function widen(text: string, start: number, end: number): { start: number; end: number } {
+  let a = start;
+  let b = end;
+  while (a > 0 && !/\s/.test(text[a - 1]!)) a--;
+  while (b < text.length && !/\s/.test(text[b]!)) b++;
+  return { start: a, end: b };
 }

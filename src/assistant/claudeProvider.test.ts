@@ -107,6 +107,15 @@ afterEach(() => vi.restoreAllMocks());
 const sent = () => s.create.mock.calls[0][0];
 
 describe('Claude provider', () => {
+  it('passes a request\'s maxRetries to the SDK, and leaves the SDK default otherwise', async () => {
+    const p = createClaudeProvider(deps);
+    await p.complete(req({ maxRetries: 0 }));
+    await p.complete(req());
+    expect(s.create.mock.calls[0][1]).toMatchObject({ maxRetries: 0 });
+    expect(s.create.mock.calls[1][1]).not.toHaveProperty('maxRetries');
+  });
+
+
   it('builds the request: stable blocks first with one cache breakpoint on the last, volatile after it', async () => {
     await createClaudeProvider(deps).complete(req());
     const p = sent();
@@ -225,6 +234,15 @@ describe('Claude provider', () => {
       await expect(p.complete(req({ schema: { type: 'object' } }))).rejects.toMatchObject({ reason: 'truncated' });
       expect(getUsage()).toMatchObject({ input: 20, output: 14, requests: 2 });
       expect(getAssistantStatus()).toBe('ok');
+    });
+
+    it('passes Retry-After on to the caller, in milliseconds', async () => {
+      s.create.mockRejectedValueOnce(new RateLimitError(429, undefined, 'x', new Headers({ 'retry-after': '42' })));
+      s.create.mockRejectedValueOnce(new OverloadedError(529, undefined, 'x', new Headers()));
+      const p = createClaudeProvider(deps);
+      await expect(p.complete(req())).rejects.toMatchObject({ reason: 'rate-limit', retryAfterMs: 42_000 });
+      const second = (await p.complete(req()).catch((e: unknown) => e)) as AssistantUnavailable;
+      expect(second.retryAfterMs).toBeUndefined();
     });
 
     it('sets the shared status for a failure that affects every request', async () => {

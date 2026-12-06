@@ -149,10 +149,26 @@ function reasonFor(e: unknown, s: Sdk): UnavailableReason {
   return 'other';
 }
 
-function fail(reason: UnavailableReason): never {
+function fail(reason: UnavailableReason, retryAfterMs?: number): never {
   const status = statusForReason(reason);
   if (status) reportStatus(status);
-  throw new AssistantUnavailable(reason);
+  throw new AssistantUnavailable(reason, retryAfterMs);
+}
+
+/** The API's Retry-After (seconds or an HTTP date), in milliseconds; undefined if absent or unreadable. */
+function retryAfter(e: unknown, s: Sdk): number | undefined {
+  if (!(e instanceof s.APIError)) return undefined;
+  const value = e.headers?.get('retry-after');
+  if (!value) return undefined;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
+  const date = Date.parse(value);
+  return Number.isNaN(date) ? undefined : Math.max(0, date - Date.now());
+}
+
+/** Per-request options for the SDK: the signal, and maxRetries only when the request sets it. */
+function requestOptions(req: AssistantRequest): { signal: AbortSignal; maxRetries?: number } {
+  return req.maxRetries === undefined ? { signal: req.signal } : { signal: req.signal, maxRetries: req.maxRetries };
 }
 
 export function createClaudeProvider(deps: ClaudeDeps = defaultDeps): AssistantProvider {
@@ -188,7 +204,7 @@ export function createClaudeProvider(deps: ClaudeDeps = defaultDeps): AssistantP
     } catch (e) {
       if (signal?.aborted || e instanceof s.APIUserAbortError) throw abortError();
       if (e instanceof AssistantUnavailable) throw e;
-      return fail(reasonFor(e, s));
+      return fail(reasonFor(e, s), retryAfter(e, s));
     }
   }
 
@@ -222,7 +238,7 @@ export function createClaudeProvider(deps: ClaudeDeps = defaultDeps): AssistantP
   return {
     async complete<T = string>(req: AssistantRequest): Promise<AssistantResult<T>> {
       return call(req.signal, async (client) => {
-        const m = await client.beta.messages.create(await params(req), { signal: req.signal });
+        const m = await client.beta.messages.create(await params(req), requestOptions(req));
         const { text, usage } = finish(m, req.signal);
         let value: unknown = text;
         if (req.schema) {
@@ -238,7 +254,7 @@ export function createClaudeProvider(deps: ClaudeDeps = defaultDeps): AssistantP
 
     async stream(req: AssistantRequest, onText: (delta: string) => void, onReset: () => void): Promise<AssistantResult> {
       return call(req.signal, async (client) => {
-        const s = client.beta.messages.stream(await params(req), { signal: req.signal });
+        const s = client.beta.messages.stream(await params(req), requestOptions(req));
         // Usage reported so far, counted if the stream ends early: input from message_start,
         // output from the last message_delta.
         let seen: Usage | null = null;

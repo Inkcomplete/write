@@ -529,6 +529,19 @@ describe('fixes in the panel', () => {
     expect((await getStore().readScene(pid, sceneId)).body).toBe('teh cat The river dropped. Then it rose.');
   });
 
+  it('when the fixed word changes afterwards, the row says so and offers no Undo', async () => {
+    fake.script(teh);
+    const { editor } = await typeTeh();
+    await waitFor(() => expect(editor.getText()).toBe('the cat The river dropped.'));
+    act(() => {
+      editor.commands.setTextSelection(4);
+      editor.commands.insertContent('re');
+    });
+    expect(editor.getText()).toBe('there cat The river dropped.');
+    expect(panel().getByText('This text has changed since the fix.')).toBeVisible();
+    expect(panel().queryByRole('button', { name: 'Undo fix “teh” to “the”' })).toBeNull();
+  });
+
   it('"ask" mode: the panel offers Accept and Dismiss; nothing changes until Accept', async () => {
     fake.script(teh);
     await unlockedKey();

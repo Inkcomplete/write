@@ -21,6 +21,8 @@ export const TIMINGS = {
   offlineRetryMs: 60_000,
   /** A fix request that found Claude busy or at its usage limit is tried again after this, if the paragraph is unchanged. */
   fixRetryMs: 30_000,
+  /** The wait between fix probes doubles from fixRetryMs up to this. */
+  fixRetryMaxMs: 600_000,
 } as const;
 
 /** Bounds of a fix request. */
@@ -34,6 +36,8 @@ export const FIX_LIMITS = {
   maxTokens: 2048,
   /** Fix requests waiting for an answer at once, per open scene. */
   inFlight: 2,
+  /** A fix held back (for the caret, a composition or a sync pass) longer than this is dropped. */
+  holdMs: 120_000,
 } as const;
 
 /** Bounds of a continuation request. */

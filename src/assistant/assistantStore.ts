@@ -14,6 +14,8 @@ export interface FixItem {
   kind: FixKind;
   /** `applied`: in the text, Undo takes it out. `suggested` ("ask" mode): Accept puts it in. */
   status: 'applied' | 'suggested';
+  /** The word is no longer the one this fix is about: Undo and Accept do nothing, and the row says so. */
+  changed: boolean;
 }
 
 export interface SceneAssist {
@@ -31,6 +33,9 @@ export interface FixActions {
   /** Puts a suggested fix into the text. */
   accept(id: string): void;
 }
+
+/** Said in the panel's row for a fix whose word has changed since (Undo then does nothing). */
+export const CHANGED_TEXT = 'This text has changed since the fix.';
 
 const EMPTY: SceneAssist = { fixes: [], notice: null };
 
