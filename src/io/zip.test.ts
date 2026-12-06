@@ -3,7 +3,7 @@ import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { ProjectStore } from '../store/projectStore';
 import { InvalidProjectError, UnsupportedVersionError, createManifest, serializeManifest } from '../project/manifest';
 import { serializeSceneFile } from '../project/sceneFile';
-import { exportZip, importZip } from './zip';
+import { exportZip, importZip, settingsInZip } from './zip';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -222,5 +222,40 @@ describe('zip export/import', () => {
     });
     await expect(importZip(store, bytes)).rejects.toBeInstanceOf(InvalidProjectError);
     expect(await store.listProjects()).toHaveLength(0);
+  });
+});
+
+describe('settings in the zip', () => {
+  const settings = JSON.stringify({ version: 1, assistant: { fix: 'on', continue: 'on', notes: 'on' }, updated: '2026-11-01T10:00:00.000Z' });
+
+  it('export adds settings.json when given, and nothing else beside the book', async () => {
+    const store = await fresh();
+    const { id } = await build(store);
+    const files = unzipSync(await exportZip(store, id, settings));
+    expect(strFromU8(files['settings.json'])).toBe(settings);
+    expect(Object.keys(files).filter((k) => !/^(project\.json|manuscript\/|bible\/|trash\/)/.test(k))).toEqual(['settings.json']);
+    expect(unzipSync(await exportZip(store, id))['settings.json']).toBeUndefined();
+  });
+
+  it('settingsInZip returns settings.json separately; importing the book ignores it', async () => {
+    const store = await fresh();
+    const { id } = await build(store);
+    const bytes = await exportZip(store, id, settings);
+    expect(settingsInZip(bytes)).toBe(settings);
+    expect(settingsInZip(await exportZip(store, id))).toBeNull();
+    const id2 = await importZip(store, bytes);
+    expect((await store.listFiles(id2)).map((f) => f.path)).not.toContain('settings.json');
+  });
+
+  it('finds settings.json inside a wrapping folder, as the book files are', async () => {
+    const store = await fresh();
+    const { id } = await build(store);
+    const files = unzipSync(await exportZip(store, id, settings));
+    const wrapped = Object.fromEntries(Object.entries(files).map(([k, v]) => [`The Salt Road/${k}`, v]));
+    expect(settingsInZip(zipSync(wrapped))).toBe(settings);
+  });
+
+  it('settingsInZip refuses what is not a zip', () => {
+    expect(() => settingsInZip(strToU8('not a zip'))).toThrow(InvalidProjectError);
   });
 });

@@ -7,6 +7,8 @@ import { loadSettings, resetSettingsForTests, settingsDb } from '../settings/set
 import { parseHash } from './router';
 import { addPasskey, forgetOnThisDevice, getApiKey, getVault, resetVaultForTests, setApiKey } from '../vault/vault';
 import { fakePasskeys, TEST_API_KEY as KEY, TEST_PASSPHRASE as PASS } from '../vault/testing';
+import { NOTICE_CHANGED, useSettingsSync } from '../settings/settingsSync';
+import { getStore } from './store';
 
 // Fast PBKDF2 for tests; crypto.iterations.test.ts checks the real count.
 vi.mock('../vault/params', () => ({ PBKDF2_ITERATIONS: 1000 }));
@@ -24,6 +26,7 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   location.hash = '';
+  useSettingsSync.setState({ notice: null, refused: null });
   vi.restoreAllMocks();
 });
 
@@ -286,3 +289,35 @@ function radioIn(group: string, option: string): HTMLElement {
   const g = screen.getByRole('radiogroup', { name: group });
   return Array.from(g.querySelectorAll('input')).find((i) => i.parentElement?.textContent === option)!;
 }
+
+describe('settings and other devices', () => {
+  it('a book kept in a folder says "Settings stay on this device with folder storage."', async () => {
+    await getStore().setBinding(pid, 'local', { id: 'The Salt Road', title: 'The Salt Road' });
+    openApp(`#/p/${pid}/settings`);
+    expect(await screen.findByText('Settings stay on this device with folder storage.')).toBeVisible();
+    cleanup();
+    openApp('#/settings');
+    await screen.findByRole('heading', { level: 1, name: 'Settings' });
+    expect(screen.queryByText('Settings stay on this device with folder storage.')).toBeNull();
+  });
+
+  it('a Google Drive that refused its app folder says settings stay on this device', async () => {
+    await getStore().setBinding(pid, 'gdrive', { id: 'folder-1', title: 'The Salt Road' });
+    useSettingsSync.setState({ refused: 'gdrive' });
+    openApp(`#/p/${pid}/settings`);
+    expect(
+      await screen.findByText('Google Drive did not let Inkcomplete keep settings there, so they stay on this device.'),
+    ).toBeVisible();
+  });
+
+  it('a key changed on another device is told until dismissed', async () => {
+    const user = userEvent.setup();
+    useSettingsSync.setState({ notice: NOTICE_CHANGED });
+    openApp('#/settings');
+    const card = within(await screen.findByRole('region', { name: 'Your Claude API key' }));
+    expect(card.getByText(NOTICE_CHANGED)).toBeVisible();
+    await user.click(card.getByRole('button', { name: 'Dismiss' }));
+    expect(card.queryByText(NOTICE_CHANGED)).toBeNull();
+    expect(useSettingsSync.getState().notice).toBeNull();
+  });
+});

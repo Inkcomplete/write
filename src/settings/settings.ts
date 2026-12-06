@@ -112,17 +112,46 @@ const useStore = create<{ settings: Settings; hydrated: boolean }>(() => ({
 /** Saves go one at a time, so two quick changes never overwrite each other. */
 let queue: Promise<unknown> = Promise.resolve();
 
-/** Merges the patch into the stored settings and notifies `useSettings`. Rejects, changing nothing, if storage fails. */
-export function saveSettings(patch: DeepPartial<Settings>): Promise<Settings> {
+function serial(next: () => Promise<Settings>): Promise<Settings> {
   const run = async () => {
-    const next = merge(await readSettings(), patch);
-    await settingsDb.rows.put({ id: ROW_ID, value: next });
-    useStore.setState({ settings: next, hydrated: true });
-    return next;
+    const value = await next();
+    await settingsDb.rows.put({ id: ROW_ID, value });
+    useStore.setState({ settings: value, hydrated: true });
+    return value;
   };
   const result = queue.then(run, run);
   queue = result.catch(() => undefined);
   return result;
+}
+
+/** Merges the patch into the stored settings and notifies `useSettings`. Rejects, changing nothing, if storage fails. */
+export function saveSettings(patch: DeepPartial<Settings>): Promise<Settings> {
+  return serial(async () => merge(await readSettings(), patch));
+}
+
+/** Settings this version of the app cannot read (made by a newer one), or not settings at all. */
+export class UnsupportedSettingsError extends Error {
+  constructor() {
+    super('These settings were saved by a newer version of Inkcomplete.');
+    this.name = 'UnsupportedSettingsError';
+  }
+}
+
+/**
+ * Stores settings from another device or a zip as they are, keeping their `updated` stamp, so
+ * they do not look newer than where they came from and travel back. An unknown version is
+ * refused (UnsupportedSettingsError), never turned into defaults; malformed fields fall back.
+ */
+export function applyRemoteSettings(raw: unknown): Promise<Settings> {
+  if (!isObject(raw) || raw.version !== 1) return Promise.reject(new UnsupportedSettingsError());
+  return serial(async () => normalise(raw));
+}
+
+/** Calls `listener` whenever the settings in memory change (a save, a load, settings from elsewhere). */
+export function subscribeSettings(listener: (settings: Settings) => void): () => void {
+  return useStore.subscribe((now, before) => {
+    if (now.settings !== before.settings) listener(now.settings);
+  });
 }
 
 let hydrating = false;

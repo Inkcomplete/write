@@ -17,7 +17,12 @@ export interface ProviderPair {
   deleteProject(ref: ProjectRef): Promise<void>;
 }
 
-export function providerContract(name: string, make: () => Promise<ProviderPair>): void {
+/** `appData`: whether the provider has app files (AppDataStore); the folder provider has none. */
+export function providerContract(
+  name: string,
+  make: () => Promise<ProviderPair>,
+  options: { appData: boolean } = { appData: false },
+): void {
   describe(`${name} storage provider contract`, () => {
     async function fresh() {
       const { a, b, deleteProject } = await make();
@@ -188,6 +193,39 @@ export function providerContract(name: string, make: () => Promise<ProviderPair>
       );
       await b.write(project, 'project.json', 'from b', revision);
       expect((await a.read(project, 'project.json')).text).toBe('from b');
+    });
+
+    it(options.appData ? 'has app files' : 'has no app files', async () => {
+      const { a } = await fresh();
+      expect(!!a.appData).toBe(options.appData);
+    });
+
+    // Only storage with a place outside the books has app files (the folder provider has none).
+    it('appData: round trip, conditional write, missing file is null, shared between instances', async () => {
+      const { a, b } = await fresh();
+      if (!a.appData || !b.appData) return;
+      expect(await a.appData.readAppFile('settings.json')).toBeNull();
+      const w1 = await a.appData.writeAppFile('settings.json', '{"v":"é"}', null);
+      expect(await b.appData.readAppFile('settings.json')).toEqual({ text: '{"v":"é"}', revision: w1.revision });
+      await expect(b.appData.writeAppFile('settings.json', 'again', null)).rejects.toBeInstanceOf(ConflictError);
+      const w2 = await b.appData.writeAppFile('settings.json', 'two', w1.revision);
+      expect(w2.revision).not.toBe(w1.revision);
+      await expect(a.appData.writeAppFile('settings.json', 'stale', w1.revision)).rejects.toBeInstanceOf(ConflictError);
+      expect((await a.appData.readAppFile('settings.json'))?.text).toBe('two');
+      await expect(a.appData.writeAppFile('vault.json', 'x', 'some-rev')).rejects.toBeInstanceOf(ConflictError);
+      expect(await a.appData.readAppFile('vault.json')).toBeNull();
+    });
+
+    it('appData: files stay apart from books and from each other', async () => {
+      const { a, project } = await fresh();
+      if (!a.appData) return;
+      await a.appData.writeAppFile('vault.json', 'v', null);
+      await a.appData.writeAppFile('vault.previous.json', 'p', null);
+      expect(await a.listProjects()).toEqual([project]);
+      expect(await a.list(project)).toEqual([]);
+      expect((await a.appData.readAppFile('vault.json'))?.text).toBe('v');
+      expect((await a.appData.readAppFile('vault.previous.json'))?.text).toBe('p');
+      await expect(a.appData.readAppFile('../project.json')).rejects.toThrow('Invalid app file');
     });
   });
 }

@@ -57,6 +57,10 @@ let loading: Promise<void> | null = null;
 
 const adapter = () => (passkeys ??= browserPasskeys());
 
+/** Told when this device changes the saved file (settings sync pushes it). */
+const fileListeners = new Set<() => void>();
+const fileChanged = () => fileListeners.forEach((listener) => listener());
+
 /** Tells subscribers, only when something they can see has changed. */
 function publish(): void {
   const next: VaultView = {
@@ -115,6 +119,7 @@ async function store(next: { file: VaultFile; dataKey: CryptoKey }): Promise<voi
   file = next.file;
   dataKey = next.dataKey;
   publish();
+  fileChanged();
 }
 
 /** Creates or replaces the vault with a new data key; passkey wraps go. The first key saved switches the assistant on. */
@@ -171,6 +176,7 @@ export function addPasskey(): Promise<void> {
     await settingsDb.vault.put({ id: FILE, value: next });
     file = next;
     publish();
+    fileChanged();
   });
 }
 
@@ -201,7 +207,59 @@ export function removeApiKey(): Promise<void> {
     file = null;
     dataKey = null;
     publish();
+    fileChanged();
   });
+}
+
+// ---- For settings sync (src/settings/settingsSync.ts) ----
+
+/** The saved file as it is now, or null. Pass it back to replaceVaultFile as `expected`. */
+export async function savedVaultFile(): Promise<VaultFile | null> {
+  await ready();
+  return file;
+}
+
+/**
+ * Puts `next` (null: no vault) in place of the saved file, only if that is still `expected`;
+ * otherwise changes nothing and answers `replaced: false`. The remembered key is kept only if it
+ * opens `next`; otherwise the vault is locked. `lockedOut`: this device was unlocked and is not now.
+ * `next` must already be checked (crypto.validateVaultFile).
+ */
+export function replaceVaultFile(
+  expected: VaultFile | null,
+  next: VaultFile | null,
+): Promise<{ replaced: boolean; lockedOut: boolean }> {
+  return serial(async () => {
+    if (file !== expected) return { replaced: false, lockedOut: false };
+    const wasUnlocked = !!dataKey;
+    let kept: CryptoKey | null = null;
+    if (next && dataKey) {
+      try {
+        await readSecret(next, dataKey);
+        kept = dataKey;
+      } catch {
+        // Another data key: this device must unlock again.
+      }
+    }
+    await settingsDb.transaction('rw', settingsDb.vault, async () => {
+      if (next) await settingsDb.vault.put({ id: FILE, value: next });
+      else await settingsDb.vault.delete(FILE);
+      if (!kept) await settingsDb.vault.delete(KEY);
+    });
+    file = next;
+    dataKey = kept;
+    publish();
+    return { replaced: true, lockedOut: wasUnlocked && !kept };
+  });
+}
+
+/**
+ * Calls `listener` after a change made on this device (a key saved, a passkey added, a new passphrase,
+ * the key removed); not after replaceVaultFile. Returns the unsubscribe function.
+ */
+export function subscribeVaultFile(listener: () => void): () => void {
+  fileListeners.add(listener);
+  return () => fileListeners.delete(listener);
 }
 
 /** WebAuthn with the PRF extension is available in this browser. */

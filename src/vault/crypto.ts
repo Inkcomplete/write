@@ -328,6 +328,27 @@ export async function replaceSecret(file: VaultFile, dataKey: CryptoKey, apiKey:
   return { ...file, secret: await encryptSecret(dataKey, apiKey), updated: now() };
 }
 
+/**
+ * Checks a file from elsewhere (another device, through the writer's storage) without any key:
+ * UnsupportedVaultError for an unknown version; VaultDamagedError for anything malformed, a
+ * passphrase wrap below the iteration floor, or no passphrase wrap at all. Returns it typed.
+ */
+export function validateVaultFile(raw: unknown): VaultFile {
+  const file = raw as VaultFile;
+  checkFile(file);
+  decode(file.secret.iv, IV_BYTES);
+  if (decode(file.secret.data).length === 0) throw new VaultDamagedError();
+  for (const w of file.wraps) {
+    decode(w.salt, SALT_BYTES);
+    decode(w.iv, IV_BYTES);
+    decode(w.data, WRAPPED_KEY_BYTES);
+    if (w.kind === 'passphrase') checkIterations(w.iterations);
+  }
+  if (!file.wraps.some((w) => w.kind === 'passphrase')) throw new VaultDamagedError();
+  if (typeof file.updated !== 'string' || Number.isNaN(Date.parse(file.updated))) throw new VaultDamagedError();
+  return file;
+}
+
 /** A non-extractable copy of the data key, for "remember on this device". It cannot wrap or be rewrapped. */
 export async function nonExtractableCopy(dataKey: CryptoKey): Promise<CryptoKey> {
   const raw = new Uint8Array(await subtle().exportKey('raw', dataKey));

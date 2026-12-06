@@ -5,6 +5,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { getStore } from './store';
 import { getProvider, preloadSignIn } from '../storage/providers';
 import { startSync, whenSyncIdle } from '../sync/syncScheduler';
+import { followSettings } from '../settings/settingsSync';
 
 let version = 0;
 const listeners = new Set<() => void>();
@@ -29,6 +30,8 @@ const getVersion = () => version;
 /**
  * Keeps a linked book in sync while it is open (`ready`); an unlinked book starts nothing.
  * Re-reads the binding after withSyncPaused, so linking and unlinking take effect at once.
+ * For a book in Google Drive or OneDrive, settings and the encrypted API key follow too
+ * (settingsSync.followSettings); a book in a folder or on this device asks nothing for them.
  */
 export function useBookSync(projectId: string, ready: boolean): void {
   const v = useSyncExternalStore(subscribe, getVersion);
@@ -42,7 +45,14 @@ export function useBookSync(projectId: string, ready: boolean): void {
         if (!live || !binding || paused.has(projectId) || stopped.has(projectId)) return;
         // Ahead of a sign-in click that may come: nothing is asked of a cloud before one of its books is opened.
         preloadSignIn(binding.provider);
-        const s = startSync(projectId, getProvider(binding.provider, projectId));
+        const provider = getProvider(binding.provider, projectId);
+        const stopSync = startSync(projectId, provider);
+        const stopSettings =
+          binding.provider === 'gdrive' || binding.provider === 'onedrive' ? followSettings(provider) : null;
+        const s = () => {
+          stopSettings?.();
+          stopSync();
+        };
         stop = s;
         active = { projectId, stop: s };
       })

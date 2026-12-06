@@ -4,7 +4,9 @@ import { flushPendingSave } from './autosave';
 import { askToKeepStorage, getStore } from './store';
 import { requestSync } from '../sync/syncScheduler';
 import { useProject } from './useProject';
-import { exportZip, importZip } from '../io/zip';
+import { exportZip, importZip, settingsInZip } from '../io/zip';
+import ConfirmDialog from './ConfirmDialog';
+import { UnsupportedSettingsError, applyRemoteSettings, loadSettings } from '../settings/settings';
 import { importChapters } from '../io/importIntoProject';
 import { markdownToBlocks, textToBlocks } from '../io/importMarkdown';
 import { splitManuscript } from '../io/splitManuscript';
@@ -72,14 +74,34 @@ function useFileAction(work: (file: File) => Promise<string>, explain: (e: unkno
   return { busy, message, onChange };
 }
 
-/** Home screen: opens a zip as a new book. */
+/** Settings a zip carries that differ from those in use (the `updated` stamp aside), else null. */
+async function settingsToOffer(bytes: Uint8Array): Promise<unknown> {
+  const text = settingsInZip(bytes);
+  if (text === null) return null;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const withoutStamp = (v: object) => JSON.stringify({ ...v, updated: undefined });
+  return withoutStamp(raw) === withoutStamp(await loadSettings()) ? null : raw;
+}
+
+/** Home screen: opens a zip as a new book, then offers the settings it carries (never an API key). */
 export function OpenBook({ onAdded }: { onAdded: () => Promise<void> }) {
+  const [offer, setOffer] = useState<unknown>(null);
+  const [settingsMessage, setSettingsMessage] = useState<Message>(null);
   const { busy, message, onChange } = useFileAction(
     async (file) => {
       const store = getStore();
       askToKeepStorage();
-      const id = await importZip(store, new Uint8Array(await file.arrayBuffer()));
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const id = await importZip(store, bytes);
       await onAdded();
+      setSettingsMessage(null);
+      setOffer(await settingsToOffer(bytes).catch(() => null));
       return `Added “${(await store.loadManifest(id)).title}”.`;
     },
     (e) =>
@@ -96,6 +118,36 @@ export function OpenBook({ onAdded }: { onAdded: () => Promise<void> }) {
         Open a book from a zip file
       </label>
       <Notice message={message} />
+      {settingsMessage && (
+        <p role={settingsMessage.kind} className={`io-status${settingsMessage.kind === 'alert' ? ' error' : ''}`}>
+          {settingsMessage.text}
+        </p>
+      )}
+      {offer !== null && (
+        <ConfirmDialog
+          title="Use the settings in this zip?"
+          text="The zip also holds Inkcomplete settings: the assistant switches and models. Your API key is never in a zip."
+          confirmLabel="Use these settings"
+          onConfirm={() => {
+            const raw = offer;
+            setOffer(null);
+            void applyRemoteSettings(raw).then(
+              () => setSettingsMessage({ kind: 'status', text: 'The settings from the zip are now in use.' }),
+              (e: unknown) => {
+                if (!(e instanceof UnsupportedSettingsError)) console.error(e);
+                setSettingsMessage({
+                  kind: 'alert',
+                  text:
+                    e instanceof UnsupportedSettingsError
+                      ? 'Those settings were saved by a newer version of Inkcomplete, so they were not used.'
+                      : 'The settings could not be saved. Nothing was changed.',
+                });
+              },
+            );
+          }}
+          onCancel={() => setOffer(null)}
+        />
+      )}
     </div>
   );
 }
@@ -108,7 +160,7 @@ export function ExportButton({ projectId, title }: { projectId: string; title: s
     setFailed(false);
     try {
       await flushPendingSave();
-      const bytes = await exportZip(getStore(), projectId);
+      const bytes = await exportZip(getStore(), projectId, JSON.stringify(await loadSettings()));
       const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/zip' }));
       const a = document.createElement('a');
       a.href = url;

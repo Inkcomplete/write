@@ -10,7 +10,7 @@ providerContract('MemoryProvider', async () => {
     b: new MemoryProvider(backing),
     deleteProject: async (ref) => void backing.delete(ref.id),
   };
-});
+}, { appData: true });
 
 describe('MemoryProvider test hooks', () => {
   it('defaults to the local id and accepts another', () => {

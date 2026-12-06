@@ -23,6 +23,27 @@ export class OfflineError extends Error {}
 export class RemoteGoneError extends Error {}
 /** `read` of a path that does not exist. */
 export class FileMissingError extends Error {}
+/** The storage refused its app-data folder to this sign-in (on Google Drive, drive.appdata was not allowed). */
+export class AppDataUnavailableError extends Error {}
+
+/**
+ * Small files of the app's own, outside every book: settings.json, vault.json, vault.previous.json.
+ * On Google Drive they live in the hidden app-data folder; on OneDrive at the root of the app folder.
+ * Unlike `read`, a missing file is `null`, not FileMissingError. Writes are conditional as in
+ * StorageProvider.write: `ifRevision: null` creates and throws ConflictError if the file exists;
+ * a revision that no longer matches throws ConflictError. AppDataUnavailableError when refused.
+ */
+export interface AppDataStore {
+  readAppFile(name: string): Promise<{ text: string; revision: string } | null>;
+  writeAppFile(name: string, text: string, ifRevision: string | null): Promise<{ revision: string }>;
+}
+
+/** The app files a provider accepts. */
+export const APP_FILE_NAMES = ['settings.json', 'vault.json', 'vault.previous.json'] as const;
+
+export function checkAppFileName(name: string): void {
+  if (!(APP_FILE_NAMES as readonly string[]).includes(name)) throw new Error(`Invalid app file: ${JSON.stringify(name)}`);
+}
 
 export interface StorageProvider {
   id: ProviderId;
@@ -45,4 +66,6 @@ export interface StorageProvider {
   ): Promise<{ revision: string }>;
   /** Removing a missing path succeeds; a stale `ifRevision` throws ConflictError. */
   remove(project: ProjectRef, path: string, ifRevision: string): Promise<void>;
+  /** Present only for storage with a place outside the books (Google Drive, OneDrive). */
+  appData?: AppDataStore;
 }

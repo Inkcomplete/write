@@ -3,16 +3,22 @@
 // project.json and manuscript|bible|trash/<id>.md. A book folder is identified by its Drive id
 // (ProjectRef.id), never by its name, so two books with the same title never share a folder.
 //
+// App files (settings.json, vault.json) live in the hidden app-data folder (`appDataFolder`,
+// scope drive.appdata), a space of its own: books and the "Inkcomplete" folder never see them.
+//
 // The API details here were written from memory of Drive v3 (the reference could not be
-// reached); every one is listed in the Task 9 report for a human to check.
+// reached); every one is listed in the Task 9 and step 3 Task 4 reports for a human to check.
 import type { GoogleAuth } from './googleAuth';
 import type { ProviderId } from '../store/projectStore';
 import {
+  AppDataUnavailableError,
   AuthRequiredError,
+  checkAppFileName,
   ConflictError,
   FileMissingError,
   OfflineError,
   RemoteGoneError,
+  type AppDataStore,
   type ProjectRef,
   type RemoteFile,
   type StorageProvider,
@@ -22,6 +28,8 @@ const API = 'https://www.googleapis.com/drive/v3/files';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 const ROOT_NAME = 'Inkcomplete';
+/** Alias of the hidden app-data folder, in `parents` and in `q`. */
+const APP_DATA = 'appDataFolder';
 const BOOK_PROPERTY = 'inkcompleteBook';
 const BOOK_FOLDERS = ['manuscript', 'bible', 'trash'];
 const META_FIELDS = 'id,name,mimeType,parents,headRevisionId,modifiedTime,trashed,size,md5Checksum';
@@ -245,6 +253,13 @@ export class GDriveProvider implements StorageProvider {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => number;
   private readonly timeoutMs: number;
+  /** App file name → Drive id, as last found or written (confirmed with files.get before use). */
+  private readonly appFileIds = new Map<string, string>();
+
+  readonly appData: AppDataStore = {
+    readAppFile: (name) => this.readAppFile(name),
+    writeAppFile: (name, text, ifRevision) => this.writeAppFile(name, text, ifRevision),
+  };
 
   constructor(
     private readonly auth: DriveAuth,
@@ -501,6 +516,66 @@ export class GDriveProvider implements StorageProvider {
       this.cache(project.id).files.delete(path);
       this.memory(project.id).files.delete(path);
     });
+  }
+
+  // ---------- app files ----------
+
+  private async readAppFile(name: string): Promise<{ text: string; revision: string } | null> {
+    checkAppFileName(name);
+    return this.retrying(null, async () => {
+      const file = await this.locateAppFile(name);
+      if (!file) return null;
+      const text = await this.download(file, true);
+      if (text === null) {
+        this.appFileIds.delete(name);
+        throw new RetryableError('app file gone');
+      }
+      return { text, revision: revisionOf(file) };
+    });
+  }
+
+  /**
+   * Check-then-write, as `write`: the current revision is read from Drive just before the upload.
+   * A create carries no client id; if its answer is lost and a second copy is ever made, the most
+   * recently modified one is used.
+   */
+  private async writeAppFile(name: string, text: string, ifRevision: string | null): Promise<{ revision: string }> {
+    checkAppFileName(name);
+    return this.retrying(null, async () => {
+      const current = await this.locateAppFile(name);
+      let written: DriveFile;
+      if (ifRevision === null) {
+        if (current) throw new ConflictError(`Revision mismatch for ${name}`);
+        const response = await this.upload(name, APP_DATA, text, null, true);
+        if (!response.ok) throw await this.failure(response, true);
+        written = await jsonOf<DriveFile>(response);
+      } else {
+        if (!current || revisionOf(current) !== ifRevision) throw new ConflictError(`Revision mismatch for ${name}`);
+        const updated = await this.update(current.id, name, text, true);
+        if (!updated) throw new ConflictError(`Revision mismatch for ${name}`);
+        written = updated;
+      }
+      if (!written.headRevisionId) written = (await this.metadata(written.id, true)) ?? written;
+      this.appFileIds.set(name, written.id);
+      return { revision: revisionOf(written) };
+    });
+  }
+
+  /** The app file, read fresh: a remembered id is confirmed by files.get, else it is searched for. */
+  private async locateAppFile(name: string): Promise<DriveFile | null> {
+    const known = this.appFileIds.get(name);
+    if (known) {
+      const file = await this.metadata(known, true);
+      if (file && !file.trashed && file.name === name) return file;
+      this.appFileIds.delete(name);
+    }
+    const found = (
+      await this.search(`name = ${quote(name)} and ${quote(APP_DATA)} in parents and trashed = false`, true)
+    ).filter((f) => f.mimeType !== FOLDER_MIME && isContentFile(f));
+    if (found.length === 0) return null;
+    const [file] = found.sort(newestFirst) as [DriveFile, ...DriveFile[]];
+    this.appFileIds.set(name, file.id);
+    return file;
   }
 
   // ---------- creates ----------
@@ -833,20 +908,21 @@ export class GDriveProvider implements StorageProvider {
   }
 
   /** The file's text, or null if it is gone. Zero-byte files are not downloaded. */
-  private async download(file: DriveFile): Promise<string | null> {
+  private async download(file: DriveFile, app = false): Promise<string | null> {
     if (file.size === '0') return '';
-    const response = await this.send('GET', fileUrl(API, file.id, { alt: 'media' }), {}, [404]);
+    const response = await this.send('GET', fileUrl(API, file.id, { alt: 'media' }), {}, [404], app);
     if (response.status === 404) return null;
     return new TextDecoder('utf-8', { ignoreBOM: true }).decode(await response.arrayBuffer());
   }
 
   /** files.update with the new content (simple media upload); null if the file is gone. */
-  private async update(id: string, name: string, text: string): Promise<DriveFile | null> {
+  private async update(id: string, name: string, text: string, app = false): Promise<DriveFile | null> {
     const response = await this.send(
       'PATCH',
       fileUrl(UPLOAD, id, { uploadType: 'media', fields: META_FIELDS }),
       { headers: { 'Content-Type': mediaType(name) }, body: text },
       [404],
+      app,
     );
     return response.status === 404 ? null : ((await jsonOf<DriveFile>(response)));
   }
@@ -857,6 +933,7 @@ export class GDriveProvider implements StorageProvider {
     parent: string,
     text: string,
     id: string | null,
+    app = false,
   ): Promise<Response> {
     let boundary = '';
     do {
@@ -877,24 +954,28 @@ export class GDriveProvider implements StorageProvider {
       `${UPLOAD}?${query({ uploadType: 'multipart', fields: META_FIELDS })}`,
       { headers: { 'Content-Type': `multipart/related; boundary=${boundary}` }, body },
       [400, 404, 409],
+      app,
     );
   }
 
-  private async metadata(id: string): Promise<DriveFile | null> {
-    const response = await this.send('GET', fileUrl(API, id, { fields: META_FIELDS }), {}, [404]);
+  private async metadata(id: string, app = false): Promise<DriveFile | null> {
+    const response = await this.send('GET', fileUrl(API, id, { fields: META_FIELDS }), {}, [404], app);
     return response.status === 404 ? null : ((await jsonOf<DriveFile>(response)));
   }
 
-  /** Every page of a files.list query. */
-  private async search(q: string): Promise<DriveFile[]> {
+  /** Every page of a files.list query; `app` searches the app-data folder's space instead of My Drive. */
+  private async search(q: string, app = false): Promise<DriveFile[]> {
     const files: DriveFile[] = [];
     let pageToken: string | undefined;
     do {
       const params: Record<string, string> = { q, fields: LIST_FIELDS, pageSize: '1000' };
+      if (app) params.spaces = APP_DATA;
       if (pageToken) params.pageToken = pageToken;
       const page = await this.json<{ files?: DriveFile[]; nextPageToken?: string }>(
         'GET',
         `${API}?${query(params)}`,
+        {},
+        app,
       );
       files.push(...(page.files ?? []));
       pageToken = page.nextPageToken;
@@ -949,8 +1030,8 @@ export class GDriveProvider implements StorageProvider {
     }
   }
 
-  private async json<T>(method: string, url: string, init: SendInit = {}): Promise<T> {
-    const response = await this.send(method, url, init);
+  private async json<T>(method: string, url: string, init: SendInit = {}, app = false): Promise<T> {
+    const response = await this.send(method, url, init, [], app);
     return (await jsonOf<T>(response));
   }
 
@@ -958,13 +1039,14 @@ export class GDriveProvider implements StorageProvider {
    * One request with the access token in the Authorization header (never in the URL), aborted
    * after the timeout (OfflineError). A 401 invalidates the token and tries once more with a new
    * one; a second 401 is AuthRequiredError. Statuses in `allow` are returned to the caller;
-   * other failures are thrown as the provider's errors.
+   * other failures are thrown as the provider's errors (`app`: a request for an app file).
    */
   private async send(
     method: string,
     url: string,
     init: SendInit,
     allow: number[] = [],
+    app = false,
   ): Promise<Response> {
     for (let attempt = 0; ; attempt++) {
       const token = await this.auth.getToken(false);
@@ -979,7 +1061,7 @@ export class GDriveProvider implements StorageProvider {
         if (attempt === 0) continue;
         throw new AuthRequiredError('Google Drive needs you to sign in again.');
       }
-      throw await this.failure(response);
+      throw await this.failure(response, app);
     }
   }
 
@@ -1011,8 +1093,12 @@ export class GDriveProvider implements StorageProvider {
     }
   }
 
-  /** The provider error for a failed response (401 is handled in `send`). */
-  private async failure(response: Response): Promise<Error> {
+  /**
+   * The provider error for a failed response (401 is handled in `send`). For an app file any other
+   * 403 means the app-data folder was not allowed (the writer unticked it at sign-in): asking to
+   * sign in again would not change that, so it is AppDataUnavailableError.
+   */
+  private async failure(response: Response, app = false): Promise<Error> {
     const reason = await reasonOf(response);
     const status = response.status;
     if (status === 429 || status >= 500)
@@ -1020,6 +1106,7 @@ export class GDriveProvider implements StorageProvider {
     if (status === 403 && RATE_LIMIT_REASONS.includes(reason)) {
       return new RetryableError(reason, retryAfterMs(response));
     }
+    if (app && status === 403) return new AppDataUnavailableError('Google Drive did not allow its app folder.');
     if (
       status === 401 ||
       (status === 403 && (reason === 'insufficientPermissions' || reason === 'authError'))

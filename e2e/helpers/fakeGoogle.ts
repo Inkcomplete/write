@@ -5,7 +5,7 @@
 // Any other request that leaves the app is recorded as stray and aborted, so no test can ever
 // reach a real Google host.
 import { expect, type Browser, type BrowserContext, type Page, type Route } from '@playwright/test';
-import { FOLDER_MIME, MY_DRIVE_ID, fakeDrive, type FakeDrive, type FakeDriveFile } from '../../src/storage/testing/fakeDrive';
+import { APP_DATA_ID, FOLDER_MIME, MY_DRIVE_ID, fakeDrive, type FakeDrive, type FakeDriveFile } from '../../src/storage/testing/fakeDrive';
 
 const APP_ORIGIN = 'http://localhost:4173';
 const GIS_URL = 'https://accounts.google.com/gsi/client';
@@ -220,6 +220,14 @@ export class FakeGoogle {
     const folders = this.bookFolders().filter((f) => f.name === title);
     expect(folders.map((f) => f.name), `one Drive folder for “${title}”`).toEqual([title]);
     return this.bookFiles(folders[0]!);
+  }
+
+  /** The text of an app file (settings.json, vault.json…) in the hidden app-data folder, or null. */
+  appFile(name: string): string | null {
+    const file = [...this.drive.files.values()].find(
+      (f) => f.name === name && f.parents.includes(APP_DATA_ID) && !this.drive.isTrashed(f),
+    );
+    return file ? this.drive.textOf(file.id) : null;
   }
 
   /** Paths that two live files in one folder share (Drive allows it; the app must never make it). */

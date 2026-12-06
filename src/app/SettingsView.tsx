@@ -20,6 +20,8 @@ import {
 } from '../vault/vault';
 import { MIN_PASSPHRASE_LENGTH, UnusablePasskeyError, VaultError, WrongPassphraseError } from '../vault/crypto';
 import { PasskeyCancelledError } from '../vault/passkey';
+import { FOLDER_SETTINGS_TEXT, REFUSED_TEXT, dismissSettingsNotice, useSettingsSync } from '../settings/settingsSync';
+import type { ProviderId } from '../store/projectStore';
 
 const SAVE_FAILED = 'Could not save on this device.';
 
@@ -440,6 +442,7 @@ function ApiKeySection() {
   return (
     <section className="storage-card" aria-labelledby="key-title">
       <h2 id="key-title">Your Claude API key</h2>
+      <KeySyncNotice />
       {state === 'none' || replacing ? (
         <KeyForm
           onSaved={() => {
@@ -520,6 +523,45 @@ function ApiKeySection() {
   );
 }
 
+/** What happened to the key on another device (settings sync), until dismissed. */
+function KeySyncNotice() {
+  const notice = useSettingsSync((s) => s.notice);
+  if (!notice) return null;
+  return (
+    <div role="status" className="storage-note">
+      <p>{notice}</p>
+      <button type="button" onClick={dismissSettingsNotice}>
+        Dismiss
+      </button>
+    </div>
+  );
+}
+
+/** Where the open book's storage keeps settings: a sentence when it cannot, else nothing. */
+function SettingsSyncNote({ projectId }: { projectId: string | null }) {
+  const refused = useSettingsSync((s) => s.refused);
+  const [provider, setProvider] = useState<ProviderId | null>(null);
+  useEffect(() => {
+    setProvider(null);
+    if (!projectId) return;
+    let live = true;
+    getStore()
+      .getBinding(projectId)
+      .then((b) => live && setProvider(b?.provider ?? null))
+      .catch((e: unknown) => console.error(e));
+    return () => {
+      live = false;
+    };
+  }, [projectId]);
+  const text =
+    provider === 'local'
+      ? FOLDER_SETTINGS_TEXT
+      : provider && provider === refused
+        ? REFUSED_TEXT[provider]
+        : null;
+  return text ? <p className="storage-note">{text}</p> : null;
+}
+
 export default function SettingsView({ projectId }: { projectId: string | null }) {
   const settings = useSettings();
   const [error, setError] = useState<string | null>(null);
@@ -565,6 +607,7 @@ export default function SettingsView({ projectId }: { projectId: string | null }
           {error}
         </p>
       )}
+      <SettingsSyncNote projectId={projectId} />
       <ApiKeySection />
       <section className="storage-card" aria-labelledby="assistant-title">
         <h2 id="assistant-title">Assistant</h2>
