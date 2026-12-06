@@ -173,3 +173,19 @@ describe('continue in the book', () => {
     expect(await panel.findByText(CONTINUE_TOO_LONG_NOTICE)).toBeVisible();
   });
 });
+
+describe('continue with the story bible', () => {
+  it('sends the entry named in the scene, in its latest text, and not an entry that is not named', async () => {
+    const store = getStore();
+    for (const [title, text] of [['Mirabel', 'The ferrywoman.'], ['Thorne', 'The harbour clerk.']] as const) {
+      const meta = await store.createBibleEntry(pid, 'character', title);
+      await store.writeBibleEntry(pid, meta, text);
+    }
+    fake.script({ value: '', deltas: [' Quiet.'] });
+    await typeAtEndOfScene(' Then Mirabel');
+    await waitFor(() => expect(fake.requests).toHaveLength(1));
+    const stable = fake.requests[0]!.stable.join('\n');
+    expect(stable).toContain('## Mirabel\nThe ferrywoman.');
+    expect(stable).not.toContain('harbour clerk');
+  });
+});

@@ -23,7 +23,7 @@ import { useProject } from './useProject';
 import { holdBook } from './bookLock';
 import { recoverBook } from './unsavedJournal';
 import { getStore } from './store';
-import { bookContext } from './bookContext';
+import { bibleNames, bookContext } from './bookContext';
 import { deletedMachineFacts, mergeFacts } from '../assistant/notes';
 import { deletedFacts, rememberDeletedFacts } from '../editor/notesPlugin';
 import { bookHref, navigate, rememberBookTarget, type BookView } from './router';
@@ -377,6 +377,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                   projectId,
                   sceneId: draft.meta.id,
                   loadContext: bookContext(projectId, draft.meta.id),
+                  // From the live index, read when a fix is judged (the editor is built once).
+                  names: () => bibleNames(useProject.getState().bible),
                   notes: {
                     facts: () => {
                       const meta = metaOf(draft.meta.id);

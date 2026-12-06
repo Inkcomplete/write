@@ -418,7 +418,9 @@ After you confirm, Inkcomplete asks Anthropic for an exact count first. If it is
 - notes and questions send the open scene, its title and synopsis, and the same short notes on the other scenes;
 - a whole-book check sends the whole book, with every scene's title and synopsis, after you confirm.
 
-Other scenes are read afresh for each request, so a change you made, or one that arrived by sync, is what Claude sees.
+The story bible goes the same way. A continuation, notes and a question include the entries of your story bible whose title or other name appears in the scene (title, other names and text); entries the scene does not name are left out. A whole-book check sends every entry, and the size and price it shows include them. A typo check does not send the bible; it only uses the names, here in your browser, so that a fix does not change them. In a book where the assistant is off, no bible entry is sent.
+
+Other scenes and bible entries are read afresh for each request, so a change you made, or one that arrived by sync, is what Claude sees.
 
 It all goes straight from your browser to Anthropic, under Anthropic's own terms and privacy policy. It never goes to Inkcomplete. Anthropic may keep what it receives under its own terms; check them before sending anything private. See also the [privacy page](../public/privacy.html).
 

@@ -100,6 +100,19 @@ describe('notes in the book', () => {
     expect(editor.getText()).toBe(BODY);
   });
 
+  it('sends the story bible entries named in the scene, and not the others', async () => {
+    for (const [title, text] of [['Mara', 'The ferrywoman.'], ['Thorne', 'The harbour clerk.']] as const) {
+      const meta = await getStore().createBibleEntry(pid, 'character', title);
+      await getStore().writeBibleEntry(pid, meta, text);
+    }
+    fake.script(answer([]));
+    const { user } = await openNotes();
+    await user.click(notesRegion().getByRole('button', { name: 'Check this scene' }));
+    await waitFor(() => expect(fake.requests).toHaveLength(1));
+    expect(fake.requests[0]!.stable.join('\n')).toContain('## Mara\nThe ferrywoman.');
+    expect(fake.requests[0]!.stable.join('\n')).not.toContain('harbour clerk');
+  });
+
   it('notes are per device and are not written to the scene file, the journal or the word count', async () => {
     fake.script(answer([eyes]));
     const { user } = await openNotes();

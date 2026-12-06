@@ -176,6 +176,14 @@ describe('buildContext', () => {
     expect(b.scene).not.toBe(a.scene);
   });
 
+  it('stable is byte-identical when an entry the scene does not name is added, edited or removed', () => {
+    const mara: BibleEntry = { name: 'Mara', aliases: [], text: 'The ferrywoman.' };
+    const base = buildContext(input({ bible: [mara] }));
+    const others = [{ name: 'Thorne', aliases: ['the clerk'], text: 'First.' }];
+    expect(buildContext(input({ bible: [mara, ...others] })).stable).toEqual(base.stable);
+    expect(buildContext(input({ bible: [mara, { ...others[0]!, text: 'Edited.' }] })).stable).toEqual(base.stable);
+  });
+
   it('stable is the same whatever order the scenes and bible entries arrive in, and ignores dates, ids and unknown keys', () => {
     const bible: BibleEntry[] = [
       { name: 'Mara', aliases: ['the ferrywoman'], text: 'A.' },

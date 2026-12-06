@@ -1,12 +1,54 @@
 // The context the assistant sends about the scene being written, from the open book: the other
 // scenes' cards from the store (unsaved edits first) and this scene with the editor's own text.
 import { useProject } from './useProject';
-import { pendingSaveFor } from './autosave';
+import { pendingBibleSaveFor, pendingSaveFor } from './autosave';
 import { getStore } from './store';
-import { buildContext, titleOf, type ContextInput } from '../assistant/context';
-import type { SceneMeta } from '../project/types';
+import { NotFoundError } from '../store/projectStore';
+import { buildContext, titleOf, type BibleEntry, type ContextInput } from '../assistant/context';
+import { getSettings } from '../settings/settings';
+import type { BibleMeta, SceneMeta } from '../project/types';
 import { loadContextScenes } from '../assistant/contextScenes';
 import type { ContextLoader } from '../editor/continuePlugin';
+
+/**
+ * The story bible as the assistant gets it: each entry's title, other names and latest text
+ * (unsaved edits first, then the store), read fresh for every request. Nothing is read, so
+ * nothing can be sent, while the book's assistant is off.
+ */
+async function loadBible(projectId: string): Promise<BibleEntry[]> {
+  if (getSettings().perBook[projectId]?.assistantOff) return [];
+  const entries: BibleEntry[] = [];
+  for (const { id } of useProject.getState().bible) {
+    const latest = pendingBibleSaveFor(projectId, id) ?? (await readOrNull(projectId, id));
+    if (latest) entries.push({ name: latest.meta.title, aliases: latest.meta.aliases, text: latest.body });
+  }
+  return entries;
+}
+
+async function readOrNull(projectId: string, id: string): Promise<{ meta: BibleMeta; body: string } | null> {
+  try {
+    return await getStore().readBibleEntry(projectId, id);
+  } catch (e) {
+    if (e instanceof NotFoundError) return null;
+    throw e;
+  }
+}
+
+/**
+ * What the typo fixer must never change: every title and other name in the story bible, and each
+ * word of them (the fixer compares one word at a time). From the in-memory index, so it is
+ * synchronous.
+ */
+export function bibleNames(bible: readonly Pick<BibleMeta, 'title' | 'aliases'>[]): string[] {
+  const names = new Set<string>();
+  for (const name of bible.flatMap((b) => [b.title, ...b.aliases])) {
+    const whole = name.trim();
+    if (!whole) continue;
+    names.add(whole);
+    for (const word of whole.split(/[^\p{L}\p{N}'’]+/u)) if (word) names.add(word);
+  }
+  return [...names];
+}
 
 export function bookContext(projectId: string, sceneId: string): ContextLoader {
   return async (body) => {
@@ -17,7 +59,7 @@ export function bookContext(projectId: string, sceneId: string): ContextLoader {
     const scenes = await loadContextScenes(getStore(), projectId, manifest, { meta, body }, {
       unsaved: (id) => pendingSaveFor(projectId, id),
     });
-    return buildContext({ manifest, scenes, currentSceneId: sceneId, bible: [] });
+    return buildContext({ manifest, scenes, currentSceneId: sceneId, bible: await loadBible(projectId) });
   };
 }
 
@@ -40,5 +82,5 @@ export async function wholeBookInput(projectId: string): Promise<ContextInput> {
     unsaved: (id) => pendingSaveFor(projectId, id),
     allText: true,
   });
-  return { manifest, scenes, currentSceneId: '', bible: [] };
+  return { manifest, scenes, currentSceneId: '', bible: await loadBible(projectId) };
 }

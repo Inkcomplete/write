@@ -494,3 +494,49 @@ describe('Check the whole book', () => {
     expect(await ask().findByText('Claude declined to check this book.')).toBeVisible();
   });
 });
+
+describe('the story bible in questions and the whole-book check', () => {
+  async function addEntry(title: string, aliases: string[], text: string) {
+    const store = getStore();
+    const meta = { ...(await store.createBibleEntry(pid, 'character', title)), aliases };
+    await store.writeBibleEntry(pid, meta, text);
+  }
+
+  it('a question sends the entries named in the scene and not the others', async () => {
+    await addEntry('Mara', [], 'The ferrywoman, born on the marsh.');
+    await addEntry('Thorne', [], 'The harbour clerk.');
+    fake.script({ value: 'Because.' });
+    const { user } = await openAsk();
+    await user.type(question(), 'Why?{Enter}');
+    await waitFor(() => expect(fake.requests).toHaveLength(1));
+    const stable = fake.requests[0]!.stable.join('\n');
+    expect(stable).toContain('## Mara\nThe ferrywoman, born on the marsh.');
+    expect(stable).not.toContain('harbour clerk');
+  });
+
+  it('the whole-book check sends every entry, and the estimate and the exact count include them', async () => {
+    await addEntry('Mara', [], 'The ferrywoman, born on the marsh.');
+    await addEntry('Thorne', [], 'The harbour clerk.');
+    fake.script({ value: { findings: [] } });
+    const { user } = await openAsk();
+    await user.click(ask().getByRole('button', { name: 'Check the whole book' }));
+    const confirm = await ask().findByRole('group', { name: /This sends the whole book to Claude/ });
+    expect(confirm).toHaveTextContent(/about (?!35 )\d+ words/); // more than the scenes alone
+    await user.click(within(confirm).getByRole('button', { name: 'Send the whole book' }));
+    await ask().findByText('Claude found nothing to point out in this book.');
+    for (const sent of [fake.counted[0]!, fake.requests[0]!]) {
+      expect(sent.stable.join('\n')).toContain('The ferrywoman, born on the marsh.');
+      expect(sent.stable.join('\n')).toContain('The harbour clerk.');
+    }
+  });
+
+  it('with the book’s assistant off, no question or check can send a bible entry', async () => {
+    await addEntry('Mara', [], 'The ferrywoman, born on the marsh.');
+    await saveSettings({ perBook: { [pid]: { assistantOff: true } } });
+    const read = vi.spyOn(getStore(), 'readBibleEntry');
+    await openAsk();
+    expect(ask().getByRole('button', { name: 'Check the whole book' })).toBeDisabled();
+    expect(fake.requests).toHaveLength(0);
+    expect(read).not.toHaveBeenCalled();
+  });
+});
