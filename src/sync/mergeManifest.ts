@@ -47,6 +47,8 @@ export function mergeManifest(
 
   const title = merge3(hasBase, base?.title, local.title, remote.title);
   if (title.clash) clashes.push(`The book’s title was changed on both devices. It keeps this device’s title, “${local.title}”.`);
+  const author = merge3(hasBase, base?.author, local.author, remote.author);
+  if (author.clash) clashes.push('The author’s name differs on the other device. This device’s is kept.');
   const beat = merge3(hasBase, base?.beatTemplate, local.beatTemplate, remote.beatTemplate);
   if (beat.clash) clashes.push('The beat template was changed on both devices. It keeps this device’s choice.');
 
@@ -77,6 +79,7 @@ export function mergeManifest(
     beatTemplate: beat.value ?? null,
   };
   // An optional key is written only once a book uses it (absent means empty).
+  if (author.value !== undefined) known.author = author.value;
   if ('beats' in local || 'beats' in remote || Object.keys(beats).length) known.beats = beats;
   // Absent means the starters (F34): written only once a side has changed a label.
   if (labels.list !== undefined) known.labels = labels.list;
@@ -134,7 +137,7 @@ function assemble(base: Manifest | null, local: Manifest, remote: Manifest, know
   return out as unknown as Manifest;
 }
 
-const KNOWN_KEYS = new Set(['formatVersion', 'id', 'title', 'kind', 'binder', 'plotLines', 'cells', 'beatTemplate', 'beats', 'labels']);
+const KNOWN_KEYS = new Set(['formatVersion', 'id', 'title', 'kind', 'binder', 'plotLines', 'cells', 'beatTemplate', 'beats', 'labels', 'author']);
 
 /** `undefined` means absent. On a real disagreement local wins, unless local removed what remote changed. */
 function merge3<T>(hasBase: boolean, b: T | undefined, l: T | undefined, r: T | undefined): { value: T | undefined; clash: boolean } {

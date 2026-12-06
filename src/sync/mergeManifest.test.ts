@@ -1068,3 +1068,31 @@ describe('mergeManifest keeps a folder’s keys in local’s order', () => {
     expect(JSON.stringify(mergeManifest(m, m, changed).merged.binder)).toBe(JSON.stringify(m.binder));
   });
 });
+
+describe('author (screenplays)', () => {
+  const sp = (author?: string): Manifest => ({ ...manifest([]), kind: 'screenplay', formatVersion: 2, ...(author === undefined ? {} : { author }) });
+  const CLASH = 'The author’s name differs on the other device. This device’s is kept.';
+
+  it('a change on one side lands, without a clash', () => {
+    expect(mergeManifest(sp('A'), sp('A'), sp('B'))).toMatchObject({ merged: { author: 'B' }, clashes: [] });
+    expect(mergeManifest(sp('A'), sp('B'), sp('A'))).toMatchObject({ merged: { author: 'B' }, clashes: [] });
+    expect(mergeManifest(sp(), sp(), sp('B'))).toMatchObject({ merged: { author: 'B' }, clashes: [] });
+  });
+
+  it('a change on both sides keeps this device’s and says so', () => {
+    const r = mergeManifest(sp('A'), sp('B'), sp('C'));
+    expect(r.merged.author).toBe('B');
+    expect(r.clashes).toEqual([CLASH]);
+  });
+
+  it('removed here and changed there keeps the other device’s and says so', () => {
+    const r = mergeManifest(sp('A'), sp(), sp('C'));
+    expect(r.merged.author).toBe('C');
+    expect(r.clashes).toEqual([CLASH]);
+  });
+
+  it('no author anywhere writes no key; a novel gains none', () => {
+    expect(Object.hasOwn(mergeManifest(sp(), sp(), sp()).merged, 'author')).toBe(false);
+    expect(Object.hasOwn(mergeManifest(manifest([]), manifest([]), manifest([])).merged, 'author')).toBe(false);
+  });
+});

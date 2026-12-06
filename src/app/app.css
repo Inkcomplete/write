@@ -1052,3 +1052,8 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
   .line-type-select { display: flex; }
   .line-type-group { display: none; }
 }
+
+/* A screenplay's Export menu */
+.export-menu { position: relative; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.export-menu-list { position: absolute; z-index: 6; left: 0; top: calc(100% + 4px); display: flex; flex-direction: column; gap: 4px; min-width: 190px; padding: 6px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-pop); font-weight: 500; }
+.export-menu-list button { justify-content: flex-start; white-space: normal; text-align: left; }

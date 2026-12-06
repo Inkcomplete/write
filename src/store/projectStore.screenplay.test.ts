@@ -189,3 +189,22 @@ describe('ProjectStore with a screenplay', () => {
     }
   });
 });
+
+describe('setAuthor', () => {
+  it('writes the trimmed author for a screenplay and removes the key when it is empty', async () => {
+    const { store, id } = await fresh();
+    expect(await store.setAuthor(id, '  Mara Quill ')).toBe(true);
+    expect((await store.loadManifest(id)).author).toBe('Mara Quill');
+    expect(await store.setAuthor(id, 'Mara Quill')).toBe(false);
+    expect(await store.setAuthor(id, '   ')).toBe(true);
+    expect(Object.hasOwn(await store.loadManifest(id), 'author')).toBe(false);
+  });
+
+  it('never writes an author into a novel', async () => {
+    const store = new ProjectStore(`novel-author-${Date.now()}-${n++}`);
+    await store.open();
+    const m = await store.createProject('Book', 'novel');
+    expect(await store.setAuthor(m.id, 'Someone')).toBe(false);
+    expect(Object.hasOwn(await store.loadManifest(m.id), 'author')).toBe(false);
+  });
+});

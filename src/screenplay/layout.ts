@@ -16,13 +16,15 @@
 //   of its own element, and takes no space at the end of an element or on its own [own].
 // - What is printed of a line: lineRuns (no forcing marks, lyric ~, dual-dialogue ^, inline notes or
 //   boneyard, emphasis marks) [PF F15, F16, F18], and no scene number `#12#` [PF F28]. Raw lines take
-//   no space [brief, D2]: notes, boneyard, sections, synopses, page breaks `===` (not honoured
-//   [own, follows D2]) and the title page.
+//   no space [brief, D2]: notes, boneyard, sections, synopses, page breaks `===` and the title page.
+//   A page break is honoured as a forced page break [ruling 5-a]: the next printed element starts a
+//   new page (nothing happens at the top of a page, a break with nothing after it adds no page, and a break right after
+//   a scene heading, or a name with nothing under it, is not made: those stay with what follows).
 // - Element = consecutive printed lines of one type with no blank line between them; a dialogue
 //   block (character, then its parentheticals and dialogue) is one element [PF F17]. Raw lines
 //   between two printed lines are skipped: a blank line anywhere between them separates them [own].
 // - Blank rows: one before every element, two before a scene heading, none at the top of a page
-//   [brief]. Each scene file runs on from the last (no forced page break) [brief].
+//   [brief]. Each scene file runs on from the last (no forced page break between scenes) [brief].
 // - A scene heading is never the last line of a page: it goes over unless it fits with the smallest
 //   part of what follows that may stand on the page [brief]. A character name with nothing printed
 //   under it is kept with what follows the same way [own, from the brief's character-name rule].
@@ -187,9 +189,13 @@ interface Item {
   added?: 'more' | 'contd';
 }
 
-type Element =
+type Element = { breakBefore?: boolean } & (
   | { kind: 'plain'; script: number; type: Printed; items: Item[] }
-  | { kind: 'block'; script: number; name: Item[]; nameRuns: EmphasisRun[] | null; body: Item[] };
+  | { kind: 'block'; script: number; name: Item[]; nameRuns: EmphasisRun[] | null; body: Item[] }
+);
+
+/** A Fountain page break: three or more `=` and nothing else (raw lines keep their text). */
+const isPageBreak = (line: ScriptLine) => line.type === 'raw' && /^={3,}$/.test(line.text.trim());
 
 const itemsOf = (line: ScriptLine, script: number, index: number): Item[] => {
   const type = line.type as Printed;
@@ -201,11 +207,18 @@ const lineEndings = (s: string) => s.match(/\r\n|\r|\n/g)?.length ?? 0;
 /** The elements of the scripts, in order (PF F17). */
 function elementsOf(scripts: readonly Script[]): Element[] {
   const out: Element[] = [];
+  let breakNext = false; // a page break seen, for the next element (of this or a later scene file)
   scripts.forEach((script, s) => {
     let current: Element | null = null;
     let blank = true; // a blank line since the last printed line (or the start of the file)
     script.lines.forEach((line, i) => {
       if (i > 0 && lineEndings(script.gaps[i] ?? '') >= 2) blank = true;
+      if (isPageBreak(line)) {
+        breakNext = true;
+        current = null;
+        blank = true;
+        return;
+      }
       if (line.type === 'raw') return;
       const items = itemsOf(line, s, i);
       const t = line.type;
@@ -217,6 +230,8 @@ function elementsOf(scripts: readonly Script[]): Element[] {
         if (t === 'character') current = { kind: 'block', script: s, name: items, nameRuns: printedRuns(line), body: [] };
         else if (t === 'dialogue' || t === 'parenthetical') current = { kind: 'block', script: s, name: [], nameRuns: null, body: items };
         else current = { kind: 'plain', script: s, type: t, items };
+        if (breakNext) current.breakBefore = true;
+        breakNext = false;
         out.push(current);
       }
       blank = false;
@@ -227,6 +242,10 @@ function elementsOf(scripts: readonly Script[]): Element[] {
     while (items.length > 0 && items[items.length - 1]!.row.text === '') items.pop();
   };
   for (const e of out) trim(e.kind === 'plain' ? e.items : e.body);
+  // a heading (or a name with nothing under it) is never left last on a page: a break after it is not made
+  out.forEach((e, j) => {
+    if (e.breakBefore && j > 0 && keepsWithNext(out[j - 1]!)) delete e.breakBefore;
+  });
   return out;
 }
 
@@ -249,7 +268,8 @@ function smallestFirstParts(elements: readonly Element[]): number[] {
   const min = new Array<number>(elements.length).fill(0);
   for (let j = elements.length - 1; j >= 0; j--) {
     const e = elements[j]!;
-    const next = j + 1 < elements.length ? spacing(elements[j + 1]!) + min[j + 1]! : 0;
+    const following = elements[j + 1];
+    const next = following && !following.breakBefore ? spacing(following) + min[j + 1]! : 0;
     if (keepsWithNext(e)) min[j] = sizeOf(e) + next;
     else if (e.kind === 'plain') min[j] = 1;
     else {
@@ -319,6 +339,7 @@ export function layoutScript(scripts: readonly Script[]): Layout {
   };
 
   elements.forEach((first, j) => {
+    if (first.breakBefore && rows.length > 0) newPage();
     startScripts(first.script);
     const next = elements[j + 1];
     let e: Element = first;
@@ -329,7 +350,7 @@ export function layoutScript(scripts: readonly Script[]): Layout {
       const room = ROWS_PER_PAGE - rows.length;
       const all = e.kind === 'plain' ? e.items : [...e.name, ...e.body];
       if (keepsWithNext(e)) {
-        const need = s + all.length + (next ? spacing(next) + minFirst[j + 1]! : 0);
+        const need = s + all.length + (next && !next.breakBefore ? spacing(next) + minFirst[j + 1]! : 0);
         if (need <= room || atTop) {
           blank(s);
           put(all); // a heading longer than a page runs over: put starts new pages

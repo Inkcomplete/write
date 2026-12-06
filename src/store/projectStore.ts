@@ -347,6 +347,19 @@ export class ProjectStore {
     return this.updateManifest(projectId, (m) => (m.beatTemplate === id ? m : { ...m, beatTemplate: id }));
   }
 
+  /**
+   * Sets a screenplay's author (trimmed; empty removes the key). A novel never has one. Resolves
+   * whether it wrote.
+   */
+  async setAuthor(projectId: string, author: string): Promise<boolean> {
+    const next = author.trim();
+    return this.updateManifest(projectId, (m) => {
+      if (m.kind !== 'screenplay' || (m.author ?? '') === next) return m;
+      const { author: _old, ...rest } = m;
+      return next === '' ? rest : { ...rest, author: next };
+    });
+  }
+
   /** Sets a scene's beat (null clears it). Throws SceneNotFoundError if the scene is not in the binder. Resolves whether it wrote. */
   async setBeat(projectId: string, sceneId: string, beatId: string | null): Promise<boolean> {
     return this.updateManifest(projectId, (m) => {

@@ -70,6 +70,7 @@ export function parseManifest(text: string): Manifest {
     !Array.isArray(m.plotLines) ||
     typeof m.cells !== 'object' || m.cells === null || Array.isArray(m.cells) ||
     !(m.beatTemplate === null || typeof m.beatTemplate === 'string') ||
+    (m.author !== undefined && typeof m.author !== 'string') ||
     (m.beats !== undefined && !isStringMap(m.beats)) ||
     (m.labels !== undefined && !Array.isArray(m.labels))
   ) {

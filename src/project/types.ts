@@ -42,6 +42,8 @@ export interface Manifest {
   id: string;
   title: string;
   kind: ProjectKind;
+  /** A screenplay's author, printed on the PDF title page. Absent (and not written) when empty, and never in a novel. */
+  author?: string;
   binder: BinderNode[];
   plotLines: PlotLine[];
   /** Plot grid notes, keyed `cellKey(sceneId, plotLineId)`; never empty or whitespace-only. */

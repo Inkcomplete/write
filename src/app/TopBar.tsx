@@ -1,4 +1,4 @@
-import { ExportButton, ImportManuscript } from './ImportExport';
+import { ExportButton, ExportMenu, ImportManuscript } from './ImportExport';
 import BrandMark from './BrandMark';
 import SyncStatus from './SyncStatus';
 import ViewTabs from './ViewTabs';
@@ -27,7 +27,7 @@ export default function TopBar({
       </h1>
       {view && <ViewTabs projectId={projectId} view={view} kind={kind} />}
       <div className="topbar-actions">
-        <ExportButton projectId={projectId} title={title} />
+        {kind === 'screenplay' ? <ExportMenu projectId={projectId} title={title} /> : <ExportButton projectId={projectId} title={title} />}
         {/* Markdown and Word files are prose: they are not imported into a screenplay (D10). */}
         {kind === 'novel' && <ImportManuscript projectId={projectId} />}
         <a href={storageHref(projectId)} className="button-link">

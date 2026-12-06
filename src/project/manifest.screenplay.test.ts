@@ -30,3 +30,18 @@ describe('manifest of a screenplay', () => {
       expect(() => parseManifest(JSON.stringify({ ...createManifest('x', kind), formatVersion: 3 }))).toThrow(UnsupportedVersionError);
   });
 });
+
+// Preflight F26: a screenplay's optional author. Absent when empty; a novel's file never gets it.
+describe('author', () => {
+  it('a new manifest has no author key, and one with an author round-trips', () => {
+    expect(serializeManifest(createManifest('Script', 'screenplay'))).not.toContain('author');
+    const text = serializeManifest({ ...createManifest('Script', 'screenplay'), author: 'Mara Quill' });
+    expect(parseManifest(text).author).toBe('Mara Quill');
+    expect(serializeManifest(parseManifest(text))).toBe(text);
+  });
+
+  it('an author that is not text is refused as not a project', () => {
+    const bad = { ...createManifest('Script', 'screenplay'), author: 7 };
+    expect(() => parseManifest(JSON.stringify(bad))).toThrow();
+  });
+});

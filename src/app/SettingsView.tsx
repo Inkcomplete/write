@@ -15,6 +15,7 @@ import {
   useSettingsSync,
 } from '../settings/settingsSync';
 import { getProvider } from '../storage/providers';
+import { requestSync } from '../sync/syncScheduler';
 import type { ProviderId } from '../store/projectStore';
 
 const SAVE_FAILED = 'Could not save on this device.';
@@ -155,6 +156,62 @@ function useSettingsFollow(projectId: string | null): void {
   }, [projectId]);
 }
 
+/** A screenplay's author, printed on the title page of the PDF. Saved into the book when the field is left. */
+function AuthorField({ projectId, onError }: { projectId: string; onError: (message: string) => void }) {
+  const [saved, setSaved] = useState<string | null>(null);
+  const [draft, setDraft] = useState('');
+  useEffect(() => {
+    setSaved(null);
+    let live = true;
+    getStore()
+      .loadManifest(projectId)
+      .then((m) => {
+        if (!live || m.kind !== 'screenplay') return;
+        setSaved(m.author ?? '');
+        setDraft(m.author ?? '');
+      })
+      .catch((e: unknown) => console.error(e));
+    return () => {
+      live = false;
+    };
+  }, [projectId]);
+  if (saved === null) return null;
+  const commit = () => {
+    const next = draft.trim();
+    setDraft(next);
+    if (next === saved) return;
+    getStore()
+      .setAuthor(projectId, next)
+      .then(() => {
+        setSaved(next);
+        requestSync('edit');
+      })
+      .catch((e: unknown) => {
+        console.error(e);
+        onError(SAVE_FAILED);
+      });
+  };
+  return (
+    <section className="storage-card" aria-labelledby="book-title">
+      <h2 id="book-title">This screenplay</h2>
+      <div className="setting">
+        <div className="field">
+          <label htmlFor="set-author">Author</label>
+          <input
+            id="set-author"
+            value={draft}
+            autoComplete="name"
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => e.key === 'Enter' && commit()}
+          />
+        </div>
+        <p className="storage-note">Printed under “Written by” on the title page of the PDF.</p>
+      </div>
+    </section>
+  );
+}
+
 const tokens = (n: number): string => `${n.toLocaleString('en-GB')} tokens`;
 
 /** This session's tokens, as the API reported them, and what they cost at list prices. Memory only. */
@@ -229,6 +286,7 @@ export default function SettingsView({ projectId }: { projectId: string | null }
         </p>
       )}
       <SettingsSyncNote projectId={projectId} />
+      {projectId && <AuthorField projectId={projectId} onError={setError} />}
       <ApiKeySection />
       <section className="storage-card" aria-labelledby="assistant-title">
         <h2 id="assistant-title">Assistant</h2>

@@ -31,6 +31,25 @@ const actionRows = (n: number) => Array.from({ length: n }, (_, i) => `Row ${i +
 const speech = (name: string, n: number) => [name, ...Array.from({ length: n }, (_, i) => `Line ${i + 1}.`)].join('\n');
 const words = (n: number, word = 'word') => Array.from({ length: n }, () => word).join(' ');
 
+describe('page breaks (ruling 5-a)', () => {
+  it('a === line ends the page: the next element starts a new page, with no blank row at its top', () => {
+    const l = lay('One.\n\n===\n\nTwo.');
+    expect(l.pages.map(rowsOf)).toEqual([[['action', 0, 'One.']], [['action', 0, 'Two.']]]);
+  });
+  it('four or more = count, and a break runs across scene files; one at the top of a page, or at the end, adds nothing', () => {
+    expect(lay('One.\n\n====', 'Two.').pages).toHaveLength(2);
+    expect(lay('===\n\nOne.').pages).toHaveLength(1);
+    expect(lay('One.\n\n===').pages).toHaveLength(1);
+    expect(lay(`${actionRows(55)}\n\n===\n\nTwo.`).pages).toHaveLength(2);
+  });
+  it('a page break after a scene heading is not made: the heading stays with what follows', () => {
+    expect(lay('One.\n\nINT. A - DAY\n\n===\n\nTwo.').pages).toHaveLength(1);
+  });
+  it('pageOfScene follows the break', () => {
+    expect(lay('One.\n\n===', 'Two.').pageOfScene).toEqual([1, 2]);
+  });
+});
+
 describe('wrapRows: word wrap', () => {
   const table: [string, string, number, string[]][] = [
     ['short text stays on one row', 'Hello there.', 10, ['Hello', 'there.']],
@@ -120,7 +139,7 @@ describe('blank rows between elements', () => {
       ['Action.\n\nBOB\n(quietly)\nHello.\n(beat)\nBye.'],
       [['action', 0, 'Action.'], null, ['character', 22, 'BOB'], ['parenthetical', 16, '(quietly)'], ['dialogue', 11, 'Hello.'], ['parenthetical', 16, '(beat)'], ['dialogue', 11, 'Bye.']],
     ],
-    ['raw lines take no space (D2)', ['One.\n\n[[a note]]\n\n# Act\n\n= synopsis\n\n===\n\nTwo.'], [['action', 0, 'One.'], null, ['action', 0, 'Two.']]],
+    ['raw lines take no space (D2)', ['One.\n\n[[a note]]\n\n# Act\n\n= synopsis\n\nTwo.'], [['action', 0, 'One.'], null, ['action', 0, 'Two.']]],
     ['a raw line between two lines of one element does not split it', ['One.\n[[note]]\nTwo.'], [['action', 0, 'One.'], ['action', 0, 'Two.']]],
     ['an empty file adds nothing', ['One.', '', 'Two.'], [['action', 0, 'One.'], null, ['action', 0, 'Two.']]],
     [

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { flushPendingSave } from './autosave';
 import { askToKeepStorage, getStore } from './store';
@@ -6,6 +6,9 @@ import { requestSync } from '../sync/syncScheduler';
 import { useProject } from './useProject';
 import { bookIdInZip, exportZip, importZip, settingsInZip } from '../io/zip';
 import ConfirmDialog from './ConfirmDialog';
+import { useDismissOutside, useMenu } from './useMenu';
+import { loadBookScripts } from './bookScripts';
+import { exportPdf, type Unprintable } from '../screenplay/exportPdf';
 import {
   UnsupportedSettingsError,
   applyRemoteSettings,
@@ -26,11 +29,32 @@ type Message = { kind: 'status' | 'alert'; text: string } | null;
 class NotImportable extends Error {}
 class UnreadableDocx extends Error {}
 
-/** Replaces characters that file systems reject, trims, and falls back to "book". */
-export function zipFileName(title: string): string {
+/** Replaces characters that file systems reject, trims, and falls back to "book"; then the extension. */
+function fileNameFor(title: string, extension: string): string {
   // eslint-disable-next-line no-control-regex
   const safe = title.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '-').trim();
-  return `${safe || 'book'}.zip`;
+  return `${safe || 'book'}.${extension}`;
+}
+
+export const zipFileName = (title: string): string => fileNameFor(title, 'zip');
+export const pdfFileName = (title: string): string => fileNameFor(title, 'pdf');
+
+/** Hands the bytes to the browser as a download. */
+function download(bytes: Uint8Array, name: string, type: string): void {
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  // Some browsers start the download after click() returns; revoking now could cancel it.
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/** The whole book as a zip, with the settings, after the open scene's waiting edit is saved. */
+async function downloadZip(projectId: string, title: string): Promise<void> {
+  await flushPendingSave();
+  const bytes = await exportZip(getStore(), projectId, JSON.stringify(settingsFile(await loadSettings())));
+  download(bytes, zipFileName(title), 'application/zip');
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
@@ -202,15 +226,7 @@ export function ExportButton({ projectId, title }: { projectId: string; title: s
     setBusy(true);
     setFailed(false);
     try {
-      await flushPendingSave();
-      const bytes = await exportZip(getStore(), projectId, JSON.stringify(settingsFile(await loadSettings())));
-      const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/zip' }));
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = zipFileName(title);
-      a.click();
-      // Some browsers start the download after click() returns; revoking now could cancel it.
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      await downloadZip(projectId, title);
     } catch (e) {
       console.error(e);
       setFailed(true);
@@ -223,6 +239,111 @@ export function ExportButton({ projectId, title }: { projectId: string; title: s
       <button type="button" onClick={click} disabled={busy}>Export book</button>
       {failed && <p role="alert" className="io-status error">Could not export the book.</p>}
     </>
+  );
+}
+
+/** A character as the unprintable-characters message lists it: itself, or its code when it would show as blank. */
+function shownChar(char: string): string {
+  return /[\p{C}\p{Z}]/u.test(char) ? `U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}` : char;
+}
+
+/** The confirmation text when a PDF holds characters the typeface lacks (D5). Counts the different characters. */
+export function unprintableText(unprintable: readonly Unprintable[]): string {
+  const n = unprintable.length;
+  const list = unprintable.map((u) => `${shownChar(u.char)} (${u.count.toLocaleString('en-US')})`).join(', ');
+  return `${n.toLocaleString('en-US')} ${n === 1 ? 'character cannot' : 'characters cannot'} be printed in the PDF’s typeface and will show as “?”: ${list}. The Fountain export keeps them.`;
+}
+
+/**
+ * A screenplay's export menu. Opens on its button with focus on the first item; arrows, Home and End
+ * step through the items; Escape closes and returns to the button, and so does choosing an item.
+ * Items are listed in EXPORTS so a new format is one more entry.
+ */
+export function ExportMenu({ projectId, title }: { projectId: string; title: string }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [unprintable, setUnprintable] = useState<{ bytes: Uint8Array; list: Unprintable[] } | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setOpen(false);
+    button.current?.focus();
+  };
+  const { rootProps, menuProps } = useMenu({ open, onClose: close, onDismiss: () => setOpen(false) });
+  useDismissOutside(open ? 'export' : null, () => setOpen(false));
+
+  const run = async (what: string, work: () => Promise<void>) => {
+    close();
+    if (busy) return;
+    setBusy(true);
+    setFailed(null);
+    try {
+      await work();
+    } catch (e) {
+      console.error(e);
+      setFailed(`Could not export ${what}.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const pdf = () =>
+    run('the PDF', async () => {
+      const { manifest, scripts } = await loadBookScripts(projectId);
+      const made = exportPdf(manifest, scripts);
+      if (made.unprintable.length > 0) setUnprintable({ bytes: made.bytes, list: made.unprintable });
+      else download(made.bytes, pdfFileName(title), 'application/pdf');
+    });
+  const EXPORTS: { label: string; run: () => Promise<void> }[] = [
+    { label: 'PDF', run: pdf },
+    { label: 'Book as a zip file', run: () => run('the book', () => downloadZip(projectId, title)) },
+  ];
+  return (
+    <span
+      className="export-menu"
+      data-menu-root="export"
+      {...rootProps}
+      onKeyDown={(e) => {
+        // Tab leaves the menu: it closes, and focus carries on from its button.
+        if (open && e.key === 'Tab') close();
+        else rootProps.onKeyDown(e);
+      }}
+    >
+      <button
+        ref={button}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? 'export-menu-list' : undefined}
+        onClick={() => setOpen((o) => !o)}
+      >
+        Export
+      </button>
+      {open && (
+        <div className="export-menu-list" id="export-menu-list" role="menu" aria-label="Export" {...menuProps}>
+          {EXPORTS.map((item) => (
+            <button key={item.label} type="button" role="menuitem" onClick={() => void item.run()}>
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {failed && <p role="alert" className="io-status error">{failed}</p>}
+      {unprintable && (
+        <ConfirmDialog
+          text={unprintableText(unprintable.list)}
+          confirmLabel="Export anyway"
+          onConfirm={() => {
+            download(unprintable.bytes, pdfFileName(title), 'application/pdf');
+            setUnprintable(null);
+            button.current?.focus();
+          }}
+          onCancel={() => {
+            setUnprintable(null);
+            button.current?.focus();
+          }}
+        />
+      )}
+    </span>
   );
 }
 
