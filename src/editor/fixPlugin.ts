@@ -459,7 +459,8 @@ export class FixController {
         // Requests already out when Claude first said so do not make the wait grow.
         if ((error.reason === 'overloaded' || error.reason === 'rate-limit') && this.backoffMs === backoffAtStart) {
           this.backoffMs = this.backoffMs === null ? TIMINGS.fixRetryMs : Math.min(this.backoffMs * 2, TIMINGS.fixRetryMaxMs);
-          this.probeAt = Date.now() + (error.retryAfterMs ?? this.backoffMs);
+          // Retry-After is a floor: never sooner than the backoff, and never under 1 s.
+          this.probeAt = Date.now() + Math.max(error.retryAfterMs ?? 0, this.backoffMs, 1_000);
         }
         return;
       }

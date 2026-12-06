@@ -7,16 +7,21 @@
 // - neither holds a line break or a character outside the basic multilingual plane;
 // - digits are unchanged;
 // - punctuation is unchanged, except: spaces added or removed next to a mark; a doubled mark
-//   (two of , . ; : ! ?) reduced to one; a full stop added at the very end of the paragraph.
+//   (two of , . ; : ! ?) reduced to one; a full stop added at the very end of the paragraph,
+//   only after a letter or a digit.
 //   So no comma is added or removed, no sentence mark becomes another, and no quotation mark,
 //   dash, hyphen or ellipsis is changed, added or removed;
 // - runs of spaces not next to a mark are unchanged (words are never split or joined);
 // - the words are the same apart from at most one, and that one:
-//   - holds no apostrophe, unless the fix only adds one between letters (dont -> don't);
+//   - holds no apostrophe, and gains one only if it is a listed contraction written without it
+//     that is no word itself (dont -> don't, youre -> you're; never its, ill, were, well, lets);
 //   - holds no letter outside ASCII, and gains or loses no diacritic;
 //   - is not a story-bible name or alias (case-insensitive), and is not capitalised unless it
 //     starts a sentence;
-//   - changes no letter's case, except a lone i -> I and the first letter of a sentence;
+//   - changes no letter's case (compared letter by letter after aligning), except a lone i -> I
+//     and the first letter of a sentence becoming a capital;
+//   - is not a British/American spelling swap, either way (colour/color, realise/realize,
+//     centre/center, travelled/traveled, grey/gray, defence/defense, catalogue/catalog...);
 //   - keeps its first letter, or swaps its first two letters, and needs at most 1 edit if it has
 //     up to 4 letters, 2 up to 8, 3 beyond;
 // - the whole fix needs at most 3 character edits (insert, delete, replace, swap two neighbours);
@@ -175,7 +180,7 @@ function spaceRuns(s: string): number {
 function marksKept(a: string, b: string, endsParagraph: boolean, replace: string): boolean {
   if (a === b) return true;
   // A missing full stop at the very end of the paragraph.
-  if (endsParagraph && b === `${a}.` && replace.endsWith('.')) return true;
+  if (endsParagraph && b === `${a}.` && /[\p{L}\p{N}]$/u.test(replace.slice(0, -1))) return true;
   // A doubled mark (not an ellipsis) reduced to one.
   if (b.length === a.length - 1) {
     for (let i = 0; i < a.length; i++) {
@@ -200,21 +205,82 @@ function startsSentence(text: string, offset: number): boolean {
 
 const nameKey = (s: string): string => s.normalize('NFC').toLowerCase();
 
+/**
+ * Contractions written without their apostrophe that are not words themselves, with the one form
+ * each may become. Anything else never gains an apostrophe (its, ill, were, well, lets, dogs...).
+ */
+const CONTRACTIONS: ReadonlyMap<string, string> = new Map(
+  [
+    "don't", "doesn't", "didn't", "isn't", "aren't", "wasn't", "weren't", "hasn't", "haven't", "hadn't",
+    "wouldn't", "couldn't", "shouldn't", "mustn't", "needn't", "can't", "won't", "ain't", "I'm", "I've",
+    "you're", "you've", "you'll", "they're", "they've", "they'll", "we've", "that's", "what's", "here's", "there's",
+  ].map((c) => [c.replace("'", '').toLowerCase(), c]),
+);
+
+/** British and American endings, as [one, other] (stems of at least 3 letters). */
+const VARIANT_ENDINGS: ReadonlyArray<readonly [string, string]> = [
+  ['our', 'or'], ['ours', 'ors'], ['oured', 'ored'], ['ouring', 'oring'],
+  ['ise', 'ize'], ['ises', 'izes'], ['ised', 'ized'], ['ising', 'izing'], ['isation', 'ization'], ['isations', 'izations'],
+  ['yse', 'yze'], ['yses', 'yzes'], ['ysed', 'yzed'], ['ysing', 'yzing'],
+  ['re', 'er'], ['res', 'ers'],
+  ['ogue', 'og'], ['ogues', 'ogs'],
+  ['ence', 'ense'], ['ences', 'enses'],
+  ['lled', 'led'], ['lling', 'ling'], ['ller', 'ler'], ['llers', 'lers'],
+];
+/** Variant spellings that may sit anywhere in a word (colourful, greyish). */
+const VARIANT_INFIXES: ReadonlyArray<readonly [string, string]> = [['grey', 'gray'], ['our', 'or']];
+
+function swapsTo(w: string, v: string, a: string, b: string, endOnly: boolean): boolean {
+  for (let i = w.indexOf(a); i >= 0; i = w.indexOf(a, i + 1)) {
+    if (endOnly && (i + a.length !== w.length || i < 3)) continue;
+    if (w.slice(0, i) + b + w.slice(i + a.length) === v) return true;
+  }
+  return false;
+}
+
+/** Whether `w` → `v` is only a change between British and American spelling, either way. */
+export function isVariantSwap(w: string, v: string): boolean {
+  const x = w.toLowerCase();
+  const y = v.toLowerCase();
+  for (const [a, b] of VARIANT_ENDINGS) if (swapsTo(x, y, a, b, true) || swapsTo(y, x, a, b, true)) return true;
+  for (const [a, b] of VARIANT_INFIXES) {
+    if ((swapsTo(x, y, a, b, false) || swapsTo(y, x, a, b, false)) && (a === 'grey' || x.length - a.length >= 3)) return true;
+  }
+  return false;
+}
+
+const isUpper = (c: string | undefined): boolean => c !== undefined && /\p{Lu}/u.test(c);
+
 /** Whether a slip correction may turn word `w` into `v`, where `w` sits at `offset` in `text`. */
 function wordFixAllowed(w: string, v: string, text: string, offset: number, names: ReadonlySet<string>): boolean {
   if (Math.max(w.length, v.length) > MAX_CORE) return false;
   if (HAS_APOSTROPHE.test(w)) return false; // "goin'", "don't" are the writer's
-  if (HAS_APOSTROPHE.test(v) && v.replace(APOSTROPHE, '') !== w) return false; // only "dont" → "don't"
-  if (NON_ASCII_LETTER.test(w.replace(APOSTROPHE, '')) || NON_ASCII_LETTER.test(v.replace(APOSTROPHE, ''))) return false;
+  if (NON_ASCII_LETTER.test(w) || NON_ASCII_LETTER.test(v.replace(APOSTROPHE, ''))) return false;
   if (names.has(nameKey(w)) || names.has(nameKey(v))) return false;
   const first = startsSentence(text, offset);
-  if (/\p{Lu}/u.test(w[0]!) && !first) return false; // a name, or a word the writer capitalised
+  if (isUpper(w[0]) && !first) return false; // a name, or a word the writer capitalised
+  if (HAS_APOSTROPHE.test(v)) {
+    // Only a listed contraction, into its one form ("dont" → "don't", "Im" → "I'm").
+    const form = CONTRACTIONS.get(w.toLowerCase());
+    if (!form) return false;
+    const expected = isUpper(w[0]) ? form[0]!.toUpperCase() + form.slice(1) : form;
+    return v.replace(APOSTROPHE, "'") === expected && w.slice(1) === w.slice(1).toLowerCase();
+  }
+  if (isVariantSwap(w, v)) return false; // the writer's spelling variety
   const { distance, ops } = align(w, v);
-  const caseOps = ops.filter((op) => op.remove === 1 && op.insert !== w[op.at] && op.insert.toLowerCase() === w[op.at]!.toLowerCase());
-  if (caseOps.length > 0) {
-    const loneI = w === 'i' && v === 'I';
-    const capitalised = first && caseOps.length === 1 && caseOps[0]!.at === 0 && /\p{Lu}/u.test(caseOps[0]!.insert);
-    if (!loneI && !capitalised) return false;
+  // Case, letter by letter after aligning: no capital may appear or go, but for a lone i and the
+  // first letter of a sentence becoming a capital.
+  if (!(w === 'i' && v === 'I')) {
+    for (const op of ops) {
+      const gone = op.remove === 1 && isUpper(w[op.at]);
+      const comes = isUpper(op.insert);
+      const sentenceStart = first && op.at === 0 && op.remove === 1 && comes && !gone;
+      if ((gone || comes) && !sentenceStart) {
+        // A replaced letter keeping its case (an upper letter replaced by another upper) is no case change.
+        if (op.remove === 1 && gone && comes) continue;
+        return false;
+      }
+    }
   }
   const sameStart = w[0]!.toLowerCase() === v[0]!.toLowerCase();
   const swappedStart = w.length > 1 && v.length > 1 && w[0]!.toLowerCase() === v[1]!.toLowerCase() && w[1]!.toLowerCase() === v[0]!.toLowerCase();

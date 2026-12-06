@@ -201,6 +201,51 @@ describe('planFixes: what a fix may never change (ruling 3)', () => {
   });
 });
 
+describe('planFixes: round 2 (rules 7-10)', () => {
+  it('adds a final full stop only after a letter or a digit', () => {
+    expect(passes('Was he dead?', 'dead?', 'dead?.')).toBe(false);
+    expect(passes('And then he left...', 'left...', 'left....')).toBe(false);
+    expect(passes('He shouted "Go!"', '"Go!"', '"Go!".')).toBe(false);
+    expect(passes('He shouted “Go”', '“Go”', '“Go”.')).toBe(false);
+    expect(passes('He came back', 'back', 'back.')).toBe(true);
+    expect(passes('It was 1984', '1984', '1984.')).toBe(true);
+  });
+
+  it('inserts an apostrophe only into a listed contraction written without it', () => {
+    for (const [w, v] of [['its', 'it’s'], ['ill', 'i’ll'], ['were', 'we’re'], ['well', 'we’ll'], ['shell', 'she’ll'], ['dogs', 'dog’s'], ['lets', 'let’s'], ['hes', 'he’s'], ['cant', 'ca’nt'], ['wont', 'wo’nt']]) {
+      expect(passes(`So ${w} here.`, w, v), `${w} -> ${v}`).toBe(false);
+    }
+    for (const [w, v] of [['dont', 'don’t'], ['youre', 'you’re'], ['cant', 'can’t'], ['wont', "won't"], ['theyre', 'they’re'], ['thats', 'that’s'], ['im', 'I’m'], ['ive', "I've"]]) {
+      expect(passes(`So ${w} here.`, w, v), `${w} -> ${v}`).toBe(true);
+    }
+    expect(passes('Dont go.', 'Dont', 'Don’t')).toBe(true);
+  });
+
+  it('compares case letter by letter after aligning: no capital appears or goes', () => {
+    expect(passes('He came and hwile there slept.', 'and hwile', 'and While')).toBe(false);
+    expect(passes('He came and hwile there slept.', 'hwile', 'While')).toBe(false);
+    expect(passes('He saw teh cat.', 'teh', 'tHe')).toBe(false);
+    expect(passes('He saw tthe cat.', 'tthe', 'The')).toBe(false);
+    expect(passes('He came. hwile there he slept.', 'hwile', 'While')).toBe(true); // first letter of a sentence
+    expect(passes('He came and hwile there slept.', 'hwile', 'while')).toBe(true);
+  });
+
+  it('never swaps British and American spelling, either way', () => {
+    const pairs = [
+      ['colour', 'color'], ['realise', 'realize'], ['grey', 'gray'], ['centre', 'center'], ['travelled', 'traveled'],
+      ['organisation', 'organization'], ['realising', 'realizing'], ['realised', 'realized'], ['analyse', 'analyze'],
+      ['theatre', 'theater'], ['metre', 'meter'], ['catalogue', 'catalog'], ['defence', 'defense'], ['licence', 'license'],
+      ['travelling', 'traveling'], ['colourful', 'colorful'], ['greyish', 'grayish'], ['offence', 'offense'],
+    ];
+    for (const [uk, us] of pairs) {
+      expect(passes(`I saw the ${uk} then.`, uk!, us!), `${uk} -> ${us}`).toBe(false);
+      expect(passes(`I saw the ${us} then.`, us!, uk!), `${us} -> ${uk}`).toBe(false);
+    }
+    expect(passes('I saw the colro then.', 'colro', 'color')).toBe(true);
+    expect(passes('I saw the aer then.', 'aer', 'are')).toBe(true);
+  });
+});
+
 describe('charOps', () => {
   it('keeps each unchanged character, so marks on it survive', () => {
     expect(charOps('teh', 'the')).toEqual([

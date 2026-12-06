@@ -7,7 +7,7 @@ import Text from '@tiptap/extension-text';
 import Bold from '@tiptap/extension-bold';
 import Italic from '@tiptap/extension-italic';
 import History from '@tiptap/extension-history';
-import { Continue, CONTINUE_ANNOUNCEMENT, CONTINUE_TOO_LONG_NOTICE, firstSentence, resetContinueMemoryForTests } from './continuePlugin';
+import { Continue, continueAnnouncement, CONTINUE_TOO_LONG_NOTICE, firstSentence, resetContinueMemoryForTests } from './continuePlugin';
 import { FixAsYouType, resetFixMemoryForTests } from './fixPlugin';
 import { docToMd } from './markdown';
 import { FakeAssistant } from '../assistant/fakeProvider';
@@ -274,7 +274,7 @@ describe('continue', () => {
     expect(call.req.signal.aborted).toBe(true); // the second sentence is not paid for
     await vi.advanceTimersByTimeAsync(0);
     expect(ghostText(editor)).toBe(' sat in mud.'); // cancelling it ourselves keeps the first
-    expect(getAnnouncement()?.text).toBe(CONTINUE_ANNOUNCEMENT);
+    expect(getAnnouncement()?.text).toBe('Suggestion: sat in mud. Press Tab to accept.');
     key(editor, 'Tab');
     expect(editor.getText()).toBe('The river dropped. The boats sat in mud.');
 
@@ -394,8 +394,10 @@ describe('continue', () => {
     expect(fake.requests).toHaveLength(3);
   });
 
-  it('the grey text is hidden from screen readers and announced politely as "Suggestion available. Press Tab to accept."', async () => {
-    expect(CONTINUE_ANNOUNCEMENT).toBe('Suggestion available. Press Tab to accept.');
+  it('the grey text is hidden from screen readers and announced politely with the sentence itself, once complete', async () => {
+    expect(continueAnnouncement(' the boats sat.')).toBe('Suggestion: the boats sat. Press Tab to accept.');
+    expect(continueAnnouncement(' and then')).toBe('Suggestion: and then. Press Tab to accept.');
+    expect(continueAnnouncement(' “Go!”')).toBe('Suggestion: “Go!” Press Tab to accept.');
     const stream = new ManualStream();
     setAssistant(stream);
     const editor = makeEditor('<p>The river dropped.</p>');
@@ -407,7 +409,7 @@ describe('continue', () => {
     stream.calls[0]!.text(' sat.');
     stream.calls[0]!.finish();
     await vi.advanceTimersByTimeAsync(0);
-    expect(getAnnouncement()).toEqual({ text: CONTINUE_ANNOUNCEMENT, n: 1 });
+    expect(getAnnouncement()).toEqual({ text: 'Suggestion: the boats sat. Press Tab to accept.', n: 1 });
     expect(ghostText(editor)).toBe(' the boats sat.');
   });
 
@@ -568,8 +570,7 @@ describe('continue and fixes on the same pause', () => {
     release();
     await vi.advanceTimersByTimeAsync(0);
     expect(editor.getText()).toBe('The river dropped. Then the boats');
-    await vi.advanceTimersByTimeAsync(TIMINGS.continueIdleMs - 1);
-    expect(fake.requests).toHaveLength(1); // the wait counts from the fix settling
+    // The 2 s pause after the last keystroke is long over: asked as soon as the fix settled.
     await vi.advanceTimersByTimeAsync(1);
     expect(fake.requests.map((r) => (r.schema ? 'fix' : 'continue'))).toEqual(['fix', 'continue']);
     expect(fake.requests[1]!.volatile).toContain('Then the boats');
@@ -577,7 +578,7 @@ describe('continue and fixes on the same pause', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(fake.requests).toHaveLength(2);
     // Shown, and announced, once (after the fix's own announcement).
-    expect(getAnnouncement()).toEqual({ text: CONTINUE_ANNOUNCEMENT, n: 2 });
+    expect(getAnnouncement()).toEqual({ text: 'Suggestion: Gulls came. Press Tab to accept.', n: 2 });
   });
 
   it('a fix check with nothing to fix also restarts the wait from when it settled', async () => {
@@ -588,11 +589,20 @@ describe('continue and fixes on the same pause', () => {
     typeEnd(editor, ' Then the boats');
     await vi.advanceTimersByTimeAsync(2500);
     release();
-    await vi.advanceTimersByTimeAsync(TIMINGS.continueIdleMs - 1);
-    expect(fake.requests).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
-    expect(fake.requests).toHaveLength(2);
+    expect(fake.requests).toHaveLength(2); // no further 2 s wait after the fix settled
     expect(ghostText(editor)).toBe(' Gulls came.');
+  });
+
+  it('a fix check that settles quickly does not delay the continuation past 2 s after the last keystroke', async () => {
+    const editor = makeEditor('<p>The river dropped.</p>', { withFix: true });
+    await fixOn();
+    fake.script({ value: { fixes: [] } }, reply(' Gulls came.'));
+    typeEnd(editor, ' Then the boats');
+    await vi.advanceTimersByTimeAsync(TIMINGS.continueIdleMs - 1);
+    expect(fake.requests.map((r) => (r.schema ? 'fix' : 'continue'))).toEqual(['fix']);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.requests.map((r) => (r.schema ? 'fix' : 'continue'))).toEqual(['fix', 'continue']);
   });
 });
 
@@ -720,7 +730,7 @@ describe('review minors', () => {
     const editor = makeEditor('<p>The river dropped.</p>');
     typeEnd(editor, ' a');
     await idle();
-    expect(getAnnouncement()?.text).toBe(CONTINUE_ANNOUNCEMENT);
+    expect(getAnnouncement()?.text).toBe('Suggestion: One. Press Tab to accept.');
     key(editor, 'Escape');
     expect(getAnnouncement()?.text).toBe('');
   });

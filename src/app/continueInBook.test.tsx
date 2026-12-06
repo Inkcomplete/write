@@ -10,7 +10,7 @@ import { JOURNAL_PREFIX } from './unsavedJournal';
 import { bookHref } from './router';
 import { resetAssistantStoreForTests } from '../assistant/assistantStore';
 import { resetFixMemoryForTests } from '../editor/fixPlugin';
-import { CONTINUE_ANNOUNCEMENT, CONTINUE_TOO_LONG_NOTICE, resetContinueMemoryForTests } from '../editor/continuePlugin';
+import { CONTINUE_TOO_LONG_NOTICE, resetContinueMemoryForTests } from '../editor/continuePlugin';
 import { resetKeyboardForTests } from '../editor/keyboard';
 import { FakeAssistant } from '../assistant/fakeProvider';
 import { setAssistant } from '../assistant/claudeProvider';
@@ -88,7 +88,7 @@ describe('continue in the book', () => {
     expect(req.stable.join('\n')).not.toContain('The river dropped.'); // other scenes' text is never sent
     expect(req.volatile).toContain('High tide');
     expect(req.volatile).toContain('The tide rose. Then');
-    await waitFor(() => expect(screen.getByTestId('assistant-live')).toHaveTextContent(CONTINUE_ANNOUNCEMENT));
+    await waitFor(() => expect(screen.getByTestId('assistant-live')).toHaveTextContent('Suggestion: The quay flooded. Press Tab to accept.'));
     // Not saved, journalled or counted while it is only grey text.
     expect(localStorage.getItem(`${JOURNAL_PREFIX}${pid}/${sceneId}`)).not.toContain('quay');
     expect(words()).toHaveTextContent('4 words');
@@ -110,7 +110,7 @@ describe('continue in the book', () => {
   it('every suggestion is announced, even when the words are the same as last time', async () => {
     fake.script({ value: '', deltas: [' One.'] }, { value: '', deltas: [' Two.'] });
     const { box, editor } = await typeAtEndOfScene(' Then');
-    await waitFor(() => expect(live()).toHaveTextContent(CONTINUE_ANNOUNCEMENT));
+    await waitFor(() => expect(live()).toHaveTextContent('Suggestion: One. Press Tab to accept.'));
     const first = live().firstElementChild;
     act(() => {
       box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
@@ -118,7 +118,7 @@ describe('continue in the book', () => {
     });
     await waitFor(() => expect(box.querySelector('.continue-ghost')).toHaveTextContent('Two.'));
     await waitFor(() => expect(live().firstElementChild).not.toBe(first));
-    expect(live()).toHaveTextContent(CONTINUE_ANNOUNCEMENT);
+    expect(live()).toHaveTextContent('Suggestion: Two. Press Tab to accept.');
   });
 
   it('Accept and Dismiss buttons beside the suggestion work by mouse or touch without taking focus from the text', async () => {

@@ -632,6 +632,57 @@ describe('fix round 1', () => {
     expect(texts(editor)).toEqual(['teh cat Start.']);
   });
 
+  // Rule 12: tracking.
+  it('a fixed word deleted leaves the list, and the word typed again can be fixed again', async () => {
+    const editor = makeEditor('<p>Start.</p>');
+    fake.script(answer(['teh', 'the']), answer(['teh', 'the']));
+    typeAt(editor, 0, 0, 'teh cat ');
+    await idle();
+    expect(texts(editor)).toEqual(['the cat Start.']);
+    const p = paraStart(editor, 0) + 1;
+    editor.view.dispatch(editor.state.tr.delete(p, p + 3));
+    expect(getSceneAssist(SID).fixes).toEqual([]);
+    typeAt(editor, 0, 0, 'teh big');
+    caretToEnd(editor);
+    await idle();
+    expect(fake.requests).toHaveLength(2);
+    expect(texts(editor)).toEqual(['the big cat Start.']);
+    expect(getSceneAssist(SID).fixes).toHaveLength(1);
+    expect(getSceneAssist(SID).fixes[0]).toMatchObject({ changed: false, status: 'applied' });
+  });
+
+  it('redo of a fix undone with Ctrl/Cmd+Z brings its row back', async () => {
+    const editor = makeEditor('<p>Start.</p>');
+    fake.script(answer(['teh', 'the']));
+    typeAt(editor, 0, 0, 'teh cat ');
+    await idle();
+    editor.commands.undo();
+    expect(texts(editor)).toEqual(['teh cat Start.']);
+    expect(getSceneAssist(SID).fixes).toEqual([]);
+    editor.commands.redo();
+    expect(texts(editor)).toEqual(['the cat Start.']);
+    expect(getSceneAssist(SID).fixes).toEqual([expect.objectContaining({ before: 'teh', after: 'the', changed: false, status: 'applied' })]);
+    expect(editor.view.dom.querySelectorAll('.fix-applied')).toHaveLength(1);
+    getFixActions(SID)!.undo(getSceneAssist(SID).fixes[0]!.id);
+    expect(texts(editor)).toEqual(['teh cat Start.']);
+  });
+
+  it('once part of the fixed word is deleted, the row stays changed even if the writer types it back', async () => {
+    const editor = makeEditor('<p>Start.</p>');
+    fake.script(answer(['teh', 'the']));
+    typeAt(editor, 0, 0, 'teh cat ');
+    await idle();
+    const p = paraStart(editor, 0) + 1;
+    editor.view.dispatch(editor.state.tr.delete(p + 2, p + 3)); // "th"
+    expect(getSceneAssist(SID).fixes[0]).toMatchObject({ changed: true });
+    typeAt(editor, 0, 2, 'e'); // typed back by the writer
+    expect(texts(editor)).toEqual(['the cat Start.']);
+    const [row] = getSceneAssist(SID).fixes;
+    expect(row).toMatchObject({ changed: true });
+    getFixActions(SID)!.undo(row!.id);
+    expect(texts(editor)).toEqual(['the cat Start.']);
+  });
+
   // Ruling 2: the caret never moves because a fix landed.
   it('a fix landing before the caret in its paragraph leaves the caret where it was: the next "." goes there', async () => {
     const editor = makeEditor('<p>Start.</p><p>Other words.</p>');
@@ -708,12 +759,24 @@ describe('fix round 1', () => {
     expect(TIMINGS.fixRetryMaxMs).toBe(600_000);
   });
 
-  it('honours the Retry-After the API gave', async () => {
+  // Rule 11: Retry-After is a floor: max(Retry-After, current backoff), never under 1 s.
+  it('waits for a Retry-After longer than the backoff', async () => {
     const editor = makeEditor('<p>A.</p>');
-    fake.script({ fail: 'rate-limit', retryAfterMs: 5_000 }, answer());
+    fake.script({ fail: 'rate-limit', retryAfterMs: 45_000 }, answer());
     typeEnd(editor, 0, ' words here');
     await idle();
-    await vi.advanceTimersByTimeAsync(4_999);
+    await vi.advanceTimersByTimeAsync(44_999);
+    expect(fake.requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fake.requests).toHaveLength(2);
+  });
+
+  it.each([5_000, 0, -3_000])('a Retry-After of %i ms never shortens the backoff (30 s)', async (retryAfterMs) => {
+    const editor = makeEditor('<p>A.</p>');
+    fake.script({ fail: 'rate-limit', retryAfterMs }, answer());
+    typeEnd(editor, 0, ' words here');
+    await idle();
+    await vi.advanceTimersByTimeAsync(29_999);
     expect(fake.requests).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(fake.requests).toHaveLength(2);

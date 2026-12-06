@@ -14,8 +14,8 @@
 //   an empty caret at the very end, or the scene is empty; and, unless the writer presses
 //   Ctrl/Cmd+Enter, never twice for the same text of a scene in this session.
 // - Never while a fix request for the scene is out: a fix landing changes the text and would throw
-//   the continuation away. The pause is counted from the later of the last change and the moment
-//   the fix check of the last paragraph settled.
+//   the continuation away. It is asked at the later of 2 s after the last keystroke and the moment
+//   the fix check of the last paragraph settled (a fix landing is not counted as a keystroke).
 // - On a device without a hardware keyboard (keyboard.ts), nothing is asked by itself: the panel
 //   offers "Suggest the next sentence", and Accept and Dismiss buttons sit beside the text.
 import { Extension } from '@tiptap/core';
@@ -24,6 +24,7 @@ import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import { closeHistory } from '@tiptap/pm/history';
 import type { Node as PmNode } from '@tiptap/pm/model';
 import { docToMd } from './markdown';
+import { ownKey } from './fixItems';
 import { getAssistant } from '../assistant/claudeProvider';
 import { getAssistantStatus, subscribeAssistantStatus, type AssistantStatus } from '../assistant/status';
 import { AssistantUnavailable } from '../assistant/types';
@@ -50,8 +51,15 @@ export interface ContinueOptions {
   loadContext: ContextLoader;
 }
 
-/** Said politely once a continuation is complete. */
-export const CONTINUE_ANNOUNCEMENT = 'Suggestion available. Press Tab to accept.';
+/**
+ * Said politely, once, when a continuation is complete: the sentence itself, then how to take it
+ * (the grey text is hidden from screen readers).
+ */
+export function continueAnnouncement(text: string): string {
+  const sentence = text.trim();
+  const ended = /[.!?…]["'”’)\]]*$/u.test(sentence);
+  return `Suggestion: ${sentence}${ended ? '' : '.'} Press Tab to accept.`;
+}
 
 /** Said in the panel, once, when the scene is too long to be sent. */
 export const CONTINUE_TOO_LONG_NOTICE = 'This scene is too long for Claude to suggest a next sentence.';
@@ -177,7 +185,8 @@ interface Pending {
   raw: string;
   /** The answer is complete (the stream ended, or its first sentence did); nothing more is shown. */
   done: boolean;
-  announced: boolean;
+  /** What was announced for it, so a dismissal can take exactly that back. */
+  announced: string | null;
 }
 
 let nextId = 0;
@@ -322,7 +331,8 @@ export class ContinueController {
     if (this.destroyed) return;
     if (trs.some((tr) => tr.docChanged || tr.selectionSet)) {
       // Typing, moving the caret, a change from elsewhere: whatever was asked is no longer wanted.
-      this.lastInputAt = Date.now();
+      // A fix landing is not the writer's input: the pause still counts from the last keystroke.
+      if (trs.some((tr) => (tr.docChanged || tr.selectionSet) && !tr.getMeta(ownKey))) this.lastInputAt = Date.now();
       this.dismiss();
       this.schedule();
     }
@@ -345,7 +355,8 @@ export class ContinueController {
   private schedule(): void {
     this.clearTimer();
     if (!this.mayAsk(false)) return; // fix settling, status, visibility and keyboard call back here
-    const due = Math.max(this.lastInputAt, this.fixSettledAt) + TIMINGS.continueIdleMs;
+    // The later of: 2 s after the last keystroke, and the moment the last paragraph's fix check settled.
+    const due = Math.max(this.lastInputAt + TIMINGS.continueIdleMs, this.fixSettledAt);
     this.timer = setTimeout(() => {
       this.timer = null;
       if (this.mayAsk(false)) this.ask();
@@ -358,7 +369,7 @@ export class ContinueController {
     this.req = null;
     if (req && !req.done) req.abort.abort();
     // A screen reader that has not yet read it out should not invite a Tab that now leaves the text.
-    if (req?.announced) withdrawAnnouncement(CONTINUE_ANNOUNCEMENT);
+    if (req?.announced) withdrawAnnouncement(req.announced);
     if (!this.destroyed && ghostKey.getState(this.view.state)?.ghost) this.setGhost(null);
   }
 
@@ -434,7 +445,7 @@ export class ContinueController {
       lastText: state.doc.lastChild?.textContent ?? '',
       raw: '',
       done: false,
-      announced: false,
+      announced: null,
     };
     this.req = req;
     void this.run(req).catch(() => {
@@ -497,9 +508,9 @@ export class ContinueController {
       if (!text) return this.dismiss();
     }
     this.setGhost(text ? { id: req.id, pos: req.pos, text } : null);
-    if (complete && !req.announced) {
-      req.announced = true;
-      announce(CONTINUE_ANNOUNCEMENT);
+    if (complete && !req.announced && text) {
+      req.announced = continueAnnouncement(text);
+      announce(req.announced);
     }
   }
 
