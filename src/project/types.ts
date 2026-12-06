@@ -1,5 +1,7 @@
 export type ProjectKind = 'novel' | 'screenplay';
-export type FolderLevel = 'act' | 'part' | 'chapter';
+export type FolderLevel = 'act' | 'part' | 'chapter' | 'section';
+/** A scene is part of the book ('text'); a note page is in the binder but not in the book. */
+export type PageKind = 'text' | 'note';
 export type SceneStatus = 'to-write' | 'outline' | 'first-draft' | 'revised' | 'final';
 
 export type BinderNode =
@@ -68,6 +70,8 @@ export interface SceneMeta {
   labels?: string[];
   /** The writer's own complete mark, separate from status. Absent (and not written) when not complete. */
   done?: boolean;
+  /** 'note' for a note page. Absent (and not written) for a scene; read with `scenePage`. */
+  page?: PageKind;
   /** Unknown front-matter keys, preserved on round trip. */
   extra?: Record<string, unknown>;
 }

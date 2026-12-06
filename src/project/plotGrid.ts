@@ -2,7 +2,7 @@ import type { Manifest, PlotLine } from './types';
 import type { SceneIndexEntry } from '../store/projectStore';
 import { beatsOf, cellKey } from './manifest';
 import { formatSceneNumber, sceneIds } from './binder';
-import { UNTITLED_SCENE } from './corkboard';
+import { UNTITLED_SCENE, notePageIds } from './corkboard';
 
 export interface PlotRow {
   sceneId: string;
@@ -27,14 +27,15 @@ export function plotRows(
   index: SceneIndexEntry[],
 ): PlotRow[] {
   const rows = new Map(index.map((e) => [e.id, e]));
+  const notes = notePageIds(index);
   const beats = beatsOf(manifest as Manifest);
-  return sceneIds(manifest.binder).flatMap((sceneId) => {
+  return sceneIds(manifest.binder, notes).flatMap((sceneId) => {
     const row = rows.get(sceneId);
     if (!row) return [];
     return [
       {
         sceneId,
-        number: formatSceneNumber(manifest.binder, sceneId) ?? '',
+        number: formatSceneNumber(manifest.binder, sceneId, notes) ?? '',
         title: row.title || UNTITLED_SCENE,
         labels: row.labels ?? [],
         done: row.done === true,

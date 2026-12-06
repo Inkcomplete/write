@@ -176,11 +176,14 @@ function Marks({
   labels,
   onChange,
   onManageLabels,
+  complete = true,
 }: {
   meta: SceneMeta;
   labels: readonly Label[];
   onChange(change: CardChange): void;
   onManageLabels(): void;
+  /** Whether the Complete checkbox shows (a note page has none). */
+  complete?: boolean;
 }) {
   const on = meta.labels ?? [];
   const toggle = (id: string, checked: boolean) => {
@@ -189,12 +192,14 @@ function Marks({
   };
   return (
     <>
+      {complete && (
       <div className="field-check">
         <label>
           <input type="checkbox" checked={meta.done === true} onChange={(e) => onChange({ done: e.target.checked || undefined })} />
           Complete
         </label>
       </div>
+      )}
       <fieldset className="card-labels">
         <legend className="lbl">Labels</legend>
         {labels.length === 0 && <p className="muted">No labels yet.</p>}
@@ -216,6 +221,33 @@ function Marks({
   );
 }
 
+/**
+ * What a note page's card keeps: its title and labels. It has no status, synopsis, complete mark,
+ * POV, place, target or facts, because it is not part of the book.
+ */
+function NoteCard({
+  meta,
+  labels,
+  onChange,
+  onManageLabels,
+}: {
+  meta: SceneMeta;
+  labels: readonly Label[];
+  onChange(change: CardChange): void;
+  onManageLabels(): void;
+}) {
+  return (
+    <form className="scene-card" onSubmit={(e) => e.preventDefault()}>
+      <p className="note-page-note">Note page · not part of the book.</p>
+      <div className="field">
+        <label htmlFor="card-title">Note title</label>
+        <input id="card-title" value={meta.title} placeholder="Untitled note" onChange={(e) => onChange({ title: e.target.value })} />
+      </div>
+      <Marks meta={meta} labels={labels} onChange={onChange} onManageLabels={onManageLabels} complete={false} />
+    </form>
+  );
+}
+
 /** The scene card for the open scene; every change is reported straight away. */
 function SceneCard({
   meta,
@@ -232,6 +264,8 @@ function SceneCard({
     <>
       {!meta ? (
         <p className="muted">Open a scene to see its card.</p>
+      ) : meta.page === 'note' ? (
+        <NoteCard meta={meta} labels={labels} onChange={onChange} onManageLabels={onManageLabels} />
       ) : (
         <form className="scene-card" onSubmit={(e) => e.preventDefault()}>
           <div className="field">

@@ -82,6 +82,20 @@ describe('plotRows', () => {
   });
 });
 
+describe('plotRows and note pages', () => {
+  it('leaves note pages out, and numbers the rest as if they were not there', () => {
+    const rows = plotRows(book(), ['s0', 's1', 's2', 's3'].map((id) => (id === 's1' ? { ...entry(id), page: 'note' as const } : entry(id))));
+    expect(rows.map((r) => [r.sceneId, r.number])).toEqual([['s0', '1'], ['s2', '1.1'], ['s3', '2.1']]);
+  });
+
+  it('numbers a scene in a section 1.1.1', () => {
+    const m = book({
+      binder: [{ id: 'c1', type: 'folder', title: 'One', level: 'chapter', children: [{ id: 'x', type: 'folder', title: 'X', level: 'section', children: [s('s1')] }] }],
+    });
+    expect(plotRows(m, [entry('s1')])[0]!.number).toBe('1.1.1');
+  });
+});
+
 describe('plotGaps', () => {
   const lines = [{ id: 'p1', title: 'Debt' }];
   const ids = (n: number) => Array.from({ length: n }, (_, i) => `s${i}`);

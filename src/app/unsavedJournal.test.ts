@@ -85,6 +85,32 @@ describe('unsaved journal: labels and the complete mark', () => {
   });
 });
 
+describe('unsaved journal: note pages', () => {
+  it('a scene record keeps its page kind, read back as a field and mirrored into extra for an older version', () => {
+    journalEdit(pid, { ...meta, page: 'note' }, 'Typed.', 1);
+    const raw = JSON.parse(localStorage.getItem(keyFor(meta.id))!);
+    expect(raw.meta.extra).toEqual({ page: 'note' });
+    const back = journalEntry(pid, meta.id)!;
+    expect(back.meta.page).toBe('note');
+    expect(back.meta.extra).toBeUndefined();
+  });
+
+  it('a page value this version cannot read stays in extra, untouched', () => {
+    journalEdit(pid, { ...meta, extra: { page: 'folio' } }, 'Typed.', 1);
+    expect(journalEntry(pid, meta.id)!.meta.extra).toEqual({ page: 'folio' });
+  });
+
+  it('a change only to the page kind counts as a difference while a write was in flight', async () => {
+    const stored = (await store.readScene(pid, meta.id)).meta;
+    localStorage.setItem(
+      keyFor(meta.id),
+      JSON.stringify({ meta: { ...stored, page: 'note' }, body: 'Stored.', at: later(stored.updated, -1000), token: 'x', duringWrite: true }),
+    );
+    expect(await recoverUnsaved(store)).toBe(1);
+    expect((await store.readScene(pid, meta.id)).meta.page).toBe('note');
+  });
+});
+
 describe('unsaved journal', () => {
   it('records each edit synchronously with its meta, body, time and token', () => {
     journalEdit(pid, { ...meta, title: 'New' }, 'Typed.', 1);

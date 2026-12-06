@@ -16,7 +16,7 @@ import { CompleteMark, LabelPills } from './LabelPills';
 import type { MoveChoice } from './CorkCard';
 import { useProject } from './useProject';
 import { useDismissOutside } from './useMenu';
-import { corkGroups, dropFromOver, dropTarget, groupHeading, groupKey, groupLabel, positionInGroup } from '../project/corkboard';
+import { corkGroups, dropFromOver, dropTarget, groupHeading, groupKey, groupLabel, notePageIds, positionInGroup } from '../project/corkboard';
 import type { CorkGroup } from '../project/corkboard';
 import { findNode } from '../project/binder';
 import type { BinderNode, Label } from '../project/types';
@@ -105,7 +105,7 @@ export default function Corkboard({
     to: { groupFolderId: string | null; before: string | null },
     focus: 'move' | 'handle',
   ) => {
-    const target = dropTarget(binder, id, to.groupFolderId, to.before);
+    const target = dropTarget(binder, id, to.groupFolderId, to.before, notePageIds(index));
     const here = findNode(binder, id);
     const name = titleOf(id);
     const selector = focus === 'move' ? `[data-move="${id}"]` : `[data-handle="${id}"]`;

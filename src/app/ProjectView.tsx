@@ -31,6 +31,7 @@ import { deletedMachineFacts, mergeFacts } from '../assistant/notes';
 import { deletedFacts, rememberDeletedFacts } from '../editor/notesPlugin';
 import { bookHref, navigate, rememberBookTarget, type BookView } from './router';
 import { scenePositionLabel } from '../project/binder';
+import { notePageIds } from '../project/corkboard';
 import { labelsOf } from '../project/manifest';
 import { countWords } from '../project/wordCount';
 import type { SceneMeta } from '../project/types';
@@ -339,7 +340,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
 
   const hasScenes = index.length > 0;
   const labels = labelsOf(manifest);
-  const position = draft && scenePositionLabel(manifest.binder, draft.meta.id);
+  const isNote = draft?.meta.page === 'note';
+  const position = draft && !isNote && scenePositionLabel(manifest.binder, draft.meta.id, notePageIds(index));
   return (
     <div className="book">
       <TopBar title={manifest.title} projectId={projectId} view={view} />
@@ -405,14 +407,16 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           {draft ? (
             <article className="scene">
               <header className="scene-header">
+                {isNote && <span>Note page</span>}
                 {position && <span>{position}</span>}
-                <span>{countLabel(draft.body, draft.meta)}</span>
+                <span>{isNote ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
               </header>
               <SceneEditor
-                key={draft.key}
+                // A note page has no assistant: the editor is built again when the page changes kind.
+                key={`${draft.key}:${isNote ? 'note' : 'text'}`}
                 body={draft.body}
                 onChange={(body) => edit(draft.meta.id, { body })}
-                assistant={{
+                assistant={isNote ? undefined : {
                   projectId,
                   sceneId: draft.meta.id,
                   loadContext: bookContext(projectId, draft.meta.id),
@@ -483,7 +487,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           assistant={
             <AssistantPanel
               projectId={projectId}
-              sceneId={draft?.meta.id ?? null}
+              sceneId={isNote ? null : (draft?.meta.id ?? null)}
               onSuggest={() => {
                 // On small screens the panel covers the text: fold it so the suggestion shows.
                 if (panelNow.current !== 'assistant') return;

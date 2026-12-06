@@ -957,6 +957,14 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 }
 .row-hint:hover:not(:disabled) { color: var(--accent-strong); background: var(--hover); }
 
+/* Sections and note pages */
+.note-mark { display: inline-flex; vertical-align: -2px; color: var(--muted); }
+.binder-row .note-mark { flex: none; }
+.row-level { flex: none; font-size: var(--text-xs); color: var(--muted); }
+.binder-row .row-level::before { content: '· '; }
+.note-page-note { margin: 0 0 10px; color: var(--fg-soft); font-weight: 600; }
+.cork-section { font-size: var(--text-sm); color: var(--muted); overflow-wrap: anywhere; }
+
 /* Corkboard and plot grid */
 .cork-group h3 .label-pills { margin-left: 4px; }
 .cork-card > .label-pills { margin-top: -2px; }

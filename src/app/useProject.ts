@@ -2,9 +2,9 @@ import { create } from 'zustand';
 import { getStore } from './store';
 import { CellTooLongError, NotFoundError, PlotLineNotFoundError, SceneNotFoundError, StorageUnavailableError } from '../store/projectStore';
 import type { SceneIndexEntry } from '../store/projectStore';
-import { findNode, moveNode } from '../project/binder';
-import { dropTarget } from '../project/corkboard';
-import type { BibleMeta, BibleType, BinderNode, FolderLevel, LabelColour, Manifest, SceneMeta } from '../project/types';
+import { UNTITLED_NOTE, findNode, moveNode } from '../project/binder';
+import { dropTarget, notePageIds } from '../project/corkboard';
+import type { BibleMeta, BibleType, BinderNode, FolderLevel, LabelColour, Manifest, PageKind, SceneMeta } from '../project/types';
 import { editOpenScene, flushPendingSave } from './autosave';
 import { defaultEntryTitle } from './bibleLabels';
 import { requestSync } from '../sync/syncScheduler';
@@ -72,7 +72,8 @@ export interface ProjectState {
    * first, so the trashed copy holds the newest words.
    */
   trashBibleEntry(id: string): Promise<boolean>;
-  addScene(parentId: string | null): Promise<string | null>;
+  /** A new scene, or (page 'note') a note page titled “Untitled note”. */
+  addScene(parentId: string | null, page?: PageKind): Promise<string | null>;
   addFolder(parentId: string | null, level: FolderLevel): Promise<string | null>;
   renameFolder(id: string, title: string): Promise<void>;
   move(id: string, parentId: string | null, index: number): Promise<void>;
@@ -121,6 +122,8 @@ export interface ProjectState {
   setLabel(nodeId: string, labelId: string, on: boolean): Promise<boolean>;
   /** Marks a chapter or scene complete or not. Resolves false when it is gone. */
   setDone(nodeId: string, done: boolean): Promise<boolean>;
+  /** Turns a scene into a note page or back. False when it is gone. The text is never touched. */
+  setPageKind(nodeId: string, page: PageKind): Promise<boolean>;
   /** Sets the note for a label on a chapter (empty removes it). Resolves false when the chapter is gone. */
   setFolderLabelNote(folderId: string, labelId: string, text: string): Promise<boolean>;
 }
@@ -363,10 +366,10 @@ export const useProject = create<ProjectState>()((set, get) => {
       return true;
     },
 
-    addScene(parentId) {
+    addScene(parentId, page = 'text') {
       return guard(async () => {
         const projectId = pid();
-        const meta = await getStore().createScene(projectId, parentId, '');
+        const meta = await getStore().createScene(projectId, parentId, page === 'note' ? UNTITLED_NOTE : '', page);
         changed();
         await refresh(projectId);
         return meta.id;
@@ -413,7 +416,7 @@ export const useProject = create<ProjectState>()((set, get) => {
         const projectId = pid();
         let moved = false;
         await getStore().updateBinder(projectId, (binder) => {
-          const target = dropTarget(binder, id, groupFolderId, beforeSceneId);
+          const target = dropTarget(binder, id, groupFolderId, beforeSceneId, notePageIds(get().index));
           const here = findNode(binder, id);
           if (!here || (here.parentId === target.parentId && here.index === target.index)) return binder;
           const next = moveNode(binder, id, target.parentId, target.index);
@@ -533,6 +536,14 @@ export const useProject = create<ProjectState>()((set, get) => {
         nodeId,
         (meta) => ((meta.done === true) === done ? null : { done: done || undefined }),
         (projectId) => getStore().setDone(projectId, nodeId, done),
+      );
+    },
+
+    async setPageKind(nodeId, page) {
+      return markScene(
+        nodeId,
+        (meta) => ((meta.page === 'note') === (page === 'note') ? null : { page: page === 'note' ? 'note' : undefined }),
+        (projectId) => getStore().setPageKind(projectId, nodeId, page),
       );
     },
 

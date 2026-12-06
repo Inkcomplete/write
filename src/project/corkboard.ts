@@ -1,6 +1,6 @@
 import type { BinderNode, SceneStatus } from './types';
 import type { SceneIndexEntry } from '../store/projectStore';
-import { findNode, folderNumber, formatSceneNumber } from './binder';
+import { findNode, formatFolderNumber, formatSceneNumber } from './binder';
 import { formatWords } from '../app/format';
 
 export interface CorkScene {
@@ -15,6 +15,8 @@ export interface CorkScene {
   /** The scene's label ids (unknown ids included; the view skips them) and complete mark. */
   labels: string[];
   done: boolean;
+  /** “Section 2.1 · Storm”: the section the scene sits in, or null. Its number already says so too (2.1.3). */
+  section: string | null;
   /** The binder folder the scene sits in (null = top level) and its place there. */
   parentId: string | null;
   index: number;
@@ -45,18 +47,35 @@ export const groupLabel = (g: CorkGroup) => [g.label, g.title].filter(Boolean).j
 
 type Folder = Extract<BinderNode, { type: 'folder' }>;
 
-/** Scenes of a folder in manuscript order, with where each sits. */
-function flatten(nodes: BinderNode[], parentId: string | null, out: { id: string; parentId: string | null; index: number }[]) {
+/** Scenes of a folder in manuscript order, with where each sits. Note pages (`notes`) are not scenes of the book. */
+function flatten(
+  nodes: BinderNode[],
+  parentId: string | null,
+  out: { id: string; parentId: string | null; index: number }[],
+  notes?: ReadonlySet<string>,
+) {
   nodes.forEach((n, index) => {
-    if (n.type === 'scene') out.push({ id: n.id, parentId, index });
-    else flatten(n.children, n.id, out);
+    if (n.type === 'scene') {
+      if (!notes?.has(n.id)) out.push({ id: n.id, parentId, index });
+    } else flatten(n.children, n.id, out, notes);
   });
   return out;
 }
 
+/** The ids of the note pages in a scene index. */
+export const notePageIds = (index: readonly SceneIndexEntry[]): Set<string> =>
+  new Set(index.filter((e) => e.page === 'note').map((e) => e.id));
+
 /** Groups are the top-level folders; scenes loose at the top level form a first group, “No chapter”. */
 export function corkGroups(binder: BinderNode[], index: SceneIndexEntry[]): CorkGroup[] {
   const rows = new Map(index.map((e) => [e.id, e]));
+  const notes = notePageIds(index);
+  const sectionOf = (parentId: string | null): string | null => {
+    const parent = parentId === null ? undefined : findNode(binder, parentId)?.node;
+    if (!parent || parent.type !== 'folder') return null;
+    if (parent.level === 'section') return `Section ${formatFolderNumber(binder, parent.id)} · ${parent.title}`;
+    return sectionOf(findNode(binder, parent.id)?.parentId ?? null);
+  };
   const build = (placed: { id: string; parentId: string | null; index: number }[]): CorkScene[] =>
     placed.flatMap((p) => {
       const row = rows.get(p.id);
@@ -64,7 +83,7 @@ export function corkGroups(binder: BinderNode[], index: SceneIndexEntry[]): Cork
       return [
         {
           id: p.id,
-          number: formatSceneNumber(binder, p.id) ?? '',
+          number: formatSceneNumber(binder, p.id, notes) ?? '',
           title: row.title || UNTITLED_SCENE,
           synopsis: row.synopsis,
           pov: row.pov,
@@ -72,6 +91,7 @@ export function corkGroups(binder: BinderNode[], index: SceneIndexEntry[]): Cork
           words: row.words,
           labels: row.labels ?? [],
           done: row.done === true,
+          section: sectionOf(p.parentId),
           parentId: p.parentId,
           index: p.index,
         },
@@ -81,13 +101,13 @@ export function corkGroups(binder: BinderNode[], index: SceneIndexEntry[]): Cork
 
   const groups: CorkGroup[] = [];
   const loose = build(
-    binder.flatMap((n, i) => (n.type === 'scene' ? [{ id: n.id, parentId: null, index: i }] : [])),
+    binder.flatMap((n, i) => (n.type === 'scene' && !notes.has(n.id) ? [{ id: n.id, parentId: null, index: i }] : [])),
   );
   if (loose.length) groups.push({ folderId: null, title: NO_CHAPTER, label: '', scenes: loose, words: total(loose), labels: [], done: false });
   for (const n of binder) {
     if (n.type !== 'folder') continue;
-    const scenes = build(flatten(n.children, n.id, []));
-    const num = folderNumber(binder, n.id);
+    const scenes = build(flatten(n.children, n.id, [], notes));
+    const num = formatFolderNumber(binder, n.id);
     const label = n.level && num !== null ? `${n.level[0]!.toUpperCase()}${n.level.slice(1)} ${num}` : '';
     groups.push({
       folderId: n.id,
@@ -132,6 +152,7 @@ export function dropTarget(
   sceneId: string,
   groupFolderId: string | null,
   beforeSceneId: string | null,
+  notes?: ReadonlySet<string>,
 ): { parentId: string | null; index: number } {
   const here = findNode(binder, sceneId);
   const current = here ? { parentId: here.parentId, index: here.index } : { parentId: null, index: 0 };
@@ -142,8 +163,8 @@ export function dropTarget(
   };
   const group =
     groupFolderId === null
-      ? binder.flatMap((n, i) => (n.type === 'scene' ? [{ id: n.id, parentId: null, index: i }] : []))
-      : flatten((findNode(binder, groupFolderId)?.node as Folder | undefined)?.children ?? [], groupFolderId, []);
+      ? binder.flatMap((n, i) => (n.type === 'scene' && !notes?.has(n.id) ? [{ id: n.id, parentId: null, index: i }] : []))
+      : flatten((findNode(binder, groupFolderId)?.node as Folder | undefined)?.children ?? [], groupFolderId, [], notes);
   const rest = group.filter((p) => p.id !== sceneId);
 
   let target: { parentId: string | null; index: number };

@@ -5,7 +5,7 @@ import { createManifest, labelsOf, MAX_CELL_LENGTH, serializeManifest } from '..
 import type { BinderNode } from '../project/types';
 import { parseSceneFile, readFrontMatter, serializeSceneFile } from '../project/sceneFile';
 import { parseBibleFile, serializeBibleFile } from '../project/bibleFile';
-import { sceneIds } from '../project/binder';
+import { moveNode, sceneIds } from '../project/binder';
 
 /** Settles a conflict as the writer would, after being shown its current versions. */
 async function resolve(store: ProjectStore, projectId: string, path: string, choice: 'local' | 'remote' | 'both') {
@@ -1463,5 +1463,65 @@ describe('ProjectStore labels and complete marks', () => {
     const row = (await store.sceneIndex(id)).find((e) => e.id === s1)!;
     expect(row).toMatchObject({ labels: ['rework'], done: false });
     expect((await store.db.sceneIndex.get([id, s1]))!.labels).toEqual(['rework']);
+  });
+});
+
+describe('ProjectStore sections and note pages', () => {
+  async function book() {
+    const { store } = await fresh();
+    const m = await store.createProject('P', 'novel');
+    const ch = await store.createFolder(m.id, null, 'Chapter one', 'chapter');
+    const s1 = await store.createScene(m.id, ch, 'One');
+    await store.writeScene(m.id, s1, 'Words of one.\n\nSecond paragraph.');
+    return { store, id: m.id, ch, s1: s1.id };
+  }
+
+  it('a section is a folder with level section, and takes scenes', async () => {
+    const { store, id, ch, s1 } = await book();
+    const sec = await store.createFolder(id, ch, 'Untitled section', 'section');
+    await store.updateBinder(id, (b) => moveNode(b, s1, sec, 0));
+    const m = await store.loadManifest(id);
+    const top = m.binder[0] as Extract<BinderNode, { type: 'folder' }>;
+    expect(top.children).toEqual([{ id: sec, type: 'folder', title: 'Untitled section', level: 'section', children: [{ id: s1, type: 'scene' }] }]);
+  });
+
+  it('createScene can make a note page; the index says so', async () => {
+    const { store, id, ch } = await book();
+    const note = await store.createScene(id, ch, 'Untitled note', 'note');
+    expect(note.page).toBe('note');
+    expect(parseSceneFile((await store.listFiles(id)).find((f) => f.path.endsWith(`${note.id}.md`))!.text).meta.page).toBe('note');
+    const row = (await store.sceneIndex(id)).find((e) => e.id === note.id)!;
+    expect(row.page).toBe('note');
+    expect((await store.sceneIndex(id)).find((e) => e.page === 'text')).toBeTruthy();
+  });
+
+  it('setPageKind turns a scene into a note page and back; text and card never change', async () => {
+    const { store, id, s1 } = await book();
+    const before = await store.readScene(id, s1);
+    expect(await store.setPageKind(id, s1, 'note')).toBe(true);
+    expect(await store.setPageKind(id, s1, 'note')).toBe(false);
+    const note = await store.readScene(id, s1);
+    expect(note.body).toBe(before.body);
+    expect(note.meta).toEqual({ ...before.meta, page: 'note', updated: note.meta.updated });
+    expect((await store.sceneIndex(id)).find((e) => e.id === s1)).toMatchObject({ page: 'note', words: 5 });
+    expect(await store.setPageKind(id, s1, 'text')).toBe(true);
+    const back = await store.readScene(id, s1);
+    expect(back.body).toBe(before.body);
+    expect('page' in back.meta).toBe(false);
+    expect((await store.sceneIndex(id)).find((e) => e.id === s1)!.page).toBe('text');
+  });
+
+  it('setPageKind throws NotFoundError for a scene that is gone', async () => {
+    const { store, id, s1 } = await book();
+    await store.trash(id, s1);
+    await expect(store.setPageKind(id, s1, 'note')).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('an index row written by a version that knows labels but not page is read again from its file', async () => {
+    const { store, id, s1 } = await book();
+    await store.setPageKind(id, s1, 'note');
+    await store.db.sceneIndex.update([id, s1], { page: undefined });
+    expect((await store.sceneIndex(id)).find((e) => e.id === s1)!.page).toBe('note');
+    expect((await store.db.sceneIndex.get([id, s1]))!.page).toBe('note');
   });
 });

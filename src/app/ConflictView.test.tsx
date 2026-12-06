@@ -291,6 +291,16 @@ describe('conflict screen', () => {
     expect(list).toHaveTextContent('Complete: “No” on this device, “Yes” on the other device.');
   });
 
+  it('lists the page kind when one device made the scene a note page', async () => {
+    const local = (await store.syncSnapshot(pid)).files.find((f) => f.path === scenePath(sceneId))!;
+    const { meta, body } = parseSceneFile(local.text);
+    await store.recordConflict(pid, scenePath(sceneId), serializeSceneFile({ ...meta, page: 'note' }, body), 'rev-1');
+    openApp(`#/p/${pid}/conflicts`);
+    const scene = await screen.findByRole('article', { name: 'Low water' });
+    const list = within(scene).getByRole('list', { name: 'Details that differ' });
+    expect(list).toHaveTextContent('Page: “Scene” on this device, “Note page” on the other device.');
+  });
+
   it('does not claim a trash copy for a trashed scene whose two texts are identical', async () => {
     await store.trash(pid, sceneId);
     const path = `trash/${sceneId}.md`;

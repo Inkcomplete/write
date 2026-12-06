@@ -4,7 +4,7 @@ import { formatWords } from './format';
 import { bookHref } from './router';
 import { getStore } from './store';
 import { useProject } from './useProject';
-import { parseSceneFile, sceneDone, sceneLabels } from '../project/sceneFile';
+import { parseSceneFile, sceneDone, sceneLabels, scenePage } from '../project/sceneFile';
 import { labelsOf } from '../project/manifest';
 import { isBibleText, parseBibleFile } from '../project/bibleFile';
 import { countWords } from '../project/wordCount';
@@ -60,6 +60,7 @@ const FIELDS: { name: string; get: (m: SceneMeta, labelName: LabelNames) => stri
   { name: 'Place', get: (m) => m.place },
   { name: 'Labels', get: (m, labelName) => sceneLabels(m).flatMap((id) => labelName(id) ?? []).join(', ') },
   { name: 'Complete', get: (m) => (sceneDone(m) ? 'Yes' : 'No') },
+  { name: 'Page', get: (m) => (scenePage(m) === 'note' ? 'Note page' : 'Scene') },
 ];
 
 const paragraphsOf = (body: string): string[] =>

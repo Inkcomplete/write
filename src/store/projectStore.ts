@@ -15,7 +15,7 @@ import {
 import type { BeatTemplate } from '../project/beats';
 import { findNode, insertNode, removeNode, sceneIds, updateFolder } from '../project/binder';
 import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
-import { parseSceneFile, serializeSceneFile } from '../project/sceneFile';
+import { parseSceneFile, scenePage, serializeSceneFile } from '../project/sceneFile';
 import { countWords } from '../project/wordCount';
 import { newId } from '../project/ids';
 import { BIBLE_TYPES, LABEL_COLOURS } from '../project/types';
@@ -28,6 +28,7 @@ import type {
   LabelColour,
   Manifest,
   PlotLine,
+  PageKind,
   ProjectKind,
   SceneMeta,
   SceneStatus,
@@ -51,6 +52,8 @@ export interface SceneIndexEntry {
   labels?: string[];
   /** The writer's complete mark (always filled in by `sceneIndex`). */
   done?: boolean;
+  /** 'note' for a note page (always filled in by `sceneIndex`). */
+  page?: PageKind;
 }
 
 export type { ProviderId } from './db';
@@ -435,6 +438,16 @@ export class ProjectStore {
     );
   }
 
+  /**
+   * Turns a scene into a note page ('note') or a note page into a scene ('text'). The text and card
+   * are written back as they are. NotFoundError if the file is gone; false when it already is that kind.
+   */
+  async setPageKind(projectId: string, sceneId: string, page: PageKind): Promise<boolean> {
+    return this.updateScene(projectId, sceneId, (meta) =>
+      (meta.page === 'note') === (page === 'note') ? null : { page: page === 'note' ? 'note' : undefined },
+    );
+  }
+
   /** Sets the note for label `labelId` on folder `folderId` (trimmed; empty removes it). NotFoundError if the folder is gone. */
   async setFolderLabelNote(projectId: string, folderId: string, labelId: string, text: string): Promise<boolean> {
     const value = text.trim();
@@ -478,7 +491,7 @@ export class ProjectStore {
       const fields = change(meta);
       if (!fields) return false;
       const next: SceneMeta = { ...meta, ...fields, updated: now() };
-      for (const key of ['labels', 'done'] as const) if (next[key] === undefined) delete next[key];
+      for (const key of ['labels', 'done', 'page'] as const) if (next[key] === undefined) delete next[key];
       await this.putFile(projectId, manuscriptPath(sceneId), serializeSceneFile(next, body));
       await this.db.projects.update(projectId, { updated: next.updated });
       return true;
@@ -501,7 +514,7 @@ export class ProjectStore {
     });
   }
 
-  async createScene(projectId: string, parentId: string | null, title: string): Promise<SceneMeta> {
+  async createScene(projectId: string, parentId: string | null, title: string, page: PageKind = 'text'): Promise<SceneMeta> {
     const meta: SceneMeta = {
       id: newId(),
       title,
@@ -513,6 +526,7 @@ export class ProjectStore {
       updated: now(),
       facts: [],
       factsEdited: [],
+      ...(page === 'note' ? { page } : {}),
     };
     await this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
       const m = await this.loadManifest(projectId);
@@ -565,21 +579,22 @@ export class ProjectStore {
   }
 
   /**
-   * The scene index of a book. A row written by an older version has no `labels` field: it is read
-   * again from its file, and stored, so labels and complete marks always show.
+   * The scene index of a book. A row written by an older version has no `labels` or no `page` field: it is
+   * read again from its file, and stored, so labels, complete marks and note pages always show.
    */
   async sceneIndex(projectId: string): Promise<SceneIndexEntry[]> {
     let rows = await this.db.sceneIndex.where('projectId').equals(projectId).toArray();
-    if (rows.some((r) => r.labels === undefined)) {
+    const stale = (r: SceneIndexRow) => r.labels === undefined || r.page === undefined;
+    if (rows.some(stale)) {
       await this.tx('rw', [this.db.files, this.db.sceneIndex], async () => {
-        for (const r of rows.filter((x) => x.labels === undefined)) {
+        for (const r of rows.filter(stale)) {
           const file = await this.db.files.get([projectId, manuscriptPath(r.id)]);
           if (file) await this.indexScene(projectId, file.path, file.text);
         }
       });
       rows = await this.db.sceneIndex.where('projectId').equals(projectId).toArray();
     }
-    return rows.map(({ projectId: _p, ...entry }) => ({ ...entry, labels: entry.labels ?? [], done: entry.done ?? false }));
+    return rows.map(({ projectId: _p, ...entry }) => ({ ...entry, labels: entry.labels ?? [], done: entry.done ?? false, page: entry.page ?? 'text' }));
   }
 
   async trash(projectId: string, nodeId: string): Promise<void> {
@@ -1068,6 +1083,7 @@ export class ProjectStore {
         words: countWords(body),
         labels: meta.labels ?? [],
         done: meta.done === true,
+        page: scenePage(meta),
       };
       await this.db.sceneIndex.put(entry);
     }

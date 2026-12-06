@@ -1251,6 +1251,11 @@ describe('syncEngine', () => {
   }, 120_000);
 });
 
+/** Every folder id in a binder, at any depth. */
+function folderIdsOf(nodes: BinderNode[]): string[] {
+  return nodes.flatMap((n) => (n.type === 'folder' ? [n.id, ...folderIdsOf(n.children)] : []));
+}
+
 /** mulberry32: a small seeded generator, so a failure can be replayed. */
 function prng(seed: number): () => number {
   let a = seed >>> 0;
@@ -1401,11 +1406,62 @@ async function convergeRun(seed: number): Promise<string | null> {
     }
   };
 
+  /** Per scene: the devices that set its page kind (scene or note page) and the last choice. */
+  const pageOps = new Map<string, { by: Set<string>; last: boolean }>();
+  const sectionsMade = new Set<string>();
+  /** Sections: created, scenes moved into and out of them, removed; and scenes turned into note pages and back. */
+  const sectionOp = async (d: Device, tag: string, scenes: string[]) => {
+    const m = await d.store.loadManifest(id);
+    const folders: Extract<BinderNode, { type: 'folder' }>[] = [];
+    const walk = (nodes: BinderNode[]) =>
+      nodes.forEach((n) => {
+        if (n.type === 'folder') {
+          folders.push(n);
+          walk(n.children);
+        }
+      });
+    walk(m.binder);
+    const sections = folders.filter((f) => f.level === 'section');
+    const chapters = folders.filter((f) => f.level === 'chapter');
+    const p = rand();
+    if (p < 0.25 || (!sections.length && p < 0.7)) {
+      const parent = pick([null, ...chapters.map((c) => c.id)]);
+      const sec = await d.store.createFolder(id, parent, `Sec${uid++}`, 'section');
+      sectionsMade.add(sec);
+      log.push(`${tag}${name(d)} section add ${sec} in ${parent}`);
+    } else if (p < 0.55 && scenes.length) {
+      const sceneId = pick(scenes);
+      const to = rand() < 0.65 && sections.length ? pick(sections).id : pick([null, ...chapters.map((c) => c.id)]);
+      await d.store.updateBinder(id, (b) => moveNode(b, sceneId, to, Math.floor(rand() * 3)));
+      log.push(`${tag}${name(d)} scene ${sceneId} into ${to}`);
+    } else if (p < 0.65 && sections.length) {
+      const sec = pick(sections);
+      for (const sceneId of sceneIds(sec.children)) {
+        const ops = trashOps.get(sceneId) ?? { by: new Set<string>(), seen: new Set<string>() };
+        trashOps.set(sceneId, { by: ops.by.add(name(d)), seen: ops.seen });
+        wroteScene(sceneId, d);
+      }
+      await d.store.trash(id, sec.id);
+      log.push(`${tag}${name(d)} section remove ${sec.id}`);
+    } else if (scenes.length) {
+      const sceneId = pick(scenes);
+      const note = rand() < 0.6;
+      const before = (await d.store.readScene(id, sceneId)).body;
+      await d.store.setPageKind(id, sceneId, note ? 'note' : 'text');
+      const ops = pageOps.get(sceneId) ?? { by: new Set<string>(), last: false };
+      pageOps.set(sceneId, { by: ops.by.add(name(d)), last: note });
+      wroteScene(sceneId, d);
+      if ((await d.store.readScene(id, sceneId)).body !== before) throw new Error(`turning ${sceneId} into a note page changed its text`);
+      log.push(`${tag}${name(d)} page ${sceneId} ${note ? 'note' : 'text'}`);
+    }
+  };
+
   const randomOp = async (d: Device, tag = '') => {
     const have = new Set((await d.store.listFiles(id)).map((f) => f.path));
     const scenes = (await binderScenes(d, id)).filter((s) => have.has(scenePath(s)));
     const entries = (await d.store.bibleIndex(id)).map((e) => e.id);
     if (rand() < 0.2) return markOp(d, tag, scenes);
+    if (rand() < 0.15) return sectionOp(d, tag, scenes);
     if (rand() < 0.25) {
       // The plot grid: plot lines, cells, the beat template and beats, all in project.json.
       const m = await d.store.loadManifest(id);
@@ -1658,6 +1714,15 @@ async function convergeRun(seed: number): Promise<string | null> {
   const beats = manifest.beats ?? {};
   for (const [scene, { by, last }] of beatOps) {
     if (by.size === 1 && inBinder.has(scene) && (beats[scene] ?? null) !== last) return fail(`beat of ${scene}: ${beats[scene]} != ${last}`);
+  }
+  // Sections and note pages. No scene or folder appears twice in the binder (none is lost: the
+  // binder-and-files check above), and a scene whose file only one device wrote keeps that device's
+  // last page kind (the text never changes: checked as each change is made).
+  const allIds = [...sceneIds(manifest.binder), ...[...folderIdsOf(manifest.binder)]];
+  if (new Set(allIds).size !== allIds.length) return fail('a scene or folder is in the binder twice');
+  for (const [node, { by, last }] of pageOps) {
+    if (by.size !== 1 || !inBinder.has(node) || sceneWriters.get(node)?.size !== 1 || unclearScenes.has(node) || trashOps.has(node)) continue;
+    if (((await A.store.readScene(id, node)).meta.page === 'note') !== last) return fail(`page kind of ${node}: not ${last ? 'note' : 'text'}`);
   }
   // Labels and complete marks.
   const labelIds = new Set(labelsOf(manifest).map((l) => l.id));

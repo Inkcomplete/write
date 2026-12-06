@@ -3,6 +3,7 @@
 // that is not the writer's. Any change before the cache breakpoint makes the writer pay for a
 // fresh cache, so only what the writer wrote decides the stable part.
 import { sceneIds } from '../project/binder';
+import { scenePage } from '../project/sceneFile';
 import type { Manifest, SceneMeta } from '../project/types';
 import { CONTEXT_TEXT as T } from './prompts';
 import { BIBLE_LIMITS } from './defaults';
@@ -38,10 +39,11 @@ const oneLine = (text: string): string => text.replace(/\s*[\r\n]+\s*/g, ' ').tr
 /** A scene's title on one line, or the untitled label. */
 export const titleOf = (meta: Pick<SceneMeta, 'title'>): string => oneLine(meta.title) || T.untitled;
 
-/** Scenes in manuscript order; scenes not in the binder (trashed) are left out. */
+/** Scenes in manuscript order; scenes not in the binder (trashed) and note pages are left out. */
 function inOrder(input: ContextInput): { position: number; scene: ContextScene }[] {
   const byId = new Map(input.scenes.map((s) => [s.meta.id, s]));
-  return sceneIds(input.manifest.binder).flatMap((id, i) => {
+  const notes = new Set(input.scenes.filter((s) => scenePage(s.meta) === 'note').map((s) => s.meta.id));
+  return sceneIds(input.manifest.binder, notes).flatMap((id, i) => {
     const scene = byId.get(id);
     return scene ? [{ position: i + 1, scene }] : [];
   });

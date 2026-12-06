@@ -363,3 +363,52 @@ describe('useProject labels and complete marks', () => {
   });
 });
 
+
+describe('useProject sections and note pages', () => {
+  async function book() {
+    const ch = await store.createFolder(pid, null, 'One', 'chapter');
+    const sc = await store.createScene(pid, ch, 'Scene');
+    await store.writeScene(pid, sc, 'Words.');
+    await s().load(pid);
+    vi.mocked(requestSync).mockClear();
+    return { ch, sc: sc.id };
+  }
+
+  it('addFolder makes a section; addScene with note makes a note page titled Untitled note', async () => {
+    const { ch } = await book();
+    const sec = (await s().addFolder(ch, 'section'))!;
+    expect(s().manifest!.binder[0]).toMatchObject({ children: [expect.anything(), { id: sec, level: 'section', title: 'Untitled section' }] });
+    const note = (await s().addScene(ch, 'note'))!;
+    expect(s().index.find((e) => e.id === note)).toMatchObject({ page: 'note', title: 'Untitled note' });
+    expect(vi.mocked(requestSync).mock.calls.length).toBe(2);
+  });
+
+  it('setPageKind changes the kind, asks for a sync, refreshes the index and keeps the text', async () => {
+    const { sc } = await book();
+    expect(await s().setPageKind(sc, 'note')).toBe(true);
+    expect(s().index.find((e) => e.id === sc)).toMatchObject({ page: 'note', words: 1 });
+    expect((await store.readScene(pid, sc)).body).toBe('Words.');
+    expect(await s().setPageKind(sc, 'text')).toBe(true);
+    expect(s().index.find((e) => e.id === sc)!.page).toBe('text');
+  });
+
+  it('a scene that is gone resolves false', async () => {
+    const { sc } = await book();
+    await store.trash(pid, sc);
+    expect(await s().setPageKind(sc, 'note')).toBe(false);
+    expect(s().failed).toBe(false);
+  });
+
+  it('a scene with a save waiting has it written first, so the kind is not overwritten by older text', async () => {
+    const { sc } = await book();
+    const { meta } = await store.readScene(pid, sc);
+    const { scheduleSave, resetAutosave } = await import('./autosave');
+    scheduleSave({ projectId: pid, meta, body: 'Words typed just now.' });
+    expect(await s().setPageKind(sc, 'note')).toBe(true);
+    await new Promise((r) => setTimeout(r, 600));
+    const after = await store.readScene(pid, sc);
+    expect(after.body).toBe('Words typed just now.');
+    expect(after.meta.page).toBe('note');
+    resetAutosave();
+  });
+});

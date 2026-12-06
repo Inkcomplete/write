@@ -68,6 +68,7 @@ export default function CorkCard({
         {scene.title}
         {name !== scene.title && <span className="sr-only">, scene {scene.number}</span>}
       </a>
+      {scene.section && <p className="cork-section">{scene.section}</p>}
       <LabelPills ids={scene.labels} labels={labels} />
       {scene.synopsis && <p className="cork-synopsis">{scene.synopsis}</p>}
       <p className="cork-meta">

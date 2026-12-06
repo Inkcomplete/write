@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useDraggable, useDroppable } from '@dnd-kit/core';
 import { bookHref } from './router';
 import { CompleteMark, LabelPills } from './LabelPills';
+import { NoteMark } from './NoteMark';
 import type { BinderNode, Label } from '../project/types';
 
 const levelLabel = (node: Extract<BinderNode, { type: 'folder' }>) =>
@@ -38,6 +39,13 @@ export interface RowContext {
   setDone(node: BinderNode, done: boolean): void;
   /** A chapter not marked complete whose scenes all are: it offers a one-press mark. */
   offersCompleteHint(node: BinderNode): boolean;
+  /** A note page: in the binder, not part of the book. */
+  isNote(node: BinderNode): boolean;
+  /** Adds a section to a chapter, or a note page to a folder (or the top level, null). */
+  addSection(parentId: string): void;
+  addNote(parentId: string | null): void;
+  /** Turns a scene into a note page or back. */
+  setPage(node: BinderNode, note: boolean): void;
 }
 
 export interface Marks {
@@ -97,10 +105,13 @@ function BinderRow({ node, place, count, ctx }: { node: BinderNode; place: Place
     .filter(Boolean)
     .join(' ');
   // The title with its marks: a check before it (“Complete”), the labels after it, by name.
+  const isNote = ctx.isNote(node);
   const marked = (
     <>
+      <NoteMark note={isNote} />
       <CompleteMark done={marks.done} />
       <span className="row-title">{title}</span>
+      {node.type === 'folder' && node.level === 'section' && <span className="row-level"> Section</span>}
       <LabelPills ids={marks.labels} labels={ctx.labels} notes={marks.notes} />
     </>
   );
@@ -196,15 +207,32 @@ function BinderRow({ node, place, count, ctx }: { node: BinderNode; place: Place
                 Rename
               </button>
             )}
+            {node.type === 'folder' && node.level === 'chapter' && (
+              <button type="button" onClick={() => ctx.addSection(node.id)}>
+                Add section
+              </button>
+            )}
+            {node.type === 'folder' && (
+              <button type="button" onClick={() => ctx.addNote(node.id)}>
+                Add note page
+              </button>
+            )}
             {ctx.canMark(node) && (
               <>
                 <button type="button" onClick={() => ctx.openLabels(node)}>
                   Labels…
                 </button>
-                <button type="button" onClick={() => ctx.setDone(node, !marks.done)}>
-                  {marks.done ? 'Mark as not complete' : 'Mark as complete'}
-                </button>
+                {!isNote && (
+                  <button type="button" onClick={() => ctx.setDone(node, !marks.done)}>
+                    {marks.done ? 'Mark as not complete' : 'Mark as complete'}
+                  </button>
+                )}
               </>
+            )}
+            {node.type === 'scene' && (
+              <button type="button" onClick={() => ctx.setPage(node, !isNote)}>
+                {isNote ? 'Turn into a scene' : 'Turn into a note page'}
+              </button>
             )}
             <button type="button" onClick={() => ctx.trash(node)}>
               Move to trash

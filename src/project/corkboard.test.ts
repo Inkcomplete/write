@@ -217,3 +217,56 @@ describe('dropFromOver', () => {
     }
   });
 });
+
+describe('sections and note pages on the corkboard', () => {
+  const sec = (id: string, children: BinderNode[]): BinderNode => ({ id, type: 'folder', title: id.toUpperCase(), level: 'section', children });
+  const book = (): BinderNode[] => [
+    f('c1', 'chapter', [s('a'), s('note1'), sec('sx', [s('b'), s('c')]), s('d')]),
+    s('note2'),
+  ];
+  const rows = ['a', 'note1', 'b', 'c', 'd', 'note2'].map((id) =>
+    entry(id, 10, id.startsWith('note') ? { page: 'note' } : {}),
+  );
+
+  it('a section’s scenes stay in their chapter’s group, numbered 2.1.3 style and named by their section', () => {
+    const g = corkGroups(book(), rows);
+    expect(g.map((x) => x.folderId)).toEqual(['c1']);
+    expect(g[0]!.scenes.map((x) => [x.id, x.number, x.section])).toEqual([
+      ['a', '1.1', null],
+      ['b', '1.1.1', 'Section 1.1 · SX'],
+      ['c', '1.1.2', 'Section 1.1 · SX'],
+      ['d', '1.2', null],
+    ]);
+  });
+
+  it('note pages are not cards, not in the words, not in the count, and use up no number', () => {
+    const [g] = corkGroups(book(), rows);
+    expect(g!.scenes.some((x) => x.id.startsWith('note'))).toBe(false);
+    expect(g!.words).toBe(40);
+    expect(groupHeading(g!)).toBe('Chapter 1 · C1 · 4 scenes · 40 words');
+  });
+
+  it('a book with only a loose note page has no “No chapter” group', () => {
+    const g = corkGroups([s('note2')], [entry('note2', 5, { page: 'note' })]);
+    expect(g).toEqual([]);
+  });
+
+  it('“k of n complete” counts the book’s scenes only', () => {
+    const marked = rows.map((r) => ({ ...r, done: true }));
+    expect(groupHeading(corkGroups(book(), marked)[0]!)).toContain('4 of 4 complete');
+  });
+
+  it('a section that is a top-level group is labelled “Section 1”', () => {
+    const g = corkGroups([sec('sx', [s('a')])], [entry('a')]);
+    expect(g[0]!.label).toBe('Section 1');
+  });
+
+  it('dropTarget ignores note pages: the end of a group is after its last scene', () => {
+    const t: BinderNode[] = [f('c1', 'chapter', [s('a'), s('b'), s('note1')])];
+    const notes = new Set(['note1']);
+    expect(dropTarget(t, 'a', 'c1', null, notes)).toEqual({ parentId: 'c1', index: 1 });
+    // b is already the last scene of the group: the drop is where it already is.
+    expect(dropTarget(t, 'b', 'c1', null, notes)).toEqual({ parentId: 'c1', index: 1 });
+    expect(dropTarget(t, 'b', 'c1', null)).toEqual({ parentId: 'c1', index: 2 });
+  });
+});

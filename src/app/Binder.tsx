@@ -10,7 +10,8 @@ import { flushPendingSave, pendingSaveFor } from './autosave';
 import { formatWords } from './format';
 import { bookHref, navigate } from './router';
 import { useProject } from './useProject';
-import { findNode, sceneIds } from '../project/binder';
+import { UNTITLED_NOTE, findNode, sceneIds } from '../project/binder';
+import { notePageIds } from '../project/corkboard';
 import { countWords } from '../project/wordCount';
 import type { BibleMeta, BinderNode, Label } from '../project/types';
 import type { SceneIndexEntry } from '../store/projectStore';
@@ -74,6 +75,7 @@ export default function Binder({
 
   const titles = new Map(index.map((e) => [e.id, e.title]));
   const rows = new Map(index.map((e) => [e.id, e]));
+  const notes = notePageIds(index);
   const actions = useProject.getState;
   const NONE: readonly string[] = [];
   const marksOf = (node: BinderNode): Marks =>
@@ -99,7 +101,8 @@ export default function Binder({
     menu,
     menuMode,
     renaming,
-    titleOf: (node) => (node.type === 'folder' ? node.title : titles.get(node.id) || 'Untitled scene'),
+    titleOf: (node) =>
+      node.type === 'folder' ? node.title : titles.get(node.id) || (notes.has(node.id) ? UNTITLED_NOTE : 'Untitled scene'),
     select: setSelected,
     toggleMenu: (id) => {
       setMenuMode('actions');
@@ -164,17 +167,35 @@ export default function Binder({
     },
     offersCompleteHint: (node) => {
       if (node.type !== 'folder' || node.done || !ctx.canMark(node)) return false;
-      const ids = sceneIds(node.children);
+      const ids = sceneIds(node.children, notes); // note pages are not part of the book
       return ids.length > 0 && ids.every((id) => rows.get(id)?.done === true);
+    },
+    isNote: (node) => node.type === 'scene' && notes.has(node.id),
+    addSection: (parentId) => {
+      setMenu(null);
+      addSection(parentId);
+    },
+    addNote: (parentId) => {
+      setMenu(null);
+      void addNote(parentId);
+    },
+    setPage: (node, note) => {
+      setMenu(null);
+      focusLater(`[data-actions="${node.id}"]`, false);
+      void actions().setPageKind(node.id, note ? 'note' : 'text');
     },
     trash: (node) => {
       setMenu(null);
       const name = ctx.titleOf(node);
       if (node.type === 'folder') {
-        const count = sceneIds(node.children).length;
-        if (count > 0) {
-          const scenes = `${count} ${count === 1 ? 'scene' : 'scenes'}`;
-          setConfirm({ node, text: `Move “${name}” and its ${scenes} to trash?` });
+        const scenes = sceneIds(node.children, notes).length;
+        const pages = sceneIds(node.children).length - scenes;
+        if (scenes + pages > 0) {
+          const parts = [
+            ...(scenes ? [`${scenes} ${scenes === 1 ? 'scene' : 'scenes'}`] : []),
+            ...(pages ? [`${pages} note ${pages === 1 ? 'page' : 'pages'}`] : []),
+          ];
+          setConfirm({ node, text: `Move “${name}” and its ${parts.join(' and ')} to trash?` });
           return;
         }
       } else {
@@ -184,7 +205,7 @@ export default function Binder({
         if (words > 0) {
           setConfirm({
             node,
-            title: 'Move this scene to the trash?',
+            title: notes.has(node.id) ? 'Move this note page to the trash?' : 'Move this scene to the trash?',
             text: `“${name}” has ${formatWords(words)}. You can get it back from an exported zip.`,
           });
           return;
@@ -192,6 +213,25 @@ export default function Binder({
       }
       void trashNode(node);
     },
+  };
+
+  /** The nearest chapter at or above a node, for Add section; null at the top level. */
+  const chapterOf = (id: string | null): string | null => {
+    let at: string | null = id;
+    while (at !== null) {
+      const found = findNode(binder, at);
+      if (!found) return null;
+      if (found.node.type === 'folder' && found.node.level === 'chapter') return found.node.id;
+      at = found.parentId;
+    }
+    return null;
+  };
+  const addSection = (parentId: string | null) => void actions().addFolder(parentId, 'section');
+  const addNote = async (parentId: string | null) => {
+    void actions().openScene(null);
+    const id = await actions().addScene(parentId, 'note');
+    if (id) navigate(bookHref(projectId, id));
+    else void actions().openScene(openSceneId);
   };
 
   const addScene = async () => {
@@ -218,7 +258,7 @@ export default function Binder({
     }
   };
 
-  const total = index.reduce((sum, e) => sum + e.words, 0);
+  const total = index.reduce((sum, e) => sum + (e.page === 'note' ? 0 : e.words), 0);
 
   return (
     <nav aria-label="Binder" id="binder" className="binder" ref={nav}>
@@ -226,8 +266,17 @@ export default function Binder({
         <button type="button" onClick={() => void actions().addFolder(null, 'chapter')}>
           Add chapter
         </button>
+        <button
+          type="button"
+          onClick={() => addSection(chapterOf(selected && findNode(binder, selected)?.node.type === 'folder' ? selected : (openSceneId ?? null)))}
+        >
+          Add section
+        </button>
         <button type="button" data-add-scene onClick={() => void addScene()}>
           Add scene
+        </button>
+        <button type="button" onClick={() => void addNote(null)}>
+          Add note page
         </button>
       </div>
       {labels.length > 0 && (

@@ -63,37 +63,78 @@ export function moveNode(tree: BinderNode[], id: string, parentId: string | null
   return insertNode(without, parentId, index, removed!);
 }
 
-/** Scene ids in depth-first reading order. */
-export function sceneIds(nodes: BinderNode[]): string[] {
-  return nodes.flatMap((n) => (n.type === 'scene' ? [n.id] : sceneIds(n.children)));
+/** Scene ids in depth-first reading order. `without` (note-page ids) leaves those out: the book's scenes. */
+export function sceneIds(nodes: BinderNode[], without?: ReadonlySet<string>): string[] {
+  return nodes.flatMap((n) => (n.type === 'scene' ? (without?.has(n.id) ? [] : [n.id]) : sceneIds(n.children, without)));
 }
 
-/** chapter: 1-based order of the enclosing chapter folder across the tree; scene: 1-based among scene siblings. */
-export function sceneNumber(tree: BinderNode[], sceneId: string): { chapter: number | null; scene: number } | null {
+export interface SceneNumber {
+  /** 1-based order of the enclosing chapter folder across the tree. */
+  chapter: number | null;
+  /** 1-based place of each enclosing section among its sibling sections; omitted when in none. */
+  sections?: number[];
+  /** 1-based among the scene siblings (note pages do not count). */
+  scene: number;
+}
+
+/** Where a scene stands in the book. Null for a note page (ids in `notes`) or an id that is not a scene. */
+export function sceneNumber(tree: BinderNode[], sceneId: string, notes?: ReadonlySet<string>): SceneNumber | null {
   let chapters = 0;
-  const walk = (nodes: BinderNode[], chapter: number | null): { chapter: number | null; scene: number } | null => {
+  const walk = (nodes: BinderNode[], chapter: number | null, sections: number[]): SceneNumber | null => {
     let scenes = 0;
+    let sectionCount = 0;
     for (const n of nodes) {
       if (n.type === 'scene') {
+        if (notes?.has(n.id)) continue;
         scenes++;
-        if (n.id === sceneId) return { chapter, scene: scenes };
+        if (n.id === sceneId) return { chapter, ...(sections.length ? { sections } : {}), scene: scenes };
       } else {
         const isChapter = n.level === 'chapter';
         if (isChapter) chapters++;
-        const hit = walk(n.children, isChapter ? chapters : chapter);
+        const isSection = n.level === 'section';
+        if (isSection) sectionCount++;
+        const hit = walk(n.children, isChapter ? chapters : chapter, isSection ? [...sections, sectionCount] : sections);
         if (hit) return hit;
       }
     }
     return null;
   };
-  return walk(tree, null);
+  return walk(tree, null, []);
 }
 
-/** "<chapter>.<scene>", or "<scene>" outside a chapter. The one place numbers are written (corkboard, plot grid). */
-export function formatSceneNumber(tree: BinderNode[], sceneId: string): string | null {
-  const n = sceneNumber(tree, sceneId);
+/** "<chapter>.<section>.<scene>", "<chapter>.<scene>", or "<scene>" outside a chapter. The one place numbers are written. */
+export function formatSceneNumber(tree: BinderNode[], sceneId: string, notes?: ReadonlySet<string>): string | null {
+  const n = sceneNumber(tree, sceneId, notes);
   if (!n) return null;
-  return n.chapter === null ? String(n.scene) : `${n.chapter}.${n.scene}`;
+  return [...(n.chapter === null ? [] : [n.chapter]), ...(n.sections ?? []), n.scene].join('.');
+}
+
+/** A folder's number as written: "2" for a chapter or act, "2.1" for the first section of chapter 2. Null with no level. */
+export function formatFolderNumber(tree: BinderNode[], folderId: string): string | null {
+  const found = findNode(tree, folderId)?.node;
+  if (!found || found.type !== 'folder' || !found.level) return null;
+  if (found.level !== 'section') {
+    const n = folderNumber(tree, folderId);
+    return n === null ? null : String(n);
+  }
+  let chapters = 0;
+  const walk = (nodes: BinderNode[], chapter: number | null, sections: number[]): string | null => {
+    let sectionCount = 0;
+    for (const n of nodes) {
+      if (n.type !== 'folder') continue;
+      const isChapter = n.level === 'chapter';
+      if (isChapter) chapters++;
+      const isSection = n.level === 'section';
+      if (isSection) sectionCount++;
+      const path = isSection ? [...sections, sectionCount] : sections;
+      const here = isChapter ? chapters : chapter;
+      if (n.id === folderId) return [...(here === null ? [] : [here]), ...path].join('.');
+      const hit = walk(n.children, here, path);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return walk(tree, null, []);
 }
 
 /** 1-based order of a folder among folders of its level across the tree; null when it has no level. */
@@ -142,9 +183,16 @@ export function updateFolder(tree: BinderNode[], folderId: string, change: (fold
   return changed ? out : tree;
 }
 
-/** "Chapter 1 · Scene 2", or "Scene 2" outside a chapter: the open scene's place, over its text. */
-export function scenePositionLabel(tree: BinderNode[], sceneId: string): string | null {
-  const n = sceneNumber(tree, sceneId);
+/** "Chapter 2 · Section 1 · Scene 3", "Chapter 1 · Scene 2", or "Scene 2" outside a chapter: the open scene's place, over its text. */
+export function scenePositionLabel(tree: BinderNode[], sceneId: string, notes?: ReadonlySet<string>): string | null {
+  const n = sceneNumber(tree, sceneId, notes);
   if (!n) return null;
-  return n.chapter === null ? `Scene ${n.scene}` : `Chapter ${n.chapter} · Scene ${n.scene}`;
+  return [
+    ...(n.chapter === null ? [] : [`Chapter ${n.chapter}`]),
+    ...(n.sections?.length ? [`Section ${n.sections.join('.')}`] : []),
+    `Scene ${n.scene}`,
+  ].join(' · ');
 }
+
+/** The title a new note page starts with. */
+export const UNTITLED_NOTE = 'Untitled note';

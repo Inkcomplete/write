@@ -309,3 +309,38 @@ describe('sceneNumbers', () => {
     expect(estimateWholeBook({ ...input(), scenes }).volatile).toContain('## Scene 3: Crossing');
   });
 });
+
+describe('note pages are not manuscript', () => {
+  const note = (): ContextInput => {
+    const base = input();
+    return {
+      ...base,
+      manifest: { binder: [{ id: 'n1', type: 'scene' }, ...binder] },
+      scenes: [{ meta: meta('n1', { page: 'note', title: 'Secret plan', synopsis: 'Plan syn', facts: ['Plan fact'] }), body: 'NOTE BODY' }, ...base.scenes],
+    };
+  };
+
+  it('are left out of the other scenes, and use up no scene number', () => {
+    const r = buildContext(note());
+    expect(joined(r)).not.toContain('Secret plan');
+    expect(joined(r)).not.toContain('Plan fact');
+    expect(joined(r)).toContain('## Scene 1: Title s1');
+    expect(r).toEqual(buildContext(input()));
+  });
+
+  it('are left out of the whole-book check and its size', () => {
+    const r = estimateWholeBook(note());
+    expect(r.volatile).not.toContain('NOTE BODY');
+    expect(r.volatile).not.toContain('Secret plan');
+    expect(r).toEqual(estimateWholeBook(input()));
+  });
+
+  it('are not numbered in the list that maps a finding to its scene', () => {
+    expect(sceneNumbers(note()).map((x) => x.id)).toEqual(['s1', 's2', 's3', 's4']);
+    expect(sceneNumbers(note())[0]!.position).toBe(1);
+  });
+
+  it('a note page cannot be the scene being written', () => {
+    expect(() => buildContext({ ...note(), currentSceneId: 'n1' })).toThrow();
+  });
+});

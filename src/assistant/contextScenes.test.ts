@@ -121,4 +121,15 @@ describe('loadContextScenes for the whole book', () => {
     const scenes = await loadContextScenes(store, pid, await manifest(), null, { allText: true });
     expect(scenes.map((s) => s.body)).toEqual(['Body of One', 'Body of Two', 'Body of Three']);
   });
+
+  it('a note page is not read as manuscript, even when its text is wanted', async () => {
+    const note = await store.createScene(pid, null, 'Plan', 'note');
+    await store.writeScene(pid, note, 'Private plan text');
+    for (const allText of [false, true]) {
+      const scenes = await loadContextScenes(store, pid, await manifest(), await current(), { allText });
+      expect(scenes.map((s) => s.meta.id)).toEqual(ids);
+    }
+    const unsaved = (id: string) => (id === note.id ? { meta: { ...note, page: 'note' as const }, body: 'x' } : null);
+    expect((await loadContextScenes(store, pid, await manifest(), await current(), { unsaved })).map((s) => s.meta.id)).toEqual(ids);
+  });
 });

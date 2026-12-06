@@ -1,6 +1,6 @@
 import { parse, stringify } from 'yaml';
 import { SCENE_STATUSES } from './types';
-import type { SceneMeta, SceneStatus } from './types';
+import type { PageKind, SceneMeta, SceneStatus } from './types';
 
 const KNOWN_KEYS = ['id', 'title', 'synopsis', 'status', 'pov', 'place', 'wordTarget', 'updated', 'facts', 'factsEdited'];
 
@@ -65,12 +65,13 @@ export function parseSceneFile(text: string): { meta: SceneMeta; body: string } 
     : [];
   // Labels and the complete mark: written only when there are labels / it is complete. A value
   // this version cannot read stays in the file as an unknown key.
-  const readable = { labels: isLabelList(d.labels), done: typeof d.done === 'boolean' };
+  const readable = { labels: isLabelList(d.labels), done: typeof d.done === 'boolean', page: d.page === 'note' || d.page === 'text' };
   if (readable.labels && (d.labels as string[]).length) meta.labels = [...(d.labels as string[])];
   if (d.done === true) meta.done = true;
+  if (d.page === 'note') meta.page = 'note';
   const extra: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(d)) {
-    if (k === 'labels' || k === 'done') {
+    if (k === 'labels' || k === 'done' || k === 'page') {
       if (!readable[k]) extra[k] = v;
     } else if (!KNOWN_KEYS.includes(k)) extra[k] = v;
   }
@@ -82,20 +83,24 @@ const isLabelList = (v: unknown): v is string[] => Array.isArray(v) && v.every((
 
 /** A scene's label ids (none when the file has none). */
 export const sceneLabels = (meta: SceneMeta): string[] => meta.labels ?? [];
+/** 'note' for a note page (in the binder, not in the book), else 'text'. */
+export const scenePage = (meta: SceneMeta): PageKind => (meta.page === 'note' ? 'note' : 'text');
 /** Whether the writer marked the scene complete (separate from its status). */
 export const sceneDone = (meta: SceneMeta): boolean => meta.done === true;
 
-/** A blank fact (one the writer is emptying to retype) is never written; nor are empty labels or a false complete mark. */
+/** A blank fact (one the writer is emptying to retype) is never written; nor are empty labels a false complete mark, or the scene kind 'text'. */
 export function serializeSceneFile(meta: SceneMeta, body: string): string {
   const { id, title, synopsis, status, pov, place, wordTarget, updated, extra } = meta;
   const facts = meta.facts.filter((f) => f.trim() !== '');
   const factsEdited = meta.factsEdited.filter((f) => f.trim() !== '');
   // A labels or done value this version cannot read sits in `extra` and is written back untouched.
-  const { labels: oldLabels, done: oldDone, ...others } = extra ?? {};
+  const { labels: oldLabels, done: oldDone, page: oldPage, ...others } = extra ?? {};
   const front: Record<string, unknown> = { ...others, id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited };
   if (sceneLabels(meta).length) front.labels = sceneLabels(meta);
   else if (oldLabels !== undefined && !isLabelList(oldLabels)) front.labels = oldLabels;
   if (sceneDone(meta)) front.done = true;
   else if (oldDone !== undefined && typeof oldDone !== 'boolean') front.done = oldDone;
+  if (scenePage(meta) === 'note') front.page = 'note';
+  else if (oldPage !== undefined && oldPage !== 'text' && oldPage !== 'note') front.page = oldPage;
   return `---\n${stringify(front)}---\n${body}`;
 }

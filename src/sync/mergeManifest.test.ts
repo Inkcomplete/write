@@ -838,6 +838,42 @@ describe('mergeManifest', () => {
 });
 
 
+describe('mergeManifest with sections', () => {
+  const sec = (id: string, children: BinderNode[], title = id): BinderNode => ({ id, type: 'folder', title, level: 'section', children });
+  const ch = (id: string, children: BinderNode[]): BinderNode => ({ id, type: 'folder', title: id, level: 'chapter', children });
+  const base = () => manifest([ch('c1', [s('a'), s('b'), s('c')])]);
+
+  it('a section made on each device, each holding a scene it moved in, are both kept with their scenes', () => {
+    const l = manifest([ch('c1', [sec('sl', [s('a')]), s('b'), s('c')])]);
+    const r = manifest([ch('c1', [s('a'), sec('sr', [s('b')]), s('c')])]);
+    const { merged } = mergeManifest(base(), l, r);
+    expect(sceneIds(merged.binder).sort()).toEqual(['a', 'b', 'c']);
+    const folders = allIds(merged.binder).filter((id) => id.startsWith('s') && id.length === 2);
+    expect(folders.sort()).toEqual(['sl', 'sr']);
+    expect(findNode(merged.binder, 'sl')!.node).toMatchObject({ level: 'section' });
+    expect(findNode(merged.binder, 'a')!.parentId).toBe('sl');
+    expect(findNode(merged.binder, 'b')!.parentId).toBe('sr');
+  });
+
+  it('a scene moved into a section on one device and the section renamed on the other both land', () => {
+    const b = manifest([ch('c1', [sec('sx', []), s('a'), s('b')])]);
+    const l = manifest([ch('c1', [sec('sx', [s('a')]), s('b')])]);
+    const r = manifest([ch('c1', [sec('sx', [], 'Storm'), s('a'), s('b')])]);
+    const { merged } = mergeManifest(b, l, r);
+    expect(findNode(merged.binder, 'sx')!.node).toMatchObject({ title: 'Storm', level: 'section' });
+    expect(findNode(merged.binder, 'a')!.parentId).toBe('sx');
+    expect(sceneIds(merged.binder).sort()).toEqual(['a', 'b']);
+  });
+
+  it('a section removed on one device while the other moves a scene into it is kept with the scene', () => {
+    const b = manifest([ch('c1', [sec('sx', []), s('a')])]);
+    const l = manifest([ch('c1', [s('a')])]);
+    const r = manifest([ch('c1', [sec('sx', [s('a')])])]);
+    const { merged } = mergeManifest(b, l, r);
+    expect(sceneIds(merged.binder)).toEqual(['a']);
+  });
+});
+
 describe('mergeManifest keeps a folder’s keys in local’s order', () => {
   it('an unchanged folder with marks serialises to the same bytes', () => {
     const folder = { id: 'ch1', type: 'folder', title: 'C', children: [], done: true, labels: ['rework'] } as unknown as BinderNode;

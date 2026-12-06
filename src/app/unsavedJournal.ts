@@ -108,15 +108,16 @@ function parseEntry(raw: string | null, id: string, kind: DraftKind): Entry | nu
 const isLabelList = (v: unknown): v is string[] => Array.isArray(v) && v.every(isString);
 
 /**
- * A scene record holds its labels and complete mark twice: as fields, and in `extra`, where an
+ * A scene record holds its labels, complete mark and page kind twice: as fields, and in `extra`, where an
  * older version of the app (which knows neither) finds them and writes them back into the scene
  * file if it recovers the record. Read back, they are fields again.
  */
 function mirrorMarks(meta: SceneMeta): SceneMeta {
-  if (!meta.labels?.length && meta.done !== true) return meta;
+  if (!meta.labels?.length && meta.done !== true && meta.page !== 'note') return meta;
   const extra = { ...meta.extra };
   if (meta.labels?.length) extra.labels = meta.labels;
   if (meta.done === true) extra.done = true;
+  if (meta.page === 'note') extra.page = 'note';
   return { ...meta, extra };
 }
 
@@ -127,11 +128,14 @@ function withMarks(meta: SceneMeta): SceneMeta {
   const done = meta.done === true || (meta.done === undefined && extra?.done === true);
   delete out.labels;
   delete out.done;
+  delete out.page;
   if (labels.length) out.labels = labels;
   if (done) out.done = true;
+  if (meta.page === 'note' || (meta.page === undefined && extra?.page === 'note')) out.page = 'note';
   if (extra) {
     // Only a value this version can read moves to a field; one it cannot read stays in extra.
-    const { labels: oldLabels, done: oldDone, ...others } = extra;
+    const { labels: oldLabels, done: oldDone, page: oldPage, ...others } = extra;
+    if (oldPage !== undefined && oldPage !== 'note' && oldPage !== 'text') others.page = oldPage;
     if (oldLabels !== undefined && !isLabelList(oldLabels)) others.labels = oldLabels;
     if (oldDone !== undefined && typeof oldDone !== 'boolean') others.done = oldDone;
     if (Object.keys(others).length) out.extra = others;
@@ -270,7 +274,7 @@ function splitKey(key: string): { kind: DraftKind; projectId: string; id: string
 }
 
 const sceneCard = (m: SceneMeta) =>
-  JSON.stringify([m.title, m.synopsis, m.status, m.pov, m.place, m.wordTarget, m.facts, m.factsEdited, m.labels ?? [], m.done === true]);
+  JSON.stringify([m.title, m.synopsis, m.status, m.pov, m.place, m.wordTarget, m.facts, m.factsEdited, m.labels ?? [], m.done === true, m.page === 'note']);
 const bibleCard = (m: BibleMeta) => JSON.stringify([m.title, m.type, m.aliases]);
 
 /** Applies one entry if it is newer than the stored scene or story bible entry. Resolves true if it changed. */

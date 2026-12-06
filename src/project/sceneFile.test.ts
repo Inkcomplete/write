@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasFrontMatter, parseSceneFile, sceneDone, sceneLabels, serializeSceneFile } from './sceneFile';
+import { hasFrontMatter, parseSceneFile, sceneDone, sceneLabels, scenePage, serializeSceneFile } from './sceneFile';
 import { newId } from './ids';
 import type { SceneMeta } from './types';
 
@@ -136,6 +136,42 @@ describe('scene file', () => {
       const { meta } = parseSceneFile(serializeSceneFile({ ...baseMeta, labels: ['a'], extra: { labels: 3 } }, ''));
       expect(meta.labels).toEqual(['a']);
       expect(meta.extra).toBeUndefined();
+    });
+  });
+
+  describe('note pages', () => {
+    it('a file without page is a scene and is written back byte for byte', () => {
+      const text = serializeSceneFile(baseMeta, 'Body.');
+      const { meta } = parseSceneFile(text);
+      expect('page' in meta).toBe(false);
+      expect(scenePage(meta)).toBe('text');
+      expect(serializeSceneFile(meta, 'Body.')).toBe(text);
+    });
+
+    it('page: note round trips, written after done; text is written only for a note', () => {
+      const text = serializeSceneFile({ ...baseMeta, done: true, page: 'note' }, 'Body.');
+      expect(text).toContain('factsEdited: []\ndone: true\npage: note\n---\n');
+      const { meta, body } = parseSceneFile(text);
+      expect(meta.page).toBe('note');
+      expect(meta.extra).toBeUndefined();
+      expect(body).toBe('Body.');
+      expect(serializeSceneFile({ ...baseMeta, page: 'text' }, 'B')).toBe(serializeSceneFile(baseMeta, 'B'));
+    });
+
+    it('turning into a note page and back never changes the body', () => {
+      const body = 'First.\n\nSecond, with “quotes”.\n';
+      const note = serializeSceneFile({ ...baseMeta, page: 'note' }, body);
+      const back = serializeSceneFile({ ...parseSceneFile(note).meta, page: undefined }, body);
+      expect(parseSceneFile(back).body).toBe(body);
+      expect(back).toBe(serializeSceneFile(baseMeta, body));
+    });
+
+    it('a page value this version cannot read is written back untouched and reads as a scene', () => {
+      const original = `---\npage: folio\n${serializeSceneFile(baseMeta, 'B').slice(4)}`;
+      const { meta, body } = parseSceneFile(original);
+      expect(scenePage(meta)).toBe('text');
+      const again = parseSceneFile(serializeSceneFile({ ...meta, title: 'Edited' }, body));
+      expect(again.meta.extra).toEqual({ page: 'folio' });
     });
   });
 });
