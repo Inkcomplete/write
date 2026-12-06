@@ -37,7 +37,7 @@ Last updated: 6 December 2026.
 ### Screenplays
 - **A screenplay is a kind of book.** On the home screen, choose "A screenplay" under "What are you writing?". It is kept as plain Fountain text, and a book stays the kind it was made as.
 - **The script editor.** Tab changes a line's type (scene heading, action, character, dialogue, parenthetical, transition), Shift+Tab goes back, and Enter starts the line that usually follows. Centred lines are set from the Line type picker, which is also a select above the text on a phone. Notes, comments, sections, synopses and a title page are kept exactly as written.
-- **Page count.** A page is 55 lines, about a minute. The scene shows its page and the length of the script, the binder shows the total, and Make a Scene shows pages in place of words. A line of `===` forces a new page.
+- **Page count.** A page is 55 lines, about a minute. The scene shows its page and the length of the script, the binder shows the total, and Make a Scene shows pages in place of words. A line of `===` forces a new page (not inside a comment or a note).
 - **Export to PDF, Final Draft and Fountain.** PDF in the standard Courier on US Letter, with a title page and the author's name if you set one. The PDF cannot print characters outside Western European alphabets and says so first; the Fountain file keeps every character. The Final Draft file has not yet been tried in Final Draft itself. Note pages are left out of these exports.
 - **Import a Fountain file.** Split into one scene per scene heading, with the author read from the title page.
 - **The assistant understands scripts.** Typo fixes in action and dialogue, a one-line continuation, and notes that include an Unfilmable kind for thoughts the camera cannot show.

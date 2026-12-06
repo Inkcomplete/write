@@ -40,7 +40,7 @@
 //   rule for them].
 // - Anything that cannot keep these rules even on an empty page (a heading longer than a page, a
 //   speech of parentheticals only) is split where the page ends [own: layout always finishes].
-import { lineRuns, type EmphasisRun, type LineType, type Script, type ScriptLine } from './fountain';
+import { lineRuns, pageBreaks, type EmphasisRun, type LineType, type Script, type ScriptLine } from './fountain';
 
 export const ROWS_PER_PAGE = 55;
 export const PAGE_WIDTH = 61;
@@ -194,8 +194,6 @@ type Element = { breakBefore?: boolean } & (
   | { kind: 'block'; script: number; name: Item[]; nameRuns: EmphasisRun[] | null; body: Item[] }
 );
 
-/** A Fountain page break: three or more `=` and nothing else (raw lines keep their text). */
-const isPageBreak = (line: ScriptLine) => line.type === 'raw' && /^={3,}$/.test(line.text.trim());
 
 const itemsOf = (line: ScriptLine, script: number, index: number): Item[] => {
   const type = line.type as Printed;
@@ -211,9 +209,10 @@ function elementsOf(scripts: readonly Script[]): Element[] {
   scripts.forEach((script, s) => {
     let current: Element | null = null;
     let blank = true; // a blank line since the last printed line (or the start of the file)
+    const breaks = pageBreaks(script);
     script.lines.forEach((line, i) => {
       if (i > 0 && lineEndings(script.gaps[i] ?? '') >= 2) blank = true;
-      if (isPageBreak(line)) {
+      if (breaks[i]) {
         breakNext = true;
         current = null;
         blank = true;

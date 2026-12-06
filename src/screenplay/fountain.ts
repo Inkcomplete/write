@@ -211,6 +211,23 @@ export function endsInOpenBoneyard(script: Script, options: ParseOptions = {}): 
 }
 
 /**
+ * For each line, whether it is a Fountain page break: a raw line of three or more `=` that is not
+ * inside a comment (`/*` … `*\/`), a note that runs over lines (`[[` … `]]`) or a title page, where
+ * it is commented out like any other line (final review I2). The one rule the layout (page count,
+ * PDF) and the FDX export share.
+ */
+export function pageBreaks(script: Script): boolean[] {
+  const st = newState();
+  const n = script.lines.length;
+  return script.lines.map((l, i) => {
+    const ctx = contextAt(script.gaps, n, i);
+    const inside = swallowed(ctx, st);
+    readLine(l.source ?? l.text, ctx, st);
+    return !inside && l.type === 'raw' && /^={3,}$/.test(l.text.trim());
+  });
+}
+
+/**
  * How many of the script's first lines are its title-page block (`Title:`, `Author:` ...): the
  * lines up to the first blank line, when the first line starts with a title-page key and the file
  * has nothing before it. 0 when there is no title page.

@@ -82,6 +82,13 @@ describe('fdxXml', () => {
     expect(xml).not.toContain('===');
   });
 
+  it('a === inside a comment or a note that runs over lines is no page break (final review I2)', () => {
+    for (const hidden of ['/*\n===\n*/', '[[\n===\n]]']) {
+      const xml = fdxXml({ title: 'T' }, scripts(`One.\n\n${hidden}\n\nTwo.`));
+      expect(content(xml).map((p) => p.getAttribute('StartsNewPage'))).toEqual([null, null]);
+    }
+  });
+
   it('escapes & < > ", drops characters XML forbids, and keeps all other Unicode', () => {
     expect(xmlText('a&b<c>d"e')).toBe('a&amp;b&lt;c&gt;d&quot;e');
     expect(xmlText('a\u0000b\u0008c\u000bd\u001fe￾￿\ud800f\tg\nh')).toBe('abcdef\tg\nh');

@@ -45,6 +45,12 @@ describe('page breaks (ruling 5-a)', () => {
   it('a page break after a scene heading is not made: the heading stays with what follows', () => {
     expect(lay('One.\n\nINT. A - DAY\n\n===\n\nTwo.').pages).toHaveLength(1);
   });
+  it('a === inside a comment or a note that runs over lines is no page break (final review I2)', () => {
+    expect(lay('INT. A - DAY\n\nAction one.\n\n/*\n===\n*/\n\nAction two.\n').pages).toHaveLength(1);
+    expect(lay('One.\n\n[[\n===\n]]\n\nTwo.').pages).toHaveLength(1);
+    expect(lay('One.\n\n/* old\n\n===\n\n*/\n\nTwo.').pages).toHaveLength(1);
+    expect(lay('One.\n\n[[a note]]\n\n===\n\nTwo.').pages).toHaveLength(2);
+  });
   it('pageOfScene follows the break', () => {
     expect(lay('One.\n\n===', 'Two.').pageOfScene).toEqual([1, 2]);
   });
