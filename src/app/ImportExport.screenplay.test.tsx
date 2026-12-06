@@ -56,7 +56,7 @@ async function screenplay(title = 'Harbour Lights') {
 }
 
 describe('Export in a screenplay', () => {
-  it('is a menu button with exactly PDF and Book as a zip file; a novel keeps Export book', async () => {
+  it('is a menu button with exactly PDF, Final Draft, Fountain and Book as a zip file; a novel keeps Export book', async () => {
     const user = userEvent.setup();
     const { pid } = await screenplay();
     openApp(bookHref(pid));
@@ -67,7 +67,7 @@ describe('Export in a screenplay', () => {
     await user.click(button);
     expect(button).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('menu', { name: 'Export' })).toBeInTheDocument();
-    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['PDF', 'Book as a zip file']);
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['PDF', 'Final Draft (.fdx)', 'Fountain (.fountain)', 'Book as a zip file']);
     cleanup();
     const novel = (await store.createProject('The Salt Road', 'novel')).id;
     openApp(bookHref(novel));
@@ -84,6 +84,8 @@ describe('Export in a screenplay', () => {
     await user.keyboard('{Enter}');
     expect(screen.getByRole('menuitem', { name: 'PDF' })).toHaveFocus();
     await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('menuitem', { name: 'Final Draft (.fdx)' })).toHaveFocus();
+    await user.keyboard('{End}');
     expect(screen.getByRole('menuitem', { name: 'Book as a zip file' })).toHaveFocus();
     await user.keyboard('{ArrowDown}');
     expect(screen.getByRole('menuitem', { name: 'PDF' })).toHaveFocus();
@@ -165,6 +167,35 @@ describe('Export in a screenplay', () => {
     await waitFor(() => expect(downloads).toHaveLength(1));
     const pdf = parsePdf(await bytesOf(downloads[0]!.blob));
     expect(texts(pdf.streams[1]!)).toEqual(['INT. DOCK - NIGHT', 'Mara waits. Fresh words.']);
+  });
+
+  it('Final Draft and Fountain download <title>.fdx and <title>.fountain with the scenes, no note pages, and the open scene’s unsaved text', async () => {
+    const { pid, dock } = await screenplay('A/B: Harbour');
+    await store.setAuthor(pid, 'Mara Quill');
+    const research = await store.createFolder(pid, null, 'Research', 'act');
+    const inFolder = await store.createScene(pid, research, 'Boats', 'note');
+    await store.writeScene(pid, inFolder, 'Boats are slow.');
+    const loose = await store.createScene(pid, null, 'Ideas', 'note');
+    await store.writeScene(pid, loose, 'An idea.');
+    openApp(bookHref(pid, dock));
+    const { editor } = await findEditor();
+    typeAtEndOfScript(editor, ' Fresh *words*.');
+    const choose = async (name: string) => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Export' }));
+      fireEvent.click(await screen.findByRole('menuitem', { name }));
+    };
+    await choose('Final Draft (.fdx)');
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    await choose('Fountain (.fountain)');
+    await waitFor(() => expect(downloads).toHaveLength(2));
+    expect(downloads.map((d) => d.name)).toEqual(['A-B- Harbour.fdx', 'A-B- Harbour.fountain']);
+    const fdx = new TextDecoder().decode(await bytesOf(downloads[0]!.blob));
+    expect(new DOMParser().parseFromString(fdx, 'application/xml').querySelector('parsererror')).toBeNull();
+    expect(fdx).toContain('<Text>Mara waits. Fresh </Text><Text Style="Italic">words</Text><Text>.</Text>');
+    expect(fdx).toContain('Written by');
+    for (const gone of ['Boats', 'An idea', 'Research']) expect(fdx).not.toContain(gone);
+    const fountain = new TextDecoder().decode(await bytesOf(downloads[1]!.blob));
+    expect(fountain).toBe('Title: A/B: Harbour\nAuthor: Mara Quill\n\nINT. DOCK - NIGHT\n\nMara waits. Fresh *words*.\n');
   });
 
   it('Book as a zip file downloads the zip, as Export book does', async () => {

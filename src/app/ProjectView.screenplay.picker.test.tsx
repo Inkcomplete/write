@@ -122,7 +122,7 @@ describe('the Line type picker', () => {
     expect(SCRIPT_HELP).toBe(
       'Tab changes the line type. Enter starts the line that usually follows. On a new line, use Tab or the Line type picker for a scene heading or a character name: typing one does not change the type. Press Escape, then Tab, to leave the script.',
     );
-    expect(inspector().getByText(SCRIPT_FOOTER).textContent).toBe('Stored as a Fountain text file.');
+    expect(inspector().getByText(SCRIPT_FOOTER).textContent).toBe('Stored as a Fountain text file. Exports to PDF and Final Draft.');
     expect(inspector().queryByLabelText('Scene title')).toBeNull();
     expect(inspector().queryByLabelText('Word target')).toBeNull();
     expect(inspector().getByLabelText('Synopsis')).toBeTruthy();

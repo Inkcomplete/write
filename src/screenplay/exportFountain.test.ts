@@ -1,0 +1,62 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseFountain } from './fountain';
+import { exportFountain, fountainText } from './exportFountain';
+
+const sample = readFileSync(join('src/screenplay/fixtures', 'sample.fountain'), 'utf8');
+const scripts = (...texts: string[]) => texts.map(parseFountain);
+const types = (text: string) => parseFountain(text).lines.map((l) => [l.type, l.text]);
+
+describe('fountainText', () => {
+  it('is a title block, a blank line, then the scenes joined by one blank line, with no YAML', () => {
+    const out = fountainText({ title: 'Harbour Lights', author: 'Mara Quill' }, scripts('INT. A - DAY\n\nOne.\n', 'INT. B - DAY\n\nTwo.'));
+    expect(out).toBe('Title: Harbour Lights\nAuthor: Mara Quill\n\nINT. A - DAY\n\nOne.\n\nINT. B - DAY\n\nTwo.\n');
+    expect(out).not.toContain('---');
+  });
+
+  it('leaves out Author without an author, and the block altogether without a title', () => {
+    expect(fountainText({ title: 'T' }, scripts('x'))).toBe('Title: T\n\nx\n');
+    expect(fountainText({ title: 'T', author: '   ' }, scripts('x'))).toBe('Title: T\n\nx\n');
+    expect(fountainText({ title: ' ' }, scripts('x'))).toBe('x\n');
+    expect(fountainText({ title: 'T' }, [])).toBe('Title: T\n\n');
+  });
+
+  it('trims the newlines at the end of a scene to exactly one, whatever it had', () => {
+    expect(fountainText({ title: '' }, scripts('a', 'b\n', 'c\n\n\n\n', 'd'))).toBe('a\n\nb\n\nc\n\nd\n');
+  });
+
+  it('skips a scene with nothing in it', () => {
+    expect(fountainText({ title: '' }, scripts('a', '\n\n', 'b'))).toBe('a\n\nb\n');
+  });
+
+  it('keeps every character of a scene, including ones the PDF cannot print, and odd spacing', () => {
+    const odd = 'INT. A - DAY\n\n  Indented ☺ 😀 日本語 \t tab  \n[[note]] /* boneyard */ \u0007​\n\n# Section\n===\n';
+    const out = fountainText({ title: 'T' }, scripts(odd));
+    expect(out).toBe(`Title: T\n\n${odd}`);
+  });
+
+  it('keeps CRLF files CRLF: the scene’s own endings stay, the added ones are the same kind', () => {
+    const a = 'INT. A - DAY\r\n\r\nOne.\r\n\r\n';
+    const b = 'INT. B - DAY\r\n\r\nTwo.';
+    expect(fountainText({ title: 'T' }, scripts(a, b))).toBe('Title: T\r\n\r\nINT. A - DAY\r\n\r\nOne.\r\n\r\nINT. B - DAY\r\n\r\nTwo.\r\n');
+  });
+
+  it('parsing the export gives the scenes’ typed lines', () => {
+    const a = 'INT. DOCK - NIGHT\n\nMara waits.\n\nMARA\n(softly)\nNot tonight.\n\nCUT TO:';
+    const b = 'EXT. HARBOUR - DAY\n\nGulls.';
+    const out = fountainText({ title: 'T', author: 'A' }, scripts(a, b));
+    const body = out.slice(out.indexOf('INT.'));
+    expect(types(body)).toEqual([...types(a), ...types(b)]);
+  });
+
+  it('the sample script’s text is in the export unchanged', () => {
+    const out = fountainText({ title: 'T' }, scripts(sample));
+    expect(out).toBe(`Title: T\n\n${sample.replace(/\n+$/, '')}\n`);
+  });
+
+  it('encodes UTF-8 bytes', () => {
+    const bytes = exportFountain({ title: 'T' }, scripts('Café 😀'));
+    expect(new TextDecoder('utf-8', { fatal: true }).decode(bytes)).toBe('Title: T\n\nCafé 😀\n');
+  });
+});

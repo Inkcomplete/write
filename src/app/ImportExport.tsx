@@ -9,6 +9,8 @@ import ConfirmDialog from './ConfirmDialog';
 import { useDismissOutside, useMenu } from './useMenu';
 import { loadBookScripts } from './bookScripts';
 import { exportPdf, type Unprintable } from '../screenplay/exportPdf';
+import { exportFdx } from '../screenplay/exportFdx';
+import { exportFountain } from '../screenplay/exportFountain';
 import {
   UnsupportedSettingsError,
   applyRemoteSettings,
@@ -38,6 +40,8 @@ function fileNameFor(title: string, extension: string): string {
 
 export const zipFileName = (title: string): string => fileNameFor(title, 'zip');
 export const pdfFileName = (title: string): string => fileNameFor(title, 'pdf');
+export const fdxFileName = (title: string): string => fileNameFor(title, 'fdx');
+export const fountainFileName = (title: string): string => fileNameFor(title, 'fountain');
 
 /** Hands the bytes to the browser as a download. */
 function download(bytes: Uint8Array, name: string, type: string): void {
@@ -293,8 +297,15 @@ export function ExportMenu({ projectId, title }: { projectId: string; title: str
       if (made.unprintable.length > 0) setUnprintable({ bytes: made.bytes, list: made.unprintable });
       else download(made.bytes, pdfFileName(title), 'application/pdf');
     });
+  const script = (what: string, name: string, type: string, make: typeof exportFdx) =>
+    run(what, async () => {
+      const { manifest, scripts } = await loadBookScripts(projectId);
+      download(make(manifest, scripts), name, type);
+    });
   const EXPORTS: { label: string; run: () => Promise<void> }[] = [
     { label: 'PDF', run: pdf },
+    { label: 'Final Draft (.fdx)', run: () => script('the Final Draft file', fdxFileName(title), 'application/xml', exportFdx) },
+    { label: 'Fountain (.fountain)', run: () => script('the Fountain file', fountainFileName(title), 'text/plain', exportFountain) },
     { label: 'Book as a zip file', run: () => run('the book', () => downloadZip(projectId, title)) },
   ];
   return (

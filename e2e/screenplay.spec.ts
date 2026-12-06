@@ -105,3 +105,38 @@ test('copy a whole character line and paste it onto the end of an action line: i
     ['dialogue', 'Late again.'],
   ]);
 });
+
+test('the Export menu downloads a Final Draft file and a Fountain file with the scene', async ({ page }) => {
+  await page.goto('./');
+  await page.getByLabel('Book title').fill('Harbour Lights');
+  await page.getByRole('radio', { name: 'A screenplay' }).check();
+  await page.getByRole('button', { name: 'Create book' }).click();
+  await expect(page.getByRole('heading', { name: 'Harbour Lights' })).toBeVisible();
+  await page.getByRole('button', { name: 'Add chapter' }).click();
+  await page.getByRole('button', { name: 'Add scene' }).click();
+  await page.getByLabel('Scene text').click();
+  await page.keyboard.type('INT. DOCK - NIGHT');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Rain & *wind* on the boards.');
+
+  const exportAs = async (item: string) => {
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('menuitem', { name: item }).click();
+    const d = await download;
+    const stream = await d.createReadStream();
+    const chunks: Buffer[] = [];
+    for await (const c of stream) chunks.push(c as Buffer);
+    return { name: d.suggestedFilename(), text: Buffer.concat(chunks).toString('utf8') };
+  };
+
+  const fdx = await exportAs('Final Draft (.fdx)');
+  expect(fdx.name).toBe('Harbour Lights.fdx');
+  expect(fdx.text).toContain('<FinalDraft DocumentType="Script" Template="No" Version="5">');
+  expect(fdx.text).toContain('<Paragraph Type="Scene Heading"><Text>INT. DOCK - NIGHT</Text></Paragraph>');
+  expect(fdx.text).toContain('<Text>Rain &amp; </Text><Text Style="Italic">wind</Text><Text> on the boards.</Text>');
+
+  const fountain = await exportAs('Fountain (.fountain)');
+  expect(fountain.name).toBe('Harbour Lights.fountain');
+  expect(fountain.text).toBe('Title: Harbour Lights\n\nINT. DOCK - NIGHT\n\nRain & *wind* on the boards.\n');
+});
