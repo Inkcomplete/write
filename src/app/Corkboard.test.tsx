@@ -100,8 +100,10 @@ describe('Corkboard', () => {
     await waitFor(async () => expect(await binderIds()).toEqual([b, a, expect.any(String)]));
     expect(await revs()).toEqual(before);
     await waitFor(() => expect(cardTitles(group(/The river/))).toEqual(['Mud', 'Low water']));
-    expect(screen.getByRole('button', { name: 'Move… Low water' })).toHaveFocus();
-    expect(screen.getByRole('status', { name: 'Corkboard changes' })).toHaveTextContent('Moved “Low water” to position 2 in Chapter 1 · The river.');
+    await waitFor(() =>
+      expect(screen.getByRole('status', { name: 'Corkboard changes' })).toHaveTextContent('Moved “Low water” to position 2 in Chapter 1 · The river.'),
+    );
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Move… Low water' })).toHaveFocus());
   });
 
   it('offers Move up, Move down and Move to each other group; first and last cannot go further', async () => {
@@ -126,8 +128,11 @@ describe('Corkboard', () => {
     await user.click(await screen.findByRole('button', { name: 'Move… Low water' }));
     await user.click(screen.getByRole('button', { name: 'Move to Chapter 2 · The town' }));
     await waitFor(() => expect(cardTitles(group(/The town/))).toEqual(['Market day', 'Low water']));
-    expect(screen.getByRole('button', { name: 'Move… Low water' })).toHaveFocus();
-    expect(screen.getByRole('status', { name: 'Corkboard changes' })).toHaveTextContent('Moved “Low water” to position 2 in Chapter 2 · The town.');
+    // The cards redraw before the board announces the move and puts focus back: wait for both.
+    await waitFor(() =>
+      expect(screen.getByRole('status', { name: 'Corkboard changes' })).toHaveTextContent('Moved “Low water” to position 2 in Chapter 2 · The town.'),
+    );
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Move… Low water' })).toHaveFocus());
 
     await user.click(screen.getByRole('button', { name: 'Move… Mud' }));
     await user.click(screen.getByRole('button', { name: 'Move to No chapter' }));
