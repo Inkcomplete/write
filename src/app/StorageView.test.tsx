@@ -88,6 +88,8 @@ describe('book storage screen', () => {
     openApp(`#/p/${pid}/storage`);
     const heading = await screen.findByRole('heading', { level: 1, name: 'Where this book is kept' });
     await waitFor(() => expect(heading).toHaveFocus());
+    // The cards appear once the book's binding has been read, which can be after the heading has focus.
+    await screen.findByRole('heading', { level: 2, name: 'Google Drive' });
     for (const name of ['Google Drive', 'A folder on this computer', 'This device only']) {
       expect(screen.getByRole('heading', { level: 2, name })).toBeVisible();
     }
