@@ -16,7 +16,7 @@ import { getStore } from './store';
 import { bookContext } from './bookContext';
 import { deletedMachineFacts, mergeFacts } from '../assistant/notes';
 import { deletedFacts, rememberDeletedFacts } from '../editor/notesPlugin';
-import { navigate } from './router';
+import { navigate, rememberBookTarget, type BookView } from './router';
 import { sceneNumber } from '../project/binder';
 import { countWords } from '../project/wordCount';
 import type { BinderNode, SceneMeta } from '../project/types';
@@ -42,13 +42,21 @@ type Panel = 'binder' | 'inspector' | 'assistant';
 
 const RELEASE_TIMEOUT_MS = 5_000;
 
-type BookProps = { projectId: string; sceneId: string | null; view?: 'book' | 'conflicts' | 'storage' };
+type BookProps = {
+  projectId: string;
+  sceneId: string | null;
+  bibleId?: string | null;
+  /** The book's own views (the Write, Corkboard and Plot grid tabs). */
+  view?: BookView;
+  /** Which screen of the book: the views above, or its conflicts or storage screen. */
+  screen?: 'book' | 'conflicts' | 'storage';
+};
 
 /**
  * Opens the book only while this tab holds its lock, so two tabs never edit
  * one book. The lock is let go when the view unmounts, after its last saves.
  */
-export default function ProjectView({ projectId, sceneId, view = 'book' }: BookProps) {
+export default function ProjectView({ projectId, sceneId, bibleId = null, view = 'write', screen = 'book' }: BookProps) {
   const [attempt, setAttempt] = useState(0);
   const [lock, setLock] = useState<{ projectId: string; granted: boolean } | null>(null);
 
@@ -104,10 +112,10 @@ export default function ProjectView({ projectId, sceneId, view = 'book' }: BookP
       </main>
     );
   }
-  return <Book projectId={projectId} sceneId={sceneId} view={view} />;
+  return <Book projectId={projectId} sceneId={sceneId} bibleId={bibleId} view={view} screen={screen} />;
 }
 
-function Book({ projectId, sceneId, view = 'book' }: BookProps) {
+function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'book' }: BookProps) {
   const status = useProject((s) => s.status);
   const manifest = useProject((s) => s.manifest);
   const index = useProject((s) => s.index);
@@ -164,6 +172,11 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
   });
 
   useFlushOnLeave();
+
+  // The Write tab returns to what was open last.
+  useEffect(() => {
+    if (screen === 'book' && view === 'write') rememberBookTarget(projectId, { sceneId, bibleId });
+  }, [projectId, sceneId, bibleId, view, screen]);
 
   useEffect(() => {
     void useProject.getState().load(projectId);
@@ -223,7 +236,7 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
     );
   }
 
-  if (view === 'conflicts') {
+  if (screen === 'conflicts') {
     return (
       <div className="book">
         <TopBar title={manifest.title} projectId={projectId} />
@@ -231,7 +244,7 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
       </div>
     );
   }
-  if (view === 'storage') {
+  if (screen === 'storage') {
     return (
       <div className="book">
         <TopBar title={manifest.title} projectId={projectId} />
@@ -240,11 +253,28 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
     );
   }
 
+  if (view !== 'write') {
+    return (
+      <div className="book">
+        <TopBar title={manifest.title} projectId={projectId} view={view} />
+        {failed && readError}
+        {saveFailed && (
+          <p role="alert" className="banner error">
+            Could not save your last changes on this device.
+          </p>
+        )}
+        <main className="view-pane">
+          <h2>{view === 'corkboard' ? 'Corkboard' : 'Plot grid'}</h2>
+        </main>
+      </div>
+    );
+  }
+
   const hasScenes = index.length > 0;
   const position = draft && positionLabel(manifest.binder, draft.meta.id);
   return (
     <div className="book">
-      <TopBar title={manifest.title} projectId={projectId} />
+      <TopBar title={manifest.title} projectId={projectId} view={view} />
       {failed && readError}
       {saveFailed && (
         <p role="alert" className="banner error">

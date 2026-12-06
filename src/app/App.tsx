@@ -79,7 +79,9 @@ export default function App() {
         <ProjectView
           projectId={route.projectId}
           sceneId={route.name === 'book' ? route.sceneId : null}
-          view={route.name === 'book' ? 'book' : route.name}
+          bibleId={route.name === 'book' ? route.bibleId : null}
+          view={route.name === 'book' ? route.view : 'write'}
+          screen={route.name === 'book' ? 'book' : route.name}
         />
       )}
     </Suspense>

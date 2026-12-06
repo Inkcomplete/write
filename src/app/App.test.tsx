@@ -47,6 +47,28 @@ describe('App', () => {
     expect(location.hash).toMatch(/^#\/p\/[a-z0-9]{12}$/);
   });
 
+  it('shows the view tabs on book views only, and switches between them', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.type(await screen.findByLabelText('Book title'), 'Tabs');
+    await user.click(screen.getByRole('button', { name: 'Create book' }));
+    const views = await screen.findByRole('navigation', { name: 'Views' });
+    expect(within(views).getByRole('link', { name: 'Write' })).toHaveAttribute('aria-current', 'page');
+    const id = location.hash.replace('#/p/', '');
+    await user.click(within(views).getByRole('link', { name: 'Corkboard' }));
+    expect(await screen.findByRole('heading', { name: 'Corkboard' })).toBeVisible();
+    expect(screen.queryByRole('navigation', { name: 'Binder' })).toBeNull();
+    expect(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', { name: 'Corkboard' })).toHaveAttribute('aria-current', 'page');
+    await user.click(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', { name: 'Plot grid' }));
+    expect(await screen.findByRole('heading', { name: 'Plot grid' })).toBeVisible();
+    expect(location.hash).toBe(`#/p/${id}/plot`);
+    location.hash = `#/p/${id}/storage`;
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Views' })).toBeNull());
+    expect(screen.getByRole('link', { name: 'Settings' })).toBeVisible();
+    location.hash = `#/p/${id}`;
+    expect(await screen.findByRole('navigation', { name: 'Binder' })).toBeVisible();
+  });
+
   it('asks the browser to keep this device\'s storage when a book is created', async () => {
     const persist = vi.fn().mockResolvedValue(false);
     Object.defineProperty(navigator, 'storage', { value: { persist }, configurable: true });
