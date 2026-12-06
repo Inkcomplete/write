@@ -283,7 +283,7 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
         setBook({ step: 'notice', text: bookTooLargeText(tokens) });
         return;
       }
-      const text = bookConfirmText({ words, tokens, model: settings.models.deep, cost: costOf(tokens) });
+      const text = bookConfirmText({ words, tokens, model: settings.models.deep, cost: costOf(tokens), bible: input.bible.length > 0 });
       focusNext.current = 'confirm';
       setBook({ step: 'confirm', text, payload, numbers: sceneNumbers(input), tokens, exact: false });
     } catch {

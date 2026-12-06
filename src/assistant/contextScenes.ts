@@ -3,6 +3,7 @@
 // requests: a file edited outside the app and pulled by sync keeps its `updated` stamp, so a
 // stamp cannot tell whether a scene changed.
 import { sceneIds } from '../project/binder';
+import { scenePage } from '../project/sceneFile';
 import { NotFoundError } from '../store/projectStore';
 import type { ProjectStore } from '../store/projectStore';
 import type { Manifest, SceneMeta } from '../project/types';
@@ -36,7 +37,8 @@ export async function loadContextScenes(
       continue;
     }
     const scene = options.unsaved?.(id) ?? (await readOrNull(store, projectId, id));
-    if (!scene) continue;
+    // A note page is not manuscript: never sent as another scene, nor as part of the whole book.
+    if (!scene || scenePage(scene.meta) === 'note') continue;
     scenes.push(options.allText ? scene : { meta: scene.meta });
   }
   return scenes;

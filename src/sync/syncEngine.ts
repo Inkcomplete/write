@@ -9,10 +9,11 @@ import {
   type RemoteFile,
   type StorageProvider,
 } from '../storage/types';
-import { InvalidProjectError, UnsupportedVersionError, parseManifest } from '../project/manifest';
+import { InvalidProjectError, UnsupportedVersionError, parseManifest, splitCellKey } from '../project/manifest';
 import { hasFrontMatter } from '../project/sceneFile';
 import type { Manifest } from '../project/types';
-import { mergeManifest } from './mergeManifest';
+import { mergeSceneMarks } from './mergeScene';
+import { mergeManifest, TRASHED_NOTE } from './mergeManifest';
 
 export interface SyncResult {
   /** Remote writes and removes made by this pass. */
@@ -47,8 +48,17 @@ interface Got {
 const MANIFEST = 'project.json';
 const MANUSCRIPT = 'manuscript/';
 const TRASH = 'trash/';
+const BIBLE = 'bible/';
 const sceneIdOf = (path: string): string | null =>
   path.startsWith(MANUSCRIPT) && path.endsWith('.md') ? path.slice(MANUSCRIPT.length, -3) : null;
+/**
+ * The id of a file that goes to trash/<id>.md when trashed (a scene or a story bible entry), or
+ * null. The one rule for both places that tie a deletion to its trash copy.
+ */
+const trashableId = (path: string): string | null => {
+  const folder = [MANUSCRIPT, BIBLE].find((f) => path.startsWith(f));
+  return folder && path.endsWith('.md') ? path.slice(folder.length, -3) : null;
+};
 const manuscriptPath = (id: string) => `${MANUSCRIPT}${id}.md`;
 const trashPath = (id: string) => `${TRASH}${id}.md`;
 /** Empty or whitespace: a cut-off write holds no text, so it never replaces any. */
@@ -83,6 +93,19 @@ function manifestProblem(text: string, projectId: string): SyncResult['problem']
  * manifest nor a deletion runs ahead of the files it depends on. No store transaction is
  * held across a provider call. Never overwrites or deletes text that exists on only one side.
  */
+/**
+ * The clash sentences a pass had collected before it ended with an error (see syncOnce); an empty
+ * list for any other value.
+ */
+export function clashesOf(e: unknown): string[] {
+  const carried = e instanceof Error ? (e as Error & { syncClashes?: unknown }).syncClashes : undefined;
+  return Array.isArray(carried) ? carried.filter((c): c is string => typeof c === 'string') : [];
+}
+
+/**
+ * One sync pass. An error that ends the pass is thrown on, carrying the clash sentences already
+ * found (a merge saved before its push failed): read them with clashesOf.
+ */
 export async function syncOnce(store: ProjectStore, provider: StorageProvider, projectId: string): Promise<SyncResult> {
   const binding = await store.getBinding(projectId);
   if (!binding) throw new Error(`Book ${projectId} is not linked to a storage`);
@@ -91,7 +114,11 @@ export async function syncOnce(store: ProjectStore, provider: StorageProvider, p
     await pass.run();
   } catch (e) {
     const outcome = outcomeOf(e);
-    if (!outcome) throw e;
+    if (!outcome) {
+      if (pass.result.clashes.length && e instanceof Error)
+        Object.assign(e, { syncClashes: [...new Set([...clashesOf(e), ...pass.result.clashes])] });
+      throw e;
+    }
     pass.result.outcome = outcome;
   }
   return pass.result;
@@ -165,6 +192,20 @@ export async function openRemoteProject(store: ProjectStore, provider: StoragePr
     throw e;
   }
   return id;
+}
+
+/**
+ * Whether `remote` lacks the label list or the beats that `local` has. This version never removes
+ * either key once written (clearing every beat leaves an empty map); an older version of the app
+ * drops both when it merges project.json (it does not know them), and the chapter marks with them.
+ */
+function droppedByOlderVersion(local: string, remote: string): boolean {
+  try {
+    const [l, r] = [parseManifest(local), parseManifest(remote)];
+    return (l.labels !== undefined && r.labels === undefined) || (l.beats !== undefined && r.beats === undefined);
+  } catch {
+    return false;
+  }
 }
 
 /** A readable manifest of another book. */
@@ -312,6 +353,9 @@ class Pass {
       return;
     }
     if (!local.dirty) {
+      // An older version of the app drops the label list, beats and chapter marks when it merges
+      // project.json; merge rather than take its file over ours.
+      if (path === MANIFEST && droppedByOlderVersion(local.text, got.text)) return this.mergeIntoManifest(local, got);
       if (path === MANIFEST) return this.pullManifest(got, local.localRev);
       if (await this.store.applyPull(this.projectId, path, got.text, got.revision, local.localRev)) this.pulled(path, got.text);
       return;
@@ -330,7 +374,24 @@ class Pass {
       return;
     }
     if (path === MANIFEST) return this.mergeIntoManifest(local, got);
+    if (path.startsWith('manuscript/') && (await this.mergeMarks(path, local, got))) return;
     await this.conflict(path, got);
+  }
+
+  /**
+   * Both sides changed a scene, and only its labels, complete mark and time differ: save the
+   * merged file as a local edit over the remote revision and push it (ruling 10A-1). True when
+   * that case was handled (also when the store refused because the writer saved meanwhile: the
+   * next pass looks again), false for a real conflict.
+   */
+  private async mergeMarks(path: string, local: SyncFile, got: Got): Promise<boolean> {
+    const merged = mergeSceneMarks(local.text, got.text);
+    if (!merged) return false;
+    if (!(await this.store.saveMergedScene(this.projectId, path, merged.text, local.localRev, got.revision))) return true;
+    if (merged.sentence && !this.result.clashes.includes(merged.sentence)) this.result.clashes.push(merged.sentence);
+    const saved = (await this.store.syncSnapshot(this.projectId)).files.find((f) => f.path === path);
+    if (saved) await this.push(path, saved, got.revision);
+    return true;
   }
 
   private async conflict(path: string, got: Got): Promise<void> {
@@ -341,14 +402,14 @@ class Pass {
 
   /**
    * A local file the remote folder does not have. It is deleted here only when it is a
-   * scene another device trashed: the listing has its trash copy, that copy is here and in
-   * step, and it is either new from remote in this pass or holds exactly this scene's text
+   * scene or story bible entry another device trashed: the listing has its trash copy, that copy
+   * is here and in step, and it is either new from remote in this pass or holds exactly this text
    * (an older trash copy says nothing about a newer text). Anything else (removed by hand,
    * a partial or emptied folder) is pushed again.
    */
   private async handleRemotelyAbsent(path: string, local: SyncFile): Promise<void> {
-    const sceneId = sceneIdOf(path);
-    const trash = sceneId === null ? null : trashPath(sceneId);
+    const fileId = trashableId(path);
+    const trash = fileId === null ? null : trashPath(fileId);
     const trashedElsewhere =
       !local.dirty &&
       local.remoteRev !== null &&
@@ -383,13 +444,13 @@ class Pass {
   }
 
   /**
-   * Runs after every push. A trashed scene is removed remotely only once this device's trash
+   * Runs after every push. A trashed scene or entry is removed remotely only once this device's trash
    * copy is the one on remote (in step). (A deletion with no trash copy here, such as a
    * conflict resolved by keeping the deletion, has nothing to wait for.)
    */
   private async removeRemote(path: string, revision: string): Promise<void> {
-    const sceneId = sceneIdOf(path);
-    const trash = sceneId && trashPath(sceneId);
+    const fileId = trashableId(path);
+    const trash = fileId && trashPath(fileId);
     if (trash && this.localPaths.has(trash) && !this.inStep.has(trash)) return; // the next pass tries again
     try {
       await this.provider.remove(this.ref, path, revision);
@@ -415,12 +476,29 @@ class Pass {
     if (manifestProblem(got.text, this.projectId)) return;
     // A row written by an older version may lack the field.
     const base = local.baseText == null ? null : parseManifest(local.baseText);
-    const { merged, clashes } = mergeManifest(base, parseManifest(local.text), parseManifest(got.text));
-    if (!(await this.store.saveMergedManifest(this.projectId, merged, local.localRev))) return; // edited meanwhile: merge next pass
+    const paths = new Set([...(await this.store.filePaths(this.projectId)), ...this.remote.keys()]);
+    const sceneFile = (id: string) => (paths.has(manuscriptPath(id)) ? 'manuscript' : paths.has(trashPath(id)) ? 'trash' : null);
+    const { merged, clashes } = mergeManifest(base, parseManifest(local.text), parseManifest(got.text), { sceneFile });
+    const remote = { text: got.text, remoteRev: got.revision };
+    if (!(await this.store.saveMergedManifest(this.projectId, merged, local.localRev, remote))) return; // edited meanwhile: merge next pass
     this.result.clashes.push(...clashes);
     this.manifestBase = got.revision;
     const saved = await this.manifestRow();
     if (saved) await this.push(MANIFEST, saved, got.revision);
+  }
+
+  /**
+   * A scene that left the binder because its file went to the trash on another device, without a
+   * manifest merge to say so, may hold plot grid notes typed here: say they are kept with it.
+   */
+  private async noteTrashedNotes(pruned: string[]): Promise<void> {
+    if (!pruned.length) return;
+    const paths = new Set([...(await this.store.filePaths(this.projectId)), ...this.remote.keys()]);
+    const cells = Object.keys((await this.store.loadManifest(this.projectId)).cells);
+    const trashedWithNotes = pruned.some(
+      (id) => paths.has(trashPath(id)) && cells.some((key) => splitCellKey(key)?.sceneId === id),
+    );
+    if (trashedWithNotes && !this.result.clashes.includes(TRASHED_NOTE)) this.result.clashes.push(TRASHED_NOTE);
   }
 
   /**
@@ -432,11 +510,17 @@ class Pass {
    */
   private async mendBinder(): Promise<void> {
     const canPrune = this.manifestBase !== undefined && this.manifestBase === this.listedManifestRev;
+    const pruned: string[] = [];
     const changed = await this.store.reconcileBinder(this.projectId, {
       add: (sceneId) => !this.arrived.has(sceneId),
-      prune: (sceneId) => canPrune && !this.remote.has(manuscriptPath(sceneId)),
+      prune: (sceneId) => {
+        const prune = canPrune && !this.remote.has(manuscriptPath(sceneId));
+        if (prune) pruned.push(sceneId);
+        return prune;
+      },
     });
     if (!changed) return;
+    await this.noteTrashedNotes(pruned);
     const row = await this.manifestRow();
     if (row?.dirty) await this.push(MANIFEST, row, row.remoteRev);
   }

@@ -2,6 +2,7 @@ import { unzipSync, zipSync, strToU8 } from 'fflate';
 import type { ProjectStore } from '../store/projectStore';
 import { InvalidProjectError, parseManifest } from '../project/manifest';
 import { parseSceneFile, serializeSceneFile } from '../project/sceneFile';
+import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { newId } from '../project/ids';
 import type { BinderNode, SceneMeta } from '../project/types';
 
@@ -156,13 +157,28 @@ export async function importZip(store: ProjectStore, bytes: Uint8Array): Promise
     const m = IMPORTABLE_RE.exec(path)!;
     if (m[3] === 'md') {
       try {
-        const { meta, body } = parseSceneFile(text);
-        toWrite.push({ path, text: meta.id === m[2] ? text : serializeSceneFile({ ...meta, id: m[2] }, body) });
+        // The file name is the id. A story bible entry (in bible/, or one in the trash) is
+        // rewritten as an entry, a scene as a scene.
+        if (m[1] === 'bible' || (m[1] === 'trash' && isBibleText(text))) {
+          const { meta, body } = parseBibleFile(text);
+          toWrite.push({ path, text: meta.id === m[2] ? text : serializeBibleFile({ ...meta, id: m[2] }, body) });
+        } else {
+          const { meta, body } = parseSceneFile(text);
+          toWrite.push({ path, text: meta.id === m[2] ? text : serializeSceneFile({ ...meta, id: m[2] }, body) });
+        }
       } catch {
         throw new InvalidProjectError(`${path} could not be read`);
       }
     } else {
       toWrite.push({ path, text });
+    }
+  }
+  // A scene and a story bible entry share one pending-save slot per id: never both with the same id.
+  const sceneIdsInZip = new Set(collectSceneIds(manifest.binder));
+  for (const path of files.keys()) if (path.startsWith('manuscript/')) sceneIdsInZip.add(IMPORTABLE_RE.exec(path)![2]!);
+  for (const path of files.keys()) {
+    if (path.startsWith('bible/') && sceneIdsInZip.has(IMPORTABLE_RE.exec(path)![2]!)) {
+      throw new InvalidProjectError(`${path} has the same id as a scene`);
     }
   }
   for (const id of collectSceneIds(manifest.binder)) {

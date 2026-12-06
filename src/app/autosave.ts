@@ -1,28 +1,36 @@
+import { cellSavesSettled } from './pendingCellSaves';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { useProject } from './useProject';
-import type { OpenScene } from './useProject';
-import type { SceneMeta } from '../project/types';
-import { journalDrop, journalEdit, journalSaved } from './unsavedJournal';
+import type { BibleMeta, SceneMeta } from '../project/types';
+import { journalBibleEdit, journalDrop, journalEdit, journalSaved, type DraftKind } from './unsavedJournal';
 import { removedBySync, requestSync } from '../sync/syncScheduler';
 import { getStore } from './store';
 import { serializeSceneFile } from '../project/sceneFile';
+import { serializeBibleFile } from '../project/bibleFile';
 
 export const SAVE_DELAY_MS = 500;
 
-/** A scene's full text and card, captured when the edit was made. */
-interface PendingSave {
-  projectId: string;
-  meta: SceneMeta;
-  body: string;
-}
+/**
+ * A file's full text and card, captured when the edit was made: a scene (no `kind`, or
+ * `kind: 'scene'`) or a story bible entry (`kind: 'bible'`). Both share one map and one queue,
+ * so every flush (navigation, trash, sync pass, letting go of the book, page hide) covers both.
+ */
+export type PendingSave =
+  | { kind?: 'scene'; projectId: string; meta: SceneMeta; body: string }
+  | { kind: 'bible'; projectId: string; meta: BibleMeta; body: string };
 
-interface QueuedSave extends PendingSave {
-  /** Increases with every scheduled save; the highest per scene is its newest text. */
+type QueuedSave = PendingSave & {
+  /** Increases with every scheduled save; the highest per file is its newest text. */
   seq: number;
-}
+};
 
-/** One record per scene (keyed by project and scene id), so no scene's unsaved text is ever dropped. */
+const kindOf = (save: PendingSave): DraftKind => save.kind ?? 'scene';
+
+/**
+ * One record per file, keyed by project and id (`<projectId>/<id>`; scene and entry ids never
+ * collide), so no file's unsaved text is ever dropped.
+ */
 const pending = new Map<string, QueuedSave>();
 /** Highest seq ever scheduled per scene, including saves already taken out of `pending`. */
 const latestSeq = new Map<string, number>();
@@ -39,21 +47,35 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 /** Writes run one after another, so an older save can never land after a newer one. */
 let queue: Promise<void> = Promise.resolve();
 
+const savedListeners = new Set<(projectId: string, id: string) => void>();
+/** Calls `fn` each time a save of a scene or entry has been written. Returns the way to stop. */
+export function onSaved(fn: (projectId: string, id: string) => void): () => void {
+  savedListeners.add(fn);
+  return () => void savedListeners.delete(fn);
+}
+
 export const useSaveStatus = create<{ failed: boolean }>()(() => ({ failed: false }));
 
 async function write(save: QueuedSave): Promise<void> {
   const key = keyOf(save.projectId, save.meta.id);
+  const kind = kindOf(save);
   try {
-    const written = await useProject.getState().saveScene(save.meta, save.body, save.projectId);
-    if (written) journalSaved(save.projectId, save.meta.id, save.seq);
+    const project = useProject.getState();
+    const written =
+      save.kind === 'bible'
+        ? await project.saveBibleEntry(save.meta, save.body, save.projectId)
+        : await project.saveScene(save.meta, save.body, save.projectId);
+    if (written) journalSaved(save.projectId, save.meta.id, save.seq, kind);
     else {
-      // Sync removed the scene (trashed on another device) under the writer: keep the words in the trash.
+      // Sync removed the file (trashed on another device) under the writer: keep the words in the trash.
       if (removedBySync(save.projectId, save.meta.id)) {
-        await getStore().keepTrashCopy(save.projectId, serializeSceneFile(save.meta, save.body));
+        const text = save.kind === 'bible' ? serializeBibleFile(save.meta, save.body) : serializeSceneFile(save.meta, save.body);
+        await getStore().keepTrashCopy(save.projectId, text);
       }
-      journalDrop(save.projectId, save.meta.id);
+      journalDrop(save.projectId, save.meta.id, kind);
     }
     useSaveStatus.setState({ failed: false });
+    savedListeners.forEach((fn) => fn(save.projectId, save.meta.id));
   } catch (e) {
     console.error(e);
     useSaveStatus.setState({ failed: true });
@@ -75,19 +97,20 @@ export function flushPendingSave(): Promise<void> {
     bump(keyOf(save.projectId, save.meta.id), 1);
     queue = queue.then(() => write(save));
   }
-  return queue;
+  return queue.then(cellSavesSettled);
 }
 
-/** Replaces the scene's pending save with this snapshot and restarts the delay. */
+/** Replaces the file's pending save with this snapshot and restarts the delay. */
 export function scheduleSave(save: PendingSave): void {
   const key = keyOf(save.projectId, save.meta.id);
   const seq = ++seqCounter;
   latestSeq.set(key, seq);
   pending.set(key, { ...save, seq });
   // Survives a tab closing before the IndexedDB write lands; see unsavedJournal.
-  // An edit made while an earlier save of the scene is unfinished may be dated
+  // An edit made while an earlier save of the file is unfinished may be dated
   // before that save's stamp; the journal marks it so recovery still applies it.
-  journalEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key));
+  if (save.kind === 'bible') journalBibleEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key));
+  else journalEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key));
   if (timer !== null) clearTimeout(timer);
   timer = setTimeout(() => void flushPendingSave(), SAVE_DELAY_MS);
   // A linked book pushes 5 s after the last edit (every pass first writes pending saves).
@@ -99,15 +122,26 @@ export function editCount(): number {
   return seqCounter;
 }
 
-/** Increases with every edit of the scene; compare two readings to see whether the writer typed in between. */
-export function lastEditSeq(projectId: string, sceneId: string): number {
-  return latestSeq.get(keyOf(projectId, sceneId)) ?? 0;
+/** Increases with every edit of the scene (or entry); compare two readings to see whether the writer typed in between. */
+export function lastEditSeq(projectId: string, id: string): number {
+  return latestSeq.get(keyOf(projectId, id)) ?? 0;
 }
 
 /** The unsaved snapshot of a scene, if a save for it is waiting (or has failed). */
 export function pendingSaveFor(projectId: string, sceneId: string): { meta: SceneMeta; body: string } | null {
   const save = pending.get(keyOf(projectId, sceneId));
-  return save ? { meta: save.meta, body: save.body } : null;
+  return save && save.kind !== 'bible' ? { meta: save.meta, body: save.body } : null;
+}
+
+/** The unsaved snapshot of a story bible entry, if a save for it is waiting (or has failed). */
+export function pendingBibleSaveFor(projectId: string, id: string): { meta: BibleMeta; body: string } | null {
+  const save = pending.get(keyOf(projectId, id));
+  return save?.kind === 'bible' ? { meta: save.meta, body: save.body } : null;
+}
+
+/** Whether a save of this scene or entry is waiting (or has failed). */
+export function hasPendingSave(projectId: string, id: string): boolean {
+  return pending.has(keyOf(projectId, id));
 }
 
 /** Test-only: forget pending work between tests. */
@@ -141,8 +175,8 @@ export function useFlushOnLeave(): void {
   }, []);
 }
 
-export interface Draft {
-  meta: SceneMeta;
+export interface Draft<M extends SceneMeta | BibleMeta = SceneMeta> {
+  meta: M;
   body: string;
   /** Changes whenever the editor must load new content. */
   key: string;
@@ -159,18 +193,69 @@ let draftVersion = 0;
 export function useSceneDraft(projectId: string) {
   const scene = useProject((s) => s.scene);
   const openSceneId = useProject((s) => s.openSceneId);
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const [seen, setSeen] = useState<OpenScene | null>(null);
+  const draft = useDraft(projectId, scene, openSceneId, pendingSaveFor, (meta, body) => scheduleSave({ projectId, meta, body }));
+  // Card changes made outside the scene card (a label or the complete mark, from the binder) go
+  // through this draft while it is open, so its next save cannot put the old card back (F43).
+  useLayoutEffect(() => {
+    const editor = { projectId, editMeta: draft.editMeta, metaOf: draft.metaOf };
+    openSceneEditor = editor;
+    return () => {
+      if (openSceneEditor === editor) openSceneEditor = null;
+    };
+  });
+  return draft;
+}
 
-  if (scene !== seen) {
-    setSeen(scene);
-    // Unsaved text wins over the store: the draft itself if this scene is still
+let openSceneEditor: {
+  projectId: string;
+  editMeta(sceneId: string, change: (meta: SceneMeta) => Partial<SceneMeta> | null): void;
+  metaOf(sceneId: string): SceneMeta | null;
+} | null = null;
+
+/**
+ * Changes the card of scene `sceneId` through its draft, if it is the scene open in the editor
+ * (journalled and saved like the writer's own edits). Resolves false, changing nothing, otherwise.
+ */
+export function editOpenScene(projectId: string, sceneId: string, change: (meta: SceneMeta) => Partial<SceneMeta> | null): boolean {
+  const editor = openSceneEditor;
+  if (!editor || editor.projectId !== projectId || !editor.metaOf(sceneId)) return false;
+  editor.editMeta(sceneId, change);
+  return true;
+}
+
+/**
+ * The open story bible entry as the writer is editing it, with the same rules as useSceneDraft:
+ * `draft` (give the editor `key={draft.key}`), `edit(id, { meta?, body? })`, `editMeta` and
+ * `metaOf`. Edits are journalled at once and autosaved like a scene's.
+ */
+export function useBibleDraft(projectId: string) {
+  const entry = useProject((s) => s.bibleEntry);
+  const openBibleId = useProject((s) => s.openBibleId);
+  return useDraft(projectId, entry, openBibleId, pendingBibleSaveFor, (meta, body) =>
+    scheduleSave({ kind: 'bible', projectId, meta, body }),
+  );
+}
+
+function useDraft<M extends SceneMeta | BibleMeta>(
+  projectId: string,
+  /** The file as last loaded into the book's state (a new object whenever it is loaded again). */
+  loaded: { meta: M; body: string } | null,
+  openId: string | null,
+  pendingFor: (projectId: string, id: string) => { meta: M; body: string } | null,
+  save: (meta: M, body: string) => void,
+) {
+  const [draft, setDraft] = useState<Draft<M> | null>(null);
+  const [seen, setSeen] = useState<{ meta: M; body: string } | null>(null);
+
+  if (loaded !== seen) {
+    setSeen(loaded);
+    // Unsaved text wins over the store: the draft itself if this file is still
     // the one being edited, else the pending record (a save may have failed).
-    const unsaved = scene && pendingSaveFor(projectId, scene.meta.id);
-    if (scene && !(unsaved && draft?.meta.id === scene.meta.id)) {
-      const source = unsaved ?? scene;
-      setDraft({ meta: source.meta, body: source.body, key: `${scene.meta.id}:${++draftVersion}` });
-    } else if (!scene && draft && draft.meta.id !== openSceneId) {
+    const unsaved = loaded && pendingFor(projectId, loaded.meta.id);
+    if (loaded && !(unsaved && draft?.meta.id === loaded.meta.id)) {
+      const source = unsaved ?? loaded;
+      setDraft({ meta: source.meta, body: source.body, key: `${loaded.meta.id}:${++draftVersion}` });
+    } else if (!loaded && draft && draft.meta.id !== openId) {
       setDraft(null);
     }
   }
@@ -182,20 +267,20 @@ export function useSceneDraft(projectId: string) {
   }, [draft]);
 
   /** Applies an edit to scene `sceneId`; ignored if that scene is no longer open. */
-  const edit = (sceneId: string, change: { meta?: Partial<SceneMeta>; body?: string }) => {
+  const edit = (sceneId: string, change: { meta?: Partial<M>; body?: string }) => {
     const cur = latest.current;
     if (!cur || cur.meta.id !== sceneId) return;
     const next = { ...cur, meta: { ...cur.meta, ...change.meta }, body: change.body ?? cur.body };
     latest.current = next;
     setDraft(next);
-    scheduleSave({ projectId, meta: next.meta, body: next.body });
+    save(next.meta, next.body);
   };
 
   /**
    * Changes scene `sceneId`'s card from its latest state (`change` returns what to change, or null
    * for nothing); ignored if that scene is no longer open. Saved like any edit.
    */
-  const editMeta = (sceneId: string, change: (meta: SceneMeta) => Partial<SceneMeta> | null) => {
+  const editMeta = (sceneId: string, change: (meta: M) => Partial<M> | null) => {
     const cur = latest.current;
     if (!cur || cur.meta.id !== sceneId) return;
     const meta = change(cur.meta);
@@ -203,7 +288,7 @@ export function useSceneDraft(projectId: string) {
   };
 
   /** Scene `sceneId`'s card as it is now, edits not yet rendered included; null if it is not open. */
-  const metaOf = (sceneId: string): SceneMeta | null => (latest.current?.meta.id === sceneId ? latest.current.meta : null);
+  const metaOf = (sceneId: string): M | null => (latest.current?.meta.id === sceneId ? latest.current.meta : null);
 
   return { draft, edit, editMeta, metaOf };
 }

@@ -32,6 +32,8 @@ export interface EditorAssistant {
   sceneId: string;
   /** The context for continuations and notes; without it the editor offers neither. */
   loadContext?: ContextLoader;
+  /** Story bible names the typo fixer must never change; read at each use, so always current. */
+  names?: () => readonly string[];
   /** The scene's facts, read and written for notes; without them the editor leaves no notes. */
   notes?: Pick<NotesOptions, 'facts' | 'onFacts' | 'revision' | 'factsBusy'>;
 }
@@ -47,7 +49,7 @@ function buildExtensions(assistant: EditorAssistant | undefined) {
     Placeholder.configure({ placeholder: 'Start writing…' }),
     LineBreaks,
   ];
-  if (assistant) extensions.push(FixAsYouType.configure(assistant));
+  if (assistant) extensions.push(FixAsYouType.configure({ projectId: assistant.projectId, sceneId: assistant.sceneId, names: assistant.names }));
   if (assistant?.loadContext) extensions.push(Continue.configure({ ...assistant, loadContext: assistant.loadContext }));
   if (assistant?.loadContext && assistant.notes) {
     const { projectId, sceneId, loadContext, notes } = assistant;
@@ -66,10 +68,13 @@ export default function SceneEditor({
   body,
   onChange,
   assistant,
+  label = 'Scene text',
 }: {
   body: string;
   onChange(body: string): void;
   assistant?: EditorAssistant;
+  /** The text box's name for screen readers. */
+  label?: string;
 }) {
   const onChangeRef = useRef(onChange);
   useEffect(() => {
@@ -82,7 +87,7 @@ export default function SceneEditor({
     extensions,
     content: mdToDoc(body),
     editorProps: {
-      attributes: { 'aria-label': 'Scene text', 'aria-multiline': 'true', class: 'manuscript' },
+      attributes: { 'aria-label': label, 'aria-multiline': 'true', class: 'manuscript' },
     },
     onUpdate: ({ editor: e }) => onChangeRef.current(docToMd(e.getJSON())),
   });

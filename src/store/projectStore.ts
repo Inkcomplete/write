@@ -1,12 +1,38 @@
 import type { Table } from 'dexie';
 import { InkDb } from './db';
 import type { FileRow, ProviderId, SceneIndexRow } from './db';
-import { createManifest, parseManifest, serializeManifest } from '../project/manifest';
-import { findNode, insertNode, removeNode, sceneIds } from '../project/binder';
-import { parseSceneFile, serializeSceneFile } from '../project/sceneFile';
+import {
+  beatsOf,
+  cellKey,
+  createManifest,
+  labelsOf,
+  MAX_CELL_LENGTH,
+  STARTER_LABELS,
+  parseManifest,
+  serializeManifest,
+  splitCellKey,
+} from '../project/manifest';
+import type { BeatTemplate } from '../project/beats';
+import { findNode, insertNode, removeNode, sceneIds, updateFolder } from '../project/binder';
+import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
+import { parseSceneFile, scenePage, serializeSceneFile } from '../project/sceneFile';
 import { countWords } from '../project/wordCount';
 import { newId } from '../project/ids';
-import type { BinderNode, FolderLevel, Manifest, ProjectKind, SceneMeta, SceneStatus } from '../project/types';
+import { BIBLE_TYPES, LABEL_COLOURS } from '../project/types';
+import type {
+  BibleMeta,
+  BibleType,
+  BinderNode,
+  FolderLevel,
+  Label,
+  LabelColour,
+  Manifest,
+  PlotLine,
+  PageKind,
+  ProjectKind,
+  SceneMeta,
+  SceneStatus,
+} from '../project/types';
 
 export interface ProjectSummary {
   id: string;
@@ -22,6 +48,12 @@ export interface SceneIndexEntry {
   status: SceneStatus;
   pov: string;
   words: number;
+  /** Label ids from the scene file (always filled in by `sceneIndex`). */
+  labels?: string[];
+  /** The writer's complete mark (always filled in by `sceneIndex`). */
+  done?: boolean;
+  /** 'note' for a note page (always filled in by `sceneIndex`). */
+  page?: PageKind;
 }
 
 export type { ProviderId } from './db';
@@ -59,6 +91,30 @@ export class NotFoundError extends Error {
   }
 }
 
+/** A plot grid change names a plot line that is not in the book (removed by another tab or a sync). */
+export class PlotLineNotFoundError extends NotFoundError {
+  constructor(message = 'Plot line not found') {
+    super(message);
+    this.name = 'PlotLineNotFoundError';
+  }
+}
+
+/** A plot grid change names a scene that is not in the binder (trashed, here or by a sync). */
+export class SceneNotFoundError extends NotFoundError {
+  constructor(message = 'Scene not found') {
+    super(message);
+    this.name = 'SceneNotFoundError';
+  }
+}
+
+/** A plot grid note is longer than `MAX_CELL_LENGTH` (and longer than the note it replaces). */
+export class CellTooLongError extends Error {
+  constructor(message = `A plot grid note can be at most ${MAX_CELL_LENGTH} characters`) {
+    super(message);
+    this.name = 'CellTooLongError';
+  }
+}
+
 const MANIFEST_PATH = 'project.json';
 const MANUSCRIPT = 'manuscript/';
 const manuscriptPath = (id: string) => `${MANUSCRIPT}${id}.md`;
@@ -66,7 +122,47 @@ const TRASH = 'trash/';
 const trashPath = (id: string) => `${TRASH}${id}.md`;
 const sceneIdOf = (path: string): string | null =>
   path.startsWith(MANUSCRIPT) && path.endsWith('.md') ? path.slice(MANUSCRIPT.length, -3) : null;
+const BIBLE = 'bible/';
+const biblePath = (id: string) => `${BIBLE}${id}.md`;
+/** What a file holds: decided by its folder, or for trash/ (which holds both) by its front matter. */
+const kindOf = (path: string | null, text: string): 'scene' | 'bible' =>
+  path?.startsWith(BIBLE) ? 'bible' : path?.startsWith(MANUSCRIPT) ? 'scene' : isBibleText(text) ? 'bible' : 'scene';
+
+/** Whether trash file text `kept` already holds `text`: the same words, and for an entry its fields too. */
+function sameTrashText(kept: string, text: string): boolean {
+  if (!isBibleText(text)) return parseSceneFile(kept).body === parseSceneFile(text).body;
+  if (!isBibleText(kept)) return false;
+  const a = parseBibleFile(kept);
+  const b = parseBibleFile(text);
+  // Only the endings the app writes count as a side: “Mara (young)” is another title.
+  const title = a.meta.title === b.meta.title || /^(.*) \((?:this device|other device|duplicate in Google Drive)\)$/.exec(a.meta.title)?.[1] === b.meta.title;
+  return title && a.body === b.body && a.meta.type === b.meta.type && JSON.stringify(a.meta.aliases) === JSON.stringify(b.meta.aliases);
+}
 const now = () => new Date().toISOString();
+
+type FolderNode = Extract<BinderNode, { type: 'folder' }>;
+
+/** The folder with `key` set, or taken out when `value` is undefined (an empty mark is not written). */
+function withField<K extends 'labels' | 'done' | 'labelNotes'>(f: FolderNode, key: K, value: FolderNode[K] | undefined): FolderNode {
+  const next = { ...f };
+  if (value === undefined) delete next[key];
+  else next[key] = value;
+  return next;
+}
+
+/** The folder without label `id` and its note. */
+function withoutLabel(f: FolderNode, id: string): FolderNode {
+  let next = f;
+  if (f.labels?.includes(id)) {
+    const labels = f.labels.filter((l) => l !== id);
+    next = withField(next, 'labels', labels.length ? labels : undefined);
+  }
+  if (f.labelNotes && Object.hasOwn(f.labelNotes, id)) {
+    const { [id]: _gone, ...notes } = f.labelNotes;
+    next = withField(next, 'labelNotes', Object.keys(notes).length ? notes : undefined);
+  }
+  return next;
+}
 
 export class ProjectStore {
   readonly db: InkDb;
@@ -75,13 +171,13 @@ export class ProjectStore {
     this.db = new InkDb(dbName);
   }
 
-  /** Runs a transaction; Dexie wraps errors thrown inside it, so unwrap our own NotFoundError. */
+  /** Runs a transaction; Dexie wraps errors thrown inside it, so unwrap our own errors. */
   private async tx<T>(mode: 'r' | 'rw', tables: Table[], fn: () => Promise<T>): Promise<T> {
     try {
       return await this.db.transaction(mode, tables, fn);
     } catch (e) {
       const inner = (e as { inner?: unknown }).inner;
-      throw inner instanceof NotFoundError ? inner : e;
+      throw inner instanceof NotFoundError || inner instanceof CellTooLongError ? inner : e;
     }
   }
 
@@ -144,6 +240,279 @@ export class ProjectStore {
     });
   }
 
+  // ---- Plot grid: plot lines, cells and beats in project.json, each change one read-modify-write. ----
+
+  /**
+   * Read-modify-write of the whole manifest in one transaction. `change` is pure; returning the
+   * same object writes nothing. Notes of scenes not in the binder are kept as they are.
+   * Resolves whether it wrote.
+   */
+  private async updateManifest(projectId: string, change: (m: Manifest) => Manifest): Promise<boolean> {
+    return this.tx('rw', [this.db.projects, this.db.files], async () => {
+      const m = await this.loadManifest(projectId);
+      const next = change(m);
+      if (next === m) return false;
+      await this.putManifest(projectId, next);
+      return true;
+    });
+  }
+
+  /** Appends a plot line. The title is trimmed; an empty one becomes “Plot line N”, with N not taken yet. */
+  async addPlotLine(projectId: string, title = ''): Promise<PlotLine> {
+    const line: PlotLine = { id: newId(), title: title.trim() };
+    await this.updateManifest(projectId, (m) => {
+      if (!line.title) {
+        const taken = new Set(m.plotLines.map((p) => p.title));
+        let n = m.plotLines.length + 1;
+        while (taken.has(`Plot line ${n}`)) n++;
+        line.title = `Plot line ${n}`;
+      }
+      return { ...m, plotLines: [...m.plotLines, line] };
+    });
+    return line;
+  }
+
+  /** Renames a plot line (trimmed). An empty title, or a line that is gone, changes nothing. Resolves whether it wrote. */
+  async renamePlotLine(projectId: string, id: string, title: string): Promise<boolean> {
+    const name = title.trim();
+    return this.updateManifest(projectId, (m) =>
+      name && m.plotLines.some((p) => p.id === id && p.title !== name)
+        ? { ...m, plotLines: m.plotLines.map((p) => (p.id === id ? { ...p, title: name } : p)) }
+        : m,
+    );
+  }
+
+  /** Moves a plot line to `toIndex` (clamped to the list); a line that is gone changes nothing. Resolves whether it wrote. */
+  async movePlotLine(projectId: string, id: string, toIndex: number): Promise<boolean> {
+    return this.updateManifest(projectId, (m) => {
+      const from = m.plotLines.findIndex((p) => p.id === id);
+      const to = Math.max(0, Math.min(m.plotLines.length - 1, Math.trunc(toIndex)));
+      if (from < 0 || from === to) return m;
+      const plotLines = m.plotLines.filter((p) => p.id !== id);
+      plotLines.splice(to, 0, m.plotLines[from]!);
+      return { ...m, plotLines };
+    });
+  }
+
+  /** Removes a plot line and all of its cells. Resolves whether it wrote. */
+  async removePlotLine(projectId: string, id: string): Promise<boolean> {
+    return this.updateManifest(projectId, (m) => {
+      if (!m.plotLines.some((p) => p.id === id)) return m;
+      const cells = Object.fromEntries(Object.entries(m.cells).filter(([key]) => splitCellKey(key)?.plotLineId !== id));
+      return { ...m, plotLines: m.plotLines.filter((p) => p.id !== id), cells };
+    });
+  }
+
+  /**
+   * Sets the note where plot line `plotLineId` meets scene `sceneId`, trimmed; an empty text removes
+   * it. Writing nothing, it throws PlotLineNotFoundError or SceneNotFoundError (both NotFoundError)
+   * if the plot line or the scene is not in the book (a trashed scene is not in the binder; its
+   * cells stay in the file untouched), and CellTooLongError for a note over MAX_CELL_LENGTH that is
+   * also longer than the note there now (a merged note may be shortened step by step).
+   * Resolves whether it wrote.
+   */
+  async setCell(projectId: string, sceneId: string, plotLineId: string, text: string): Promise<boolean> {
+    const value = text.trim();
+    return this.updateManifest(projectId, (m) => {
+      if (!m.plotLines.some((p) => p.id === plotLineId)) throw new PlotLineNotFoundError(`Plot line ${plotLineId} not found`);
+      if (!sceneIds(m.binder).includes(sceneId)) throw new SceneNotFoundError(`Scene ${sceneId} not found`);
+      const key = cellKey(sceneId, plotLineId);
+      const current = Object.hasOwn(m.cells, key) ? m.cells[key]! : '';
+      if (current === value) return m;
+      if (value.length > MAX_CELL_LENGTH && value.length > current.length) throw new CellTooLongError();
+      const cells = { ...m.cells };
+      if (value) cells[key] = value;
+      else delete cells[key];
+      return { ...m, cells };
+    });
+  }
+
+  /** Chooses the beat template (null for none). The beats set so far are kept (plan D2). Resolves whether it wrote. */
+  async setBeatTemplate(projectId: string, id: BeatTemplate['id'] | null): Promise<boolean> {
+    return this.updateManifest(projectId, (m) => (m.beatTemplate === id ? m : { ...m, beatTemplate: id }));
+  }
+
+  /** Sets a scene's beat (null clears it). Throws SceneNotFoundError if the scene is not in the binder. Resolves whether it wrote. */
+  async setBeat(projectId: string, sceneId: string, beatId: string | null): Promise<boolean> {
+    return this.updateManifest(projectId, (m) => {
+      if (!sceneIds(m.binder).includes(sceneId)) throw new SceneNotFoundError(`Scene ${sceneId} not found`);
+      const beats = { ...beatsOf(m) };
+      if ((Object.hasOwn(beats, sceneId) ? beats[sceneId] : null) === beatId) return m;
+      if (beatId === null) delete beats[sceneId];
+      else beats[sceneId] = beatId;
+      return { ...m, beats };
+    });
+  }
+
+  // ---- Labels and complete marks. The label list and folder marks live in project.json, a scene's
+  // marks in its own file; each change is one read-modify-write that says whether it wrote. ----
+
+  /** The book's label list as stored, the starters when the book has none yet (written on the first change). */
+  private static labelList(m: Manifest): Label[] {
+    return m.labels ?? STARTER_LABELS.map((l) => ({ ...l }));
+  }
+
+  /**
+   * Adds a label at the end of the list. The title is trimmed; an empty one becomes “New label”.
+   * Without a colour it takes the first colour no label has yet, else grey.
+   */
+  async addLabel(projectId: string, title = '', colour?: LabelColour): Promise<Label> {
+    const label: Label = { id: newId(), title: title.trim() || 'New label', colour: colour ?? 'grey' };
+    await this.updateManifest(projectId, (m) => {
+      const list = ProjectStore.labelList(m);
+      if (!colour) {
+        const used = new Set(labelsOf(m).map((l) => l.colour));
+        label.colour = LABEL_COLOURS.find((c) => !used.has(c)) ?? 'grey';
+      }
+      return { ...m, labels: [...list, label] };
+    });
+    return label;
+  }
+
+  /** Renames a label (trimmed). An empty title, or a label that is gone, changes nothing. */
+  async renameLabel(projectId: string, id: string, title: string): Promise<boolean> {
+    const name = title.trim();
+    return this.updateManifest(projectId, (m) => {
+      const list = ProjectStore.labelList(m);
+      if (!name || !list.some((l) => l.id === id && l.title !== name)) return m;
+      return { ...m, labels: list.map((l) => (l.id === id ? { ...l, title: name } : l)) };
+    });
+  }
+
+  /** Gives a label another colour; a label that is gone changes nothing. */
+  async setLabelColour(projectId: string, id: string, colour: LabelColour): Promise<boolean> {
+    return this.updateManifest(projectId, (m) => {
+      const list = ProjectStore.labelList(m);
+      if (!list.some((l) => l.id === id && l.colour !== colour)) return m;
+      return { ...m, labels: list.map((l) => (l.id === id ? { ...l, colour } : l)) };
+    });
+  }
+
+  /**
+   * Deletes a label and, in the same write, takes it and its notes off every folder. Scene files
+   * keep the id (it is no longer shown): rewriting them would race the open editor and sync, and
+   * the id comes back into view if a sync keeps the label.
+   */
+  async removeLabel(projectId: string, id: string): Promise<boolean> {
+    return this.updateManifest(projectId, (m) => {
+      const list = ProjectStore.labelList(m);
+      if (!list.some((l) => l.id === id)) return m;
+      const strip = (nodes: BinderNode[]): BinderNode[] =>
+        nodes.map((n) => (n.type === 'folder' ? withoutLabel({ ...n, children: strip(n.children) }, id) : n));
+      return { ...m, labels: list.filter((l) => l.id !== id), binder: strip(m.binder) };
+    });
+  }
+
+  /**
+   * Puts label `labelId` on a chapter or scene (`on`), or takes it off. A folder is marked in
+   * project.json, a scene in its own file (text and card untouched). Throws NotFoundError if the
+   * folder is not in the binder or the scene file is gone, writing nothing.
+   */
+  async setLabel(projectId: string, nodeId: string, labelId: string, on: boolean): Promise<boolean> {
+    const apply = (labels: string[] | undefined): string[] | undefined => {
+      const has = labels?.includes(labelId) ?? false;
+      if (has === on) return labels;
+      const next = on ? [...(labels ?? []), labelId] : labels!.filter((l) => l !== labelId);
+      return next;
+    };
+    return this.markNode(
+      projectId,
+      nodeId,
+      (f) => {
+        const labels = apply(f.labels);
+        return labels === f.labels ? f : withField(f, 'labels', labels!.length ? labels : undefined);
+      },
+      (meta) => {
+        const labels = apply(meta.labels);
+        return labels === meta.labels ? null : { labels: labels!.length ? labels : undefined };
+      },
+    );
+  }
+
+  /** Marks a chapter or scene complete or not complete (the writer's own mark, separate from status). As setLabel otherwise. */
+  async setDone(projectId: string, nodeId: string, done: boolean): Promise<boolean> {
+    return this.markNode(
+      projectId,
+      nodeId,
+      (f) => ((f.done === true) === done ? f : withField(f, 'done', done || undefined)),
+      (meta) => ((meta.done === true) === done ? null : { done: done || undefined }),
+    );
+  }
+
+  /**
+   * Turns a scene into a note page ('note') or a note page into a scene ('text'). The text and card
+   * are written back as they are. NotFoundError if the file is gone; false when it already is that kind.
+   */
+  async setPageKind(projectId: string, sceneId: string, page: PageKind): Promise<boolean> {
+    return this.updateScene(projectId, sceneId, (meta) =>
+      (meta.page === 'note') === (page === 'note') ? null : { page: page === 'note' ? 'note' : undefined },
+    );
+  }
+
+  /** Sets the note for label `labelId` on folder `folderId` (trimmed; empty removes it). NotFoundError if the folder is gone. */
+  async setFolderLabelNote(projectId: string, folderId: string, labelId: string, text: string): Promise<boolean> {
+    const value = text.trim();
+    return this.updateManifest(projectId, (m) => {
+      if (findNode(m.binder, folderId)?.node.type !== 'folder') throw new NotFoundError(`Folder ${folderId} not found`);
+      const binder = updateFolder(m.binder, folderId, (f) => {
+        const notes = { ...f.labelNotes };
+        if ((notes[labelId] ?? '') === value) return f;
+        if (value) notes[labelId] = value;
+        else delete notes[labelId];
+        return withField(f, 'labelNotes', Object.keys(notes).length ? notes : undefined);
+      });
+      return binder === m.binder ? m : ProjectStore.withFolderMarks(m, binder);
+    });
+  }
+
+  /**
+   * The manifest with a binder whose folder marks changed. The label list is written with the first
+   * one (the starters, in an older book): sync takes a project.json without the list, next to one
+   * with it, for one rebuilt by an older version of the app, which drops folder marks (mergeManifest).
+   */
+  private static withFolderMarks(m: Manifest, binder: BinderNode[]): Manifest {
+    return { ...m, binder, labels: ProjectStore.labelList(m) };
+  }
+
+  /** A mark on a folder (in project.json) or on a scene (in its file). */
+  private async markNode(
+    projectId: string,
+    nodeId: string,
+    folder: (f: Extract<BinderNode, { type: 'folder' }>) => Extract<BinderNode, { type: 'folder' }>,
+    scene: (meta: SceneMeta) => Partial<SceneMeta> | null,
+  ): Promise<boolean> {
+    if (await this.db.files.get([projectId, manuscriptPath(nodeId)])) return this.updateScene(projectId, nodeId, scene);
+    return this.updateManifest(projectId, (m) => {
+      if (findNode(m.binder, nodeId)?.node.type !== 'folder') throw new NotFoundError(`Node ${nodeId} not found`);
+      const binder = updateFolder(m.binder, nodeId, folder);
+      return binder === m.binder ? m : ProjectStore.withFolderMarks(m, binder);
+    });
+  }
+
+  /**
+   * Read-modify-write of a scene's card in one transaction; `change` returns the fields to change,
+   * or null for none (nothing written). The text is written back as it is. NotFoundError if the file is gone.
+   */
+  private async updateScene(projectId: string, sceneId: string, change: (meta: SceneMeta) => Partial<SceneMeta> | null): Promise<boolean> {
+    return this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
+      const row = await this.db.files.get([projectId, manuscriptPath(sceneId)]);
+      if (!row) throw new NotFoundError(`Scene ${sceneId} not found`);
+      const { meta, body } = parseSceneFile(row.text);
+      const fields = change(meta);
+      if (!fields) return false;
+      const next: SceneMeta = { ...meta, ...fields, updated: now() };
+      for (const key of ['labels', 'done', 'page'] as const) if (next[key] === undefined) delete next[key];
+      await this.putFile(projectId, manuscriptPath(sceneId), serializeSceneFile(next, body));
+      await this.db.projects.update(projectId, { updated: next.updated });
+      return true;
+    });
+  }
+
+  /** The paths of every file of a book, without reading their text. */
+  async filePaths(projectId: string): Promise<string[]> {
+    return (await this.db.files.where('projectId').equals(projectId).primaryKeys()).map((key) => key[1]);
+  }
+
   async listFiles(projectId: string): Promise<{ path: string; text: string }[]> {
     const rows = await this.db.files.where('projectId').equals(projectId).toArray();
     return rows.map(({ path, text }) => ({ path, text }));
@@ -155,7 +524,7 @@ export class ProjectStore {
     });
   }
 
-  async createScene(projectId: string, parentId: string | null, title: string): Promise<SceneMeta> {
+  async createScene(projectId: string, parentId: string | null, title: string, page: PageKind = 'text'): Promise<SceneMeta> {
     const meta: SceneMeta = {
       id: newId(),
       title,
@@ -167,6 +536,7 @@ export class ProjectStore {
       updated: now(),
       facts: [],
       factsEdited: [],
+      ...(page === 'note' ? { page } : {}),
     };
     await this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
       const m = await this.loadManifest(projectId);
@@ -218,9 +588,23 @@ export class ProjectStore {
     });
   }
 
+  /**
+   * The scene index of a book. A row written by an older version has no `labels` or no `page` field: it is
+   * read again from its file, and stored, so labels, complete marks and note pages always show.
+   */
   async sceneIndex(projectId: string): Promise<SceneIndexEntry[]> {
-    const rows = await this.db.sceneIndex.where('projectId').equals(projectId).toArray();
-    return rows.map(({ projectId: _p, ...entry }) => entry);
+    let rows = await this.db.sceneIndex.where('projectId').equals(projectId).toArray();
+    const stale = (r: SceneIndexRow) => r.labels === undefined || r.page === undefined;
+    if (rows.some(stale)) {
+      await this.tx('rw', [this.db.files, this.db.sceneIndex], async () => {
+        for (const r of rows.filter(stale)) {
+          const file = await this.db.files.get([projectId, manuscriptPath(r.id)]);
+          if (file) await this.indexScene(projectId, file.path, file.text);
+        }
+      });
+      rows = await this.db.sceneIndex.where('projectId').equals(projectId).toArray();
+    }
+    return rows.map(({ projectId: _p, ...entry }) => ({ ...entry, labels: entry.labels ?? [], done: entry.done ?? false, page: entry.page ?? 'text' }));
   }
 
   async trash(projectId: string, nodeId: string): Promise<void> {
@@ -236,7 +620,7 @@ export class ProjectStore {
           // Never overwrite a trash copy with other words (for example the other device's): keep it as another entry.
           const earlier = await db.files.get([projectId, trashPath(id)]);
           if (earlier && parseSceneFile(earlier.text).body !== parseSceneFile(row.text).body) {
-            await this.addTrashCopy(projectId, earlier.text, 'earlier copy');
+            await this.addTrashCopy(projectId, earlier.path, earlier.text, 'earlier copy');
           }
           await this.putFile(projectId, trashPath(id), row.text);
         }
@@ -245,6 +629,67 @@ export class ProjectStore {
         await db.sceneIndex.delete([projectId, id]);
       }
       await this.putManifest(projectId, { ...m, binder: removeNode(m.binder, nodeId).tree });
+    });
+  }
+
+  // ---- Story bible: one file per entry under bible/, outside the binder and the scene index. ----
+
+  async createBibleEntry(projectId: string, type: BibleType, title: string): Promise<BibleMeta> {
+    const meta: BibleMeta = { id: newId(), title, type, aliases: [], updated: now() };
+    await this.tx('rw', [this.db.projects, this.db.files], async () => {
+      if (!(await this.db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
+      await this.putFile(projectId, biblePath(meta.id), serializeBibleFile(meta, ''));
+    });
+    return meta;
+  }
+
+  async readBibleEntry(projectId: string, id: string): Promise<{ meta: BibleMeta; body: string }> {
+    const row = await this.db.files.get([projectId, biblePath(id)]);
+    if (!row) throw new NotFoundError(`Bible entry ${id} not found`);
+    const parsed = parseBibleFile(row.text);
+    parsed.meta.id = id; // the file name is the id, whatever the front matter says
+    return parsed;
+  }
+
+  /** Refuses a missing entry (trashed, or removed by sync), so a late autosave cannot bring it back. */
+  async writeBibleEntry(projectId: string, meta: BibleMeta, body: string): Promise<void> {
+    const stamped = { ...meta, updated: now() };
+    await this.tx('rw', [this.db.projects, this.db.files], async () => {
+      if (!(await this.db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
+      if (!(await this.db.files.get([projectId, biblePath(meta.id)]))) {
+        throw new NotFoundError(`Bible entry ${meta.id} not found`);
+      }
+      await this.putFile(projectId, biblePath(meta.id), serializeBibleFile(stamped, body));
+      await this.db.projects.update(projectId, { updated: stamped.updated });
+    });
+  }
+
+  /** Every entry, computed from the files: grouped by type in BIBLE_TYPES order, then by title. */
+  async bibleIndex(projectId: string): Promise<BibleMeta[]> {
+    const rows = await this.db.files.where('projectId').equals(projectId).toArray();
+    const metas = rows
+      .filter((r) => r.path.startsWith(BIBLE) && r.path.endsWith('.md'))
+      .map((r) => {
+        const { meta } = parseBibleFile(r.text);
+        meta.id = r.path.slice(BIBLE.length, -3); // the file name is the id, whatever the front matter says
+        return meta;
+      });
+    return metas.sort((a, b) => BIBLE_TYPES.indexOf(a.type) - BIBLE_TYPES.indexOf(b.type) || a.title.localeCompare(b.title));
+  }
+
+  /** Moves the entry to trash/<id>.md and leaves a tombstone if it was ever pushed, as trash() does for scenes. */
+  async trashBibleEntry(projectId: string, id: string): Promise<void> {
+    const { db } = this;
+    await this.tx('rw', [db.files, db.tombstones], async () => {
+      const row = await db.files.get([projectId, biblePath(id)]);
+      if (!row) return;
+      const earlier = await db.files.get([projectId, trashPath(id)]);
+      if (earlier && parseBibleFile(earlier.text).body !== parseBibleFile(row.text).body) {
+        await this.addTrashCopy(projectId, earlier.path, earlier.text, 'earlier copy');
+      }
+      await this.putFile(projectId, trashPath(id), row.text);
+      if (row.remoteRev != null) await db.tombstones.put({ projectId, path: row.path, remoteRev: row.remoteRev });
+      await db.files.delete([projectId, biblePath(id)]);
     });
   }
 
@@ -343,12 +788,40 @@ export class ProjectStore {
     });
   }
 
-  /** Saves a merged manifest as a local edit, unless project.json changed since the snapshot (`expectedLocalRev`). */
-  async saveMergedManifest(projectId: string, m: Manifest, expectedLocalRev: number): Promise<boolean> {
+  /**
+   * Saves a merged manifest as a local edit, unless project.json changed since the snapshot
+   * (`expectedLocalRev`). The merge took in `remote` (the other device's copy at `remoteRev`), so
+   * that copy becomes the base and revision this edit is on: if the push fails, the next pass
+   * pushes it again instead of merging it again against the older base.
+   */
+  async saveMergedManifest(
+    projectId: string,
+    m: Manifest,
+    expectedLocalRev: number,
+    remote: { text: string; remoteRev: string },
+  ): Promise<boolean> {
     return this.tx('rw', [this.db.projects, this.db.files], async () => {
       const row = await this.db.files.get([projectId, MANIFEST_PATH]);
       if (row?.localRev !== expectedLocalRev) return false;
       await this.putManifest(projectId, m);
+      const saved = (await this.db.files.get([projectId, MANIFEST_PATH]))!;
+      await this.db.files.put({ ...saved, remoteRev: remote.remoteRev, baseText: remote.text });
+      return true;
+    });
+  }
+
+  /**
+   * Saves a scene file merged from this device's copy and the remote one at `remoteRev` (only the
+   * marks differed): a local edit over that remote revision, to be pushed. Refuses (false) if the
+   * row changed since `expectedLocalRev` (the writer saved meanwhile: the next pass looks again).
+   */
+  async saveMergedScene(projectId: string, path: string, text: string, expectedLocalRev: number, remoteRev: string): Promise<boolean> {
+    return this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
+      const row = await this.db.files.get([projectId, path]);
+      if (row?.localRev !== expectedLocalRev) return false;
+      await this.putFile(projectId, path, text);
+      const saved = (await this.db.files.get([projectId, path]))!;
+      await this.db.files.put({ ...saved, remoteRev, pushing: null });
       return true;
     });
   }
@@ -394,17 +867,17 @@ export class ProjectStore {
 
   /**
    * Keeps `text` as a new trash entry ("<title> (<side>)"), unless a trash file already holds the
-   * same words. It never compares with the manuscript: a Drive duplicate is kept while the provider
-   * lists, before the pass pulls the copy that is used over the scene, so the scene's text may be
-   * about to be replaced.
+   * same words (for a story bible entry: the same words, type and aliases, and its title, as it
+   * is or with one of the "(<side>)" endings the app writes). It never compares with the manuscript: a Drive duplicate is
+   * kept while the provider lists, before the pass pulls the copy that is used over the scene, so
+   * the scene's text may be about to be replaced.
    */
   async keepTrashCopy(projectId: string, text: string, side: 'this device' | 'duplicate in Google Drive' = 'this device'): Promise<void> {
     const { db } = this;
     await this.tx('rw', [db.files, db.sceneIndex], async () => {
-      const rows = await db.files.where('projectId').equals(projectId).toArray();
-      const { body } = parseSceneFile(text);
-      if (rows.some((r) => r.path.startsWith(TRASH) && parseSceneFile(r.text).body === body)) return;
-      await this.addTrashCopy(projectId, text, side);
+      const rows = (await db.files.where('projectId').equals(projectId).toArray()).filter((r) => r.path.startsWith(TRASH));
+      if (rows.some((r) => sameTrashText(r.text, text))) return;
+      await this.addTrashCopy(projectId, null, text, side);
     });
   }
 
@@ -473,11 +946,12 @@ export class ProjectStore {
    * remote: take the remote text. both (manuscript scenes only, otherwise as local):
    * keep local, and add the remote text as a new scene right after the original. On a trash/
    * path no choice drops text: the side not kept is added as another trash entry; on a manuscript
-   * path local and remote keep the replaced side as a trash entry too.
+   * or bible path local and remote keep the replaced side as a trash entry too (a story bible
+   * entry's copy stays an entry).
    * If the local file is gone (for example trashed): local accepts the deletion, so the
-   * tombstone targets the conflict's remote revision, and the remote text of a scene or trash
-   * copy is kept as a trash entry ("<title> (other device)"); remote and both restore the remote
-   * text at its path (appended to the binder root if a scene not in the binder).
+   * tombstone targets the conflict's remote revision, and the remote text of a scene, entry or
+   * trash copy is kept as a trash entry ("<title> (other device)"); remote and both restore the
+   * remote text at its path (appended to the binder root if a scene not in the binder).
    */
   async resolveConflict(
     projectId: string,
@@ -492,24 +966,27 @@ export class ProjectStore {
       const row = await db.files.get([projectId, path]);
       if (conflict.remoteRev !== expected.remoteRev || (row?.text ?? '') !== expected.localText) return 'changed';
       const trashed = path.startsWith(TRASH);
+      const sceneId = sceneIdOf(path);
+      // A scene or story bible entry: the side a choice replaces is kept in the trash.
+      const keepsReplaced = !trashed && (sceneId !== null || path.startsWith(BIBLE));
       if (!row) {
         if (choice === 'local') {
           // The deletion stands, but the other device's text is kept in the trash, never dropped.
-          if (path.startsWith(TRASH) || sceneIdOf(path)) await this.keepReplaced(projectId, conflict.remoteText, '', 'other device');
+          if (trashed || keepsReplaced) await this.keepReplaced(projectId, path, conflict.remoteText, '', 'other device');
           await db.tombstones.put({ projectId, path, remoteRev: conflict.remoteRev });
         } else {
           await this.restoreRemote(projectId, path, conflict.remoteText, conflict.remoteRev);
         }
       } else if (choice === 'remote') {
         await this.putSynced(projectId, path, conflict.remoteText, conflict.remoteRev, row);
-        if (trashed && row.text !== conflict.remoteText) await this.addTrashCopy(projectId, row.text, 'this device');
-        else if (!trashed && sceneIdOf(path)) await this.keepReplaced(projectId, row.text, conflict.remoteText, 'this device');
+        if (trashed && row.text !== conflict.remoteText) await this.addTrashCopy(projectId, path, row.text, 'this device');
+        else if (keepsReplaced) await this.keepReplaced(projectId, path, row.text, conflict.remoteText, 'this device');
       } else {
         await db.files.put({ ...row, localRev: row.localRev + 1, remoteRev: conflict.remoteRev, dirty: true });
-        const sceneId = sceneIdOf(path);
-        if (choice === 'both' && sceneId && !trashed) await this.addOtherDeviceCopy(projectId, sceneId, conflict.remoteText);
-        if (trashed && row.text !== conflict.remoteText) await this.addTrashCopy(projectId, conflict.remoteText, 'other device');
-        else if (choice === 'local' && !trashed && sceneId) await this.keepReplaced(projectId, conflict.remoteText, row.text, 'other device');
+        const both = choice === 'both' && sceneId !== null && !trashed;
+        if (both) await this.addOtherDeviceCopy(projectId, sceneId, conflict.remoteText);
+        if (trashed && row.text !== conflict.remoteText) await this.addTrashCopy(projectId, path, conflict.remoteText, 'other device');
+        else if (keepsReplaced && !both) await this.keepReplaced(projectId, path, conflict.remoteText, row.text, 'other device');
       }
       await db.conflicts.delete([projectId, path]);
       return 'resolved';
@@ -517,11 +994,11 @@ export class ProjectStore {
   }
 
   /** Keeps text a choice replaced as a trash entry, unless it equals the kept text or a trash file already holds it. */
-  private async keepReplaced(projectId: string, replaced: string, kept: string, side: string): Promise<void> {
+  private async keepReplaced(projectId: string, path: string, replaced: string, kept: string, side: string): Promise<void> {
     if (replaced === kept) return;
     const rows = await this.db.files.where('projectId').equals(projectId).toArray();
     if (rows.some((r) => r.path.startsWith(TRASH) && r.text === replaced)) return;
-    await this.addTrashCopy(projectId, replaced, side);
+    await this.addTrashCopy(projectId, path, replaced, side);
   }
 
   private async restoreRemote(projectId: string, path: string, text: string, remoteRev: string): Promise<void> {
@@ -533,11 +1010,21 @@ export class ProjectStore {
     if (!findNode(m.binder, sceneId)) await this.putManifest(projectId, { ...m, binder: [...m.binder, { id: sceneId, type: 'scene' }] });
   }
 
-  /** Keeps the losing side of a trash conflict as one more trash entry, so no choice drops text. */
-  private async addTrashCopy(projectId: string, text: string, side: string): Promise<void> {
+  /**
+   * Keeps `text` (from `path`, or null when not known) as one more trash entry titled
+   * "<title> (<side>)", so no choice drops text. A story bible entry stays an entry, a scene a scene.
+   */
+  private async addTrashCopy(projectId: string, path: string | null, text: string, side: string): Promise<void> {
+    const id = newId();
+    if (kindOf(path, text) === 'bible') {
+      const { meta, body } = parseBibleFile(text);
+      const copy: BibleMeta = { ...meta, id, title: `${meta.title} (${side})`, updated: now() };
+      await this.putFile(projectId, trashPath(id), serializeBibleFile(copy, body));
+      return;
+    }
     const { meta, body } = parseSceneFile(text);
-    const copy: SceneMeta = { ...meta, id: newId(), title: `${meta.title} (${side})`, updated: now() };
-    await this.putFile(projectId, trashPath(copy.id), serializeSceneFile(copy, body));
+    const copy: SceneMeta = { ...meta, id, title: `${meta.title} (${side})`, updated: now() };
+    await this.putFile(projectId, trashPath(id), serializeSceneFile(copy, body));
   }
 
   private async addOtherDeviceCopy(projectId: string, originalId: string, remoteText: string): Promise<void> {
@@ -620,6 +1107,9 @@ export class ProjectStore {
         status: meta.status,
         pov: meta.pov,
         words: countWords(body),
+        labels: meta.labels ?? [],
+        done: meta.done === true,
+        page: scenePage(meta),
       };
       await this.db.sceneIndex.put(entry);
     }

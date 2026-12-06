@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasFrontMatter, parseSceneFile, serializeSceneFile } from './sceneFile';
+import { hasFrontMatter, parseSceneFile, sceneDone, sceneLabels, scenePage, serializeSceneFile } from './sceneFile';
 import { newId } from './ids';
 import type { SceneMeta } from './types';
 
@@ -83,5 +83,95 @@ describe('scene file', () => {
     const again = parseSceneFile(serializeSceneFile(meta, body));
     expect(again.meta).toEqual(meta);
     expect(again.meta.factsEdited).toEqual(['Mara has a scar']);
+  });
+
+  describe('labels and the complete mark', () => {
+    it('a file without them reads as no labels and not complete, and is written back byte for byte', () => {
+      const text = serializeSceneFile(baseMeta, 'Body.');
+      const { meta } = parseSceneFile(text);
+      expect('labels' in meta || 'done' in meta).toBe(false);
+      expect(sceneLabels(meta)).toEqual([]);
+      expect(sceneDone(meta)).toBe(false);
+      expect(text).not.toMatch(/labels|done/);
+      expect(serializeSceneFile(meta, 'Body.')).toBe(text);
+    });
+
+    it('round trip, written after the facts; empty labels and false are not written', () => {
+      const meta = { ...baseMeta, labels: ['rework', 'gone-label'], done: true };
+      const text = serializeSceneFile(meta, 'Body.');
+      expect(text).toContain('factsEdited: []\nlabels:\n  - rework\n  - gone-label\ndone: true\n---\n');
+      expect(parseSceneFile(text)).toEqual({ meta, body: 'Body.' });
+      expect(serializeSceneFile({ ...baseMeta, labels: [], done: false }, 'Body.')).toBe(serializeSceneFile(baseMeta, 'Body.'));
+    });
+
+    it('labels and done written by this version are known keys, not unknown extras', () => {
+      const { meta } = parseSceneFile(serializeSceneFile({ ...baseMeta, labels: ['a'], done: true }, ''));
+      expect(meta.extra).toBeUndefined();
+    });
+
+    it('as an older version wrote them back (unknown keys first), they still read', () => {
+      const text = `---\nlabels:\n  - rework\ndone: true\n${serializeSceneFile(baseMeta, 'B').slice(4)}`;
+      const { meta } = parseSceneFile(text);
+      expect(meta.labels).toEqual(['rework']);
+      expect(meta.done).toBe(true);
+      expect(meta.extra).toBeUndefined();
+    });
+
+    it('unreadable values read as none', () => {
+      const text = serializeSceneFile({ ...baseMeta, extra: { labels: 'rework', done: 'yes' } }, '');
+      const { meta } = parseSceneFile(text);
+      expect(sceneLabels(meta)).toEqual([]);
+      expect(sceneDone(meta)).toBe(false);
+    });
+
+    it('a value this version cannot read is written back untouched, not deleted', () => {
+      const original = `---\nlabels:\n  - id: x\n    colour: teal\ndone: "yes"\n${serializeSceneFile(baseMeta, 'B').slice(4)}`;
+      const { meta, body } = parseSceneFile(original);
+      const again = parseSceneFile(serializeSceneFile({ ...meta, title: 'Edited' }, body));
+      expect(again.meta.extra).toEqual({ labels: [{ id: 'x', colour: 'teal' }], done: 'yes' });
+      expect(again.meta.title).toBe('Edited');
+    });
+
+    it('a readable label list replaces an unreadable one', () => {
+      const { meta } = parseSceneFile(serializeSceneFile({ ...baseMeta, labels: ['a'], extra: { labels: 3 } }, ''));
+      expect(meta.labels).toEqual(['a']);
+      expect(meta.extra).toBeUndefined();
+    });
+  });
+
+  describe('note pages', () => {
+    it('a file without page is a scene and is written back byte for byte', () => {
+      const text = serializeSceneFile(baseMeta, 'Body.');
+      const { meta } = parseSceneFile(text);
+      expect('page' in meta).toBe(false);
+      expect(scenePage(meta)).toBe('text');
+      expect(serializeSceneFile(meta, 'Body.')).toBe(text);
+    });
+
+    it('page: note round trips, written after done; text is written only for a note', () => {
+      const text = serializeSceneFile({ ...baseMeta, done: true, page: 'note' }, 'Body.');
+      expect(text).toContain('factsEdited: []\ndone: true\npage: note\n---\n');
+      const { meta, body } = parseSceneFile(text);
+      expect(meta.page).toBe('note');
+      expect(meta.extra).toBeUndefined();
+      expect(body).toBe('Body.');
+      expect(serializeSceneFile({ ...baseMeta, page: 'text' }, 'B')).toBe(serializeSceneFile(baseMeta, 'B'));
+    });
+
+    it('turning into a note page and back never changes the body', () => {
+      const body = 'First.\n\nSecond, with “quotes”.\n';
+      const note = serializeSceneFile({ ...baseMeta, page: 'note' }, body);
+      const back = serializeSceneFile({ ...parseSceneFile(note).meta, page: undefined }, body);
+      expect(parseSceneFile(back).body).toBe(body);
+      expect(back).toBe(serializeSceneFile(baseMeta, body));
+    });
+
+    it('a page value this version cannot read is written back untouched and reads as a scene', () => {
+      const original = `---\npage: folio\n${serializeSceneFile(baseMeta, 'B').slice(4)}`;
+      const { meta, body } = parseSceneFile(original);
+      expect(scenePage(meta)).toBe('text');
+      const again = parseSceneFile(serializeSceneFile({ ...meta, title: 'Edited' }, body));
+      expect(again.meta.extra).toEqual({ page: 'folio' });
+    });
   });
 });

@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { addScene, freshStore } from '../app/testing';
-import { flushPendingSave, scheduleSave } from '../app/autosave';
+import { flushPendingSave, scheduleSave, useSceneDraft } from '../app/autosave';
 import { useProject } from '../app/useProject';
 import { ProjectStore } from '../store/projectStore';
 import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
 import { AuthRequiredError, type ProjectRef } from '../storage/types';
 import { GraphError } from '../storage/onedriveProvider';
-import { JOURNAL_PREFIX, journalEntry } from '../app/unsavedJournal';
+import { BIBLE_JOURNAL_PREFIX, JOURNAL_PREFIX, bibleJournalEntry, journalEntry } from '../app/unsavedJournal';
+import { isBibleText, parseBibleFile } from '../project/bibleFile';
+import type { BibleMeta } from '../project/types';
 import * as engine from './syncEngine';
 import { linkProject, openRemoteProject, syncOnce } from './syncEngine';
 import { PULL_EVERY_MS, PUSH_IDLE_MS, PUSH_MAX_MS, requestSync, signIn, startSync, useSyncStatus, whenSyncIdle } from './syncScheduler';
@@ -80,6 +82,10 @@ async function otherDevice() {
     async write(id: string, body: string) {
       const { meta } = await other.readScene(pid, id);
       await other.writeScene(pid, meta, body);
+      await syncOnce(other, otherProvider, pid);
+    },
+    async label(id: string, labelId: string) {
+      await other.setLabel(pid, id, labelId, true);
       await syncOnce(other, otherProvider, pid);
     },
     async addScene(title: string) {
@@ -336,6 +342,16 @@ describe('status', () => {
     expect(useSyncStatus.getState().state).toBe('attention');
   });
 
+  it('clash sentences carried by a pass that failed are still shown', async () => {
+    await link();
+    await begin();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(syncOnce).mockRejectedValueOnce(Object.assign(new Error('quota'), { syncClashes: ['Both devices renamed "One".'] }));
+    requestSync('now');
+    await whenSyncIdle();
+    expect(useSyncStatus.getState()).toMatchObject({ state: 'attention', clashes: ['Both devices renamed "One".'] });
+  });
+
   it('clash sentences are kept across passes without repeats', async () => {
     await link();
     await begin();
@@ -488,6 +504,62 @@ describe('a pull into the open scene', () => {
     expect((await store.readScene(pid, sceneId)).body).toBe('Mine, typed during the pass.');
   });
 
+  it('marked differently here and on the other device: no conflict, and the editor shows both devices’ labels', async () => {
+    await openBook();
+    await (await otherDevice()).label(sceneId, 'needs-review');
+    await store.setLabel(pid, sceneId, 'rework', true);
+    requestSync('now');
+    await whenSyncIdle();
+    expect(await store.listConflicts(pid)).toEqual([]);
+    expect(useProject.getState().scene?.meta.labels).toEqual(['rework', 'needs-review']);
+    expect(await remote(scenePath(sceneId))).toContain('needs-review');
+    expect(await remote(scenePath(sceneId))).toContain('rework');
+  });
+
+  it('a mark changed in the open scene’s card during the pass survives the merge: the labels are joined, never replaced', async () => {
+    await openBook();
+    const draft = renderHook(() => useSceneDraft(pid));
+    await act(async () => {});
+    expect(draft.result.current.draft?.meta.id).toBe(sceneId);
+    await (await otherDevice()).label(sceneId, 'needs-review');
+    await useProject.getState().setLabel(sceneId, 'rework', true);
+    await flushPendingSave();
+    await addLaterFile();
+    const { reached, release } = holdAtLaterFile(async (path) => {
+      // a mark changed in the open card; its save is still pending when the merge is written
+      if (path === scenePath(sceneId)) act(() => draft.result.current.editMeta(sceneId, (m) => ({ labels: [...(m.labels ?? []), 'sent-for-proofreading'] })));
+    });
+    requestSync('now');
+    await reached;
+    release();
+    await whenSyncIdle();
+    await flushPendingSave();
+    const marks = new Set((await store.readScene(pid, sceneId)).meta.labels);
+    expect(marks).toEqual(new Set(['rework', 'needs-review', 'sent-for-proofreading']));
+    draft.unmount();
+  });
+
+  it('a scene typed in and then left (not open) is not merged under its pending save: the other device’s labels are not overwritten', async () => {
+    await link();
+    await useProject.getState().load(pid);
+    await begin();
+    await (await otherDevice()).label(sceneId, 'needs-review');
+    await store.setLabel(pid, sceneId, 'rework', true);
+    const { meta } = await store.readScene(pid, sceneId);
+    const failing = vi.spyOn(store, 'writeScene').mockRejectedValue(new Error('disk')); // the save stays pending
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    scheduleSave({ projectId: pid, meta, body: 'Typed, then left for another scene.' });
+    await flushPendingSave();
+    requestSync('now');
+    await whenSyncIdle();
+    failing.mockRestore();
+    await flushPendingSave();
+    expect(await remote(scenePath(sceneId))).toContain('needs-review');
+    requestSync('now');
+    await whenSyncIdle();
+    expect(await remote(scenePath(sceneId))).toContain('needs-review');
+  });
+
   it('pulled by a pass of a session that was stopped meanwhile: the reopened editor shows the pulled text', async () => {
     await openBook();
     await (await otherDevice()).write(sceneId, 'The river rose.');
@@ -537,5 +609,283 @@ describe('a pull into the open scene', () => {
     await flushPendingSave();
     expect((await store.readScene(pid, sceneId)).body).toBe('Typed during the write.');
     localStorage.clear();
+  });
+});
+
+describe('the open story bible entry', () => {
+  let entryId: string;
+  const later = 'notes/later.md';
+  const biblePath = (id: string) => `bible/${id}.md`;
+
+  beforeEach(async () => {
+    const created = await store.createBibleEntry(pid, 'character', 'Mara');
+    await store.writeBibleEntry(pid, created, 'Keeps the lighthouse.');
+    entryId = created.id;
+    localStorage.clear();
+  });
+
+  afterEach(() => localStorage.clear());
+
+  /** Writes in the entry as its editor would: a pending autosave, then a sync request. */
+  async function editEntry(body: string, meta: Partial<BibleMeta> = {}) {
+    const stored = await store.readBibleEntry(pid, entryId);
+    scheduleSave({ kind: 'bible', projectId: pid, meta: { ...stored.meta, ...meta }, body });
+  }
+
+  /** A second device that changes the entry and pushes it. */
+  async function elsewhere(change: (other: ProjectStore) => Promise<void>) {
+    const other = new ProjectStore(`other-${Date.now()}-${n++}`);
+    await other.open();
+    const otherProvider = new MemoryProvider(backing, 'gdrive');
+    await openRemoteProject(other, otherProvider, await ref());
+    await change(other);
+    await syncOnce(other, otherProvider, pid);
+  }
+  const rewriteElsewhere = (body: string, meta: Partial<BibleMeta> = {}) =>
+    elsewhere(async (o) => o.writeBibleEntry(pid, { ...(await o.readBibleEntry(pid, entryId)).meta, ...meta }, body));
+  const trashElsewhere = () => elsewhere((o) => o.trashBibleEntry(pid, entryId));
+
+  async function openEntry() {
+    await link();
+    await useProject.getState().load(pid);
+    await useProject.getState().openBibleEntry(entryId);
+    await begin();
+  }
+
+  async function pass() {
+    requestSync('now');
+    await whenSyncIdle();
+  }
+
+  /** Holds the pass when it reads a remote file that sorts after the entry; resolves once it is held. */
+  async function holdAtLaterFile(afterRead: (path: string) => Promise<void> = async () => {}) {
+    await provider.write(await ref(), later, 'Notes.', null);
+    let release!: () => void;
+    let held!: () => void;
+    const gate = new Promise<void>((r) => (release = releaseHeld = r));
+    const reached = new Promise<void>((r) => (held = r));
+    const read = provider.read.bind(provider);
+    vi.spyOn(provider, 'read').mockImplementation(async (r, path) => {
+      if (path === later) {
+        held();
+        await gate;
+      }
+      const got = await read(r, path);
+      await afterRead(path);
+      return got;
+    });
+    return { reached, release };
+  }
+
+  const trashTexts = async () => (await store.listFiles(pid)).filter((f) => f.path.startsWith('trash/')).map((f) => f.text);
+
+  it('an edit is pushed 5 s after typing stops', async () => {
+    await link();
+    fakeTimers();
+    await begin();
+    await editEntry('Tall.');
+    await advance(PUSH_IDLE_MS - 1);
+    expect(await remote(biblePath(entryId))).not.toContain('Tall.');
+    await advance(1);
+    expect(await remote(biblePath(entryId))).toContain('Tall.');
+  });
+
+  it('every pass starts by writing the entry\'s pending save', async () => {
+    await link();
+    await begin();
+    await editEntry('Not yet saved here.');
+    await pass();
+    expect((await store.readBibleEntry(pid, entryId)).body).toBe('Not yet saved here.');
+    expect(await remote(biblePath(entryId))).toContain('Not yet saved here.');
+  });
+
+  it('pulled text reaches the open entry before the pass ends, when the writer has no edit waiting', async () => {
+    await openEntry();
+    await rewriteElsewhere('Keeps the ferry.', { aliases: ['The Ferrywoman'] });
+    const { reached, release } = await holdAtLaterFile();
+    requestSync('now');
+    await reached;
+    expect(useProject.getState().bibleEntry).toMatchObject({
+      body: 'Keeps the ferry.',
+      meta: { id: entryId, aliases: ['The Ferrywoman'] },
+    });
+    release();
+    await whenSyncIdle();
+  });
+
+  it('pulled while the writer has an edit waiting: the editor is untouched and both texts survive as a conflict', async () => {
+    await openEntry();
+    const shown = useProject.getState().bibleEntry;
+    await rewriteElsewhere('Keeps the ferry.');
+    await editEntry('Keeps the lighthouse. Mine.');
+    await pass();
+    expect(useProject.getState().bibleEntry).toBe(shown);
+    const [conflict] = await store.listConflicts(pid);
+    expect(conflict!.path).toBe(biblePath(entryId));
+    expect(conflict!.remoteText).toContain('Keeps the ferry.');
+    expect((await store.readBibleEntry(pid, entryId)).body).toBe('Keeps the lighthouse. Mine.');
+    expect(useSyncStatus.getState().state).toBe('attention');
+  });
+
+  it('typed in during the pass: the base revision is kept before the pass ends, and the next pass records a conflict', async () => {
+    await openEntry();
+    const base = (await store.db.files.get([pid, biblePath(entryId)]))!.remoteRev;
+    await rewriteElsewhere('Keeps the ferry.');
+    const shown = useProject.getState().bibleEntry;
+    const { reached, release } = await holdAtLaterFile(async (path) => {
+      if (path === biblePath(entryId)) await editEntry('Mine, typed during the pass.');
+    });
+    requestSync('now');
+    await reached;
+    expect((await store.db.files.get([pid, biblePath(entryId)]))!.remoteRev).toBe(base);
+    expect(useProject.getState().bibleEntry).toBe(shown);
+    release();
+    await whenSyncIdle();
+    await flushPendingSave();
+    vi.mocked(provider.read).mockRestore();
+    await pass();
+    const conflicts = await store.listConflicts(pid);
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0]!.remoteText).toContain('Keeps the ferry.');
+    expect((await store.readBibleEntry(pid, entryId)).body).toBe('Mine, typed during the pass.');
+    expect(await remote(biblePath(entryId))).toContain('Keeps the ferry.');
+  });
+
+  it('pulled by a pass of a session that was stopped meanwhile: the reopened entry shows the pulled text', async () => {
+    await openEntry();
+    await rewriteElsewhere('Keeps the ferry.');
+    let release!: () => void;
+    let held!: () => void;
+    const gate = new Promise<void>((r) => (release = releaseHeld = r));
+    const reached = new Promise<void>((r) => (held = r));
+    const list = provider.list.bind(provider);
+    const spy = vi.spyOn(provider, 'list').mockImplementation(async (r) => {
+      spy.mockRestore();
+      held();
+      await gate;
+      return list(r);
+    });
+    requestSync('now');
+    await reached;
+    stop!();
+    await useProject.getState().load(pid);
+    await useProject.getState().openBibleEntry(entryId);
+    expect(useProject.getState().bibleEntry?.body).toBe('Keeps the lighthouse.');
+    stop = startSync(pid, provider);
+    release();
+    await whenSyncIdle();
+    expect(useProject.getState().bibleEntry?.body).toBe('Keeps the ferry.');
+  });
+
+  it('trashed elsewhere while the writer only reads it: the entry closes', async () => {
+    await openEntry();
+    await trashElsewhere();
+    await pass();
+    expect(useProject.getState()).toMatchObject({ openBibleId: null, bibleEntry: null });
+    await expect(store.readBibleEntry(pid, entryId)).rejects.toThrow();
+  });
+
+  it('trashed elsewhere while the writer types in it during the pass: the typing is kept and pushed back', async () => {
+    await openEntry();
+    await trashElsewhere();
+    const read = provider.read.bind(provider);
+    vi.spyOn(provider, 'read').mockImplementation(async (r, path) => {
+      const got = await read(r, path);
+      if (path === `trash/${entryId}.md`) await editEntry('Still writing this.');
+      return got;
+    });
+    await pass();
+    await flushPendingSave();
+    expect(useProject.getState().openBibleId).toBe(entryId);
+    expect((await store.readBibleEntry(pid, entryId)).body).toBe('Still writing this.');
+    await pass();
+    expect(await remote(biblePath(entryId))).toContain('Still writing this.');
+  });
+
+  it('a keystroke while the remote trash is being applied lands in the trash as an entry, not nowhere', async () => {
+    await openEntry();
+    await trashElsewhere();
+    const applyRemoteDelete = store.applyRemoteDelete.bind(store);
+    vi.spyOn(store, 'applyRemoteDelete').mockImplementation(async (...a) => {
+      const done = applyRemoteDelete(...a);
+      await editEntry('Keeps the lighthouse. Typed in the gap.');
+      return done;
+    });
+    await pass();
+    await flushPendingSave();
+    const kept = (await trashTexts()).find((t) => t.includes('Typed in the gap.'));
+    expect(kept && isBibleText(kept)).toBe(true);
+    expect(parseBibleFile(kept!).meta).toMatchObject({ type: 'character' });
+  });
+
+  it('a late save that reaches an entry sync has just removed is kept in the trash as an entry', async () => {
+    await openEntry();
+    await trashElsewhere();
+    const { meta } = await store.readBibleEntry(pid, entryId);
+    await pass();
+    scheduleSave({ kind: 'bible', projectId: pid, meta: { ...meta, aliases: ['Mar'] }, body: 'A late save.' });
+    await flushPendingSave();
+    const kept = (await trashTexts()).find((t) => t.includes('A late save.'));
+    expect(kept && parseBibleFile(kept).meta).toMatchObject({ type: 'character', aliases: ['Mar'] });
+    expect(localStorage.getItem(`${BIBLE_JOURNAL_PREFIX}${pid}/${entryId}`)).toBeNull();
+  });
+
+  it('a late save that changed only the aliases is still kept in the trash', async () => {
+    await openEntry();
+    await trashElsewhere();
+    const { meta, body } = await store.readBibleEntry(pid, entryId);
+    await pass();
+    scheduleSave({ kind: 'bible', projectId: pid, meta: { ...meta, aliases: ['The Ferrywoman'] }, body });
+    await flushPendingSave();
+    const kept = (await trashTexts()).map((t) => parseBibleFile(t).meta.aliases);
+    expect(kept).toContainEqual(['The Ferrywoman']);
+  });
+
+  it('two tabs: a leftover journal record from another tab turns a pull into one conflict, not a pull every pass', async () => {
+    await openEntry();
+    const { meta } = await store.readBibleEntry(pid, entryId);
+    localStorage.setItem(
+      `${BIBLE_JOURNAL_PREFIX}${pid}/${entryId}`,
+      JSON.stringify({ meta, body: 'Left by another tab.', at: meta.updated, token: 'gone:1' }),
+    );
+    await rewriteElsewhere('Keeps the ferry.');
+    await pass();
+    expect(useProject.getState().bibleEntry?.body).toBe('Left by another tab.');
+    await pass();
+    expect(await store.listConflicts(pid)).toHaveLength(1);
+    const read = vi.spyOn(provider, 'read');
+    await pass();
+    await pass();
+    expect(read).not.toHaveBeenCalled();
+    expect(localStorage.getItem(`${BIBLE_JOURNAL_PREFIX}${pid}/${entryId}`)).toBeNull();
+  });
+
+  it('typed in while a leftover journal record is being stored: the typing is kept and the editor is not reloaded', async () => {
+    await openEntry();
+    const { meta } = await store.readBibleEntry(pid, entryId);
+    localStorage.setItem(
+      `${BIBLE_JOURNAL_PREFIX}${pid}/${entryId}`,
+      JSON.stringify({ meta, body: 'Left by another tab.', at: meta.updated, token: 'gone:1' }),
+    );
+    await rewriteElsewhere('Keeps the ferry.');
+    const writeBibleEntry = store.writeBibleEntry.bind(store);
+    const spy = vi.spyOn(store, 'writeBibleEntry').mockImplementation(async (...a) => {
+      spy.mockRestore();
+      scheduleSave({ kind: 'bible', projectId: pid, meta, body: 'Typed during the write.' });
+      return writeBibleEntry(...a);
+    });
+    await pass();
+    expect(bibleJournalEntry(pid, entryId)?.body).toBe('Typed during the write.');
+    expect(useProject.getState().bibleEntry?.body).toBe('Keeps the lighthouse.');
+    await flushPendingSave();
+    expect((await store.readBibleEntry(pid, entryId)).body).toBe('Typed during the write.');
+  });
+
+  it('a scene with the open entry is still guarded as before', async () => {
+    await openEntry();
+    await useProject.getState().openScene(sceneId);
+    await (await otherDevice()).write(sceneId, 'The river rose.');
+    await pass();
+    expect(useProject.getState().scene?.body).toBe('The river rose.');
   });
 });

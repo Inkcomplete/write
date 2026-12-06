@@ -1,0 +1,54 @@
+import { useEffect, useRef, type ReactNode } from 'react';
+
+const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * An in-page modal dialog: focus starts on the first control (or `initialFocus`) and stays inside;
+ * Escape calls `onClose`. The caller puts focus back where it belongs once the dialog is gone.
+ */
+export default function Modal({
+  labelledBy,
+  onClose,
+  className = 'dialog',
+  initialFocus,
+  children,
+}: {
+  labelledBy: string;
+  onClose(): void;
+  className?: string;
+  /** A selector for where focus starts; the first control when absent or not found. */
+  initialFocus?: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = ref.current;
+    if (!box || box.contains(document.activeElement)) return;
+    ((initialFocus && box.querySelector<HTMLElement>(initialFocus)) || box.querySelector<HTMLElement>(FOCUSABLE))?.focus();
+  }, []); // only when the dialog opens
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      onClose();
+    } else if (e.key === 'Tab') {
+      const items = [...ref.current!.querySelectorAll<HTMLElement>(FOCUSABLE)];
+      if (!items.length) return;
+      const first = items[0]!;
+      const last = items[items.length - 1]!;
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  };
+  return (
+    <div className="dialog-backdrop">
+      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={labelledBy} className={className} onKeyDown={onKeyDown}>
+        {children}
+      </div>
+    </div>
+  );
+}

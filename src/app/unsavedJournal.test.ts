@@ -1,9 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { JOURNAL_PREFIX, journalDrop, journalEdit, journalEntry, journalSaved, recoverBook, recoverUnsaved } from './unsavedJournal';
+import {
+  BIBLE_JOURNAL_PREFIX,
+  JOURNAL_PREFIX,
+  bibleJournalEntry,
+  journalBibleEdit,
+  journalDrop,
+  journalEdit,
+  journalEntry,
+  journalHas,
+  journalSaved,
+  recoverBook,
+  recoverUnsaved,
+} from './unsavedJournal';
 import { ProjectStore } from '../store/projectStore';
 import { setBookLocks } from './bookLock';
 import { memoryLocks } from './testing';
-import type { SceneMeta } from '../project/types';
+import type { BibleMeta, SceneMeta } from '../project/types';
+import { stringify } from 'yaml';
+import { parseSceneFile } from '../project/sceneFile';
 
 let n = 0;
 let store: ProjectStore;
@@ -27,6 +41,88 @@ afterEach(() => {
 const keyFor = (sceneId: string, projectId = pid) => `${JOURNAL_PREFIX}${projectId}/${sceneId}`;
 const entry = (sceneId: string) => JSON.parse(localStorage.getItem(keyFor(sceneId)) ?? 'null');
 const later = (iso: string, ms: number) => new Date(Date.parse(iso) + ms).toISOString();
+
+describe('unsaved journal: labels and the complete mark', () => {
+  it('a value this version cannot read stays in extra, untouched', () => {
+    journalEdit(pid, { ...meta, extra: { labels: 3, done: 'yes' } }, 'Typed.', 1);
+    const back = journalEntry(pid, meta.id)!;
+    expect(back.meta.extra).toEqual({ labels: 3, done: 'yes' });
+  });
+
+  it('a scene record keeps its labels and complete mark, read back as they were', () => {
+    journalEdit(pid, { ...meta, labels: ['rework'], done: true }, 'Typed.', 1);
+    const back = journalEntry(pid, meta.id)!;
+    expect(back.meta.labels).toEqual(['rework']);
+    expect(back.meta.done).toBe(true);
+    expect(back.meta.extra).toBeUndefined();
+  });
+
+  it('an older version of the app, recovering the record, writes the labels and mark back into the scene file', async () => {
+    journalEdit(pid, { ...meta, labels: ['rework'], done: true }, 'Typed in the new version.', 1);
+    // As the step 3 app recovers (a59741e): the record's meta spread as it is, then its
+    // serializeSceneFile, which writes only the keys it knows plus `extra`.
+    const record = JSON.parse(localStorage.getItem(keyFor(meta.id))!);
+    const { id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited, extra } = { ...record.meta };
+    const front = { ...extra, id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited };
+    await store.writeRawFile(pid, `manuscript/${meta.id}.md`, `---\n${stringify(front)}---\n${record.body}`);
+    const { meta: read, body } = await store.readScene(pid, meta.id);
+    expect(body).toBe('Typed in the new version.');
+    expect(read.labels).toEqual(['rework']);
+    expect(read.done).toBe(true);
+    expect(parseSceneFile(`---\n${stringify(front)}---\n`).meta.extra).toBeUndefined();
+  });
+
+  it('a change only to the labels or the complete mark counts as a difference while a write was in flight', async () => {
+    for (const change of [{ labels: ['rework'] }, { done: true }]) {
+      const stored = (await store.readScene(pid, meta.id)).meta;
+      localStorage.setItem(
+        keyFor(meta.id),
+        JSON.stringify({ meta: { ...stored, ...change }, body: 'Stored.', at: later(stored.updated, -1000), token: 'x', duringWrite: true }),
+      );
+      expect(await recoverUnsaved(store)).toBe(1);
+      expect((await store.readScene(pid, meta.id)).meta).toMatchObject(change);
+    }
+  });
+});
+
+describe('unsaved journal: note pages', () => {
+  it('a scene record keeps its page kind, read back as a field and mirrored into extra for an older version', () => {
+    journalEdit(pid, { ...meta, page: 'note' }, 'Typed.', 1);
+    const raw = JSON.parse(localStorage.getItem(keyFor(meta.id))!);
+    expect(raw.meta.extra).toEqual({ page: 'note' });
+    const back = journalEntry(pid, meta.id)!;
+    expect(back.meta.page).toBe('note');
+    expect(back.meta.extra).toBeUndefined();
+  });
+
+  it('an older version of the app, recovering the record, writes the page kind back into the scene file', async () => {
+    journalEdit(pid, { ...meta, page: 'note' }, 'Typed in the new version.', 1);
+    // As the step 3 app recovers (a59741e): the record's meta spread as it is, then its serializeSceneFile.
+    const record = JSON.parse(localStorage.getItem(keyFor(meta.id))!);
+    const { id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited, extra } = { ...record.meta };
+    const front = { ...extra, id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited };
+    await store.writeRawFile(pid, `manuscript/${meta.id}.md`, `---\n${stringify(front)}---\n${record.body}`);
+    const read = await store.readScene(pid, meta.id);
+    expect(read.body).toBe('Typed in the new version.');
+    expect(read.meta.page).toBe('note');
+    expect(read.meta.extra).toBeUndefined();
+  });
+
+  it('a page value this version cannot read stays in extra, untouched', () => {
+    journalEdit(pid, { ...meta, extra: { page: 'folio' } }, 'Typed.', 1);
+    expect(journalEntry(pid, meta.id)!.meta.extra).toEqual({ page: 'folio' });
+  });
+
+  it('a change only to the page kind counts as a difference while a write was in flight', async () => {
+    const stored = (await store.readScene(pid, meta.id)).meta;
+    localStorage.setItem(
+      keyFor(meta.id),
+      JSON.stringify({ meta: { ...stored, page: 'note' }, body: 'Stored.', at: later(stored.updated, -1000), token: 'x', duringWrite: true }),
+    );
+    expect(await recoverUnsaved(store)).toBe(1);
+    expect((await store.readScene(pid, meta.id)).meta.page).toBe('note');
+  });
+});
 
 describe('unsaved journal', () => {
   it('records each edit synchronously with its meta, body, time and token', () => {
@@ -108,13 +204,18 @@ describe('unsaved journal', () => {
     expect((await store.readScene(pid, meta.id)).meta.factsEdited).toEqual(['a']);
   });
 
-  it('recoverUnsaved ignores and removes an entry older than the stored scene', async () => {
-    localStorage.setItem(
-      keyFor(meta.id),
-      JSON.stringify({ meta, body: 'Old.', at: later(meta.updated, -1000), token: 'x' }),
-    );
+  it('recoverUnsaved removes, without writing, an entry dated before the stored scene that holds the same text and card', async () => {
+    localStorage.setItem(keyFor(meta.id), JSON.stringify({ meta, body: 'Stored.', at: later(meta.updated, -1000), token: 'x' }));
     expect(await recoverUnsaved(store)).toBe(0);
-    expect((await store.readScene(pid, meta.id)).body).toBe('Stored.');
+    expect((await store.readScene(pid, meta.id)).meta.updated).toBe(meta.updated);
+    expect(entry(meta.id)).toBeNull();
+  });
+
+  it('recoverUnsaved applies an entry dated before the stored scene whose text differs (a stamp from a faster clock)', async () => {
+    // The stored time may come from another device's clock, or be the later of two kept by a marks merge.
+    localStorage.setItem(keyFor(meta.id), JSON.stringify({ meta, body: 'Stored. Typed just before the crash.', at: later(meta.updated, -1000), token: 'x' }));
+    expect(await recoverUnsaved(store)).toBe(1);
+    expect((await store.readScene(pid, meta.id)).body).toBe('Stored. Typed just before the crash.');
     expect(entry(meta.id)).toBeNull();
   });
 
@@ -224,3 +325,205 @@ describe('unsaved journal', () => {
     expect(localStorage.getItem(keyFor(theirs.id, other))).toBe(kept);
   });
 });
+
+describe('unsaved journal: story bible entries', () => {
+  let entryMeta: BibleMeta;
+
+  beforeEach(async () => {
+    const created = await store.createBibleEntry(pid, 'character', 'Mara');
+    await store.writeBibleEntry(pid, { ...created, aliases: ['Mar'] }, 'Keeps the lighthouse.');
+    entryMeta = (await store.readBibleEntry(pid, created.id)).meta;
+    // Recovery wants an edit strictly newer than the stored `updated` (to the millisecond), so
+    // let the clock move on from the write above before any test journals an edit.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+
+  const bibleKey = (id: string, projectId = pid) => `${BIBLE_JOURNAL_PREFIX}${projectId}/${id}`;
+  const bibleRaw = (id: string) => JSON.parse(localStorage.getItem(bibleKey(id)) ?? 'null');
+  const put = (id: string, value: object, projectId = pid) => localStorage.setItem(bibleKey(id, projectId), JSON.stringify(value));
+
+  it('records each edit synchronously under its own prefix, which an older version does not scan', () => {
+    journalBibleEdit(pid, { ...entryMeta, title: 'Mara Vel' }, 'Typed.', 1);
+    expect(bibleRaw(entryMeta.id)).toMatchObject({ meta: { id: entryMeta.id, title: 'Mara Vel', type: 'character' }, body: 'Typed.' });
+    expect(localStorage.getItem(keyFor(entryMeta.id))).toBeNull();
+    expect(BIBLE_JOURNAL_PREFIX.startsWith(JOURNAL_PREFIX)).toBe(false);
+    expect(journalHas(pid, entryMeta.id)).toBe(true);
+    expect(bibleJournalEntry(pid, entryMeta.id)).toMatchObject({ meta: { title: 'Mara Vel' }, body: 'Typed.' });
+    expect(journalEntry(pid, entryMeta.id)).toBeNull();
+  });
+
+  it('a confirmed save removes the entry only if no newer edit replaced it; drop removes it', () => {
+    journalBibleEdit(pid, entryMeta, 'One.', 1);
+    journalBibleEdit(pid, entryMeta, 'One. Two.', 2);
+    journalSaved(pid, entryMeta.id, 1, 'bible');
+    expect(bibleRaw(entryMeta.id).body).toBe('One. Two.');
+    journalSaved(pid, entryMeta.id, 2, 'bible');
+    expect(bibleRaw(entryMeta.id)).toBeNull();
+    expect(journalHas(pid, entryMeta.id)).toBe(false);
+    journalBibleEdit(pid, entryMeta, 'Three.', 3);
+    journalDrop(pid, entryMeta.id, 'bible');
+    expect(bibleRaw(entryMeta.id)).toBeNull();
+  });
+
+  it('a scene\'s save or drop never touches an entry\'s journal, and the other way round', () => {
+    journalEdit(pid, meta, 'Scene text.', 1);
+    journalBibleEdit(pid, entryMeta, 'Entry text.', 2);
+    journalSaved(pid, entryMeta.id, 9);
+    journalDrop(pid, entryMeta.id);
+    journalSaved(pid, meta.id, 9, 'bible');
+    journalDrop(pid, meta.id, 'bible');
+    expect(bibleRaw(entryMeta.id).body).toBe('Entry text.');
+    expect(entry(meta.id).body).toBe('Scene text.');
+  });
+
+  it('recoverUnsaved applies a newer entry after a crash, with its title, type and aliases, and removes it', async () => {
+    put(entryMeta.id, {
+      meta: { ...entryMeta, title: 'Mara Vel', type: 'place', aliases: ['Mar', 'The Ferrywoman'] },
+      body: 'Recovered.',
+      at: later(entryMeta.updated, 1000),
+      token: 'x',
+    });
+    expect(await recoverUnsaved(store)).toBe(1);
+    const stored = await store.readBibleEntry(pid, entryMeta.id);
+    expect(stored.body).toBe('Recovered.');
+    expect(stored.meta).toMatchObject({ title: 'Mara Vel', type: 'place', aliases: ['Mar', 'The Ferrywoman'] });
+    expect(bibleRaw(entryMeta.id)).toBeNull();
+  });
+
+  it('keeps a newer edit dated after the save that just landed, so recovery still applies it', async () => {
+    journalBibleEdit(pid, entryMeta, 'One.', 1);
+    journalBibleEdit(pid, entryMeta, 'One. Two.', 2);
+    await store.writeBibleEntry(pid, entryMeta, 'One.');
+    journalSaved(pid, entryMeta.id, 1, 'bible');
+    expect(await recoverUnsaved(store)).toBe(1);
+    expect((await store.readBibleEntry(pid, entryMeta.id)).body).toBe('One. Two.');
+  });
+
+  it('an edit made while a write was in flight is recovered even if that write stamped later; one already stored is not rewritten', async () => {
+    journalBibleEdit(pid, entryMeta, 'v1 v2', 2, true);
+    expect(bibleRaw(entryMeta.id).duringWrite).toBe(true);
+    await new Promise((r) => setTimeout(r, 5));
+    await store.writeBibleEntry(pid, entryMeta, 'v1');
+    expect(await recoverUnsaved(store)).toBe(1);
+    expect((await store.readBibleEntry(pid, entryMeta.id)).body).toBe('v1 v2');
+
+    const stored = (await store.readBibleEntry(pid, entryMeta.id)).meta;
+    put(entryMeta.id, { meta: stored, body: 'v1 v2', at: later(stored.updated, -1000), token: 'x', duringWrite: true });
+    const write = vi.spyOn(store, 'writeBibleEntry');
+    expect(await recoverUnsaved(store)).toBe(0);
+    expect(write).not.toHaveBeenCalled();
+    expect(bibleRaw(entryMeta.id)).toBeNull();
+  });
+
+  it('an edit dated before the stored entry (a stamp from a faster clock) is still recovered when its text differs', async () => {
+    put(entryMeta.id, { meta: entryMeta, body: 'Keeps the lighthouse. Typed before the crash.', at: later(entryMeta.updated, -1000), token: 'x' });
+    expect(await recoverUnsaved(store)).toBe(1);
+    expect((await store.readBibleEntry(pid, entryMeta.id)).body).toBe('Keeps the lighthouse. Typed before the crash.');
+  });
+
+  it('an in-flight edit that only changes the aliases counts as a difference', async () => {
+    put(entryMeta.id, { meta: { ...entryMeta, aliases: ['Mar', 'Vel'] }, body: 'Keeps the lighthouse.', at: later(entryMeta.updated, -1000), token: 'x', duringWrite: true });
+    expect(await recoverUnsaved(store)).toBe(1);
+    expect((await store.readBibleEntry(pid, entryMeta.id)).meta.aliases).toEqual(['Mar', 'Vel']);
+  });
+
+  it('recoverUnsaved removes, without writing, an entry dated before the stored one that holds the same text and card', async () => {
+    put(entryMeta.id, { meta: entryMeta, body: 'Keeps the lighthouse.', at: later(entryMeta.updated, -1000), token: 'x' });
+    const write = vi.spyOn(store, 'writeBibleEntry');
+    expect(await recoverUnsaved(store)).toBe(0);
+    expect(write).not.toHaveBeenCalled();
+    expect(bibleRaw(entryMeta.id)).toBeNull();
+  });
+
+  it('recoverUnsaved removes entries for missing entries and books, and malformed ones', async () => {
+    const at = later(entryMeta.updated, 1000);
+    const gone = await store.createBibleEntry(pid, 'place', 'Gone');
+    await store.trashBibleEntry(pid, gone.id);
+    put(gone.id, { meta: gone, body: 'x', at, token: 'x' });
+    put(entryMeta.id, { meta: entryMeta, body: 'x', at, token: 'x' }, 'zzzzzzzzzzzz');
+    localStorage.setItem(`${BIBLE_JOURNAL_PREFIX}bad`, '{not json');
+    // A scene-shaped record under the bible prefix is not an entry.
+    put(entryMeta.id, { meta: { ...meta, id: entryMeta.id }, body: 'x', at, token: 'x' });
+    localStorage.setItem('unrelated', 'kept');
+    expect(await recoverUnsaved(store)).toBe(0);
+    expect(Object.keys(localStorage)).toEqual(['unrelated']);
+    expect((await store.readBibleEntry(pid, entryMeta.id)).body).toBe('Keeps the lighthouse.');
+    expect((await store.listFiles(pid)).map((f) => f.path)).not.toContain(`bible/${gone.id}.md`);
+  });
+
+  it('two tabs: recoverUnsaved leaves alone the entries of a book another tab has open', async () => {
+    const locks = memoryLocks();
+    setBookLocks(locks);
+    const other = (await store.createProject('Other', 'novel')).id;
+    const theirs = await store.createBibleEntry(other, 'note', 'Tides');
+    const at = later(entryMeta.updated, 60_000);
+    put(entryMeta.id, { meta: entryMeta, body: 'Mine.', at, token: 'x' });
+    const open = JSON.stringify({ meta: theirs, body: 'Being typed.', at, token: 'y' });
+    localStorage.setItem(bibleKey(theirs.id, other), open);
+    locks.held.add(`inkcomplete:book:${other}`);
+    expect(await recoverUnsaved(store)).toBe(1);
+    expect((await store.readBibleEntry(pid, entryMeta.id)).body).toBe('Mine.');
+    expect((await store.readBibleEntry(other, theirs.id)).body).toBe('');
+    expect(localStorage.getItem(bibleKey(theirs.id, other))).toBe(open);
+    // Once this tab holds that book, recoverBook applies them.
+    locks.held.delete(`inkcomplete:book:${other}`);
+    expect(await recoverBook(store, other)).toBe(1);
+    expect((await store.readBibleEntry(other, theirs.id)).body).toBe('Being typed.');
+    expect(localStorage.getItem(bibleKey(theirs.id, other))).toBeNull();
+  });
+
+  it('recoverBook applies a book\'s scene and entry records, and only that book\'s', async () => {
+    const other = (await store.createProject('Other', 'novel')).id;
+    const theirs = await store.createBibleEntry(other, 'note', 'Tides');
+    const at = later(entryMeta.updated, 60_000);
+    put(entryMeta.id, { meta: entryMeta, body: 'Mine.', at, token: 'x' });
+    localStorage.setItem(keyFor(meta.id), JSON.stringify({ meta, body: 'Scene.', at, token: 'x' }));
+    const kept = JSON.stringify({ meta: theirs, body: 'Theirs.', at, token: 'y' });
+    localStorage.setItem(bibleKey(theirs.id, other), kept);
+    expect(await recoverBook(store, pid)).toBe(2);
+    expect((await store.readBibleEntry(pid, entryMeta.id)).body).toBe('Mine.');
+    expect((await store.readScene(pid, meta.id)).body).toBe('Scene.');
+    expect(localStorage.getItem(bibleKey(theirs.id, other))).toBe(kept);
+  });
+
+  it('an older version of the app in another tab, recovering at start, leaves an entry\'s unsaved text alone', async () => {
+    journalBibleEdit(pid, entryMeta, 'Typed in the new version.', 1);
+    const written = localStorage.getItem(bibleKey(entryMeta.id));
+    await olderVersionRecoverUnsaved(store);
+    expect(localStorage.getItem(bibleKey(entryMeta.id))).toBe(written);
+    expect(await recoverUnsaved(store)).toBe(1);
+    expect((await store.readBibleEntry(pid, entryMeta.id)).body).toBe('Typed in the new version.');
+  });
+
+  it('does nothing, without throwing, when localStorage fails', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('denied', 'SecurityError');
+    });
+    expect(() => journalBibleEdit(pid, entryMeta, 'x', 1)).not.toThrow();
+    expect(() => journalSaved(pid, entryMeta.id, 1, 'bible')).not.toThrow();
+    expect(journalHas(pid, entryMeta.id)).toBe(false);
+    expect(bibleJournalEntry(pid, entryMeta.id)).toBeNull();
+    await expect(recoverUnsaved(store)).resolves.toBe(0);
+  });
+});
+
+/**
+ * What the step 3 app (before story bible entries) does at start, as unsavedJournal.ts had it at
+ * 4ca4e8c: every key under its prefix is read as a scene, and any it cannot read is removed.
+ */
+async function olderVersionRecoverUnsaved(s: ProjectStore): Promise<void> {
+  const keys = Object.keys(localStorage).filter((k) => k.startsWith('inkcomplete:unsaved:'));
+  for (const key of keys) {
+    const [projectId, sceneId] = key.slice('inkcomplete:unsaved:'.length).split('/');
+    const entry = projectId && sceneId ? journalEntry(projectId, sceneId) : null;
+    try {
+      if (entry) await s.readScene(projectId!, sceneId!);
+    } catch {
+      /* missing scene: removed below */
+    }
+    localStorage.removeItem(key);
+  }
+}

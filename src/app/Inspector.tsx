@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { SCENE_STATUSES } from '../project/types';
-import type { SceneMeta, SceneStatus } from '../project/types';
+import type { Label, SceneMeta, SceneStatus } from '../project/types';
+import ModuleName from './ModuleName';
 
-const STATUS_LABELS: Record<SceneStatus, string> = {
+export const STATUS_LABELS: Record<SceneStatus, string> = {
   'to-write': 'To write',
   outline: 'Outline',
   'first-draft': 'First draft',
@@ -11,7 +12,7 @@ const STATUS_LABELS: Record<SceneStatus, string> = {
 };
 
 type CardChange = Partial<
-  Pick<SceneMeta, 'title' | 'synopsis' | 'status' | 'pov' | 'place' | 'wordTarget' | 'facts' | 'factsEdited'>
+  Pick<SceneMeta, 'title' | 'synopsis' | 'status' | 'pov' | 'place' | 'wordTarget' | 'facts' | 'factsEdited' | 'labels' | 'done'>
 >;
 type FactsChange = Pick<SceneMeta, 'facts' | 'factsEdited'>;
 
@@ -167,12 +168,111 @@ function fitHeight(el: HTMLTextAreaElement) {
   if (el.scrollHeight > el.clientHeight) el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
 }
 
+/**
+ * The writer's own complete mark (separate from the status above it) and the scene's labels, as
+ * checkboxes. Label ids the book no longer has stay on the scene, not shown.
+ */
+function Marks({
+  meta,
+  labels,
+  onChange,
+  onManageLabels,
+  complete = true,
+}: {
+  meta: SceneMeta;
+  labels: readonly Label[];
+  onChange(change: CardChange): void;
+  onManageLabels(): void;
+  /** Whether the Complete checkbox shows (a note page has none). */
+  complete?: boolean;
+}) {
+  const on = meta.labels ?? [];
+  const toggle = (id: string, checked: boolean) => {
+    const next = checked ? [...on.filter((l) => l !== id), id] : on.filter((l) => l !== id);
+    onChange({ labels: next.length ? next : undefined });
+  };
+  return (
+    <>
+      {complete && (
+        <div className="field-check">
+          <label>
+            <input type="checkbox" checked={meta.done === true} onChange={(e) => onChange({ done: e.target.checked || undefined })} />
+            Complete
+          </label>
+        </div>
+      )}
+      <fieldset className="card-labels">
+        <legend className="lbl">Labels</legend>
+        {labels.length === 0 && <p className="muted">No labels yet.</p>}
+        <ul>
+          {labels.map((l) => (
+            <li key={l.id}>
+              <label className="label-choice">
+                <input type="checkbox" checked={on.includes(l.id)} onChange={(e) => toggle(l.id, e.target.checked)} />
+                <span className={`label-pill label-${l.colour}`}>{l.title}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+        <button type="button" data-card-manage-labels onClick={onManageLabels}>
+          Manage labels…
+        </button>
+      </fieldset>
+    </>
+  );
+}
+
+/**
+ * What a note page's card keeps: its title and labels. It has no status, synopsis, complete mark,
+ * POV, place, target or facts, because it is not part of the book.
+ */
+function NoteCard({
+  meta,
+  labels,
+  onChange,
+  onManageLabels,
+}: {
+  meta: SceneMeta;
+  labels: readonly Label[];
+  onChange(change: CardChange): void;
+  onManageLabels(): void;
+}) {
+  return (
+    <form className="scene-card" onSubmit={(e) => e.preventDefault()}>
+      <div className="note-page-head">
+        <h2>
+          <ModuleName module="note" />
+        </h2>
+        <p className="dry-line">Feels like work. Isn’t writing.</p>
+        <p className="note-page-note">Note page · not part of the book.</p>
+      </div>
+      <div className="field">
+        <label htmlFor="card-title">Note title</label>
+        <input id="card-title" value={meta.title} placeholder="Untitled note" onChange={(e) => onChange({ title: e.target.value })} />
+      </div>
+      <Marks meta={meta} labels={labels} onChange={onChange} onManageLabels={onManageLabels} complete={false} />
+    </form>
+  );
+}
+
 /** The scene card for the open scene; every change is reported straight away. */
-function SceneCard({ meta, onChange }: { meta: SceneMeta | null; onChange(change: CardChange): void }) {
+function SceneCard({
+  meta,
+  labels,
+  onChange,
+  onManageLabels,
+}: {
+  meta: SceneMeta | null;
+  labels: readonly Label[];
+  onChange(change: CardChange): void;
+  onManageLabels(): void;
+}) {
   return (
     <>
       {!meta ? (
         <p className="muted">Open a scene to see its card.</p>
+      ) : meta.page === 'note' ? (
+        <NoteCard meta={meta} labels={labels} onChange={onChange} onManageLabels={onManageLabels} />
       ) : (
         <form className="scene-card" onSubmit={(e) => e.preventDefault()}>
           <div className="field">
@@ -202,6 +302,7 @@ function SceneCard({ meta, onChange }: { meta: SceneMeta | null; onChange(change
               ))}
             </select>
           </div>
+          <Marks meta={meta} labels={labels} onChange={onChange} onManageLabels={onManageLabels} />
           <div className="field-pair">
             <div className="field">
               <label htmlFor="card-pov">POV</label>
@@ -268,12 +369,20 @@ export const tabPanelId = (tab: InspectorTab) => `inspector-${tab}`;
  */
 export default function Inspector({
   meta,
+  entry = false,
   onChange,
   tab,
   onTab,
   assistant,
+  labels = [],
+  onManageLabels = () => {},
 }: {
+  /** The book's labels, as shown. */
+  labels?: readonly Label[];
+  onManageLabels?(): void;
   meta: SceneMeta | null;
+  /** A story bible entry is routed: it has no scene card. */
+  entry?: boolean;
   onChange(change: CardChange): void;
   tab: InspectorTab;
   onTab(tab: InspectorTab): void;
@@ -312,7 +421,11 @@ export default function Inspector({
         ))}
       </div>
       <div role="tabpanel" id={tabPanelId('card')} aria-labelledby={tabId('card')} hidden={tab !== 'card'}>
-        <SceneCard meta={meta} onChange={onChange} />
+        {entry ? (
+          <p className="muted">Story bible entries have no scene card.</p>
+        ) : (
+          <SceneCard meta={meta} labels={labels} onChange={onChange} onManageLabels={onManageLabels} />
+        )}
       </div>
       <div
         role="tabpanel"

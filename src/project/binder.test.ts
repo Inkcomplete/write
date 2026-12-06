@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BinderNode } from './types';
-import { findNode, insertNode, moveNode, removeNode, sceneIds, sceneNumber } from './binder';
+import { findNode, insertNode, moveNode, removeNode, sceneIds, sceneNumber, formatSceneNumber, folderNumber, scenePositionLabel, updateFolder, formatFolderNumber } from './binder';
 import { countWords } from './wordCount';
 
 const s = (id: string): BinderNode => ({ id, type: 'scene' });
@@ -82,5 +82,149 @@ describe('countWords', () => {
     expect(countWords("Mara's eyes — grey.")).toBe(3);
     expect(countWords('A **well-known** *thing*')).toBe(3);
     expect(countWords('')).toBe(0);
+  });
+  it('formatSceneNumber writes "<chapter>.<scene>", or "<scene>" outside a chapter', () => {
+    expect(formatSceneNumber(tree, 's2')).toBe('1.2');
+    expect(formatSceneNumber(tree, 's3')).toBe('2.1');
+    expect(formatSceneNumber(tree, 's4')).toBe('3.1');
+    expect(formatSceneNumber(tree, 's5')).toBe('1');
+    expect(formatSceneNumber(tree, 'nope')).toBeNull();
+  });
+  it('folderNumber counts folders per level in manuscript order', () => {
+    expect(folderNumber(tree, 'act2')).toBe(2);
+    expect(folderNumber(tree, 'ch3')).toBe(3);
+    expect(folderNumber(tree, 'nope')).toBeNull();
+    expect(folderNumber([{ id: 'x', type: 'folder', title: 'x', children: [] }], 'x')).toBeNull();
+  });
+});
+
+describe('updateFolder', () => {
+  const tree = (): BinderNode[] => [
+    { id: 'a', type: 'folder', title: 'A', children: [{ id: 'b', type: 'folder', title: 'B', children: [{ id: 's', type: 'scene' }] }] },
+    { id: 's2', type: 'scene' },
+  ];
+  it('changes a nested folder and keeps every other node as it was', () => {
+    const before = tree();
+    const after = updateFolder(before, 'b', (f) => ({ ...f, done: true }));
+    expect(after).not.toBe(before);
+    const a = after[0] as Extract<BinderNode, { type: 'folder' }>;
+    expect(a.children[0]).toMatchObject({ id: 'b', done: true });
+    expect(after[1]).toBe(before[1]);
+  });
+  it('returns the same tree when nothing changes or the folder is gone', () => {
+    const before = tree();
+    expect(updateFolder(before, 'b', (f) => f)).toBe(before);
+    expect(updateFolder(before, 'gone', (f) => ({ ...f, done: true }))).toBe(before);
+  });
+});
+
+describe('scenePositionLabel', () => {
+  it('names the chapter and scene, or the scene alone outside a chapter', () => {
+    const tree: BinderNode[] = [
+      { id: 's0', type: 'scene' },
+      { id: 'c', type: 'folder', title: 'C', level: 'chapter', children: [{ id: 's1', type: 'scene' }, { id: 's2', type: 'scene' }] },
+    ];
+    expect(scenePositionLabel(tree, 's2')).toBe('Chapter 1 · Scene 2');
+    expect(scenePositionLabel(tree, 's0')).toBe('Scene 1');
+    expect(scenePositionLabel(tree, 'gone')).toBeNull();
+  });
+});
+
+describe('sections and note pages', () => {
+  const sec = (id: string, children: BinderNode[]): BinderNode => ({ id, type: 'folder', title: id, level: 'section', children });
+  const ch = (id: string, children: BinderNode[]): BinderNode => ({ id, type: 'folder', title: id, level: 'chapter', children });
+  const tree: BinderNode[] = [
+    ch('c1', [s('a'), s('b')]),
+    ch('c2', [s('x'), sec('sa', [s('n1'), s('p'), s('q'), s('r')]), sec('sb', [s('t')]), s('y')]),
+  ];
+  const notes = new Set(['n1']);
+
+  it('in a chapter with sections, loose scenes and sections share one sequence (scene, section, scene: 2.1, 2.2, 2.3)', () => {
+    expect(formatSceneNumber(tree, 'x', notes)).toBe('2.1');
+    expect(formatFolderNumber(tree, 'sa')).toBe('2.2');
+    expect(formatSceneNumber(tree, 'r', notes)).toBe('2.2.3');
+    expect(formatFolderNumber(tree, 'sb')).toBe('2.3');
+    expect(formatSceneNumber(tree, 't', notes)).toBe('2.3.1');
+    expect(formatSceneNumber(tree, 'y', notes)).toBe('2.4');
+    expect(sceneNumber(tree, 'r', notes)).toEqual({ chapter: 2, sections: [2], scene: 3 });
+    expect(sceneNumber(tree, 'a')).toEqual({ chapter: 1, scene: 1 });
+  });
+
+  it('a section first in its chapter is 2.1, as before', () => {
+    const t: BinderNode[] = [ch('c1', [s('a')]), ch('c2', [sec('sa', [s('p'), s('q')]), s('y')])];
+    expect(formatFolderNumber(t, 'sa')).toBe('2.1');
+    expect(formatSceneNumber(t, 'q')).toBe('2.1.2');
+    expect(formatSceneNumber(t, 'y')).toBe('2.2');
+  });
+
+  it('a chapter without sections is numbered scene by scene, unchanged', () => {
+    expect(formatSceneNumber(tree, 'b', notes)).toBe('1.2');
+  });
+
+  it('a note page has no number and does not use one up', () => {
+    expect(formatSceneNumber(tree, 'n1', notes)).toBeNull();
+    expect(sceneNumber(tree, 'n1', notes)).toBeNull();
+    expect(formatSceneNumber(tree, 'p', notes)).toBe('2.2.1');
+    expect(formatSceneNumber(tree, 'p')).toBe('2.2.2');
+  });
+
+  it('a note page does not use up a chapter number: a chapter that held only that page is unnumbered', () => {
+    const t: BinderNode[] = [ch('c1', [s('a')]), ch('c2', [s('b')])];
+    expect(formatSceneNumber(t, 'b', new Set(['a']))).toBe('1.1');
+    const u: BinderNode[] = [ch('c1', [s('a'), s('x')]), ch('c2', [s('b')])];
+    expect(formatSceneNumber(u, 'b', new Set(['a']))).toBe('2.1');
+  });
+
+  it('sections outside a chapter are numbered among their siblings', () => {
+    const t: BinderNode[] = [sec('s1', [s('a')]), sec('s2', [s('b')])];
+    expect(formatSceneNumber(t, 'b')).toBe('2.1');
+  });
+
+  it('a folder whose scenes are all note pages takes no number and shifts none; an empty folder keeps its number', () => {
+    const t: BinderNode[] = [ch('research', [s('n1'), s('n2')]), ch('empty', []), ch('c2', [s('a'), sec('sn', [s('n3')]), sec('sr', [s('b')])])];
+    const all = new Set(['n1', 'n2', 'n3']);
+    expect(formatFolderNumber(t, 'research', all)).toBeNull();
+    expect(formatFolderNumber(t, 'empty', all)).toBe('1');
+    expect(formatFolderNumber(t, 'c2', all)).toBe('2');
+    expect(formatSceneNumber(t, 'a', all)).toBe('2.1');
+    expect(formatFolderNumber(t, 'sn', all)).toBeNull();
+    expect(formatFolderNumber(t, 'sr', all)).toBe('2.2');
+    expect(formatSceneNumber(t, 'b', all)).toBe('2.2.1');
+    // Without the note set the folder counts, as any folder.
+    expect(formatFolderNumber(t, 'research')).toBe('1');
+  });
+
+  it('a folder with a real scene deep inside, besides note pages, is still numbered', () => {
+    const t: BinderNode[] = [ch('c1', [s('n1'), ch('inner', [s('a')])])];
+    expect(formatFolderNumber(t, 'c1', new Set(['n1']))).toBe('1');
+  });
+
+  it('formatFolderNumber: chapters, acts, sections', () => {
+    expect(formatFolderNumber(tree, 'c2')).toBe('2');
+    expect(formatFolderNumber(tree, 'nope')).toBeNull();
+  });
+
+  it('scenePositionLabel names the section as the corkboard does', () => {
+    expect(scenePositionLabel(tree, 'r', notes)).toBe('Chapter 2 · Section 2.2 · Scene 3');
+    expect(scenePositionLabel(tree, 'y', notes)).toBe('Chapter 2 · Scene 4');
+    expect(scenePositionLabel([sec('s1', [s('a')])], 'a')).toBe('Section 1 · Scene 1');
+  });
+
+  it('at the top of the book and inside an act, loose scenes and sections also share one sequence', () => {
+    const root: BinderNode[] = [s('a'), sec('sx', [s('p'), s('q')]), s('b')];
+    expect(formatSceneNumber(root, 'a')).toBe('1');
+    expect(formatFolderNumber(root, 'sx')).toBe('2');
+    expect(formatSceneNumber(root, 'q')).toBe('2.2');
+    expect(formatSceneNumber(root, 'b')).toBe('3');
+    const inAct: BinderNode[] = [f('act', 'act', [s('a'), sec('sx', [s('p')]), s('b')])];
+    expect(formatSceneNumber(inAct, 'a')).toBe('1');
+    expect(formatFolderNumber(inAct, 'sx')).toBe('2');
+    expect(formatSceneNumber(inAct, 'p')).toBe('2.1');
+    expect(formatSceneNumber(inAct, 'b')).toBe('3');
+  });
+
+  it('sceneIds can leave out note pages', () => {
+    expect(sceneIds(tree)).toContain('n1');
+    expect(sceneIds(tree, notes)).not.toContain('n1');
   });
 });

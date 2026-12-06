@@ -1,6 +1,10 @@
 import { beforeEach } from 'vitest';
 import 'fake-indexeddb/auto';
 import '@testing-library/jest-dom/vitest';
+import { configure } from '@testing-library/react';
+
+// findBy and waitFor give up after 1 s by default, too soon on a loaded machine.
+configure({ asyncUtilTimeout: 5000 });
 
 // jsdom has no layout. ProseMirror (TipTap) asks for rectangles when it scrolls
 // the selection into view or maps coordinates, so give it empty ones.

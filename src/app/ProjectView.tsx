@@ -3,31 +3,40 @@ import TopBar from './TopBar';
 import Binder from './Binder';
 import Inspector, { editingFacts, rememberTab, rememberedTab, tabPanelId, type InspectorTab } from './Inspector';
 import AssistantPanel, { AssistantGate } from './AssistantPanel';
+import Corkboard from './Corkboard';
+import PlotGrid from './PlotGrid';
 import ConflictView from './ConflictView';
 import { BookStorage } from './StorageView';
 import { useBookSync } from './bookSync';
+import BibleEditor from './BibleEditor';
+import ConfirmDialog from './ConfirmDialog';
+import LabelDialogs, { labelUsage } from './LabelPicker';
 import SceneEditor from '../editor/SceneEditor';
-import { flushPendingSave, useFlushOnLeave, useSaveStatus, useSceneDraft } from './autosave';
+import {
+  flushPendingSave,
+  pendingBibleSaveFor,
+  useBibleDraft,
+  useFlushOnLeave,
+  useSaveStatus,
+  useSceneDraft,
+} from './autosave';
+import { UNTITLED_ENTRY } from './bibleLabels';
 import { formatWords } from './format';
 import { useProject } from './useProject';
 import { holdBook } from './bookLock';
 import { recoverBook } from './unsavedJournal';
 import { getStore } from './store';
-import { bookContext } from './bookContext';
+import { currentBibleNames, bookContext } from './bookContext';
 import { deletedMachineFacts, mergeFacts } from '../assistant/notes';
 import { deletedFacts, rememberDeletedFacts } from '../editor/notesPlugin';
-import { navigate } from './router';
-import { sceneNumber } from '../project/binder';
+import { bookHref, navigate, rememberBookTarget, type BookView } from './router';
+import { scenePositionLabel } from '../project/binder';
+import { notePageIds } from '../project/corkboard';
+import { labelsOf } from '../project/manifest';
 import { countWords } from '../project/wordCount';
-import type { BinderNode, SceneMeta } from '../project/types';
+import type { SceneMeta } from '../project/types';
 
 export { flushPendingSave };
-
-function positionLabel(binder: BinderNode[], sceneId: string): string | null {
-  const n = sceneNumber(binder, sceneId);
-  if (!n) return null;
-  return n.chapter === null ? `Scene ${n.scene}` : `Chapter ${n.chapter} · Scene ${n.scene}`;
-}
 
 function countLabel(body: string, meta: SceneMeta): string {
   const words = formatWords(countWords(body));
@@ -42,13 +51,21 @@ type Panel = 'binder' | 'inspector' | 'assistant';
 
 const RELEASE_TIMEOUT_MS = 5_000;
 
-type BookProps = { projectId: string; sceneId: string | null; view?: 'book' | 'conflicts' | 'storage' };
+type BookProps = {
+  projectId: string;
+  sceneId: string | null;
+  bibleId?: string | null;
+  /** The book's own views (the Write, Corkboard and Plot grid tabs). */
+  view?: BookView;
+  /** Which screen of the book: the views above, or its conflicts or storage screen. */
+  screen?: 'book' | 'conflicts' | 'storage';
+};
 
 /**
  * Opens the book only while this tab holds its lock, so two tabs never edit
  * one book. The lock is let go when the view unmounts, after its last saves.
  */
-export default function ProjectView({ projectId, sceneId, view = 'book' }: BookProps) {
+export default function ProjectView({ projectId, sceneId, bibleId = null, view = 'write', screen = 'book' }: BookProps) {
   const [attempt, setAttempt] = useState(0);
   const [lock, setLock] = useState<{ projectId: string; granted: boolean } | null>(null);
 
@@ -104,20 +121,35 @@ export default function ProjectView({ projectId, sceneId, view = 'book' }: BookP
       </main>
     );
   }
-  return <Book projectId={projectId} sceneId={sceneId} view={view} />;
+  return <Book projectId={projectId} sceneId={sceneId} bibleId={bibleId} view={view} screen={screen} />;
 }
 
-function Book({ projectId, sceneId, view = 'book' }: BookProps) {
+function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'book' }: BookProps) {
   const status = useProject((s) => s.status);
   const manifest = useProject((s) => s.manifest);
   const index = useProject((s) => s.index);
+  const bible = useProject((s) => s.bible);
   const openSceneId = useProject((s) => s.openSceneId);
+  const openBibleId = useProject((s) => s.openBibleId);
   const failed = useProject((s) => s.failed);
   const saveFailed = useSaveStatus((s) => s.failed);
+  const notice = useProject((s) => s.notice);
   const { draft: anyDraft, edit, editMeta, metaOf } = useSceneDraft(projectId);
   // Only the routed scene is ever editable: while it loads, the scene left behind is not shown.
   const draft = anyDraft && anyDraft.meta.id === sceneId ? anyDraft : null;
+  const { draft: anyEntry, edit: editEntry } = useBibleDraft(projectId);
+  const entry = anyEntry && anyEntry.meta.id === bibleId ? anyEntry : null;
   const loadedId = manifest?.id ?? null;
+  // A new entry opens with its title selected; the id waits here until the editor has done that.
+  const [freshEntry, setFreshEntry] = useState<string | null>(null);
+  const freshRef = useRef<string | null>(null);
+  const [confirmTrash, setConfirmTrash] = useState(false);
+  const [managingLabels, setManagingLabels] = useState(false);
+  const bibleMissing = useProject((s) => s.bibleMissing);
+  // Said to screen readers when an entry is added or moved to the trash.
+  const [announcement, setAnnouncement] = useState('');
+  const [trashFailed, setTrashFailed] = useState(false);
+  const entryTitle = entry ? entry.meta.title || UNTITLED_ENTRY : '';
 
   // On small screens the binder and the inspector column fold away; at most one is open.
   // 'inspector' shows the column on its scene card tab, 'assistant' on its assistant tab.
@@ -140,21 +172,23 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
   const binderToggle = useRef<HTMLButtonElement>(null);
   const assistantToggle = useRef<HTMLButtonElement>(null);
   // Where focus goes once the binder has folded away: a scene's text, or (null) the Binder button.
-  const focusAfterFold = useRef<{ sceneId: string | null } | null>(null);
+  const focusAfterFold = useRef<{ id: string | null } | null>(null);
+  const routedId = sceneId ?? bibleId;
   useEffect(() => {
-    // Choosing, adding or trashing a scene in the binder shows the editor again.
+    // Choosing, adding or trashing a scene or an entry in the binder shows the editor again.
     if (panelNow.current !== 'binder') return;
     setPanel(null);
     // Focus was in the binder, which is now hidden: move it somewhere visible.
-    if (isSmallScreen()) focusAfterFold.current = { sceneId };
-  }, [sceneId]);
+    // A new entry's title takes the focus itself.
+    if (isSmallScreen() && !(routedId && routedId === freshRef.current)) focusAfterFold.current = { id: routedId };
+  }, [routedId]);
   useEffect(() => {
     const target = focusAfterFold.current;
     if (!target) return;
-    if (target.sceneId === null) {
+    if (target.id === null) {
       focusAfterFold.current = null;
       binderToggle.current?.focus();
-    } else if (draft?.meta.id === target.sceneId) {
+    } else if (draft?.meta.id === target.id || entry?.meta.id === target.id) {
       const text = pane.current?.querySelector<HTMLElement>('.manuscript');
       if (text) {
         focusAfterFold.current = null;
@@ -164,6 +198,22 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
   });
 
   useFlushOnLeave();
+
+  useEffect(() => setTrashFailed(false), [bibleId]);
+  // An entry that is gone is not where the Write tab returns to.
+  useEffect(() => {
+    if (!bibleMissing || bibleMissing !== bibleId) return;
+    rememberBookTarget(projectId, { sceneId: null, bibleId: null });
+    redraw((n) => n + 1); // the Write tab was drawn before it forgot
+  }, [projectId, bibleId, bibleMissing]);
+
+  // The Write tab returns to what was open last.
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    if (screen !== 'book' || view !== 'write') return;
+    rememberBookTarget(projectId, { sceneId, bibleId });
+    redraw((n) => n + 1); // the Write tab was drawn before it remembered
+  }, [projectId, sceneId, bibleId, view, screen]);
 
   useEffect(() => {
     void useProject.getState().load(projectId);
@@ -177,8 +227,38 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
   useEffect(() => {
     // Save the scene being left before reading the next one, so reopening a
     // scene can never read text older than what was typed into it.
-    if (ready) void flushPendingSave().then(() => useProject.getState().openScene(sceneId));
-  }, [ready, sceneId]);
+    // The same for an entry: the route decides which of the two is open, and the other is closed.
+    if (!ready) return;
+    void flushPendingSave().then(() => {
+      void useProject.getState().openScene(sceneId);
+      void useProject.getState().openBibleEntry(bibleId);
+    });
+  }, [ready, sceneId, bibleId]);
+
+  const focusTrashButton = () =>
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-trash-entry]')?.focus());
+  const trashEntry = async (id: string) => {
+    setConfirmTrash(false);
+    setTrashFailed(false);
+    const title = entryTitle;
+    await flushPendingSave(); // so the trashed copy holds the newest words
+    // A save that failed is still pending: keep the entry, and its text, open.
+    if (pendingBibleSaveFor(projectId, id)) {
+      focusTrashButton();
+      return;
+    }
+    if (!(await useProject.getState().trashBibleEntry(id))) {
+      setTrashFailed(true);
+      focusTrashButton();
+      return;
+    }
+    setAnnouncement(`Moved “${title}” to the trash.`);
+    navigate(bookHref(projectId));
+    // The entry's own buttons are gone: focus goes to where a new entry is added.
+    requestAnimationFrame(() =>
+      (isSmallScreen() ? binderToggle.current : document.querySelector<HTMLElement>('#binder [data-add-bible]'))?.focus(),
+    );
+  };
 
   if (status === 'storage-unavailable') {
     return (
@@ -223,7 +303,7 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
     );
   }
 
-  if (view === 'conflicts') {
+  if (screen === 'conflicts') {
     return (
       <div className="book">
         <TopBar title={manifest.title} projectId={projectId} />
@@ -231,7 +311,7 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
       </div>
     );
   }
-  if (view === 'storage') {
+  if (screen === 'storage') {
     return (
       <div className="book">
         <TopBar title={manifest.title} projectId={projectId} />
@@ -240,17 +320,56 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
     );
   }
 
+  if (view !== 'write') {
+    return (
+      <div className="book">
+        <TopBar title={manifest.title} projectId={projectId} view={view} />
+        {failed && readError}
+        {saveFailed && (
+          <p role="alert" className="banner error">
+            Could not save your last changes on this device.
+          </p>
+        )}
+        {notice && (
+          <p role="alert" className="banner error">
+            {notice}
+          </p>
+        )}
+        {view === 'corkboard' ? (
+          <Corkboard projectId={projectId} binder={manifest.binder} index={index} labels={labelsOf(manifest)} />
+        ) : (
+          <PlotGrid projectId={projectId} manifest={manifest} index={index} labels={labelsOf(manifest)} />
+        )}
+      </div>
+    );
+  }
+
   const hasScenes = index.length > 0;
-  const position = draft && positionLabel(manifest.binder, draft.meta.id);
+  const labels = labelsOf(manifest);
+  const isNote = draft?.meta.page === 'note';
+  const position = draft && !isNote && scenePositionLabel(manifest.binder, draft.meta.id, notePageIds(index));
   return (
     <div className="book">
-      <TopBar title={manifest.title} projectId={projectId} />
+      <TopBar title={manifest.title} projectId={projectId} view={view} />
       {failed && readError}
       {saveFailed && (
         <p role="alert" className="banner error">
           Could not save your last changes on this device.
         </p>
       )}
+      {notice && (
+        <p role="alert" className="banner error">
+          {notice}
+        </p>
+      )}
+      {trashFailed && (
+        <p role="alert" className="banner error">
+          Could not move this entry to the trash.
+        </p>
+      )}
+      <p role="status" className="sr-only">
+        {announcement}
+      </p>
       <div className="panel-toggles">
         <button
           ref={binderToggle}
@@ -281,22 +400,40 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
       </div>
       <AssistantGate projectId={projectId} />
       <div className={`book-body${panel ? ` show-${panel}` : ''}`}>
-        <Binder projectId={projectId} binder={manifest.binder} index={index} openSceneId={openSceneId} />
+        <Binder
+          projectId={projectId}
+          binder={manifest.binder}
+          index={index}
+          openSceneId={openSceneId}
+          bible={bible}
+          labels={labels}
+          openBibleId={openBibleId}
+          onBibleAdded={(id, title) => {
+            freshRef.current = id;
+            setFreshEntry(id);
+            setAnnouncement(`Added “${title}” to the story bible.`);
+          }}
+        />
         <main className="editor-pane" ref={pane}>
           {draft ? (
             <article className="scene">
               <header className="scene-header">
+                {isNote && <span>Note page</span>}
                 {position && <span>{position}</span>}
-                <span>{countLabel(draft.body, draft.meta)}</span>
+                <span>{isNote ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
               </header>
               <SceneEditor
-                key={draft.key}
+                // A note page has no assistant: the editor is built again when the page changes kind.
+                key={`${draft.key}:${isNote ? 'note' : 'text'}`}
+                label={isNote ? 'Note page text' : undefined}
                 body={draft.body}
                 onChange={(body) => edit(draft.meta.id, { body })}
-                assistant={{
+                assistant={isNote ? undefined : {
                   projectId,
                   sceneId: draft.meta.id,
                   loadContext: bookContext(projectId, draft.meta.id),
+                  // From the live index and unsaved renames, read when a fix is judged (the editor is built once).
+                  names: () => currentBibleNames(projectId),
                   notes: {
                     facts: () => {
                       const meta = metaOf(draft.meta.id);
@@ -316,16 +453,38 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
                 }}
               />
             </article>
+          ) : entry ? (
+            <BibleEditor
+              key={entry.key}
+              meta={entry.meta}
+              body={entry.body}
+              onMeta={(meta) => editEntry(entry.meta.id, { meta })}
+              onBody={(body) => editEntry(entry.meta.id, { body })}
+              onTrash={() => setConfirmTrash(true)}
+              selectTitle={freshEntry === entry.meta.id}
+              onTitleSelected={() => {
+                freshRef.current = null;
+                setFreshEntry(null);
+              }}
+            />
           ) : (
-            !openSceneId && (
+            !openSceneId &&
+            !openBibleId &&
+            // An entry still being opened says nothing; one that was tried and not found says so.
+            (bibleId === null || bibleMissing === bibleId) && (
               <p className="empty-note">
-                {hasScenes ? 'Choose a scene from the binder.' : 'Add a scene to start writing.'}
+                {bibleId !== null
+                  ? 'This entry is not here any more. Choose another from the binder.'
+                  : hasScenes
+                    ? 'Choose a scene from the binder.'
+                    : 'Add a scene to start writing.'}
               </p>
             )
           )}
         </main>
         <Inspector
           meta={draft?.meta ?? null}
+          entry={bibleId !== null}
           onChange={(meta) => {
             if (!draft) return;
             // The assistant's facts the writer removed or reworded are never added back.
@@ -335,10 +494,12 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
           }}
           tab={tab}
           onTab={setTab}
+          labels={labels}
+          onManageLabels={() => setManagingLabels(true)}
           assistant={
             <AssistantPanel
               projectId={projectId}
-              sceneId={draft?.meta.id ?? null}
+              sceneId={isNote ? null : (draft?.meta.id ?? null)}
               onSuggest={() => {
                 // On small screens the panel covers the text: fold it so the suggestion shows.
                 if (panelNow.current !== 'assistant') return;
@@ -352,6 +513,28 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
           }
         />
       </div>
+      {managingLabels && (
+        <LabelDialogs
+          target={null}
+          labels={labels}
+          usage={(id) => labelUsage(manifest.binder, index, id)}
+          onClose={() => {
+            setManagingLabels(false);
+            document.querySelector<HTMLElement>('[data-card-manage-labels]')?.focus();
+          }}
+        />
+      )}
+      {confirmTrash && entry && (
+        <ConfirmDialog
+          text={`Move “${entryTitle}” to the trash?`}
+          confirmLabel="Move to trash"
+          onConfirm={() => void trashEntry(entry.meta.id)}
+          onCancel={() => {
+            setConfirmTrash(false);
+            focusTrashButton();
+          }}
+        />
+      )}
     </div>
   );
 }

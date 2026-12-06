@@ -3,6 +3,12 @@ import { setStore } from './store';
 import { resetProject, useProject } from './useProject';
 import { ProjectStore } from '../store/projectStore';
 import type { SceneIndexEntry } from '../store/projectStore';
+import { requestSync } from '../sync/syncScheduler';
+
+vi.mock('../sync/syncScheduler', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../sync/syncScheduler')>()),
+  requestSync: vi.fn(),
+}));
 
 let n = 0;
 let store: ProjectStore;
@@ -27,6 +33,29 @@ describe('useProject', () => {
     await s().load(pid);
     expect(s().status).toBe('ready');
     expect(s().manifest?.title).toBe('P');
+  });
+
+  it('keeps the story bible index: loads it, adds, saves a rename, and trashes', async () => {
+    const mara = await store.createBibleEntry(pid, 'character', 'Mara');
+    await s().load(pid);
+    expect(s().bible.map((e) => e.id)).toEqual([mara.id]);
+    const id = (await s().addBibleEntry('place'))!;
+    expect(s().bible.map((e) => e.title)).toEqual(['Mara', 'Untitled place']);
+    expect(await s().saveBibleEntry({ ...mara, title: 'Zed' }, 'x')).toBe(true);
+    expect(s().bible.map((e) => e.title)).toEqual(['Zed', 'Untitled place']);
+    await s().openBibleEntry(id);
+    await s().trashBibleEntry(id);
+    expect(s().bible.map((e) => e.id)).toEqual([mara.id]);
+    expect(s().openBibleId).toBeNull();
+    expect(s().bibleEntry).toBeNull();
+    await s().trashBibleEntry(mara.id); // another entry: the open one is left alone
+  });
+
+  it('refreshes the story bible index when the book is refreshed', async () => {
+    await s().load(pid);
+    await store.createBibleEntry(pid, 'note', 'Tides');
+    await s().refreshBook(pid);
+    expect(s().bible.map((e) => e.title)).toEqual(['Tides']);
   });
 
   it('reports an unknown project as not-found', async () => {
@@ -205,5 +234,248 @@ describe('useProject', () => {
     expect((await store.loadManifest(pid)).binder.map((n) => n.id)).toEqual([scene, theirs]);
     expect(s().manifest!.binder.map((n) => n.id)).toEqual([scene, theirs]);
     expect(s().failed).toBe(false);
+  });
+
+  describe('plot grid actions', () => {
+    it('each one changes the store, asks for a sync and refreshes the manifest', async () => {
+      await s().load(pid);
+      const scene = (await s().addScene(null))!;
+      const synced = vi.mocked(requestSync);
+      const step = async (action: () => Promise<unknown>) => {
+        synced.mockClear();
+        const result = await action();
+        expect(synced).toHaveBeenCalledWith('edit');
+        expect(s().manifest).toEqual(await store.loadManifest(pid));
+        return result;
+      };
+      const debt = (await step(() => s().addPlotLine('Debt'))) as string;
+      const love = (await step(() => s().addPlotLine('Love'))) as string;
+      expect(s().manifest!.plotLines).toEqual([{ id: debt, title: 'Debt' }, { id: love, title: 'Love' }]);
+      await step(() => s().renamePlotLine(debt, 'The debt'));
+      await step(() => s().movePlotLine(love, 0));
+      expect(s().manifest!.plotLines.map((p) => p.title)).toEqual(['Love', 'The debt']);
+      expect(await step(() => s().setCell(scene, debt, ' Owes Kell. '))).toBe('saved');
+      expect(s().manifest!.cells).toEqual({ [`${scene}:${debt}`]: 'Owes Kell.' });
+      await step(() => s().setBeatTemplate('three-acts'));
+      expect(await step(() => s().setBeat(scene, 'midpoint'))).toBe(true);
+      expect(s().manifest).toMatchObject({ beatTemplate: 'three-acts', beats: { [scene]: 'midpoint' } });
+      await step(() => s().removePlotLine(debt));
+      expect(s().manifest!.cells).toEqual({});
+      expect(s().failed).toBe(false);
+    });
+
+    it('setCell says why a note was not saved: its line or scene is gone, or it is too long; nothing fails', async () => {
+      await s().load(pid);
+      const scene = (await s().addScene(null))!;
+      const other = (await s().addScene(null))!;
+      const line = (await s().addPlotLine('Debt'))!;
+      const kept = (await s().addPlotLine('Love'))!;
+      await expect(s().setCell(scene, kept, 'x'.repeat(2001))).resolves.toBe('too-long');
+      await store.removePlotLine(pid, line); // another tab or a sync
+      await expect(s().setCell(scene, line, 'x')).resolves.toBe('line-gone');
+      await store.trash(pid, other);
+      await expect(s().setCell(other, kept, 'x')).resolves.toBe('scene-gone');
+      await expect(s().setBeat(other, 'setup')).resolves.toBe(false);
+      expect(s().manifest!.plotLines.map((p) => p.id)).toEqual([kept]);
+      expect(s().failed).toBe(false);
+    });
+
+    it('asks for a sync only when the store wrote something', async () => {
+      await s().load(pid);
+      const scene = (await s().addScene(null))!;
+      const line = (await s().addPlotLine(''))!;
+      expect(s().manifest!.plotLines[0]!.title).toBe('Plot line 1');
+      await s().setCell(scene, line, 'Owes');
+      const synced = vi.mocked(requestSync);
+      synced.mockClear();
+      await s().setCell(scene, line, ' Owes ');
+      await s().renamePlotLine(line, '   ');
+      await s().movePlotLine(line, 4);
+      await s().setBeat(scene, null);
+      await s().setBeatTemplate(null);
+      await s().removePlotLine('nosuchline00');
+      await s().setCell(scene, 'nosuchline00', 'x');
+      expect(synced).not.toHaveBeenCalled();
+    });
+
+    it('an unexpected failure marks the view failed instead of rejecting', async () => {
+      await s().load(pid);
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(store, 'addPlotLine').mockRejectedValue(new Error('disk'));
+      await expect(s().addPlotLine('Debt')).resolves.toBeNull();
+      expect(s().failed).toBe(true);
+      useProject.setState({ failed: false });
+      vi.spyOn(store, 'setCell').mockRejectedValue(new Error('disk'));
+      await expect(s().setCell('a', 'b', 'c')).resolves.toBe('failed');
+      expect(s().failed).toBe(true);
+    });
+  });
+});
+
+describe('useProject labels and complete marks', () => {
+  async function book() {
+    const ch = await store.createFolder(pid, null, 'One', 'chapter');
+    const sc = await store.createScene(pid, ch, 'Scene');
+    await store.writeScene(pid, sc, 'Words.');
+    await s().load(pid);
+    vi.mocked(requestSync).mockClear();
+    return { ch, sc: sc.id };
+  }
+
+  it('each label action changes the store, asks for a sync and refreshes', async () => {
+    const { ch, sc } = await book();
+    const id = (await s().addLabel('Ask Sam'))!;
+    expect(s().manifest!.labels!.at(-1)).toMatchObject({ id, title: 'Ask Sam' });
+    await s().renameLabel(id, 'Ask Anna');
+    await s().setLabelColour(id, 'violet');
+    expect(s().manifest!.labels!.at(-1)).toEqual({ id, title: 'Ask Anna', colour: 'violet' });
+    expect(await s().setLabel(ch, id, true)).toBe(true);
+    expect(await s().setFolderLabelNote(ch, id, 'by Friday')).toBe(true);
+    expect(s().manifest!.binder[0]).toMatchObject({ labels: [id], labelNotes: { [id]: 'by Friday' } });
+    expect(await s().setLabel(sc, id, true)).toBe(true);
+    expect(await s().setDone(sc, true)).toBe(true);
+    expect(s().index.find((e) => e.id === sc)).toMatchObject({ labels: [id], done: true });
+    await s().removeLabel(id);
+    expect(s().manifest!.labels!.some((l) => l.id === id)).toBe(false);
+    expect(vi.mocked(requestSync).mock.calls.length).toBe(8);
+  });
+
+  it('a mark for a node that is gone resolves false and does not fail the view', async () => {
+    const { sc } = await book();
+    await store.trash(pid, sc);
+    expect(await s().setDone(sc, true)).toBe(false);
+    expect(await s().setLabel('gone00000000', 'rework', true)).toBe(false);
+    expect(await s().setFolderLabelNote('gone00000000', 'rework', 'x')).toBe(false);
+    expect(s().failed).toBe(false);
+  });
+
+  it('a scene with a save waiting has it written first, so the mark is not overwritten by older text', async () => {
+    const { sc } = await book();
+    const { meta } = await store.readScene(pid, sc);
+    const { scheduleSave, resetAutosave } = await import('./autosave');
+    scheduleSave({ projectId: pid, meta, body: 'Words typed just now.' });
+    expect(await s().setDone(sc, true)).toBe(true);
+    await new Promise((r) => setTimeout(r, 600)); // past the autosave delay
+    const after = await store.readScene(pid, sc);
+    expect(after.body).toBe('Words typed just now.');
+    expect(after.meta.done).toBe(true);
+    resetAutosave();
+  });
+
+  it('a scene whose last changes keep failing to save is not marked over them, and the writer is told', async () => {
+    const { sc } = await book();
+    const { meta } = await store.readScene(pid, sc);
+    const { scheduleSave, resetAutosave } = await import('./autosave');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const write = vi.spyOn(store, 'writeScene').mockRejectedValue(new Error('disk full'));
+    scheduleSave({ projectId: pid, meta, body: 'Words that could not be saved.' });
+    expect(await s().setDone(sc, true)).toBe(false);
+    expect((await store.readScene(pid, sc)).meta.done).toBeUndefined();
+    expect(s().notice).toBe('“Scene” was not marked: its last changes could not be saved on this device yet. Try again once they are saved.');
+    write.mockRestore();
+    resetAutosave();
+    expect(await s().setDone(sc, true)).toBe(true);
+    expect(s().notice).toBeNull();
+  });
+
+  it('the refused-mark notice clears once that scene’s pending save lands, without another mark', async () => {
+    const { sc } = await book();
+    const { meta } = await store.readScene(pid, sc);
+    const { scheduleSave, flushPendingSave, resetAutosave } = await import('./autosave');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const write = vi.spyOn(store, 'writeScene').mockRejectedValue(new Error('disk full'));
+    scheduleSave({ projectId: pid, meta, body: 'Words that could not be saved.' });
+    expect(await s().setDone(sc, true)).toBe(false);
+    expect(s().notice).not.toBeNull();
+    write.mockRestore();
+    await flushPendingSave();
+    expect(s().notice).toBeNull();
+    expect((await store.readScene(pid, sc)).body).toBe('Words that could not be saved.');
+    resetAutosave();
+  });
+
+  it('a mark on another scene succeeding does not clear the notice for this one', async () => {
+    const { sc } = await book();
+    const other = await store.createScene(pid, null, 'Other');
+    await s().load(pid);
+    const { meta } = await store.readScene(pid, sc);
+    const { scheduleSave, resetAutosave } = await import('./autosave');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const write = vi.spyOn(store, 'writeScene').mockRejectedValue(new Error('disk full'));
+    scheduleSave({ projectId: pid, meta, body: 'Unsaved.' });
+    expect(await s().setDone(sc, true)).toBe(false);
+    expect(await s().setDone(other.id, true)).toBe(true);
+    expect(s().notice).not.toBeNull();
+    write.mockRestore();
+    resetAutosave();
+  });
+
+  it('a mark made while the open scene is still loading reaches the editor (its next save keeps it)', async () => {
+    const { sc } = await book();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const read = store.readScene.bind(store);
+    const spy = vi.spyOn(store, 'readScene').mockImplementationOnce(async (p, id) => {
+      const got = await read(p, id); // read before the mark lands
+      await gate;
+      return got;
+    });
+    const opening = s().openScene(sc);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(await s().setDone(sc, true)).toBe(true);
+    release();
+    await opening;
+    spy.mockRestore();
+    expect(s().scene?.meta.done).toBe(true);
+  });
+});
+
+
+describe('useProject sections and note pages', () => {
+  async function book() {
+    const ch = await store.createFolder(pid, null, 'One', 'chapter');
+    const sc = await store.createScene(pid, ch, 'Scene');
+    await store.writeScene(pid, sc, 'Words.');
+    await s().load(pid);
+    vi.mocked(requestSync).mockClear();
+    return { ch, sc: sc.id };
+  }
+
+  it('addFolder makes a section; addScene with note makes a note page titled Untitled note', async () => {
+    const { ch } = await book();
+    const sec = (await s().addFolder(ch, 'section'))!;
+    expect(s().manifest!.binder[0]).toMatchObject({ children: [expect.anything(), { id: sec, level: 'section', title: 'Untitled section' }] });
+    const note = (await s().addScene(ch, 'note'))!;
+    expect(s().index.find((e) => e.id === note)).toMatchObject({ page: 'note', title: 'Untitled note' });
+    expect(vi.mocked(requestSync).mock.calls.length).toBe(2);
+  });
+
+  it('setPageKind changes the kind, asks for a sync, refreshes the index and keeps the text', async () => {
+    const { sc } = await book();
+    expect(await s().setPageKind(sc, 'note')).toBe(true);
+    expect(s().index.find((e) => e.id === sc)).toMatchObject({ page: 'note', words: 1 });
+    expect((await store.readScene(pid, sc)).body).toBe('Words.');
+    expect(await s().setPageKind(sc, 'text')).toBe(true);
+    expect(s().index.find((e) => e.id === sc)!.page).toBe('text');
+  });
+
+  it('a scene that is gone resolves false', async () => {
+    const { sc } = await book();
+    await store.trash(pid, sc);
+    expect(await s().setPageKind(sc, 'note')).toBe(false);
+    expect(s().failed).toBe(false);
+  });
+
+  it('a scene with a save waiting has it written first, so the kind is not overwritten by older text', async () => {
+    const { sc } = await book();
+    const { meta } = await store.readScene(pid, sc);
+    const { scheduleSave, resetAutosave } = await import('./autosave');
+    scheduleSave({ projectId: pid, meta, body: 'Words typed just now.' });
+    expect(await s().setPageKind(sc, 'note')).toBe(true);
+    await new Promise((r) => setTimeout(r, 600));
+    const after = await store.readScene(pid, sc);
+    expect(after.body).toBe('Words typed just now.');
+    expect(after.meta.page).toBe('note');
+    resetAutosave();
   });
 });

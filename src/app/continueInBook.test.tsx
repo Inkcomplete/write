@@ -16,7 +16,7 @@ import { FakeAssistant } from '../assistant/fakeProvider';
 import { setAssistant } from '../assistant/claudeProvider';
 import { resetAssistantStatusForTests } from '../assistant/status';
 import { resetSettingsForTests, saveSettings } from '../settings/settings';
-import { resetVaultForTests, setApiKey } from '../vault/vault';
+import { removeApiKey, resetVaultForTests, setApiKey } from '../vault/vault';
 import { fakePasskeys, TEST_API_KEY as KEY, TEST_PASSPHRASE as PASS } from '../vault/testing';
 
 vi.mock('../vault/params', () => ({ PBKDF2_ITERATIONS: 1000 }));
@@ -171,5 +171,57 @@ describe('continue in the book', () => {
     await typeAtEndOfScene(' Then');
     const panel = within(screen.getByRole('tabpanel', { name: 'Assistant' }));
     expect(await panel.findByText(CONTINUE_TOO_LONG_NOTICE)).toBeVisible();
+  });
+});
+
+describe('continue with the story bible', () => {
+  it('sends the entry named in the scene, in its latest text, and not an entry that is not named', async () => {
+    const store = getStore();
+    for (const [title, text] of [['Mirabel', 'The ferrywoman.'], ['Thorne', 'The harbour clerk.']] as const) {
+      const meta = await store.createBibleEntry(pid, 'character', title);
+      await store.writeBibleEntry(pid, meta, text);
+    }
+    fake.script({ value: '', deltas: [' Quiet.'] });
+    await typeAtEndOfScene(' Then Mirabel');
+    await waitFor(() => expect(fake.requests).toHaveLength(1));
+    const stable = fake.requests[0]!.stable.join('\n');
+    expect(stable).toContain('## Mirabel\nThe ferrywoman.');
+    expect(stable).not.toContain('harbour clerk');
+  });
+
+  it('reads no bible entry while Continue is off, or the book’s assistant is off', async () => {
+    const meta = await getStore().createBibleEntry(pid, 'character', 'Mirabel');
+    await getStore().writeBibleEntry(pid, meta, 'The ferrywoman.');
+    const read = vi.spyOn(getStore(), 'readBibleEntry');
+    await saveSettings({ assistant: { continue: 'off' } });
+    await typeAtEndOfScene(' Then Mirabel');
+    await new Promise((r) => setTimeout(r, 150));
+    await saveSettings({ assistant: { continue: 'on' }, perBook: { [pid]: { assistantOff: true } } });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(fake.requests).toHaveLength(0);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('reads no bible entry with no key, or while the tab is hidden', async () => {
+    const meta = await getStore().createBibleEntry(pid, 'character', 'Mirabel');
+    await getStore().writeBibleEntry(pid, meta, 'The ferrywoman.');
+    const read = vi.spyOn(getStore(), 'readBibleEntry');
+    await removeApiKey();
+    const { editor } = await typeAtEndOfScene(' Then Mirabel');
+    await act(() => new Promise((r) => setTimeout(r, 150)));
+    expect(fake.requests).toHaveLength(0);
+    expect(read).not.toHaveBeenCalled();
+    // With the key back, but the tab hidden.
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await act(() => setApiKey(KEY, PASS));
+    act(() => {
+      editor.commands.insertContent(' and Mirabel');
+    });
+    await act(() => new Promise((r) => setTimeout(r, 150)));
+    expect(fake.requests).toHaveLength(0);
+    expect(read).not.toHaveBeenCalled();
   });
 });

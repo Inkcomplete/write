@@ -36,6 +36,19 @@
   --on-danger: #ffffff;
   --scrim: rgb(27 36 40 / 0.45);
   --shadow-pop: 0 6px 24px rgb(27 36 40 / 0.12), 0 1px 3px rgb(27 36 40 / 0.08);
+  /* Label pills: a tint with dark text of the same hue; every pair is at least 4.5:1 (labelColours.test.ts). */
+  --label-teal-bg: #d9efec;
+  --label-teal-fg: #0b4d4a;
+  --label-amber-bg: #fbecc8;
+  --label-amber-fg: #6b4700;
+  --label-red-bg: #fbe1de;
+  --label-red-fg: #8a1f19;
+  --label-blue-bg: #dde8fa;
+  --label-blue-fg: #1d4580;
+  --label-violet-bg: #ebe2f8;
+  --label-violet-fg: #55308a;
+  --label-grey-bg: #e6eaeb;
+  --label-grey-fg: #3b464b;
 
   /* Type */
   --sans: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -95,6 +108,18 @@
     --on-danger: #210b09;
     --scrim: rgb(0 0 0 / 0.6);
     --shadow-pop: 0 6px 24px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
+    --label-teal-bg: #143b39;
+    --label-teal-fg: #9de0d8;
+    --label-amber-bg: #3d3010;
+    --label-amber-fg: #f3d58a;
+    --label-red-bg: #44201d;
+    --label-red-fg: #ffb8af;
+    --label-blue-bg: #1b2e4a;
+    --label-blue-fg: #a9c8f5;
+    --label-violet-bg: #33244a;
+    --label-violet-fg: #d4bff5;
+    --label-grey-bg: #2a3336;
+    --label-grey-fg: #c9d2d4;
   }
 }
 
@@ -348,6 +373,51 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Write, Corkboard and Plot grid: the current one carries an accent underline. */
+.view-tabs { display: flex; align-items: stretch; gap: 4px; align-self: stretch; }
+.view-tabs a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control);
+  padding: 0 12px;
+  border-bottom: 2px solid transparent;
+  color: var(--fg-soft);
+  font-weight: 500;
+  text-decoration: none;
+}
+.view-tabs a:hover { background: var(--hover); color: var(--fg); }
+.view-tabs a[aria-current='page'] { border-bottom-color: var(--accent); color: var(--fg); }
+/* A module named as a destination: “Plotris · plot grid”, the plain word quieter. */
+.module-plain { color: var(--muted); font-weight: 400; }
+/* An empty state's one dry line, above the plain instruction. */
+.dry-line { color: var(--fg-soft); font-style: italic; }
+/* ---------- Corkboard ---------- */
+.corkboard { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 1280px; margin: 0 auto; min-width: 0; }
+.cork-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.cork-hint, .cork-empty, .cork-empty-group { color: var(--muted); }
+.cork-group { display: flex; flex-direction: column; gap: 10px; padding: 10px; border: 1px dashed transparent; border-radius: var(--radius-lg); }
+.cork-group.drop-target { border-color: var(--accent); }
+.cork-group h3 { font-size: var(--text-lg); line-height: 1.3; overflow-wrap: anywhere; }
+.cork-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.cork-card { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.cork-card.dragging { z-index: 5; box-shadow: var(--shadow-pop); opacity: 0.9; }
+.cork-card.drop-target { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cork-card:has(.cork-menu) { z-index: 4; }
+.cork-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cork-number { font-size: var(--text-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
+.cork-status { font-size: var(--text-xs); padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-strong); white-space: nowrap; }
+.cork-title { font-weight: 600; font-size: var(--text-lg); line-height: 1.3; overflow-wrap: anywhere; }
+.cork-synopsis { font-size: var(--text-md); color: var(--fg-soft); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.cork-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: var(--text-sm); color: var(--muted); margin-top: auto; }
+.cork-card-actions { display: flex; align-items: center; gap: 8px; }
+.cork-handle { min-width: var(--control); padding: 0; cursor: grab; touch-action: none; }
+.cork-menu { position: absolute; right: 8px; bottom: 8px; transform: translateY(100%); display: flex; flex-direction: column; gap: 4px; min-width: 180px; max-width: calc(100vw - 48px); padding: 6px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-pop); }
+.cork-menu button { justify-content: flex-start; white-space: normal; text-align: left; }
+@media (max-width: 760px) {
+  .cork-grid { grid-template-columns: 1fr; }
+  .cork-group { padding: 6px 0; }
+}
+.view-pane { flex: 1; padding: 24px 20px; }
 .topbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .topbar-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .topbar-status { font-size: var(--text-sm); color: var(--muted); white-space: nowrap; }
@@ -444,6 +514,17 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .row-menu .muted { padding: 6px 10px; }
 .binder-row.dragging { opacity: 0.6; position: relative; z-index: 1; background: var(--surface); box-shadow: var(--shadow-pop); }
 .binder-row.drop-target { outline: 2px dashed var(--accent); outline-offset: -2px; }
+.bible { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 12px; border-top: 1px solid var(--border); }
+.bible-head { display: flex; flex-direction: column; gap: 2px; padding: 0 10px; }
+.bible h2 { font-size: var(--text-md); color: var(--fg); font-weight: 600; }
+.bible-tagline { font-size: var(--text-xs); font-style: italic; color: var(--muted); }
+.bible h3 { font-size: var(--text-xs); color: var(--muted); font-weight: 600; padding: 4px 10px 2px; }
+.bible-add { display: flex; flex-direction: column; gap: 4px; }
+.bible-add > button { min-height: 36px; padding: 0 10px; font-size: var(--text-sm); }
+.bible > .muted, .bible > .dry-line { padding: 0 10px; }
+.bible > .dry-line { font-size: var(--text-sm); }
+.bible-group { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bible .binder-row > a { flex: 1; min-width: 0; }
 .binder-total { margin-top: auto; padding: 0 10px; color: var(--muted); font-size: var(--text-sm); }
 
 /* Editor column: the manuscript measure */
@@ -470,6 +551,12 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .manuscript p { margin: 0 0 var(--gap); }
 .manuscript p.is-editor-empty:first-child::before { content: attr(data-placeholder); color: var(--muted); float: left; height: 0; pointer-events: none; }
 .empty-note { max-width: 620px; margin: 0 auto; padding: 24px 0; }
+
+/* Story bible entry editor */
+.bible-entry { display: flex; flex-direction: column; gap: 18px; max-width: 720px; margin: 0 auto; min-width: 0; }
+.bible-fields { display: flex; flex-direction: column; gap: 14px; }
+.bible-fields .help { font-size: var(--text-sm); margin: 0; }
+.bible-actions { display: flex; justify-content: flex-end; }
 
 /* Inspector (scene card) */
 .inspector {
@@ -625,6 +712,11 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
   .topbar-home { margin-left: -10px; padding: 0 10px; }
   .topbar-title { flex-basis: 0; }
   .topbar-actions { flex-basis: 100%; }
+  .view-tabs { flex-basis: 100%; order: 1; align-self: auto; }
+  .topbar-actions { order: 2; }
+  .view-tabs a { flex: 1 1 0; justify-content: center; padding: 0 6px; text-align: center; }
+  /* Three tabs share a phone's width: the plain word leaves the view, not the accessible name. */
+  .view-tabs .module-plain { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   .topbar-status, .topbar-status-action { margin-left: auto; }
 
   .panel-toggles {
@@ -762,3 +854,155 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
   .settings-page { padding: 20px 16px 40px; }
   .setting-options { flex-direction: column; align-self: stretch; }
 }
+
+/* ---------- Plot grid ---------- */
+.plot-grid { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 1280px; margin: 0 auto; min-width: 0; }
+.plot-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.plot-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.plot-template { display: flex; align-items: center; gap: 8px; font-size: var(--text-md); }
+.plot-template select { width: auto; }
+.plot-hint, .plot-empty { color: var(--muted); }
+.plot-scroll { position: relative; overflow: auto; max-height: max(360px, calc(100vh - 190px)); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); max-width: 100%; }
+.plot-grid.menu-open .plot-scroll { min-height: 240px; }
+.plot-table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: var(--text-sm); }
+.plot-table th, .plot-table td { border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); vertical-align: top; text-align: left; padding: 0; background: var(--surface); }
+.plot-table tr:last-child > * { border-bottom: 0; }
+.plot-table th:last-child, .plot-table td:last-child { border-right: 0; }
+.plot-table thead th { font-weight: 600; font-size: var(--text-sm); color: var(--fg-soft); background: var(--surface-sunk); padding: 8px 10px; }
+.plot-table thead th { position: sticky; top: 0; z-index: 3; }
+.plot-table thead th.plot-scene-head { z-index: 5; }
+.plot-scene-head, .plot-scene { position: sticky; left: 0; z-index: 2; width: 220px; min-width: 220px; max-width: 220px; box-shadow: 1px 0 0 var(--border); }
+.plot-scene { padding: 8px 10px; font-weight: 500; font-size: var(--text-md); overflow-wrap: anywhere; }
+.plot-num { color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.plot-beat-head, .plot-beat { min-width: 170px; width: 170px; }
+.plot-beat { padding: 6px; }
+.plot-beat select { font-size: var(--text-sm); min-height: var(--control); padding: 0 6px; }
+.plot-line-head { min-width: 180px; width: 180px; }
+.plot-line-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.plot-line-title { overflow-wrap: anywhere; }
+.plot-line-top input { min-height: var(--control); font-size: var(--text-sm); }
+.plot-line-menu { min-width: var(--control); min-height: var(--control); padding: 0; flex: none; }
+.plot-menu { position: absolute; z-index: 6; right: 4px; top: calc(100% - 4px); display: flex; flex-direction: column; gap: 4px; min-width: 170px; padding: 6px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-pop); font-weight: 500; }
+.plot-menu button { justify-content: flex-start; white-space: normal; text-align: left; }
+.plot-cell { min-width: 180px; width: 180px; }
+.plot-cell-btn { display: block; width: 100%; min-height: var(--control); height: 100%; padding: 8px 10px; border: 0; border-radius: 0; background: transparent; font-size: var(--text-sm); font-weight: 400; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; justify-content: flex-start; align-items: flex-start; overflow: hidden; scroll-margin: 64px 0 0 230px; }
+.plot-cell-text { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; width: 100%; }
+.plot-editor textarea { scroll-margin: 64px 0 0 230px; }
+.plot-cell-btn.empty { color: var(--muted); }
+.plot-cell-btn:focus-visible { outline-offset: -3px; }
+.plot-cell:has(.plot-editor) { min-width: 260px; }
+.plot-editor { display: flex; flex-direction: column; gap: 4px; padding: 6px; }
+.plot-editor textarea { font-size: var(--text-sm); min-height: 72px; resize: vertical; }
+.plot-note-hint { font-size: var(--text-xs); color: var(--muted); }
+.plot-note-error { font-size: var(--text-sm); color: var(--danger); }
+.plot-orphan { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: 520px; padding: 8px; border: 1px solid var(--danger); border-radius: var(--radius); background: var(--surface); }
+.plot-orphan-item { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; align-self: stretch; }
+.plot-orphan-item textarea { font-size: var(--text-sm); }
+@media (max-width: 760px) {
+  .plot-scene-head, .plot-scene { width: 130px; min-width: 130px; max-width: 130px; }
+  .plot-cell-btn, .plot-editor textarea { scroll-margin-left: 140px; }
+  .plot-grid { padding-left: 12px; padding-right: 12px; }
+}
+.plot-noticed { display: flex; flex-direction: column; gap: 6px; max-width: 70ch; }
+.plot-noticed h3 { font-size: var(--text-md); margin: 0; }
+.plot-noticed ul { display: flex; flex-direction: column; gap: 6px; list-style: none; padding: 0; margin: 0; }
+.plot-noticed li { padding: 8px 12px; background: var(--warn-bg); color: var(--warn-fg); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
+.plot-noticed a { color: inherit; text-decoration: underline; }
+/* A quiet stretch: a warn tint plus a diagonal hatch and a solid left edge, so colour is not the only signal. */
+.plot-table td.plot-gap {
+  background-color: var(--warn-bg);
+  background-image: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--warn-fg) 22%, transparent) 6px 7px);
+  box-shadow: inset 3px 0 0 var(--warn-fg);
+}
+.plot-gap .plot-cell-btn.empty { color: var(--warn-fg); }
+/* Forced colours drop backgrounds and shadows: a dashed outline keeps the mark. */
+@media (forced-colors: active) { .plot-table td.plot-gap { outline: 2px dashed CanvasText; outline-offset: -3px; } }
+
+/* ---------- Labels and the complete mark ---------- */
+/* A pill always carries the label's name, so colour is never the only signal. */
+.label-pills { display: inline-flex; flex-wrap: wrap; gap: 4px; vertical-align: middle; }
+.label-pill {
+  display: inline-block;
+  max-width: 14em;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+.label-teal { background: var(--label-teal-bg); color: var(--label-teal-fg); }
+.label-amber { background: var(--label-amber-bg); color: var(--label-amber-fg); }
+.label-red { background: var(--label-red-bg); color: var(--label-red-fg); }
+.label-blue { background: var(--label-blue-bg); color: var(--label-blue-fg); }
+.label-violet { background: var(--label-violet-bg); color: var(--label-violet-fg); }
+.label-grey { background: var(--label-grey-bg); color: var(--label-grey-fg); }
+.complete-mark { display: inline-flex; vertical-align: -2px; color: var(--accent); }
+
+/* Binder rows: the title gives way first, then the pills, so the row never grows sideways. */
+/* Only rows built with .row-title (scenes and chapters): story bible rows keep their plain ellipsis. */
+.binder-row > a:has(> .row-title), .binder-folder:has(> .row-title) { display: flex; align-items: center; gap: 6px; }
+/* Each pill shortens with its own ellipsis (its full name is in the row's name and its tooltip). */
+.row-title { flex: 0 1 auto; min-width: 4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.binder-row .label-pills { flex: 0 1 auto; min-width: 0; flex-wrap: nowrap; overflow: hidden; }
+.binder-row .label-pill { flex: 0 1 auto; min-width: 2.75em; max-width: 9em; }
+.binder-row .complete-mark { flex: none; }
+.binder-row.dimmed > a, .binder-row.dimmed > .binder-folder { color: var(--muted); font-weight: 400; }
+.binder-filter { display: flex; align-items: center; gap: 8px; padding: 0 10px; font-size: var(--text-sm); color: var(--fg-soft); }
+.binder-filter select { flex: 1; min-width: 0; min-height: 32px; }
+.row-hint {
+  display: block;
+  margin: 2px 0 4px 10px;
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--accent);
+  background: none;
+  border: 1px dashed var(--border-strong);
+}
+.row-hint:hover:not(:disabled) { color: var(--accent-strong); background: var(--hover); }
+
+/* Sections and note pages */
+.note-mark { display: inline-flex; vertical-align: -2px; color: var(--muted); }
+.binder-row .note-mark { flex: none; }
+.row-level { flex: none; font-size: var(--text-xs); color: var(--muted); }
+.binder-row .row-level::before { content: '· '; }
+.binder-reason { margin: 0; padding: 0 10px; font-size: var(--text-sm); color: var(--fg-soft); }
+.note-page-head { display: flex; flex-direction: column; gap: 4px; margin: 0 0 10px; }
+.note-page-head h2 { font-size: var(--text-xl); font-weight: 600; }
+.note-page-head .dry-line { font-size: var(--text-sm); }
+.note-page-note { color: var(--fg-soft); font-weight: 600; }
+.cork-section { font-size: var(--text-sm); color: var(--muted); overflow-wrap: anywhere; }
+
+/* Corkboard and plot grid */
+.cork-group h3 .label-pills { margin-left: 4px; }
+.cork-card > .label-pills { margin-top: -2px; }
+.plot-scene .label-pills { margin-top: 4px; display: flex; }
+
+/* The Labels… dialog, Manage labels and the scene card's labels */
+.label-choices, .label-rows, .card-labels ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.label-choice { display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; }
+.label-choice input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); }
+.label-choice .label-pill { font-size: var(--text-sm); line-height: 22px; max-width: 100%; }
+.label-note { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 6px 28px; font-size: var(--text-sm); color: var(--fg-soft); }
+.label-note input { min-height: 36px; padding: 0 8px; }
+.label-rows { gap: 10px; }
+.label-rows li { display: grid; grid-template-areas: 'swatch name colour remove'; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 8px; }
+.label-rows input { grid-area: name; min-width: 0; min-height: 36px; padding: 0 8px; }
+.label-rows select { grid-area: colour; min-height: 36px; }
+.label-rows button { grid-area: remove; min-height: 36px; padding: 0 12px; }
+.label-swatch { grid-area: swatch; width: 18px; height: 18px; border-radius: 50%; border: 2px solid currentColor; }
+@media (max-width: 520px) {
+  .label-rows li { grid-template-areas: 'swatch name name' '. colour remove'; grid-template-columns: auto 1fr auto; }
+}
+.label-manager { max-width: 480px; max-height: calc(100vh - 32px); overflow-y: auto; }
+.field-check label { display: flex; align-items: center; gap: 10px; min-height: 36px; font-weight: 500; }
+.field-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.card-labels { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.card-labels legend { padding: 0; margin-bottom: 6px; }
+.card-labels > button { align-self: flex-start; min-height: 36px; padding: 0 12px; }

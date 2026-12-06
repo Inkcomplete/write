@@ -176,6 +176,49 @@ describe('buildContext', () => {
     expect(b.scene).not.toBe(a.scene);
   });
 
+  it('stable is byte-identical when an entry the scene does not name is added, edited or removed', () => {
+    const mara: BibleEntry = { name: 'Mara', aliases: [], text: 'The ferrywoman.' };
+    const base = buildContext(input({ bible: [mara] }));
+    const others = [{ name: 'Thorne', aliases: ['the clerk'], text: 'First.' }];
+    expect(buildContext(input({ bible: [mara, ...others] })).stable).toEqual(base.stable);
+    expect(buildContext(input({ bible: [mara, { ...others[0]!, text: 'Edited.' }] })).stable).toEqual(base.stable);
+  });
+
+  it('a different set of named entries leaves the other-scenes block byte-identical', () => {
+    const bible: BibleEntry[] = [
+      { name: 'Mara', aliases: [], text: 'The ferrywoman.' },
+      { name: 'Joss', aliases: [], text: 'The clerk.' },
+    ];
+    const withBody = (extra: string) =>
+      input({ bible, scenes: input().scenes.map((s) => (s.meta.id === 's3' ? { ...s, body: extra } : s)) });
+    const a = buildContext(withBody('Mara.'));
+    const b = buildContext(withBody('Joss.'));
+    expect(a.stable).toHaveLength(2);
+    expect(b.stable[0]).toBe(a.stable[0]);
+    expect(b.stable[1]).not.toBe(a.stable[1]);
+  });
+
+  it('matches a name typed with a curly or a straight apostrophe, and its possessive', () => {
+    const bible: BibleEntry[] = [{ name: 'O\u2019Neil', aliases: [], text: 'The harbourmaster.' }];
+    for (const said of ["O'Neil came.", 'O\u2019Neil came.', 'It was O\u2019Neil\u2019s boat.']) {
+      const scenes = input().scenes.map((s) => (s.meta.id === 's3' ? { ...s, body: said } : s));
+      expect(joined(buildContext(input({ bible, scenes })))).toContain('The harbourmaster.');
+    }
+  });
+
+  it('keeps the named entries within the limit: nearest the end of the scene first, each whole or left out', () => {
+    const big = (n: number) => `Entry ${n}. ${'word '.repeat(2000)}`; // about 2,500 tokens each
+    const bible: BibleEntry[] = ['Ann', 'Ben', 'Cal', 'Dee'].map((name, i) => ({ name, aliases: [], text: big(i) }));
+    const scenes = input().scenes.map((s) => (s.meta.id === 's3' ? { ...s, body: 'Ann, Ben, Cal and Dee.' } : s));
+    const stable = buildContext(input({ bible, scenes })).stable.join('\n');
+    // 6,000 tokens fits two. Dee and Cal are mentioned last, so they stay.
+    expect(stable).toContain('## Dee');
+    expect(stable).toContain('## Cal');
+    expect(stable).not.toContain('## Ben');
+    expect(stable).not.toContain('## Ann');
+    expect(stable).toContain(big(3).trim()); // whole, not cut
+  });
+
   it('stable is the same whatever order the scenes and bible entries arrive in, and ignores dates, ids and unknown keys', () => {
     const bible: BibleEntry[] = [
       { name: 'Mara', aliases: ['the ferrywoman'], text: 'A.' },
@@ -264,5 +307,40 @@ describe('sceneNumbers', () => {
       { position: 4, id: 's4', title: 'Title s4' },
     ]);
     expect(estimateWholeBook({ ...input(), scenes }).volatile).toContain('## Scene 3: Crossing');
+  });
+});
+
+describe('note pages are not manuscript', () => {
+  const note = (): ContextInput => {
+    const base = input();
+    return {
+      ...base,
+      manifest: { binder: [{ id: 'n1', type: 'scene' }, ...binder] },
+      scenes: [{ meta: meta('n1', { page: 'note', title: 'Secret plan', synopsis: 'Plan syn', facts: ['Plan fact'] }), body: 'NOTE BODY' }, ...base.scenes],
+    };
+  };
+
+  it('are left out of the other scenes, and use up no scene number', () => {
+    const r = buildContext(note());
+    expect(joined(r)).not.toContain('Secret plan');
+    expect(joined(r)).not.toContain('Plan fact');
+    expect(joined(r)).toContain('## Scene 1: Title s1');
+    expect(r).toEqual(buildContext(input()));
+  });
+
+  it('are left out of the whole-book check and its size', () => {
+    const r = estimateWholeBook(note());
+    expect(r.volatile).not.toContain('NOTE BODY');
+    expect(r.volatile).not.toContain('Secret plan');
+    expect(r).toEqual(estimateWholeBook(input()));
+  });
+
+  it('are not numbered in the list that maps a finding to its scene', () => {
+    expect(sceneNumbers(note()).map((x) => x.id)).toEqual(['s1', 's2', 's3', 's4']);
+    expect(sceneNumbers(note())[0]!.position).toBe(1);
+  });
+
+  it('a note page cannot be the scene being written', () => {
+    expect(() => buildContext({ ...note(), currentSceneId: 'n1' })).toThrow();
   });
 });

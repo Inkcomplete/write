@@ -1,9 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addScene, freshStore, openApp, findEditor, typeAtEnd } from './testing';
 import { parseHash } from './router';
+import { useProject } from './useProject';
+import { scheduleSave } from './autosave';
 import { serializeSceneFile, parseSceneFile } from '../project/sceneFile';
+import { parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { linkProject } from '../sync/syncEngine';
 import { requestSync, startSync, useSyncStatus, whenSyncIdle } from '../sync/syncScheduler';
 import { setProviders } from '../storage/providers';
@@ -93,6 +96,36 @@ describe('conflict screen', () => {
     expect(await store.listConflicts(pid)).toEqual([]);
     expect((await store.readScene(pid, sceneId)).body).toBe('The river dropped.\n\nShe waited.\n\nNight came.');
     expect(screen.getByText('Kept this device’s version of “Low water”. The other device’s version is kept in the trash.')).toBeVisible();
+  });
+
+  it('a choice is refused while the scene’s last typing could not be saved, and nothing changes', async () => {
+    await conflict('Other words.');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const write = vi.spyOn(store, 'writeScene').mockRejectedValue(new Error('disk full'));
+    const { meta } = await store.readScene(pid, sceneId);
+    scheduleSave({ projectId: pid, meta, body: 'The river dropped.\n\nShe waited.\n\nNight came. Typed just now.' });
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Low water' });
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep other device' }));
+    expect(
+      await screen.findByText('Nothing was changed for “Low water”: its last changes could not be saved on this device yet. Try again once they are saved.'),
+    ).toBeVisible();
+    expect(await store.listConflicts(pid)).toHaveLength(1);
+    expect((await store.readScene(pid, sceneId)).body).toBe('The river dropped.\n\nShe waited.\n\nNight came.');
+    expect((await store.listFiles(pid)).filter((f) => f.path.startsWith('trash/'))).toEqual([]);
+    // Once the typing is saved, the card shows it, and the choice keeps it in the trash.
+    write.mockRestore();
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep other device' }));
+    expect(await screen.findByText('This scene changed while you were looking. Check it again.')).toBeVisible();
+    expect(screen.queryByText(/Nothing was changed for/)).toBeNull();
+    const again = await screen.findByRole('article', { name: 'Low water' });
+    expect(within(again).getByText(/Typed just now\./)).toBeVisible();
+    await userEvent.click(within(again).getByRole('button', { name: 'Keep other device' }));
+    await screen.findByText('Nothing needs your attention.');
+    expect((await store.readScene(pid, sceneId)).body).toBe('Other words.');
+    const trash = (await store.listFiles(pid)).filter((f) => f.path.startsWith('trash/'));
+    expect(trash.map((f) => parseSceneFile(f.text).body)).toEqual(['The river dropped.\n\nShe waited.\n\nNight came. Typed just now.']);
+    vi.restoreAllMocks();
   });
 
   it('"Keep other device" resolves as remote; opening the scene shows that text', async () => {
@@ -277,6 +310,70 @@ describe('conflict screen', () => {
     expect(within(list).queryByText(/Synopsis/)).toBeNull();
   });
 
+  it('lists labels and the complete mark when they differ, by label name', async () => {
+    const local = (await store.syncSnapshot(pid)).files.find((f) => f.path === scenePath(sceneId))!;
+    const { meta, body } = parseSceneFile(local.text);
+    await store.recordConflict(pid, scenePath(sceneId), serializeSceneFile({ ...meta, labels: ['rework', 'needs-review', 'unknown-id'], done: true }, body), 'rev-1');
+    openApp(`#/p/${pid}/conflicts`);
+    const scene = await screen.findByRole('article', { name: 'Low water' });
+    const list = within(scene).getByRole('list', { name: 'Details that differ' });
+    expect(list).toHaveTextContent('Labels: (empty) on this device, “Rework, Needs review” on the other device.');
+    expect(list).toHaveTextContent('Complete: “No” on this device, “Yes” on the other device.');
+  });
+
+  it('lists the page kind when one device made the scene a note page', async () => {
+    const local = (await store.syncSnapshot(pid)).files.find((f) => f.path === scenePath(sceneId))!;
+    const { meta, body } = parseSceneFile(local.text);
+    await store.recordConflict(pid, scenePath(sceneId), serializeSceneFile({ ...meta, page: 'note' }, body), 'rev-1');
+    openApp(`#/p/${pid}/conflicts`);
+    const scene = await screen.findByRole('article', { name: 'Low water' });
+    const list = within(scene).getByRole('list', { name: 'Details that differ' });
+    expect(list).toHaveTextContent('Page: “Scene” on this device, “Note page” on the other device.');
+  });
+
+  describe('a scene against a note page', () => {
+    /** This device has the scene (or the note page, with `localNote`); the other device has the other kind and other words. */
+    async function kindConflict(localNote: boolean) {
+      if (localNote) await store.setPageKind(pid, sceneId, 'note');
+      const local = (await store.syncSnapshot(pid)).files.find((f) => f.path === scenePath(sceneId))!;
+      const { meta } = parseSceneFile(local.text);
+      const remote = serializeSceneFile({ ...meta, page: localNote ? undefined : 'note', updated: '2026-03-02T12:00:00.000Z' }, 'Other words.');
+      await store.recordConflict(pid, scenePath(sceneId), remote, 'rev-1');
+      openApp(`#/p/${pid}/conflicts`);
+      return await screen.findByRole('article', { name: 'Low water' });
+    }
+    const trashCopies = async () =>
+      (await store.listFiles(pid)).filter((f) => f.path.startsWith('trash/')).map((f) => parseSceneFile(f.text));
+
+    it('Keep other device makes the scene a note page, and the replaced scene goes to the trash as a scene', async () => {
+      const scene = await kindConflict(false);
+      await userEvent.click(within(scene).getByRole('button', { name: 'Keep other device' }));
+      await screen.findByText('Nothing needs your attention.');
+      const kept = await store.readScene(pid, sceneId);
+      expect(kept.meta.page).toBe('note');
+      expect(kept.body).toBe('Other words.');
+      const copies = await trashCopies();
+      expect(copies.map((c) => [c.body, c.meta.page])).toContainEqual(['The river dropped.\n\nShe waited.\n\nNight came.', undefined]);
+    });
+
+    it('Keep this device keeps the note page, and the other device’s scene goes to the trash as a scene', async () => {
+      const scene = await kindConflict(true);
+      await userEvent.click(within(scene).getByRole('button', { name: 'Keep this device' }));
+      await screen.findByText('Nothing needs your attention.');
+      expect((await store.readScene(pid, sceneId)).meta.page).toBe('note');
+      expect((await store.readScene(pid, sceneId)).body).toBe('The river dropped.\n\nShe waited.\n\nNight came.');
+      expect((await trashCopies()).map((c) => [c.body, c.meta.page])).toContainEqual(['Other words.', undefined]);
+    });
+
+    it('Keep both adds the other device’s copy with its own kind, and keeps this one', async () => {
+      const scene = await kindConflict(false);
+      await userEvent.click(within(scene).getByRole('button', { name: 'Keep both' }));
+      await screen.findByText('Nothing needs your attention.');
+      const rows = await store.sceneIndex(pid);
+      expect(rows.map((r) => [r.title, r.page]).sort()).toEqual([['Low water (other device)', 'note'], ['Low water', 'text']]);
+    });
+  });
+
   it('does not claim a trash copy for a trashed scene whose two texts are identical', async () => {
     await store.trash(pid, sceneId);
     const path = `trash/${sceneId}.md`;
@@ -318,5 +415,113 @@ describe('with a linked book', () => {
     await whenSyncIdle();
     expect(useSyncStatus.getState().state).toBe('saved');
     expect((await provider.read(ref, scenePath(sceneId))).text).toContain('My words.');
+  });
+});
+
+describe('conflict screen for story bible entries', () => {
+  /** An entry here with an edit from the other device recorded against it; the scene has no conflict. */
+  async function entryConflict(title = 'Mara') {
+    const entry = await store.createBibleEntry(pid, 'character', title);
+    await store.writeBibleEntry(pid, { ...entry, aliases: ['Mar'] }, 'Keeps the lighthouse.\n\nTall.');
+    const path = `bible/${entry.id}.md`;
+    const remote = serializeBibleFile({ ...entry, type: 'place', aliases: ['Mar', 'The Ferrywoman'], updated: '2026-03-02T12:00:00.000Z' }, 'Keeps the ferry.\n\nTall.');
+    await store.recordConflict(pid, path, remote, 'rev-1');
+    return { entry, path, remote };
+  }
+
+  it('shows the entry’s title, its fields that differ, and no “Keep both”', async () => {
+    await entryConflict();
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Mara' });
+    expect(screen.getByText('These story bible entries were changed on this device and on another. Nothing has been lost: choose which text to keep.')).toBeVisible();
+    expect(within(card).getByText('Keeps the lighthouse.')).toBeVisible();
+    expect(within(card).getByText('Keeps the ferry.')).toBeVisible();
+    expect(within(card).queryByText(/^id:|type:|aliases:/)).toBeNull();
+    const list = within(card).getByRole('list', { name: 'Details that differ' });
+    expect(list).toHaveTextContent('Type: “Character” on this device, “Place” on the other device.');
+    expect(list).toHaveTextContent('Also called: “Mar” on this device, “Mar, The Ferrywoman” on the other device.');
+    expect(within(list).queryByText(/Title|Status/)).toBeNull();
+    expect(within(card).getByText('“Keep this device” and “Keep other device” keep the version you do not choose in the trash.')).toBeVisible();
+    expect(within(card).queryByRole('button', { name: 'Keep both' })).toBeNull();
+    expect(within(card).getByRole('button', { name: 'Keep this device' })).toBeVisible();
+  });
+
+  it('“Keep other device” takes the other text and keeps this device’s in the trash as an entry', async () => {
+    const { entry, remote, path } = await entryConflict();
+    const local = (await store.syncSnapshot(pid)).files.find((f) => f.path === path)!.text;
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Mara' });
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep other device' }));
+    expect(await screen.findByText('Kept the other device’s version of “Mara”. This device’s version is kept in the trash.')).toBeVisible();
+    expect((await store.syncSnapshot(pid)).files.find((f) => f.path === path)!.text).toBe(remote);
+    const copy = (await store.syncSnapshot(pid)).files.find((f) => f.path.startsWith('trash/'))!;
+    expect(parseBibleFile(copy.text)).toMatchObject({ meta: { title: 'Mara (this device)', type: 'character' }, body: parseBibleFile(local).body });
+    expect((await store.bibleIndex(pid)).map((e) => e.id)).toEqual([entry.id]);
+  });
+
+  it('after “Keep other device” the open entry shows the chosen text, so no stale text is written back', async () => {
+    const { entry } = await entryConflict();
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Mara' });
+    await act(() => useProject.getState().openBibleEntry(entry.id));
+    expect(useProject.getState().bibleEntry?.body).toBe('Keeps the lighthouse.\n\nTall.');
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep other device' }));
+    await screen.findByText('Nothing needs your attention.');
+    expect(useProject.getState().bibleEntry).toMatchObject({ meta: { id: entry.id, type: 'place' }, body: 'Keeps the ferry.\n\nTall.' });
+  });
+
+  it('words typed into an entry just before are shown, and “Keep other device” keeps them in the trash, never over the choice', async () => {
+    const { entry, path, remote } = await entryConflict();
+    const stored = await store.readBibleEntry(pid, entry.id);
+    scheduleSave({ kind: 'bible', projectId: pid, meta: stored.meta, body: 'Keeps the lighthouse.\n\nTall. Typed just now.' });
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Mara' });
+    expect(within(card).getByText(/Typed just now\./)).toBeVisible();
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep other device' }));
+    await screen.findByText('Nothing needs your attention.');
+    await new Promise((r) => setTimeout(r, 700)); // past the autosave delay: nothing late lands
+    expect((await store.syncSnapshot(pid)).files.find((f) => f.path === path)!.text).toBe(remote);
+    const trash = (await store.listFiles(pid)).filter((f) => f.path.startsWith('trash/'));
+    expect(trash.map((f) => parseBibleFile(f.text).body.includes('Typed just now.'))).toEqual([true]);
+  });
+
+  it('an entry with no title is called “Untitled entry”', async () => {
+    await entryConflict('');
+    openApp(`#/p/${pid}/conflicts`);
+    expect(await screen.findByRole('article', { name: 'Untitled entry' })).toBeVisible();
+  });
+
+  it('an entry removed on this device says so; “Keep it removed” keeps the other version in the trash', async () => {
+    const { entry } = await entryConflict();
+    await store.trashBibleEntry(pid, entry.id);
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Mara' });
+    expect(within(card).getByText('This entry was removed on this device. “Keep it removed” keeps the other device’s version in the trash.')).toBeVisible();
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep it removed' }));
+    expect(await screen.findByText('Kept “Mara” removed. The other device’s version is kept in the trash, titled “Mara (other device)”.')).toBeVisible();
+    const titles = (await store.syncSnapshot(pid)).files.filter((f) => f.path.startsWith('trash/')).map((f) => parseBibleFile(f.text).meta);
+    expect(titles).toEqual(expect.arrayContaining([expect.objectContaining({ title: 'Mara (other device)', type: 'place' })]));
+  });
+
+  it('an entry in the trash says so, and offers two choices', async () => {
+    const { entry, path } = await entryConflict();
+    await store.clearConflict(pid, path);
+    await store.trashBibleEntry(pid, entry.id);
+    const trashPath = `trash/${entry.id}.md`;
+    await store.recordConflict(pid, trashPath, serializeBibleFile({ ...entry, title: 'Mara' }, 'Trashed elsewhere with more.'), 'rev-9');
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Mara' });
+    expect(within(card).getByText(/^This entry is in the trash\. Both versions stay in the trash/)).toBeVisible();
+    expect(within(card).queryByRole('button', { name: 'Keep both' })).toBeNull();
+  });
+
+  it('with a scene and an entry, the lead names both', async () => {
+    await entryConflict();
+    await conflict('Other words.');
+    openApp(`#/p/${pid}/conflicts`);
+    expect(
+      await screen.findByText('These scenes and story bible entries were changed on this device and on another. Nothing has been lost: choose which text to keep.'),
+    ).toBeVisible();
+    expect(within(screen.getByRole('article', { name: 'Low water' })).getByRole('button', { name: 'Keep both' })).toBeVisible();
   });
 });

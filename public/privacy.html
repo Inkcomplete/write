@@ -64,7 +64,7 @@
 <main>
 <article>
 <h1>Privacy</h1>
-<p class="tagline">Inkcomplete. Every book starts unfinished.</p>
+<p class="tagline">Inkcomplete. Novel excuses for not finishing.</p>
 
 <p class="lead">Your books are stored in your own storage and nowhere else: in your browser on this device, in a folder on your computer, or in your own Google Drive or OneDrive. Inkcomplete has no server, so nobody but you has access to them.</p>
 
@@ -101,12 +101,13 @@
 <p>Only once you have saved a Claude API key, and only for an assistant feature you have switched on, in a book where the assistant is not turned off, and while you are online. Typo fixes, continuations and notes are asked for only while the page is visible; a question or a whole-book check you started carries on if you switch to another tab. Your browser then talks directly to Anthropic at <code>api.anthropic.com</code>, with your key. Nothing passes through a server of ours, because there is none. Anthropic handles what it receives under its own terms and privacy policy; it may keep it for a time under those terms, so check them before sending anything private. You are billed by Anthropic, not by Inkcomplete.</p>
 <p>What is sent, and when:</p>
 <ul>
-  <li><strong>Typo fixes.</strong> After you pause in a paragraph: that paragraph, with a little of the paragraphs on either side for context.</li>
-  <li><strong>Continuing a sentence.</strong> After you pause at the end of your text, or when you ask: the scene so far and its title, with short notes on your other scenes (their titles, their synopses and the facts kept on their cards).</li>
-  <li><strong>Notes on a scene.</strong> After the scene has changed and been still for a while, or when you choose <em>Check this scene</em>: the open scene with its title and synopsis, short notes on your other scenes, and the scene's own list of facts.</li>
-  <li><strong>Ask Claude.</strong> When you press Ask: your question, the open scene, short notes on your other scenes, and the earlier questions and answers in this book from this session.</li>
-  <li><strong>Check the whole book.</strong> Only after you have seen the estimated size and price and chosen <em>Send the whole book</em>: the whole book, with every scene's title and synopsis. Nothing from the book is sent before that. (Right after you confirm, the exact size is asked from Anthropic.)</li>
+  <li><strong>Typo fixes.</strong> After you pause in a paragraph: that paragraph, with a little of the paragraphs on either side for context. The story bible is not sent with a typo fix; its names are only used here, in your browser, to keep a fix from changing them.</li>
+  <li><strong>Continuing a sentence.</strong> After you pause at the end of your text, or when you ask: the scene so far and its title, with short notes on your other scenes (their titles, their synopses and the facts kept on their cards), and the story bible entries (title, other names and text) whose title or other name appears in the scene (up to about 6,000 tokens of them; an entry larger than that on its own is not sent).</li>
+  <li><strong>Notes on a scene.</strong> After the scene has changed and been still for a while, or when you choose <em>Check this scene</em>: the open scene with its title and synopsis, short notes on your other scenes, the story bible entries whose title or other name appears in the scene (up to about 6,000 tokens of them; an entry larger than that on its own is not sent), and the scene's own list of facts.</li>
+  <li><strong>Ask Claude.</strong> When you press Ask: your question, the open scene, short notes on your other scenes, the story bible entries whose title or other name appears in the scene (up to about 6,000 tokens of them; an entry larger than that on its own is not sent), and the earlier questions and answers in this book from this session.</li>
+  <li><strong>Check the whole book.</strong> Only after you have seen the estimated size and price and chosen <em>Send the whole book</em>: the whole book, with every scene's title and synopsis, and every entry of the story bible. Nothing from the book is sent before that. (Right after you confirm, the exact size is asked from Anthropic.)</li>
 </ul>
+<p>Note pages are never sent. They are left out of the short notes on other scenes and out of the whole-book check, and the assistant is switched off while a note page is open. Labels, complete marks, the plot grid and the corkboard are not sent either. One exception to keep in mind: an older version of Inkcomplete, still open on another device or in another tab, does not know note pages, treats them as ordinary scenes and can send them. Reload Inkcomplete on every device after an update.</p>
 <p>Your answers from Claude are shown on screen and are not stored: notes, answers and findings are gone when you leave the scene or close the tab. Anything the assistant changes in your text (a fix, a continuation you accept, a note you apply) is an ordinary edit of your book. Inkcomplete itself keeps no copy of what was sent.</p>
 
 <h2>Your Claude API key</h2>

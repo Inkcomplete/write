@@ -1,13 +1,29 @@
 import { create } from 'zustand';
 import { getStore } from './store';
-import { NotFoundError, StorageUnavailableError } from '../store/projectStore';
+import { CellTooLongError, NotFoundError, PlotLineNotFoundError, SceneNotFoundError, StorageUnavailableError } from '../store/projectStore';
 import type { SceneIndexEntry } from '../store/projectStore';
-import { findNode, moveNode } from '../project/binder';
-import type { BinderNode, FolderLevel, Manifest, SceneMeta } from '../project/types';
+import { UNTITLED_NOTE, findNode, moveNode } from '../project/binder';
+import { dropTarget, notePageIds } from '../project/corkboard';
+import type { BibleMeta, BibleType, BinderNode, FolderLevel, LabelColour, Manifest, PageKind, SceneMeta } from '../project/types';
+import { editOpenScene, flushPendingSave, hasPendingSave, onSaved } from './autosave';
+import { defaultEntryTitle } from './bibleLabels';
 import { requestSync } from '../sync/syncScheduler';
+import type { BeatTemplate } from '../project/beats';
+
+/**
+ * How a plot grid change went: saved (or nothing to change), its plot line or scene is no longer
+ * in the book (removed by another tab or a sync), the note is too long (MAX_CELL_LENGTH), or it
+ * failed unexpectedly (the view shows its failed state).
+ */
+export type PlotSaveResult = 'saved' | 'line-gone' | 'scene-gone' | 'too-long' | 'failed';
 
 export interface OpenScene {
   meta: SceneMeta;
+  body: string;
+}
+
+export interface OpenBibleEntry {
+  meta: BibleMeta;
   body: string;
 }
 
@@ -17,8 +33,21 @@ export interface ProjectState {
   failed: boolean;
   manifest: Manifest | null;
   index: SceneIndexEntry[];
+  /** The story bible index (every entry, sorted by type then title). */
+  bible: BibleMeta[];
   openSceneId: string | null;
   scene: OpenScene | null;
+  /**
+   * The story bible entry open in the editor, kept apart from the open scene. The view opens
+   * one or the other from the route: it calls openScene(null) for an entry and
+   * openBibleEntry(null) for a scene.
+   */
+  openBibleId: string | null;
+  bibleEntry: OpenBibleEntry | null;
+  /** The entry the view tried to open and found gone (no file, or removed by sync); null otherwise. */
+  bibleMissing: string | null;
+  /** A change the writer asked for that was not made, in a plain sentence (shown until the next one works). */
+  notice: string | null;
   // Actions never reject: an unexpected failure sets `failed` (or status 'error'
   // for load) and the actions that return an id resolve to null.
   load(projectId: string): Promise<void>;
@@ -31,10 +60,32 @@ export interface ProjectState {
   /** Closes the open scene, if it is still open (sync removed its file). */
   closeScene(projectId: string, sceneId: string): void;
   openScene(id: string | null): Promise<void>;
-  addScene(parentId: string | null): Promise<string | null>;
+  /** Reads a story bible entry into `bibleEntry` (null closes it); an entry with no file opens as nothing. */
+  openBibleEntry(id: string | null): Promise<void>;
+  /** As showPulledScene, for the open story bible entry. */
+  showPulledBibleEntry(projectId: string, id: string, entry: OpenBibleEntry): void;
+  /** As closeScene, for the open story bible entry. */
+  closeBibleEntry(projectId: string, id: string): void;
+  /** Creates “Untitled <type>” in the story bible; resolves its id (null on failure). */
+  addBibleEntry(type: BibleType): Promise<string | null>;
+  /**
+   * Moves an entry to the trash and closes it if it is open; resolves false (and changes nothing
+   * on screen) when the trash failed. The caller flushes pending saves
+   * first, so the trashed copy holds the newest words.
+   */
+  trashBibleEntry(id: string): Promise<boolean>;
+  /** A new scene, or (page 'note') a note page titled “Untitled note”. */
+  addScene(parentId: string | null, page?: PageKind): Promise<string | null>;
   addFolder(parentId: string | null, level: FolderLevel): Promise<string | null>;
   renameFolder(id: string, title: string): Promise<void>;
   move(id: string, parentId: string | null, index: number): Promise<void>;
+  /**
+   * The corkboard's move: as `move`, but the place is worked out from the binder as it is when the
+   * write happens (before scene `beforeSceneId`, or the end of the group), not from an index read
+   * earlier. Resolves 'moved' when the binder changed, 'unchanged' when nothing needed to move (it
+   * was already there, or the scene or group is gone), and 'failed' when the write failed.
+   */
+  placeScene(id: string, groupFolderId: string | null, beforeSceneId: string | null): Promise<'moved' | 'unchanged' | 'failed'>;
   trash(id: string): Promise<void>;
   /**
    * Writes a scene into `projectId` (default: the loaded project). Resolves
@@ -42,6 +93,41 @@ export interface ProjectState {
    * rejects on any other write failure.
    */
   saveScene(meta: SceneMeta, body: string, projectId?: string): Promise<boolean>;
+  /** As saveScene, for a story bible entry. */
+  saveBibleEntry(meta: BibleMeta, body: string, projectId?: string): Promise<boolean>;
+  // Plot grid. Each runs one store read-modify-write, asks for a sync if it wrote, and refreshes the manifest.
+  /** Appends a plot line (an empty title becomes “Plot line N”); resolves its id (null on failure). */
+  addPlotLine(title?: string): Promise<string | null>;
+  /** Renames a plot line; an empty title, or a line that is gone (another tab or a sync), is left alone. */
+  renamePlotLine(id: string, title: string): Promise<void>;
+  movePlotLine(id: string, toIndex: number): Promise<void>;
+  /** Removes a plot line and all its cells. */
+  removePlotLine(id: string): Promise<void>;
+  /**
+   * Sets a cell (trimmed; empty removes it). Anything but 'saved' changed nothing: the UI keeps
+   * the typed text and says why (I3).
+   */
+  setCell(sceneId: string, plotLineId: string, text: string): Promise<PlotSaveResult>;
+  setBeatTemplate(id: BeatTemplate['id'] | null): Promise<void>;
+  /** Sets a scene's beat (null clears it). Resolves false when the scene is no longer in the binder. */
+  setBeat(sceneId: string, beatId: string | null): Promise<boolean>;
+  // Labels and complete marks. A label list or folder change is one project.json read-modify-write;
+  // a scene's marks go through its draft when it is open in the editor (F43), else its pending
+  // save is written first and then its file. Each asks for a sync if it wrote, and refreshes.
+  /** Adds a label (an empty title becomes “New label”); resolves its id (null on failure). */
+  addLabel(title?: string, colour?: LabelColour): Promise<string | null>;
+  renameLabel(id: string, title: string): Promise<void>;
+  setLabelColour(id: string, colour: LabelColour): Promise<void>;
+  /** Deletes a label and takes it off every chapter. */
+  removeLabel(id: string): Promise<void>;
+  /** Puts a label on a chapter or scene, or takes it off. Resolves false when the chapter or scene is gone. */
+  setLabel(nodeId: string, labelId: string, on: boolean): Promise<boolean>;
+  /** Marks a chapter or scene complete or not. Resolves false when it is gone. */
+  setDone(nodeId: string, done: boolean): Promise<boolean>;
+  /** Turns a scene into a note page or back. False when it is gone. The text is never touched. */
+  setPageKind(nodeId: string, page: PageKind): Promise<boolean>;
+  /** Sets the note for a label on a chapter (empty removes it). Resolves false when the chapter is gone. */
+  setFolderLabelNote(folderId: string, labelId: string, text: string): Promise<boolean>;
 }
 
 const initial = {
@@ -49,13 +135,19 @@ const initial = {
   failed: false,
   manifest: null,
   index: [],
+  bible: [],
   openSceneId: null,
   scene: null,
+  openBibleId: null,
+  bibleEntry: null,
+  bibleMissing: null,
+  notice: null,
 };
 
 let loadToken = 0;
 let refreshToken = 0;
 let openToken = 0;
+let openBibleToken = 0;
 
 export const useProject = create<ProjectState>()((set, get) => {
   const pid = (): string => {
@@ -72,8 +164,12 @@ export const useProject = create<ProjectState>()((set, get) => {
     if (get().manifest?.id !== projectId) return;
     const token = ++refreshToken;
     const store = getStore();
-    const [manifest, index] = await Promise.all([store.loadManifest(projectId), store.sceneIndex(projectId)]);
-    if (token === refreshToken && get().manifest?.id === projectId) set({ manifest, index });
+    const [manifest, index, bible] = await Promise.all([
+      store.loadManifest(projectId),
+      store.sceneIndex(projectId),
+      store.bibleIndex(projectId),
+    ]);
+    if (token === refreshToken && get().manifest?.id === projectId) set({ manifest, index, bible });
   };
 
   /** The store changed here: a linked book pushes it once the writer pauses. */
@@ -81,6 +177,94 @@ export const useProject = create<ProjectState>()((set, get) => {
 
   const isOpen = (projectId: string, sceneId: string) =>
     get().manifest?.id === projectId && get().openSceneId === sceneId;
+  const isBibleOpen = (projectId: string, id: string) => get().manifest?.id === projectId && get().openBibleId === id;
+  const same = (a: { meta: object; body: string } | null, b: { meta: object; body: string }) =>
+    !!a && a.body === b.body && JSON.stringify(a.meta) === JSON.stringify(b.meta);
+
+  /**
+   * Runs a store change to the loaded book's manifest (resolving whether it wrote), asks for a
+   * sync only if it wrote, and refreshes. An unexpected failure is shown, not thrown.
+   */
+  const changeBook = async (change: (projectId: string) => Promise<boolean>): Promise<PlotSaveResult> =>
+    (await guard(async (): Promise<PlotSaveResult> => {
+      const projectId = pid();
+      let result: PlotSaveResult = 'saved';
+      try {
+        if (await change(projectId)) changed();
+      } catch (e) {
+        if (e instanceof PlotLineNotFoundError) result = 'line-gone';
+        else if (e instanceof SceneNotFoundError) result = 'scene-gone';
+        else if (e instanceof CellTooLongError) result = 'too-long';
+        else throw e;
+      }
+      await refresh(projectId);
+      return result;
+    })) ?? 'failed';
+
+  /** A mark on a chapter or scene: false when it is gone (another tab or a sync); other failures are shown. */
+  const mark = async (change: (projectId: string) => Promise<boolean>): Promise<boolean> =>
+    (await guard(async () => {
+      const projectId = pid();
+      let found = true;
+      try {
+        if (await change(projectId)) changed();
+      } catch (e) {
+        if (!(e instanceof NotFoundError)) throw e;
+        found = false;
+      }
+      await refresh(projectId);
+      return found;
+    })) ?? false;
+
+  /** The scene whose mark was refused, so its notice clears when that scene is marked or saved. */
+  let refused: { projectId: string; nodeId: string } | null = null;
+  const clearRefused = (projectId: string, nodeId: string) => {
+    if (refused?.projectId !== projectId || refused.nodeId !== nodeId) return;
+    refused = null;
+    set({ notice: null });
+  };
+  let watchingSaves = false;
+  const watchSaves = () => {
+    if (watchingSaves) return;
+    watchingSaves = true; // registered on first use: autosave and this store import each other
+    onSaved((projectId, id) => {
+      if (!hasPendingSave(projectId, id)) clearRefused(projectId, id);
+    });
+  };
+
+  /** A scene's marks: through the open scene's draft if it is open (F43), else after its pending save lands. */
+  const markScene = async (
+    nodeId: string,
+    draftChange: (meta: SceneMeta) => Partial<SceneMeta> | null,
+    storeChange: (projectId: string) => Promise<boolean>,
+  ): Promise<boolean> => {
+    const projectId = get().manifest?.id;
+    if (projectId && editOpenScene(projectId, nodeId, draftChange)) {
+      await flushPendingSave(); // the binder shows it now, not after the autosave delay
+      if (!hasPendingSave(projectId, nodeId)) clearRefused(projectId, nodeId);
+      return true;
+    }
+    await flushPendingSave();
+    if (projectId && hasPendingSave(projectId, nodeId)) {
+      // Its last changes keep failing to save: a mark written now would be overwritten when they land.
+      const title = get().index.find((e) => e.id === nodeId)?.title || 'Untitled scene';
+      refused = { projectId, nodeId };
+      watchSaves();
+      set({ notice: `“${title}” was not marked: its last changes could not be saved on this device yet. Try again once they are saved.` });
+      return false;
+    }
+    const done = await mark(storeChange);
+    if (!done || !projectId) return done;
+    clearRefused(projectId, nodeId);
+    // The scene may be opening, from a read made before this mark: give the editor the marked card.
+    if (get().openSceneId === nodeId && !editOpenScene(projectId, nodeId, draftChange)) {
+      const scene = await guard(() => getStore().readScene(projectId, nodeId));
+      if (scene && !editOpenScene(projectId, nodeId, draftChange) && !hasPendingSave(projectId, nodeId)) {
+        get().showPulledScene(projectId, nodeId, scene);
+      }
+    }
+    return true;
+  };
 
   /** Runs an action; an unexpected failure is shown rather than thrown. */
   const guard = async <T>(action: () => Promise<T>): Promise<T | null> => {
@@ -102,8 +286,12 @@ export const useProject = create<ProjectState>()((set, get) => {
       const store = getStore();
       try {
         await store.open();
-        const [manifest, index] = await Promise.all([store.loadManifest(projectId), store.sceneIndex(projectId)]);
-        if (token === loadToken) set({ status: 'ready', manifest, index });
+        const [manifest, index, bible] = await Promise.all([
+          store.loadManifest(projectId),
+          store.sceneIndex(projectId),
+          store.bibleIndex(projectId),
+        ]);
+        if (token === loadToken) set({ status: 'ready', manifest, index, bible });
       } catch (e) {
         if (token !== loadToken) return;
         if (e instanceof StorageUnavailableError) set({ status: 'storage-unavailable' });
@@ -158,10 +346,68 @@ export const useProject = create<ProjectState>()((set, get) => {
       }
     },
 
-    addScene(parentId) {
+    showPulledBibleEntry(projectId, id, entry) {
+      if (!isBibleOpen(projectId, id) || same(get().bibleEntry, entry)) return;
+      openBibleToken++; // a read still in flight must not put the older text back
+      set({ bibleEntry: entry });
+    },
+
+    closeBibleEntry(projectId, id) {
+      if (isBibleOpen(projectId, id)) {
+        openBibleToken++;
+        set({ openBibleId: null, bibleEntry: null, bibleMissing: id });
+      }
+    },
+
+    async openBibleEntry(id) {
+      const token = ++openBibleToken;
+      set({ openBibleId: id, bibleEntry: null, bibleMissing: null });
+      if (id === null) return;
+      const projectId = get().manifest?.id;
+      if (!projectId) return;
+      try {
+        const bibleEntry = await getStore().readBibleEntry(projectId, id);
+        if (token === openBibleToken) set({ bibleEntry });
+      } catch (e) {
+        if (token !== openBibleToken) return;
+        if (e instanceof NotFoundError) set({ openBibleId: null, bibleMissing: id });
+        else {
+          console.error(e);
+          set({ failed: true });
+        }
+      }
+    },
+
+    addBibleEntry(type) {
       return guard(async () => {
         const projectId = pid();
-        const meta = await getStore().createScene(projectId, parentId, '');
+        const meta = await getStore().createBibleEntry(projectId, type, defaultEntryTitle(type));
+        changed();
+        await refresh(projectId);
+        return meta.id;
+      });
+    },
+
+    async trashBibleEntry(id) {
+      try {
+        await getStore().trashBibleEntry(pid(), id);
+      } catch (e) {
+        console.error(e);
+        return false;
+      }
+      changed();
+      await guard(() => refresh(pid()));
+      if (get().openBibleId === id) {
+        openBibleToken++;
+        set({ openBibleId: null, bibleEntry: null });
+      }
+      return true;
+    },
+
+    addScene(parentId, page = 'text') {
+      return guard(async () => {
+        const projectId = pid();
+        const meta = await getStore().createScene(projectId, parentId, page === 'note' ? UNTITLED_NOTE : '', page);
         changed();
         await refresh(projectId);
         return meta.id;
@@ -203,6 +449,25 @@ export const useProject = create<ProjectState>()((set, get) => {
       });
     },
 
+    async placeScene(id, groupFolderId, beforeSceneId) {
+      const done = await guard(async () => {
+        const projectId = pid();
+        let moved = false;
+        await getStore().updateBinder(projectId, (binder) => {
+          const target = dropTarget(binder, id, groupFolderId, beforeSceneId, notePageIds(get().index));
+          const here = findNode(binder, id);
+          if (!here || (here.parentId === target.parentId && here.index === target.index)) return binder;
+          const next = moveNode(binder, id, target.parentId, target.index);
+          moved = next !== binder;
+          return next;
+        });
+        if (moved) changed();
+        await refresh(projectId);
+        return moved ? ('moved' as const) : ('unchanged' as const);
+      });
+      return done ?? 'failed';
+    },
+
     async trash(id) {
       await guard(async () => {
         const projectId = pid();
@@ -223,6 +488,105 @@ export const useProject = create<ProjectState>()((set, get) => {
       }
       await guard(() => refresh(projectId));
       return written;
+    },
+
+    async saveBibleEntry(meta, body, projectId = pid()) {
+      try {
+        await getStore().writeBibleEntry(projectId, meta, body);
+      } catch (e) {
+        if (!(e instanceof NotFoundError)) throw e;
+        await guard(() => refresh(projectId)); // the entry is gone: the index must say so
+        return false;
+      }
+      await guard(() => refresh(projectId));
+      return true;
+    },
+
+    async addPlotLine(title) {
+      let id: string | null = null;
+      const result = await changeBook(async (projectId) => {
+        id = (await getStore().addPlotLine(projectId, title)).id;
+        return true;
+      });
+      return result === 'saved' ? id : null;
+    },
+
+    async renamePlotLine(id, title) {
+      await changeBook((projectId) => getStore().renamePlotLine(projectId, id, title));
+    },
+
+    async movePlotLine(id, toIndex) {
+      await changeBook((projectId) => getStore().movePlotLine(projectId, id, toIndex));
+    },
+
+    async removePlotLine(id) {
+      await changeBook((projectId) => getStore().removePlotLine(projectId, id));
+    },
+
+    async setCell(sceneId, plotLineId, text) {
+      return changeBook((projectId) => getStore().setCell(projectId, sceneId, plotLineId, text));
+    },
+
+    async setBeatTemplate(id) {
+      await changeBook((projectId) => getStore().setBeatTemplate(projectId, id));
+    },
+
+    async setBeat(sceneId, beatId) {
+      return (await changeBook((projectId) => getStore().setBeat(projectId, sceneId, beatId))) === 'saved';
+    },
+
+    async addLabel(title, colour) {
+      let id: string | null = null;
+      const result = await changeBook(async (projectId) => {
+        id = (await getStore().addLabel(projectId, title, colour)).id;
+        return true;
+      });
+      return result === 'saved' ? id : null;
+    },
+
+    async renameLabel(id, title) {
+      await changeBook((projectId) => getStore().renameLabel(projectId, id, title));
+    },
+
+    async setLabelColour(id, colour) {
+      await changeBook((projectId) => getStore().setLabelColour(projectId, id, colour));
+    },
+
+    async removeLabel(id) {
+      await changeBook((projectId) => getStore().removeLabel(projectId, id));
+    },
+
+    async setLabel(nodeId, labelId, on) {
+      return markScene(
+        nodeId,
+        (meta) => {
+          const has = meta.labels?.includes(labelId) ?? false;
+          if (has === on) return null;
+          const labels = on ? [...(meta.labels ?? []), labelId] : meta.labels!.filter((l) => l !== labelId);
+          return { labels: labels.length ? labels : undefined };
+        },
+        (projectId) => getStore().setLabel(projectId, nodeId, labelId, on),
+      );
+    },
+
+    async setDone(nodeId, done) {
+      return markScene(
+        nodeId,
+        (meta) => ((meta.done === true) === done ? null : { done: done || undefined }),
+        (projectId) => getStore().setDone(projectId, nodeId, done),
+      );
+    },
+
+    async setPageKind(nodeId, page) {
+      return markScene(
+        nodeId,
+        (meta) => ((meta.page === 'note') === (page === 'note') ? null : { page: page === 'note' ? 'note' : undefined }),
+        (projectId) => getStore().setPageKind(projectId, nodeId, page),
+      );
+    },
+
+    async setFolderLabelNote(folderId, labelId, text) {
+      return mark((projectId) => getStore().setFolderLabelNote(projectId, folderId, labelId, text));
     },
   };
 });

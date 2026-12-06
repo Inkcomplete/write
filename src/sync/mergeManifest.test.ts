@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { BinderNode, Manifest } from '../project/types';
+import type { BinderNode, Label, Manifest } from '../project/types';
 import { findNode, insertNode, moveNode, removeNode, sceneIds } from '../project/binder';
 import { mergeManifest } from './mergeManifest';
+import { beatsOf, cellKey } from '../project/manifest';
 
 const s = (id: string): BinderNode => ({ id, type: 'scene' });
 const f = (id: string, children: BinderNode[], title = id): BinderNode => ({ id, type: 'folder', title, children });
@@ -113,6 +114,26 @@ describe('mergeManifest', () => {
     expect(findNode(merged.binder, 'ch2')!.node).toEqual(f('ch2', [s('s3'), s('s1')], 'Chapter 2'));
   });
 
+  it('a scene moved on one device and moved to the trash on the other is said to be in the trash, whichever side merges', () => {
+    const moved = manifest(moveNode(base.binder, 's1', 'ch2', 1));
+    const trashed = manifest(removeNode(base.binder, 's1').tree);
+    const inTrash = { sceneFile: (id: string) => (id === 's1' ? ('trash' as const) : ('manuscript' as const)) };
+    expect(mergeManifest(base, moved, trashed, inTrash).clashes).toEqual([
+      'A scene in “Chapter 1” was moved on this device but moved to the trash on the other device. It is now in the book’s trash.',
+    ]);
+    expect(mergeManifest(base, trashed, moved, inTrash).clashes).toEqual([
+      'A scene in “Chapter 1” was moved on the other device but moved to the trash on this device. It is now in the book’s trash.',
+    ]);
+    // Its file is still in the manuscript (typed in here, so pushed back): it was kept.
+    const live = { sceneFile: () => 'manuscript' as const };
+    expect(mergeManifest(base, moved, trashed, live).clashes).toEqual([
+      'A scene in “Chapter 1” was removed on the other device but changed on this one, so it was kept.',
+    ]);
+    expect(mergeManifest(base, trashed, moved, live).clashes).toEqual([
+      'A scene in “Chapter 1” was removed on this device but changed on the other, so it was kept.',
+    ]);
+  });
+
   it('a folder removed on one side keeps what the other side added inside it, in the folder’s place', () => {
     const local = manifest(insertNode(base.binder, 'ch2', 1, s('lnew')));
     const remote = manifest(removeNode(base.binder, 'ch2').tree);
@@ -194,13 +215,15 @@ describe('mergeManifest', () => {
     const { merged, clashes } = mergeManifest(b, local, remote);
     expect(merged.title).toBe('Local title');
     expect(merged.beatTemplate).toBe('save-the-cat');
+    // Local reordered, so its order stands; the remote addition goes after the line it follows there.
     expect(merged.plotLines).toEqual([
       { id: 'p2', title: 'Battle' },
+      { id: 'pr', title: 'Theirs' },
       { id: 'p1', title: 'Romance' },
       { id: 'pl', title: 'Mine' },
-      { id: 'pr', title: 'Theirs' },
     ]);
-    expect(merged.cells).toEqual({ a: 'local', b: 'remote', d: 'local d', e: 'new' });
+    // A note changed on both devices holds both texts, this device's first.
+    expect(merged.cells).toEqual({ a: 'local', b: 'remote', d: 'local d\n\nremote d', e: 'new' });
     // book title, plot line "Love", one cell
     expect(clashes).toHaveLength(3);
     expect(clashes.some((c) => c.includes('“Love”'))).toBe(true);
@@ -214,6 +237,291 @@ describe('mergeManifest', () => {
     expect(merged.plotLines).toEqual([{ id: 'p1', title: 'Romance' }]);
     expect(merged.cells).toEqual({ a: 'changed' });
     expect(clashes).toHaveLength(2);
+  });
+
+  describe('plot grid and beats', () => {
+    const lines = (...ids: string[]) => ids.map((id) => ({ id, title: id.toUpperCase() }));
+
+    it('keeps top-level keys only one side knows: remote’s, then local’s over them, in local’s key order', () => {
+      const local = { ...manifest([]), mood: 'grim', shared: 'local' } as Manifest;
+      const remote = { ...manifest([]), timeline: { start: 1890 }, shared: 'remote', title: 'Retitled' } as Manifest;
+      const { merged, clashes } = mergeManifest(base, local, remote);
+      expect(merged).toMatchObject({ mood: 'grim', shared: 'local', timeline: { start: 1890 }, title: 'Retitled' });
+      expect(Object.keys(merged)).toEqual([...Object.keys(local), 'timeline']);
+      expect(clashes.some((c) => /mood|timeline|shared/.test(c))).toBe(false);
+    });
+
+    it('a key only a newer version knows merges three-way: a change on either side lands, a change on both keeps this device’s', () => {
+      const withKey = (v: unknown) => ({ ...manifest([]), timeline: v }) as Manifest;
+      const without = manifest([]);
+      const b = deepFreeze(withKey({ start: 1890 }));
+      const theirs = withKey({ start: 1901 });
+      const mine = withKey({ start: 1920 });
+      const value = (m: Manifest) => (m as unknown as { timeline?: unknown }).timeline;
+      expect(value(mergeManifest(b, { ...b, title: 'Mine' }, theirs).merged)).toEqual({ start: 1901 });
+      expect(value(mergeManifest(b, mine, { ...b, title: 'Theirs' }).merged)).toEqual({ start: 1920 });
+      expect(value(mergeManifest(b, mine, theirs).merged)).toEqual({ start: 1920 });
+      // Removed on one side and left alone on the other: removed. Removed on one, changed on the other: the change.
+      expect('timeline' in mergeManifest(b, { ...b, title: 'Mine' }, without).merged).toBe(false);
+      expect('timeline' in mergeManifest(b, without, { ...b, title: 'Theirs' }).merged).toBe(false);
+      expect(value(mergeManifest(b, without, theirs).merged)).toEqual({ start: 1901 });
+      expect(value(mergeManifest(b, mine, without).merged)).toEqual({ start: 1920 });
+      // No base: this device's value, else the other's.
+      expect(value(mergeManifest(null, without, theirs).merged)).toEqual({ start: 1901 });
+      expect(value(mergeManifest(null, mine, theirs).merged)).toEqual({ start: 1920 });
+    });
+
+    it('a note changed for a scene the other device moved to the trash is kept with the scene, and the writer is told', () => {
+      const sentence = 'A note on the plot grid belongs to a scene that is now in the trash. The note is kept with the scene.';
+      const b = deepFreeze(manifest([s('s1'), s('s2')], { plotLines: lines('p1'), cells: { 's1:p1': 'Owes' } }));
+      const trashed = manifest([s('s2')], { plotLines: lines('p1'), cells: { 's1:p1': 'Owes' } });
+      const typed = manifest([s('s1'), s('s2')], { plotLines: lines('p1'), cells: { 's1:p1': 'Owes Kell' } });
+      for (const [l, r] of [[trashed, typed], [typed, trashed]] as const) {
+        const { merged, clashes } = mergeManifest(b, l, r);
+        expect(sceneIds(merged.binder)).toEqual(['s2']);
+        expect(merged.cells).toEqual({ 's1:p1': 'Owes Kell' });
+        expect(clashes).toEqual([sentence]);
+      }
+      // A note left alone, or one changed on the device that trashed the scene: nothing to say.
+      expect(mergeManifest(b, trashed, { ...b, title: 'X' }).clashes).toEqual([]);
+      const trashedAfterTyping = manifest([s('s2')], { plotLines: lines('p1'), cells: { 's1:p1': 'Owes Kell' } });
+      expect(mergeManifest(b, trashedAfterTyping, { ...b, title: 'X' }).clashes).toEqual([]);
+      // The binder kept the scene (moved here, say) but its file is only in the trash now: the same.
+      const moved = manifest([s('s2'), s('s1')], { plotLines: lines('p1'), cells: { 's1:p1': 'Owes Kell' } });
+      const onlyTrash = { sceneFile: (id: string) => (id === 's1' ? ('trash' as const) : ('manuscript' as const)) };
+      expect(mergeManifest(b, moved, trashed, onlyTrash).clashes).toContain(sentence);
+      expect(mergeManifest(b, moved, trashed).clashes).not.toContain(sentence);
+    });
+
+    it('cells and beats of scenes in no binder and with no file anywhere are kept as they are (never dropped)', () => {
+      const b = deepFreeze(
+        manifest([s('s1')], {
+          plotLines: lines('p1'),
+          cells: { 's1:p1': 'Here', 'trashed:p1': 'In the trash', 'gone:p1': 'Gone', odd: 'Odd' },
+          beats: { s1: 'setup', trashed: 'crisis', gone: 'climax' },
+        }),
+      );
+      const sceneFile = (id: string) => (id === 'trashed' ? 'trash' : id === 's1' ? 'manuscript' : null);
+      const local = manifest([s('s1')], { ...b, title: 'L', cells: { ...b.cells, 's1:p1': 'Here, changed' } });
+      const { merged, clashes } = mergeManifest(b, local, { ...b, title: 'R' }, { sceneFile });
+      expect(merged.cells).toEqual({ ...b.cells, 's1:p1': 'Here, changed' });
+      expect(beatsOf(merged)).toEqual(b.beats);
+      // Readers that walk the binder see only s1; the others never get in the way.
+      expect(sceneIds(merged.binder).map((id) => [merged.cells[cellKey(id, 'p1')], beatsOf(merged)[id]])).toEqual([['Here, changed', 'setup']]);
+      expect(clashes).toEqual(['The book’s title was changed on both devices. It keeps this device’s title, “L”.']);
+    });
+
+    it('plot lines added in the same place on both devices come out in the same order whichever side merges', () => {
+      const b = deepFreeze(manifest([], { plotLines: lines('p1', 'p2') }));
+      const local = manifest([], { plotLines: lines('p1', 'xb', 'xa', 'p2') });
+      const remote = manifest([], { plotLines: lines('p1', 'xc', 'p2') });
+      const one = mergeManifest(b, local, remote).merged.plotLines.map((p) => p.id);
+      expect(mergeManifest(b, remote, local).merged.plotLines.map((p) => p.id)).toEqual(one);
+      expect(one).toEqual(['p1', 'xb', 'xa', 'xc', 'p2']);
+    });
+
+    it('writes no beats key when neither side has one', () => {
+      expect('beats' in mergeManifest(base, manifest([]), manifest([], { title: 'X' })).merged).toBe(false);
+      expect(mergeManifest(base, manifest([]), manifest([], { beats: { s1: 'setup' } })).merged.beats).toEqual({ s1: 'setup' });
+    });
+
+    it('a side without the beats key that the base had (an older version dropped it) changes no beat, whichever side merges', () => {
+      const b = deepFreeze(manifest([f('ch1', [s('s1')], 'Chapter 1')], { beats: { s1: 'setup' } }));
+      const mine = deepFreeze(manifest([f('ch1', [s('s1')], 'Chapter 1')], { beats: { s1: 'crisis', s2: 'climax' } }));
+      const older = deepFreeze(manifest([f('ch1', [s('s1')], 'Renamed by the old app')]));
+      for (const [l, r] of [
+        [mine, older],
+        [older, mine],
+      ] as const) {
+        const { merged, clashes } = mergeManifest(b, l, r);
+        expect(merged.beats).toEqual({ s1: 'crisis', s2: 'climax' });
+        expect((merged.binder[0] as { title: string }).title).toBe('Renamed by the old app');
+        expect(clashes).toEqual([]);
+      }
+      // With no base, the side without the key has no say.
+      expect(mergeManifest(null, mine, older).merged.beats).toEqual(mine.beats);
+      expect(mergeManifest(null, older, mine).merged.beats).toEqual(mine.beats);
+    });
+
+    it('every beat cleared on a device of this version (an empty beats map) still clears them', () => {
+      const b = deepFreeze(manifest([], { beats: { s1: 'setup', s2: 'crisis' } }));
+      const cleared = deepFreeze(manifest([], { beats: {} }));
+      for (const [l, r] of [
+        [b, cleared],
+        [cleared, b],
+      ] as const) {
+        const { merged, clashes } = mergeManifest(b, l, r);
+        expect(merged.beats).toEqual({});
+        expect(clashes).toEqual([]);
+      }
+    });
+
+    it('beats merge per scene id: changes, additions and removals on either side all land', () => {
+      const b = deepFreeze(manifest([], { beats: { s1: 'setup', s2: 'crisis', s3: 'climax' } }));
+      const local = manifest([], { beats: { s1: 'midpoint', s2: 'crisis', s3: 'climax', s4: 'resolution' } });
+      const remote = manifest([], { beats: { s1: 'setup', s2: 'threshold', s5: 'setup' } });
+      const { merged, clashes } = mergeManifest(b, local, remote);
+      expect(merged.beats).toEqual({ s1: 'midpoint', s2: 'threshold', s4: 'resolution', s5: 'setup' });
+      expect(clashes).toEqual([]);
+    });
+
+    it('a beat changed differently on both devices keeps this device’s and says so without naming the scene', () => {
+      const b = deepFreeze(manifest([], { beats: { s1: 'setup' } }));
+      const { merged, clashes } = mergeManifest(b, manifest([], { beats: { s1: 'climax' } }), manifest([], { beats: { s1: 'crisis' } }));
+      expect(merged.beats).toEqual({ s1: 'climax' });
+      expect(clashes).toEqual(['A scene’s beat was changed on both devices. This device’s choice is kept.']);
+      expect(mergeManifest(null, manifest([], { beats: { s1: 'climax' } }), manifest([], { beats: { s1: 'crisis' } })).clashes).toEqual([
+        'A scene’s beat was changed on both devices. This device’s choice is kept.',
+      ]);
+    });
+
+    it('a beat cleared on one device and changed on the other keeps the change and says so', () => {
+      const b = deepFreeze(manifest([], { beats: { s1: 'setup' } }));
+      const changed = manifest([], { beats: { s1: 'crisis' } });
+      const cleared = manifest([], { beats: {} });
+      expect(mergeManifest(b, cleared, changed)).toEqual({
+        merged: expect.objectContaining({ beats: { s1: 'crisis' } }),
+        clashes: ['A scene’s beat was cleared on this device but changed on the other, so it was kept.'],
+      });
+      expect(mergeManifest(b, changed, cleared)).toEqual({
+        merged: expect.objectContaining({ beats: { s1: 'crisis' } }),
+        clashes: ['A scene’s beat was cleared on the other device but changed on this one, so it was kept.'],
+      });
+    });
+
+    it('a note changed on both devices keeps both texts, this device’s first, or the one that holds the other', () => {
+      const b = deepFreeze(manifest([], { plotLines: lines('p1'), cells: { 's1:p1': 'Owes' } }));
+      const both = mergeManifest(b, manifest([], { plotLines: lines('p1'), cells: { 's1:p1': 'Owes Kell.' } }), manifest([], { plotLines: lines('p1'), cells: { 's1:p1': 'Pays.' } }));
+      expect(both.merged.cells).toEqual({ 's1:p1': 'Owes Kell.\n\nPays.' });
+      expect(both.clashes).toEqual(['A note on the plot grid was changed on both devices. It now holds both versions.']);
+      const longer = mergeManifest(b, manifest([], { plotLines: lines('p1'), cells: { 's1:p1': 'Owes Kell.' } }), manifest([], { plotLines: lines('p1'), cells: { 's1:p1': 'Owes Kell. Pays half.' } }));
+      expect(longer.merged.cells).toEqual({ 's1:p1': 'Owes Kell. Pays half.' });
+      expect(longer.clashes).toEqual(['A note on the plot grid was changed on both devices. The longer version is kept.']);
+      const noBase = mergeManifest(null, manifest([], { plotLines: lines('p1'), cells: { 's1:p1': 'A' } }), manifest([], { plotLines: lines('p1'), cells: { 's1:p1': 'B' } }));
+      expect(noBase.merged.cells).toEqual({ 's1:p1': 'A\n\nB' });
+    });
+
+    it('a plot line removed here while the other device changed one of its notes is kept, with all its notes', () => {
+      const b = deepFreeze(manifest([], { plotLines: lines('p1', 'p2'), cells: { 's1:p1': 'Owes', 's2:p1': 'Pays', 's1:p2': 'Meets' } }));
+      const removed = manifest([], { plotLines: lines('p2'), cells: { 's1:p2': 'Meets' } });
+      const edited = manifest([], { plotLines: lines('p1', 'p2'), cells: { 's1:p1': 'Owes Kell', 's2:p1': 'Pays', 's1:p2': 'Meets' } });
+      const here = mergeManifest(b, removed, edited);
+      expect(here.merged.plotLines).toEqual(lines('p1', 'p2'));
+      expect(here.merged.cells).toEqual({ 's1:p1': 'Owes Kell', 's2:p1': 'Pays', 's1:p2': 'Meets' });
+      expect(here.clashes).toEqual(['Plot line “P1” was removed on this device but a note in it was changed on the other, so it was kept.']);
+      const there = mergeManifest(b, edited, removed);
+      expect(there.merged.plotLines).toEqual(lines('p1', 'p2'));
+      expect(there.merged.cells).toEqual(here.merged.cells);
+      expect(there.clashes).toEqual(['Plot line “P1” was removed on the other device but a note in it was changed on this one, so it was kept.']);
+    });
+
+    it('a plot line removed here but renamed on the other device comes back with all its notes', () => {
+      const b = deepFreeze(manifest([], { plotLines: lines('p1'), cells: { 's1:p1': 'Owes', 's2:p1': 'Pays' } }));
+      const { merged, clashes } = mergeManifest(b, manifest([], { plotLines: [] }), manifest([], { ...b, plotLines: [{ id: 'p1', title: 'Debt' }] }));
+      expect(merged.plotLines).toEqual([{ id: 'p1', title: 'Debt' }]);
+      expect(merged.cells).toEqual({ 's1:p1': 'Owes', 's2:p1': 'Pays' });
+      expect(clashes).toEqual(['Plot line “P1” was removed on this device but renamed on the other, so it was kept.']);
+    });
+
+    it('a note added on the other device to a plot line removed here keeps the line', () => {
+      const b = deepFreeze(manifest([], { plotLines: lines('p1') }));
+      const { merged, clashes } = mergeManifest(b, manifest([], { plotLines: [] }), manifest([], { plotLines: lines('p1'), cells: { 's3:p1': 'New' } }));
+      expect(merged.plotLines).toEqual(lines('p1'));
+      expect(merged.cells).toEqual({ 's3:p1': 'New' });
+      expect(clashes).toHaveLength(1);
+    });
+
+    it('a plot line removed here while the other device only cleared one of its notes stays removed', () => {
+      const b = deepFreeze(manifest([], { plotLines: lines('p1'), cells: { 's1:p1': 'Owes', 's2:p1': 'Pays' } }));
+      const { merged, clashes } = mergeManifest(b, manifest([], { plotLines: [] }), manifest([], { plotLines: lines('p1'), cells: { 's2:p1': 'Pays' } }));
+      expect(merged.plotLines).toEqual([]);
+      expect(merged.cells).toEqual({});
+      expect(clashes).toEqual([]);
+    });
+
+    it('plot lines reordered only on the other device take its order; a line added here stays after the one it followed', () => {
+      const b = deepFreeze(manifest([], { plotLines: lines('p1', 'p2', 'p3') }));
+      const local = manifest([], { plotLines: [...lines('p1'), { id: 'pn', title: 'New' }, ...lines('p2', 'p3')] });
+      const remote = manifest([], { plotLines: lines('p3', 'p1', 'p2') });
+      expect(mergeManifest(b, local, remote).merged.plotLines.map((p) => p.id)).toEqual(['p3', 'p1', 'pn', 'p2']);
+      expect(mergeManifest(b, remote, local).merged.plotLines.map((p) => p.id)).toEqual(['p3', 'p1', 'pn', 'p2']);
+    });
+
+    it('cells and beats of scenes not in either binder (trashed) are kept as they are', () => {
+      const b = deepFreeze(manifest([s('s1')], { plotLines: lines('p1'), cells: { 'gone:p1': 'Old' }, beats: { gone: 'setup' } }));
+      const { merged } = mergeManifest(b, manifest([s('s1')], { ...b, title: 'L' }), manifest([], { ...b, binder: [], title: 'R' }));
+      expect(merged.cells).toEqual({ 'gone:p1': 'Old' });
+      expect(merged.beats).toEqual({ gone: 'setup' });
+    });
+
+    it('a cell key that is not sceneId:plotLineId merges like any other key and breaks nothing', () => {
+      const b = deepFreeze(manifest([], { plotLines: lines('p1'), cells: { odd: 'x', 'a:b:c': 'y' } }));
+      const { merged } = mergeManifest(b, manifest([], { plotLines: [], cells: {} }), manifest([], { plotLines: lines('p1'), cells: { odd: 'x2', 'a:b:c': 'y' } }));
+      expect(merged.cells).toEqual({ odd: 'x2' });
+    });
+
+    // F31: the merge keeps this device's side on a real clash, so it is not commutative by design.
+    // What sync needs is convergence: one device merges and pushes, the other pulls those bytes
+    // (syncEngine.test.ts "converges"). Here: changes to different keys give the same result
+    // whichever device merges, with no clash.
+    it('changes to different plot lines, notes and beats give the same result whichever side merges', () => {
+      for (let seed = 1; seed <= 300; seed++) {
+        const rand = rng(seed);
+        const pick = <T,>(xs: T[]): T => xs[Math.floor(rand() * xs.length)]!;
+        const scenes = ['s1', 's2', 's3', 's4', 's5', 's6'];
+        const cells: Record<string, string> = {};
+        const beats: Record<string, string> = {};
+        for (const sc of scenes) {
+          for (const p of ['p1', 'p2', 'p3', 'p4']) if (rand() < 0.5) cells[`${sc}:${p}`] = `${sc}${p}`;
+          if (rand() < 0.5) beats[sc] = pick(['setup', 'crisis', 'climax']);
+        }
+        const b = deepFreeze(manifest([], { plotLines: lines('p1', 'p2', 'p3', 'p4'), cells, beats }));
+        // Local owns plot lines p1 and p3 and scenes s1–s3; remote owns p2 and p4 and s4–s6.
+        // Both sides add lines; one side (chosen per seed) may also move lines.
+        const mover = rand() < 0.5 ? 'l' : 'r';
+        const change = (own: string[], ownScenes: string[], tag: string, mayReorder: boolean): Manifest => {
+          let m: Manifest = { ...b, plotLines: [...b.plotLines], cells: { ...b.cells }, beats: { ...b.beats } };
+          for (let i = 0; i < 6; i++) {
+            const r = rand();
+            const line = pick(own);
+            if (r < 0.15 && m.plotLines.some((p) => p.id === line))
+              m = { ...m, plotLines: m.plotLines.map((p) => (p.id === line ? { ...p, title: `${tag}${i}` } : p)) };
+            else if (r < 0.25 && line === own[0]) {
+              m = { ...m, plotLines: m.plotLines.filter((p) => p.id !== line) };
+              for (const k of Object.keys(m.cells)) if (k.endsWith(`:${line}`)) delete m.cells[k];
+            } else if (r < 0.55 && m.plotLines.some((p) => p.id === line)) {
+              const k = `${pick(scenes)}:${line}`;
+              if (rand() < 0.3) delete m.cells[k];
+              else m.cells[k] = `${tag}${seed}_${i}`;
+            } else if (r < 0.8) {
+              const sc = pick(ownScenes);
+              if (rand() < 0.3) delete m.beats![sc];
+              else m.beats![sc] = pick(['midpoint', 'resolution', `${tag}${i}`]);
+            } else if (r < 0.9 && mayReorder && m.plotLines.length > 1) {
+              const from = Math.floor(rand() * m.plotLines.length);
+              const moved = m.plotLines[from]!;
+              const rest = m.plotLines.filter((_, j) => j !== from);
+              const to = Math.floor(rand() * (rest.length + 1));
+              m = { ...m, plotLines: [...rest.slice(0, to), moved, ...rest.slice(to)] };
+            } else {
+              const added = { id: `${tag}n${i}`, title: 'New' };
+              const at = Math.floor(rand() * (m.plotLines.length + 1));
+              m = { ...m, plotLines: [...m.plotLines.slice(0, at), added, ...m.plotLines.slice(at)] };
+            }
+          }
+          return deepFreeze(m);
+        };
+        const local = change(['p1', 'p3'], ['s1', 's2', 's3'], 'l', mover === 'l');
+        const remote = change(['p2', 'p4'], ['s4', 's5', 's6'], 'r', mover === 'r');
+        const one = mergeManifest(b, local, remote);
+        const other = mergeManifest(b, remote, local);
+        expect(one.clashes, `seed ${seed}`).toEqual([]);
+        expect(other.clashes, `seed ${seed}`).toEqual([]);
+        expect(other.merged, `seed ${seed}`).toEqual(one.merged);
+        // And the side that pulls the merged copy and merges it again changes nothing.
+        expect(mergeManifest(local, one.merged, one.merged).merged, `seed ${seed}`).toEqual(one.merged);
+      }
+    });
   });
 
   it('kind, id and formatVersion never merge: local is kept and a clash reported', () => {
@@ -428,5 +736,335 @@ describe('mergeManifest', () => {
     }
     // The generator must actually exercise the cycle guard.
     expect(cycles).toBeGreaterThanOrEqual(20);
+  });
+
+  describe('labels and complete marks', () => {
+    const STARTERS: Label[] = [
+      { id: 'needs-review', title: 'Needs review', colour: 'amber' },
+      { id: 'rework', title: 'Rework', colour: 'red' },
+      { id: 'sent-for-proofreading', title: 'Sent for proofreading', colour: 'blue' },
+    ];
+    type Folder = Extract<BinderNode, { type: 'folder' }>;
+    const ch = (marks: Partial<Folder> = {}, title = 'Chapter 1'): BinderNode => ({ ...(f('ch1', [s('s1')], title) as Folder), level: 'chapter', ...marks });
+    const book = (marks: Partial<Folder> = {}, extra: Partial<Manifest> = { labels: STARTERS }, title?: string) =>
+      deepFreeze(manifest([ch(marks, title), s('s4')], extra));
+    const folderOf = (m: Manifest) => findNode(m.binder, 'ch1')?.node as Folder | undefined;
+    const withLabel = (id: string, change: Partial<Label>) => STARTERS.map((l) => (l.id === id ? { ...l, ...change } : l));
+
+    it('a chapter moved on one device and marked on the other lands moved and marked', () => {
+      const b = book();
+      const moved = deepFreeze(manifest([s('s4'), ch()], { labels: STARTERS }));
+      const marked = book({ labels: ['rework'], done: true, labelNotes: { rework: 'why' } });
+      for (const [l, r] of [
+        [moved, marked],
+        [marked, moved],
+      ] as const) {
+        const { merged, clashes } = mergeManifest(b, l, r);
+        expect(merged.binder.map((n) => n.id)).toEqual(['s4', 'ch1']);
+        expect(folderOf(merged)).toMatchObject({ labels: ['rework'], done: true, labelNotes: { rework: 'why' } });
+        expect(clashes).toEqual([]);
+      }
+    });
+
+    it('a label renamed on one device and recoloured on the other keeps both changes', () => {
+      const b = book();
+      const { merged, clashes } = mergeManifest(b, book({}, { labels: withLabel('rework', { title: 'Redo' }) }), book({}, { labels: withLabel('rework', { colour: 'violet' }) }));
+      expect(merged.labels).toEqual(withLabel('rework', { title: 'Redo', colour: 'violet' }));
+      expect(clashes).toEqual([]);
+    });
+
+    it('labels added on each device are both kept, this device’s first', () => {
+      const mine = { id: 'mine00000001', title: 'Mine', colour: 'teal' as const };
+      const theirs = { id: 'their0000001', title: 'Theirs', colour: 'grey' as const };
+      const { merged, clashes } = mergeManifest(book(), book({}, { labels: [...STARTERS, mine] }), book({}, { labels: [...STARTERS, theirs] }));
+      expect(merged.labels).toEqual([...STARTERS, mine, theirs]);
+      expect(clashes).toEqual([]);
+    });
+
+    it('a label renamed or recoloured differently on both keeps this device’s, and says so', () => {
+      const a = mergeManifest(book(), book({}, { labels: withLabel('rework', { title: 'Redo' }) }), book({}, { labels: withLabel('rework', { title: 'Again' }) }));
+      expect(a.merged.labels).toEqual(withLabel('rework', { title: 'Redo' }));
+      expect(a.clashes).toEqual(['The label “Rework” was renamed on both devices. It keeps this device’s name, “Redo”.']);
+      const c = mergeManifest(book(), book({}, { labels: withLabel('rework', { colour: 'teal' }) }), book({}, { labels: withLabel('rework', { colour: 'violet' }) }));
+      expect(c.merged.labels).toEqual(withLabel('rework', { colour: 'teal' }));
+      expect(c.clashes).toEqual(['The label “Rework” was given a different colour on each device. It keeps this device’s colour.']);
+    });
+
+    it('a label deleted on one device and left alone on the other is deleted', () => {
+      const fewer = STARTERS.filter((l) => l.id !== 'rework');
+      expect(mergeManifest(book(), book({}, { labels: fewer }), book()).merged.labels).toEqual(fewer);
+      expect(mergeManifest(book(), book(), book({}, { labels: fewer })).merged.labels).toEqual(fewer);
+    });
+
+    it('a label deleted here but put on a chapter there is kept, and comes back on every chapter it was on', () => {
+      const ch2 = (labels?: string[]): BinderNode => ({ ...(f('ch2', [s('s3')], 'Chapter 2') as Folder), level: 'chapter', ...(labels ? { labels } : {}) });
+      const b = deepFreeze(manifest([ch(), ch2(['rework'])], { labels: STARTERS }));
+      const fewer = STARTERS.filter((l) => l.id !== 'rework');
+      const local = deepFreeze(manifest([ch(), ch2()], { labels: fewer })); // deleting took it off chapter 2
+      const remote = deepFreeze(manifest([ch({ labels: ['rework'] }), ch2(['rework'])], { labels: STARTERS }));
+      const { merged, clashes } = mergeManifest(b, local, remote);
+      expect(merged.labels).toEqual(STARTERS);
+      expect(folderOf(merged)!.labels).toEqual(['rework']);
+      expect((findNode(merged.binder, 'ch2')!.node as Folder).labels).toEqual(['rework']);
+      expect(clashes).toEqual(['The label “Rework” was deleted on this device but changed or used on the other, so it was kept.']);
+      // And the other way round.
+      const back = mergeManifest(b, remote, local);
+      expect(back.merged.labels).toEqual(STARTERS);
+      expect(back.clashes).toEqual(['The label “Rework” was deleted on the other device but changed or used on this one, so it was kept.']);
+    });
+
+    it('a label deleted on one device but renamed, or given a note, on the other is kept', () => {
+      const fewer = STARTERS.filter((l) => l.id !== 'rework');
+      expect(mergeManifest(book(), book({}, { labels: fewer }), book({}, { labels: withLabel('rework', { title: 'Redo' }) })).merged.labels).toEqual(withLabel('rework', { title: 'Redo' }));
+      const b = book({ labels: ['rework'] });
+      const noted = mergeManifest(b, book({}, { labels: fewer }), book({ labels: ['rework'], labelNotes: { rework: 'why' } }));
+      expect(noted.merged.labels).toEqual(STARTERS);
+      expect(folderOf(noted.merged)).toMatchObject({ labels: ['rework'], labelNotes: { rework: 'why' } });
+    });
+
+    it('a book with no labels key on either side gets none; one side’s change to the starters lands', () => {
+      const old = deepFreeze(manifest([ch(), s('s4')]));
+      expect('labels' in mergeManifest(old, old, old).merged).toBe(false);
+      const changed = book({}, { labels: withLabel('rework', { title: 'Redo' }) });
+      expect(mergeManifest(old, old, changed).merged.labels).toEqual(withLabel('rework', { title: 'Redo' }));
+      expect(mergeManifest(old, changed, old).merged.labels).toEqual(withLabel('rework', { title: 'Redo' }));
+    });
+
+    it('a side without the labels key that the base had (an older version dropped it) changes nothing', () => {
+      const mine = [...STARTERS, { id: 'mine00000001', title: 'Mine', colour: 'teal' as const }];
+      const b = book({}, { labels: mine });
+      const older = deepFreeze(manifest([ch({}, 'Renamed by the old app'), s('s4')]));
+      const { merged, clashes } = mergeManifest(b, b, older);
+      expect(merged.labels).toEqual(mine);
+      expect(folderOf(merged)!.title).toBe('Renamed by the old app');
+      expect(clashes).toEqual([]);
+      expect(mergeManifest(b, older, b).merged.labels).toEqual(mine);
+    });
+
+    it('with no base, a side without the labels key does not bring back starters the other side deleted', () => {
+      const kept = [{ id: 'rework', title: 'Rework', colour: 'red' as const }];
+      const older = deepFreeze(manifest([ch(), s('s4')]));
+      for (const [l, r] of [
+        [book({}, { labels: kept }), older],
+        [older, book({}, { labels: kept })],
+      ] as const) {
+        const { merged, clashes } = mergeManifest(null, l, r);
+        expect(merged.labels).toEqual(kept);
+        expect(clashes).toEqual([]);
+      }
+      // An empty list is a list: every label was deleted.
+      expect(mergeManifest(null, book({}, { labels: [] }), older).merged.labels).toEqual([]);
+      expect(mergeManifest(null, older, book({}, { labels: [] })).merged.labels).toEqual([]);
+    });
+
+    it('a label put on a chapter here and the chapter marked complete there both land', () => {
+      const { merged, clashes } = mergeManifest(book(), book({ labels: ['rework'] }), book({ done: true }));
+      expect(folderOf(merged)).toMatchObject({ labels: ['rework'], done: true });
+      expect(clashes).toEqual([]);
+    });
+
+    it('labels put on and taken off a chapter merge one by one; a rename there lands too', () => {
+      const b = book({ labels: ['rework', 'needs-review'] });
+      const local = book({ labels: ['needs-review', 'sent-for-proofreading'] }); // took off rework, put on proofreading
+      const remote = book({ labels: ['rework', 'needs-review', 'x-unknown'] }, { labels: STARTERS }, 'Renamed');
+      const { merged, clashes } = mergeManifest(b, local, remote);
+      expect(folderOf(merged)).toMatchObject({ title: 'Renamed', labels: ['needs-review', 'sent-for-proofreading', 'x-unknown'] });
+      expect(clashes).toEqual([]);
+    });
+
+    it('marks taken off on one side are omitted, not written empty', () => {
+      const b = book({ labels: ['rework'], done: true, labelNotes: { rework: 'x' } });
+      const { merged } = mergeManifest(b, book(), b);
+      expect(Object.keys(folderOf(merged)!).sort()).toEqual(['children', 'id', 'level', 'title', 'type']);
+    });
+
+    it('a label note changed on one side lands; changed on both keeps both versions and says so', () => {
+      const b = book({ labels: ['rework'], labelNotes: { rework: 'sent' } });
+      expect(folderOf(mergeManifest(b, b, book({ labels: ['rework'], labelNotes: { rework: 'sent to Anna' } })).merged)!.labelNotes).toEqual({ rework: 'sent to Anna' });
+      const both = mergeManifest(b, book({ labels: ['rework'], labelNotes: { rework: 'to Anna' } }), book({ labels: ['rework'], labelNotes: { rework: 'to Sam' } }));
+      expect(folderOf(both.merged)!.labelNotes).toEqual({ rework: 'to Anna / to Sam' });
+      expect(both.clashes).toEqual(['The note for the label “Rework” on “Chapter 1” was changed on both devices. It now holds both versions.']);
+      const longer = mergeManifest(b, book({ labels: ['rework'], labelNotes: { rework: 'sent 3 March' } }), book({ labels: ['rework'], labelNotes: { rework: 'sent 3 March, again 9 March' } }));
+      expect(folderOf(longer.merged)!.labelNotes).toEqual({ rework: 'sent 3 March, again 9 March' });
+      expect(longer.clashes).toEqual(['The note for the label “Rework” on “Chapter 1” was changed on both devices. The longer version is kept.']);
+    });
+
+    it('a label note removed on one side and changed on the other is kept', () => {
+      const b = book({ labels: ['rework'], labelNotes: { rework: 'sent' } });
+      const { merged, clashes } = mergeManifest(b, book({ labels: ['rework'] }), book({ labels: ['rework'], labelNotes: { rework: 'sent twice' } }));
+      expect(folderOf(merged)!.labelNotes).toEqual({ rework: 'sent twice' });
+      expect(clashes).toEqual(['The note for the label “Rework” on “Chapter 1” was removed on one device but changed on the other, so it was kept.']);
+    });
+
+    it('a chapter removed on one device but labelled, marked or noted on the other is kept', () => {
+      const b = book();
+      for (const marks of [{ labels: ['rework'] }, { done: true }, { labelNotes: { rework: 'n' } }]) {
+        const removed = deepFreeze(manifest([s('s1'), s('s4')], { labels: STARTERS }));
+        const { merged, clashes } = mergeManifest(b, removed, book(marks));
+        expect(folderOf(merged), JSON.stringify(marks)).toMatchObject(marks);
+        expect(clashes).toEqual(['“Chapter 1” was removed on this device but changed on the other, so it was kept.']);
+      }
+    });
+
+    it('with no base, labels on a chapter are joined; a different complete mark keeps this device’s and says so', () => {
+      const { merged, clashes } = mergeManifest(null, book({ labels: ['rework'], done: true }), book({ labels: ['needs-review'] }));
+      expect(folderOf(merged)).toMatchObject({ labels: ['rework', 'needs-review'], done: true });
+      expect(clashes).toContain('“Chapter 1” was marked complete on one device and not on the other. It stays complete, as on this device.');
+      expect(clashes.join(' ')).not.toContain('labels are kept');
+      const other = mergeManifest(null, book({ labels: ['rework'] }), book({ labels: ['rework'], done: true }));
+      expect(folderOf(other.merged)?.done).toBeUndefined();
+      expect(other.clashes).toContain('“Chapter 1” was marked complete on one device and not on the other. It stays not complete, as on this device.');
+    });
+
+    it('the labels list is merged per label, not taken whole from this device', () => {
+      const remoteOnly = book({}, { labels: withLabel('needs-review', { title: 'Check' }) });
+      expect(mergeManifest(book(), book(), remoteOnly).merged.labels).toEqual(withLabel('needs-review', { title: 'Check' }));
+    });
+
+    describe('a side rebuilt by an older version (no labels key, folders without marks)', () => {
+      const marks = { labels: ['rework'], done: true, labelNotes: { rework: 'why' } };
+      // The older version keeps its own copy of each folder: the marks set here since it last synced are not on it.
+      const older = deepFreeze(manifest([ch({}, 'Renamed by the old app'), s('s4')]));
+
+      it('keeps the marks on chapters, takes its rename, and says nothing, whichever side merges', () => {
+        const b = book(marks);
+        for (const [l, r] of [
+          [b, older],
+          [older, b],
+        ] as const) {
+          const { merged, clashes } = mergeManifest(b, l, r);
+          expect(folderOf(merged)).toMatchObject({ title: 'Renamed by the old app', ...marks });
+          expect(merged.labels).toEqual(STARTERS);
+          expect(clashes).toEqual([]);
+        }
+      });
+
+      it('keeps the marks changed on this device since the base', () => {
+        const b = book({ labels: ['needs-review'] });
+        const { merged, clashes } = mergeManifest(b, book(marks), older);
+        expect(folderOf(merged)).toMatchObject({ title: 'Renamed by the old app', ...marks });
+        expect(folderOf(merged)!.labels).toEqual(['rework']);
+        expect(clashes).toEqual([]);
+      });
+
+      it('with no base, keeps the marks of the side that has them', () => {
+        const bare = deepFreeze(manifest([ch(), s('s4')]));
+        const { merged, clashes } = mergeManifest(null, book(marks), bare);
+        expect(folderOf(merged)).toMatchObject(marks);
+        expect(clashes).toEqual([]);
+        expect(folderOf(mergeManifest(null, bare, book(marks)).merged)).toMatchObject(marks);
+      });
+
+      it('does not keep a chapter this device removed because the older side lost its marks', () => {
+        const b = book(marks);
+        const removed = deepFreeze(manifest([s('s1'), s('s4')], { labels: STARTERS }));
+        const bare = deepFreeze(manifest([ch(), s('s4')]));
+        const { merged, clashes } = mergeManifest(b, removed, bare);
+        expect(folderOf(merged)).toBeUndefined();
+        expect(clashes).toEqual([]);
+      });
+
+      it('a stale label on its copy of a chapter does not keep a label deleted on this device', () => {
+        const b = book({});
+        const fewer = STARTERS.filter((l) => l.id !== 'rework');
+        const stale = deepFreeze(manifest([ch({ labels: ['rework'] }), s('s4')])); // from long before the base
+        const { merged, clashes } = mergeManifest(b, book({}, { labels: fewer }), stale);
+        expect(merged.labels).toEqual(fewer);
+        expect('labels' in folderOf(merged)!).toBe(false);
+        expect(clashes).toEqual([]);
+      });
+
+      it('marks taken off on a device of this version still come off', () => {
+        const b = book(marks);
+        const unmarked = book({});
+        for (const [l, r] of [
+          [unmarked, b],
+          [b, unmarked],
+        ] as const) {
+          const { merged, clashes } = mergeManifest(b, l, r);
+          expect(Object.keys(folderOf(merged)!).sort()).toEqual(['children', 'id', 'level', 'title', 'type']);
+          expect(clashes).toEqual([]);
+        }
+      });
+    });
+  });
+});
+
+
+describe('mergeManifest with sections', () => {
+  const sec = (id: string, children: BinderNode[], title = id): BinderNode => ({ id, type: 'folder', title, level: 'section', children });
+  const ch = (id: string, children: BinderNode[]): BinderNode => ({ id, type: 'folder', title: id, level: 'chapter', children });
+  const base = () => manifest([ch('c1', [s('a'), s('b'), s('c')])]);
+
+  it('a section made on each device, each holding a scene it moved in, are both kept with their scenes', () => {
+    const l = manifest([ch('c1', [sec('sl', [s('a')]), s('b'), s('c')])]);
+    const r = manifest([ch('c1', [s('a'), sec('sr', [s('b')]), s('c')])]);
+    const { merged } = mergeManifest(base(), l, r);
+    expect(sceneIds(merged.binder).sort()).toEqual(['a', 'b', 'c']);
+    const folders = allIds(merged.binder).filter((id) => id.startsWith('s') && id.length === 2);
+    expect(folders.sort()).toEqual(['sl', 'sr']);
+    expect(findNode(merged.binder, 'sl')!.node).toMatchObject({ level: 'section' });
+    expect(findNode(merged.binder, 'a')!.parentId).toBe('sl');
+    expect(findNode(merged.binder, 'b')!.parentId).toBe('sr');
+  });
+
+  it('a scene moved into a section on one device and the section renamed on the other both land', () => {
+    const b = manifest([ch('c1', [sec('sx', []), s('a'), s('b')])]);
+    const l = manifest([ch('c1', [sec('sx', [s('a')]), s('b')])]);
+    const r = manifest([ch('c1', [sec('sx', [], 'Storm'), s('a'), s('b')])]);
+    const { merged } = mergeManifest(b, l, r);
+    expect(findNode(merged.binder, 'sx')!.node).toMatchObject({ title: 'Storm', level: 'section' });
+    expect(findNode(merged.binder, 'a')!.parentId).toBe('sx');
+    expect(sceneIds(merged.binder).sort()).toEqual(['a', 'b']);
+  });
+
+  it('a section removed on one device while the other moves a scene into it: the section goes, the scene takes its place, and the writer is told', () => {
+    const b = manifest([ch('c1', [sec('sx', []), s('a')])]);
+    const l = manifest([ch('c1', [s('a')])]);
+    const r = manifest([ch('c1', [sec('sx', [s('a')])])]);
+    const { merged, clashes } = mergeManifest(b, l, r);
+    expect(allIds(merged.binder)).not.toContain('sx');
+    expect(findNode(merged.binder, 'a')!.parentId).toBe('c1');
+    expect(clashes).toEqual([expect.stringContaining('was removed on this device. What was put in it on the other device has been kept in its place.')]);
+  });
+
+  it('a section removed on one device and renamed on the other is kept, empty, with a sentence', () => {
+    const b = manifest([ch('c1', [sec('sx', [s('a')])])]);
+    const l = manifest([ch('c1', [])]);
+    const r = manifest([ch('c1', [sec('sx', [s('a')], 'Storm')])]);
+    const { merged, clashes } = mergeManifest(b, l, r);
+    expect(findNode(merged.binder, 'sx')!.node).toMatchObject({ title: 'Storm', level: 'section' });
+    expect(clashes.join(' ')).toContain('was removed on this device but changed on the other, so it was kept.');
+    expect(allIds(merged.binder).filter((id) => id === 'a')).toHaveLength(0); // removed with its section on this device, untouched on the other
+  });
+
+  it('a section moved to two different chapters stays where this device put it, with a sentence', () => {
+    const b = manifest([ch('c1', [sec('sx', [s('a')])]), ch('c2', []), ch('c3', [])]);
+    const l = manifest([ch('c1', []), ch('c2', [sec('sx', [s('a')])]), ch('c3', [])]);
+    const r = manifest([ch('c1', []), ch('c2', []), ch('c3', [sec('sx', [s('a')])])]);
+    const { merged, clashes } = mergeManifest(b, l, r);
+    expect(findNode(merged.binder, 'sx')!.parentId).toBe('c2');
+    expect(findNode(merged.binder, 'a')!.parentId).toBe('sx');
+    expect(clashes.join(' ')).toContain('was moved on both devices. It stays where this device put it.');
+  });
+
+  it('a section put into a chapter on one device while that chapter is put into the section on the other makes no cycle, and nothing is lost or doubled', () => {
+    const b = manifest([ch('c1', [sec('sx', [s('a')])]), ch('c2', [s('b')])]);
+    const l = manifest([ch('c1', []), ch('c2', [s('b'), sec('sx', [s('a')])])]); // sx into c2
+    const r = manifest([ch('c1', [sec('sx', [s('a'), ch('c2', [s('b')])])])]); // c2 into sx
+    const { merged, clashes } = mergeManifest(b, l, r);
+    const ids = allIds(merged.binder);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.sort()).toEqual(['a', 'b', 'c1', 'c2', 'sx']);
+    expect(clashes.join(' ')).toContain('could not go where the other device moved it');
+  });
+});
+
+describe('mergeManifest keeps a folder’s keys in local’s order', () => {
+  it('an unchanged folder with marks serialises to the same bytes', () => {
+    const folder = { id: 'ch1', type: 'folder', title: 'C', children: [], done: true, labels: ['rework'] } as unknown as BinderNode;
+    const m: Manifest = { formatVersion: 1, id: 'book00000001', title: 'B', kind: 'novel', binder: [folder], plotLines: [], cells: {}, beatTemplate: null };
+    const changed = { ...m, title: 'B2' };
+    expect(JSON.stringify(mergeManifest(m, m, changed).merged.binder)).toBe(JSON.stringify(m.binder));
   });
 });

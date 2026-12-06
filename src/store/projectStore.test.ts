@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import Dexie from 'dexie';
-import { ProjectStore, StorageUnavailableError, NotFoundError } from './projectStore';
-import { createManifest, serializeManifest } from '../project/manifest';
-import { parseSceneFile, serializeSceneFile } from '../project/sceneFile';
-import { sceneIds } from '../project/binder';
+import { ProjectStore, StorageUnavailableError, NotFoundError, PlotLineNotFoundError, SceneNotFoundError, CellTooLongError } from './projectStore';
+import { createManifest, labelsOf, MAX_CELL_LENGTH, serializeManifest } from '../project/manifest';
+import type { BinderNode } from '../project/types';
+import { parseSceneFile, readFrontMatter, serializeSceneFile } from '../project/sceneFile';
+import { parseBibleFile, serializeBibleFile } from '../project/bibleFile';
+import { moveNode, sceneIds } from '../project/binder';
 
 /** Settles a conflict as the writer would, after being shown its current versions. */
 async function resolve(store: ProjectStore, projectId: string, path: string, choice: 'local' | 'remote' | 'both') {
@@ -772,11 +774,19 @@ describe('ProjectStore sync support', () => {
     const row = (await fileRow(store, m.id, 'project.json'))!;
     const merged = { ...(await store.loadManifest(m.id)), title: 'Merged' };
     await store.createFolder(m.id, null, 'Moved on');
-    expect(await store.saveMergedManifest(m.id, merged, row.localRev)).toBe(false);
+    const theirs = { text: serializeManifest({ ...merged, title: 'Theirs' }), remoteRev: 'r7' };
+    expect(await store.saveMergedManifest(m.id, merged, row.localRev, theirs)).toBe(false);
     expect((await store.loadManifest(m.id)).title).toBe('P');
     const now = (await fileRow(store, m.id, 'project.json'))!;
-    expect(await store.saveMergedManifest(m.id, merged, now.localRev)).toBe(true);
-    expect(await fileRow(store, m.id, 'project.json')).toMatchObject({ dirty: true, localRev: now.localRev + 1 });
+    expect(await store.saveMergedManifest(m.id, merged, now.localRev, theirs)).toBe(true);
+    // The merge holds the other device's copy, so that copy is now what this one is based on:
+    // a push that fails is retried as a plain push, not merged again against the older base.
+    expect(await fileRow(store, m.id, 'project.json')).toMatchObject({
+      dirty: true,
+      localRev: now.localRev + 1,
+      remoteRev: 'r7',
+      baseText: theirs.text,
+    });
     expect((await store.listProjects())[0]!.title).toBe('Merged');
   });
 
@@ -834,4 +844,718 @@ describe('ProjectStore sync support', () => {
       expect(await store.listConflicts(m.id)).toEqual([]);
     });
   }
+
+  describe('story bible', () => {
+    it('creates, reads, writes and indexes entries by type then title', async () => {
+      const { store } = await fresh();
+      const m = await store.createProject('P', 'novel');
+      const b = await store.createBibleEntry(m.id, 'place', 'Zed Quay');
+      const a = await store.createBibleEntry(m.id, 'character', 'mara');
+      const c = await store.createBibleEntry(m.id, 'character', 'Aled');
+      await store.createBibleEntry(m.id, 'research', 'Tides');
+      expect(a.id).toMatch(/^[a-z0-9]{12}$/i);
+      expect(a.type).toBe('character');
+      expect((await store.readBibleEntry(m.id, a.id)).body).toBe('');
+      await store.writeBibleEntry(m.id, { ...a, aliases: ['Mar'] }, 'Tall.');
+      const read = await store.readBibleEntry(m.id, a.id);
+      expect(read.body).toBe('Tall.');
+      expect(read.meta.aliases).toEqual(['Mar']);
+      expect((await store.bibleIndex(m.id)).map((e) => e.title)).toEqual(['Aled', 'mara', 'Zed Quay', 'Tides']);
+      expect(c.title).toBe('Aled');
+      expect(b.type).toBe('place');
+      // entries never appear as scenes or in the binder
+      expect(await store.sceneIndex(m.id)).toEqual([]);
+      expect((await store.loadManifest(m.id)).binder).toEqual([]);
+    });
+
+    it('writeBibleEntry bumps the local revision and marks the file dirty', async () => {
+      const { store } = await fresh();
+      const m = await store.createProject('P', 'novel');
+      const e = await store.createBibleEntry(m.id, 'note', 'N');
+      const path = `bible/${e.id}.md`;
+      const before = (await store.syncSnapshot(m.id)).files.find((f) => f.path === path)!;
+      await store.writeBibleEntry(m.id, e, 'words');
+      const after = (await store.syncSnapshot(m.id)).files.find((f) => f.path === path)!;
+      expect(after.localRev).toBe(before.localRev + 1);
+      expect(after.dirty).toBe(true);
+    });
+
+    it('trashBibleEntry moves the text to trash, leaves a tombstone for pushed files, and reads then throw', async () => {
+      const { store } = await fresh();
+      const m = await store.createProject('P', 'novel');
+      const e = await store.createBibleEntry(m.id, 'character', 'Mara');
+      await store.writeBibleEntry(m.id, e, 'keep me');
+      await store.markPushed(m.id, `bible/${e.id}.md`, (await store.syncSnapshot(m.id)).files.find((f) => f.path === `bible/${e.id}.md`)!.localRev, 'r1', 'x');
+      await store.trashBibleEntry(m.id, e.id);
+      expect(await store.bibleIndex(m.id)).toEqual([]);
+      const files = await store.listFiles(m.id);
+      expect(files.map((f) => f.path)).not.toContain(`bible/${e.id}.md`);
+      expect(files.find((f) => f.path === `trash/${e.id}.md`)!.text).toContain('keep me');
+      expect((await store.syncSnapshot(m.id)).tombstones).toEqual([{ path: `bible/${e.id}.md`, remoteRev: 'r1' }]);
+      await expect(store.readBibleEntry(m.id, e.id)).rejects.toBeInstanceOf(NotFoundError);
+      await store.trashBibleEntry(m.id, 'nope');
+    });
+
+    it('an entry’s id is its file name, whatever its front matter says', async () => {
+      const { store } = await fresh();
+      const m = await store.createProject('P', 'novel');
+      const fileId = 'abcabcabcabc';
+      await store.writeRawFile(m.id, `bible/${fileId}.md`, '---\nid: zzzzzzzzzzzz\ntitle: Mara\ntype: character\n---\nWords.');
+      await store.writeRawFile(m.id, 'bible/noidnoidnoid.md', '---\ntitle: Nobody\n---\nMore.');
+      expect((await store.bibleIndex(m.id)).map((e) => e.id).sort()).toEqual([fileId, 'noidnoidnoid']);
+      const read = await store.readBibleEntry(m.id, fileId);
+      expect(read.meta.id).toBe(fileId);
+      await store.writeBibleEntry(m.id, read.meta, 'Edited.');
+      expect((await store.listFiles(m.id)).filter((f) => f.path.startsWith('bible/')).map((f) => f.path).sort()).toEqual([
+        `bible/${fileId}.md`,
+        'bible/noidnoidnoid.md',
+      ]);
+      expect((await store.readBibleEntry(m.id, fileId)).body).toBe('Edited.');
+    });
+
+    /** A story bible file keeps its own shape: a type, and no scene card keys. */
+    const bibleShaped = (text: string) => {
+      const data = readFrontMatter(text)!.data;
+      return 'type' in data && !('status' in data) && !('synopsis' in data);
+    };
+    const trashCopies = async (store: ProjectStore, projectId: string, except?: string) =>
+      (await store.listFiles(projectId)).filter((f) => f.path.startsWith('trash/') && f.path !== except);
+
+    /** An entry pushed at r1, edited here, with the other device's edit recorded as a conflict at r2. */
+    async function bibleConflict(store: ProjectStore) {
+      const m = await store.createProject('P', 'novel');
+      const e = await store.createBibleEntry(m.id, 'character', 'Mara');
+      const path = `bible/${e.id}.md`;
+      const pushed = (await fileRow(store, m.id, path))!;
+      await store.markPushed(m.id, path, pushed.localRev, 'r1', pushed.text);
+      await store.writeBibleEntry(m.id, { ...e, aliases: ['Mar'] }, 'local words');
+      const remote = serializeBibleFile({ ...e, title: 'Mara', aliases: ['The Ferrywoman'] }, 'remote words');
+      await store.recordConflict(m.id, path, remote, 'r2');
+      return { m, e, path, remote };
+    }
+
+    for (const choice of ['local', 'remote', 'both'] as const) {
+      it(`resolveConflict ${choice} on an entry keeps the side not kept in the trash, as a story bible entry`, async () => {
+        const { store } = await fresh();
+        const { m, e, path, remote } = await bibleConflict(store);
+        const local = (await fileRow(store, m.id, path))!.text;
+        expect(await resolve(store, m.id, path, choice)).toBe('resolved');
+        // "both" is not offered for an entry; if asked for, it keeps this device's text as "local" does.
+        const keptRemote = choice === 'remote';
+        expect((await fileRow(store, m.id, path))!.text).toBe(keptRemote ? remote : local);
+        const copies = await trashCopies(store, m.id);
+        expect(copies).toHaveLength(1);
+        expect(bibleShaped(copies[0]!.text)).toBe(true);
+        expect(parseBibleFile(copies[0]!.text)).toMatchObject({
+          meta: {
+            title: keptRemote ? 'Mara (this device)' : 'Mara (other device)',
+            type: 'character',
+            aliases: keptRemote ? ['Mar'] : ['The Ferrywoman'],
+          },
+          body: keptRemote ? 'local words' : 'remote words',
+        });
+        expect(copies[0]!.path).not.toBe(`trash/${e.id}.md`);
+        expect((await store.loadManifest(m.id)).binder).toEqual([]);
+        expect(await store.sceneIndex(m.id)).toEqual([]);
+        expect((await store.listFiles(m.id)).some((f) => f.path.startsWith('manuscript/'))).toBe(false);
+        expect(await store.listConflicts(m.id)).toEqual([]);
+      });
+    }
+
+    it('resolveConflict local on an entry trashed here keeps the other device’s text in the trash as an entry', async () => {
+      const { store } = await fresh();
+      const { m, e, path } = await bibleConflict(store);
+      await store.trashBibleEntry(m.id, e.id);
+      await resolve(store, m.id, path, 'local');
+      const theirs = (await trashCopies(store, m.id, `trash/${e.id}.md`))!;
+      expect(theirs).toHaveLength(1);
+      expect(bibleShaped(theirs[0]!.text)).toBe(true);
+      expect(parseBibleFile(theirs[0]!.text)).toMatchObject({ meta: { title: 'Mara (other device)', type: 'character' }, body: 'remote words' });
+      expect((await store.syncSnapshot(m.id)).tombstones).toEqual([{ path, remoteRev: 'r2' }]);
+    });
+
+    it('resolveConflict remote on an entry trashed here restores it as an entry, outside the binder', async () => {
+      const { store } = await fresh();
+      const { m, e, path, remote } = await bibleConflict(store);
+      await store.trashBibleEntry(m.id, e.id);
+      await resolve(store, m.id, path, 'remote');
+      expect((await fileRow(store, m.id, path))!.text).toBe(remote);
+      expect((await store.bibleIndex(m.id)).map((x) => x.id)).toEqual([e.id]);
+      expect((await store.loadManifest(m.id)).binder).toEqual([]);
+    });
+
+    for (const choice of ['local', 'remote'] as const) {
+      it(`resolveConflict ${choice} on an entry’s trash copy keeps the other text as another entry-shaped trash copy`, async () => {
+        const { store } = await fresh();
+        const m = await store.createProject('P', 'novel');
+        const meta = { id: 'aaaaaaaaaaaa', title: 'Mara', type: 'place' as const, aliases: [], updated: '' };
+        const path = `trash/${meta.id}.md`;
+        await store.writeRawFile(m.id, path, serializeBibleFile(meta, 'local words'));
+        await store.recordConflict(m.id, path, serializeBibleFile(meta, 'remote words'), 'r7');
+        await resolve(store, m.id, path, choice);
+        const copies = await trashCopies(store, m.id, path);
+        expect(copies).toHaveLength(1);
+        expect(bibleShaped(copies[0]!.text)).toBe(true);
+        expect(parseBibleFile(copies[0]!.text).meta).toMatchObject({ type: 'place', title: choice === 'remote' ? 'Mara (this device)' : 'Mara (other device)' });
+      });
+    }
+
+    it('keepTrashCopy keeps entry text as an entry, once', async () => {
+      const { store } = await fresh();
+      const m = await store.createProject('P', 'novel');
+      const text = serializeBibleFile({ id: 'aaaaaaaaaaaa', title: 'Mara', type: 'research', aliases: ['M'], updated: '' }, 'notes');
+      await store.keepTrashCopy(m.id, text);
+      await store.keepTrashCopy(m.id, text);
+      const copies = await trashCopies(store, m.id);
+      expect(copies).toHaveLength(1);
+      expect(bibleShaped(copies[0]!.text)).toBe(true);
+      expect(parseBibleFile(copies[0]!.text)).toMatchObject({ meta: { title: 'Mara (this device)', type: 'research', aliases: ['M'] }, body: 'notes' });
+      // A scene is still kept as a scene.
+      await store.keepTrashCopy(m.id, serializeSceneFile({ ...parseSceneFile('').meta, title: 'One' }, 'scene words'));
+      const scene = (await trashCopies(store, m.id)).find((f) => f.text.includes('scene words'))!;
+      expect(parseSceneFile(scene.text).meta.title).toBe('One (this device)');
+      expect(bibleShaped(scene.text)).toBe(false);
+    });
+
+    it('keepTrashCopy keeps entry text that differs from a trash entry only in its title, type or aliases', async () => {
+      const { store } = await fresh();
+      const m = await store.createProject('P', 'novel');
+      const meta = { id: 'aaaaaaaaaaaa', title: 'Mara', type: 'character' as const, aliases: ['M'], updated: '' };
+      await store.keepTrashCopy(m.id, serializeBibleFile(meta, 'notes'));
+      await store.keepTrashCopy(m.id, serializeBibleFile({ ...meta, aliases: ['M', 'The Ferrywoman'] }, 'notes'));
+      await store.keepTrashCopy(m.id, serializeBibleFile({ ...meta, type: 'place' }, 'notes'));
+      await store.keepTrashCopy(m.id, serializeBibleFile({ ...meta, title: 'Mara Vel' }, 'notes'));
+      // The same words and fields again: already kept, so nothing is added.
+      await store.keepTrashCopy(m.id, serializeBibleFile({ ...meta, aliases: ['M', 'The Ferrywoman'] }, 'notes'));
+      const kept = (await trashCopies(store, m.id)).map((f) => parseBibleFile(f.text).meta);
+      expect(kept.map((k) => [k.title, k.type, k.aliases.join('+')]).sort()).toEqual(
+        [
+          ['Mara (this device)', 'character', 'M'],
+          ['Mara (this device)', 'character', 'M+The Ferrywoman'],
+          ['Mara (this device)', 'place', 'M'],
+          ['Mara Vel (this device)', 'character', 'M'],
+        ].sort(),
+      );
+    });
+
+    it('keepTrashCopy counts only the endings the app writes as a side: “Mara (young)” in the trash does not hold “Mara”', async () => {
+      const { store } = await fresh();
+      const m = await store.createProject('P', 'novel');
+      const meta = { id: 'aaaaaaaaaaaa', title: 'Mara', type: 'character' as const, aliases: [], updated: '' };
+      await store.writeRawFile(m.id, 'trash/bbbbbbbbbbbb.md', serializeBibleFile({ ...meta, id: 'bbbbbbbbbbbb', title: 'Mara (young)' }, 'notes'));
+      await store.keepTrashCopy(m.id, serializeBibleFile(meta, 'notes'));
+      expect((await trashCopies(store, m.id)).map((f) => parseBibleFile(f.text).meta.title).sort()).toEqual(['Mara (this device)', 'Mara (young)']);
+      // An ending the app writes still counts: nothing more is added.
+      for (const side of ['other device', 'duplicate in Google Drive']) {
+        await store.writeRawFile(m.id, 'trash/cccccccccccc.md', serializeBibleFile({ ...meta, id: 'cccccccccccc', title: `Mara Vel (${side})` }, 'more'));
+        await store.keepTrashCopy(m.id, serializeBibleFile({ ...meta, title: 'Mara Vel' }, 'more'));
+        expect(await trashCopies(store, m.id)).toHaveLength(3);
+      }
+    });
+
+    it('an id with path characters reaches no other file', async () => {
+      const { store } = await fresh();
+      const m = await store.createProject('P', 'novel');
+      const scene = await store.createScene(m.id, null, 'One');
+      await store.writeScene(m.id, scene, 'Scene words.');
+      const before = await store.listFiles(m.id);
+      for (const id of [`../manuscript/${scene.id}`, `../project`, `x/../../${scene.id}`, '']) {
+        await expect(store.readBibleEntry(m.id, id)).rejects.toBeInstanceOf(NotFoundError);
+        const meta = { id, title: 'Bad', type: 'note' as const, aliases: [], updated: '' };
+        await expect(store.writeBibleEntry(m.id, meta, 'x')).rejects.toBeInstanceOf(NotFoundError);
+        await store.trashBibleEntry(m.id, id);
+      }
+      expect(await store.listFiles(m.id)).toEqual(before);
+      expect((await store.readScene(m.id, scene.id)).body).toBe('Scene words.');
+    });
+
+    it('trashBibleEntry keeps a differing earlier trash copy as an entry', async () => {
+      const { store } = await fresh();
+      const m = await store.createProject('P', 'novel');
+      const e = await store.createBibleEntry(m.id, 'character', 'Mara');
+      await store.writeRawFile(m.id, `trash/${e.id}.md`, serializeBibleFile(e, 'older words'));
+      await store.writeBibleEntry(m.id, e, 'newer words');
+      await store.trashBibleEntry(m.id, e.id);
+      const earlier = (await trashCopies(store, m.id, `trash/${e.id}.md`))!;
+      expect(earlier).toHaveLength(1);
+      expect(bibleShaped(earlier[0]!.text)).toBe(true);
+      expect(parseBibleFile(earlier[0]!.text)).toMatchObject({ meta: { title: 'Mara (earlier copy)', type: 'character' }, body: 'older words' });
+    });
+
+    it('writeBibleEntry after trash rejects and leaves no ghost entry', async () => {
+      const { store } = await fresh();
+      const m = await store.createProject('P', 'novel');
+      const e = await store.createBibleEntry(m.id, 'note', 'N');
+      await store.trashBibleEntry(m.id, e.id);
+      await expect(store.writeBibleEntry(m.id, e, 'late autosave')).rejects.toBeInstanceOf(NotFoundError);
+      expect(await store.bibleIndex(m.id)).toEqual([]);
+    });
+  });
+});
+
+describe('ProjectStore plot grid', () => {
+  async function book() {
+    const { store, name } = await fresh();
+    const m = await store.createProject('P', 'novel');
+    const s1 = await store.createScene(m.id, null, 'One');
+    const s2 = await store.createScene(m.id, null, 'Two');
+    return { store, name, id: m.id, s1: s1.id, s2: s2.id };
+  }
+  const text = async (store: ProjectStore, id: string) => (await store.listFiles(id)).find((f) => f.path === 'project.json')!.text;
+
+  it('addPlotLine trims the title; an empty one becomes “Plot line N”, N not taken yet', async () => {
+    const { store, id } = await book();
+    expect((await store.addPlotLine(id, '  Debt ')).title).toBe('Debt');
+    expect((await store.addPlotLine(id, '')).title).toBe('Plot line 2');
+    expect((await store.addPlotLine(id)).title).toBe('Plot line 3');
+    await store.renamePlotLine(id, (await store.loadManifest(id)).plotLines[0]!.id, 'Plot line 4');
+    expect((await store.addPlotLine(id, '   ')).title).toBe('Plot line 5');
+  });
+
+  it('renamePlotLine refuses an empty title and trims; each change method says whether it wrote', async () => {
+    const { store, id, s1 } = await book();
+    const a = await store.addPlotLine(id, 'A');
+    expect(await store.renamePlotLine(id, a.id, '  ')).toBe(false);
+    expect(await store.renamePlotLine(id, a.id, ' Aye ')).toBe(true);
+    expect((await store.loadManifest(id)).plotLines).toEqual([{ id: a.id, title: 'Aye' }]);
+    expect(await store.renamePlotLine(id, a.id, 'Aye')).toBe(false);
+    expect(await store.movePlotLine(id, a.id, 3)).toBe(false);
+    expect(await store.setCell(id, s1, a.id, 'x')).toBe(true);
+    expect(await store.setCell(id, s1, a.id, 'x')).toBe(false);
+    expect(await store.setBeatTemplate(id, 'three-acts')).toBe(true);
+    expect(await store.setBeatTemplate(id, 'three-acts')).toBe(false);
+    expect(await store.setBeat(id, s1, null)).toBe(false);
+    expect(await store.setBeat(id, s1, 'setup')).toBe(true);
+    expect(await store.removePlotLine(id, a.id)).toBe(true);
+    expect(await store.removePlotLine(id, a.id)).toBe(false);
+  });
+
+  it('setCell says which is gone: PlotLineNotFoundError or SceneNotFoundError (both NotFoundError)', async () => {
+    const { store, id, s1 } = await book();
+    const p = await store.addPlotLine(id, 'Debt');
+    await expect(store.setCell(id, s1, 'nosuchline00', 'x')).rejects.toBeInstanceOf(PlotLineNotFoundError);
+    await expect(store.setCell(id, 'nosuchscene0', p.id, 'x')).rejects.toBeInstanceOf(SceneNotFoundError);
+    await expect(store.setBeat(id, 'nosuchscene0', 'x')).rejects.toBeInstanceOf(SceneNotFoundError);
+  });
+
+  it('setCell refuses a note longer than 2,000 characters with CellTooLongError, unless it is no longer than the note there now', async () => {
+    const { store, id, s1 } = await book();
+    const p = await store.addPlotLine(id, 'Debt');
+    expect(MAX_CELL_LENGTH).toBe(2000);
+    await store.setCell(id, s1, p.id, ` ${'a'.repeat(2000)} `);
+    await expect(store.setCell(id, s1, p.id, 'b'.repeat(2001))).rejects.toBeInstanceOf(CellTooLongError);
+    expect((await store.loadManifest(id)).cells[`${s1}:${p.id}`]).toBe('a'.repeat(2000));
+    // A merge can join two notes into a longer one: the writer may still shorten it.
+    const long = 'c'.repeat(3000);
+    const m = await store.loadManifest(id);
+    await store.saveManifest(id, { ...m, cells: { [`${s1}:${p.id}`]: long } });
+    expect(await store.setCell(id, s1, p.id, long.slice(0, 2500))).toBe(true);
+    await expect(store.setCell(id, s1, p.id, long.slice(0, 2600))).rejects.toBeInstanceOf(CellTooLongError);
+  });
+
+  it('a plot grid save keeps cells and beats of scenes not in the binder, trashed or with no file at all', async () => {
+    const { store, id, s1, s2 } = await book();
+    const p = await store.addPlotLine(id, 'Debt');
+    await store.setCell(id, s1, p.id, 'Trashed note');
+    await store.setBeat(id, s1, 'setup');
+    await store.trash(id, s1);
+    const m = await store.loadManifest(id);
+    const orphans = { cells: { ...m.cells, 'gone00000000:x': 'Gone', odd: 'Odd' }, beats: { ...m.beats, gone00000000: 'climax' } };
+    await store.saveManifest(id, { ...m, ...orphans });
+    await store.setCell(id, s2, p.id, 'Here');
+    await store.setBeat(id, s2, 'crisis');
+    const after = await store.loadManifest(id);
+    expect(after.cells).toEqual({ ...orphans.cells, [`${s2}:${p.id}`]: 'Here' });
+    expect(after.beats).toEqual({ ...orphans.beats, [s2]: 'crisis' });
+  });
+
+  it('a pulled project.json naming a scene this device has no file for keeps its note through the next plot grid save', async () => {
+    const { store, id, s2 } = await book();
+    const p = await store.addPlotLine(id, 'Debt');
+    // As a pull would write it: the other device's scene S was trashed there before this device saw any file of it.
+    const m = await store.loadManifest(id);
+    const pulled = { ...m, cells: { ...m.cells, [`elsewhere000:${p.id}`]: 'Their note' }, beats: { elsewhere000: 'setup' } };
+    const row = (await store.db.files.get([id, 'project.json']))!;
+    await store.markPushed(id, 'project.json', row.localRev, 'r1', row.text);
+    expect(await store.applyPull(id, 'project.json', serializeManifest(pulled), 'r2', row.localRev)).toBe(true);
+    await store.setCell(id, s2, p.id, 'Mine');
+    const after = await store.loadManifest(id);
+    expect(after.cells[`elsewhere000:${p.id}`]).toBe('Their note');
+    expect(after.beats).toEqual({ elsewhere000: 'setup' });
+  });
+
+  it('addPlotLine appends a line with a new id and returns it', async () => {
+    const { store, id } = await book();
+    const debt = await store.addPlotLine(id, 'The debt');
+    const love = await store.addPlotLine(id, 'Romance');
+    expect(debt.id).toMatch(/^[a-z0-9]{12}$/);
+    expect((await store.loadManifest(id)).plotLines).toEqual([debt, love]);
+    expect(love).toEqual({ id: love.id, title: 'Romance' });
+  });
+
+  it('renamePlotLine renames one line; a line that is gone changes nothing', async () => {
+    const { store, id } = await book();
+    const a = await store.addPlotLine(id, 'A');
+    const b = await store.addPlotLine(id, 'B');
+    await store.renamePlotLine(id, b.id, 'Bee');
+    expect((await store.loadManifest(id)).plotLines).toEqual([a, { id: b.id, title: 'Bee' }]);
+    const before = await text(store, id);
+    await store.renamePlotLine(id, 'nosuchline00', 'X');
+    expect(await text(store, id)).toBe(before);
+  });
+
+  it('movePlotLine moves a line to an index, clamped to the list', async () => {
+    const { store, id } = await book();
+    const [a, b, c] = [await store.addPlotLine(id, 'A'), await store.addPlotLine(id, 'B'), await store.addPlotLine(id, 'C')];
+    await store.movePlotLine(id, c.id, 0);
+    expect((await store.loadManifest(id)).plotLines.map((p) => p.title)).toEqual(['C', 'A', 'B']);
+    await store.movePlotLine(id, c.id, 99);
+    expect((await store.loadManifest(id)).plotLines.map((p) => p.title)).toEqual(['A', 'B', 'C']);
+    await store.movePlotLine(id, a.id, -3);
+    await store.movePlotLine(id, 'nosuchline00', 1);
+    expect((await store.loadManifest(id)).plotLines.map((p) => p.id)).toEqual([a.id, b.id, c.id]);
+  });
+
+  it('setCell trims, stores under sceneId:plotLineId, and an empty text removes the cell', async () => {
+    const { store, id, s1, s2 } = await book();
+    const p = await store.addPlotLine(id, 'Debt');
+    await store.setCell(id, s1, p.id, '  Owes Kell.\n');
+    await store.setCell(id, s2, p.id, 'Pays half.');
+    expect((await store.loadManifest(id)).cells).toEqual({ [`${s1}:${p.id}`]: 'Owes Kell.', [`${s2}:${p.id}`]: 'Pays half.' });
+    await store.setCell(id, s2, p.id, '  \n ');
+    expect((await store.loadManifest(id)).cells).toEqual({ [`${s1}:${p.id}`]: 'Owes Kell.' });
+  });
+
+  it('setCell with the same text writes nothing', async () => {
+    const { store, id, s1 } = await book();
+    const p = await store.addPlotLine(id, 'Debt');
+    await store.setCell(id, s1, p.id, 'Owes Kell.');
+    const rev = (await store.db.files.get([id, 'project.json']))!.localRev;
+    await store.setCell(id, s1, p.id, ' Owes Kell. ');
+    await store.setCell(id, s1, 'nosuchline00', '').catch(() => undefined);
+    expect((await store.db.files.get([id, 'project.json']))!.localRev).toBe(rev);
+  });
+
+  it('setCell on a plot line or a scene that is not in the book throws NotFoundError and writes nothing', async () => {
+    const { store, id, s1 } = await book();
+    const p = await store.addPlotLine(id, 'Debt');
+    const before = await text(store, id);
+    await expect(store.setCell(id, s1, 'nosuchline00', 'x')).rejects.toBeInstanceOf(NotFoundError);
+    await expect(store.setCell(id, 'nosuchscene0', p.id, 'x')).rejects.toBeInstanceOf(NotFoundError);
+    await store.trash(id, s1);
+    const afterTrash = await text(store, id);
+    await expect(store.setCell(id, s1, p.id, 'x')).rejects.toBeInstanceOf(NotFoundError);
+    expect(await text(store, id)).toBe(afterTrash);
+    expect(before).not.toBe(afterTrash);
+  });
+
+  it('removePlotLine removes the line and exactly its cells', async () => {
+    const { store, id, s1, s2 } = await book();
+    const a = await store.addPlotLine(id, 'A');
+    const b = await store.addPlotLine(id, 'B');
+    await store.setCell(id, s1, a.id, 'a1');
+    await store.setCell(id, s2, a.id, 'a2');
+    await store.setCell(id, s1, b.id, 'b1');
+    await store.removePlotLine(id, a.id);
+    const m = await store.loadManifest(id);
+    expect(m.plotLines).toEqual([b]);
+    expect(m.cells).toEqual({ [`${s1}:${b.id}`]: 'b1' });
+  });
+
+  it('setBeatTemplate sets and clears the template and keeps the beats', async () => {
+    const { store, id, s1 } = await book();
+    await store.setBeatTemplate(id, 'three-acts');
+    await store.setBeat(id, s1, 'midpoint');
+    await store.setBeatTemplate(id, 'save-the-cat');
+    expect(await store.loadManifest(id)).toMatchObject({ beatTemplate: 'save-the-cat', beats: { [s1]: 'midpoint' } });
+    await store.setBeatTemplate(id, null);
+    expect(await store.loadManifest(id)).toMatchObject({ beatTemplate: null, beats: { [s1]: 'midpoint' } });
+  });
+
+  it('setBeat sets and clears one scene’s beat; a scene not in the binder throws NotFoundError', async () => {
+    const { store, id, s1, s2 } = await book();
+    expect('beats' in (await store.loadManifest(id))).toBe(false);
+    await store.setBeat(id, s1, 'setup');
+    await store.setBeat(id, s2, 'climax');
+    await store.setBeat(id, s1, null);
+    expect((await store.loadManifest(id)).beats).toEqual({ [s2]: 'climax' });
+    await expect(store.setBeat(id, 'nosuchscene0', 'setup')).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('a book that never set a beat has no beats key in project.json', async () => {
+    const { store, id } = await book();
+    expect(await text(store, id)).not.toContain('beats');
+  });
+
+  it('two store instances on the same database: interleaved changes both land', async () => {
+    const { store, name, id, s1, s2 } = await book();
+    const other = new ProjectStore(name);
+    await other.open();
+    const p = await store.addPlotLine(id, 'Debt');
+    await Promise.all([
+      store.setCell(id, s1, p.id, 'one'),
+      other.setCell(id, s2, p.id, 'two'),
+      store.setBeat(id, s1, 'setup'),
+      other.setBeat(id, s2, 'climax'),
+      other.addPlotLine(id, 'Romance'),
+      store.renamePlotLine(id, p.id, 'The debt'),
+    ]);
+    const m = await store.loadManifest(id);
+    expect(m.cells).toEqual({ [`${s1}:${p.id}`]: 'one', [`${s2}:${p.id}`]: 'two' });
+    expect(m.beats).toEqual({ [s1]: 'setup', [s2]: 'climax' });
+    expect(m.plotLines.map((l) => l.title)).toEqual(['The debt', 'Romance']);
+  });
+
+  it('trashing a scene leaves its cells and beat in project.json; restoring it brings them back', async () => {
+    const { store, id, s1 } = await book();
+    const p = await store.addPlotLine(id, 'Debt');
+    await store.setCell(id, s1, p.id, 'Owes Kell.');
+    await store.setBeat(id, s1, 'setup');
+    const sceneText = (await store.listFiles(id)).find((f) => f.path === `manuscript/${s1}.md`)!.text;
+    await store.trash(id, s1);
+    let m = await store.loadManifest(id);
+    expect(sceneIds(m.binder)).not.toContain(s1);
+    expect(m.cells).toEqual({ [`${s1}:${p.id}`]: 'Owes Kell.' });
+    expect(m.beats).toEqual({ [s1]: 'setup' });
+    // Sync brings it back (edited on another device): it rejoins the binder with its cell and beat.
+    expect(await store.restoreScene(id, `manuscript/${s1}.md`, sceneText, 'r9')).toBe(true);
+    m = await store.loadManifest(id);
+    expect(sceneIds(m.binder)).toContain(s1);
+    expect(m.cells[`${s1}:${p.id}`]).toBe('Owes Kell.');
+    expect(m.beats).toEqual({ [s1]: 'setup' });
+  });
+
+  it('each method on a book that does not exist throws NotFoundError', async () => {
+    const { store } = await fresh();
+    await expect(store.addPlotLine('zzzzzzzzzzzz', 'A')).rejects.toBeInstanceOf(NotFoundError);
+    await expect(store.setBeatTemplate('zzzzzzzzzzzz', null)).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe('ProjectStore labels and complete marks', () => {
+  async function book() {
+    const { store, name } = await fresh();
+    const m = await store.createProject('P', 'novel');
+    const ch = await store.createFolder(m.id, null, 'Chapter one', 'chapter');
+    const s1 = await store.createScene(m.id, ch, 'One');
+    await store.writeScene(m.id, s1, 'Words of one.');
+    return { store, name, id: m.id, ch, s1: s1.id };
+  }
+  const folder = async (store: ProjectStore, id: string, folderId: string) =>
+    (await store.loadManifest(id)).binder.find((n) => n.id === folderId) as Extract<BinderNode, { type: 'folder' }>;
+  /** A book written before labels existed: no labels key. */
+  async function olderBook() {
+    const { store, id, ch, s1 } = await book();
+    const m = await store.loadManifest(id);
+    delete m.labels;
+    await store.saveManifest(id, m);
+    return { store, id, ch, s1 };
+  }
+
+  it('addLabel, renameLabel and setLabelColour each write once and say whether they wrote', async () => {
+    const { store, id } = await book();
+    const added = await store.addLabel(id, '  Ask Sam ', 'violet');
+    expect(added).toMatchObject({ title: 'Ask Sam', colour: 'violet' });
+    expect(added.id).toMatch(/^[a-z0-9]{12}$/);
+    expect((await store.addLabel(id, '   ')).title).toBe('New label');
+    expect(await store.renameLabel(id, added.id, ' Ask Anna ')).toBe(true);
+    expect(await store.renameLabel(id, added.id, 'Ask Anna')).toBe(false);
+    expect(await store.renameLabel(id, added.id, '  ')).toBe(false);
+    expect(await store.renameLabel(id, 'gone00000000', 'X')).toBe(false);
+    expect(await store.setLabelColour(id, added.id, 'teal')).toBe(true);
+    expect(await store.setLabelColour(id, added.id, 'teal')).toBe(false);
+    const labels = labelsOf(await store.loadManifest(id));
+    expect(labels.map((l) => l.title)).toEqual(['Needs review', 'Rework', 'Sent for proofreading', 'Ask Anna', 'New label']);
+    expect(labels.find((l) => l.id === added.id)!.colour).toBe('teal');
+  });
+
+  it('a new label takes the first colour no label has yet', async () => {
+    const { store, id } = await book();
+    expect((await store.addLabel(id, 'A')).colour).toBe('teal'); // starters are amber, red and blue
+    expect((await store.addLabel(id, 'B')).colour).toBe('violet');
+    expect((await store.addLabel(id, 'C')).colour).toBe('grey');
+    expect((await store.addLabel(id, 'D')).colour).toBe('grey');
+  });
+
+  it('an older book keeps its bytes until the first label change, which writes the starters with it', async () => {
+    const { store, id, s1 } = await olderBook();
+    const before = (await store.listFiles(id)).find((f) => f.path === 'project.json')!.text;
+    expect(before).not.toContain('"labels"');
+    await store.setLabel(id, s1, 'rework', true); // a scene's mark is in its own file
+    expect((await store.listFiles(id)).find((f) => f.path === 'project.json')!.text).toBe(before);
+    await store.renameLabel(id, 'rework', 'Redo');
+    expect((await store.loadManifest(id)).labels).toEqual([
+      { id: 'needs-review', title: 'Needs review', colour: 'amber' },
+      { id: 'rework', title: 'Redo', colour: 'red' },
+      { id: 'sent-for-proofreading', title: 'Sent for proofreading', colour: 'blue' },
+    ]);
+  });
+
+  it('the first mark on a chapter of an older book writes the starters with it (a sign to sync that this version knows marks)', async () => {
+    for (const mark of [
+      (store: ProjectStore, id: string, ch: string) => store.setLabel(id, ch, 'rework', true),
+      (store: ProjectStore, id: string, ch: string) => store.setDone(id, ch, true),
+      (store: ProjectStore, id: string, ch: string) => store.setFolderLabelNote(id, ch, 'rework', 'why'),
+    ]) {
+      const { store, id, ch } = await olderBook();
+      await mark(store, id, ch);
+      expect((await store.loadManifest(id)).labels).toEqual([
+        { id: 'needs-review', title: 'Needs review', colour: 'amber' },
+        { id: 'rework', title: 'Rework', colour: 'red' },
+        { id: 'sent-for-proofreading', title: 'Sent for proofreading', colour: 'blue' },
+      ]);
+    }
+    // A mark that changes nothing writes nothing.
+    const { store, id, ch } = await olderBook();
+    await store.setDone(id, ch, false);
+    expect('labels' in (await store.loadManifest(id))).toBe(false);
+  });
+
+  it('a colour from a newer version stays in the file when another label changes', async () => {
+    const { store, id } = await book();
+    const m = await store.loadManifest(id);
+    await store.saveManifest(id, { ...m, labels: [...m.labels!, { id: 'x1', title: 'Odd', colour: 'fuchsia' as never }] });
+    await store.renameLabel(id, 'rework', 'Redo');
+    expect((await store.loadManifest(id)).labels!.at(-1)).toEqual({ id: 'x1', title: 'Odd', colour: 'fuchsia' });
+  });
+
+  it('setLabel and setDone mark a chapter in project.json, in the order applied, and write nothing when unchanged', async () => {
+    const { store, id, ch } = await book();
+    expect(await store.setLabel(id, ch, 'rework', true)).toBe(true);
+    expect(await store.setLabel(id, ch, 'needs-review', true)).toBe(true);
+    expect(await store.setLabel(id, ch, 'rework', true)).toBe(false);
+    expect(await store.setDone(id, ch, true)).toBe(true);
+    expect(await store.setDone(id, ch, true)).toBe(false);
+    expect(await folder(store, id, ch)).toMatchObject({ labels: ['rework', 'needs-review'], done: true });
+    await store.setLabel(id, ch, 'rework', false);
+    await store.setLabel(id, ch, 'needs-review', false);
+    await store.setDone(id, ch, false);
+    const f = await folder(store, id, ch);
+    expect('labels' in f || 'done' in f).toBe(false); // omitted when empty / not complete
+  });
+
+  it('setLabel and setDone mark a scene in its file, leaving its text and card alone', async () => {
+    const { store, id, s1 } = await book();
+    const before = await store.readScene(id, s1);
+    expect(await store.setLabel(id, s1, 'rework', true)).toBe(true);
+    expect(await store.setDone(id, s1, true)).toBe(true);
+    expect(await store.setDone(id, s1, true)).toBe(false);
+    const after = await store.readScene(id, s1);
+    expect(after.body).toBe('Words of one.');
+    expect(after.meta).toEqual({ ...before.meta, labels: ['rework'], done: true, updated: after.meta.updated });
+    expect((await store.sceneIndex(id)).find((e) => e.id === s1)).toMatchObject({ labels: ['rework'], done: true });
+  });
+
+  it('setLabel, setDone and setFolderLabelNote throw NotFoundError for a node that is gone, writing nothing', async () => {
+    const { store, id, s1 } = await book();
+    await store.trash(id, s1);
+    await expect(store.setLabel(id, s1, 'rework', true)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(store.setDone(id, 'gone00000000', true)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(store.setFolderLabelNote(id, 'gone00000000', 'rework', 'x')).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('setFolderLabelNote trims, removes an empty note, and keeps the note when the label is taken off', async () => {
+    const { store, id, ch } = await book();
+    await store.setLabel(id, ch, 'sent-for-proofreading', true);
+    expect(await store.setFolderLabelNote(id, ch, 'sent-for-proofreading', '  sent to Anna 3 March ')).toBe(true);
+    expect(await store.setFolderLabelNote(id, ch, 'sent-for-proofreading', 'sent to Anna 3 March')).toBe(false);
+    expect((await folder(store, id, ch)).labelNotes).toEqual({ 'sent-for-proofreading': 'sent to Anna 3 March' });
+    await store.setLabel(id, ch, 'sent-for-proofreading', false);
+    expect((await folder(store, id, ch)).labelNotes).toEqual({ 'sent-for-proofreading': 'sent to Anna 3 March' });
+    await store.setFolderLabelNote(id, ch, 'sent-for-proofreading', ' ');
+    expect('labelNotes' in (await folder(store, id, ch))).toBe(false);
+  });
+
+  it('removeLabel takes the label and its notes off every folder in the same write; scene files keep the id, not shown', async () => {
+    const { store, id, ch, s1 } = await book();
+    const sub = await store.createFolder(id, ch, 'Inner', 'chapter');
+    await store.setLabel(id, ch, 'rework', true);
+    await store.setLabel(id, sub, 'rework', true);
+    await store.setLabel(id, sub, 'needs-review', true);
+    await store.setFolderLabelNote(id, sub, 'rework', 'why');
+    await store.setLabel(id, s1, 'rework', true);
+    const rev = async () => (await store.syncSnapshot(id)).files.find((f) => f.path === 'project.json')!.localRev;
+    const r0 = await rev();
+    expect(await store.removeLabel(id, 'rework')).toBe(true);
+    expect(await rev()).toBe(r0 + 1);
+    const m = await store.loadManifest(id);
+    expect(labelsOf(m).map((l) => l.id)).toEqual(['needs-review', 'sent-for-proofreading']);
+    const top = m.binder[0] as Extract<BinderNode, { type: 'folder' }>;
+    expect('labels' in top).toBe(false);
+    const inner = top.children.find((c) => c.id === sub) as Extract<BinderNode, { type: 'folder' }>;
+    expect(inner.labels).toEqual(['needs-review']);
+    expect('labelNotes' in inner).toBe(false);
+    expect((await store.readScene(id, s1)).meta.labels).toEqual(['rework']);
+    expect(await store.removeLabel(id, 'rework')).toBe(false);
+  });
+
+  it('the scene index reads labels and done; a row written by an older version is read again from its file', async () => {
+    const { store, id, s1 } = await book();
+    await store.setLabel(id, s1, 'rework', true);
+    // An older version indexes the scene without the new fields.
+    await store.db.sceneIndex.update([id, s1], { labels: undefined, done: undefined });
+    const row = (await store.sceneIndex(id)).find((e) => e.id === s1)!;
+    expect(row).toMatchObject({ labels: ['rework'], done: false });
+    expect((await store.db.sceneIndex.get([id, s1]))!.labels).toEqual(['rework']);
+  });
+});
+
+describe('ProjectStore sections and note pages', () => {
+  async function book() {
+    const { store } = await fresh();
+    const m = await store.createProject('P', 'novel');
+    const ch = await store.createFolder(m.id, null, 'Chapter one', 'chapter');
+    const s1 = await store.createScene(m.id, ch, 'One');
+    await store.writeScene(m.id, s1, 'Words of one.\n\nSecond paragraph.');
+    return { store, id: m.id, ch, s1: s1.id };
+  }
+
+  it('a section is a folder with level section, and takes scenes', async () => {
+    const { store, id, ch, s1 } = await book();
+    const sec = await store.createFolder(id, ch, 'Untitled section', 'section');
+    await store.updateBinder(id, (b) => moveNode(b, s1, sec, 0));
+    const m = await store.loadManifest(id);
+    const top = m.binder[0] as Extract<BinderNode, { type: 'folder' }>;
+    expect(top.children).toEqual([{ id: sec, type: 'folder', title: 'Untitled section', level: 'section', children: [{ id: s1, type: 'scene' }] }]);
+  });
+
+  it('createScene can make a note page; the index says so', async () => {
+    const { store, id, ch } = await book();
+    const note = await store.createScene(id, ch, 'Untitled note', 'note');
+    expect(note.page).toBe('note');
+    expect(parseSceneFile((await store.listFiles(id)).find((f) => f.path.endsWith(`${note.id}.md`))!.text).meta.page).toBe('note');
+    const row = (await store.sceneIndex(id)).find((e) => e.id === note.id)!;
+    expect(row.page).toBe('note');
+    expect((await store.sceneIndex(id)).find((e) => e.page === 'text')).toBeTruthy();
+  });
+
+  it('setPageKind turns a scene into a note page and back; text and card never change', async () => {
+    const { store, id, s1 } = await book();
+    const before = await store.readScene(id, s1);
+    expect(await store.setPageKind(id, s1, 'note')).toBe(true);
+    expect(await store.setPageKind(id, s1, 'note')).toBe(false);
+    const note = await store.readScene(id, s1);
+    expect(note.body).toBe(before.body);
+    expect(note.meta).toEqual({ ...before.meta, page: 'note', updated: note.meta.updated });
+    expect((await store.sceneIndex(id)).find((e) => e.id === s1)).toMatchObject({ page: 'note', words: 5 });
+    expect(await store.setPageKind(id, s1, 'text')).toBe(true);
+    const back = await store.readScene(id, s1);
+    expect(back.body).toBe(before.body);
+    expect('page' in back.meta).toBe(false);
+    expect((await store.sceneIndex(id)).find((e) => e.id === s1)!.page).toBe('text');
+  });
+
+  it('setPageKind throws NotFoundError for a scene that is gone', async () => {
+    const { store, id, s1 } = await book();
+    await store.trash(id, s1);
+    await expect(store.setPageKind(id, s1, 'note')).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('an index row written by a version that knows labels but not page is read again from its file', async () => {
+    const { store, id, s1 } = await book();
+    await store.setPageKind(id, s1, 'note');
+    await store.db.sceneIndex.update([id, s1], { page: undefined });
+    expect((await store.sceneIndex(id)).find((e) => e.id === s1)!.page).toBe('note');
+    expect((await store.db.sceneIndex.get([id, s1]))!.page).toBe('note');
+  });
 });

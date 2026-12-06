@@ -151,3 +151,9 @@ export const WHOLE_BOOK_LIMITS = {
   /** Of the findings in one answer, at most this many are shown. */
   maxFindings: 40,
 } as const;
+
+/** Bounds of the story bible text sent with a continuation, notes or a question (not the whole-book check). */
+export const BIBLE_LIMITS = {
+  /** At most this many tokens (by the app's own estimate) of entries; entries are left out whole, never cut. */
+  maxTokens: 6000,
+} as const;

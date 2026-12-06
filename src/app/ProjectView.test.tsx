@@ -173,7 +173,7 @@ describe('scene editor in the book view', () => {
     });
     typeText(editor, ' and');
     await flush();
-    await within(screen.getByRole('navigation')).findByText('3 words'); // the index refresh has landed
+    await within(screen.getByRole('navigation', { name: 'Binder' })).findByText('3 words'); // the index refresh has landed
     expect(screen.getByRole('textbox', { name: 'Scene text' })).toBe(box);
     expect(editor.state.selection.from).toBe(10);
     typeText(editor, ' gamma');

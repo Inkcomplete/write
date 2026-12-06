@@ -41,8 +41,8 @@ export function openApp(hash: string): void {
 }
 
 /** TipTap puts the editor instance on its root element. */
-export async function findEditor(): Promise<{ box: HTMLElement; editor: Editor }> {
-  const box = await screen.findByRole('textbox', { name: 'Scene text' });
+export async function findEditor(name = 'Scene text'): Promise<{ box: HTMLElement; editor: Editor }> {
+  const box = await screen.findByRole('textbox', { name });
   return { box, editor: (box as HTMLElement & { editor: Editor }).editor };
 }
 

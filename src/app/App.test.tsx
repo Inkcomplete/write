@@ -31,7 +31,7 @@ describe('App', () => {
     render(<App />);
     expect(await screen.findByText('No books on this device yet.')).toBeVisible();
     expect(screen.getByRole('heading', { name: 'Inkcomplete' })).toBeVisible();
-    expect(screen.getByText('Every book starts unfinished.')).toBeVisible();
+    expect(screen.getByText('Novel excuses for not finishing.')).toBeVisible();
   });
 
   it('creates a book and opens it', async () => {
@@ -45,6 +45,28 @@ describe('App', () => {
     expect(screen.getByRole('heading', { name: 'The Salt Road' })).toBeVisible();
     expect(screen.getByText('Saved on this device')).toBeVisible();
     expect(location.hash).toMatch(/^#\/p\/[a-z0-9]{12}$/);
+  });
+
+  it('shows the view tabs on book views only, and switches between them', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.type(await screen.findByLabelText('Book title'), 'Tabs');
+    await user.click(screen.getByRole('button', { name: 'Create book' }));
+    const views = await screen.findByRole('navigation', { name: 'Views' });
+    expect(within(views).getByRole('link', { name: 'Write' })).toHaveAttribute('aria-current', 'page');
+    const id = location.hash.replace('#/p/', '');
+    await user.click(within(views).getByRole('link', { name: /corkboard/i }));
+    expect(await screen.findByRole('heading', { name: 'Make a Scene corkboard' })).toBeVisible();
+    expect(screen.queryByRole('navigation', { name: 'Binder' })).toBeNull();
+    expect(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', { name: /corkboard/i })).toHaveAttribute('aria-current', 'page');
+    await user.click(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', { name: /plot grid/i }));
+    expect(await screen.findByRole('heading', { name: 'Plotris plot grid' })).toBeVisible();
+    expect(location.hash).toBe(`#/p/${id}/plot`);
+    location.hash = `#/p/${id}/storage`;
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Views' })).toBeNull());
+    expect(screen.getByRole('link', { name: 'Settings' })).toBeVisible();
+    location.hash = `#/p/${id}`;
+    expect(await screen.findByRole('navigation', { name: 'Binder' })).toBeVisible();
   });
 
   it('asks the browser to keep this device\'s storage when a book is created', async () => {
@@ -221,6 +243,18 @@ describe('App', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'This browser is blocking on-device storage, so nothing you write here can be saved.',
     );
+    expect(screen.getByRole('heading', { name: 'Inkcomplete' })).toBeVisible();
+    expect(screen.getByText('Novel excuses for not finishing.')).toBeVisible();
+  });
+
+  it('shows the name and tagline while the store opens', async () => {
+    let open!: () => void;
+    vi.spyOn(store, 'open').mockReturnValue(new Promise<void>((r) => (open = r)));
+    render(<App />);
+    expect(screen.getByRole('heading', { name: 'Inkcomplete' })).toBeVisible();
+    expect(screen.getByText('Novel excuses for not finishing.')).toBeVisible();
+    open();
+    expect(await screen.findByText('No books on this device yet.')).toBeVisible();
   });
 
   it('says so when the book is not on this device, and links back', async () => {

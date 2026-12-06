@@ -4,10 +4,17 @@ import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
 import { AuthRequiredError, OfflineError, type ProjectRef } from '../storage/types';
 import { serializeSceneFile } from '../project/sceneFile';
 import { moveNode, sceneIds } from '../project/binder';
-import type { SceneMeta } from '../project/types';
+import type { BinderNode, SceneMeta } from '../project/types';
+import { LABEL_COLOURS } from '../project/types';
+import { labelsOf } from '../project/manifest';
 import { GDriveProvider } from '../storage/gdriveProvider';
+import { LocalProvider, type DirectoryHandleLike } from '../storage/localProvider';
+import { OneDriveProvider } from '../storage/onedriveProvider';
+import type { StorageProvider } from '../storage/types';
+import { createFakeDirectory } from '../storage/testing/fakeDirectory';
 import { fakeDrive } from '../storage/testing/fakeDrive';
-import { AlreadyHereError, linkProject, openRemoteProject, syncOnce } from './syncEngine';
+import { fakeGraph } from '../storage/testing/fakeGraph';
+import { AlreadyHereError, clashesOf, linkProject, openRemoteProject, syncOnce } from './syncEngine';
 
 /** Settles a conflict as the writer would, after being shown its current versions. */
 async function resolve(store: ProjectStore, projectId: string, path: string, choice: 'local' | 'remote' | 'both') {
@@ -27,6 +34,12 @@ class TestProvider extends MemoryProvider {
   hook: ((op: string, path?: string) => Promise<void> | void) | null = null;
   onWrite: { at: number; run: () => Promise<void> | void } | null = null;
   onRead: { path: string; run: () => Promise<void> } | null = null;
+  /** Called when a write landed but its answer was lost (failAfterNext fired on it). */
+  onLost: ((path: string, text: string) => void) | null = null;
+
+  private armed(): boolean {
+    return (this as unknown as { afterError: Error | null }).afterError !== null;
+  }
 
   private async pre(op: string, path?: string) {
     this.calls++;
@@ -67,7 +80,13 @@ class TestProvider extends MemoryProvider {
       this.onWrite = null;
       await run();
     }
-    return super.write(project, path, text, ifRevision);
+    const armed = this.armed();
+    try {
+      return await super.write(project, path, text, ifRevision);
+    } catch (e) {
+      if (armed && !this.armed()) this.onLost?.(path, text);
+      throw e;
+    }
   }
 
   override async remove(project: ProjectRef, path: string, ifRevision: string) {
@@ -90,6 +109,7 @@ async function device(backing: MemoryBacking): Promise<Device> {
 }
 
 const scenePath = (id: string) => `manuscript/${id}.md`;
+const biblePath = (id: string) => `bible/${id}.md`;
 
 /** Device A with a linked book of `scenes` scenes; device B has opened it. */
 async function twoDevices(scenes = 2) {
@@ -929,16 +949,521 @@ describe('syncEngine', () => {
     expect([A.provider.writes, A.provider.removes, B.provider.writes, B.provider.removes]).toEqual(before);
   });
 
+  describe('story bible entries', () => {
+    /** Two devices with one story bible entry, written on A and synced to B. */
+    async function withEntry() {
+      const t = await twoDevices();
+      const entry = await t.A.store.createBibleEntry(t.id, 'character', 'Mara');
+      await t.A.store.writeBibleEntry(t.id, entry, 'Mara keeps the lighthouse.');
+      await t.sync(t.A);
+      await t.sync(t.B);
+      return { ...t, entry, path: biblePath(entry.id) };
+    }
+
+    it('an entry created on A reaches B, as a bible entry outside the binder', async () => {
+      const { A, B, id, metas, entry, remoteFiles, path } = await withEntry();
+      expect(remoteFiles().has(path)).toBe(true);
+      expect(await B.store.readBibleEntry(id, entry.id)).toMatchObject({
+        meta: { title: 'Mara', type: 'character' },
+        body: 'Mara keeps the lighthouse.',
+      });
+      for (const d of [A, B]) expect(await binderScenes(d, id)).toEqual(metas.map((s) => s.id));
+      expect(sorted(await A.store.listFiles(id))).toEqual(sorted(await B.store.listFiles(id)));
+    });
+
+    it('edits to different entries on A and B both survive', async () => {
+      const { A, B, id, sync, entry } = await withEntry();
+      const other = await A.store.createBibleEntry(id, 'place', 'The Point');
+      await sync(A);
+      await sync(B);
+      await A.store.writeBibleEntry(id, (await A.store.readBibleEntry(id, entry.id)).meta, 'Edited on A.');
+      await B.store.writeBibleEntry(id, (await B.store.readBibleEntry(id, other.id)).meta, 'Edited on B.');
+      await sync(A);
+      await sync(B);
+      await sync(A);
+      for (const d of [A, B]) {
+        expect((await d.store.readBibleEntry(id, entry.id)).body).toBe('Edited on A.');
+        expect((await d.store.readBibleEntry(id, other.id)).body).toBe('Edited on B.');
+        expect(await d.store.listConflicts(id)).toEqual([]);
+      }
+      expect(sorted(await A.store.listFiles(id))).toEqual(sorted(await B.store.listFiles(id)));
+    });
+
+    it('edits to the same entry on A and B: B records a conflict for bible/<id>.md and neither text is lost', async () => {
+      const { A, B, id, sync, entry, path, remoteFiles } = await withEntry();
+      await A.store.writeBibleEntry(id, entry, 'A says she is forty.');
+      await B.store.writeBibleEntry(id, entry, 'B says she is fifty.');
+      await sync(A);
+      expect(await sync(B)).toMatchObject({ conflicts: 1 });
+      const [conflict] = await B.store.listConflicts(id);
+      expect(conflict).toMatchObject({ path });
+      expect(conflict!.localText).toContain('B says she is fifty.');
+      expect(conflict!.remoteText).toContain('A says she is forty.');
+      expect(remoteFiles().get(path)!.text).toContain('A says she is forty.');
+      expect((await B.store.readBibleEntry(id, entry.id)).body).toBe('B says she is fifty.');
+    });
+
+    it('an entry trashed on A leaves B’s story bible and lands in B’s trash, and is not pushed back', async () => {
+      const { A, B, id, sync, entry, path, remoteFiles } = await withEntry();
+      await A.store.trashBibleEntry(id, entry.id);
+      await sync(A);
+      expect(remoteFiles().has(path)).toBe(false);
+      expect(remoteFiles().has(`trash/${entry.id}.md`)).toBe(true);
+      await sync(B);
+      expect(await row(B, id, path)).toBeUndefined();
+      expect(await B.store.bibleIndex(id)).toEqual([]);
+      expect((await row(B, id, `trash/${entry.id}.md`))!.text).toContain('Mara keeps the lighthouse.');
+      expect(remoteFiles().has(path)).toBe(false);
+      await sync(A);
+      expect(await row(A, id, path)).toBeUndefined();
+      expect(sorted(await A.store.listFiles(id))).toEqual(sorted(await B.store.listFiles(id)));
+    });
+
+    it('a trashed entry is not removed remotely while its trash copy failed to arrive', async () => {
+      const { A, id, sync, entry, path, remoteFiles } = await withEntry();
+      await A.store.trashBibleEntry(id, entry.id);
+      // Another trash copy lands just before A writes its own, so A's write is refused.
+      A.provider.onWrite = {
+        at: A.provider.writes + 1,
+        run: () => void remoteFiles().set(`trash/${entry.id}.md`, { text: 'other', revision: 'o1', modified: '' }),
+      };
+      await sync(A);
+      expect(remoteFiles().get(path)!.text).toContain('Mara keeps the lighthouse.');
+      expect((await A.store.syncSnapshot(id)).tombstones).toEqual([{ path, remoteRev: expect.any(String) }]);
+    });
+
+    it('an entry trashed on A while B edits it comes back on A with B’s text; A’s trash copy stays', async () => {
+      const { A, B, id, sync, entry, path, remoteFiles } = await withEntry();
+      await A.store.trashBibleEntry(id, entry.id);
+      await sync(A);
+      await B.store.writeBibleEntry(id, entry, 'B kept writing about Mara.');
+      await sync(B);
+      expect((await B.store.readBibleEntry(id, entry.id)).body).toBe('B kept writing about Mara.');
+      expect(remoteFiles().get(path)!.text).toContain('B kept writing about Mara.');
+      await sync(A);
+      expect(await A.store.readBibleEntry(id, entry.id)).toMatchObject({
+        meta: { title: 'Mara', type: 'character' },
+        body: 'B kept writing about Mara.',
+      });
+      expect((await row(A, id, `trash/${entry.id}.md`))!.text).toContain('Mara keeps the lighthouse.');
+      expect(await binderScenes(A, id)).not.toContain(entry.id);
+      expect(await sync(B)).toMatchObject({ pushed: 0 });
+      expect(sorted(await A.store.listFiles(id))).toEqual(sorted(await B.store.listFiles(id)));
+    });
+
+    it('the binder repair never adds a story bible entry to the binder', async () => {
+      const { A, B, id, sync, metas } = await withEntry();
+      await B.store.createBibleEntry(id, 'note', 'Weather');
+      for (let i = 0; i < 2; i++) for (const d of [A, B]) await sync(d);
+      for (const d of [A, B]) {
+        expect(await binderScenes(d, id)).toEqual(metas.map((s) => s.id));
+        expect((await d.store.loadManifest(id)).binder.every((node) => node.type === 'scene')).toBe(true);
+        expect(await d.store.bibleIndex(id)).toHaveLength(2);
+      }
+    });
+  });
+
+  describe('the plot grid', () => {
+    const trashedNote = 'A note on the plot grid belongs to a scene that is now in the trash. The note is kept with the scene.';
+    /** Fails every write of project.json from `d` during its next sync. */
+    const failManifestWrites = (d: Device) => {
+      d.provider.hook = (op, path) => {
+        if (op === 'write' && path === 'project.json') d.provider.failNext(new OfflineError('x'));
+      };
+    };
+
+    it('a note typed on B for a scene A trashed is kept with the scene, and B is told', async () => {
+      const { A, B, id, metas, sync } = await twoDevices();
+      const line = await A.store.addPlotLine(id, 'Debt');
+      await sync(A);
+      await sync(B);
+      await A.store.trash(id, metas[0]!.id);
+      await B.store.setCell(id, metas[0]!.id, line.id, 'Owes Kell.');
+      await sync(A);
+      const result = await sync(B);
+      expect(result.clashes).toEqual([trashedNote]);
+      await sync(A);
+      for (const d of [A, B]) {
+        const m = await d.store.loadManifest(id);
+        expect(sceneIds(m.binder)).toEqual([metas[1]!.id]);
+        expect(m.cells).toEqual({ [`${metas[0]!.id}:${line.id}`]: 'Owes Kell.' });
+      }
+    });
+
+    it('the same when the scene leaves the binder without a manifest merge (A’s project.json never arrived)', async () => {
+      const { A, B, id, metas, sync, remoteFiles } = await twoDevices();
+      const line = await A.store.addPlotLine(id, 'Debt');
+      await sync(A);
+      await sync(B);
+      await A.store.trash(id, metas[0]!.id);
+      await B.store.setCell(id, metas[0]!.id, line.id, 'Owes Kell.');
+      failManifestWrites(A);
+      expect((await sync(A)).outcome).toBe('offline');
+      A.provider.hook = null;
+      expect(remoteFiles().has(`trash/${metas[0]!.id}.md`)).toBe(true);
+      const result = await sync(B);
+      expect(result.clashes).toEqual([trashedNote]);
+      expect(await binderScenes(B, id)).toEqual([metas[1]!.id]);
+      expect((await B.store.loadManifest(id)).cells).toEqual({ [`${metas[0]!.id}:${line.id}`]: 'Owes Kell.' });
+    });
+
+    it('a scene the other device made, noted and trashed while this pass’s listing was older keeps its note on both devices', async () => {
+      const { A, B, id, metas, sync } = await twoDevices();
+      const line = await A.store.addPlotLine(id, 'Debt');
+      await sync(A);
+      await sync(B);
+      await A.store.renamePlotLine(id, line.id, 'Debts'); // remote project.json changes before B lists: B merges
+      await sync(A);
+      await B.store.setCell(id, metas[0]!.id, line.id, 'Mine.');
+      let sceneId = '';
+      // B lists first; then A makes, notes and trashes a scene and pushes trash/S.md and project.json,
+      // so B reads a project.json naming a scene its listing has no file for.
+      B.provider.calls = 0;
+      const ops: string[] = [];
+      B.provider.hook = async (op) => {
+        ops.push(op);
+        if (B.provider.calls !== 2) return;
+        const s = await A.store.createScene(id, null, 'Brief');
+        sceneId = s.id;
+        await A.store.setCell(id, s.id, line.id, 'Their note.');
+        await A.store.setBeat(id, s.id, 'setup');
+        await A.store.trash(id, s.id);
+        await sync(A);
+      };
+      await sync(B);
+      B.provider.hook = null;
+      expect(ops[0]).toBe('list');
+      expect(sceneId).not.toBe('');
+      for (let i = 0; i < 2; i++) {
+        await sync(A);
+        await sync(B);
+      }
+      for (const d of [A, B]) {
+        const m = await d.store.loadManifest(id);
+        expect(m.cells[`${sceneId}:${line.id}`]).toBe('Their note.');
+        expect(m.cells[`${metas[0]!.id}:${line.id}`]).toBe('Mine.');
+        expect(m.beats).toEqual({ [sceneId]: 'setup' });
+        expect(m.plotLines.map((p) => p.title)).toEqual(['Debts']);
+      }
+    });
+
+    it('the sentences of a merge whose push then fails with an error that ends the pass still reach the writer', async () => {
+      const { A, B, id, metas, sync } = await twoDevices();
+      const line = await A.store.addPlotLine(id, 'Debt');
+      await sync(A);
+      await sync(B);
+      await A.store.setCell(id, metas[0]!.id, line.id, 'From A.');
+      await sync(A);
+      await B.store.setCell(id, metas[0]!.id, line.id, 'From B.');
+      B.provider.hook = (op, path) => {
+        if (op === 'write' && path === 'project.json') B.provider.failNext(new Error('quota exceeded'));
+      };
+      const error = await sync(B).catch((e: unknown) => e);
+      B.provider.hook = null;
+      expect(error).toBeInstanceOf(Error);
+      expect(clashesOf(error)).toEqual(['A note on the plot grid was changed on both devices. It now holds both versions.']);
+      expect(clashesOf(new Error('plain'))).toEqual([]);
+      expect(clashesOf('not an error')).toEqual([]);
+    });
+
+    it('says the trash sentence once when both the merge and the binder repair find it', async () => {
+      const { A, B, id, metas, sync } = await twoDevices(3);
+      const line = await A.store.addPlotLine(id, 'Debt');
+      await sync(A);
+      await sync(B);
+      await A.store.trash(id, metas[0]!.id);
+      await B.store.updateBinder(id, (b) => moveNode(b, metas[0]!.id, null, 2));
+      await B.store.setCell(id, metas[0]!.id, line.id, 'Owes Kell.');
+      await sync(A);
+      const result = await sync(B);
+      expect(result.clashes.filter((c) => c === trashedNote)).toHaveLength(1);
+      expect(await binderScenes(B, id)).not.toContain(metas[0]!.id);
+      expect((await B.store.loadManifest(id)).cells[`${metas[0]!.id}:${line.id}`]).toBe('Owes Kell.');
+    });
+
+    it('a scene moved here and trashed on the other device is said to be in the trash, and is', async () => {
+      const { A, B, id, metas, sync } = await twoDevices(3);
+      const ch = await A.store.createFolder(id, null, 'One', 'chapter');
+      await sync(A);
+      await sync(B);
+      await A.store.updateBinder(id, (b) => moveNode(b, metas[0]!.id, ch, 0));
+      await B.store.trash(id, metas[0]!.id);
+      await sync(B);
+      const result = await sync(A);
+      expect(result.clashes).toEqual(['A scene was moved on this device but moved to the trash on the other device. It is now in the book’s trash.']);
+      expect(await binderScenes(A, id)).not.toContain(metas[0]!.id);
+      const paths = (await A.store.listFiles(id)).map((f) => f.path);
+      expect(paths).toContain(`trash/${metas[0]!.id}.md`);
+      expect(paths).not.toContain(`manuscript/${metas[0]!.id}.md`);
+    });
+
+    it('a scene moved out of a section here while the section was removed on the other device is said to be in the trash', async () => {
+      const { A, B, id, metas, sync } = await twoDevices(1);
+      const ch = await A.store.createFolder(id, null, 'One', 'chapter');
+      const sec = await A.store.createFolder(id, ch, 'Storm', 'section');
+      await A.store.updateBinder(id, (b) => moveNode(b, metas[0]!.id, sec, 0));
+      await sync(A);
+      await sync(B);
+      await A.store.updateBinder(id, (b) => moveNode(b, metas[0]!.id, ch, 0));
+      await B.store.trash(id, sec);
+      await sync(B);
+      const result = await sync(A);
+      expect(result.clashes).toContain('A scene in “Storm” was moved on this device but moved to the trash on the other device. It is now in the book’s trash.');
+      expect(await binderScenes(A, id)).not.toContain(metas[0]!.id);
+      expect((await A.store.listFiles(id)).map((f) => f.path)).toContain(`trash/${metas[0]!.id}.md`);
+    });
+
+    it('a scene trashed here and moved on the other device is said to be in the trash, and is', async () => {
+      const { A, B, id, metas, sync } = await twoDevices(3);
+      const ch = await A.store.createFolder(id, null, 'One', 'chapter');
+      await sync(A);
+      await sync(B);
+      await A.store.trash(id, metas[0]!.id);
+      await B.store.updateBinder(id, (b) => moveNode(b, metas[0]!.id, ch, 0));
+      await sync(B);
+      const result = await sync(A);
+      expect(result.clashes).toEqual(['A scene was moved on the other device but moved to the trash on this device. It is now in the book’s trash.']);
+      await sync(A);
+      expect(await binderScenes(A, id)).not.toContain(metas[0]!.id);
+      const paths = (await A.store.listFiles(id)).map((f) => f.path);
+      expect(paths).toContain(`trash/${metas[0]!.id}.md`);
+      expect(paths).not.toContain(`manuscript/${metas[0]!.id}.md`);
+    });
+
+    it('scenes reordered inside a chapter here while the other device trashed the chapter are said to be in the trash, once', async () => {
+      const { A, B, id, metas, sync } = await twoDevices(2);
+      const ch = await A.store.createFolder(id, null, 'One', 'chapter');
+      await A.store.updateBinder(id, (b) => moveNode(moveNode(b, metas[0]!.id, ch, 0), metas[1]!.id, ch, 1));
+      await sync(A);
+      await sync(B);
+      await A.store.trash(id, ch);
+      await B.store.updateBinder(id, (b) => moveNode(b, metas[1]!.id, ch, 0));
+      await sync(A);
+      const result = await sync(B);
+      expect(result.clashes).toEqual(['A scene in “One” was moved on this device but moved to the trash on the other device. It is now in the book’s trash.']);
+      await sync(B);
+      for (const m of metas) {
+        expect(await binderScenes(B, id)).not.toContain(m.id);
+        const paths = (await B.store.listFiles(id)).map((f) => f.path);
+        expect(paths).toContain(`trash/${m.id}.md`);
+        expect(paths).not.toContain(`manuscript/${m.id}.md`);
+      }
+    });
+
+    it('a chapter trashed here while the other device reordered scenes inside it is said to have its scenes in the trash, once', async () => {
+      const { A, B, id, metas, sync } = await twoDevices(2);
+      const ch = await A.store.createFolder(id, null, 'One', 'chapter');
+      await A.store.updateBinder(id, (b) => moveNode(moveNode(b, metas[0]!.id, ch, 0), metas[1]!.id, ch, 1));
+      await sync(A);
+      await sync(B);
+      await A.store.trash(id, ch);
+      await B.store.updateBinder(id, (b) => moveNode(b, metas[1]!.id, ch, 0));
+      await sync(B);
+      const result = await sync(A);
+      expect(result.clashes).toEqual(['A scene in “One” was moved on the other device but moved to the trash on this device. It is now in the book’s trash.']);
+      await sync(A);
+      for (const m of metas) {
+        expect(await binderScenes(A, id)).not.toContain(m.id);
+        const paths = (await A.store.listFiles(id)).map((f) => f.path);
+        expect(paths).toContain(`trash/${m.id}.md`);
+        expect(paths).not.toContain(`manuscript/${m.id}.md`);
+      }
+    });
+
+    it('a merged project.json whose push failed is pushed on the next pass, not merged and reported again', async () => {
+      const { A, B, id, metas, sync, remoteFiles } = await twoDevices();
+      const line = await A.store.addPlotLine(id, 'Debt');
+      await sync(A);
+      await sync(B);
+      await A.store.setCell(id, metas[0]!.id, line.id, 'From A.');
+      await sync(A);
+      await B.store.setCell(id, metas[0]!.id, line.id, 'From B.');
+      failManifestWrites(B);
+      const first = await sync(B);
+      B.provider.hook = null;
+      expect(first.clashes).toEqual(['A note on the plot grid was changed on both devices. It now holds both versions.']);
+      const second = await sync(B);
+      expect(second.clashes).toEqual([]);
+      expect(JSON.parse(remoteFiles().get('project.json')!.text).cells).toEqual({ [`${metas[0]!.id}:${line.id}`]: 'From B.\n\nFrom A.' });
+    });
+  });
+
+  describe('labels', () => {
+    it('a project.json from an older version that dropped the labels list does not take the labels away', async () => {
+      const { A, B, id, sync, remoteFiles } = await twoDevices(1);
+      const mine = await A.store.addLabel(id, 'Ask Sam', 'violet');
+      await sync(A);
+      await sync(B);
+      expect((await B.store.loadManifest(id)).labels).toContainEqual(mine);
+      // B runs an older version of the app: its manifest merge rebuilt project.json without `labels`.
+      const m = await B.store.loadManifest(id);
+      delete m.labels;
+      await B.store.saveManifest(id, { ...m, title: 'Renamed on the old app' });
+      await sync(B);
+      expect(JSON.parse(remoteFiles().get('project.json')!.text).labels).toBeUndefined();
+
+      // A has no change of its own: it still keeps its labels and takes the rename.
+      await sync(A);
+      const a = await A.store.loadManifest(id);
+      expect(a.title).toBe('Renamed on the old app');
+      expect(a.labels).toContainEqual(mine);
+      expect(JSON.parse(remoteFiles().get('project.json')!.text).labels).toContainEqual(mine);
+      await sync(B);
+      expect((await B.store.loadManifest(id)).labels).toContainEqual(mine);
+    });
+
+    it('a project.json from an older version that dropped the beats and the chapter marks takes neither away', async () => {
+      const { A, B, id, ref, sync, metas, remoteFiles } = await twoDevices(2);
+      const ch = await A.store.createFolder(id, null, 'One', 'chapter');
+      await A.store.setBeat(id, metas[0]!.id, 'setup');
+      await sync(A);
+      await sync(B);
+      // Set on A after B last synced: B's older version never sees them.
+      await A.store.setBeat(id, metas[1]!.id, 'crisis');
+      await A.store.setLabel(id, ch, 'rework', true);
+      await A.store.setDone(id, ch, true);
+      await A.store.setFolderLabelNote(id, ch, 'rework', 'why');
+      await sync(A);
+      // B runs an older version: it merges with its own copy of each folder and rebuilds project.json
+      // from the keys it knows, so no labels, no beats and no marks on the chapter, and pushes a rename.
+      const m = await B.store.loadManifest(id);
+      const older: Record<string, unknown> = { ...m, title: 'Renamed on the old app' };
+      delete older.labels;
+      delete older.beats;
+      older.binder = m.binder.map((n) => (n.id === ch && n.type === 'folder' ? { id: n.id, type: 'folder', title: n.title, level: n.level, children: n.children } : n));
+      const remote = remoteFiles().get('project.json')!;
+      await B.provider.write(ref, 'project.json', JSON.stringify(older, null, 2) + '\n', remote.revision);
+
+      // A has no change of its own since: it keeps its beats and marks, and takes the rename.
+      const result = await sync(A);
+      expect(result.clashes).toEqual([]);
+      for (const a of [await A.store.loadManifest(id), JSON.parse(remoteFiles().get('project.json')!.text)]) {
+        expect(a.title).toBe('Renamed on the old app');
+        expect(a.beats).toEqual({ [metas[0]!.id]: 'setup', [metas[1]!.id]: 'crisis' });
+        expect(a.binder.find((n: BinderNode) => n.id === ch)).toMatchObject({ labels: ['rework'], done: true, labelNotes: { rework: 'why' } });
+      }
+    });
+
+    it('in a book written before labels existed, a project.json from an older version that dropped the beats does not take them away', async () => {
+      const backing: MemoryBacking = new Map();
+      const [A, B] = [await device(backing), await device(backing)];
+      const m0 = await A.store.createProject('The Salt Road', 'novel');
+      const id = m0.id;
+      delete m0.labels;
+      await A.store.saveManifest(id, m0);
+      const scene = await A.store.createScene(id, null, 'Scene 1');
+      const ref = (await linkProject(A.store, A.provider, id)).ref;
+      await openRemoteProject(B.store, B.provider, ref);
+      const sync = (d: Device) => syncOnce(d.store, d.provider, id);
+      const remoteFiles = () => backing.get(ref.id)!.files;
+      const metas = [scene];
+      await A.store.setBeat(id, metas[0]!.id, 'setup');
+      await sync(A);
+      await sync(B);
+      const older: Record<string, unknown> = { ...(await B.store.loadManifest(id)), title: 'Renamed on the old app' };
+      delete older.beats;
+      await B.provider.write(ref, 'project.json', JSON.stringify(older, null, 2) + '\n', remoteFiles().get('project.json')!.revision);
+      expect((await sync(A)).clashes).toEqual([]);
+      const a = await A.store.loadManifest(id);
+      expect(a.title).toBe('Renamed on the old app');
+      expect(a.beats).toEqual({ [metas[0]!.id]: 'setup' });
+      expect('labels' in a).toBe(false);
+      expect(JSON.parse(remoteFiles().get('project.json')!.text).beats).toEqual({ [metas[0]!.id]: 'setup' });
+    });
+
+    it('every beat cleared and a chapter unmarked on a device of this version still reach the other device', async () => {
+      const { A, B, id, sync, metas } = await twoDevices(1);
+      const ch = await A.store.createFolder(id, null, 'One', 'chapter');
+      await A.store.setBeat(id, metas[0]!.id, 'setup');
+      await A.store.setLabel(id, ch, 'rework', true);
+      await A.store.setDone(id, ch, true);
+      await sync(A);
+      await sync(B);
+      await B.store.setBeat(id, metas[0]!.id, null);
+      await B.store.setLabel(id, ch, 'rework', false);
+      await B.store.setDone(id, ch, false);
+      await sync(B);
+      await sync(A);
+      const a = await A.store.loadManifest(id);
+      expect(a.beats).toEqual({});
+      expect(Object.keys(a.binder.find((n) => n.id === ch)!).sort()).toEqual(['children', 'id', 'level', 'title', 'type']);
+    });
+
+    it('a scene marked differently on each device, with the same text, merges its marks without a conflict', async () => {
+      const { A, B, id, sync, metas, remoteFiles } = await twoDevices(1);
+      const scene = metas[0]!.id;
+      await A.store.setLabel(id, scene, 'rework', true);
+      await B.store.setLabel(id, scene, 'needs-review', true);
+      await B.store.setDone(id, scene, true);
+      await sync(A);
+      const r = await sync(B);
+      expect(r.conflicts).toBe(0);
+      expect(r.clashes).toEqual(['A scene’s marks were changed on both devices. Labels from both are kept, and it is complete if either device marked it.']);
+      await sync(A);
+      for (const d of [A, B]) {
+        expect(await d.store.listConflicts(id)).toEqual([]);
+        const { meta, body: text } = await d.store.readScene(id, scene);
+        expect(meta.labels).toEqual(['needs-review', 'rework']);
+        expect(meta.done).toBe(true);
+        expect(text).toBe('Opening words of scene 1.');
+      }
+      expect(sorted(await A.store.listFiles(id))).toEqual(sorted(await B.store.listFiles(id)));
+      expect(remoteFiles().get(`manuscript/${scene}.md`)!.text).toBe((await A.store.listFiles(id)).find((f) => f.path === `manuscript/${scene}.md`)!.text);
+    });
+
+    it('a mark on one device and a text edit of the same scene on the other still go to the conflict screen', async () => {
+      const { A, B, id, sync, metas } = await twoDevices(1);
+      const scene = metas[0]!.id;
+      await A.store.setDone(id, scene, true);
+      const { meta } = await B.store.readScene(id, scene);
+      await B.store.writeScene(id, meta, 'Other words.');
+      await sync(A);
+      expect((await sync(B)).conflicts).toBe(1);
+    });
+
+    it('a scene made a note page on one device and marked on the other is a conflict, not a marks merge', async () => {
+      const { A, B, id, sync, metas } = await twoDevices(1);
+      const scene = metas[0]!.id;
+      await A.store.setDone(id, scene, true);
+      const { meta, body: text } = await B.store.readScene(id, scene);
+      await B.store.writeScene(id, { ...meta, page: 'note' }, text);
+      await sync(A);
+      expect((await sync(B)).conflicts).toBe(1);
+    });
+
+    it('a label put on a chapter on one device and the chapter renamed on the other both land', async () => {
+      const { A, B, id, sync } = await twoDevices(1);
+      const ch = await A.store.createFolder(id, null, 'One', 'chapter');
+      await sync(A);
+      await sync(B);
+      await A.store.setLabel(id, ch, 'rework', true);
+      await A.store.setDone(id, ch, true);
+      await B.store.updateBinder(id, (b) => b.map((n) => (n.id === ch && n.type === 'folder' ? { ...n, title: 'First' } : n)));
+      await sync(A);
+      await sync(B);
+      await sync(A);
+      for (const d of [A, B]) {
+        expect((await d.store.loadManifest(id)).binder.find((n) => n.id === ch)).toMatchObject({ title: 'First', labels: ['rework'], done: true });
+      }
+    });
+  });
+
+  // A seed takes up to about a quarter of a second: the time allowed grows with SEEDS.
+  const seeds = Number(process.env.SEEDS ?? 300);
   it('converges: after random edits on A and B and alternating syncs with no conflicts pending, both stores hold identical files', async () => {
-    const seeds = Number(process.env.SEEDS ?? 300);
     const failures: string[] = [];
     for (let seed = Number(process.env.FROM ?? 1); seed < Number(process.env.FROM ?? 1) + seeds; seed++) {
       const failure = await convergeRun(seed);
       if (failure) failures.push(failure);
     }
     expect(failures.slice(0, Number(process.env.SHOW ?? 3))).toEqual([]);
-  }, 120_000);
+  }, Math.max(120_000, seeds * 400));
 });
+
+/** Every folder id in a binder, at any depth. */
+function folderIdsOf(nodes: BinderNode[]): string[] {
+  return nodes.flatMap((n) => (n.type === 'folder' ? [n.id, ...folderIdsOf(n.children)] : []));
+}
 
 /** mulberry32: a small seeded generator, so a failure can be replayed. */
 function prng(seed: number): () => number {
@@ -966,18 +1491,288 @@ async function convergeRun(seed: number): Promise<string | null> {
   /** Bodies written and not yet superseded on their own device or deliberately discarded. */
   const live = new Set(['Opening words of scene 1.', 'Opening words of scene 2.', 'Opening words of scene 3.']);
   const log: string[] = [];
+  /**
+   * Per story bible entry: which devices edited it, which trashed it, and whether its file was
+   * removed from the storage by hand or had a write or removal whose answer was lost.
+   */
+  const entryOps = new Map<string, { edited: Set<string>; trashed: Set<string>; unclear: boolean }>();
+  const opsOf = (entryId: string) => {
+    if (!entryOps.has(entryId)) entryOps.set(entryId, { edited: new Set(), trashed: new Set(), unclear: false });
+    return entryOps.get(entryId)!;
+  };
+  const entryOfPath = (path: string | undefined) => (path && /^(?:bible|trash)\/(.+)\.md$/.exec(path)?.[1]) || null;
+  /** Plot grid notes written and not yet replaced or removed on the device that wrote them: scene and writer. */
+  const liveCells = new Map<string, { scene: string; by: string }>();
+  const forgetCells = (text: string | undefined) => {
+    for (const t of text?.match(/C\d+_\d+_[AB]/g) ?? []) liveCells.delete(t);
+  };
+  /**
+   * Per plot line: the devices that removed it, those that renamed it or wrote a note in it, and
+   * whether a project.json holding it was written with its answer lost (the device then takes its
+   * own earlier push for the other device's change, as for story bible entries).
+   */
+  const lineOps = new Map<string, { removed: Set<string>; touched: Set<string>; unclear: boolean }>();
+  const lineOpsOf = (line: string) => {
+    if (!lineOps.has(line)) lineOps.set(line, { removed: new Set(), touched: new Set(), unclear: false });
+    return lineOps.get(line)!;
+  };
+  /**
+   * Labels and complete marks. Per chapter mark (`folder|label` or `folder|done`) and per scene: the
+   * devices that changed it and the last value. Per label: the devices that removed it (with the
+   * chapters that carried it there and then) and those that renamed or recoloured it. Per scene
+   * file: the devices that wrote it. A project.json or scene file written with its answer lost
+   * leaves the marks it holds unclear (the device takes its own earlier push for the other's change).
+   */
+  const markOps = new Map<string, { by: Set<string>; last: boolean | string }>();
+  /** Folders trashed, by the devices that trashed them. */
+  const foldersRemoved = new Map<string, Set<string>>();
+  /** Marks some device took off (a label unticked, complete unmarked). */
+  const offOps = new Set<string>();
+  const markOf = (key: string, d: Device, value: boolean | string) => {
+    if (value === false) offOps.add(key);
+    const ops = markOps.get(key) ?? { by: new Set<string>(), last: false };
+    markOps.set(key, { by: ops.by.add(name(d)), last: value });
+  };
+  const labelRemovals = new Map<string, { by: string; seen: Set<string> }[]>();
+  const labelTouched = new Map<string, Set<string>>();
+  const sceneWriters = new Map<string, Set<string>>();
+  const wroteScene = (sceneId: string, d: Device) => sceneWriters.set(sceneId, (sceneWriters.get(sceneId) ?? new Set()).add(name(d)));
+  /** Scenes whose text was edited or that were trashed (anything but a mark, after creation). */
+  const textChanged = new Set<string>();
+  /** Scene files that were ever in conflict. */
+  const conflicted = new Set<string>();
+  const noteConflicts = async (d: Device) => {
+    for (const c of await d.store.listConflicts(id)) conflicted.add(c.path);
+  };
+  let manifestUnclear = false;
+  const unclearScenes = new Set<string>();
+  for (const d of [A, B])
+    d.provider.onLost = (path, text) => {
+      const scene = /^manuscript\/(.+)\.md$/.exec(path)?.[1];
+      if (scene) unclearScenes.add(scene);
+      if (path !== 'project.json') return;
+      log.push(`LOST ${name(d)} project.json`);
+      manifestUnclear = true;
+      for (const line of JSON.parse(text).plotLines as { id: string }[]) lineOpsOf(line.id).unclear = true;
+    };
+  /** Per scene: the devices that set or cleared its beat, and the last choice made. */
+  const beatOps = new Map<string, { by: Set<string>; last: string | null }>();
+  /** Per scene: the devices that trashed it, and the notes the trashing device had for it then. */
+  const trashOps = new Map<string, { by: Set<string>; seen: Set<string> }>();
+  const clashesSeen: string[] = [];
   let uid = 0;
   const fail = (what: string) => `seed ${seed}: ${what}\n  ${log.slice(-Number(process.env.LOGLINES ?? 25)).join('\n  ')}`;
+
+  /** A label or complete-mark change: on the book's labels, a chapter or a scene. */
+  const markOp = async (d: Device, tag: string, scenes: string[]) => {
+    const m = await d.store.loadManifest(id);
+    const labels = labelsOf(m).map((l) => l.id);
+    const folders = m.binder.flatMap((n) => (n.type === 'folder' ? [n] : []));
+    const p = rand();
+    if (p < 0.08 || !labels.length) {
+      const l = await d.store.addLabel(id, `Lab${uid++}`);
+      log.push(`${tag}${name(d)} label add ${l.id}`);
+    } else if (p < 0.16) {
+      const l = pick(labels);
+      if (rand() < 0.5) await d.store.renameLabel(id, l, `Lab${uid++}`);
+      else await d.store.setLabelColour(id, l, pick([...LABEL_COLOURS]));
+      labelTouched.set(l, (labelTouched.get(l) ?? new Set()).add(name(d)));
+      log.push(`${tag}${name(d)} label change ${l}`);
+    } else if (p < 0.22) {
+      const l = pick(labels);
+      const seen = new Set(folders.filter((f) => f.labels?.includes(l) || f.labelNotes?.[l]).map((f) => f.id));
+      labelRemovals.set(l, [...(labelRemovals.get(l) ?? []), { by: name(d), seen }]);
+      await d.store.removeLabel(id, l);
+      log.push(`${tag}${name(d)} label remove ${l} seen ${[...seen]}`);
+    } else if (p < 0.3 || (!folders.length && p < 0.6)) {
+      const f = await d.store.createFolder(id, null, `Ch${uid++}`, 'chapter');
+      log.push(`${tag}${name(d)} folder add ${f}`);
+    } else if (p < 0.6) {
+      const f = pick(folders);
+      const q = rand();
+      if (q < 0.6) {
+        const [l, on] = [pick(labels), rand() < 0.7];
+        await d.store.setLabel(id, f.id, l, on);
+        markOf(`${f.id}|${l}`, d, on);
+        log.push(`${tag}${name(d)} folder label ${f.id} ${l} ${on}`);
+      } else if (q < 0.85) {
+        const done = rand() < 0.6;
+        await d.store.setDone(id, f.id, done);
+        markOf(`${f.id}|done`, d, done);
+        log.push(`${tag}${name(d)} folder done ${f.id} ${done}`);
+      } else {
+        const l = pick(labels);
+        const text = rand() < 0.2 ? '' : `LN${uid++}${name(d)}`;
+        await d.store.setFolderLabelNote(id, f.id, l, text);
+        labelTouched.set(l, (labelTouched.get(l) ?? new Set()).add(name(d)));
+        log.push(`${tag}${name(d)} folder note ${f.id} ${l} ${text}`);
+      }
+    } else if (scenes.length) {
+      const sceneId = pick(scenes);
+      const before = (await d.store.readScene(id, sceneId)).body;
+      if (rand() < 0.6) {
+        const [l, on] = [pick(labels), rand() < 0.7];
+        await d.store.setLabel(id, sceneId, l, on);
+        markOf(`${sceneId}|${l}`, d, on);
+        log.push(`${tag}${name(d)} scene label ${sceneId} ${l} ${on}`);
+      } else {
+        const done = rand() < 0.6;
+        await d.store.setDone(id, sceneId, done);
+        markOf(`${sceneId}|done`, d, done);
+        log.push(`${tag}${name(d)} scene done ${sceneId} ${done}`);
+      }
+      wroteScene(sceneId, d);
+      const after = (await d.store.readScene(id, sceneId)).body;
+      if (after !== before) throw new Error(`a mark changed the text of ${sceneId}`);
+    }
+  };
+
+  /** Per scene: the devices that set its page kind (scene or note page) and the last choice. */
+  const pageOps = new Map<string, { by: Set<string>; last: boolean }>();
+  const sectionsMade = new Set<string>();
+  /** Sections: created, scenes moved into and out of them, removed; and scenes turned into note pages and back. */
+  const sectionOp = async (d: Device, tag: string, scenes: string[]) => {
+    const m = await d.store.loadManifest(id);
+    const folders: Extract<BinderNode, { type: 'folder' }>[] = [];
+    const walk = (nodes: BinderNode[]) =>
+      nodes.forEach((n) => {
+        if (n.type === 'folder') {
+          folders.push(n);
+          walk(n.children);
+        }
+      });
+    walk(m.binder);
+    const sections = folders.filter((f) => f.level === 'section');
+    const chapters = folders.filter((f) => f.level === 'chapter');
+    const p = rand();
+    if (p < 0.25 || (!sections.length && p < 0.7)) {
+      const parent = pick([null, ...chapters.map((c) => c.id)]);
+      const sec = await d.store.createFolder(id, parent, `Sec${uid++}`, 'section');
+      sectionsMade.add(sec);
+      log.push(`${tag}${name(d)} section add ${sec} in ${parent}`);
+    } else if (p < 0.55 && scenes.length) {
+      const sceneId = pick(scenes);
+      const to = rand() < 0.65 && sections.length ? pick(sections).id : pick([null, ...chapters.map((c) => c.id)]);
+      await d.store.updateBinder(id, (b) => moveNode(b, sceneId, to, Math.floor(rand() * 3)));
+      log.push(`${tag}${name(d)} scene ${sceneId} into ${to}`);
+    } else if (p < 0.65 && sections.length) {
+      const sec = pick(sections);
+      const cells = Object.entries((await d.store.loadManifest(id)).cells);
+      for (const sceneId of sceneIds(sec.children)) {
+        const ops = trashOps.get(sceneId) ?? { by: new Set<string>(), seen: new Set<string>() };
+        // As for a scene trashed alone: the notes the remover had for it then were seen.
+        for (const [key, text] of cells) if (key.startsWith(`${sceneId}:`)) for (const t of text.match(/C\d+_\d+_[AB]/g) ?? []) ops.seen.add(t);
+        trashOps.set(sceneId, { by: ops.by.add(name(d)), seen: ops.seen });
+        wroteScene(sceneId, d);
+        textChanged.add(sceneId);
+      }
+      await d.store.trash(id, sec.id);
+      foldersRemoved.set(sec.id, (foldersRemoved.get(sec.id) ?? new Set<string>()).add(name(d)));
+      log.push(`${tag}${name(d)} section remove ${sec.id}`);
+    } else if (scenes.length) {
+      const sceneId = pick(scenes);
+      const note = rand() < 0.6;
+      const before = (await d.store.readScene(id, sceneId)).body;
+      await d.store.setPageKind(id, sceneId, note ? 'note' : 'text');
+      const ops = pageOps.get(sceneId) ?? { by: new Set<string>(), last: false };
+      pageOps.set(sceneId, { by: ops.by.add(name(d)), last: note });
+      wroteScene(sceneId, d);
+      textChanged.add(sceneId); // a page change is a real difference (ruling 10A-1): it may conflict
+      if ((await d.store.readScene(id, sceneId)).body !== before) throw new Error(`turning ${sceneId} into a note page changed its text`);
+      log.push(`${tag}${name(d)} page ${sceneId} ${note ? 'note' : 'text'}`);
+    }
+  };
 
   const randomOp = async (d: Device, tag = '') => {
     const have = new Set((await d.store.listFiles(id)).map((f) => f.path));
     const scenes = (await binderScenes(d, id)).filter((s) => have.has(scenePath(s)));
+    const entries = (await d.store.bibleIndex(id)).map((e) => e.id);
+    if (rand() < 0.2) return markOp(d, tag, scenes);
+    if (rand() < 0.15) return sectionOp(d, tag, scenes);
+    if (rand() < 0.25) {
+      // The plot grid: plot lines, cells, the beat template and beats, all in project.json.
+      const m = await d.store.loadManifest(id);
+      const lines = m.plotLines.map((l) => l.id);
+      const p = rand();
+      if (p < 0.15 || !lines.length) {
+        const line = await d.store.addPlotLine(id, `L${uid++}`);
+        log.push(`${tag}${name(d)} plot add ${line.id}`);
+      } else if (p < 0.25) {
+        const line = pick(lines);
+        await d.store.renamePlotLine(id, line, `L${uid++}`);
+        lineOpsOf(line).touched.add(name(d));
+        log.push(`${tag}${name(d)} plot rename ${line}`);
+      } else if (p < 0.32) {
+        const line = pick(lines);
+        const to = Math.floor(rand() * lines.length);
+        await d.store.movePlotLine(id, line, to);
+        log.push(`${tag}${name(d)} plot move ${line} ${to}`);
+      } else if (p < 0.4) {
+        const line = pick(lines);
+        for (const [key, text] of Object.entries(m.cells)) if (key.endsWith(`:${line}`)) forgetCells(text);
+        await d.store.removePlotLine(id, line);
+        lineOpsOf(line).removed.add(name(d));
+        log.push(`${tag}${name(d)} plot remove ${line}`);
+      } else if (p < 0.8 && scenes.length) {
+        const [sceneId, line] = [pick(scenes), pick(lines)];
+        const key = `${sceneId}:${line}`;
+        const old = m.cells[key];
+        const text = rand() < 0.15 ? '' : `C${seed}_${uid++}_${name(d)}`;
+        await d.store.setCell(id, sceneId, line, text);
+        forgetCells(old);
+        if (text) {
+          liveCells.set(text, { scene: sceneId, by: name(d) });
+          lineOpsOf(line).touched.add(name(d));
+        }
+        log.push(`${tag}${name(d)} cell ${key} ${JSON.stringify(old)} -> ${text}`);
+      } else if (p < 0.88) {
+        const template = pick([null, 'three-acts', 'save-the-cat', 'heros-journey'] as const);
+        await d.store.setBeatTemplate(id, template);
+        log.push(`${tag}${name(d)} beat template ${template}`);
+      } else if (scenes.length) {
+        const sceneId = pick(scenes);
+        const beat = pick([null, 'setup', 'midpoint', 'climax']);
+        await d.store.setBeat(id, sceneId, beat);
+        const ops = beatOps.get(sceneId) ?? { by: new Set<string>(), last: null };
+        beatOps.set(sceneId, { by: ops.by.add(name(d)), last: beat });
+        log.push(`${tag}${name(d)} beat ${sceneId} ${beat}`);
+      }
+      return;
+    }
+    if (rand() < 0.3) {
+      // A story bible entry: created, edited or trashed.
+      const b = rand();
+      if (b < 0.3 || !entries.length) {
+        const e = await d.store.createBibleEntry(id, pick(['character', 'place', 'note', 'research'] as const), 'Entry');
+        const text = `BN${seed}_${uid++}_${name(d)}.`;
+        await d.store.writeBibleEntry(id, e, text);
+        live.add(text);
+        log.push(`${tag}${name(d)} bible create ${e.id} ${text}`);
+      } else if (b < 0.8) {
+        const entryId = pick(entries);
+        const { meta, body: old } = await d.store.readBibleEntry(id, entryId);
+        const text = `BW${seed}_${uid++}_${name(d)}.`;
+        await d.store.writeBibleEntry(id, meta, text);
+        live.delete(old);
+        live.add(text);
+        opsOf(entryId).edited.add(name(d));
+        log.push(`${tag}${name(d)} bible edit ${entryId} ${old} -> ${text}`);
+      } else {
+        const entryId = pick(entries);
+        await d.store.trashBibleEntry(id, entryId);
+        opsOf(entryId).trashed.add(name(d));
+        log.push(`${tag}${name(d)} bible trash ${entryId}`);
+      }
+      return;
+    }
     const r = rand();
     if (r < 0.45 && scenes.length) {
       const sceneId = pick(scenes);
       const { meta, body: old } = await d.store.readScene(id, sceneId);
       const text = `W${seed}_${uid++}_${name(d)}.`;
       await d.store.writeScene(id, meta, text);
+      wroteScene(sceneId, d);
+      textChanged.add(sceneId);
       live.delete(old);
       live.add(text);
       log.push(`${tag}${name(d)} edit ${sceneId} ${old} -> ${text}`);
@@ -985,11 +1780,22 @@ async function convergeRun(seed: number): Promise<string | null> {
       const s = await d.store.createScene(id, null, 'New');
       const text = `N${seed}_${uid++}_${name(d)}.`;
       await d.store.writeScene(id, s, text);
+      wroteScene(s.id, d);
       live.add(text);
       log.push(`${tag}${name(d)} create ${s.id} ${text}`);
     } else if (r < 0.8 && scenes.length > 1) {
       const sceneId = pick(scenes);
+      const cellsBefore = Object.entries((await d.store.loadManifest(id)).cells)
+        .filter(([key]) => key.startsWith(`${sceneId}:`))
+        .map(([, text]) => text)
+        .join('\n');
+      const ops = trashOps.get(sceneId) ?? { by: new Set<string>(), seen: new Set<string>() };
+      ops.by.add(name(d));
+      for (const t of cellsBefore.match(/C\d+_\d+_[AB]/g) ?? []) ops.seen.add(t);
+      trashOps.set(sceneId, ops);
       await d.store.trash(id, sceneId);
+      wroteScene(sceneId, d);
+      textChanged.add(sceneId);
       log.push(`${tag}${name(d)} trash ${sceneId}`);
     } else if (scenes.length > 1) {
       const sceneId = pick(scenes);
@@ -1003,6 +1809,35 @@ async function convergeRun(seed: number): Promise<string | null> {
       const ops = Math.floor(rand() * 3);
       for (let i = 0; i < ops; i++) await randomOp(d);
     }
+    if (rand() < 0.25) {
+      // Both devices mark the same scene before they sync (ruling 10A-1: merged, never a conflict).
+      const onBoth = async (d: Device) => {
+        const have = new Set((await d.store.listFiles(id)).map((f) => f.path));
+        return (await binderScenes(d, id)).filter((sc) => have.has(scenePath(sc)));
+      };
+      const bScenes = new Set(await onBoth(B));
+      const shared = (await onBoth(A)).filter((sc) => bScenes.has(sc));
+      if (shared.length) {
+        const sceneId = pick(shared);
+        for (const d of [A, B]) {
+          const labels = labelsOf(await d.store.loadManifest(id)).map((l) => l.id);
+          const before = (await d.store.readScene(id, sceneId)).body;
+          if (rand() < 0.6 && labels.length) {
+            const [l, on] = [pick(labels), rand() < 0.75];
+            await d.store.setLabel(id, sceneId, l, on);
+            markOf(`${sceneId}|${l}`, d, on);
+            log.push(`${name(d)} both scene label ${sceneId} ${l} ${on}`);
+          } else {
+            const done = rand() < 0.75;
+            await d.store.setDone(id, sceneId, done);
+            markOf(`${sceneId}|done`, d, done);
+            log.push(`${name(d)} both scene done ${sceneId} ${done}`);
+          }
+          wroteScene(sceneId, d);
+          if ((await d.store.readScene(id, sceneId)).body !== before) return fail(`a mark changed the text of ${sceneId}`);
+        }
+      }
+    }
     if (rand() < 0.15) {
       // Someone removes a scene file from the remote folder by hand. Only a file both devices
       // hold unchanged at its remote revision: a change made elsewhere on an older copy (an edit,
@@ -1012,10 +1847,14 @@ async function convergeRun(seed: number): Promise<string | null> {
         return !!r && !r.dirty && r.remoteRev === remoteFiles().get(path)!.revision;
       };
       const scenes: string[] = [];
-      for (const p of remoteFiles().keys()) if (p.startsWith('manuscript/') && (await inStepOn(A, p)) && (await inStepOn(B, p))) scenes.push(p);
+      for (const p of remoteFiles().keys()) if (/^(manuscript|bible)\//.test(p) && (await inStepOn(A, p)) && (await inStepOn(B, p))) scenes.push(p);
       if (scenes.length) {
         const gone = pick(scenes);
         remoteFiles().delete(gone);
+        const handScene = /^manuscript\/(.+)\.md$/.exec(gone)?.[1];
+        if (handScene) unclearScenes.add(handScene);
+        const handEntry = entryOfPath(gone);
+        if (handEntry) opsOf(handEntry).unclear = true;
         log.push(`HAND remove ${gone}`);
       }
     }
@@ -1025,33 +1864,44 @@ async function convergeRun(seed: number): Promise<string | null> {
       const failErr = rand() < 0.8 ? new OfflineError('x') : new AuthRequiredError('x');
       const failAfter = rand() < 0.5;
       const editAt = rand() < 0.4 ? 1 + Math.floor(rand() * 8) : -1;
-      d.provider.hook = async (op) => {
+      d.provider.hook = async (op, path) => {
         if (d.provider.calls === editAt) await randomOp(d, 'MID ');
         if (d.provider.calls === failAt) {
-          if (failAfter && (op === 'write' || op === 'remove')) d.provider.failAfterNext(failErr);
-          else d.provider.failNext(failErr);
+          if (failAfter && (op === 'write' || op === 'remove')) {
+            d.provider.failAfterNext(failErr);
+            const lostScene = path && /^manuscript\/(.+)\.md$/.exec(path)?.[1];
+            if (lostScene) unclearScenes.add(lostScene);
+            // This call lands but its answer is lost: the device cannot tell its own change from another's.
+            const lost = entryOfPath(path);
+            if (lost) opsOf(lost).unclear = true;
+          } else d.provider.failNext(failErr);
         }
       };
       const result = await sync(d).catch((e: unknown) => String(e));
+      if (typeof result !== 'string') clashesSeen.push(...result.clashes);
       d.provider.hook = null;
       log.push(`${name(d)} sync ${JSON.stringify(result)}`);
+      await noteConflicts(d);
       if (typeof result === 'string') return fail(`sync threw ${result}`);
       await disarm(d);
     }
   }
 
-  // Settle: manuscript conflicts keep both texts; trash conflicts take any choice (the store keeps both).
+  // Settle: manuscript conflicts keep both texts; story bible and trash conflicts take any choice
+  // (the store keeps the side not chosen in the trash).
   let quiet = 0;
   for (let i = 0; i < 30 && quiet < 2; i++) {
     let moved = false;
     for (const d of [A, B]) {
       for (const c of await d.store.listConflicts(id)) {
+        conflicted.add(c.path);
         const choice = c.path.startsWith('manuscript/') ? 'both' : pick(['local', 'remote', 'both'] as const);
         log.push(`${name(d)} resolve ${c.path} ${choice}`);
         await resolve(d.store, id, c.path, choice);
         moved = true;
       }
       const r = await sync(d).catch((e: unknown) => String(e));
+      if (typeof r !== 'string') clashesSeen.push(...r.clashes);
       log.push(`${name(d)} settle ${JSON.stringify(r)}`);
       if (typeof r === 'string') return fail(`settle threw ${r}`);
       if (r.pushed || r.pulled || r.conflicts) moved = true;
@@ -1069,13 +1919,150 @@ async function convergeRun(seed: number): Promise<string | null> {
     const files = snap.files.map((f) => f.path).filter((p) => p.startsWith('manuscript/')).sort();
     const named = (await binderScenes(d, id)).map(scenePath).sort();
     if (JSON.stringify(files) !== JSON.stringify(named)) return fail(`${name(d)} binder ${named} != files ${files}`);
+    // A story bible entry, kept or in the trash, keeps the bible shape: never turned into a scene card.
+    for (const f of snap.files) {
+      if (f.path.startsWith('bible/') && /\nstatus:/.test(f.text)) return fail(`${name(d)} ${f.path} became a scene`);
+      if (f.path.startsWith('trash/') && /\ntype: /.test(f.text) && /\nstatus:/.test(f.text)) return fail(`${name(d)} ${f.path}: an entry became a scene`);
+    }
+  }
+  // An entry trashed on one device and never edited stays trashed. Left out: a file removed from the
+  // storage by hand (ruling T4-a), and one whose write or removal lost its answer, where the device
+  // takes its own earlier push for an edit made elsewhere and keeps it. Also left out: an entry
+  // edited before it was trashed. If the other device pulled the newer trash copy in a pass that
+  // then failed, its older clean copy no longer matches the trash copy, and the next pass pushes it
+  // back (as for scenes): no text is lost, but the entry returns (task-4a-report.md).
+  const bibleFiles = new Set((await A.store.listFiles(id)).map((f) => f.path).filter((p) => p.startsWith('bible/')));
+  for (const [entryId, ops] of entryOps) {
+    const [trasher, ...more] = [...ops.trashed];
+    if (trasher && !more.length && !ops.edited.size && !ops.unclear && bibleFiles.has(`bible/${entryId}.md`)) {
+      return fail(`entry ${entryId} trashed on ${trasher} and never edited came back`);
+    }
   }
   const key = (files: { path: string; text: string }[]) => JSON.stringify(sorted(files));
   const a = key(await A.store.listFiles(id));
   if (key(await B.store.listFiles(id)) !== a) return fail('A and B differ');
   if (key([...remoteFiles()].map(([path, f]) => ({ path, text: f.text }))) !== a) return fail('A and remote differ');
-  const kept = (await A.store.listFiles(id)).filter((f) => /^(manuscript|trash)\//.test(f.path)).map((f) => f.text).join('\n');
+  const kept = (await A.store.listFiles(id)).filter((f) => /^(manuscript|bible|trash)\//.test(f.path)).map((f) => f.text).join('\n');
   for (const t of live) if (!kept.includes(t)) return fail(`text lost: ${t}`);
+  // The plot grid. Every note still live is in its cell, also for a scene in no binder and no file
+  // (notes are never dropped with their scene), and every cell's plot line is in the book.
+  const manifest = await A.store.loadManifest(id);
+  const inBinder = new Set(sceneIds(manifest.binder));
+  const paths = new Set((await A.store.listFiles(id)).map((f) => f.path));
+  const inTrash = (scene: string) => !inBinder.has(scene) && paths.has(`trash/${scene}.md`);
+  const lineIds = new Set(manifest.plotLines.map((l) => l.id));
+  for (const key of Object.keys(manifest.cells)) {
+    if (!lineIds.has(key.split(':')[1]!)) return fail(`cell ${key} has no plot line`);
+  }
+  for (const [t, { scene }] of liveCells) {
+    if (!Object.entries(manifest.cells).some(([key, text]) => key.startsWith(`${scene}:`) && text.includes(t)))
+      return fail(`plot note lost: ${t} (scene ${scene})`);
+  }
+  // A note typed for a scene the other device trashed without seeing that note: the writer was told.
+  const trashedNote = 'A note on the plot grid belongs to a scene that is now in the trash. The note is kept with the scene.';
+  for (const [t, { scene, by }] of liveCells) {
+    const ops = trashOps.get(scene);
+    if (!inTrash(scene) || !ops || ops.by.has(by) || ops.seen.has(t)) continue;
+    if (!clashesSeen.includes(trashedNote)) return fail(`note ${t} for a scene trashed on the other device, and no sentence`);
+  }
+  // A line removed on one device stays removed unless the other device renamed it or wrote in it (T7-b).
+  for (const [line, { removed, touched, unclear }] of lineOps) {
+    const stays = [...removed].some((dev) => !touched.has(dev === 'A' ? 'B' : 'A'));
+    if (stays && !unclear && lineIds.has(line)) return fail(`plot line ${line} removed on ${[...removed]} came back`);
+  }
+  // A beat set by one device only, for a scene still in the binder, is that device's last choice.
+  const beats = manifest.beats ?? {};
+  for (const [scene, { by, last }] of beatOps) {
+    if (by.size === 1 && inBinder.has(scene) && (beats[scene] ?? null) !== last) return fail(`beat of ${scene}: ${beats[scene]} != ${last}`);
+  }
+  // Sections and note pages. No scene or folder appears twice in the binder (none is lost: the
+  // binder-and-files check above), and a scene whose file only one device wrote keeps that device's
+  // last page kind (the text never changes: checked as each change is made).
+  const allIds = [...sceneIds(manifest.binder), ...[...folderIdsOf(manifest.binder)]];
+  if (new Set(allIds).size !== allIds.length) return fail('a scene or folder is in the binder twice');
+  for (const [node, { by, last }] of pageOps) {
+    if (by.size !== 1 || !inBinder.has(node) || sceneWriters.get(node)?.size !== 1 || unclearScenes.has(node) || trashOps.has(node)) continue;
+    if (((await A.store.readScene(id, node)).meta.page === 'note') !== last) return fail(`page kind of ${node}: not ${last ? 'note' : 'text'}`);
+  }
+  // Labels and complete marks.
+  const labelIds = new Set(labelsOf(manifest).map((l) => l.id));
+  const folderById = new Map<string, Extract<BinderNode, { type: 'folder' }>>();
+  const walkFolders = (nodes: BinderNode[]) =>
+    nodes.forEach((n) => {
+      if (n.type === 'folder') {
+        folderById.set(n.id, n);
+        walkFolders(n.children);
+      }
+    });
+  walkFolders(manifest.binder);
+  for (const f of folderById.values()) {
+    for (const l of [...(f.labels ?? []), ...Object.keys(f.labelNotes ?? {})])
+      if (!labelIds.has(l)) return fail(`chapter ${f.id} carries ${l}, which the book no longer has`);
+  }
+  const neverRemoved = (l: string) => !labelRemovals.has(l);
+  for (const [key, { by, last }] of markOps) {
+    if (by.size !== 1) continue;
+    const [node, what] = key.split('|') as [string, string];
+    const folder = folderById.get(node);
+    if (folder) {
+      // Left out only when the device that marked the chapter also trashed it; a chapter another
+      // device trashed and this one marked is still checked (F44).
+      if ([...by].some((d) => foldersRemoved.get(node)?.has(d))) continue;
+      // A chapter mark changed on one device only is that device's last choice, unless a label
+      // removal took it off (a label removed on the device that did not use it: checked below).
+      if (manifestUnclear) continue;
+      if (what === 'done') {
+        if ((folder.done === true) !== last) return fail(`done of chapter ${node}: ${folder.done} != ${last}`);
+      } else if (neverRemoved(what) && (folder.labels ?? []).includes(what) !== last) {
+        return fail(`label ${what} on chapter ${node}: ${!last} != ${last}`);
+      }
+    } else if (inBinder.has(node) && sceneWriters.get(node)?.size === 1 && !unclearScenes.has(node) && !trashOps.has(node)) {
+      // A scene whose file only one device wrote keeps that device's marks. Left out: a scene that
+      // was trashed, which can come back with an older copy while the newer one (marks and text)
+      // is kept in the trash (task-4a-report.md).
+      const meta = (await A.store.readScene(id, node)).meta;
+      const has = what === 'done' ? meta.done === true : (meta.labels ?? []).includes(what);
+      if (has !== last) return fail(`${what} on scene ${node}: ${has} != ${last}`);
+    }
+  }
+  // Marks alone never make a scene conflict (ruling 10A-1), and a scene only marked keeps every
+  // mark that no device took off: labels joined, complete if marked and never unmarked.
+  for (const scene of sceneWriters.keys()) {
+    if (textChanged.has(scene) || unclearScenes.has(scene)) continue;
+    if (conflicted.has(scenePath(scene))) return fail(`scene ${scene} was only marked but went to the conflict screen`);
+    if (!inBinder.has(scene)) continue;
+    const meta = (await A.store.readScene(id, scene)).meta;
+    for (const [key, { last }] of markOps) {
+      const [node, what] = key.split('|') as [string, string];
+      if (node !== scene) continue;
+      const everOff = offOps.has(key);
+      const has = what === 'done' ? meta.done === true : (meta.labels ?? []).includes(what);
+      if (last === true && !everOff && !has) return fail(`${what} on scene ${scene}, only ever set, was lost`);
+    }
+  }
+  // A label removed once, on one device, while the other device (and only it) put it on a chapter
+  // the remover did not see it on: the label is kept, and so is its place on that chapter.
+  if (!manifestUnclear) {
+    for (const [l, removals] of labelRemovals) {
+      if (removals.length !== 1) continue;
+      const { by: remover, seen } = removals[0]!;
+      for (const [key, { by, last }] of markOps) {
+        const [node, what] = key.split('|') as [string, string];
+        if (what !== l || !folderById.has(node) || [...by].some((d) => foldersRemoved.get(node)?.has(d)) || seen.has(node) || by.size !== 1 || by.has(remover) || last !== true) continue;
+        if (!labelIds.has(l)) return fail(`label ${l} removed on ${remover} while used on ${node} by the other device: lost`);
+        if (!folderById.get(node)!.labels?.includes(l)) return fail(`label ${l} removed on ${remover}: gone from ${node}`);
+      }
+    }
+    // A label removed on one device and never changed or used on the other stays removed.
+    for (const [l, removals] of labelRemovals) {
+      const remover = removals[0]!.by;
+      const other = remover === 'A' ? 'B' : 'A';
+      const usedByOther = [...markOps].some(([key, { by }]) => key.endsWith(`|${l}`) && by.has(other));
+      if (removals.every((r) => r.by === remover) && !labelTouched.get(l)?.has(other) && !usedByOther && labelIds.has(l)) {
+        return fail(`label ${l} removed on ${remover} came back`);
+      }
+    }
+  }
   return null;
 }
 
@@ -1210,4 +2197,87 @@ describe('over Google Drive when an answer is cut off on the way', () => {
     expect(await syncOnce(store, provider, m.id)).toMatchObject({ outcome: 'offline' });
     expect((await store.syncSnapshot(m.id)).files.find((f) => f.path === `manuscript/${scene.id}.md`)?.dirty).toBe(true);
   });
+});
+
+describe('a book with story bible entries over each storage', () => {
+  /** Per storage: a factory of connected providers that all reach the same fake storage. */
+  const storages: [string, () => () => Promise<StorageProvider>][] = [
+    [
+      'a local folder',
+      () => {
+        const { root } = createFakeDirectory();
+        return async () => {
+          let saved: DirectoryHandleLike | null = null;
+          const p = new LocalProvider({ pick: async () => root, handles: { load: async () => saved, save: async (h) => void (saved = h) } });
+          await p.connect();
+          return p;
+        };
+      },
+    ],
+    [
+      'Google Drive',
+      () => {
+        const drive = fakeDrive();
+        return async () => {
+          const p = new GDriveProvider(drive.auth(), drive.fetch, { sleep: async () => {} });
+          await p.connect();
+          return p;
+        };
+      },
+    ],
+    [
+      'OneDrive',
+      () => {
+        const graph = fakeGraph();
+        return async () => {
+          const p = new OneDriveProvider(graph.auth(), (i, init) => graph.fetch(i, init), { sleep: async () => {} });
+          await p.connect();
+          return p;
+        };
+      },
+    ],
+  ];
+
+  for (const [name, storage] of storages) {
+    it(`over ${name}: the bible folder is made, listed, pulled and trashed`, async () => {
+      const connect = storage();
+      const make = async () => {
+        const store = new ProjectStore(`bible-${Date.now()}-${n++}`);
+        await store.open();
+        return { store, provider: await connect() };
+      };
+      const A = await make();
+      const B = await make();
+      const m = await A.store.createProject('Bible Book', 'novel');
+      const scene = await A.store.createScene(m.id, null, 'One');
+      const mara = await A.store.createBibleEntry(m.id, 'character', 'Mara');
+      await A.store.writeBibleEntry(m.id, { ...mara, aliases: ['Mar'] }, 'Keeps the lighthouse.');
+      const quay = await A.store.createBibleEntry(m.id, 'place', 'The Quay');
+      const ref = (await linkProject(A.store, A.provider, m.id)).ref;
+      const listed = async () => (await A.provider.list(ref)).map((f) => f.path).sort();
+      expect(await listed()).toEqual(
+        [`bible/${mara.id}.md`, `bible/${quay.id}.md`, `manuscript/${scene.id}.md`, 'project.json'].sort(),
+      );
+
+      await openRemoteProject(B.store, B.provider, ref);
+      expect(await B.store.readBibleEntry(m.id, mara.id)).toMatchObject({
+        meta: { title: 'Mara', type: 'character', aliases: ['Mar'] },
+        body: 'Keeps the lighthouse.',
+      });
+      await B.store.writeBibleEntry(m.id, (await B.store.readBibleEntry(m.id, quay.id)).meta, 'Wet stones.');
+      await syncOnce(B.store, B.provider, m.id);
+      await syncOnce(A.store, A.provider, m.id);
+      expect((await A.store.readBibleEntry(m.id, quay.id)).body).toBe('Wet stones.');
+
+      await A.store.trashBibleEntry(m.id, mara.id);
+      await syncOnce(A.store, A.provider, m.id);
+      expect(await listed()).toEqual([`bible/${quay.id}.md`, `manuscript/${scene.id}.md`, 'project.json', `trash/${mara.id}.md`].sort());
+      await syncOnce(B.store, B.provider, m.id);
+      expect((await B.store.bibleIndex(m.id)).map((e) => e.id)).toEqual([quay.id]);
+      expect((await B.store.listFiles(m.id)).find((f) => f.path === `trash/${mara.id}.md`)!.text).toContain('Keeps the lighthouse.');
+      expect(await syncOnce(B.store, B.provider, m.id)).toMatchObject({ pushed: 0, pulled: 0 });
+      expect(await listed()).not.toContain(`bible/${mara.id}.md`);
+      expect(sorted(await A.store.listFiles(m.id))).toEqual(sorted(await B.store.listFiles(m.id)));
+    });
+  }
 });
