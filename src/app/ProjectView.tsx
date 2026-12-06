@@ -144,6 +144,10 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   const [freshEntry, setFreshEntry] = useState<string | null>(null);
   const freshRef = useRef<string | null>(null);
   const [confirmTrash, setConfirmTrash] = useState(false);
+  const bibleMissing = useProject((s) => s.bibleMissing);
+  // Said to screen readers when an entry is added or moved to the trash.
+  const [announcement, setAnnouncement] = useState('');
+  const [trashFailed, setTrashFailed] = useState(false);
   const entryTitle = entry ? entry.meta.title || UNTITLED_ENTRY : '';
 
   // On small screens the binder and the inspector column fold away; at most one is open.
@@ -194,9 +198,20 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
 
   useFlushOnLeave();
 
-  // The Write tab returns to what was open last.
+  useEffect(() => setTrashFailed(false), [bibleId]);
+  // An entry that is gone is not where the Write tab returns to.
   useEffect(() => {
-    if (screen === 'book' && view === 'write') rememberBookTarget(projectId, { sceneId, bibleId });
+    if (!bibleMissing || bibleMissing !== bibleId) return;
+    rememberBookTarget(projectId, { sceneId: null, bibleId: null });
+    redraw((n) => n + 1); // the Write tab was drawn before it forgot
+  }, [projectId, bibleId, bibleMissing]);
+
+  // The Write tab returns to what was open last.
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    if (screen !== 'book' || view !== 'write') return;
+    rememberBookTarget(projectId, { sceneId, bibleId });
+    redraw((n) => n + 1); // the Write tab was drawn before it remembered
   }, [projectId, sceneId, bibleId, view, screen]);
 
   useEffect(() => {
@@ -219,12 +234,24 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
     });
   }, [ready, sceneId, bibleId]);
 
+  const focusTrashButton = () =>
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-trash-entry]')?.focus());
   const trashEntry = async (id: string) => {
     setConfirmTrash(false);
+    setTrashFailed(false);
+    const title = entryTitle;
     await flushPendingSave(); // so the trashed copy holds the newest words
     // A save that failed is still pending: keep the entry, and its text, open.
-    if (pendingBibleSaveFor(projectId, id)) return;
-    await useProject.getState().trashBibleEntry(id);
+    if (pendingBibleSaveFor(projectId, id)) {
+      focusTrashButton();
+      return;
+    }
+    if (!(await useProject.getState().trashBibleEntry(id))) {
+      setTrashFailed(true);
+      focusTrashButton();
+      return;
+    }
+    setAnnouncement(`Moved “${title}” to the trash.`);
     navigate(bookHref(projectId));
     // The entry's own buttons are gone: focus goes to where a new entry is added.
     requestAnimationFrame(() =>
@@ -320,6 +347,14 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           Could not save your last changes on this device.
         </p>
       )}
+      {trashFailed && (
+        <p role="alert" className="banner error">
+          Could not move this entry to the trash.
+        </p>
+      )}
+      <p role="status" className="sr-only">
+        {announcement}
+      </p>
       <div className="panel-toggles">
         <button
           ref={binderToggle}
@@ -357,9 +392,10 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           openSceneId={openSceneId}
           bible={bible}
           openBibleId={openBibleId}
-          onBibleAdded={(id) => {
+          onBibleAdded={(id, title) => {
             freshRef.current = id;
             setFreshEntry(id);
+            setAnnouncement(`Added “${title}” to the story bible.`);
           }}
         />
         <main className="editor-pane" ref={pane}>
@@ -414,7 +450,9 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
             />
           ) : (
             !openSceneId &&
-            !openBibleId && (
+            !openBibleId &&
+            // An entry still being opened says nothing; one that was tried and not found says so.
+            (bibleId === null || bibleMissing === bibleId) && (
               <p className="empty-note">
                 {bibleId !== null
                   ? 'This entry is not here any more. Choose another from the binder.'
@@ -459,7 +497,10 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           text={`Move “${entryTitle}” to the trash?`}
           confirmLabel="Move to trash"
           onConfirm={() => void trashEntry(entry.meta.id)}
-          onCancel={() => setConfirmTrash(false)}
+          onCancel={() => {
+            setConfirmTrash(false);
+            focusTrashButton();
+          }}
         />
       )}
     </div>

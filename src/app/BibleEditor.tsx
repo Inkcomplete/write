@@ -96,7 +96,7 @@ export default function BibleEditor({
       </form>
       <SceneEditor body={body} onChange={onBody} label="Entry text" />
       <div className="bible-actions">
-        <button type="button" onClick={onTrash}>
+        <button type="button" data-trash-entry onClick={onTrash}>
           Move to trash
         </button>
       </div>

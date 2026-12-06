@@ -244,6 +244,9 @@ describe('unsaved journal: story bible entries', () => {
     const created = await store.createBibleEntry(pid, 'character', 'Mara');
     await store.writeBibleEntry(pid, { ...created, aliases: ['Mar'] }, 'Keeps the lighthouse.');
     entryMeta = (await store.readBibleEntry(pid, created.id)).meta;
+    // Recovery wants an edit strictly newer than the stored `updated` (to the millisecond), so
+    // let the clock move on from the write above before any test journals an edit.
+    await new Promise((resolve) => setTimeout(resolve, 5));
   });
 
   const bibleKey = (id: string, projectId = pid) => `${BIBLE_JOURNAL_PREFIX}${projectId}/${id}`;

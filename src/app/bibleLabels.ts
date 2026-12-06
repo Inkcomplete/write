@@ -18,3 +18,6 @@ export const BIBLE_GROUP_LABELS: Record<BibleType, string> = {
 
 /** What an entry with no title is called on screen. */
 export const UNTITLED_ENTRY = 'Untitled entry';
+
+/** The title a new entry starts with, from the type's label (not its storage name). */
+export const defaultEntryTitle = (type: BibleType): string => `Untitled ${BIBLE_TYPE_LABELS[type].toLowerCase()}`;

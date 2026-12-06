@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { BIBLE_GROUP_LABELS, BIBLE_TYPE_LABELS, UNTITLED_ENTRY } from './bibleLabels';
+import { BIBLE_GROUP_LABELS, BIBLE_TYPE_LABELS, UNTITLED_ENTRY, defaultEntryTitle } from './bibleLabels';
 import { bookHref } from './router';
 import { useProject } from './useProject';
 import { BIBLE_TYPES } from '../project/types';
@@ -19,7 +19,7 @@ export default function BibleSection({
   entries: BibleMeta[];
   openBibleId: string | null;
   /** An entry was just created from the menu (before it is opened). */
-  onAdded(id: string): void;
+  onAdded(id: string, title: string): void;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -40,8 +40,11 @@ export default function BibleSection({
   const add = async (type: BibleType) => {
     setOpen(false);
     const id = await useProject.getState().addBibleEntry(type);
-    if (!id) return;
-    onAdded(id);
+    if (!id) {
+      button.current?.focus(); // the menu is gone: focus stays on its button
+      return;
+    }
+    onAdded(id, defaultEntryTitle(type));
     location.hash = bookHref(projectId, { bibleId: id });
   };
 
@@ -51,6 +54,10 @@ export default function BibleSection({
       <div
         ref={root}
         className="bible-add"
+        onBlur={(e) => {
+          // Tab leaving the menu closes it (a pointer click elsewhere is handled below).
+          if (open && e.relatedTarget && !root.current?.contains(e.relatedTarget as Node)) setOpen(false);
+        }}
         onKeyDown={(e) => {
           if (open && e.key === 'Escape') {
             e.stopPropagation();

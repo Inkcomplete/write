@@ -4,6 +4,7 @@ import { NotFoundError, StorageUnavailableError } from '../store/projectStore';
 import type { SceneIndexEntry } from '../store/projectStore';
 import { findNode, moveNode } from '../project/binder';
 import type { BibleMeta, BibleType, BinderNode, FolderLevel, Manifest, SceneMeta } from '../project/types';
+import { defaultEntryTitle } from './bibleLabels';
 import { requestSync } from '../sync/syncScheduler';
 
 export interface OpenScene {
@@ -33,6 +34,8 @@ export interface ProjectState {
    */
   openBibleId: string | null;
   bibleEntry: OpenBibleEntry | null;
+  /** The entry the view tried to open and found gone (no file, or removed by sync); null otherwise. */
+  bibleMissing: string | null;
   // Actions never reject: an unexpected failure sets `failed` (or status 'error'
   // for load) and the actions that return an id resolve to null.
   load(projectId: string): Promise<void>;
@@ -54,10 +57,11 @@ export interface ProjectState {
   /** Creates “Untitled <type>” in the story bible; resolves its id (null on failure). */
   addBibleEntry(type: BibleType): Promise<string | null>;
   /**
-   * Moves an entry to the trash and closes it if it is open. The caller flushes pending saves
+   * Moves an entry to the trash and closes it if it is open; resolves false (and changes nothing
+   * on screen) when the trash failed. The caller flushes pending saves
    * first, so the trashed copy holds the newest words.
    */
-  trashBibleEntry(id: string): Promise<void>;
+  trashBibleEntry(id: string): Promise<boolean>;
   addScene(parentId: string | null): Promise<string | null>;
   addFolder(parentId: string | null, level: FolderLevel): Promise<string | null>;
   renameFolder(id: string, title: string): Promise<void>;
@@ -83,6 +87,7 @@ const initial = {
   scene: null,
   openBibleId: null,
   bibleEntry: null,
+  bibleMissing: null,
 };
 
 let loadToken = 0;
@@ -211,13 +216,13 @@ export const useProject = create<ProjectState>()((set, get) => {
     closeBibleEntry(projectId, id) {
       if (isBibleOpen(projectId, id)) {
         openBibleToken++;
-        set({ openBibleId: null, bibleEntry: null });
+        set({ openBibleId: null, bibleEntry: null, bibleMissing: id });
       }
     },
 
     async openBibleEntry(id) {
       const token = ++openBibleToken;
-      set({ openBibleId: id, bibleEntry: null });
+      set({ openBibleId: id, bibleEntry: null, bibleMissing: null });
       if (id === null) return;
       const projectId = get().manifest?.id;
       if (!projectId) return;
@@ -226,7 +231,7 @@ export const useProject = create<ProjectState>()((set, get) => {
         if (token === openBibleToken) set({ bibleEntry });
       } catch (e) {
         if (token !== openBibleToken) return;
-        if (e instanceof NotFoundError) set({ openBibleId: null });
+        if (e instanceof NotFoundError) set({ openBibleId: null, bibleMissing: id });
         else {
           console.error(e);
           set({ failed: true });
@@ -237,7 +242,7 @@ export const useProject = create<ProjectState>()((set, get) => {
     addBibleEntry(type) {
       return guard(async () => {
         const projectId = pid();
-        const meta = await getStore().createBibleEntry(projectId, type, `Untitled ${type}`);
+        const meta = await getStore().createBibleEntry(projectId, type, defaultEntryTitle(type));
         changed();
         await refresh(projectId);
         return meta.id;
@@ -245,16 +250,19 @@ export const useProject = create<ProjectState>()((set, get) => {
     },
 
     async trashBibleEntry(id) {
-      await guard(async () => {
-        const projectId = pid();
-        await getStore().trashBibleEntry(projectId, id);
-        changed();
-        await refresh(projectId);
-        if (get().openBibleId === id) {
-          openBibleToken++;
-          set({ openBibleId: null, bibleEntry: null });
-        }
-      });
+      try {
+        await getStore().trashBibleEntry(pid(), id);
+      } catch (e) {
+        console.error(e);
+        return false;
+      }
+      changed();
+      await guard(() => refresh(pid()));
+      if (get().openBibleId === id) {
+        openBibleToken++;
+        set({ openBibleId: null, bibleEntry: null });
+      }
+      return true;
     },
 
     addScene(parentId) {

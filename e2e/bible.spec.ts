@@ -57,3 +57,22 @@ test('story bible: add, rename, alias, write, reload, switch, trash', async ({ p
   await expect(page.getByLabel('Title', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Characters' })).toHaveCount(0);
 });
+
+test('story bible at 390 px: no sideways scroll with the menu or an entry open', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await newBook(page, 'The Salt Road');
+  const sideways = () => page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+  await page.getByRole('button', { name: 'Binder', exact: true }).click();
+  expect(await sideways()).toBe(false);
+  await page.getByRole('button', { name: 'Add to story bible' }).click();
+  expect(await sideways()).toBe(false);
+  await page.getByRole('button', { name: 'Character', exact: true }).click();
+  await expect(page.getByLabel('Title', { exact: true })).toBeFocused();
+  await page.keyboard.type('A very long name for a character who never stops introducing themselves at length');
+  await page.getByLabel('Also called').fill('Another very long alias, and one more alias that goes on and on and on');
+  await page.getByLabel('Entry text').click();
+  await page.keyboard.type('Averyveryverylongwordwithoutanyspacesatalltotestwrappingintheeditorarea.');
+  expect(await sideways()).toBe(false);
+  await page.getByRole('button', { name: 'Binder', exact: true }).click();
+  expect(await sideways()).toBe(false);
+});

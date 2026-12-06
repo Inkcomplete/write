@@ -29,7 +29,7 @@ export default function Binder({
   openSceneId: string | null;
   bible?: BibleMeta[];
   openBibleId?: string | null;
-  onBibleAdded?(id: string): void;
+  onBibleAdded?(id: string, title: string): void;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [menu, setMenu] = useState<string | null>(null);

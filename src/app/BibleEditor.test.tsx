@@ -3,6 +3,7 @@ import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Editor } from '@tiptap/core';
 import { flushPendingSave } from './ProjectView';
+import { useProject } from './useProject';
 import { addScene, freshStore, openApp as open, typeText } from './testing';
 import { bookHref } from './router';
 import type { ProjectStore } from '../store/projectStore';
@@ -220,11 +221,6 @@ describe('Story bible entry editor', () => {
     expect(trashed).toEqual([]);
   });
 
-  it('says so when the open entry is gone, instead of a blank editor', async () => {
-    await openApp(bookHref(pid, { bibleId: 'nope' }));
-    expect(await screen.findByText('This entry is not here any more. Choose another from the binder.')).toBeVisible();
-  });
-
   it('Cancel leaves the entry as it was', async () => {
     const meta = await store.createBibleEntry(pid, 'character', 'Mara');
     await openApp(bookHref(pid, { bibleId: meta.id }));
@@ -235,10 +231,152 @@ describe('Story bible entry editor', () => {
     expect(screen.getByLabelText('Title')).toBeVisible();
   });
 
-  it('a link to an entry that is gone shows the empty editor, not an error', async () => {
+
+
+  const GONE = 'This entry is not here any more. Choose another from the binder.';
+
+  it('a link to an entry that is gone says so, with no error', async () => {
     await openApp(bookHref(pid, { bibleId: 'nope' }));
-    expect(await binder().findByRole('heading', { name: 'Story bible' })).toBeVisible();
-    expect(screen.queryByLabelText('Title')).toBeNull();
+    expect(await screen.findByText(GONE)).toBeVisible();
+    expect(screen.queryByLabelText('Title', { exact: true })).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('says nothing about a missing entry while a real one is still loading', async () => {
+    const meta = await store.createBibleEntry(pid, 'character', 'Mara');
+    const real = store.readBibleEntry.bind(store);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    vi.spyOn(store, 'readBibleEntry').mockImplementation(async (...args) => {
+      await held;
+      return real(...args);
+    });
+    // Watch every change to the page from the first one: the sentence must never appear.
+    let seen = false;
+    const watch = new MutationObserver(() => {
+      if (document.body.textContent?.includes(GONE)) seen = true;
+    });
+    watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+    await openApp(bookHref(pid, { bibleId: meta.id }));
+    // The open attempt is under way: no sentence, no editor.
+    await waitFor(() => expect(store.readBibleEntry).toHaveBeenCalled());
+    expect(screen.queryByText(GONE)).toBeNull();
+    expect(document.querySelector('.empty-note')).toBeNull();
+    release();
+    expect(await screen.findByLabelText('Title', { exact: true })).toHaveValue('Mara');
+    expect(screen.queryByText(GONE)).toBeNull();
+    watch.disconnect();
+    expect(seen).toBe(false);
+  });
+
+  it('says so when sync removes the open entry, and the Write tab no longer links to it', async () => {
+    const meta = await store.createBibleEntry(pid, 'character', 'Mara');
+    await openApp(bookHref(pid, { bibleId: meta.id }));
+    await screen.findByLabelText('Title', { exact: true });
+    expect(screen.getByRole('link', { name: 'Write' })).toHaveAttribute('href', bookHref(pid, { bibleId: meta.id }));
+    act(() => useProject.getState().closeBibleEntry(pid, meta.id));
+    expect(await screen.findByText(GONE)).toBeVisible();
+    expect(screen.queryByLabelText('Title', { exact: true })).toBeNull();
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Write' })).toHaveAttribute('href', bookHref(pid)));
+  });
+
+  it('switches from one entry to another without mixing or losing unsaved words', async () => {
+    const mara = await store.createBibleEntry(pid, 'character', 'Mara');
+    const keep = await store.createBibleEntry(pid, 'place', 'The Keep');
+    await openApp(bookHref(pid, { bibleId: mara.id }));
+    const { editor } = await entryEditor();
+    typeText(editor, 'Quiet.');
+    const user = userEvent.setup();
+    await user.click(binder().getByRole('link', { name: 'The Keep' }));
+    await waitFor(() => expect(screen.getByLabelText('Title', { exact: true })).toHaveValue('The Keep'));
+    expect((await entryEditor()).box).not.toHaveTextContent('Quiet.');
+    typeText((await entryEditor()).editor, 'Cold.');
+    await user.click(binder().getByRole('link', { name: 'Mara' }));
+    await waitFor(() => expect(screen.getByLabelText('Title', { exact: true })).toHaveValue('Mara'));
+    expect((await entryEditor()).box).toHaveTextContent('Quiet.');
+    await waitFor(async () => {
+      expect((await store.readBibleEntry(pid, mara.id)).body).toBe('Quiet.');
+      expect((await store.readBibleEntry(pid, keep.id)).body).toBe('Cold.');
+    });
+  });
+
+  it('has no fixes, continuations or notes in an entry', async () => {
+    const meta = await store.createBibleEntry(pid, 'note', 'Tides');
+    await openApp(bookHref(pid, { bibleId: meta.id }));
+    const { editor } = await entryEditor();
+    const names = editor.extensionManager.extensions.map((e) => e.name);
+    for (const assistant of ['fixAsYouType', 'continueSentence', 'sceneNotes']) {
+      expect(names.map((n) => n.toLowerCase())).not.toContain(assistant.toLowerCase());
+    }
+    expect(names).toContain('bold'); // the list is the editor's own, so the checks above can fail
+  });
+
+  it('announces a new entry and a trashed one, and the Write tab drops the trashed one', async () => {
+    await openApp(bookHref(pid));
+    const user = userEvent.setup();
+    await user.click(await binder().findByRole('button', { name: 'Add to story bible' }));
+    await user.click(screen.getByRole('button', { name: 'Place' }));
+    await screen.findByLabelText('Title', { exact: true });
+    await waitFor(() => expect(document.body).toHaveTextContent('Added “Untitled place” to the story bible.'));
+    await user.click(screen.getByRole('button', { name: 'Move to trash' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Move to trash' }));
+    await waitFor(() => expect(document.body).toHaveTextContent('Moved “Untitled place” to the trash.'));
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Write' })).toHaveAttribute('href', bookHref(pid)));
+  });
+
+  it('Cancel returns focus to Move to trash', async () => {
+    const meta = await store.createBibleEntry(pid, 'character', 'Mara');
+    await openApp(bookHref(pid, { bibleId: meta.id }));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Move to trash' }));
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Move to trash' })).toHaveFocus());
+  });
+
+  it('a guarded trash (failed save) returns focus to Move to trash', async () => {
+    const meta = await store.createBibleEntry(pid, 'character', 'Mara');
+    await openApp(bookHref(pid, { bibleId: meta.id }));
+    const { editor } = await entryEditor();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'writeBibleEntry').mockRejectedValue(new Error('quota'));
+    typeText(editor, 'Words.');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Move to trash' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Move to trash' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Move to trash' })).toHaveFocus());
+  });
+
+  it('a failed trash stays on the entry and says so plainly', async () => {
+    const meta = await store.createBibleEntry(pid, 'character', 'Mara');
+    await openApp(bookHref(pid, { bibleId: meta.id }));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'trashBibleEntry').mockRejectedValue(new Error('disk'));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Move to trash' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Move to trash' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not move this entry to the trash.');
+    expect(location.hash).toBe(bookHref(pid, { bibleId: meta.id }));
+    expect(screen.getByLabelText('Title', { exact: true })).toHaveValue('Mara');
+    expect(await store.bibleIndex(pid)).toHaveLength(1);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Move to trash' })).toHaveFocus());
+  });
+
+  it('the add menu returns focus to its button when creating fails, and closes when Tab leaves it', async () => {
+    await openApp(bookHref(pid));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'createBibleEntry').mockRejectedValueOnce(new Error('disk'));
+    const user = userEvent.setup();
+    const add = await binder().findByRole('button', { name: 'Add to story bible' });
+    await user.click(add);
+    await user.click(screen.getByRole('button', { name: 'Note' }));
+    await waitFor(() => expect(add).toHaveFocus());
+    expect(add).toHaveAttribute('aria-expanded', 'false');
+    await user.click(add);
+    await user.tab(); // Character
+    await user.tab(); // Place
+    await user.tab(); // Note
+    await user.tab(); // Research
+    await user.tab(); // out of the menu
+    expect(add).toHaveAttribute('aria-expanded', 'false');
   });
 });

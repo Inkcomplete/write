@@ -89,7 +89,7 @@ describe('book storage screen', () => {
     const heading = await screen.findByRole('heading', { level: 1, name: 'Where this book is kept' });
     await waitFor(() => expect(heading).toHaveFocus());
     for (const name of ['Google Drive', 'A folder on this computer', 'This device only']) {
-      expect(screen.getByRole('heading', { level: 2, name })).toBeVisible();
+      expect(await screen.findByRole('heading', { level: 2, name })).toBeVisible(); // the cards load after the heading
     }
     expect(screen.getByText(OWNERSHIP_STATEMENT)).toBeVisible();
     expect(
