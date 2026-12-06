@@ -1,17 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, screen, waitFor } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { freshStore, openApp } from './testing';
 import { DEFAULT_DEEP_MODEL, DEFAULT_FAST_MODEL } from '../assistant/defaults';
 import { loadSettings, resetSettingsForTests, settingsDb } from '../settings/settings';
 import { parseHash } from './router';
+import { addPasskey, forgetOnThisDevice, getApiKey, getVault, resetVaultForTests, setApiKey } from '../vault/vault';
+import { fakePasskeys, TEST_API_KEY as KEY, TEST_PASSPHRASE as PASS } from '../vault/testing';
 
 let pid: string;
+let passkeys: ReturnType<typeof fakePasskeys>;
 
 beforeEach(async () => {
   const store = await freshStore();
   pid = (await store.createProject('The Salt Road', 'novel')).id;
   await resetSettingsForTests();
+  passkeys = fakePasskeys();
+  await resetVaultForTests({ passkeys, iterations: 1000 });
 });
 afterEach(() => {
   cleanup();
@@ -80,6 +85,158 @@ describe('settings screen', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not save on this device.');
     expect(screen.getByRole('radio', { name: 'Ask me first' })).not.toBeChecked();
     expect(radioIn('Fix spelling and typos', 'Off')).toBeChecked();
+  });
+});
+
+describe('API key', () => {
+  async function enterKey(user: ReturnType<typeof userEvent.setup>, key = KEY, a = PASS, b = PASS) {
+    await user.type(await screen.findByLabelText('Claude API key'), key);
+    await user.type(screen.getByLabelText('Passphrase'), a);
+    await user.type(screen.getByLabelText('Repeat passphrase'), b);
+    await user.click(screen.getByRole('button', { name: 'Save key' }));
+  }
+
+  it('entering a key asks for a passphrase twice, explains that the passphrase is the backup, then offers "Also use a passkey on this device"', async () => {
+    const user = userEvent.setup();
+    openApp('#/settings');
+    const card = await screen.findByRole('region', { name: 'Your Claude API key' });
+    expect(card).toHaveTextContent(
+      'Your key is encrypted with this passphrase. It is your backup: it unlocks your key on any device, including where a passkey is not available.',
+    );
+    await enterKey(user, KEY, PASS, 'a different passphrase');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The two passphrases do not match.');
+    expect((await getVault()).state).toBe('none');
+    await user.clear(screen.getByLabelText('Passphrase'));
+    await user.clear(screen.getByLabelText('Repeat passphrase'));
+    await user.clear(screen.getByLabelText('Claude API key'));
+    await enterKey(user, KEY, 'too short', 'too short');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The passphrase must be at least 12 characters.');
+    await user.clear(screen.getByLabelText('Passphrase'));
+    await user.clear(screen.getByLabelText('Repeat passphrase'));
+    await user.clear(screen.getByLabelText('Claude API key'));
+    await enterKey(user);
+    await user.click(await screen.findByRole('button', { name: 'Also use a passkey on this device' }));
+    expect(await screen.findByText('Passkey added. It can unlock your key on this device.')).toBeInTheDocument();
+    expect(passkeys.create).toHaveBeenCalledTimes(1);
+    expect((await getVault()).hasPasskey).toBe(true);
+    expect(await getApiKey()).toBe(KEY);
+    expect((await loadSettings()).assistant).toEqual({ fix: 'on', continue: 'on', notes: 'on' });
+    expect(radioIn('Fix spelling and typos', 'On')).toBeChecked();
+  });
+
+  it('the key field is a password input, never pre-filled, and shows only "Key saved · ends in ••••<last 4>"', async () => {
+    const user = userEvent.setup();
+    openApp('#/settings');
+    const field = await screen.findByLabelText('Claude API key');
+    expect(field).toHaveAttribute('type', 'password');
+    expect(field).toHaveValue('');
+    await enterKey(user);
+    expect(await screen.findByText(`Key saved · ends in ••••${KEY.slice(-4)}`)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Claude API key')).toBeNull();
+    expect(document.body.innerHTML).not.toContain(KEY.slice(0, -4));
+    await user.click(screen.getByRole('button', { name: 'Replace key' }));
+    expect(screen.getByLabelText('Claude API key')).toHaveValue('');
+    expect(screen.getByLabelText('Passphrase')).toHaveValue('');
+    cleanup();
+    openApp('#/settings');
+    expect(await screen.findByText(`Key saved · ends in ••••${KEY.slice(-4)}`)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Claude API key')).toBeNull();
+  });
+
+  it('when PRF is unsupported no passkey is offered', async () => {
+    const user = userEvent.setup();
+    passkeys = fakePasskeys(false);
+    await resetVaultForTests({ passkeys, iterations: 1000 });
+    openApp('#/settings');
+    await enterKey(user);
+    await screen.findByText(/Key saved/);
+    await waitFor(() => expect(passkeys.supported).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Also use a passkey on this device' })).toBeNull();
+  });
+
+  it('after a reload, adding a passkey asks for the passphrase first', async () => {
+    const user = userEvent.setup();
+    await setApiKey(KEY, PASS);
+    await resetVaultForTests({ keepStorage: true, passkeys, iterations: 1000 });
+    openApp('#/settings');
+    await user.click(await screen.findByRole('button', { name: 'Also use a passkey on this device' }));
+    expect(passkeys.create).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText('Enter your passphrase to add a passkey'), 'wrong passphrase!!');
+    await user.click(screen.getByRole('button', { name: 'Add passkey' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('That passphrase did not unlock your key.');
+    await user.type(screen.getByLabelText('Enter your passphrase to add a passkey'), PASS);
+    await user.click(screen.getByRole('button', { name: 'Add passkey' }));
+    expect(await screen.findByText('Passkey added. It can unlock your key on this device.')).toBeInTheDocument();
+    expect((await getVault()).hasPasskey).toBe(true);
+  });
+
+  it('a locked key shows "Unlock", which opens the unlock dialog; "Forget on this device" locks it', async () => {
+    const user = userEvent.setup();
+    await setApiKey(KEY, PASS);
+    await addPasskey();
+    openApp('#/settings');
+    await user.click(await screen.findByRole('button', { name: 'Forget on this device' }));
+    expect(await screen.findByText('Key saved · locked on this device')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Unlock' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Unlock your Claude API key' });
+    await user.click(await screen.findByRole('button', { name: 'Use a passkey' }));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(await screen.findByText(`Key saved · ends in ••••${KEY.slice(-4)}`)).toBeInTheDocument();
+  });
+
+  it('a locked key can be replaced without the old passphrase', async () => {
+    const user = userEvent.setup();
+    await setApiKey(KEY, PASS);
+    await forgetOnThisDevice();
+    openApp('#/settings');
+    await user.click(await screen.findByRole('button', { name: 'Replace key' }));
+    await enterKey(user, 'sk-ant-new-key-9876', 'a brand new passphrase', 'a brand new passphrase');
+    expect(await screen.findByText('Key saved · ends in ••••9876')).toBeInTheDocument();
+    expect(await getApiKey()).toBe('sk-ant-new-key-9876');
+  });
+
+  it('removeApiKey after confirmation deletes the vault; the assistant goes idle', async () => {
+    const user = userEvent.setup();
+    await setApiKey(KEY, PASS);
+    openApp('#/settings');
+    await user.click(await screen.findByRole('button', { name: 'Remove key' }));
+    const dialog = screen.getByRole('dialog', { name: 'Remove your API key?' });
+    expect(dialog).toHaveTextContent('The assistant stops until you add a key again.');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect((await getVault()).state).toBe('unlocked');
+    await user.click(screen.getByRole('button', { name: 'Remove key' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove key' }));
+    await waitFor(async () => expect((await getVault()).state).toBe('none'));
+    expect(await getApiKey()).toBeNull();
+    expect(await settingsDb.vault.count()).toBe(0);
+    expect(await screen.findByLabelText('Claude API key')).toHaveValue('');
+  });
+
+  it('nothing containing the API key is written to localStorage, the journal or console', async () => {
+    const logged: unknown[] = [];
+    for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) {
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void logged.push(...args));
+    }
+    const user = userEvent.setup();
+    openApp('#/settings');
+    await enterKey(user);
+    await user.click(await screen.findByRole('button', { name: 'Also use a passkey on this device' }));
+    await screen.findByText('Passkey added. It can unlock your key on this device.');
+    await user.click(screen.getByRole('button', { name: 'Forget on this device' }));
+    await user.click(await screen.findByRole('button', { name: 'Unlock' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByLabelText('Passphrase'), 'wrong passphrase!!');
+    await user.click(within(dialog).getByRole('button', { name: 'Unlock' }));
+    await within(dialog).findByRole('alert');
+
+    const dumps = [JSON.stringify(logged.map(String))];
+    for (let i = 0; i < localStorage.length; i++) {
+      const name = localStorage.key(i)!;
+      dumps.push(name, localStorage.getItem(name) ?? '');
+    }
+    for (const table of settingsDb.tables) dumps.push(JSON.stringify(await table.toArray()));
+    const all = dumps.join('\n');
+    for (const form of [KEY, KEY.slice(8, 40), btoa(KEY), PASS]) expect(all).not.toContain(form);
   });
 });
 

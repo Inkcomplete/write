@@ -1,4 +1,6 @@
-// The writer's settings, kept on this device in their own small database. Never holds the API key.
+// The writer's settings, kept on this device in their own small database. The API key is never
+// stored here in plain form: the vault table (src/vault/vault.ts) holds only its encrypted file and
+// a non-extractable key.
 import Dexie from 'dexie';
 import { create } from 'zustand';
 import { useEffect } from 'react';
@@ -34,9 +36,12 @@ interface Row {
 
 class SettingsDb extends Dexie {
   rows!: Dexie.Table<Row, string>;
+  /** Owned by src/vault/vault.ts. */
+  vault!: Dexie.Table<Row, string>;
   constructor() {
     super('inkcomplete-settings');
     this.version(1).stores({ rows: 'id' });
+    this.version(2).stores({ rows: 'id', vault: 'id' });
   }
 }
 
