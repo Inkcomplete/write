@@ -5,12 +5,16 @@
 // Settings: the newer `updated` wins; settings from a newer app version are neither used nor
 // overwritten.
 //
-// The vault is merged, never blindly overwritten. Each device remembers, per storage, the vault
-// it last agreed with that storage (the base, a row in the settings database):
-// - a side that has not changed since the base takes the other side's file (a removal travels as
-//   a small "removed" marker, never as a missing file: a vault.json deleted by hand is pushed again);
-// - when both sides changed, the newer file wins and the older is kept as vault.previous.json; a
-//   key saved anywhere wins over a removal that had not seen it;
+// The vault is merged, never blindly overwritten:
+// - a higher `rotation` wins outright (a new passphrase or key): a stale device can never undo a
+//   passphrase change, and no copy that the old passphrase opens is kept;
+// - the same rotation and keyId (one data key): the wraps are joined, so passkeys added on two
+//   devices both survive, and the newer secret is kept by its own stamp;
+// - otherwise each device remembers, per storage, the vault it last agreed with that storage (the
+//   base, a row in the settings database). A side that has not changed since the base takes the
+//   other side's file (a removal travels as a small "removed" marker, never as a missing file: a
+//   vault.json deleted by hand is pushed again). When both changed, the newer file wins and the
+//   older is kept as vault.previous.json; a key saved anywhere wins over a removal it had not seen;
 // - a device whose remembered key no longer opens the vault it takes is locked and told (a notice
 //   on the settings screen); a key that still opens it (a passkey added elsewhere) stays unlocked;
 // - a remote vault that is damaged, from a newer version or below the iteration floor is never
@@ -27,6 +31,9 @@ import {
 import { replaceVaultFile, savedVaultFile, subscribeVaultFile } from '../vault/vault';
 import { validateVaultFile, type VaultFile } from '../vault/crypto';
 import { onPassDone } from '../sync/syncScheduler';
+
+/** Between book opens and local changes, settings sync at most this often. */
+export const SETTINGS_SYNC_INTERVAL_MS = 5 * 60_000;
 import type { ProviderId } from '../store/projectStore';
 import {
   AppDataUnavailableError,
@@ -46,6 +53,8 @@ export const NOTICE_CHANGED =
 export const NOTICE_CONFLICT =
   'Your API key was changed on this device and on another at the same time. The newer change is kept: unlock it with the passphrase or passkey used for it. The other is kept in your storage as vault.previous.json.';
 export const NOTICE_REMOVED = 'Your API key was removed on another device.';
+export const NOTICE_ROTATED =
+  'Your API key or its passphrase was changed on another device, so the key is locked here. Unlock it with the new passphrase. Any passkey added here before that change must be added again.';
 export const FOLDER_SETTINGS_TEXT = 'Settings stay on this device with folder storage.';
 export const REFUSED_TEXT: Record<'gdrive' | 'onedrive', string> = {
   gdrive: 'Google Drive did not let Inkcomplete keep settings there, so they stay on this device.',
@@ -202,6 +211,29 @@ function newer(a: VaultFile, b: VaultFile): VaultFile {
   return canonical(a) > canonical(b) ? a : b;
 }
 
+const byText = <T>(a: T, b: T) => (canonical(a) >= canonical(b) ? a : b);
+
+/**
+ * Two files of one data key (same keyId and rotation): every wrap of either, and the newer secret
+ * by its own stamp. Sorted, so both devices build the same file and agree at once.
+ */
+function joinWraps(a: VaultFile, b: VaultFile): VaultFile {
+  const slot = (w: VaultFile['wraps'][number]) => (w.kind === 'passphrase' ? 'passphrase' : `passkey:${w.credentialId}`);
+  const wraps = new Map<string, VaultFile['wraps'][number]>();
+  for (const w of [...a.wraps, ...b.wraps]) {
+    const seen = wraps.get(slot(w));
+    wraps.set(slot(w), seen ? byText(seen, w) : w);
+  }
+  const ta = Date.parse(a.secret.updated);
+  const tb = Date.parse(b.secret.updated);
+  const secret = ta !== tb ? (ta > tb ? a.secret : b.secret) : byText(a.secret, b.secret);
+  const updated = Date.parse(a.updated) >= Date.parse(b.updated) ? a.updated : b.updated;
+  const sorted = [...wraps.entries()]
+    .sort(([x], [y]) => (x === 'passphrase' ? -1 : y === 'passphrase' ? 1 : x < y ? -1 : x > y ? 1 : 0))
+    .map(([, w]) => w);
+  return { ...a, secret, wraps: sorted, updated };
+}
+
 async function keepPrevious(store: AppDataStore, file: VaultFile): Promise<void> {
   const current = await store.readAppFile(PREVIOUS);
   await store.writeAppFile(PREVIOUS, JSON.stringify(file), current?.revision ?? null);
@@ -225,11 +257,19 @@ async function syncVaultFile(providerId: ProviderId, store: AppDataStore): Promi
     return 'same';
   }
 
+  if (local && remoteFile && local.rotation === remoteFile.rotation && local.keyId === remoteFile.keyId) {
+    return joinVaults(providerId, store, local, remoteFile, stored?.revision ?? null);
+  }
+
   let pull: boolean;
   let clash = false;
+  let rotated = false;
   const base = await readBase(providerId);
   if (remote.kind === 'missing') pull = false;
-  else if (base === localKey) pull = true;
+  else if (local && remoteFile && local.rotation !== remoteFile.rotation) {
+    pull = remoteFile.rotation > local.rotation; // a new passphrase or key wins outright
+    rotated = pull;
+  } else if (base === localKey) pull = true;
   else if (base === remoteKey) pull = false;
   else if (!local || !remoteFile) pull = !local; // a key wins over a removal it had not seen
   else {
@@ -243,6 +283,7 @@ async function syncVaultFile(providerId: ProviderId, store: AppDataStore): Promi
     if (!replaced) throw new ConflictError('The API key changed on this device while syncing.');
     await writeBase(providerId, remoteKey);
     if (clash) useSettingsSync.setState({ notice: NOTICE_CONFLICT });
+    else if (rotated) useSettingsSync.setState({ notice: NOTICE_ROTATED });
     else if (lockedOut) useSettingsSync.setState({ notice: remoteFile ? NOTICE_CHANGED : NOTICE_REMOVED });
     return 'pulled';
   }
@@ -252,23 +293,46 @@ async function syncVaultFile(providerId: ProviderId, store: AppDataStore): Promi
   return 'pushed';
 }
 
+/** One data key on both sides: both take the joined file. */
+async function joinVaults(
+  providerId: ProviderId,
+  store: AppDataStore,
+  local: VaultFile,
+  remote: VaultFile,
+  revision: string | null,
+): Promise<'pulled' | 'pushed'> {
+  const joined = joinWraps(local, remote);
+  const key = keyOf(joined);
+  const changesLocal = key !== keyOf(local);
+  if (changesLocal) {
+    const { replaced } = await replaceVaultFile(local, joined);
+    if (!replaced) throw new ConflictError('The API key changed on this device while syncing.');
+  }
+  if (key !== keyOf(remote)) await store.writeAppFile(VAULT, JSON.stringify(joined), revision);
+  await writeBase(providerId, key);
+  return changesLocal ? 'pulled' : 'pushed';
+}
+
 // ---- following the open book ----
 
 /**
  * While the returned function is not called, keeps settings and the vault in step with
- * `provider` (the open book's Google Drive or OneDrive): after each pass of book sync that
- * reached the storage (so after connecting, signing in and pulling), and after each change to
- * the settings or the vault made while the storage was reachable. It never asks for a sign-in,
- * never delays book sync and never changes the book's sync status; failures are only logged.
+ * `provider` (the open book's Google Drive or OneDrive): when the storage is first reached (the
+ * book opened, or signed in or back online), after each change to the settings or the vault made
+ * while it is reachable, and otherwise after a pass of book sync at most once every
+ * SETTINGS_SYNC_INTERVAL_MS. It never asks for a sign-in, never delays book sync and never
+ * changes the book's sync status; failures are only logged. `passes` is for tests.
  */
-export function followSettings(provider: StorageProvider): () => void {
+export function followSettings(provider: StorageProvider, passes: typeof onPassDone = onPassDone): () => void {
   let reachable = false;
   let running = false;
   let again = false;
   let stopped = false;
+  let lastRun = Number.NEGATIVE_INFINITY;
 
   const run = () => {
     if (stopped || !reachable) return;
+    lastRun = Date.now();
     if (running) {
       again = true;
       return;
@@ -287,10 +351,11 @@ export function followSettings(provider: StorageProvider): () => void {
     })();
   };
 
-  const stopPasses = onPassDone((from, ok) => {
+  const stopPasses = passes((from, ok) => {
     if (from !== provider) return;
+    const found = ok && !reachable;
     reachable = ok;
-    run();
+    if (found || Date.now() - lastRun >= SETTINGS_SYNC_INTERVAL_MS) run();
   });
   const stopSettings = subscribeSettings(run);
   const stopVault = subscribeVaultFile(run);

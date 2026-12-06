@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import UnlockDialog from './UnlockDialog';
 import { addPasskey, forgetOnThisDevice, getVault, resetVaultForTests, setApiKey } from '../vault/vault';
+import { PasskeyCancelledError } from '../vault/passkey';
 import { fakePasskeys, TEST_API_KEY as KEY, TEST_PASSPHRASE as PASS } from '../vault/testing';
 import { resetSettingsForTests } from '../settings/settings';
 
@@ -56,6 +57,36 @@ describe('unlock dialog', () => {
     expect(onUnlocked).not.toHaveBeenCalled();
     expect(field).toHaveValue('');
     expect(field).toHaveFocus();
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+    expect(field).toHaveAccessibleDescription('That passphrase did not unlock your key.');
+  });
+
+  it('the passphrase never sits in the page’s HTML', async () => {
+    const user = userEvent.setup();
+    await lockedVault(false);
+    open();
+    await user.type(screen.getByLabelText('Passphrase'), PASS);
+    expect(document.body.innerHTML).not.toContain(PASS);
+  });
+
+  it('keeps focus inside, and Escape working, while a passkey prompt is open', async () => {
+    const user = userEvent.setup();
+    await lockedVault(true);
+    let answer: () => void = () => {};
+    passkeys.evaluate.mockImplementationOnce(
+      () => new Promise((_, reject) => (answer = () => reject(new PasskeyCancelledError()))),
+    );
+    const { onClose } = open();
+    try {
+      const button = await screen.findByRole('button', { name: 'Use a passkey' });
+      await user.click(button);
+      expect(button).toHaveFocus();
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      await user.keyboard('{Escape}');
+      expect(onClose).toHaveBeenCalled();
+    } finally {
+      answer(); // the vault waits for the prompt before the next test can start
+    }
   });
 
   it('unlocks with a passkey', async () => {

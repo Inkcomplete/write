@@ -149,6 +149,51 @@ describe('API key', () => {
     expect(screen.queryByLabelText('Claude API key')).toBeNull();
   });
 
+  it('the key and passphrases never sit in the page’s HTML, and the fields are cleared after a failed save', async () => {
+    const user = userEvent.setup();
+    openApp('#/settings');
+    const field = await screen.findByLabelText('Claude API key');
+    await user.type(field, KEY);
+    await user.type(screen.getByLabelText('Passphrase'), PASS);
+    await user.type(screen.getByLabelText('Repeat passphrase'), 'a different passphrase');
+    expect(document.body.innerHTML).not.toContain(KEY);
+    expect(document.body.innerHTML).not.toContain(PASS);
+    expect(field).not.toHaveAttribute('value');
+    await user.click(screen.getByRole('button', { name: 'Save key' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The two passphrases do not match.');
+    expect(field).toHaveValue('');
+    expect(screen.getByLabelText('Passphrase')).toHaveValue('');
+    expect(screen.getByLabelText('Repeat passphrase')).toHaveValue('');
+  });
+
+  it('the change-passphrase and passkey passphrase fields keep nothing in the HTML either', async () => {
+    const user = userEvent.setup();
+    await setApiKey(KEY, PASS);
+    await resetVaultForTests({ keepStorage: true, passkeys });
+    openApp('#/settings');
+    await user.click(await screen.findByRole('button', { name: 'Change passphrase' }));
+    await user.type(screen.getByLabelText('Current passphrase'), PASS);
+    await user.type(screen.getByLabelText('New passphrase'), 'a brand new passphrase');
+    await user.click(screen.getByRole('button', { name: 'Also use a passkey on this device' }));
+    await user.type(screen.getByLabelText('Enter your passphrase to add a passkey'), PASS);
+    expect(document.body.innerHTML).not.toContain(PASS);
+    expect(document.body.innerHTML).not.toContain('a brand new passphrase');
+  });
+
+  it('a change refused because another tab changed the key says so plainly', async () => {
+    const user = userEvent.setup();
+    await setApiKey(KEY, PASS);
+    openApp('#/settings');
+    await screen.findByText(/Key saved · ends in/);
+    // Another tab put a file of another data key in place, and no message reached this one.
+    const stored = (await settingsDb.vault.get('file'))!;
+    await settingsDb.vault.put({ ...stored, value: { ...(stored.value as object), keyId: 'AAAAAAAAAAAAAAAAAAAAAA' } });
+    await user.click(screen.getByRole('button', { name: 'Also use a passkey on this device' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Your API key was changed in another tab or window, so this change was not made. Please try again.',
+    );
+  });
+
   it('when PRF is unsupported no passkey is offered', async () => {
     const user = userEvent.setup();
     passkeys = fakePasskeys(false);
@@ -187,7 +232,8 @@ describe('API key', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Unlock your Claude API key' });
     await user.click(await screen.findByRole('button', { name: 'Use a passkey' }));
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
-    expect(await screen.findByText(`Key saved · ends in ••••${KEY.slice(-4)}`)).toBeInTheDocument();
+    const status = await screen.findByText(`Key saved · ends in ••••${KEY.slice(-4)}`);
+    await waitFor(() => expect(status).toHaveFocus()); // the Unlock button has gone; focus is not lost
   });
 
   it('a locked key can be replaced without the old passphrase', async () => {
@@ -217,8 +263,11 @@ describe('API key', () => {
     await user.click(screen.getByRole('button', { name: 'Save passphrase' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('That passphrase did not unlock your key.');
     expect((await getVault()).hasPasskey).toBe(true);
-    await user.clear(screen.getByLabelText('Current passphrase'));
+    // Every field is emptied after a failed attempt.
+    expect(screen.getByLabelText('New passphrase')).toHaveValue('');
     await user.type(screen.getByLabelText('Current passphrase'), PASS);
+    await user.type(screen.getByLabelText('New passphrase'), 'a brand new passphrase');
+    await user.type(screen.getByLabelText('Repeat new passphrase'), 'a brand new passphrase');
     await user.click(screen.getByRole('button', { name: 'Save passphrase' }));
     expect(
       await screen.findByText('Your passkeys were removed with the old passphrase. Add them again below.'),

@@ -16,6 +16,7 @@ import {
   replaceSecret,
   unlockWithPassphrase,
   unlockWithPrf,
+  validateVaultFile,
   type VaultFile,
 } from './crypto';
 
@@ -301,6 +302,72 @@ describe('vault crypto', () => {
     for (const wraps of cases) {
       await expectVaultError(unlockWithPassphrase({ ...withPasskey, wraps }, PASSPHRASE), VaultDamagedError);
       await expectVaultError(unlockWithPrf({ ...withPasskey, wraps }, prf(1), 'cred-1'), VaultDamagedError);
+    }
+  });
+  it('every data key has a new random keyId; rotation starts at 0 and goes up by one on each passphrase change', async () => {
+    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE);
+    expect(file.keyId).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(file.rotation).toBe(0);
+    expect(Number.isNaN(Date.parse(file.secret.updated))).toBe(false);
+    const other = (await createVault(API_KEY, PASSPHRASE)).file;
+    expect(other.keyId).not.toBe(file.keyId);
+    const withPasskey = await addPasskeyWrap(file, dataKey, prf(1), 'cred-1');
+    expect([withPasskey.keyId, withPasskey.rotation]).toEqual([file.keyId, 0]);
+    const once = await changePassphrase(withPasskey, dataKey, 'a brand new passphrase');
+    expect(once.file.rotation).toBe(1);
+    expect(once.file.keyId).not.toBe(file.keyId);
+    const twice = await changePassphrase(once.file, once.dataKey, 'yet another passphrase');
+    expect(twice.file.rotation).toBe(2);
+    // A replacement key that follows an existing vault continues its count.
+    expect((await createVault(API_KEY, PASSPHRASE, 7)).file.rotation).toBe(7);
+  });
+
+  it('the envelope is bound by AES-GCM additional data: a changed version, keyId, rotation, stamp or wrap parameter fails', async () => {
+    const encrypt = vi.spyOn(crypto.subtle, 'encrypt');
+    const wrapKey = vi.spyOn(crypto.subtle, 'wrapKey');
+    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE);
+    const withPasskey = await addPasskeyWrap(file, dataKey, prf(1), 'cred-1');
+    for (const [alg] of [...encrypt.mock.calls, ...wrapKey.mock.calls.map((c) => [c[3]])]) {
+      expect((alg as AesGcmParams).additionalData).toBeDefined();
+    }
+    const [pass, key] = withPasskey.wraps;
+    const other = (await createVault(API_KEY, PASSPHRASE)).file.keyId;
+    // Secret: opened with the right key, it still fails once its context changes.
+    for (const f of [
+      { ...withPasskey, keyId: other },
+      { ...withPasskey, rotation: 1 },
+    ]) {
+      await expectVaultError(readSecret(f, dataKey), VaultDamagedError);
+      await expectVaultError(unlockWithPassphrase(f, PASSPHRASE), WrongPassphraseError);
+      await expectVaultError(unlockWithPrf(f, prf(1), 'cred-1'), WrongPasskeyError);
+    }
+    const restamped = { ...withPasskey, secret: { ...withPasskey.secret, updated: '2030-01-01T00:00:00.000Z' } };
+    await expectVaultError(readSecret(restamped, dataKey), VaultDamagedError);
+    await expectVaultError(unlockWithPassphrase(restamped, PASSPHRASE), VaultDamagedError);
+    // A passkey wrap moved to another credential id does not open.
+    await expectVaultError(
+      unlockWithPrf({ ...withPasskey, wraps: [pass, { ...key, credentialId: 'cred-2' }] }, prf(1), 'cred-2'),
+      WrongPasskeyError,
+    );
+    // A passphrase wrap whose iteration count is raised does not open, even had the KDF ignored it.
+    await expectVaultError(
+      unlockWithPassphrase({ ...withPasskey, wraps: [{ ...pass, iterations: 1001 }, key] }, PASSPHRASE),
+      WrongPassphraseError,
+    );
+  });
+
+  it('validateVaultFile needs a keyId, a whole-number rotation and a stamp on the secret', async () => {
+    const { file } = await createVault(API_KEY, PASSPHRASE);
+    expect(validateVaultFile(file)).toBe(file);
+    for (const bad of [
+      { ...file, keyId: undefined },
+      { ...file, keyId: 'short' },
+      { ...file, rotation: -1 },
+      { ...file, rotation: 1.5 },
+      { ...file, rotation: '1' },
+      { ...file, secret: { ...file.secret, updated: 'never' } },
+    ]) {
+      expect(() => validateVaultFile(bad)).toThrow(VaultDamagedError);
     }
   });
 });

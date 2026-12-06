@@ -11,11 +11,20 @@ export interface PasskeyResult {
   prfOutput: ArrayBuffer;
 }
 
+export interface CreateOptions {
+  userId: Uint8Array<ArrayBuffer>;
+  exclude: string[];
+}
+
 export interface PasskeyAdapter {
   /** WebAuthn and the PRF extension are available. */
   supported(): Promise<boolean>;
-  /** Creates a passkey and returns its PRF output. */
-  create(): Promise<PasskeyResult>;
+  /**
+   * Creates a passkey and returns its PRF output. `userId` is the same for every passkey made on
+   * this device, so a password manager replaces an older entry; `exclude` lists credential ids the
+   * vault already has, which the authenticator then refuses to duplicate.
+   */
+  create(options: CreateOptions): Promise<PasskeyResult>;
   /** Asks for one of the given passkeys and returns the PRF output of the one used. */
   evaluate(credentialIds: string[]): Promise<PasskeyResult>;
 }
@@ -115,12 +124,13 @@ export function webAuthnAdapter(
         return false;
       }
     },
-    create: () =>
+    create: ({ userId, exclude }) =>
       call(async () => {
         const credential = (await credentials.create({
           publicKey: {
             rp: { id: rpId, name: 'Inkcomplete' },
-            user: { id: random(16), name: 'Inkcomplete', displayName: 'Inkcomplete API key' },
+            user: { id: userId, name: 'Inkcomplete', displayName: 'Inkcomplete API key' },
+            excludeCredentials: exclude.map((id) => ({ type: 'public-key', id: decode(id) })),
             challenge: random(32),
             pubKeyCredParams: [
               { type: 'public-key', alg: -7 },

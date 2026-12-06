@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { waitFor } from '@testing-library/react';
 import {
-  NOTICE_CHANGED,
   NOTICE_CONFLICT,
   NOTICE_REMOVED,
+  NOTICE_ROTATED,
+  SETTINGS_SYNC_INTERVAL_MS,
+  followSettings,
   syncSettings,
   useSettingsSync,
 } from './settingsSync';
@@ -18,7 +21,7 @@ import {
   setApiKey,
   unlock,
 } from '../vault/vault';
-import { createVault, type VaultFile } from '../vault/crypto';
+import { createVault, unlockWithPassphrase, type VaultFile } from '../vault/crypto';
 import { fakePasskeys, TEST_API_KEY as KEY, TEST_PASSPHRASE as PASS } from '../vault/testing';
 import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
 import { AppDataUnavailableError, ConflictError, type AppDataStore } from '../storage/types';
@@ -247,7 +250,7 @@ describe('syncSettings: vault.json', () => {
     await setApiKey(KEY, PASS);
     const mine = await savedVaultFile();
     await syncSettings(drive);
-    expect(await savedVaultFile()).toBe(mine);
+    expect(await savedVaultFile()).toEqual(mine);
     expect(await getApiKey()).toBe(KEY);
     expect(await remoteText('vault.json')).toBe(before);
   });
@@ -298,29 +301,32 @@ describe('syncSettings: two devices', () => {
     await switchTo(b);
     expect(await syncSettings(drive)).toBe('pulled');
     expect((await getVault()).state).toBe('locked');
-    expect(useSettingsSync.getState().notice).toBe(NOTICE_CHANGED);
+    expect(useSettingsSync.getState().notice).toBe(NOTICE_ROTATED);
     await unlock({ passphrase: OTHER_PASS });
     expect(await getApiKey()).toBe(KEY);
   });
 
-  it('passphrase changed on A while B added a passkey, A later: A’s change wins, B is told, B’s file is kept', async () => {
+  it('passphrase changed on A, passkey added on stale B, A syncs first: both end with A’s file and B is told', async () => {
     const { a, b } = await bothWithKey();
     await enter(b);
     await unlock({ passphrase: PASS }); // after a reload, adding a passkey needs the passphrase
     await addPasskey(); // B, offline
-    const bFile = (await savedVaultFile())!;
     const bDevice = await switchTo(a);
-    await new Promise((r) => setTimeout(r, 5));
-    await changePassphrase(PASS, OTHER_PASS); // A, later
-    expect(await syncSettings(drive)).toBe('pushed'); // the storage had not moved since A's base
+    await changePassphrase(PASS, OTHER_PASS); // A
+    expect(await syncSettings(drive)).toBe('pushed');
+    const aFile = (await savedVaultFile())!;
     const aDevice = await switchTo(bDevice);
-    expect(await syncSettings(drive)).toBe('pulled'); // both changed: A's is newer
+    await new Promise((r) => setTimeout(r, 5)); // B's sync is later, and still loses
+    expect(await syncSettings(drive)).toBe('pulled');
+    expect(await savedVaultFile()).toEqual(aFile);
+    expect(await remoteJson('vault.json')).toEqual(aFile);
     expect(await getVault()).toMatchObject({ state: 'locked', hasPasskey: false });
-    expect(useSettingsSync.getState().notice).toBe(NOTICE_CONFLICT);
-    expect(await remoteJson('vault.previous.json')).toEqual(bFile);
+    expect(useSettingsSync.getState().notice).toBe(NOTICE_ROTATED);
+    // The old passphrase does not open it, and no copy that it opens is left behind.
+    await expect(unlockWithPassphrase(aFile, PASS)).rejects.toThrow();
+    expect(await remoteText('vault.previous.json')).toBeNull();
     await unlock({ passphrase: OTHER_PASS });
     expect(await getApiKey()).toBe(KEY);
-    // A is unchanged and stays unlocked.
     useSettingsSync.setState({ notice: null });
     await switchTo(aDevice);
     expect(await syncSettings(drive)).toBe('same');
@@ -328,7 +334,7 @@ describe('syncSettings: two devices', () => {
     expect(useSettingsSync.getState().notice).toBeNull();
   });
 
-  it('passphrase changed on A while B added a passkey, B later: B’s file wins, A is told, A’s file is kept', async () => {
+  it('passphrase changed on A, passkey added on stale B, B syncs first and later: A’s change still wins everywhere', async () => {
     const { a, b } = await bothWithKey();
     await enter(a);
     await changePassphrase(PASS, OTHER_PASS); // A, offline
@@ -338,14 +344,40 @@ describe('syncSettings: two devices', () => {
     await unlock({ passphrase: PASS });
     await addPasskey(); // B, later
     expect(await syncSettings(drive)).toBe('pushed');
-    await switchTo(aDevice);
-    expect(await syncSettings(drive)).toBe('pulled'); // both changed: B's is newer
-    expect(await getVault()).toMatchObject({ state: 'locked', hasPasskey: true });
-    expect(useSettingsSync.getState().notice).toBe(NOTICE_CONFLICT);
-    expect(await remoteJson('vault.previous.json')).toEqual(aFile);
-    // A opens it with the passphrase that was in use before A changed it.
+    const bDevice = await switchTo(aDevice);
+    expect(await syncSettings(drive)).toBe('pushed'); // a stale device never undoes a passphrase change
+    expect(await savedVaultFile()).toEqual(aFile);
+    expect((await getVault()).state).toBe('unlocked');
+    expect(useSettingsSync.getState().notice).toBeNull();
+    await switchTo(bDevice);
+    expect(await syncSettings(drive)).toBe('pulled');
+    expect(await savedVaultFile()).toEqual(aFile);
+    expect((await getVault()).state).toBe('locked');
+    expect(useSettingsSync.getState().notice).toBe(NOTICE_ROTATED);
+    await expect(unlock({ passphrase: PASS })).rejects.toThrow();
+  });
+
+  it('passkeys added on A and on B at the same rotation both survive', async () => {
+    const { a, b } = await bothWithKey();
+    await enter(a);
     await unlock({ passphrase: PASS });
-    expect(await getApiKey()).toBe(KEY);
+    await addPasskey(); // cred-1, on A
+    expect(await syncSettings(drive)).toBe('pushed');
+    const aDevice = await switchTo(b);
+    await unlock({ passphrase: PASS });
+    await addPasskey(); // cred-2, on B, which had not seen cred-1
+    expect(await syncSettings(drive)).toBe('pulled'); // B takes cred-1 and the storage takes cred-2
+    const ids = (f: VaultFile | null) => f!.wraps.flatMap((w) => (w.credentialId ? [w.credentialId] : []));
+    expect(ids(await savedVaultFile())).toEqual(['cred-1', 'cred-2']);
+    expect(ids(await remoteJson<VaultFile>('vault.json'))).toEqual(['cred-1', 'cred-2']);
+    expect((await getVault()).state).toBe('unlocked');
+    await switchTo(aDevice);
+    expect(await syncSettings(drive)).toBe('pulled');
+    expect(ids(await savedVaultFile())).toEqual(['cred-1', 'cred-2']);
+    expect((await getVault()).state).toBe('unlocked');
+    expect(await syncSettings(drive)).toBe('same');
+    expect(useSettingsSync.getState().notice).toBeNull();
+    expect(await remoteText('vault.previous.json')).toBeNull();
   });
 
   it('two devices that each saved a different key: the newer wins, the other device is told and keeps access to the older in vault.previous.json', async () => {
@@ -392,5 +424,54 @@ describe('syncSettings: two devices', () => {
     await switchTo(a);
     expect(await syncSettings(drive)).toBe('pulled');
     expect((await getVault()).state).toBe('locked');
+  });
+});
+
+describe('followSettings: how often', () => {
+  type Subscribe = NonNullable<Parameters<typeof followSettings>[1]>;
+  type Listener = Parameters<Subscribe>[0];
+  function passes() {
+    const listeners = new Set<Listener>();
+    const subscribe: Subscribe = (l) => {
+      listeners.add(l);
+      return () => void listeners.delete(l);
+    };
+    return { subscribe, pass: (ok = true) => listeners.forEach((l) => l(drive, ok)) };
+  }
+  const settingsReads = (spy: { mock: { calls: unknown[][] } }) =>
+    spy.mock.calls.filter(([name]) => name === 'settings.json').length;
+  const settle = () => new Promise((r) => setTimeout(r, 30));
+
+  afterEach(() => vi.useRealTimers());
+
+  it('runs on book open and after a local change, otherwise at most once every 5 minutes: ten passes in a minute make one sync', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-06T10:00:00Z'));
+    const read = vi.spyOn(app, 'readAppFile');
+    const p = passes();
+    const stop = followSettings(drive, p.subscribe);
+    for (let i = 0; i < 10; i++) {
+      p.pass();
+      await settle();
+      vi.setSystemTime(Date.now() + 6_000);
+    }
+    expect(settingsReads(read)).toBe(1);
+
+    await saveSettings({ assistant: { fix: 'ask' } }); // a local change: at once
+    await waitFor(() => expect(settingsReads(read)).toBe(2));
+    p.pass();
+    await settle();
+    expect(settingsReads(read)).toBe(2);
+
+    vi.setSystemTime(Date.now() + SETTINGS_SYNC_INTERVAL_MS);
+    p.pass();
+    await waitFor(() => expect(settingsReads(read)).toBe(3));
+
+    // Storage lost and found again (offline, then signed in): it runs as on opening.
+    p.pass(false);
+    p.pass(true);
+    await waitFor(() => expect(settingsReads(read)).toBe(4));
+    stop();
+    expect(SETTINGS_SYNC_INTERVAL_MS).toBe(5 * 60_000);
   });
 });

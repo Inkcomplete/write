@@ -15,6 +15,10 @@
 // Passphrases are normalised (Unicode NFKC) so the same passphrase typed on another device or
 // keyboard derives the same key. Iterations are fixed (params.ts); fewer are refused on read.
 //
+// Every ciphertext carries AES-GCM additional data binding it to its context: the format version,
+// keyId and rotation, plus the secret's stamp or each wrap's parameters (kind, salt, iterations or
+// credential id). A changed field then fails authentication instead of being trusted.
+//
 // Errors never carry key material, the passphrase or the underlying cause.
 import { PBKDF2_ITERATIONS } from './params';
 
@@ -34,8 +38,12 @@ export interface WrappedKey {
 
 export interface VaultFile {
   version: 1;
-  /** base64url */
-  secret: { iv: string; data: string };
+  /** base64url of 16 random bytes, new for every data key. */
+  keyId: string;
+  /** How many times the data key has been replaced (passphrase change, key replaced); 0 for a first key. */
+  rotation: number;
+  /** base64url; `updated` is when this secret was encrypted (ISO 8601). */
+  secret: { iv: string; data: string; updated: string };
   wraps: WrappedKey[];
   /** ISO 8601 */
   updated: string;
@@ -47,6 +55,7 @@ export const MIN_PASSPHRASE_LENGTH = 12;
 const MAX_ITERATIONS = 10_000_000;
 const IV_BYTES = 12;
 const SALT_BYTES = 16;
+const KEY_ID_BYTES = 16;
 const PRF_BYTES = 32;
 /** A raw 256-bit key wrapped with AES-GCM: 32 bytes plus the 16-byte tag. */
 const WRAPPED_KEY_BYTES = 48;
@@ -129,6 +138,13 @@ function decode(text: unknown, expectedBytes?: number): Uint8Array<ArrayBuffer> 
 /** The same passphrase typed as composed or decomposed characters, or full-width, gives the same text. */
 const normalise = (passphrase: string) => passphrase.normalize('NFKC');
 
+/** The vault's own length rule, for forms that check before saving. */
+export const passphraseLongEnough = (passphrase: string) =>
+  Array.from(normalise(passphrase)).length >= MIN_PASSPHRASE_LENGTH;
+
+/** Two entries of one passphrase, compared as the vault will use them. */
+export const samePassphrase = (a: string, b: string) => normalise(a) === normalise(b);
+
 /** Returns the normalised passphrase, or throws if it is too short once normalised. */
 function checkPassphrase(passphrase: string): string {
   const text = normalise(passphrase);
@@ -146,11 +162,25 @@ function checkWrap(w: unknown): void {
   if (x.kind === 'passkey' && !isText(x.credentialId)) throw new VaultDamagedError();
 }
 
+const isStamp = (v: unknown) => typeof v === 'string' && !Number.isNaN(Date.parse(v));
+
 function checkFile(file: VaultFile): void {
   if (!file || typeof file !== 'object') throw new VaultDamagedError();
   if ((file as { version: unknown }).version !== 1) throw new UnsupportedVaultError();
   if (!file.secret || typeof file.secret !== 'object' || !Array.isArray(file.wraps)) throw new VaultDamagedError();
+  decode(file.keyId, KEY_ID_BYTES);
+  if (!Number.isSafeInteger(file.rotation) || file.rotation < 0) throw new VaultDamagedError();
+  if (!isStamp(file.secret.updated)) throw new VaultDamagedError();
   file.wraps.forEach(checkWrap);
+}
+
+/** The context a ciphertext is bound to; any change makes AES-GCM refuse it. */
+type Envelope = Pick<VaultFile, 'version' | 'keyId' | 'rotation'>;
+const context = (parts: unknown[]) => new TextEncoder().encode(JSON.stringify(['inkcomplete vault', ...parts]));
+const secretContext = (f: Envelope, updated: string) => context([f.version, f.keyId, f.rotation, 'secret', updated]);
+function wrapContext(f: Envelope, w: Pick<WrappedKey, 'kind' | 'salt' | 'iterations' | 'credentialId'>) {
+  const parameter = w.kind === 'passphrase' ? w.iterations : w.credentialId;
+  return context([f.version, f.keyId, f.rotation, 'wrap', w.kind, w.salt, parameter]);
 }
 
 /** A stored count must be at least the fixed count (a weaker file is refused) and not absurdly large. */
@@ -199,18 +229,31 @@ async function passkeyKey(prfOutput: ArrayBuffer, salt: Uint8Array<ArrayBuffer>)
   );
 }
 
-async function wrap(dataKey: CryptoKey, wrappingKey: CryptoKey, salt: Uint8Array<ArrayBuffer>) {
+/** Wraps `dataKey`; `fields` are the wrap's parameters other than iv and data. */
+async function wrap<T extends Omit<WrappedKey, 'iv' | 'data'>>(
+  envelope: Envelope,
+  dataKey: CryptoKey,
+  wrappingKey: CryptoKey,
+  fields: T,
+): Promise<T & { iv: string; data: string }> {
   const iv = random(IV_BYTES);
-  const data = await subtle().wrapKey('raw', dataKey, wrappingKey, { name: 'AES-GCM', iv });
-  return { salt: encode(salt), iv: encode(iv), data: encode(data) };
+  const additionalData = wrapContext(envelope, fields);
+  const data = await subtle().wrapKey('raw', dataKey, wrappingKey, { name: 'AES-GCM', iv, additionalData });
+  return { ...fields, iv: encode(iv), data: encode(data) };
 }
 
 /** Unwraps to an extractable session key; throws `failure` if the wrap does not open. */
-async function unwrap(w: WrappedKey, wrappingKey: CryptoKey, failure: () => VaultError): Promise<CryptoKey> {
+async function unwrap(
+  envelope: Envelope,
+  w: WrappedKey,
+  wrappingKey: CryptoKey,
+  failure: () => VaultError,
+): Promise<CryptoKey> {
   const iv = decode(w.iv, IV_BYTES);
   const data = decode(w.data, WRAPPED_KEY_BYTES);
+  const params = { name: 'AES-GCM', iv, additionalData: wrapContext(envelope, w) };
   try {
-    return await subtle().unwrapKey('raw', data, wrappingKey, { name: 'AES-GCM', iv }, 'AES-GCM', true, DATA_KEY_USAGES);
+    return await subtle().unwrapKey('raw', data, wrappingKey, params, 'AES-GCM', true, DATA_KEY_USAGES);
   } catch (e) {
     if (e instanceof VaultError) throw e;
     throw failure();
@@ -218,31 +261,47 @@ async function unwrap(w: WrappedKey, wrappingKey: CryptoKey, failure: () => Vaul
 }
 
 /** `passphrase` must already be checked and normalised. */
-async function newPassphraseWrap(dataKey: CryptoKey, passphrase: string): Promise<WrappedKey> {
+async function newPassphraseWrap(envelope: Envelope, dataKey: CryptoKey, passphrase: string): Promise<WrappedKey> {
   const iterations = PBKDF2_ITERATIONS;
   const salt = random(SALT_BYTES);
   const key = await passphraseKey(passphrase, salt, iterations);
-  return { kind: 'passphrase', ...(await wrap(dataKey, key, salt)), iterations };
+  return wrap(envelope, dataKey, key, { kind: 'passphrase', salt: encode(salt), iterations });
 }
 
-async function encryptSecret(dataKey: CryptoKey, apiKey: string): Promise<VaultFile['secret']> {
+async function encryptSecret(envelope: Envelope, dataKey: CryptoKey, apiKey: string): Promise<VaultFile['secret']> {
   const iv = random(IV_BYTES);
-  const data = await subtle().encrypt({ name: 'AES-GCM', iv }, dataKey, new TextEncoder().encode(apiKey));
-  return { iv: encode(iv), data: encode(data) };
+  const updated = now();
+  const plain = new TextEncoder().encode(apiKey);
+  try {
+    const additionalData = secretContext(envelope, updated);
+    const data = await subtle().encrypt({ name: 'AES-GCM', iv, additionalData }, dataKey, plain);
+    return { iv: encode(iv), data: encode(data), updated };
+  } finally {
+    plain.fill(0);
+  }
 }
 
 function now(): string {
   return new Date().toISOString();
 }
 
-/** A new vault: a fresh random data key, the secret under it and one passphrase wrap. */
-export async function createVault(apiKey: string, passphrase: string): Promise<{ file: VaultFile; dataKey: CryptoKey }> {
+/**
+ * A new vault: a fresh random data key with a new keyId, the secret under it and one passphrase
+ * wrap. `rotation` is 0 for a first key; a vault that replaces another passes the old count + 1.
+ */
+export async function createVault(
+  apiKey: string,
+  passphrase: string,
+  rotation = 0,
+): Promise<{ file: VaultFile; dataKey: CryptoKey }> {
   const text = checkPassphrase(passphrase);
+  if (!Number.isSafeInteger(rotation) || rotation < 0) throw new VaultDamagedError();
   const dataKey = await subtle().generateKey({ name: 'AES-GCM', length: 256 }, true, DATA_KEY_USAGES);
+  const envelope: Envelope = { version: 1, keyId: encode(random(KEY_ID_BYTES)), rotation };
   const file: VaultFile = {
-    version: 1,
-    secret: await encryptSecret(dataKey, apiKey),
-    wraps: [await newPassphraseWrap(dataKey, text)],
+    ...envelope,
+    secret: await encryptSecret(envelope, dataKey, apiKey),
+    wraps: [await newPassphraseWrap(envelope, dataKey, text)],
     updated: now(),
   };
   return { file, dataKey };
@@ -255,7 +314,8 @@ export async function readSecret(file: VaultFile, dataKey: CryptoKey): Promise<s
   const data = decode(file.secret.data);
   let plain: ArrayBuffer;
   try {
-    plain = await subtle().decrypt({ name: 'AES-GCM', iv }, dataKey, data);
+    const additionalData = secretContext(file, file.secret.updated);
+    plain = await subtle().decrypt({ name: 'AES-GCM', iv, additionalData }, dataKey, data);
   } catch (e) {
     if (e instanceof VaultError) throw e;
     throw new VaultDamagedError();
@@ -280,7 +340,7 @@ export async function unlockWithPassphrase(file: VaultFile, passphrase: string):
   if (!w) throw new WrongPassphraseError();
   const salt = decode(w.salt, SALT_BYTES);
   const key = await passphraseKey(normalise(passphrase), salt, checkIterations(w.iterations));
-  return confirmed(file, await unwrap(w, key, () => new WrongPassphraseError()));
+  return confirmed(file, await unwrap(file, w, key, () => new WrongPassphraseError()));
 }
 
 export async function unlockWithPrf(file: VaultFile, prfOutput: ArrayBuffer, credentialId: string): Promise<CryptoKey> {
@@ -289,7 +349,7 @@ export async function unlockWithPrf(file: VaultFile, prfOutput: ArrayBuffer, cre
   const w = file.wraps.find((x) => x.kind === 'passkey' && x.credentialId === credentialId);
   if (!w) throw new WrongPasskeyError();
   const key = await passkeyKey(prfOutput, decode(w.salt, SALT_BYTES));
-  return confirmed(file, await unwrap(w, key, () => new WrongPasskeyError()));
+  return confirmed(file, await unwrap(file, w, key, () => new WrongPasskeyError()));
 }
 
 /** Adds (or replaces) the wrap for `credentialId`. `dataKey` must be the extractable session key. */
@@ -302,15 +362,19 @@ export async function addPasskeyWrap(
   checkPrf(prfOutput, () => new UnusablePasskeyError());
   await confirmed(file, dataKey);
   const salt = random(SALT_BYTES);
-  const w: WrappedKey = { kind: 'passkey', ...(await wrap(dataKey, await passkeyKey(prfOutput, salt), salt)), credentialId };
+  const w: WrappedKey = await wrap(file, dataKey, await passkeyKey(prfOutput, salt), {
+    kind: 'passkey',
+    salt: encode(salt),
+    credentialId,
+  });
   const others = file.wraps.filter((x) => !(x.kind === 'passkey' && x.credentialId === credentialId));
   return { ...file, wraps: [...others, w], updated: now() };
 }
 
 /**
- * Changes the passphrase and rotates the data key: a new random data key, the secret re-encrypted
- * under it and one new passphrase wrap. Passkey wraps are removed; they cannot be rewrapped without
- * each authenticator. Either copy of the current data key works.
+ * Changes the passphrase and rotates the data key: a new random data key and keyId, rotation + 1,
+ * the secret re-encrypted under it and one new passphrase wrap. Passkey wraps are removed; they
+ * cannot be rewrapped without each authenticator. Either copy of the current data key works.
  */
 export async function changePassphrase(
   file: VaultFile,
@@ -319,13 +383,17 @@ export async function changePassphrase(
 ): Promise<{ file: VaultFile; dataKey: CryptoKey }> {
   const text = checkPassphrase(next);
   const apiKey = await readSecret(file, dataKey);
-  return createVault(apiKey, text);
+  return createVault(apiKey, text, file.rotation + 1);
 }
 
-/** Encrypts a new API key under the same data key, with a fresh IV. Works with either key copy. */
+/**
+ * Encrypts a new API key under the same data key, with a fresh IV and stamp. Works with either key
+ * copy. Not used by the app, which always replaces a key with a new data key (createVault); kept
+ * for the plan's interface and for a replacement made where no passphrase is at hand.
+ */
 export async function replaceSecret(file: VaultFile, dataKey: CryptoKey, apiKey: string): Promise<VaultFile> {
   await confirmed(file, dataKey);
-  return { ...file, secret: await encryptSecret(dataKey, apiKey), updated: now() };
+  return { ...file, secret: await encryptSecret(file, dataKey, apiKey), updated: now() };
 }
 
 /**
@@ -345,7 +413,7 @@ export function validateVaultFile(raw: unknown): VaultFile {
     if (w.kind === 'passphrase') checkIterations(w.iterations);
   }
   if (!file.wraps.some((w) => w.kind === 'passphrase')) throw new VaultDamagedError();
-  if (typeof file.updated !== 'string' || Number.isNaN(Date.parse(file.updated))) throw new VaultDamagedError();
+  if (!isStamp(file.updated)) throw new VaultDamagedError();
   return file;
 }
 

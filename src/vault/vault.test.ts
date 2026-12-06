@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Dexie from 'dexie';
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import {
   NeedsPassphraseError,
+  NoVaultError,
+  VaultChangedError,
   addPasskey,
   changePassphrase,
   forgetOnThisDevice,
@@ -10,7 +12,9 @@ import {
   getVault,
   passkeySupported,
   removeApiKey,
+  replaceVaultFile,
   resetVaultForTests,
+  savedVaultFile,
   setApiKey,
   subscribeVault,
   unlock,
@@ -34,7 +38,28 @@ beforeEach(async () => {
   passkeys = fakePasskeys();
   await resetVaultForTests({ passkeys });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  for (const tab of tabs.splice(0)) await tab.close();
+});
+
+/** Another tab of the app on this device: its own copy of the modules over the same database. */
+type Tab = typeof import('./vault');
+const tabs: { close(): Promise<void> }[] = [];
+async function otherTab(): Promise<Tab> {
+  vi.resetModules();
+  const vault = await import('./vault');
+  const settings = await import('../settings/settings');
+  await vault.resetVaultForTests({ keepStorage: true, passkeys });
+  tabs.push({
+    close: async () => {
+      await vault.resetVaultForTests({ keepStorage: true, passkeys, closeChannel: true });
+      settings.settingsDb.close();
+    },
+  });
+  return vault;
+}
 
 const storedFile = async () => (await settingsDb.vault.get('file'))?.value as VaultFile | undefined;
 const storedKey = async () => (await settingsDb.vault.get('key'))?.value as CryptoKey | undefined;
@@ -176,6 +201,114 @@ describe('changing the passphrase', () => {
     await changePassphrase(PASS, 'a brand new passphrase');
     expect((await getVault()).state).toBe('unlocked');
     expect((await loadSettings()).assistant.fix).toBe('off');
+  });
+});
+
+describe('two tabs', () => {
+  /** A and B both unlocked, A with the session key it saved; B after its own reload. */
+  async function twoTabs() {
+    await setApiKey(KEY, PASS);
+    const b = await otherTab();
+    expect(await b.getApiKey()).toBe(KEY);
+    return b;
+  }
+
+  it('B changes the passphrase, then A adds a passkey: A is refused and locked, and B’s change stands', async () => {
+    const b = await twoTabs();
+    await b.changePassphrase(PASS, 'a brand new passphrase');
+    const rotated = await storedFile();
+    await expect(addPasskey()).rejects.toThrow();
+    expect(await storedFile()).toEqual(rotated);
+    expect((await getVault()).state).toBe('locked');
+    await expect(unlock({ passphrase: PASS })).rejects.toBeInstanceOf(WrongPassphraseError);
+    await unlock({ passphrase: 'a brand new passphrase' });
+    expect(await getApiKey()).toBe(KEY);
+  });
+
+  it('a stale tab whose key no longer opens the stored file is stopped with a plain message', async () => {
+    const b = await twoTabs();
+    // B rotates without telling A (as if the message were lost), so A still holds the old key.
+    vi.spyOn(BroadcastChannel.prototype, 'postMessage').mockImplementation(() => {});
+    await b.changePassphrase(PASS, 'a brand new passphrase');
+    const error = await addPasskey().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(VaultChangedError);
+    expect((error as Error).message).toBe(
+      'Your API key was changed in another tab or window, so this change was not made. Please try again.',
+    );
+    expect((await getVault()).state).toBe('locked');
+    expect((await storedFile())!.wraps.map((w) => w.kind)).toEqual(['passphrase']);
+  });
+
+  it('B removes the key, then A adds a passkey or changes the passphrase: nothing comes back', async () => {
+    const b = await twoTabs();
+    vi.spyOn(BroadcastChannel.prototype, 'postMessage').mockImplementation(() => {});
+    await b.removeApiKey();
+    await expect(addPasskey()).rejects.toBeInstanceOf(NoVaultError);
+    await expect(changePassphrase(PASS, 'a brand new passphrase')).rejects.toBeInstanceOf(NoVaultError);
+    expect(await settingsDb.vault.get('file')).toBeUndefined();
+    expect((await getVault()).state).toBe('none');
+  });
+
+  it('after forget in one tab, the other stops returning the key at once and shows locked', async () => {
+    const b = await twoTabs();
+    await b.forgetOnThisDevice();
+    expect(await getApiKey()).toBeNull();
+    await waitFor(async () => expect((await getVault()).state).toBe('locked'));
+  });
+
+  it('after remove in one tab, the other stops returning the key at once and shows none', async () => {
+    const b = await twoTabs();
+    await b.removeApiKey();
+    expect(await getApiKey()).toBeNull();
+    await waitFor(async () => expect((await getVault()).state).toBe('none'));
+  });
+
+  it('after a passphrase change in one tab, the other is locked', async () => {
+    const b = await twoTabs();
+    await b.changePassphrase(PASS, 'a brand new passphrase');
+    await waitFor(async () => expect((await getVault()).state).toBe('locked'));
+    expect(await getApiKey()).toBeNull();
+    await expect(addPasskey()).rejects.toThrow();
+    await unlock({ passphrase: 'a brand new passphrase' });
+    expect(await getApiKey()).toBe(KEY);
+  });
+
+  it('a passkey added in one tab shows in the other, which stays unlocked', async () => {
+    const b = await twoTabs();
+    await b.unlock({ passphrase: PASS });
+    await b.addPasskey();
+    await waitFor(async () => expect(await getVault()).toMatchObject({ state: 'unlocked', hasPasskey: true }));
+  });
+
+  it('unlocking with the old passphrase after B changed it fails against the stored file', async () => {
+    const b = await twoTabs();
+    await b.forgetOnThisDevice();
+    vi.spyOn(BroadcastChannel.prototype, 'postMessage').mockImplementation(() => {});
+    await b.changePassphrase(PASS, 'a brand new passphrase');
+    await b.forgetOnThisDevice();
+    await expect(unlock({ passphrase: PASS })).rejects.toBeInstanceOf(WrongPassphraseError);
+    expect(await settingsDb.vault.get('key')).toBeUndefined();
+  });
+
+  it('replaceVaultFile (sync) refuses when the stored file is no longer the one it read', async () => {
+    const b = await twoTabs();
+    const seen = await savedVaultFile();
+    await b.unlock({ passphrase: PASS });
+    await b.addPasskey();
+    expect(await replaceVaultFile(seen, null)).toEqual({ replaced: false, lockedOut: false });
+    expect((await storedFile())!.wraps).toHaveLength(2);
+  });
+
+  it('without BroadcastChannel, a tab catches up when it is shown again', async () => {
+    vi.stubGlobal('BroadcastChannel', undefined);
+    const a = await otherTab();
+    await a.setApiKey(KEY, PASS);
+    const b = await otherTab();
+    expect(await b.getApiKey()).toBe(KEY);
+    await a.forgetOnThisDevice();
+    expect(await b.getApiKey()).toBeNull(); // every read checks the stored key
+    document.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(async () => expect((await b.getVault()).state).toBe('locked'));
   });
 });
 

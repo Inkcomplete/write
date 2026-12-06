@@ -1,6 +1,6 @@
 // A stand-in for WebAuthn in tests (not shipped: only tests import this).
 import { vi } from 'vitest';
-import { PasskeyCancelledError, type PasskeyAdapter, type PasskeyResult } from './passkey';
+import { PasskeyCancelledError, type CreateOptions, type PasskeyAdapter, type PasskeyResult } from './passkey';
 
 export const TEST_API_KEY = 'sk-ant-api03-Zq8vTestKeyForTheVault-0123456789abcdefWXYZ';
 export const TEST_PASSPHRASE = 'correct horse battery staple';
@@ -25,7 +25,7 @@ export function fakePasskeys(isSupported = true) {
       cancel = true;
     },
     supported: vi.fn(async () => isSupported),
-    create: vi.fn(async (): Promise<PasskeyResult> => {
+    create: vi.fn(async (_options: CreateOptions): Promise<PasskeyResult> => {
       if (cancelled()) throw new PasskeyCancelledError();
       const credentialId = `cred-${++n}`;
       prfs.set(credentialId, prfFor(n));
