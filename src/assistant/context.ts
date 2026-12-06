@@ -33,7 +33,8 @@ const byCodePoint = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 
 /** One line: line breaks become single spaces, so a synopsis or fact cannot pass for a heading. */
 const oneLine = (text: string): string => text.replace(/\s*[\r\n]+\s*/g, ' ').trim();
 
-const titleOf = (meta: SceneMeta): string => oneLine(meta.title) || T.untitled;
+/** A scene's title on one line, or the untitled label. */
+export const titleOf = (meta: Pick<SceneMeta, 'title'>): string => oneLine(meta.title) || T.untitled;
 
 /** Scenes in manuscript order; scenes not in the binder (trashed) are left out. */
 function inOrder(input: ContextInput): { position: number; scene: ContextScene }[] {

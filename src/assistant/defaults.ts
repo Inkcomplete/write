@@ -58,13 +58,30 @@ export const CONTINUE_LIMITS = {
   endChars: 300,
 } as const;
 
+/** US dollars per million tokens. */
+export interface TokenPrices {
+  /** Uncached input. */
+  input: number;
+  output: number;
+  /** Input read from the cache. */
+  cacheRead: number;
+  /** Input written to the five-minute cache (1.25 times input). */
+  cacheWrite: number;
+}
+
 /**
- * US dollars per million tokens, for the default models (Anthropic's list prices on 2026-11-03):
- * uncached input, output, input read from the cache, and input written to the cache (five-minute
- * cache: 1.25 times input). A model not listed here has no estimate.
+ * List prices of the default models (Anthropic's pricing page, checked 2026-12-06). `over`: a
+ * request whose prompt (input, read from and written to the cache together) is longer than
+ * `aboveTokens` is priced at those rates instead. A model not listed here has no estimate.
  */
-export const PRICES: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }> = {
-  [DEFAULT_FAST_MODEL]: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+export const PRICES: Record<string, TokenPrices & { over?: TokenPrices & { aboveTokens: number } }> = {
+  [DEFAULT_FAST_MODEL]: {
+    input: 0.1,
+    output: 0.5,
+    cacheRead: 0.01,
+    cacheWrite: 0.125,
+    over: { aboveTokens: 100_000, input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625 },
+  },
   [DEFAULT_DEEP_MODEL]: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
 };
 
@@ -111,6 +128,15 @@ export const WHOLE_BOOK_LIMITS = {
    * Claude's thinking and the instructions, and for the count being a little off.
    */
   maxInputTokens: 900_000,
+  /**
+   * Before the writer confirms, the size is estimated on this device (nothing is sent). The
+   * estimate (a quarter token per ASCII character) is multiplied by this: the tokenizer of the
+   * current models counts up to 1.35 times as many tokens as older ones. Used for the figure shown
+   * and the check against maxInputTokens.
+   */
+  estimateFactor: 1.35,
+  /** After confirming, Claude's exact count above the agreed figure times this asks the writer again. */
+  recountMargin: 1.1,
   /** The findings are short; this is far more than they need. */
   maxTokens: 16_000,
   /** Of the findings in one answer, at most this many are shown. */

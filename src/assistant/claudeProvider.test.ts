@@ -505,6 +505,14 @@ describe('Claude provider', () => {
     });
   });
 
+  it('a failed token count says nothing about the assistant status: its limits are not the Messages limits', async () => {
+    s.countTokens.mockRejectedValueOnce(new RateLimitError(429, undefined, 'slow down', new Headers()));
+    await expect(
+      createClaudeProvider(deps).countTokens({ model: 'deep', stable: [], volatile: 'V', instructions: 'I' }),
+    ).rejects.toMatchObject({ reason: 'rate-limit' });
+    expect(getAssistantStatus()).toBe('ok');
+  });
+
   it('the API key is read from the vault per request and appears in no thrown error or log', async () => {
     const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) => vi.spyOn(console, m));
     const p = createClaudeProvider(deps);

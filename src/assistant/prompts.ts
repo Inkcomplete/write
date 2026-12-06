@@ -74,6 +74,8 @@ export const ASK_TEXT = {
     'Reply in plain text: no Markdown headings, tables or bold.',
   ].join('\n'),
   question: 'The writer’s question',
+  /** Before each earlier question, so answers about other scenes are not mixed up with this one. */
+  askedIn: 'Asked while the writer was on the scene',
 } as const;
 
 /** What the whole-book check says. The story bible comes first, then every scene in manuscript order. */

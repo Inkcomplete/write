@@ -95,6 +95,7 @@ export interface AssistantProvider {
    * a fallback model starts the answer again (the resolved value holds only the new answer).
    */
   stream(req: AssistantRequest, onText: (delta: string) => void, onReset: () => void): Promise<AssistantResult>;
+  /** The exact input size. A failure leaves the shared assistant status alone. */
   countTokens(req: Omit<AssistantRequest, 'signal' | 'maxTokens'>): Promise<number>;
 }
 

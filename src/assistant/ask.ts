@@ -7,9 +7,11 @@ import { STATUS_TEXT, statusForReason } from './status';
 import { WHOLE_BOOK_LIMITS } from './defaults';
 import type { AssistantRequest, UnavailableReason } from './types';
 
-export const ASK_EMPTY_TEXT = 'Questions about this scene will appear here.';
+export const ASK_EMPTY_TEXT = 'Your questions and Claude’s answers will appear here.';
 export const ASK_NO_SCENE_TEXT = 'Open a scene to ask about it.';
 export const ASK_STOPPED_TEXT = 'Stopped.';
+export const ASK_BUSY_TEXT = 'Claude is answering. Press Stop to end the answer.';
+export const ASK_ANSWERED_TEXT = 'Claude has answered.';
 
 /** Beside the disabled controls, so the reason is in view where the writer is (the panel's top may be scrolled away). */
 export function pausedText(statusText: string): string {
@@ -17,14 +19,17 @@ export function pausedText(statusText: string): string {
 }
 export const ASK_TOO_LONG_TEXT =
   'This question, with the scene and the conversation so far, is too long for Claude. Clear the conversation and ask again.';
+/** As ASK_TOO_LONG_TEXT, when there is no conversation to clear. */
+export const ASK_SCENE_TOO_LONG_TEXT = 'This scene is too long to ask about in one go.';
 
 export const BOOK_EMPTY_TEXT = 'There is nothing in this book to check yet.';
 export const BOOK_STOPPED_TEXT = 'The check was stopped.';
+export const BOOK_CHECKING_TEXT = 'Checking the whole book…';
 export const BOOK_NOTHING_FOUND_TEXT = 'Claude found nothing to point out in this book.';
 export const BOOK_WHOLE_HEADING = 'The book as a whole';
 
-/** Said in the conversation when an answer did not come, or did not finish. */
-export function askFailureText(reason: UnavailableReason): string {
+/** Said in the conversation when an answer did not come, or did not finish; `conversation`: earlier turns were sent. */
+export function askFailureText(reason: UnavailableReason, conversation = false): string {
   const status = statusForReason(reason);
   if (status && status !== 'ok') return STATUS_TEXT[status];
   switch (reason) {
@@ -33,7 +38,7 @@ export function askFailureText(reason: UnavailableReason): string {
     case 'truncated':
       return 'Claude’s answer was cut short.';
     case 'too-long':
-      return ASK_TOO_LONG_TEXT;
+      return conversation ? ASK_TOO_LONG_TEXT : ASK_SCENE_TOO_LONG_TEXT;
     case 'incomplete':
       return 'Claude could not finish the answer. Try again.';
     default:
@@ -64,14 +69,22 @@ export function bookTooLargeText(tokens: number): string {
   return `This book is too long to check in one go: about ${n(tokens)} tokens, and one request can take at most ${n(WHOLE_BOOK_LIMITS.maxInputTokens)}.`;
 }
 
-/** What the writer is asked before the whole book is sent. */
-export function bookConfirmText(c: { words: number; tokens: number; model: string; dollars: number | null; rough: boolean }): string {
-  const cost =
-    c.dollars === null
-      ? ''
-      : `, which costs ${c.dollars < 0.01 ? 'less than $0.01' : `about $${c.dollars.toFixed(2)}`} before the answer`;
-  const tokens = c.rough ? `roughly ${n(c.tokens)} tokens (a rough estimate)` : `about ${n(c.tokens)} tokens`;
-  return `Checking the whole book sends about ${n(c.words)} words to Claude (${c.model}): ${tokens}${cost}.`;
+const dollars = (x: number): string => (x < 0.01 ? 'less than $0.01' : `about $${x.toFixed(2)}`);
+
+/** "It costs about $x to send, up to $y with the answer." — empty when the model has no price. */
+function costText(cost: { send: number; withAnswer: number } | null): string {
+  if (!cost) return '';
+  return ` It costs ${dollars(cost.send)} to send, up to ${dollars(cost.withAnswer).replace(/^about /, '')} with the answer.`;
+}
+
+/** What the writer is asked before the whole book is sent: an estimate made on this device. */
+export function bookConfirmText(c: { words: number; tokens: number; model: string; cost: { send: number; withAnswer: number } | null }): string {
+  return `This sends the whole book to Claude (${c.model}): about ${n(c.words)} words, about ${n(c.tokens)} tokens (estimated).${costText(c.cost)}`;
+}
+
+/** Asked again when Claude's exact count is well above the estimate the writer agreed to. */
+export function bookRecountText(c: { tokens: number; cost: { send: number; withAnswer: number } | null }): string {
+  return `The exact count is higher than the estimate: about ${n(c.tokens)} tokens.${costText(c.cost)}`;
 }
 
 export function bookFoundText(count: number): string {
@@ -92,6 +105,8 @@ export interface Turn {
   notice?: string;
   /** Roughly how many words the request carried. */
   words: number;
+  /** The scene open when it was asked. */
+  sceneTitle: string;
 }
 
 /**
@@ -106,7 +121,7 @@ export function askParts(
   const history = turns
     .filter((t) => t.state === 'done')
     .flatMap((t) => [
-      { role: 'user' as const, text: t.question },
+      { role: 'user' as const, text: `${ASK_TEXT.askedIn} “${t.sceneTitle}”:\n${t.question}` },
       { role: 'assistant' as const, text: t.answer },
     ]);
   const volatile = `${context.scene}\n\n# ${ASK_TEXT.question}\n${question}`;

@@ -4,7 +4,7 @@ import BrandMark from './BrandMark';
 import { getStore } from './store';
 import { bookHref } from './router';
 import { DEFAULT_DEEP_MODEL, DEFAULT_FAST_MODEL } from '../assistant/defaults';
-import { estimateCost, useUsage, useUsageByModel } from '../assistant/usage';
+import { useUsage, useUsageCost } from '../assistant/usage';
 import { saveSettings, useSettings, type DeepPartial, type Settings } from '../settings/settings';
 import ApiKeySection from './ApiKeySection';
 import { FOLDER_SETTINGS_TEXT, REFUSED_TEXT, SETTINGS_SYNC_TEXT, useSettingsSync } from '../settings/settingsSync';
@@ -126,7 +126,7 @@ const tokens = (n: number): string => `${n.toLocaleString('en-GB')} tokens`;
 /** This session's tokens, as the API reported them, and what they cost at list prices. Memory only. */
 function UsageSection() {
   const usage = useUsage();
-  const { dollars, unpriced } = estimateCost(useUsageByModel());
+  const { dollars, unpriced } = useUsageCost();
   const cost = dollars > 0 && dollars < 0.01 ? 'Less than $0.01' : `About $${dollars.toFixed(2)}`;
   return (
     <section className="storage-card" aria-labelledby="usage-title">

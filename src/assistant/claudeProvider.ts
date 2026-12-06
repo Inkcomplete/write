@@ -156,9 +156,10 @@ function reasonFor(e: unknown, s: Sdk): UnavailableReason {
   return 'other';
 }
 
-function fail(reason: UnavailableReason, retryAfterMs?: number): never {
+/** Throws the known failure; `report` says whether it tells the shared status what it implies. */
+function fail(reason: UnavailableReason, retryAfterMs?: number, report = true): never {
   const status = statusForReason(reason);
-  if (status) reportStatus(status);
+  if (status && report) reportStatus(status);
   throw new AssistantUnavailable(reason, retryAfterMs);
 }
 
@@ -179,30 +180,33 @@ function requestOptions(req: AssistantRequest): { signal: AbortSignal; maxRetrie
 }
 
 export function createClaudeProvider(deps: ClaudeDeps = defaultDeps): AssistantProvider {
-  async function readKey(): Promise<string> {
+  async function readKey(report: boolean): Promise<string> {
     let key: string | null;
     let locked = false;
     try {
       key = await deps.getApiKey();
       if (!key) locked = await deps.isLocked();
     } catch {
-      return fail('other'); // Local storage failed; nothing was sent.
+      return fail('other', undefined, report); // Local storage failed; nothing was sent.
     }
-    if (!key) return fail(locked ? 'locked' : 'no-key');
+    if (!key) return fail(locked ? 'locked' : 'no-key', undefined, report);
     return key;
   }
 
-  /** Reads the key, makes a client for this call only, and turns every failure into a known one. */
-  async function call<R>(signal: AbortSignal | undefined, run: (client: SdkClient) => Promise<R>): Promise<R> {
+  /**
+   * Reads the key, makes a client for this call only, and turns every failure into a known one.
+   * `report` false: a failure leaves the shared status alone (token counts have their own limits).
+   */
+  async function call<R>(signal: AbortSignal | undefined, run: (client: SdkClient) => Promise<R>, report = true): Promise<R> {
     if (signal?.aborted) throw abortError();
-    const key = await readKey();
+    const key = await readKey(report);
     if (signal?.aborted) throw abortError();
     let s: Sdk;
     let client: SdkClient;
     try {
       [s, client] = await Promise.all([loadSdk(), deps.makeClient(key)]);
     } catch {
-      return fail('offline'); // The SDK chunk could not be loaded.
+      return fail('offline', undefined, report); // The SDK chunk could not be loaded.
     }
     try {
       const result = await run(client);
@@ -211,7 +215,7 @@ export function createClaudeProvider(deps: ClaudeDeps = defaultDeps): AssistantP
     } catch (e) {
       if (signal?.aborted || e instanceof s.APIUserAbortError) throw abortError();
       if (e instanceof AssistantUnavailable) throw e;
-      return fail(reasonFor(e, s), retryAfter(e, s));
+      return fail(reasonFor(e, s), retryAfter(e, s), report);
     }
   }
 
@@ -290,6 +294,7 @@ export function createClaudeProvider(deps: ClaudeDeps = defaultDeps): AssistantP
         try {
           m = await s.finalMessage();
         } catch (e) {
+          // Under the model asked for: a fallback model that had started answering is not known here.
           if (seen) addUsage(seen, p.model);
           throw e;
         }
@@ -299,6 +304,8 @@ export function createClaudeProvider(deps: ClaudeDeps = defaultDeps): AssistantP
     },
 
     async countTokens(req: Shape): Promise<number> {
+      // Token counts are free and rate-limited apart from messages: a failed count says nothing
+      // about whether Claude can be asked, so it leaves the shared status alone.
       return call(undefined, async (client) => {
         const p: MessageCountTokensParams = {
           model: await modelId(deps, req.model),
@@ -307,7 +314,7 @@ export function createClaudeProvider(deps: ClaudeDeps = defaultDeps): AssistantP
           output_config: outputConfig(req),
         };
         return (await client.beta.messages.countTokens(p)).input_tokens;
-      });
+      }, false);
     },
   };
 }

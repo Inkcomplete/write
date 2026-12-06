@@ -360,7 +360,7 @@ describe('assistant panel sections', () => {
     expect(within(panel().getByRole('region', { name: 'Fixes' })).getByText('No fixes in this scene yet.')).toBeVisible();
     expect(within(panel().getByRole('region', { name: 'Notes' })).getByText('No notes on this scene yet.')).toBeVisible();
     expect(
-      within(panel().getByRole('region', { name: 'Ask Claude' })).getByText('Questions about this scene will appear here.'),
+      within(panel().getByRole('region', { name: 'Ask Claude' })).getByText('Your questions and Claude’s answers will appear here.'),
     ).toBeVisible();
   });
 });

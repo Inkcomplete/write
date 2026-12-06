@@ -23,6 +23,8 @@ export type FakeStep =
       model?: string;
       /** The answer waits for this; an abort meanwhile rejects with AbortError. */
       gate?: Promise<unknown>;
+      /** Usage the API reported before an abort meanwhile (counted as the provider does). */
+      usageOnAbort?: Partial<Usage>;
     }
   | { fail: UnavailableReason; retryAfterMs?: number; gate?: Promise<unknown> };
 
@@ -42,6 +44,8 @@ export class FakeAssistant implements AssistantProvider {
   readonly counted: Array<Omit<AssistantRequest, 'signal' | 'maxTokens'>> = [];
   /** What countTokens answers. */
   tokens = 0;
+  /** countTokens fails with this instead (and, like the provider, leaves the status alone). */
+  countFail: UnavailableReason | null = null;
   private steps: FakeStep[] = [];
 
   script(...steps: FakeStep[]): this {
@@ -61,7 +65,14 @@ export class FakeAssistant implements AssistantProvider {
     this.requests.push(req);
     const step = this.steps.shift();
     if (!step) throw new Error('FakeAssistant: no scripted answer for this request.');
-    await untilGateOrAbort(step.gate, req.signal);
+    try {
+      await untilGateOrAbort(step.gate, req.signal);
+    } catch (e) {
+      if ('value' in step && step.usageOnAbort) {
+        addUsage({ input: 0, cachedRead: 0, cacheWrite: 0, output: 0, ...step.usageOnAbort }, step.model ?? `fake-${req.model}`);
+      }
+      throw e;
+    }
     if ('fail' in step) {
       const status = statusForReason(step.fail);
       if (status) reportStatus(status);
@@ -84,6 +95,8 @@ export class FakeAssistant implements AssistantProvider {
         }
       }
       value = text;
+    } else if (on && req.schema && typeof value !== 'string') {
+      value = JSON.stringify(value); // A stream returns text, as the provider's does.
     }
     return { value, usage, model };
   }
@@ -98,6 +111,7 @@ export class FakeAssistant implements AssistantProvider {
 
   async countTokens(req: Omit<AssistantRequest, 'signal' | 'maxTokens'>): Promise<number> {
     this.counted.push(req);
+    if (this.countFail) throw new AssistantUnavailable(this.countFail);
     return this.tokens;
   }
 }

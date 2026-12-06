@@ -1,20 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { askParts, groupFindings, type Turn } from './ask';
+import { askFailureText, askParts, groupFindings, type Turn } from './ask';
 
-const turn = (id: number, state: Turn['state']): Turn => ({ id, question: `Q${id}`, answer: `A${id}`, state, words: 1 });
+const turn = (id: number, state: Turn['state']): Turn => ({ id, question: `Q${id}`, answer: `A${id}`, state, words: 1, sceneTitle: `S${id}` });
 
 describe('askParts', () => {
   it('sends only finished turns as history, then the scene and the question; the stable part is untouched', () => {
     const context = { stable: ['S'], scene: 'SCENE' };
     const parts = askParts(context, [turn(1, 'done'), turn(2, 'stopped'), turn(3, 'failed'), turn(4, 'done')], 'Why?');
     expect(parts.history).toEqual([
-      { role: 'user', text: 'Q1' },
+      { role: 'user', text: 'Asked while the writer was on the scene “S1”:\nQ1' },
       { role: 'assistant', text: 'A1' },
-      { role: 'user', text: 'Q4' },
+      { role: 'user', text: 'Asked while the writer was on the scene “S4”:\nQ4' },
       { role: 'assistant', text: 'A4' },
     ]);
     expect(parts.volatile).toBe('SCENE\n\n# The writer’s question\nWhy?');
-    expect(parts.words).toBe(1 + 4 + 1 + 3 + 1); // S; Q1 A1 Q4 A4; SCENE; The writer’s question; Why?
+    // S; twice the 9-word label, the question and its answer; SCENE; The writer’s question; Why?
+    expect(parts.words).toBe(1 + 2 * (9 + 1 + 1) + 1 + 3 + 1);
     expect(context.stable).toEqual(['S']);
   });
 });
@@ -49,5 +50,14 @@ describe('groupFindings', () => {
   it('rejects an answer of the wrong shape', () => {
     expect(groupFindings({ notes: [] }, scenes)).toBeNull();
     expect(groupFindings(null, scenes)).toBeNull();
+  });
+});
+
+describe('askFailureText', () => {
+  it('speaks of clearing the conversation only when there is one', () => {
+    expect(askFailureText('too-long', false)).toBe('This scene is too long to ask about in one go.');
+    expect(askFailureText('too-long', true)).toBe(
+      'This question, with the scene and the conversation so far, is too long for Claude. Clear the conversation and ask again.',
+    );
   });
 });

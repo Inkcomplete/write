@@ -3,7 +3,7 @@
 import { useProject } from './useProject';
 import { pendingSaveFor } from './autosave';
 import { getStore } from './store';
-import { buildContext, type ContextInput } from '../assistant/context';
+import { buildContext, titleOf, type ContextInput } from '../assistant/context';
 import type { SceneMeta } from '../project/types';
 import { loadContextScenes } from '../assistant/contextScenes';
 import type { ContextLoader } from '../editor/continuePlugin';
@@ -26,9 +26,10 @@ async function latestScene(projectId: string, sceneId: string): Promise<{ meta: 
   return pendingSaveFor(projectId, sceneId) ?? (await getStore().readScene(projectId, sceneId));
 }
 
-/** The context of a question about scene `sceneId`, with its latest text. */
-export async function askContext(projectId: string, sceneId: string): Promise<{ stable: string[]; scene: string }> {
-  return bookContext(projectId, sceneId)((await latestScene(projectId, sceneId)).body);
+/** The context of a question about scene `sceneId`, with its latest text, and its title. */
+export async function askContext(projectId: string, sceneId: string): Promise<{ stable: string[]; scene: string; title: string }> {
+  const latest = await latestScene(projectId, sceneId);
+  return { ...(await bookContext(projectId, sceneId)(latest.body)), title: titleOf(latest.meta) };
 }
 
 /** Every scene of the open book with its full text (unsaved edits first), for the whole-book check. */

@@ -14,14 +14,18 @@ import { resetContinueMemoryForTests } from '../editor/continuePlugin';
 import { resetNotesMemoryForTests } from '../editor/notesPlugin';
 import { FakeAssistant } from '../assistant/fakeProvider';
 import { setAssistant } from '../assistant/claudeProvider';
-import { STATUS_TEXT, resetAssistantStatusForTests, setAssistantStatus } from '../assistant/status';
+import { STATUS_TEXT, getAssistantStatus, resetAssistantStatusForTests, setAssistantStatus } from '../assistant/status';
 import { getUsage, resetUsageForTests } from '../assistant/usage';
-import { DEFAULT_DEEP_MODEL, WHOLE_BOOK_LIMITS } from '../assistant/defaults';
+import { DEFAULT_DEEP_MODEL } from '../assistant/defaults';
 import { resetSettingsForTests, saveSettings } from '../settings/settings';
 import { resetVaultForTests, setApiKey } from '../vault/vault';
 import { fakePasskeys, TEST_API_KEY as KEY, TEST_PASSPHRASE as PASS } from '../vault/testing';
 
 vi.mock('../vault/params', () => ({ PBKDF2_ITERATIONS: 1000 }));
+vi.mock('../assistant/defaults', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../assistant/defaults')>();
+  return { ...real, WHOLE_BOOK_LIMITS: { ...real.WHOLE_BOOK_LIMITS, maxInputTokens: 1000 } };
+});
 
 const BODY = 'The tide rose over the quay while Mara watched from the sea wall.';
 
@@ -97,7 +101,8 @@ describe('Ask Claude', () => {
     expect(await ask().findByText('She is waiting for the ferry.')).toBeVisible();
     expect(ask().getByText(/^About \d+ words sent with this question\.$/)).toBeVisible();
     // Announced once, when complete.
-    await waitFor(() => expect(live()).toHaveTextContent('Claude answered: She is waiting for the ferry.'));
+    await waitFor(() => expect(live()).toHaveTextContent('Claude has answered.'));
+    expect(live()).not.toHaveTextContent('ferry');
   });
 
   it('shows the answer as it arrives, and a fallback restart clears what came before', async () => {
@@ -136,17 +141,54 @@ describe('Ask Claude', () => {
     await ask().findByText('Second answer.');
     const [a, b] = fake.requests;
     expect(b!.history).toEqual([
-      { role: 'user', text: 'One?' },
+      { role: 'user', text: 'Asked while the writer was on the scene “High tide”:\nOne?' },
       { role: 'assistant', text: 'First answer.' },
     ]);
     expect(JSON.stringify(b!.stable)).toBe(JSON.stringify(a!.stable));
     expect(b!.instructions).toBe(a!.instructions);
     await user.click(ask().getByRole('button', { name: 'Clear' }));
     expect(ask().queryByText('First answer.')).toBeNull();
-    expect(ask().getByText('Questions about this scene will appear here.')).toBeVisible();
+    expect(ask().getByText('Your questions and Claude’s answers will appear here.')).toBeVisible();
     await user.type(question(), 'Three?{Enter}');
     await ask().findByText('Third.');
     expect(fake.requests[2]!.history ?? []).toEqual([]);
+  });
+
+  it('follow-ups say which scene each earlier question was asked in', async () => {
+    fake.script({ value: '', deltas: ['First.'] }, { value: '', deltas: ['Second.'] });
+    const { user } = await openAsk();
+    await user.type(question(), 'One?{Enter}');
+    await ask().findByText('First.');
+    expect(ask().getByText('About “High tide”')).toBeVisible();
+    await user.type(question(), 'Two?{Enter}');
+    await ask().findByText('Second.');
+    expect(fake.requests[1]!.history![0]!.text).toBe('Asked while the writer was on the scene “High tide”:\nOne?');
+  });
+
+  it('while an answer streams, Ask is disabled and says why, in words a screen reader hears from the field too', async () => {
+    const g = gate();
+    fake.script({ value: '', deltas: ['Slow.'], gate: g.promise });
+    const { user } = await openAsk();
+    await user.type(question(), 'Q{Enter}');
+    const askButton = ask().getByRole('button', { name: 'Ask' });
+    await waitFor(() => expect(askButton).toBeDisabled());
+    expect(askButton).toHaveAccessibleDescription('Claude is answering. Press Stop to end the answer.');
+    expect(question()).toHaveAccessibleDescription(/Claude is answering\. Press Stop to end the answer\./);
+    await act(async () => g.open());
+    await ask().findByText('Slow.');
+    expect(askButton).toBeEnabled();
+  });
+
+  it('when the answer ends while focus is on Stop, focus goes back to the question field', async () => {
+    const g = gate();
+    fake.script({ value: '', deltas: ['Done.'], gate: g.promise });
+    const { user } = await openAsk();
+    await user.type(question(), 'Q{Enter}');
+    const stop = await ask().findByRole('button', { name: 'Stop' });
+    act(() => stop.focus());
+    await act(async () => g.open());
+    await ask().findByText('Done.');
+    expect(question()).toHaveFocus();
   });
 
   it('Shift+Enter makes a new line; Enter sends', async () => {
@@ -220,7 +262,7 @@ describe('Ask Claude', () => {
   it.each([
     ['refused', 'Claude declined to answer this question.'],
     ['truncated', 'Claude’s answer was cut short.'],
-    ['too-long', 'This question, with the scene and the conversation so far, is too long for Claude. Clear the conversation and ask again.'],
+    ['too-long', 'This scene is too long to ask about in one go.'],
     ['incomplete', 'Claude could not finish the answer. Try again.'],
     ['other', 'Claude could not answer. Try again.'],
     ['overloaded', `Asking is paused. ${STATUS_TEXT.overloaded}`],
@@ -297,7 +339,7 @@ describe('Ask Claude', () => {
     await findEditor();
     await user.click(screen.getByRole('tab', { name: 'Assistant' }));
     expect(ask().queryByText('A secret answer.')).toBeNull();
-    expect(ask().getByText('Questions about this scene will appear here.')).toBeVisible();
+    expect(ask().getByText('Your questions and Claude’s answers will appear here.')).toBeVisible();
   });
 
   it('usage counts each request once, as the provider reported it', async () => {
@@ -310,28 +352,41 @@ describe('Ask Claude', () => {
 });
 
 describe('Check the whole book', () => {
-  it('first shows the token estimate from countTokens and the model, and sends nothing until confirmed', async () => {
-    fake.tokens = 1234;
-    fake.script({ value: { findings: [] } });
+  const confirmGroup = () => ask().findByRole('group', { name: /This sends the whole book to Claude/ });
+
+  it('first shows a local estimate, the model and the cost, and makes no request of any kind until confirmed', async () => {
     const { user } = await openAsk();
     await user.click(ask().getByRole('button', { name: 'Check the whole book' }));
-    const confirm = await ask().findByRole('group', { name: /Checking the whole book sends/ });
+    const confirm = await confirmGroup();
     // Every word sent: the scenes' headings, titles and synopses as well as their text.
     expect(confirm).toHaveTextContent('about 35 words');
-    expect(confirm).toHaveTextContent('less than $0.01');
-    expect(confirm).toHaveTextContent('about 1,234 tokens');
+    expect(confirm).toHaveTextContent(/about [\d,]+ tokens \(estimated\)/);
     expect(confirm).toHaveTextContent(DEFAULT_DEEP_MODEL);
-    expect(fake.counted).toHaveLength(1);
+    expect(confirm).toHaveTextContent(/(about \$[\d.]+|less than \$0\.01) to send, up to \$0\.3\d with the answer\./);
+    expect(fake.counted).toHaveLength(0);
     expect(fake.requests).toHaveLength(0);
     // The writer asked here, so focus goes to the question being put to them.
     await waitFor(() => expect(confirm).toHaveFocus());
     await user.click(within(confirm).getByRole('button', { name: 'Cancel' }));
+    expect(fake.counted).toHaveLength(0);
     expect(fake.requests).toHaveLength(0);
-    expect(ask().queryByRole('group', { name: /Checking the whole book sends/ })).toBeNull();
+    expect(ask().queryByRole('group', { name: /This sends the whole book/ })).toBeNull();
   });
 
-  it('sends every scene’s full text in binder order and lists findings by scene with links', async () => {
+  it('Escape cancels the confirmation, and focus goes back to "Check the whole book"', async () => {
+    const { user } = await openAsk();
+    await user.click(ask().getByRole('button', { name: 'Check the whole book' }));
+    const confirm = await confirmGroup();
+    await waitFor(() => expect(confirm).toHaveFocus());
+    await user.keyboard('{Escape}');
+    expect(ask().queryByRole('group', { name: /This sends the whole book/ })).toBeNull();
+    await waitFor(() => expect(ask().getByRole('button', { name: 'Check the whole book' })).toHaveFocus());
+    expect(fake.counted).toHaveLength(0);
+  });
+
+  it('sends every scene’s full text in binder order, streamed, and lists findings by scene with links', async () => {
     fake.tokens = 50;
+    const streamed = vi.spyOn(fake, 'stream');
     fake.script({
       value: {
         findings: [
@@ -345,48 +400,89 @@ describe('Check the whole book', () => {
     await user.click(ask().getByRole('button', { name: 'Check the whole book' }));
     await user.click(await ask().findByRole('button', { name: 'Send the whole book' }));
     await ask().findByText('The river level is never explained.');
+    expect(streamed).toHaveBeenCalledTimes(1);
     const req = fake.requests[0]!;
     expect(req).toMatchObject({ model: 'deep', maxRetries: 0 });
     expect(req.schema).toBeDefined();
     expect(req.volatile.indexOf('The river dropped.')).toBeGreaterThan(-1);
     expect(req.volatile.indexOf('The river dropped.')).toBeLessThan(req.volatile.indexOf(BODY));
-    // What was counted is exactly what was sent.
+    // Counted exactly once, after the writer said yes, and exactly what was sent.
+    expect(fake.counted).toHaveLength(1);
     expect(fake.counted[0]!.volatile).toBe(req.volatile);
     const first = ask().getByRole('link', { name: 'Scene 1: Low water' });
     expect(first).toHaveAttribute('href', bookHref(pid, firstId));
     expect(ask().getByRole('link', { name: 'Scene 2: High tide' })).toHaveAttribute('href', bookHref(pid, sceneId));
     expect(ask().getByText('The book as a whole')).toBeVisible();
-    // Scene 1's finding comes first: binder order.
     const items = ask().getAllByRole('heading', { level: 4 }).map((h) => h.textContent);
     expect(items).toEqual(['Scene 1: Low water', 'Scene 2: High tide', 'The book as a whole']);
     expect(editor.getText()).toBe(BODY);
     await waitFor(() => expect(live()).toHaveTextContent('Claude found 3 things to look at in the book.'));
   });
 
-  it('a book too large for one request is refused with a plain sentence and the limit, and nothing is sent', async () => {
-    fake.tokens = WHOLE_BOOK_LIMITS.maxInputTokens + 1;
+  it('when the exact count is well above the estimate, the writer is asked again with the exact number', async () => {
+    fake.tokens = 900;
+    fake.script({ value: { findings: [] } });
     const { user } = await openAsk();
     await user.click(ask().getByRole('button', { name: 'Check the whole book' }));
+    await user.click(await ask().findByRole('button', { name: 'Send the whole book' }));
+    const again = await ask().findByRole('group', { name: /The exact count is higher than the estimate/ });
+    expect(again).toHaveTextContent('about 900 tokens.');
+    expect(fake.requests).toHaveLength(0);
+    await user.click(within(again).getByRole('button', { name: 'Send the whole book' }));
+    await ask().findByText('Claude found nothing to point out in this book.');
+    expect(fake.counted).toHaveLength(1);
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it('a book whose exact count is over the limit is refused with the limit, and nothing is sent', async () => {
+    fake.tokens = 1001;
+    const { user } = await openAsk();
+    await user.click(ask().getByRole('button', { name: 'Check the whole book' }));
+    await user.click(await ask().findByRole('button', { name: 'Send the whole book' }));
     expect(
-      await ask().findByText(
-        `This book is too long to check in one go: about ${(WHOLE_BOOK_LIMITS.maxInputTokens + 1).toLocaleString('en-GB')} tokens, and one request can take at most ${WHOLE_BOOK_LIMITS.maxInputTokens.toLocaleString('en-GB')}.`,
-      ),
+      await ask().findByText('This book is too long to check in one go: about 1,001 tokens, and one request can take at most 1,000.'),
     ).toBeVisible();
-    expect(ask().queryByRole('button', { name: 'Send the whole book' })).toBeNull();
     expect(fake.requests).toHaveLength(0);
   });
 
-  it('Stop cancels the check', async () => {
-    fake.tokens = 50;
+  it('a book whose estimate is over the limit is refused before anything is sent or counted', async () => {
+    await addScene(getStore(), pid, null, 'Long', 'word '.repeat(800));
+    const { user } = await openAsk();
+    await user.click(ask().getByRole('button', { name: 'Check the whole book' }));
+    expect(await ask().findByText(/^This book is too long to check in one go: about [\d,]+ tokens, and one request can take at most 1,000\.$/)).toBeVisible();
+    expect(ask().queryByRole('button', { name: 'Send the whole book' })).toBeNull();
+    expect(fake.counted).toHaveLength(0);
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it('a failed exact count leaves the assistant status alone and sends on the estimate', async () => {
+    fake.countFail = 'rate-limit';
     const g = gate();
     fake.script({ value: { findings: [] }, gate: g.promise });
     const { user } = await openAsk();
     await user.click(ask().getByRole('button', { name: 'Check the whole book' }));
     await user.click(await ask().findByRole('button', { name: 'Send the whole book' }));
     await waitFor(() => expect(fake.requests).toHaveLength(1));
+    expect(getAssistantStatus()).toBe('ok');
+    await act(async () => g.open());
+    await ask().findByText('Claude found nothing to point out in this book.');
+  });
+
+  it('Stop cancels the check, the usage billed so far is still counted, and focus stays in the area', async () => {
+    fake.tokens = 50;
+    const g = gate();
+    fake.script({ value: { findings: [] }, gate: g.promise, usageOnAbort: { input: 777 } });
+    const { user } = await openAsk();
+    await user.click(ask().getByRole('button', { name: 'Check the whole book' }));
+    await user.click(await ask().findByRole('button', { name: 'Send the whole book' }));
+    await waitFor(() => expect(fake.requests).toHaveLength(1));
+    const area = ask().getByRole('group', { name: 'The whole book' });
+    expect(area).toHaveFocus();
     await user.click(ask().getByRole('button', { name: 'Stop checking' }));
     expect(fake.requests[0]!.signal.aborted).toBe(true);
     expect(await ask().findByText('The check was stopped.')).toBeVisible();
+    expect(getUsage().input).toBe(777);
+    expect(area).toHaveFocus();
   });
 
   it('a refusal is said plainly', async () => {

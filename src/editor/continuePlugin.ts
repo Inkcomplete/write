@@ -40,6 +40,7 @@ import {
 import { continueSettled, continueStarted, fixInFlight, subscribeFixSettled } from '../assistant/fixActivity';
 import { getSettings, subscribeSettings } from '../settings/settings';
 import { hasHardwareKeyboard, subscribeKeyboard } from './keyboard';
+import { estimateTokens } from '../assistant/estimateTokens';
 
 /** Gives the stable context and the scene (with `body` as its text) for a request. */
 export type ContextLoader = (body: string) => Promise<{ stable: string[]; scene: string }>;
@@ -210,15 +211,8 @@ function spaced(raw: string, lastText: string): string {
   return text;
 }
 
-/** Rough token count: a quarter per ASCII character, one per other character. */
-export function estimateTokens(parts: string[]): number {
-  let n = 0;
-  for (const part of parts) {
-    const ascii = part.replace(/[^\x00-\x7f]/g, '').length;
-    n += ascii / 4 + (part.length - ascii);
-  }
-  return n;
-}
+// Moved to src/assistant; still exported here for the notes plugin.
+export { estimateTokens };
 
 /** Control and invisible characters never go into the text; line and paragraph separators end it. */
 function clean(raw: string): string {
