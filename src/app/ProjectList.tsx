@@ -4,7 +4,7 @@ import BrandMark from './BrandMark';
 import ConfirmDialog from './ConfirmDialog';
 import { askToKeepStorage, getStore } from './store';
 import { OpenBook } from './ImportExport';
-import { OPEN_FROM_STORAGE_HREF, bookHref, navigate } from './router';
+import { OPEN_FROM_STORAGE_HREF, bookHref, navigate, settingsHref } from './router';
 import type { ProjectSummary, ProviderId } from '../store/projectStore';
 import { whenSyncIdle } from '../sync/syncScheduler';
 
@@ -129,6 +129,9 @@ export default function ProjectList() {
           <OpenBook onAdded={load} />
           <a href={OPEN_FROM_STORAGE_HREF} className="button-link">
             Open a book from storage
+          </a>
+          <a href={settingsHref()} className="button-link">
+            Settings
           </a>
         </div>
         {error && (

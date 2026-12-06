@@ -1,0 +1,198 @@
+// The writer's settings: how much the assistant does, which models it uses, and a switch per book.
+import { useEffect, useRef, useState } from 'react';
+import BrandMark from './BrandMark';
+import { getStore } from './store';
+import { bookHref } from './router';
+import { DEFAULT_DEEP_MODEL, DEFAULT_FAST_MODEL } from '../assistant/defaults';
+import { saveSettings, useSettings, type DeepPartial, type Settings } from '../settings/settings';
+
+const SAVE_FAILED = 'Could not save on this device.';
+
+type Option = { value: string; label: string };
+const ON_OFF: Option[] = [
+  { value: 'on', label: 'On' },
+  { value: 'off', label: 'Off' },
+];
+
+function Switch({
+  id,
+  label,
+  note,
+  options,
+  value,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  note: string;
+  options: Option[];
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div className="setting">
+      <h3 id={`${id}-label`}>{label}</h3>
+      <p className="storage-note">{note}</p>
+      <div role="radiogroup" aria-labelledby={`${id}-label`} className="setting-options">
+        {options.map((o) => (
+          <label key={o.value} className="setting-option">
+            <input type="radio" name={id} checked={value === o.value} onChange={() => onChange(o.value)} />
+            {o.label}
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ModelField({
+  id,
+  label,
+  value,
+  fallback,
+  onSave,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  fallback: string;
+  onSave: (model: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const commit = () => {
+    const next = draft.trim();
+    if (next === '') setDraft(value);
+    else if (next !== value) onSave(next);
+  };
+  return (
+    <div className="setting">
+      <div className="field">
+        <label htmlFor={id}>{label}</label>
+        <input
+          id={id}
+          value={draft}
+          spellCheck={false}
+          autoCapitalize="off"
+          autoCorrect="off"
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => e.key === 'Enter' && commit()}
+        />
+      </div>
+      <button type="button" disabled={value === fallback} onClick={() => onSave(fallback)}>
+        Reset to default
+      </button>
+    </div>
+  );
+}
+
+export default function SettingsView({ projectId }: { projectId: string | null }) {
+  const settings = useSettings();
+  const [error, setError] = useState<string | null>(null);
+  const [bookTitle, setBookTitle] = useState<string | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => heading.current?.focus(), []);
+  useEffect(() => {
+    setBookTitle(null);
+    if (!projectId) return;
+    let live = true;
+    getStore()
+      .listProjects()
+      .then((all) => live && setBookTitle(all.find((p) => p.id === projectId)?.title ?? null))
+      .catch((e: unknown) => console.error(e));
+    return () => {
+      live = false;
+    };
+  }, [projectId]);
+
+  const save = async (patch: DeepPartial<Settings>) => {
+    try {
+      await saveSettings(patch);
+      setError(null);
+    } catch (e) {
+      console.error(e);
+      setError(SAVE_FAILED);
+    }
+  };
+  const assistant = (patch: Partial<Settings['assistant']>) => void save({ assistant: patch });
+
+  return (
+    <main className="home storage-page settings-page" aria-labelledby="settings-title">
+      <a href={projectId ? bookHref(projectId) : '#/'} className="topbar-home storage-back">
+        <BrandMark />
+        {projectId ? 'Back to the book' : 'All books'}
+      </a>
+      <h1 id="settings-title" ref={heading} tabIndex={-1}>
+        Settings
+      </h1>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <section className="storage-card" aria-labelledby="assistant-title">
+        <h2 id="assistant-title">Assistant</h2>
+        <Switch
+          id="set-fix"
+          label="Fix spelling and typos"
+          note="Corrects obvious slips in a paragraph once you pause. It never rewords."
+          options={[
+            { value: 'on', label: 'On' },
+            { value: 'ask', label: 'Ask me first' },
+            { value: 'off', label: 'Off' },
+          ]}
+          value={settings.assistant.fix}
+          onChange={(v) => assistant({ fix: v as Settings['assistant']['fix'] })}
+        />
+        <Switch
+          id="set-continue"
+          label="Continue my sentence"
+          note="Offers a few words to carry on from where you stopped."
+          options={ON_OFF}
+          value={settings.assistant.continue}
+          onChange={(v) => assistant({ continue: v as 'on' | 'off' })}
+        />
+        <Switch
+          id="set-notes"
+          label="Notes on my scene"
+          note="Leaves notes and questions about the scene once you pause."
+          options={ON_OFF}
+          value={settings.assistant.notes}
+          onChange={(v) => assistant({ notes: v as 'on' | 'off' })}
+        />
+        {projectId && (
+          <div className="setting">
+            <label className="setting-option">
+              <input
+                type="checkbox"
+                checked={settings.perBook[projectId]?.assistantOff === true}
+                onChange={(e) => void save({ perBook: { [projectId]: { assistantOff: e.target.checked } } })}
+              />
+              Assistant off for this book
+            </label>
+            {bookTitle && <p className="storage-note">{bookTitle}</p>}
+          </div>
+        )}
+      </section>
+      <section className="storage-card" aria-labelledby="models-title">
+        <h2 id="models-title">Models</h2>
+        <ModelField
+          id="set-model-fast"
+          label="Model for fixes and continuations"
+          value={settings.models.fast}
+          fallback={DEFAULT_FAST_MODEL}
+          onSave={(fast) => void save({ models: { fast } })}
+        />
+        <ModelField
+          id="set-model-deep"
+          label="Model for notes and questions"
+          value={settings.models.deep}
+          fallback={DEFAULT_DEEP_MODEL}
+          onSave={(deep) => void save({ models: { deep } })}
+        />
+      </section>
+    </main>
+  );
+}
