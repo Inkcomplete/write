@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import ConfirmDialog from './ConfirmDialog';
+import GapNotes from './GapNotes';
 import PlotCell, { CellEditor, LINE_GONE, SCENE_GONE, storedNote } from './PlotCell';
 import type { CellDraft } from './PlotCell';
 import { bookHref } from './router';
 import { useProject } from './useProject';
 import { BEAT_TEMPLATES, beatTemplateOf } from '../project/beats';
-import { splitCellKey } from '../project/manifest';
-import { plotRows } from '../project/plotGrid';
+import { cellKey, splitCellKey } from '../project/manifest';
+import { gapCellKeys, plotGaps, plotRows } from '../project/plotGrid';
 import { UNTITLED_SCENE } from '../project/corkboard';
 import type { Manifest, PlotLine } from '../project/types';
 import type { SceneIndexEntry } from '../store/projectStore';
@@ -161,6 +162,8 @@ export default function PlotGrid({
   const actions = useProject.getState;
   const lines = manifest.plotLines;
   const rows = useMemo(() => plotRows(manifest, index), [manifest, index]);
+  const gaps = useMemo(() => plotGaps(rows, lines), [rows, lines]);
+  const quiet = useMemo(() => gapCellKeys(rows, gaps), [rows, gaps]);
   const template = beatTemplateOf(manifest.beatTemplate);
 
   const [editing, setEditing] = useState<{ sceneId: string; plotLineId: string } | null>(null);
@@ -425,7 +428,8 @@ export default function PlotGrid({
                       const label = `${p.title}, ${name}`;
                       const here = editing?.sceneId === r.sceneId && editing.plotLineId === p.id;
                       return (
-                        <td key={p.id} className="plot-cell">
+                        <td key={p.id} className={quiet.has(cellKey(r.sceneId, p.id)) ? 'plot-cell plot-gap' : 'plot-cell'}>
+                          {quiet.has(cellKey(r.sceneId, p.id)) && <span className="sr-only">Quiet stretch</span>}
                           {here ? (
                             <CellEditor
                               sceneId={r.sceneId}
@@ -460,6 +464,7 @@ export default function PlotGrid({
           </table>
         </div>
       )}
+      <GapNotes projectId={projectId} rows={rows} gaps={gaps} />
       {orphan && (
         <section className="plot-orphan" aria-label="A note that could not be saved">
           <CellEditor

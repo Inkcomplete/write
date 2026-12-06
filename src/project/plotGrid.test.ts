@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { BinderNode, Manifest } from './types';
 import type { SceneIndexEntry } from '../store/projectStore';
 import { createManifest, cellKey } from './manifest';
-import { plotRows } from './plotGrid';
+import { plotGaps, plotRows } from './plotGrid';
 
 const s = (id: string): BinderNode => ({ id, type: 'scene' });
 const entry = (id: string, title = `T-${id}`): SceneIndexEntry =>
@@ -72,5 +72,75 @@ describe('plotRows', () => {
 
   it('has no rows and no cells for an empty book', () => {
     expect(plotRows({ ...book(), binder: [] }, [])).toEqual([]);
+  });
+});
+
+describe('plotGaps', () => {
+  const lines = [{ id: 'p1', title: 'Debt' }];
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => `s${i}`);
+  const make = (noted: number[], n = 8) => {
+    const m: Manifest = {
+      ...createManifest('Book', 'novel'),
+      binder: ids(n).map(s),
+      plotLines: lines,
+      cells: Object.fromEntries(noted.map((i) => [cellKey(`s${i}`, 'p1'), 'x'])),
+    };
+    return plotRows(m, ids(n).map((id) => entry(id)));
+  };
+
+  it('reports nothing for a line with no notes at all', () => {
+    expect(plotGaps(make([]), lines)).toEqual([]);
+  });
+  it('reports nothing for one note followed by too short a run, and ignores the run before it', () => {
+    expect(plotGaps(make([5], 7), lines)).toEqual([]);
+  });
+  it('reports a run after a single note that reaches the end', () => {
+    expect(plotGaps(make([1]), lines)).toEqual([
+      { plotLineId: 'p1', title: 'Debt', fromSceneId: 's2', toSceneId: 's7', count: 6, toEnd: true, lastSceneId: 's1' },
+    ]);
+  });
+  it('reports nothing when notes are at both ends and the middle is short', () => {
+    expect(plotGaps(make([0, 3, 4, 7]), lines)).toEqual([]);
+  });
+  it('reports a middle run at both ends noted, not toEnd', () => {
+    expect(plotGaps(make([0, 5]), lines)).toEqual([
+      { plotLineId: 'p1', title: 'Debt', fromSceneId: 's1', toSceneId: 's4', count: 4, toEnd: false, lastSceneId: 's0' },
+    ]);
+  });
+  it('counts a run of exactly three as a gap and two as not', () => {
+    expect(plotGaps(make([0, 4], 5), lines).map((g) => g.count)).toEqual([3]);
+    expect(plotGaps(make([0, 3], 4), lines)).toEqual([]);
+  });
+  it('reports several gaps in one line', () => {
+    expect(plotGaps(make([0, 4, 8], 12), lines).map((g) => [g.fromSceneId, g.toSceneId, g.toEnd])).toEqual([
+      ['s1', 's3', false],
+      ['s5', 's7', false],
+      ['s9', 's11', true],
+    ]);
+  });
+  it('respects a different minimum', () => {
+    expect(plotGaps(make([0, 3], 4), lines, 2).map((g) => g.count)).toEqual([2]);
+  });
+  it('treats blank text as empty', () => {
+    const rows = make([0, 4], 5);
+    rows[2]!.cells.p1 = '   ';
+    expect(plotGaps(rows, lines).map((g) => g.count)).toEqual([3]);
+    rows[1]!.cells.p1 = 'y';
+    expect(plotGaps(rows, lines)).toEqual([]);
+  });
+  it('ignores scenes in the trash or off the binder', () => {
+    const m: Manifest = {
+      ...createManifest('Book', 'novel'),
+      binder: [s('s0'), s('s1'), s('s2'), s('s3')],
+      trash: [s('t1'), s('t2')],
+      plotLines: lines,
+      cells: { [cellKey('s0', 'p1')]: 'x', [cellKey('t1', 'p1')]: 'x', [cellKey('t2', 'p1')]: 'x' },
+    } as Manifest;
+    const rows = plotRows(m, ['s0', 's1', 's2', 's3', 't1', 't2', 'gone'].map((id) => entry(id)));
+    expect(plotGaps(rows, lines).map((g) => [g.fromSceneId, g.toSceneId, g.count])).toEqual([['s1', 's3', 3]]);
+  });
+  it('reports nothing in a book with one scene, or two', () => {
+    expect(plotGaps(make([0], 1), lines)).toEqual([]);
+    expect(plotGaps(make([0], 2), lines, 1)).toEqual([]);
   });
 });
