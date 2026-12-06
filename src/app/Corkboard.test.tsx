@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { addScene, freshStore, openApp } from './testing';
+import { addScene, findEditor, freshStore, openApp, typeAtEnd } from './testing';
+import { useProject } from './useProject';
 import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
 import { setProviders } from '../storage/providers';
 import { linkProject, syncOnce } from '../sync/syncEngine';
@@ -20,7 +21,7 @@ afterEach(() => cleanup());
 
 const binderIds = async () => sceneIds((await store.loadManifest(pid)).binder);
 const group = (name: RegExp) => screen.getByRole('region', { name });
-const cardTitles = (el: HTMLElement) => within(el).getAllByRole('link').map((a) => a.textContent);
+const cardTitles = (el: HTMLElement) => within(el).getAllByRole('link').map((a) => a.firstChild?.textContent);
 
 async function twoChapters() {
   const one = await store.createFolder(pid, null, 'The river', 'chapter');
@@ -80,7 +81,7 @@ describe('Corkboard', () => {
     expect(await revs()).toEqual(before);
     await waitFor(() => expect(cardTitles(group(/The river/))).toEqual(['Mud', 'Low water']));
     expect(screen.getByRole('button', { name: 'Move… Low water' })).toHaveFocus();
-    expect(screen.getByRole('status', { name: 'Corkboard changes' })).toHaveTextContent('Moved “Low water” to position 2 in The river.');
+    expect(screen.getByRole('status', { name: 'Corkboard changes' })).toHaveTextContent('Moved “Low water” to position 2 in Chapter 1 · The river.');
   });
 
   it('offers Move up, Move down and Move to each other group; first and last cannot go further', async () => {
@@ -90,8 +91,8 @@ describe('Corkboard', () => {
     await user.click(await screen.findByRole('button', { name: 'Move… Low water' }));
     expect(screen.getByRole('button', { name: 'Move up' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Move down' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Move to The town' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Move to The river' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Move to Chapter 2 · The town' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Move to Chapter 1 · The river' })).toBeNull();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('button', { name: 'Move up' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Move… Low water' })).toHaveFocus();
@@ -103,17 +104,17 @@ describe('Corkboard', () => {
     openApp(`#/p/${pid}/corkboard`);
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Move… Low water' }));
-    await user.click(screen.getByRole('button', { name: 'Move to The town' }));
+    await user.click(screen.getByRole('button', { name: 'Move to Chapter 2 · The town' }));
     await waitFor(() => expect(cardTitles(group(/The town/))).toEqual(['Market day', 'Low water']));
     expect(screen.getByRole('button', { name: 'Move… Low water' })).toHaveFocus();
-    expect(screen.getByRole('status', { name: 'Corkboard changes' })).toHaveTextContent('Moved “Low water” to position 2 in The town.');
+    expect(screen.getByRole('status', { name: 'Corkboard changes' })).toHaveTextContent('Moved “Low water” to position 2 in Chapter 2 · The town.');
 
     await user.click(screen.getByRole('button', { name: 'Move… Mud' }));
     await user.click(screen.getByRole('button', { name: 'Move to No chapter' }));
     await waitFor(() => expect(cardTitles(group(/No chapter/))).toEqual(['Loose', 'Mud']));
 
     await user.click(screen.getByRole('button', { name: 'Move… Loose' }));
-    await user.click(screen.getByRole('button', { name: 'Move to The river' }));
+    await user.click(screen.getByRole('button', { name: 'Move to Chapter 1 · The river' }));
     await waitFor(() => expect(cardTitles(group(/The river/))).toEqual(['Loose']));
     expect((await binderIds()).sort()).toEqual([a, b, c, loose].sort());
   });
@@ -125,7 +126,7 @@ describe('Corkboard', () => {
     await user.click(await screen.findByRole('button', { name: 'Add scene' }));
     const town = group(/The town/);
     await waitFor(() => expect(cardTitles(town)).toEqual(['Market day', 'Untitled scene']));
-    await waitFor(() => expect(within(town).getByRole('link', { name: 'Untitled scene' })).toHaveFocus());
+    await waitFor(() => expect(within(town).getByRole('link', { name: /^Untitled scene/ })).toHaveFocus());
     const m = await store.loadManifest(pid);
     const last = (m.binder.find((n) => n.id === two) as Extract<BinderNode, { type: 'folder' }>).children;
     expect(last).toHaveLength(2);
@@ -137,8 +138,107 @@ describe('Corkboard', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Add scene' }));
     await waitFor(async () => expect((await store.loadManifest(pid)).binder).toHaveLength(1));
-    const link = await screen.findByRole('link', { name: 'Untitled scene' });
+    const link = await screen.findByRole('link', { name: /^Untitled scene/ });
     await waitFor(() => expect(link).toHaveFocus());
+  });
+
+  it('Move to is clear when two chapters share a title, and Add scene says where it went', async () => {
+    const one = await store.createFolder(pid, null, 'Untitled chapter', 'chapter');
+    await store.createFolder(pid, null, 'Untitled chapter', 'chapter');
+    await addScene(store, pid, one, 'Low water');
+    openApp(`#/p/${pid}/corkboard`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Move… Low water' }));
+    expect(screen.getByRole('button', { name: 'Move to Chapter 2 · Untitled chapter' })).toBeVisible();
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Add scene' }));
+    await waitFor(() =>
+      expect(screen.getByRole('status', { name: 'Corkboard changes' })).toHaveTextContent(
+        'Added a scene to Chapter 2 · Untitled chapter.',
+      ),
+    );
+  });
+
+  it('says “at the top level” when the scene goes to the top level', async () => {
+    openApp(`#/p/${pid}/corkboard`);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Add scene' }));
+    await waitFor(() =>
+      expect(screen.getByRole('status', { name: 'Corkboard changes' })).toHaveTextContent('Added a scene at the top level.'),
+    );
+  });
+
+  it('untitled scenes get their number in the link, drag and move names', async () => {
+    await addScene(store, pid, null, '');
+    await addScene(store, pid, null, '');
+    openApp(`#/p/${pid}/corkboard`);
+    expect(await screen.findByRole('link', { name: 'Untitled scene, scene 2' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Move… Untitled scene 1' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Drag “Untitled scene 2”' })).toBeVisible();
+  });
+
+  it('offers “Move to No chapter” when nothing sits loose, and an empty group has no empty list', async () => {
+    const { a } = await twoChapters();
+    await store.createFolder(pid, null, 'Empty', 'chapter');
+    openApp(`#/p/${pid}/corkboard`);
+    const user = userEvent.setup();
+    expect(await screen.findByText('No scenes here yet.')).toBeVisible();
+    expect(within(group(/Empty/)).queryByRole('list')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Move… Low water' }));
+    await user.click(screen.getByRole('button', { name: 'Move to No chapter' }));
+    await waitFor(() => expect(cardTitles(group(/^No chapter/))).toEqual(['Low water']));
+    expect((await store.loadManifest(pid)).binder.some((n) => n.id === a)).toBe(true);
+  });
+
+  it('works out the place when the write happens, not from what was drawn', async () => {
+    const { a, b, one } = await twoChapters();
+    openApp(`#/p/${pid}/corkboard`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Move… Low water' }));
+    // Sync (or another action) adds a scene after the board was drawn.
+    const late = (await store.createScene(pid, one, 'Late')).id;
+    await user.click(screen.getByRole('button', { name: 'Move down' }));
+    await waitFor(async () => {
+      const folder = (await store.loadManifest(pid)).binder.find((n) => n.id === one) as Extract<BinderNode, { type: 'folder' }>;
+      expect(folder.children.map((n) => n.id)).toEqual([b, late, a]);
+    });
+  });
+
+  it('a failed move says nothing and keeps focus where it is', async () => {
+    await twoChapters();
+    openApp(`#/p/${pid}/corkboard`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Move… Low water' }));
+    const real = useProject.getState().placeScene;
+    const spy = vi.fn().mockResolvedValue(false);
+    useProject.setState({ placeScene: spy });
+    await user.click(screen.getByRole('button', { name: 'Move down' }));
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    expect(screen.getByRole('status', { name: 'Corkboard changes' })).toBeEmptyDOMElement();
+    useProject.setState({ manifest: { ...useProject.getState().manifest!, title: 'Changed elsewhere' } });
+    await Promise.resolve();
+    expect(screen.getByRole('button', { name: 'Move… Low water' })).not.toHaveFocus();
+    useProject.setState({ placeScene: real });
+  });
+
+  it('Tab out of an open menu closes it', async () => {
+    await twoChapters();
+    openApp(`#/p/${pid}/corkboard`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Move… Low water' }));
+    await user.tab();
+    expect(screen.queryByRole('button', { name: 'Move up' })).toBeNull();
+  });
+
+  it('flushes unsaved typing when going to the Corkboard, and the card opens the latest text', async () => {
+    const id = await addScene(store, pid, null, 'Low water', 'The river dropped.');
+    openApp(`#/p/${pid}/s/${id}`);
+    const { editor } = await findEditor();
+    typeAtEnd(editor, ' Then it rose.');
+    await userEvent.setup().click(screen.getByRole('link', { name: 'Corkboard' }));
+    const card = (await screen.findByRole('link', { name: 'Low water' })).closest('li')!;
+    await waitFor(() => expect(card).toHaveTextContent('6 words'));
+    await userEvent.setup().click(within(card).getByRole('link', { name: 'Low water' }));
+    expect((await findEditor()).box).toHaveTextContent('The river dropped. Then it rose.');
   });
 
   it('a move made while a sync pass runs loses and doubles nothing, and reaches the other copy', async () => {
@@ -153,7 +253,7 @@ describe('Corkboard', () => {
     let pass!: Promise<unknown>;
     await act(async () => {
       pass = syncOnce(store, provider, pid);
-      await user.click(screen.getByRole('button', { name: 'Move to The town' }));
+      await user.click(screen.getByRole('button', { name: 'Move to Chapter 2 · The town' }));
       await pass;
     });
     await waitFor(() => expect(cardTitles(group(/The town/))).toEqual(['Market day', 'Low water']));

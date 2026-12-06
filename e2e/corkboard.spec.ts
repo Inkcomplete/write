@@ -50,11 +50,11 @@ test('reorder by mouse, by keyboard menu and by keyboard drag', async ({ page })
 
   // Menu: Dawn to another group.
   await page.getByRole('button', { name: 'Move… Dawn' }).click();
-  await page.getByRole('button', { name: 'Move to Town' }).click();
+  await page.getByRole('button', { name: 'Move to Chapter 2 · Town' }).click();
   await expect.poll(() => titles(page, 'Town')).toEqual(['Market', 'Inn', 'Dawn']);
   await expect(page.getByRole('button', { name: 'Move… Dawn' })).toBeFocused();
   await expect(page.getByRole('status', { name: 'Corkboard changes' })).toHaveText(
-    'Moved “Dawn” to position 3 in Town.',
+    'Moved “Dawn” to position 3 in Chapter 2 · Town.',
   );
 
   // Keyboard drag: lift Dawn, one step back, drop.
@@ -118,5 +118,44 @@ test('reorder by touch at 390 px, with no sideways scroll', async ({ browser }) 
   await touch('touchEnd');
   await expect.poll(() => titles(page, 'River')).toEqual(['Mist', 'Dawn', 'Ford']);
   expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
+  await context.close();
+});
+
+test('a drop outside every group moves nothing', async ({ page }) => {
+  await bookWithChapters(page);
+  const h = (await page.getByRole('button', { name: 'Drag “Dawn”' }).boundingBox())!;
+  const top = (await page.getByRole('heading', { name: 'Corkboard', level: 2 }).boundingBox())!;
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(h.x + 20, h.y + 20, { steps: 4 });
+  await page.mouse.move(top.x + 10, top.y + top.height / 2, { steps: 12 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  expect(await titles(page, 'River')).toEqual(['Dawn', 'Mist', 'Ford']);
+  await expect(page.getByRole('status', { name: 'Corkboard changes' })).toHaveText('');
+});
+
+test('a touch drag held at the screen edge scrolls gently', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await bookWithChapters(page);
+  await page.getByRole('button', { name: 'Drag “Dawn”' }).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  const cdp = await context.newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x?: number, y?: number) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x!, y: y! }] });
+  const h = (await page.getByRole('button', { name: 'Drag “Dawn”' }).boundingBox())!;
+  const x = h.x + h.width / 2;
+  await touch('touchStart', x, h.y + h.height / 2);
+  await page.waitForTimeout(50);
+  for (let y = h.y + 30; y < 790; y += 40) {
+    await touch('touchMove', x, y);
+    await page.waitForTimeout(15);
+  }
+  const before = await page.evaluate(() => window.scrollY);
+  await touch('touchMove', x, 795);
+  await page.waitForTimeout(500);
+  const moved = (await page.evaluate(() => window.scrollY)) - before;
+  await touch('touchEnd');
+  expect(moved).toBeLessThan(400);
   await context.close();
 });

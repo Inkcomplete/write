@@ -2,9 +2,14 @@ import { useSortable } from '@dnd-kit/sortable';
 import { bookHref } from './router';
 import { formatWords } from './format';
 import { STATUS_LABELS } from './Inspector';
+import { UNTITLED_SCENE } from '../project/corkboard';
 import type { CorkScene } from '../project/corkboard';
 
+const reducedMotion = () =>
+  typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 export interface MoveChoice {
+  key: string;
   label: string;
   disabled?: boolean;
   run(): void;
@@ -18,17 +23,23 @@ export default function CorkCard({
   choices,
   onToggleMenu,
   onCloseMenu,
+  onDismissMenu,
 }: {
   projectId: string;
   scene: CorkScene;
   menuOpen: boolean;
   choices: MoveChoice[];
   onToggleMenu(): void;
+  /** Closes the menu and puts focus back on its button. */
   onCloseMenu(): void;
+  /** Closes the menu and leaves focus where it is going. */
+  onDismissMenu(): void;
 }) {
+  // An untitled scene is told apart by its number.
+  const name = scene.title === UNTITLED_SCENE ? `${UNTITLED_SCENE} ${scene.number}` : scene.title;
   const sort = useSortable({ id: scene.id });
   const style = sort.transform
-    ? { transform: `translate(${sort.transform.x}px, ${sort.transform.y}px)`, transition: sort.transition }
+    ? { transform: `translate(${sort.transform.x}px, ${sort.transform.y}px)`, transition: reducedMotion() ? undefined : sort.transition }
     : undefined;
   const cls = ['cork-card', sort.isDragging && 'dragging', sort.isOver && !sort.isDragging && 'drop-target']
     .filter(Boolean)
@@ -41,10 +52,11 @@ export default function CorkCard({
       className={cls}
       data-menu-root={scene.id}
       onKeyDown={(e) => {
-        if (menuOpen && e.key === 'Escape') {
+        if (!menuOpen) return;
+        if (e.key === 'Escape') {
           e.stopPropagation();
           onCloseMenu();
-        }
+        } else if (e.key === 'Tab') onDismissMenu();
       }}
     >
       <div className="cork-card-top">
@@ -53,6 +65,7 @@ export default function CorkCard({
       </div>
       <a className="cork-title" href={bookHref(projectId, scene.id)} data-card-link={scene.id}>
         {scene.title}
+        {name !== scene.title && <span className="sr-only">, scene {scene.number}</span>}
       </a>
       {scene.synopsis && <p className="cork-synopsis">{scene.synopsis}</p>}
       <p className="cork-meta">
@@ -64,7 +77,8 @@ export default function CorkCard({
           type="button"
           className="cork-handle"
           ref={sort.setActivatorNodeRef}
-          aria-label={`Drag “${scene.title}”`}
+          data-handle={scene.id}
+          aria-label={`Drag “${name}”`}
           {...sort.attributes}
           {...sort.listeners}
         >
@@ -73,8 +87,7 @@ export default function CorkCard({
         <button
           type="button"
           data-move={scene.id}
-          aria-label={`Move… ${scene.title}`}
-          aria-haspopup="true"
+          aria-label={`Move… ${name}`}
           aria-expanded={menuOpen}
           aria-controls={menuOpen ? menuId : undefined}
           onClick={onToggleMenu}
@@ -83,9 +96,9 @@ export default function CorkCard({
         </button>
       </div>
       {menuOpen && (
-        <div className="cork-menu" id={menuId} role="group" aria-label={`Move “${scene.title}”`}>
+        <div className="cork-menu" id={menuId} role="group" aria-label={`Move “${name}”`}>
           {choices.map((c) => (
-            <button key={c.label} type="button" disabled={c.disabled} onClick={c.run}>
+            <button key={c.key} type="button" disabled={c.disabled} onClick={c.run}>
               {c.label}
             </button>
           ))}

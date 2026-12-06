@@ -28,7 +28,13 @@ export interface CorkGroup {
 }
 
 export const NO_CHAPTER = 'No chapter';
-const UNTITLED_SCENE = 'Untitled scene';
+export const UNTITLED_SCENE = 'Untitled scene';
+
+/** The id dnd-kit gives a group's drop area. */
+export const groupKey = (g: CorkGroup) => `group:${g.folderId ?? 'root'}`;
+
+/** “Chapter 2 · The storm”: tells chapters with the same title apart. “No chapter” stays as it is. */
+export const groupLabel = (g: CorkGroup) => [g.label, g.title].filter(Boolean).join(' · ');
 
 type Folder = Extract<BinderNode, { type: 'folder' }>;
 
@@ -143,7 +149,29 @@ export function positionInGroup(
 ): { position: number; group: string } | null {
   for (const g of corkGroups(binder, index)) {
     const at = g.scenes.findIndex((sc) => sc.id === sceneId);
-    if (at >= 0) return { position: at + 1, group: g.title };
+    if (at >= 0) return { position: at + 1, group: groupLabel(g) };
   }
   return null;
+}
+
+/**
+ * Where a drag that ends over `overId` (a card, or a group's drop area) puts card `activeId`.
+ * Over a card in the same group below it, the card lands after it; over any other card, before it;
+ * over a group's blank area, at the end. Null when nothing is to move.
+ */
+export function dropFromOver(
+  groups: CorkGroup[],
+  activeId: string,
+  overId: string,
+): { groupFolderId: string | null; before: string | null } | null {
+  if (overId === activeId) return null;
+  const from = groups.find((g) => g.scenes.some((s) => s.id === activeId));
+  const to = overId.startsWith('group:')
+    ? groups.find((g) => groupKey(g) === overId)
+    : groups.find((g) => g.scenes.some((s) => s.id === overId));
+  if (!to) return null;
+  if (overId.startsWith('group:')) return { groupFolderId: to.folderId, before: null };
+  const overAt = to.scenes.findIndex((s) => s.id === overId);
+  const below = from === to && to.scenes.findIndex((s) => s.id === activeId) < overAt;
+  return { groupFolderId: to.folderId, before: below ? (to.scenes[overAt + 1]?.id ?? null) : overId };
 }

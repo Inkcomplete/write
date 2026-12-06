@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DndContext,
   KeyboardSensor,
@@ -14,17 +14,17 @@ import { SortableContext, rectSortingStrategy, sortableKeyboardCoordinates } fro
 import CorkCard from './CorkCard';
 import type { MoveChoice } from './CorkCard';
 import { useProject } from './useProject';
-import { corkGroups, dropTarget, groupHeading, positionInGroup } from '../project/corkboard';
+import { corkGroups, dropFromOver, dropTarget, groupHeading, groupKey, groupLabel, positionInGroup } from '../project/corkboard';
 import type { CorkGroup } from '../project/corkboard';
-import { findNode, moveNode } from '../project/binder';
+import { findNode } from '../project/binder';
 import type { BinderNode } from '../project/types';
 import type { SceneIndexEntry } from '../store/projectStore';
-
-const groupKey = (g: CorkGroup) => `group:${g.folderId ?? 'root'}`;
 
 /** Cards win over the group behind them; the keyboard has no pointer, so it falls back to the nearest. */
 const collide: CollisionDetection = (args) => {
   const hits = pointerWithin(args);
+  // A pointer that is over no group drops nowhere; only the keyboard, which has no pointer, takes the nearest.
+  if (args.pointerCoordinates && !hits.length) return [];
   const found = hits.length ? hits : closestCenter(args);
   const cards = found.filter((h) => !String(h.id).startsWith('group:'));
   return cards.length ? cards : found;
@@ -50,7 +50,7 @@ export default function Corkboard({
   binder: BinderNode[];
   index: SceneIndexEntry[];
 }) {
-  const groups = corkGroups(binder, index);
+  const groups = useMemo(() => corkGroups(binder, index), [binder, index]);
   const [menu, setMenu] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const root = useRef<HTMLElement>(null);
@@ -84,48 +84,57 @@ export default function Corkboard({
 
   const titleOf = (id: string) => groups.flatMap((g) => g.scenes).find((s) => s.id === id)?.title ?? 'Untitled scene';
 
-  /** The one move path: the binder's own move action (which also asks for a sync). */
-  const place = (id: string, target: { parentId: string | null; index: number }): boolean => {
+  /**
+   * The one move path: the store's own binder move (which also asks for a sync). The place is worked
+   * out at the time of the write. `focus` is where focus goes afterwards: the card's Move… button
+   * after the menu, its drag handle after a drag.
+   */
+  const place = async (
+    id: string,
+    to: { groupFolderId: string | null; before: string | null },
+    focus: 'move' | 'handle',
+  ) => {
+    const target = dropTarget(binder, id, to.groupFolderId, to.before);
     const here = findNode(binder, id);
-    if (!here || (here.parentId === target.parentId && here.index === target.index)) return false;
-    const where = positionInGroup(moveNode(binder, id, target.parentId, target.index), index, id);
-    pendingFocus.current = { selector: `[data-move="${id}"]`, after: binder };
-    void actions().move(id, target.parentId, target.index);
-    if (where) setAnnouncement(`Moved “${titleOf(id)}” to position ${where.position} in ${where.group}.`);
-    return true;
+    const name = titleOf(id);
+    const selector = focus === 'move' ? `[data-move="${id}"]` : `[data-handle="${id}"]`;
+    if (here && here.parentId === target.parentId && here.index === target.index) {
+      setAnnouncement(`“${name}” stays where it is.`);
+      root.current?.querySelector<HTMLElement>(selector)?.focus();
+      return;
+    }
+    pendingFocus.current = { selector, after: binder };
+    if (!(await actions().placeScene(id, to.groupFolderId, to.before))) {
+      pendingFocus.current = null; // a failed move must not pull focus later
+      return;
+    }
+    const { manifest, index: rows } = useProject.getState();
+    const where = manifest && positionInGroup(manifest.binder, rows, id);
+    if (where) setAnnouncement(`Moved “${name}” to position ${where.position} in ${where.group}.`);
   };
 
   const choicesFor = (g: CorkGroup, at: number): MoveChoice[] => {
     const scene = g.scenes[at]!;
     const run = (to: CorkGroup, before: string | null) => () => {
       setMenu(null);
-      if (!place(scene.id, dropTarget(binder, scene.id, to.folderId, before))) {
-        root.current?.querySelector<HTMLElement>(`[data-move="${scene.id}"]`)?.focus();
-      }
+      void place(scene.id, { groupFolderId: to.folderId, before }, 'move');
     };
+    const others = groups.filter((o) => o !== g);
     return [
-      { label: 'Move up', disabled: at === 0, run: run(g, g.scenes[at - 1]?.id ?? null) },
-      { label: 'Move down', disabled: at === g.scenes.length - 1, run: run(g, g.scenes[at + 2]?.id ?? null) },
-      ...groups.filter((o) => o !== g).map((o) => ({ label: `Move to ${o.title}`, run: run(o, null) })),
+      { key: 'up', label: 'Move up', disabled: at === 0, run: run(g, g.scenes[at - 1]?.id ?? null) },
+      { key: 'down', label: 'Move down', disabled: at === g.scenes.length - 1, run: run(g, g.scenes[at + 2]?.id ?? null) },
+      ...others.map((o) => ({ key: groupKey(o), label: `Move to ${groupLabel(o)}`, run: run(o, null) })),
+      // Nothing sits loose, so there is no “No chapter” group yet: this makes one.
+      ...(g.folderId !== null && !groups.some((o) => o.folderId === null)
+        ? [{ key: 'root', label: 'Move to No chapter', run: run({ ...g, folderId: null }, null) }]
+        : []),
     ];
   };
 
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over) return;
-    const id = String(active.id);
-    const overId = String(over.id);
-    const from = groups.find((g) => g.scenes.some((s) => s.id === id));
-    const to = overId.startsWith('group:')
-      ? groups.find((g) => groupKey(g) === overId)
-      : groups.find((g) => g.scenes.some((s) => s.id === overId));
-    if (!to || overId === id) return;
-    let before: string | null = null;
-    if (!overId.startsWith('group:')) {
-      const overAt = to.scenes.findIndex((s) => s.id === overId);
-      const sameBelow = from === to && to.scenes.findIndex((s) => s.id === id) < overAt;
-      before = sameBelow ? (to.scenes[overAt + 1]?.id ?? null) : overId;
-    }
-    place(id, dropTarget(binder, id, to.folderId, before));
+    const to = dropFromOver(groups, String(active.id), String(over.id));
+    if (to) void place(String(active.id), to, 'handle');
   };
 
   const announcements: Announcements = {
@@ -135,18 +144,20 @@ export default function Corkboard({
       const overId = String(over.id);
       if (overId === String(active.id)) return undefined;
       const g = groups.find((x) => groupKey(x) === overId || x.scenes.some((s) => s.id === overId));
-      return overId.startsWith('group:') ? `Over ${g?.title}.` : `Over “${titleOf(overId)}” in ${g?.title}.`;
+      const where = g ? groupLabel(g) : '';
+      return overId.startsWith('group:') ? `Over ${where}.` : `Over “${titleOf(overId)}” in ${where}.`;
     },
     onDragEnd: () => undefined, // place() says where the card landed
     onDragCancel: ({ active }) => `Cancelled. “${titleOf(String(active.id))}” has not moved.`,
   };
 
   const addScene = async () => {
-    const parent = groups.length ? groups[groups.length - 1]!.folderId : null;
+    const last = groups[groups.length - 1];
+    const parent = last ? last.folderId : null;
     const id = await actions().addScene(parent);
     if (!id) return;
     pendingFocus.current = { selector: `[data-card-link="${id}"]`, after: null };
-    setAnnouncement(`Added a scene to ${groups.length ? groups[groups.length - 1]!.title : 'the book'}.`);
+    setAnnouncement(parent === null ? 'Added a scene at the top level.' : `Added a scene to ${groupLabel(last!)}.`);
   };
 
   const empty = groups.every((g) => g.scenes.length === 0);
@@ -166,6 +177,7 @@ export default function Corkboard({
       <DndContext
         sensors={sensors}
         collisionDetection={collide}
+        autoScroll={{ acceleration: 3, interval: 10, threshold: { x: 0, y: 0.1 } }}
         onDragEnd={onDragEnd}
         accessibility={{
           announcements,
@@ -179,7 +191,7 @@ export default function Corkboard({
           <Group key={groupKey(g)} group={g} heading={groupHeading(g)}>
             <SortableContext items={g.scenes.map((s) => s.id)} strategy={rectSortingStrategy}>
               {g.scenes.length === 0 && <p className="cork-empty-group">No scenes here yet.</p>}
-              <ul className="cork-grid">
+              {g.scenes.length > 0 && <ul className="cork-grid">
                 {g.scenes.map((s, at) => (
                   <CorkCard
                     key={s.id}
@@ -188,13 +200,14 @@ export default function Corkboard({
                     menuOpen={menu === s.id}
                     choices={choicesFor(g, at)}
                     onToggleMenu={() => setMenu((m) => (m === s.id ? null : s.id))}
+                    onDismissMenu={() => setMenu(null)}
                     onCloseMenu={() => {
                       setMenu(null);
                       root.current?.querySelector<HTMLElement>(`[data-move="${s.id}"]`)?.focus();
                     }}
                   />
                 ))}
-              </ul>
+              </ul>}
             </SortableContext>
           </Group>
         ))}

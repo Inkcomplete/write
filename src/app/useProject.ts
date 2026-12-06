@@ -3,6 +3,7 @@ import { getStore } from './store';
 import { NotFoundError, StorageUnavailableError } from '../store/projectStore';
 import type { SceneIndexEntry } from '../store/projectStore';
 import { findNode, moveNode } from '../project/binder';
+import { dropTarget } from '../project/corkboard';
 import type { BibleMeta, BibleType, BinderNode, FolderLevel, Manifest, SceneMeta } from '../project/types';
 import { defaultEntryTitle } from './bibleLabels';
 import { requestSync } from '../sync/syncScheduler';
@@ -67,6 +68,12 @@ export interface ProjectState {
   addFolder(parentId: string | null, level: FolderLevel): Promise<string | null>;
   renameFolder(id: string, title: string): Promise<void>;
   move(id: string, parentId: string | null, index: number): Promise<void>;
+  /**
+   * The corkboard's move: as `move`, but the place is worked out from the binder as it is when the
+   * write happens (before scene `beforeSceneId`, or the end of the group), not from an index read
+   * earlier. Resolves false when the write failed.
+   */
+  placeScene(id: string, groupFolderId: string | null, beforeSceneId: string | null): Promise<boolean>;
   trash(id: string): Promise<void>;
   /**
    * Writes a scene into `projectId` (default: the loaded project). Resolves
@@ -345,6 +352,22 @@ export const useProject = create<ProjectState>()((set, get) => {
         changed();
         await refresh(projectId);
       });
+    },
+
+    async placeScene(id, groupFolderId, beforeSceneId) {
+      const done = await guard(async () => {
+        const projectId = pid();
+        await getStore().updateBinder(projectId, (binder) => {
+          const target = dropTarget(binder, id, groupFolderId, beforeSceneId);
+          const here = findNode(binder, id);
+          if (!here || (here.parentId === target.parentId && here.index === target.index)) return binder;
+          return moveNode(binder, id, target.parentId, target.index);
+        });
+        changed();
+        await refresh(projectId);
+        return true;
+      });
+      return done === true;
     },
 
     async trash(id) {

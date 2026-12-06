@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BinderNode } from './types';
 import type { SceneIndexEntry } from '../store/projectStore';
-import { corkGroups, dropTarget, groupHeading, positionInGroup } from './corkboard';
+import { corkGroups, dropFromOver, dropTarget, groupHeading, groupKey, groupLabel, positionInGroup } from './corkboard';
 import { formatSceneNumber, moveNode, sceneIds } from './binder';
 
 const s = (id: string): BinderNode => ({ id, type: 'scene' });
@@ -150,8 +150,51 @@ describe('dropTarget', () => {
 
 describe('positionInGroup', () => {
   it('gives the group and the 1-based place of a scene', () => {
-    expect(positionInGroup(make(), index, 's4')).toEqual({ position: 2, group: 'A1' });
+    expect(positionInGroup(make(), index, 's4')).toEqual({ position: 2, group: 'Act 1 · A1' });
     expect(positionInGroup(make(), index, 's5')).toEqual({ position: 2, group: 'No chapter' });
     expect(positionInGroup(make(), index, 'nope')).toBeNull();
+  });
+});
+
+describe('groupLabel', () => {
+  it('adds the level and number so same-titled chapters differ', () => {
+    const g = corkGroups([f('x', 'chapter', [s('a')]), f('y', 'chapter', [s('b')])].map((n) => ({ ...n, title: 'Untitled chapter' }) as BinderNode), [entry('a'), entry('b')]);
+    expect(g.map(groupLabel)).toEqual(['Chapter 1 · Untitled chapter', 'Chapter 2 · Untitled chapter']);
+    expect(groupLabel(corkGroups(make(), index)[0]!)).toBe('No chapter');
+  });
+});
+
+describe('dropFromOver', () => {
+  const g = corkGroups(make(), index);
+  const key = (id: string) => groupKey(g.find((x) => x.folderId === id)!);
+  it('over a card above in the same group: before it', () => {
+    expect(dropFromOver(g, 's2', 's1')).toEqual({ groupFolderId: 'c1', before: 's1' });
+  });
+  it('over a card below in the same group: after it', () => {
+    expect(dropFromOver(g, 's1', 's2')).toEqual({ groupFolderId: 'c1', before: null });
+    expect(dropFromOver(g, 's3', 's4')).toEqual({ groupFolderId: 'a1', before: null });
+    expect(dropFromOver(g, 's0', 's5')).toEqual({ groupFolderId: null, before: null });
+  });
+  it('over a card in another group: before it', () => {
+    expect(dropFromOver(g, 's1', 's3')).toEqual({ groupFolderId: 'a1', before: 's3' });
+    expect(dropFromOver(g, 's1', 's5')).toEqual({ groupFolderId: null, before: 's5' });
+  });
+  it('over a group’s blank area: at its end, including an empty group', () => {
+    expect(dropFromOver(g, 's1', key('a1'))).toEqual({ groupFolderId: 'a1', before: null });
+    expect(dropFromOver(g, 's1', key('c3'))).toEqual({ groupFolderId: 'c3', before: null });
+  });
+  it('moves nothing over itself or over something unknown', () => {
+    expect(dropFromOver(g, 's1', 's1')).toBeNull();
+    expect(dropFromOver(g, 's1', 'nope')).toBeNull();
+    expect(dropFromOver(g, 's1', 'group:gone')).toBeNull();
+  });
+  it('lands the same as the tree says, across every pair', () => {
+    const ids = g.flatMap((x) => x.scenes.map((sc) => sc.id));
+    for (const a of ids) for (const o of [...ids, ...g.map(groupKey)]) {
+      const d = dropFromOver(g, a, o);
+      if (!d) continue;
+      const t = dropTarget(make(), a, d.groupFolderId, d.before);
+      expect(sceneIds(moveNode(make(), a, t.parentId, t.index)).sort()).toEqual([...ids].sort());
+    }
   });
 });
