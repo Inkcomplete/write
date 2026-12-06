@@ -1,8 +1,8 @@
 // The script editor's safety net (step 5, Task 4A review I3). Random sessions drive the real editor —
 // typing (through the editor's own text-input handler), Enter, Shift+Enter, Backspace, Delete, Tab,
 // Shift+Tab, the Line type picker, selections across lines then typing or deleting, cut, paste, drop,
-// select-all and delete, undo and redo, and opening and closing a construct — and after every step
-// check the rulings' principles:
+// select-all and delete, undo and redo, opening and closing a construct, and copy or cut then paste
+// back — and after every step check the rulings' principles:
 // - P1: the test keeps its own record of what every line should hold — the text before the step plus
 //   what was typed, pasted or dropped — and every line must still spell it. The only difference
 //   allowed is a forcing mark that the saved line carries but the screen does not show (or the other
@@ -10,6 +10,9 @@
 // - P2: the screen is what a reload of the saved text shows, and nothing is left to settle;
 // - P3: an edit and its inverse (a character typed then deleted, a character changed and changed back,
 //   a construct opened and closed) give back the exact bytes, with every line's type as before.
+// - P5: copied text is, in other apps, each line selected in part as its selected visible characters
+//   and each line selected whole as its saved bytes; pasted back here (whole or partial lines, with or
+//   without marks) it shows exactly the selected visible characters: no mark shows as text.
 // Test-only (this folder is left out of the path-literal scan); ScriptEditor.property.test.tsx runs it.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -116,6 +119,34 @@ export function cut(view: EditorView): string {
   return copied;
 }
 
+/** Copy or cut as the browser does it: every type the editor puts on the clipboard (text/plain is what other apps get). */
+export function clipboard(view: EditorView, kind: 'copy' | 'cut'): Record<string, string> {
+  const store: Record<string, string> = {};
+  const event = new Event(kind, { bubbles: true, cancelable: true }) as ClipboardEvent;
+  Object.defineProperty(event, 'clipboardData', {
+    value: {
+      clearData: () => Object.keys(store).forEach((k) => delete store[k]),
+      setData: (t: string, v: string) => void (store[t] = v),
+      getData: (t: string) => store[t] ?? '',
+    },
+  });
+  act(() => {
+    view.dom.dispatchEvent(event);
+  });
+  return store;
+}
+
+/** Pastes a clipboard (what copy or cut left on it) at the selection, through the browser's paste event. */
+export function pasteClipboard(view: EditorView, store: Record<string, string>) {
+  const event = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+  Object.defineProperty(event, 'clipboardData', {
+    value: { getData: (t: string) => store[t] ?? '', types: Object.keys(store), files: [], items: [] },
+  });
+  act(() => {
+    view.dom.dispatchEvent(event);
+  });
+}
+
 const FIXTURES = join(process.cwd(), 'src/screenplay/fixtures');
 const fixtures = readdirSync(FIXTURES)
   .filter((f) => f.endsWith('.fountain'))
@@ -142,16 +173,20 @@ const unmark = (b: string) => {
 /** Tab and the picker change letter case and a parenthetical's brackets (D4), nothing else. */
 const loosely = (s: string) => s.toUpperCase().replace(/[()]/g, '');
 
+/** The forcing-mark characters. */
+const MARKS = '!@.><';
+const count = (s: string, c: string) => s.split(c).length - 1;
+
 /**
  * Whether `got` is `want` with only forcing-mark characters added: a mark the line was read with can
  * show once the line reads differently (an edit before it), which loses nothing.
  */
 function withMarks(want: string, got: string): boolean {
   // can[i][j]: want[i..] matches got[j..]
-  let next = Array.from({ length: got.length + 1 }, (_, j) => /^[!@.><]*$/.test(got.slice(j)));
+  let next = Array.from({ length: got.length + 1 }, (_, j) => [...got.slice(j)].every((c) => MARKS.includes(c)));
   for (let i = want.length - 1; i >= 0; i--) {
     const row: boolean[] = new Array(got.length + 1).fill(false);
-    for (let j = got.length - 1; j >= 0; j--) row[j] = (got[j] === want[i] && next[j + 1]!) || ('!@.><'.includes(got[j]!) && row[j + 1]!);
+    for (let j = got.length - 1; j >= 0; j--) row[j] = (got[j] === want[i] && next[j + 1]!) || (MARKS.includes(got[j]!) && row[j + 1]!);
     next = row;
   }
   return next[0]!;
@@ -194,6 +229,14 @@ function joinInserted(before: string, inserted: string, after: string): string[]
   if (parts.length === 1) return [before + parts[0] + after];
   const middle = parts.slice(1, -1).filter((p) => !BLANK(p));
   return [before + parts[0], ...middle, parts[parts.length - 1] + after];
+}
+
+/** The lines after pasting the editor's own copied pieces (one per copied line) at a caret: the first and last join the text there. */
+function pastedBack(lines: string[], [i, o]: Pos, pieces: string[]): string[] {
+  const head = lines[i]!.slice(0, o);
+  const tail = lines[i]!.slice(o);
+  const joined = pieces.length === 1 ? [head + pieces[0] + tail] : [head + pieces[0], ...pieces.slice(1, -1), pieces[pieces.length - 1] + tail];
+  return [...lines.slice(0, i), ...joined, ...lines.slice(i + 1)];
 }
 
 /** Line i joined with the line after it. */
@@ -293,10 +336,12 @@ export async function runSessions(sessions: number, seed: number, replay?: Repla
       const kind = pick([
         'type', 'type', 'type', 'selectType', 'enter', 'shiftEnter', 'backspaceStart', 'deleteEnd', 'backspaceMid', 'tab', 'shiftTab',
         'picker', 'selectDelete', 'cut', 'paste', 'paste', 'pasteOver', 'drop', 'selectAllDelete', 'undo', 'redo',
-        'pairType', 'pairChange', 'pairConstruct',
+        'pairType', 'pairChange', 'pairConstruct', 'copyBack', 'cutBack',
       ]);
       let step: Step = { kind, want: null };
       let pair: string | null = null;
+      /** Problems a step found along the way (copy and cut, then paste back). */
+      let extra: string[] = [];
       let inverse = kind.startsWith('pair');
       if (kind === 'type') {
         const at = somewhere(editor);
@@ -371,6 +416,64 @@ export async function runSessions(sessions: number, seed: number, replay?: Repla
         else drop(view, w);
         step = { kind, want: replaced(before, at, at, w) };
         log.push([kind, at, w]);
+      } else if (kind === 'copyBack' || kind === 'cutBack') {
+        // P5: copy or cut, then paste back somewhere. Other apps get, for each line selected in part,
+        // its selected visible characters, and for each line selected whole its saved bytes; a paste
+        // back here gives exactly the selected visible characters, with no mark showing as text.
+        const [a, b] = range(editor);
+        if (a[0] === b[0] && a[1] === b[1]) continue;
+        const saved = savedLines(editor.state.doc);
+        const pieces: string[] = [];
+        const plain: string[] = [];
+        for (let i = a[0]; i <= b[0]; i++) {
+          const text = before[i]!;
+          const from = i === a[0] ? a[1] : 0;
+          const to = i === b[0] ? b[1] : text.length;
+          const whole = from === 0 && to === text.length && (text !== '' || (i !== a[0] && i !== b[0]));
+          if (whole && text === '') continue; // an empty line writes nothing
+          pieces.push(text.slice(from, to));
+          plain.push(whole ? (saved[i] ?? text) : text.slice(from, to));
+        }
+        select(editor, a, b);
+        const clip = clipboard(view, kind === 'cutBack' ? 'cut' : 'copy');
+        const problems: string[] = [];
+        // (compared without blank lines: the gaps between lines hold them too)
+        const solid = (ps: string[]) => ps.filter((p) => !/^[ \t]*$/.test(p));
+        if (JSON.stringify(solid((clip['text/plain'] ?? '').split(EOLS))) !== JSON.stringify(solid(plain)))
+          problems.push(`P5: the plain text copied is ${JSON.stringify(clip['text/plain'])}; its lines should be ${JSON.stringify(plain)}`);
+        if (kind === 'cutBack') problems.push(...check({ kind, want: replaced(before, a, b, null) }));
+        // (what the lines show now: the cut can change how a line next to it reads, as any edit can)
+        const mid = texts(editor);
+        const at = somewhere(editor);
+        const ownBytes = bytes(editor)[at[0]]!;
+        // now and then the clipboard goes through another app, which keeps only the plain text
+        const outside = r() < 0.25;
+        select(editor, at);
+        pasteClipboard(view, outside ? { 'text/plain': clip['text/plain'] ?? '' } : clip);
+        log.push([kind, a, b, at, outside]);
+        const want = outside ? replaced(mid, at, at, clip['text/plain'] ?? '') : pastedBack(mid, at, pieces);
+        step = { kind, want };
+        if (!outside && want.length === texts(editor).length) {
+          const shownNow = texts(editor);
+          const bytesNow = bytes(editor);
+          for (let k = at[0]; k < at[0] + pieces.length; k++) {
+            const w = want[k]!;
+            // Only mark characters the line the paste went into already had in its bytes may be added (that line's own
+            // marks can show once the paste changes how it reads, as for any edit; P1), with a centred line's outer spaces.
+            const ownMarksOnly = (x: string) =>
+              [x, x.replace(/^[ \t]+|[ \t]+$/g, '')].some(
+                (y) => withMarks(w, y) && [...MARKS].every((m) => count(y, m) - count(w, m) <= count(ownBytes, m)),
+              );
+            const edge = k === at[0] || k === at[0] + pieces.length - 1;
+            const ok =
+              shownNow[k] === w ||
+              (edge && ownMarksOnly(shownNow[k]!)) ||
+              // a mark character of the writer's own text that Fountain reads as the line's mark (it stays in the bytes)
+              ((bytesNow[k] === w || (edge && ownMarksOnly(bytesNow[k]!))) && unmark(bytesNow[k]!) === shownNow[k]);
+            if (!ok) problems.push(`P5: line ${k} should show ${JSON.stringify(w)}; shows ${JSON.stringify(shownNow[k])}, saved ${JSON.stringify(bytesNow[k])}`);
+          }
+        }
+        extra = problems;
       } else if (kind === 'selectAllDelete') {
         act(() => {
           view.dispatch(view.state.tr.setSelection(new AllSelection(view.state.doc)));
@@ -434,6 +537,7 @@ export async function runSessions(sessions: number, seed: number, replay?: Repla
       replay?.trace?.(op, log[log.length - 1], editor);
       const problems = check(step);
       if (pair) problems.unshift(`between the two edits: ${pair}`);
+      problems.push(...extra);
       if (pair === null && inverse) {
         if (docText(editor.state.doc) !== beforeText) problems.push('P3: the edit and its inverse did not give back the bytes');
         if (JSON.stringify(fileTypes()) !== JSON.stringify(beforeTypes)) problems.push('P3: the edit and its inverse did not give back the types');

@@ -585,6 +585,14 @@ describe('ScriptEditor: paste and drop keep every character (review I1)', () => 
     expect(onChange).toHaveBeenLastCalledWith('Rain\nfoo falls.\n');
   });
 
+  it('a line between that starts with U+FEFF keeps it as text (only the very start of a file holds a byte order mark)', async () => {
+    const { editor, box, onChange } = await setup('Rain.\n');
+    caret(editor, 0);
+    paste(editor, ' falls.\n\uFEFF\n\uFEFFWind.\nSun.');
+    expect(shown(box).map(([, t]) => t)).toEqual(['Rain. falls.', '\uFEFF', '\uFEFFWind.', 'Sun.']);
+    expect(onChange).toHaveBeenLastCalledWith('Rain. falls.\n\uFEFF\n\uFEFFWind.\nSun.\n');
+  });
+
   it('dropped text goes in as a paste does', async () => {
     const { editor, box, onChange } = await setup('BOB\nHello \n');
     caret(editor, 1);
@@ -683,5 +691,142 @@ describe('ScriptEditor: keys and selections (review I2, M2, M7)', () => {
     typeIn(editor, 'EXT. B');
     expect(shown(box)).toEqual([['scene', 'EXT. B']]);
     expect(onChange).toHaveBeenLastCalledWith('﻿EXT. B\n');
+  });
+});
+
+/** The clipboard as copy or cut leaves it: every type the editor wrote (text/plain is what other apps paste). */
+function clipboard(editor: Editor, kind: 'copy' | 'cut'): Record<string, string> {
+  const store: Record<string, string> = {};
+  const event = new Event(kind, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'clipboardData', {
+    value: {
+      clearData: () => Object.keys(store).forEach((k) => delete store[k]),
+      setData: (t: string, v: string) => void (store[t] = v),
+      getData: (t: string) => store[t] ?? '',
+    },
+  });
+  act(() => void editor.view.dom.dispatchEvent(event));
+  return store;
+}
+
+/** Pastes a clipboard (everything copy or cut wrote) at the selection, as the browser does. */
+function pasteClipboard(editor: Editor, store: Record<string, string>) {
+  const event = new Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'clipboardData', {
+    value: { getData: (t: string) => store[t] ?? '', types: Object.keys(store), files: [], items: [] },
+  });
+  act(() => void editor.view.dom.dispatchEvent(event));
+}
+
+describe('ScriptEditor: copy, cut and paste inside the editor add no mark (review N2, ruling P5)', () => {
+  it('cut on-screen "NOISE" / "mo" from "!LOUD NOISE" / "more", pasted after "H" in "Hi.": no "!" comes with it', async () => {
+    const { editor, box, onChange } = await setup('INT. A - DAY\n\n!LOUD NOISE\nmore\n\n@BOB\nHi.\n');
+    selectLines(editor, 1, 5, 2, 2);
+    const clip = clipboard(editor, 'cut');
+    expect(clip['text/plain']).toBe('NOISE\nmo');
+    expect(shown(box).map(([, t]) => t)).toEqual(['INT. A - DAY', 'LOUD re', 'BOB', 'Hi.']);
+    caret(editor, 3, 1);
+    pasteClipboard(editor, clip);
+    expect(shown(box)).toEqual([['scene', 'INT. A - DAY'], ['action', 'LOUD re'], ['character', 'BOB'], ['dialogue', 'HNOISE'], ['dialogue', 'moi.']]);
+    expect(onChange).toHaveBeenLastCalledWith('INT. A - DAY\n\n!LOUD re\n\n@BOB\nHNOISE\nmoi.\n');
+  });
+
+  it('copy (not only cut) of the same selection pastes the same visible text and leaves the original as it was', async () => {
+    const { editor, box, onChange } = await setup('INT. A - DAY\n\n!LOUD NOISE\nmore\n\n@BOB\nHi.\n');
+    selectLines(editor, 1, 5, 2, 2);
+    const clip = clipboard(editor, 'copy');
+    expect(clip['text/plain']).toBe('NOISE\nmo');
+    caret(editor, 4, 1);
+    pasteClipboard(editor, clip);
+    expect(shown(box).map(([, t]) => t)).toEqual(['INT. A - DAY', 'LOUD NOISE', 'more', 'BOB', 'HNOISE', 'moi.']);
+    expect(onChange).toHaveBeenLastCalledWith('INT. A - DAY\n\n!LOUD NOISE\nmore\n\n@BOB\nHNOISE\nmoi.\n');
+  });
+
+  it('"in." to "BO" across a character line, cut and pasted into a line: no "@" shows', async () => {
+    const { editor, box, onChange } = await setup('INT. A - DAY\n\nRain.\n\n@BOB\nHi.\n\nShe goes.\n');
+    selectLines(editor, 1, 2, 2, 2);
+    const clip = clipboard(editor, 'cut');
+    expect(clip['text/plain']).toBe('in.\n\nBO');
+    caret(editor, 3, 3);
+    pasteClipboard(editor, clip);
+    const texts = shown(box).map(([, t]) => t);
+    expect(texts).toEqual(['INT. A - DAY', 'RaB', 'Hi.', 'Shein.', 'BO goes.']);
+    expect(onChange.mock.lastCall![0]).not.toContain('@');
+  });
+
+  it('a whole line that carries a mark ("@mara") copies as its bytes; pasted onto the end of "Rain." it joins as "mara"', async () => {
+    const { editor, box, onChange } = await setup('INT. A - DAY\n\nRain.\n\n@mara\nHi.\n');
+    selectLines(editor, 2, 0, 2, 4);
+    const clip = clipboard(editor, 'copy');
+    expect(clip['text/plain']).toBe('@mara'); // what another app gets: the line keeps its type there
+    caret(editor, 1);
+    pasteClipboard(editor, clip);
+    expect(shown(box)[1]).toEqual(['action', 'Rain.mara']);
+    expect(onChange).toHaveBeenLastCalledWith('INT. A - DAY\n\nRain.mara\n\n@mara\nHi.\n');
+  });
+
+  it('a chosen lowercase name, written "@mara", copied whole and pasted onto the end of "Rain.", joins as "mara"', async () => {
+    const { editor, box, onChange } = await setup('INT. A - DAY\n\nRain.\n');
+    caret(editor, 1);
+    press(box, 'Enter');
+    press(box, 'Tab');
+    typeIn(editor, 'mara');
+    press(box, 'Enter');
+    typeIn(editor, 'Hi.');
+    expect(onChange).toHaveBeenLastCalledWith('INT. A - DAY\n\nRain.\n\n@mara\nHi.\n');
+    selectLines(editor, 2, 0, 2, 4);
+    const clip = clipboard(editor, 'copy');
+    expect(clip['text/plain']).toBe('@mara');
+    caret(editor, 1);
+    pasteClipboard(editor, clip);
+    expect(shown(box)[1]).toEqual(['action', 'Rain.mara']);
+    expect(onChange).toHaveBeenLastCalledWith('INT. A - DAY\n\nRain.mara\n\n@mara\nHi.\n');
+  });
+
+  it('a whole forced line ("!LOUD NOISE") and part of the next, pasted into a line, join as visible text only', async () => {
+    const { editor, box, onChange } = await setup('INT. A - DAY\n\n!LOUD NOISE\nmore\n\n@BOB\nHi.\n');
+    selectLines(editor, 1, 0, 2, 2);
+    const clip = clipboard(editor, 'copy');
+    expect(clip['text/plain']).toBe('!LOUD NOISE\nmo');
+    caret(editor, 4, 1);
+    pasteClipboard(editor, clip);
+    expect(shown(box).slice(4)).toEqual([['dialogue', 'HLOUD NOISE'], ['dialogue', 'moi.']]);
+    expect(onChange).toHaveBeenLastCalledWith('INT. A - DAY\n\n!LOUD NOISE\nmore\n\n@BOB\nHLOUD NOISE\nmoi.\n');
+  });
+
+  it('a selection covering whole lines exactly copies their bytes and pastes them on a new line with their types', async () => {
+    const { editor, box, onChange } = await setup('INT. A - DAY\n\nRain.\n\n@mara\nHi.\n\nEXT. B - DAY\n');
+    selectLines(editor, 2, 0, 3, 3);
+    const clip = clipboard(editor, 'copy');
+    expect(clip['text/plain']).toBe('@mara\nHi.');
+    caret(editor, 4);
+    press(box, 'Enter');
+    pasteClipboard(editor, clip);
+    expect(shown(box).slice(4)).toEqual([['scene', 'EXT. B - DAY'], ['character', 'mara'], ['dialogue', 'Hi.']]);
+    expect(onChange).toHaveBeenLastCalledWith('INT. A - DAY\n\nRain.\n\n@mara\nHi.\n\nEXT. B - DAY\n\n@mara\nHi.\n');
+    // pasted again onto the end of "Rain.": the first line joins it as visible text; "Hi." stands alone
+    caret(editor, 1);
+    pasteClipboard(editor, clip);
+    expect(shown(box).slice(1, 3)).toEqual([['action', 'Rain.mara'], ['action', 'Hi.']]);
+    expect(onChange).toHaveBeenLastCalledWith('INT. A - DAY\n\nRain.mara\nHi.\n\n@mara\nHi.\n\nEXT. B - DAY\n\n@mara\nHi.\n');
+  });
+
+  it('a partial selection inside one line copies only its visible characters, and pastes them as they are', async () => {
+    const { editor, box, onChange } = await setup('INT. A - DAY\n\n!LOUD NOISE\n\n@BOB\nHi.\n');
+    selectLines(editor, 1, 0, 1, 4);
+    const clip = clipboard(editor, 'copy');
+    expect(clip['text/plain']).toBe('LOUD');
+    caret(editor, 3, 1);
+    pasteClipboard(editor, clip);
+    expect(shown(box)[3]).toEqual(['dialogue', 'HLOUDi.']);
+    expect(onChange).toHaveBeenLastCalledWith('INT. A - DAY\n\n!LOUD NOISE\n\n@BOB\nHLOUDi.\n');
+  });
+
+  it('the same text pasted from another app (plain text only) keeps every character, as before (P1)', async () => {
+    const { editor, box, onChange } = await setup('INT. A - DAY\n\nRain.\n\n@mara\nHi.\n');
+    caret(editor, 1);
+    pasteClipboard(editor, { 'text/plain': '@mara' });
+    expect(shown(box)[1]).toEqual(['action', 'Rain.@mara']);
+    expect(onChange).toHaveBeenLastCalledWith('INT. A - DAY\n\nRain.@mara\n\n@mara\nHi.\n');
   });
 });

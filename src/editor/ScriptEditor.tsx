@@ -5,19 +5,22 @@ import Text from '@tiptap/extension-text';
 import History from '@tiptap/extension-history';
 import Placeholder from '@tiptap/extension-placeholder';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
+import type { EditorView } from '@tiptap/pm/view';
 import type { LineType } from '../screenplay/fountain';
 import { TYPE_LABELS } from '../screenplay/lineTypes';
 import {
   blankLineTransaction,
   caretLineType,
-  copiedText,
+  copiedLines,
   deleteTransaction,
   docEnding,
   docText,
   enterTransaction,
   insertLines,
   lineTypes,
+  ownPasted,
   pastedLines,
+  readCopied,
   scriptContent,
   setTypeTransaction,
   settleTransaction,
@@ -88,12 +91,46 @@ const Line = Node.create({
 
 const scriptKey = new PluginKey('scriptLines');
 
+/** The HTML attribute that carries the editor's own copy (copiedLines) on the clipboard. */
+const COPY_ATTR = 'data-script-copy';
+
+/**
+ * Copy and cut (ruling P5): text/plain is what other apps get (copiedLines); text/html carries,
+ * beside the copied lines as HTML, the editor's own copy, so a paste back here gives the selected
+ * visible characters and, for whole lines, their types, and never shows a hidden mark as text.
+ */
+function writeClipboard(view: EditorView, event: ClipboardEvent): boolean {
+  const data = event.clipboardData;
+  if (!data || view.state.selection.empty) return false;
+  const copied = copiedLines(view.state);
+  const { dom } = view.serializeForClipboard(view.state.selection.content());
+  let holder = dom.firstElementChild;
+  if (!holder) {
+    holder = dom.ownerDocument.createElement('span');
+    dom.appendChild(holder);
+  }
+  holder.setAttribute(COPY_ATTR, JSON.stringify(copied));
+  event.preventDefault();
+  data.clearData();
+  data.setData('text/html', dom.innerHTML);
+  data.setData('text/plain', copied.text);
+  return true;
+}
+
+/** The editor's own copy on a clipboard whose plain text is `text`, or null for text from anywhere else. */
+function ownCopy(html: string, text: string) {
+  if (!html.includes(COPY_ATTR)) return null;
+  const json = new DOMParser().parseFromString(html, 'text/html').querySelector(`[${COPY_ATTR}]`)?.getAttribute(COPY_ATTR);
+  return json ? readCopied(json, text) : null;
+}
+
 /** Keys that are only held down with another (Shift before Shift+Tab): they neither disarm nor do anything. */
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn', 'OS']);
 
 /**
- * Tab, Shift+Tab, Enter, Shift+Enter, Backspace and Delete as Task 3 and F19 say; paste read as
- * Fountain; settle after every change. Escape then Tab leaves the editor (Tab is the browser's own
+ * Tab, Shift+Tab, Enter, Shift+Enter, Backspace and Delete as Task 3 and F19 say; copy and cut as
+ * ruling P5 says (writeClipboard); paste read as Fountain, or as the editor's own copy; settle
+ * after every change. Escape then Tab leaves the editor (Tab is the browser's own
  * again for that one key press), so keyboard users are never trapped.
  */
 const ScriptKeys = Extension.create({
@@ -146,26 +183,26 @@ const ScriptKeys = Extension.create({
               leaving = false;
               return false;
             },
+            copy(view, event) {
+              return writeClipboard(view, event as ClipboardEvent);
+            },
             cut(view, event) {
+              if (!writeClipboard(view, event as ClipboardEvent)) return false;
               // Cutting whole lines takes them out as Backspace does (the last line keeps its type).
-              const tr = deleteTransaction(view.state);
-              const data = (event as ClipboardEvent).clipboardData;
-              if (!tr || !data) return false;
-              const slice = view.state.selection.content();
-              event.preventDefault();
-              data.clearData();
-              data.setData('text/html', view.serializeForClipboard(slice).dom.innerHTML);
-              data.setData('text/plain', copiedText(slice));
-              view.dispatch(tr.setMeta('uiEvent', 'cut'));
+              const tr = deleteTransaction(view.state) ?? view.state.tr.deleteSelection();
+              view.dispatch(tr.scrollIntoView().setMeta('uiEvent', 'cut'));
               return true;
             },
           },
           handlePaste(view, event, slice) {
-            const text = event.clipboardData?.getData('text/plain') || copiedText(slice);
-            view.dispatch(insertLines(view.state, pastedLines(text, docEnding(view.state.doc))));
+            const data = event.clipboardData;
+            const text = data?.getData('text/plain') || slice.content.textBetween(0, slice.content.size, '\n');
+            const ending = docEnding(view.state.doc);
+            const own = data ? ownCopy(data.getData('text/html'), text) : null;
+            view.dispatch(insertLines(view.state, own ? ownPasted(own, ending) : pastedLines(text, ending)));
             return true;
           },
-          clipboardTextSerializer: (slice) => copiedText(slice),
+          clipboardTextSerializer: (_slice, view) => copiedLines(view.state).text,
           clipboardTextParser: (text, _context, _plain, view) => textSlice(view.state.schema, text, docEnding(view.state.doc)),
         },
       }),

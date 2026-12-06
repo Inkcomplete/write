@@ -10,6 +10,9 @@ afterEach(cleanup);
 describe('ScriptEditor property (P1, P2, P3)', () => {
   it(`random editing sessions keep every character, show what a reload shows, and undo exactly`, async () => {
     const sessions = Number(process.env.EDITOR_SESSIONS ?? 150);
-    expect(await runSessions(sessions, Number(process.env.EDITOR_SEED ?? 4242))).toBeUndefined();
+    const failure = await runSessions(sessions, Number(process.env.EDITOR_SEED ?? 4242));
+    // (printed whole: the assertion's diff shortens a large failure)
+    if (failure) console.error(JSON.stringify(failure));
+    expect(failure).toBeUndefined();
   }, 3_600_000);
 });

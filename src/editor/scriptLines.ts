@@ -62,6 +62,7 @@ export interface LineAttrs {
 }
 
 const EOL = /\r\n|\r|\n/;
+const BOM = '\uFEFF';
 const EOLS = /\r\n|\r|\n/g;
 const isBlank = (text: string) => /^[ \t]*$/.test(text);
 const endings = (gap: string) => gap.match(EOLS)?.length ?? 0;
@@ -578,6 +579,12 @@ export interface Pasted {
   last: string | null;
   /** The gap before `last`. */
   lastGap: string;
+  /**
+   * For the editor's own copy (ownPasted): the attributes of `first` and `last` when each was a
+   * whole line, used where the piece stands on a line of its own. Text from outside has none.
+   */
+  firstAttrs?: LineAttrs | null;
+  lastAttrs?: LineAttrs | null;
 }
 
 export function pastedLines(text: string, ending: string): Pasted {
@@ -589,7 +596,12 @@ export function pastedLines(text: string, ending: string): Pasted {
   const first = text.slice(0, firstBreak.index);
   const last = text.slice(lastBreak.index + lastBreak[0].length);
   if (breaks.length === 1) return { first, middle: [], last, lastGap: fix(firstBreak[0]) };
-  const s = parseFountain(text.slice(firstBreak.index + firstBreak[0].length, lastBreak.index));
+  // A U+FEFF that starts the lines between is text, not a byte order mark (which only the very
+  // start of a file holds): one put in front for the parser to take as the mark keeps it.
+  const between = text.slice(firstBreak.index + firstBreak[0].length, lastBreak.index);
+  const bom = between.startsWith(BOM) ? BOM : '';
+  const parsed = parseFountain(bom + between);
+  const s = { ...parsed, gaps: [parsed.gaps[0]!.slice(bom.length), ...parsed.gaps.slice(1)] };
   const n = s.lines.length;
   if (n === 0) return { first, middle: [], last, lastGap: fix(firstBreak[0] + s.gaps[0]! + lastBreak[0]) };
   const middle = s.lines.map((l, i) => ({
@@ -602,27 +614,36 @@ export function pastedLines(text: string, ending: string): Pasted {
 /**
  * Inserts pasted text at the selection (ruling I1). Text with no line break goes in as typed. Else
  * the first piece joins the text before the caret and the last piece the text after it, exactly; the
- * lines between are new lines read from the pasted bytes. No line ever holds a line break.
+ * lines between are new lines read from the pasted bytes (or, for the editor's own copy, the copied
+ * lines; ruling P5). No line ever holds a line break.
  */
 export function insertLines(state: EditorState, pasted: Pasted): Transaction {
   const tr = state.tr;
   clearSelection(tr, true);
-  if (pasted.last === null) return pasted.first ? tr.insertText(pasted.first).scrollIntoView() : tr;
   const { $from } = tr.selection;
   const { node, pos } = lineAt(tr.doc, $from.pos);
   const text = node.textContent;
   const before = text.slice(0, $from.parentOffset);
   const after = text.slice($from.parentOffset);
   const own = node.attrs as LineAttrs;
+  if (pasted.last === null) {
+    // A whole line of the editor's own pasted into an empty line: the line takes its attributes.
+    if (pasted.firstAttrs && text === '') tr.setNodeMarkup(pos, undefined, { ...pasted.firstAttrs, gap: own.gap });
+    return pasted.first ? tr.insertText(pasted.first).scrollIntoView() : tr;
+  }
   // The line keeps its attributes (type, bytes) where its own text goes; a line made only of pasted
-  // text is read from its bytes. Pasted into an empty line, the empty line is kept for the caret only
-  // when the paste ends with a line break.
+  // text is read from its bytes, or keeps its attributes when it was a whole line of the editor's
+  // own. Pasted into an empty line, the empty line is kept for the caret only when the paste ends
+  // with a line break.
   const ownAt = before !== '' ? 'first' : after !== '' || pasted.last === '' ? 'last' : null;
   const schema = tr.doc.type.schema;
+  const firstAttrs = ownAt === 'first' ? own : pasted.firstAttrs ? { ...pasted.firstAttrs, gap: own.gap } : derivedAttrs(own.gap);
+  const lastAttrs =
+    ownAt === 'last' ? { ...own, gap: pasted.lastGap } : after === '' && pasted.lastAttrs ? { ...pasted.lastAttrs, gap: pasted.lastGap } : derivedAttrs(pasted.lastGap);
   const nodes = [
-    lineNode(schema, ownAt === 'first' ? own : derivedAttrs(own.gap), before + pasted.first),
+    lineNode(schema, firstAttrs, before + pasted.first),
     ...pasted.middle.map((l) => lineNode(schema, l.attrs, l.text)),
-    lineNode(schema, ownAt === 'last' ? { ...own, gap: pasted.lastGap } : derivedAttrs(pasted.lastGap), pasted.last + after),
+    lineNode(schema, lastAttrs, pasted.last + after),
   ];
   tr.replaceWith(pos, pos + node.nodeSize, nodes);
   const lastStart = pos + nodes.slice(0, -1).reduce((n, x) => n + x.nodeSize, 0);
@@ -634,28 +655,96 @@ function lineNode(schema: Schema, attrs: LineAttrs, text: string): PMNode {
   return schema.nodes.line!.create(attrs, text ? schema.text(text) : null);
 }
 
-/** Lines from a slice of the document: its lines as they are. */
-export function sliceLines(slice: Slice): PastedLine[] {
-  const lines: PastedLine[] = [];
-  slice.content.forEach((n) => {
-    if (n.isText) lines.push({ attrs: derivedAttrs(null), text: n.text ?? '' });
-    else lines.push({ attrs: { ...(n.attrs as LineAttrs) }, text: n.textContent.replace(EOLS, ' ') });
+/**
+ * What copy and cut put on the clipboard (ruling P5). `text` is the plain text other apps get: a
+ * line selected in part gives exactly its selected visible characters (a forcing mark the screen
+ * hides is never part of it); a line selected whole, start to end, gives its saved bytes, so whole
+ * lines pasted elsewhere keep their types. `lines` is the editor's own copy, for a paste back: each
+ * selected line's visible text, the gap before it, and for a line selected whole its attributes.
+ */
+export interface Copied {
+  text: string;
+  lines: CopiedLine[];
+}
+
+export interface CopiedLine {
+  text: string;
+  /** The line's attributes when it was selected whole; null for a line selected in part. */
+  attrs: LineAttrs | null;
+  /** The gap before it (empty for the first). */
+  gap: string;
+}
+
+/** The gap of the two with more blank lines (as deleteLine keeps). */
+const largerGap = (a: string, b: string) => (endings(a) >= endings(b) ? a : b);
+
+/**
+ * The selection as copied (Copied). An empty line inside the selection writes nothing, so it is
+ * left out, as the file leaves it out: of its gap and the next line's, the larger stays.
+ */
+export function copiedLines(state: EditorState): Copied {
+  const { from, to } = state.selection;
+  const saved = savedLines(state.doc);
+  const lines: CopiedLine[] = [];
+  const pieces: string[] = [];
+  let carry = '';
+  state.doc.forEach((node, pos, i) => {
+    const start = pos + 1;
+    const end = start + node.content.size;
+    if (end < from || start > to) return;
+    const text = node.textContent;
+    const a = Math.max(from, start) - start;
+    const b = Math.min(to, end) - start;
+    const whole = a === 0 && b === text.length && (text !== '' || (start > from && end < to));
+    const gap = lines.length === 0 ? '' : largerGap(carry, ((node.attrs.gap as string | null) ?? '\n').replace(EOLS, '\n'));
+    if (whole && text === '') {
+      carry = gap;
+      return;
+    }
+    carry = '';
+    lines.push({ text: text.slice(a, b), attrs: whole ? { ...(node.attrs as LineAttrs) } : null, gap });
+    pieces.push(gap, whole ? (saved[i] ?? text) : text.slice(a, b));
   });
-  return lines;
+  return { text: pieces.join(''), lines };
 }
 
 /**
- * Copied lines as text: one line's own text; several as Fountain (each line written as the document
- * writes it), so pasting them reads their types back.
+ * The editor's own copied lines as a paste (pastedLines): the first and last pieces join the text
+ * either side of the caret as visible text only; a piece that was a whole line and stands on a line
+ * of its own there, and every line between, keeps its type and its bytes where they still read so.
  */
-export function copiedText(slice: Slice): string {
-  const lines = sliceLines(slice);
-  if (lines.length <= 1) return lines[0]?.text ?? '';
-  const script: Script = {
-    lines: lines.map((l) => modelLine(l.attrs, l.text)),
-    gaps: ['', ...lines.slice(1).map((l) => (l.attrs.gap ?? '\n').replace(EOLS, '\n')), ''],
+export function ownPasted(copied: Copied, ending: string): Pasted {
+  const fix = (g: string) => g.replace(EOLS, ending);
+  // A whole line keeps the type it showed as the writer's choice, so its own forcing mark is written
+  // where its new place needs one and never shows as text there (a construct line stays its bytes).
+  const whole = (l: CopiedLine): LineAttrs | null =>
+    l.attrs && { ...l.attrs, gap: fix(l.gap), chosen: l.attrs.chosen ?? (l.attrs.lineType === 'raw' ? null : l.attrs.lineType), written: null };
+  const first = copied.lines[0] ?? { text: '', attrs: null, gap: '' };
+  if (copied.lines.length <= 1) return { first: first.text, firstAttrs: whole(first), middle: [], last: null, lastGap: '' };
+  const last = copied.lines[copied.lines.length - 1]!;
+  return {
+    first: first.text,
+    firstAttrs: whole(first),
+    middle: copied.lines.slice(1, -1).map((l) => ({ attrs: whole(l) ?? derivedAttrs(fix(l.gap)), text: l.text })),
+    last: last.text,
+    lastAttrs: whole(last),
+    lastGap: fix(last.gap),
   };
-  return serialiseFountain(script);
+}
+
+/** The editor's own copy read back from the clipboard, or null when it is not one or does not belong with `text`. */
+export function readCopied(json: string, text: string): Copied | null {
+  try {
+    const c = JSON.parse(json) as Copied;
+    const ok =
+      typeof c?.text === 'string' &&
+      Array.isArray(c.lines) &&
+      c.lines.every((l) => typeof l?.text === 'string' && typeof l.gap === 'string' && (l.attrs === null || typeof l.attrs?.lineType === 'string'));
+    // (a clipboard can come back with other line endings)
+    return ok && c.text.replace(EOLS, '\n') === text.replace(EOLS, '\n') ? c : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Plain text dropped into the editor, as a slice: the same pieces and lines as a paste (pastedLines). */

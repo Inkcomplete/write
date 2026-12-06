@@ -67,3 +67,41 @@ test('set a line to Centred from the Line type picker; after a reload it is stil
   // the scene's title in the binder is its heading
   await expect(page.getByRole('navigation', { name: /binder/i }).or(page.locator('.binder')).getByText('INT. DOCK - NIGHT').first()).toBeVisible();
 });
+
+test('copy a whole character line and paste it onto the end of an action line: it joins as the name, no "@" (ruling P5)', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('./');
+  await page.getByLabel('Book title').fill('Harbour Lights');
+  await page.getByRole('radio', { name: 'A screenplay' }).check();
+  await page.getByRole('button', { name: 'Create book' }).click();
+  await page.getByRole('button', { name: 'Add chapter' }).click();
+  await page.getByRole('button', { name: 'Add scene' }).click();
+  const text = page.getByLabel('Scene text');
+  await text.click();
+  await page.keyboard.type('INT. DOCK - NIGHT');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Rain.');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab'); // action → character
+  await page.keyboard.type('mara'); // a lowercase name the writer chose: saved as "@mara"
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Late again.');
+
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Shift+End');
+  await page.keyboard.press('ControlOrMeta+c');
+  // other apps get the line's saved bytes, so it keeps its type there
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('@mara');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('End');
+  await page.keyboard.press('ControlOrMeta+v');
+
+  const shown = () => text.locator('p.line').evaluateAll((ps) => ps.map((p) => [(p as HTMLElement).dataset.lineType, p.textContent]));
+  await expect.poll(shown).toEqual([
+    ['scene', 'INT. DOCK - NIGHT'],
+    ['action', 'Rain.mara'],
+    ['character', 'mara'],
+    ['dialogue', 'Late again.'],
+  ]);
+});
