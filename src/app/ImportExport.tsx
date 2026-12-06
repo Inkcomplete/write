@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { flushPendingSave } from './autosave';
 import { askToKeepStorage, getStore } from './store';
+import { requestSync } from '../sync/syncScheduler';
 import { useProject } from './useProject';
 import { exportZip, importZip } from '../io/zip';
 import { importChapters } from '../io/importIntoProject';
@@ -89,7 +90,7 @@ export function OpenBook({ onAdded }: { onAdded: () => Promise<void> }) {
           : 'Something went wrong. Nothing was imported.',
   );
   return (
-    <div className="open-book">
+    <div className="open-zip">
       <input id="open-zip" className="file-input" type="file" accept=".zip" disabled={busy} onChange={onChange} />
       <label htmlFor="open-zip" className="file-button">
         Open a book from a zip file
@@ -156,6 +157,7 @@ export function ImportManuscript({ projectId }: { projectId: string }) {
       await flushPendingSave();
       askToKeepStorage();
       const r = await importChapters(getStore(), projectId, chapters);
+      requestSync('edit');
       await useProject.getState().refresh();
       return `Imported ${plural(r.chapters, 'chapter')}, ${plural(r.scenes, 'scene')}, ${plural(r.words, 'word')}.${dropped ? leftOut(dropped) : ''}`;
     },

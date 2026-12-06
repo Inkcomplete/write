@@ -1,0 +1,385 @@
+import { describe, expect, it } from 'vitest';
+import { GraphError, OneDriveProvider } from './onedriveProvider';
+import { providerContract } from './providerContract';
+import { GRAPH, fakeGraph, type FakeGraph, type FakeGraphItem } from './testing/fakeGraph';
+import {
+  AuthRequiredError,
+  ConflictError,
+  FileMissingError,
+  OfflineError,
+  RemoteGoneError,
+  type ProjectRef,
+} from './types';
+
+function setup(graph: FakeGraph = fakeGraph(), timeoutMs?: number) {
+  const auth = graph.auth();
+  const sleeps: number[] = [];
+  const provider = new OneDriveProvider(auth, (input, init) => graph.fetch(input, init), {
+    sleep: async (ms) => void sleeps.push(ms),
+    ...(timeoutMs ? { timeoutMs } : {}),
+  });
+  return { graph, auth, provider, sleeps };
+}
+
+async function connected(graph?: FakeGraph) {
+  const s = setup(graph);
+  await s.provider.connect();
+  const project = await s.provider.createProject('My Book');
+  return { ...s, project };
+}
+
+function child(graph: FakeGraph, parentId: string, name: string): FakeGraphItem | undefined {
+  return graph.children(parentId).find((i) => i.name === name);
+}
+
+function fileAt(graph: FakeGraph, project: ProjectRef, path: string): FakeGraphItem | undefined {
+  const parts = path.split('/');
+  let id = project.id;
+  for (const part of parts) {
+    const next = child(graph, id, part);
+    if (!next) return undefined;
+    id = next.id;
+  }
+  return graph.items.get(id);
+}
+
+function loseNextResponse(graph: FakeGraph, method: string, urlPart: string) {
+  // The request reaches OneDrive, but the answer never comes back.
+  const original = graph.fetch;
+  let armed = true;
+  graph.fetch = async (input, init) => {
+    const response = await original(input, init);
+    const url = input instanceof Request ? input.url : String(input);
+    const m = init?.method ?? (input instanceof Request ? input.method : 'GET');
+    if (armed && m === method && url.includes(urlPart)) {
+      armed = false;
+      throw new TypeError('Failed to fetch');
+    }
+    return response;
+  };
+}
+
+providerContract('onedrive', async () => {
+  const graph = fakeGraph();
+  const make = () => new OneDriveProvider(graph.auth(), (i, init) => graph.fetch(i, init), { sleep: async () => {} });
+  return {
+    a: make(),
+    b: make(),
+    deleteProject: async (ref) => graph.remove(ref.id),
+  };
+});
+
+describe('OneDriveProvider', () => {
+  it('has the onedrive id and is connected only after connect(), which alone signs in interactively', async () => {
+    const { provider, auth } = setup();
+    expect(provider.id).toBe('onedrive');
+    expect(provider.isConnected()).toBe(false);
+    await provider.connect();
+    expect(provider.isConnected()).toBe(true);
+    const project = await provider.createProject('B');
+    await provider.write(project, 'project.json', '{}', null);
+    await provider.list(project);
+    await provider.read(project, 'project.json');
+    expect(auth.interactiveCalls).toBe(1);
+  });
+
+  it('stores books under the app folder (/me/drive/special/approot)', async () => {
+    const { graph, provider, project } = await connected();
+    await provider.write(project, 'manuscript/abc.md', 'Text', null);
+    const book = graph.items.get(project.id)!;
+    expect(book.parentId).toBe(graph.approotId());
+    expect(book.name).toBe('My Book');
+    expect(graph.textOf(fileAt(graph, project, 'manuscript/abc.md')!.id)).toBe('Text');
+    // Every Graph call stays inside the app folder: special/approot or items addressed by id.
+    for (const r of graph.requests) {
+      const path = new URL(r.url).pathname;
+      expect(path, r.url).toMatch(/^\/v1\.0\/(me\/drive\/special\/approot|me\/drive\/items\/|__download\/)/);
+    }
+    expect(await provider.listProjects()).toEqual([project]);
+  });
+
+  it('ignores files in the app folder and lists folders as books', async () => {
+    const { graph, provider, project } = await connected();
+    graph.addItem('stray.txt', graph.approotId(), 'x');
+    expect(await provider.listProjects()).toEqual([project]);
+  });
+
+  it('gives a second book with the same title its own folder', async () => {
+    const { graph, provider, project } = await connected();
+    const twin = await provider.createProject('My Book');
+    expect(graph.items.get(twin.id)!.name).toBe('My Book (2)');
+    expect(twin.id).not.toBe(project.id);
+  });
+
+  it('makes a safe folder name from the title', async () => {
+    const { graph, provider } = setup();
+    await provider.connect();
+    const ref = await provider.createProject('  A/B: "C"?  ');
+    expect(graph.items.get(ref.id)!.name).toBe('AB C');
+    const empty = await provider.createProject('***');
+    expect(graph.items.get(empty.id)!.name).toBe('Untitled');
+  });
+
+  it('a book folder made but whose answer was lost is adopted, not made twice', async () => {
+    const { graph, provider } = setup();
+    await provider.connect();
+    loseNextResponse(graph, 'POST', '/special/approot/children');
+    await expect(provider.createProject('Lost')).rejects.toBeInstanceOf(OfflineError);
+    const ref = await provider.createProject('Lost');
+    expect(graph.children(graph.approotId()).map((i) => i.name)).toEqual(['Lost']);
+    expect(graph.items.get(ref.id)!.name).toBe('Lost');
+  });
+
+  it('revision is the item eTag; writes send If-Match and a 412 becomes ConflictError', async () => {
+    const { graph, provider, project } = await connected();
+    const { revision } = await provider.write(project, 'manuscript/a.md', 'one', null);
+    const item = fileAt(graph, project, 'manuscript/a.md')!;
+    expect(revision).toBe(item.eTag);
+    expect((await provider.list(project))[0]!.revision).toBe(item.eTag);
+    expect((await provider.read(project, 'manuscript/a.md')).revision).toBe(item.eTag);
+
+    const next = await provider.write(project, 'manuscript/a.md', 'two', revision);
+    const put = graph.requests.filter((r) => r.method === 'PUT' && r.url.endsWith(`/items/${item.id}/content`));
+    expect(put.at(-1)!.ifMatch).toBe(revision);
+
+    // Another device writes between the check and the upload: OneDrive's 412 is a conflict.
+    graph.afterRequest('GET', 'manuscript/a.md', () => graph.setContent(item.id, 'other device'));
+    await expect(provider.write(project, 'manuscript/a.md', 'three', next.revision)).rejects.toBeInstanceOf(ConflictError);
+    expect(graph.textOf(item.id)).toBe('other device');
+  });
+
+  it('remove sends If-Match and a 412 becomes ConflictError', async () => {
+    const { graph, provider, project } = await connected();
+    const { revision } = await provider.write(project, 'trash/a.md', 'one', null);
+    const item = fileAt(graph, project, 'trash/a.md')!;
+    graph.afterRequest('GET', 'trash/a.md', () => graph.setContent(item.id, 'changed'));
+    await expect(provider.remove(project, 'trash/a.md', revision)).rejects.toBeInstanceOf(ConflictError);
+    expect(graph.textOf(item.id)).toBe('changed');
+    const fresh = await provider.read(project, 'trash/a.md');
+    await provider.remove(project, 'trash/a.md', fresh.revision);
+    const del = graph.requests.filter((r) => r.method === 'DELETE');
+    expect(del.at(-1)!.ifMatch).toBe(fresh.revision);
+    expect(graph.items.has(item.id)).toBe(false);
+  });
+
+  it('create uses @microsoft.graph.conflictBehavior=fail and a 409 becomes ConflictError', async () => {
+    const { graph, provider, project } = await connected();
+    await provider.write(project, 'project.json', 'mine', null);
+    const create = graph.requests.find((r) => r.method === 'PUT' && r.url.includes('project.json'))!;
+    expect(new URL(create.url).searchParams.get('@microsoft.graph.conflictBehavior')).toBe('fail');
+    // Another device created the file first.
+    const other = setup(graph).provider;
+    await expect(other.write(project, 'project.json', 'theirs', null)).rejects.toBeInstanceOf(ConflictError);
+    expect(graph.textOf(fileAt(graph, project, 'project.json')!.id)).toBe('mine');
+  });
+
+  it('a create whose answer was lost is adopted when the file holds the text sent', async () => {
+    const { graph, provider, project } = await connected();
+    loseNextResponse(graph, 'PUT', 'a.md');
+    await expect(provider.write(project, 'manuscript/a.md', 'first', null)).rejects.toBeInstanceOf(OfflineError);
+    const { revision } = await provider.write(project, 'manuscript/a.md', 'first', null);
+    expect(revision).toBe(fileAt(graph, project, 'manuscript/a.md')!.eTag);
+    // An earlier text this provider sent is updated to the new one.
+    loseNextResponse(graph, 'PUT', 'b.md');
+    await expect(provider.write(project, 'manuscript/b.md', 'v1', null)).rejects.toBeInstanceOf(OfflineError);
+    await provider.write(project, 'manuscript/b.md', 'v2', null);
+    expect(graph.textOf(fileAt(graph, project, 'manuscript/b.md')!.id)).toBe('v2');
+  });
+
+  it('a lost create whose file was changed since by someone else is a ConflictError', async () => {
+    const { graph, provider, project } = await connected();
+    loseNextResponse(graph, 'PUT', 'a.md');
+    await expect(provider.write(project, 'manuscript/a.md', 'mine', null)).rejects.toBeInstanceOf(OfflineError);
+    graph.setContent(fileAt(graph, project, 'manuscript/a.md')!.id, 'theirs');
+    await expect(provider.write(project, 'manuscript/a.md', 'mine', null)).rejects.toBeInstanceOf(ConflictError);
+    expect(graph.textOf(fileAt(graph, project, 'manuscript/a.md')!.id)).toBe('theirs');
+  });
+
+  it('lists more than 200 children by following @odata.nextLink', async () => {
+    const { graph, provider, project } = await connected();
+    await provider.write(project, 'manuscript/first.md', 'x', null);
+    const folder = child(graph, project.id, 'manuscript')!;
+    for (let i = 0; i < 230; i++) graph.addItem(`s${i}.md`, folder.id, `t${i}`);
+    for (let i = 0; i < 205; i++) graph.addItem(`b${i}`, graph.approotId());
+    const files = await provider.list(project);
+    expect(files).toHaveLength(231);
+    expect((await provider.listProjects()).length).toBe(206);
+    expect(graph.requests.some((r) => new URL(r.url).searchParams.has('$skiptoken'))).toBe(true);
+  });
+
+  it('lists only the book format: project.json and .md files in manuscript, bible and trash', async () => {
+    const { graph, provider, project } = await connected();
+    await provider.write(project, 'project.json', '{}', null);
+    await provider.write(project, 'bible/x.md', 'x', null);
+    graph.addItem('notes.txt', project.id, 'n');
+    graph.addItem('other', project.id);
+    graph.addItem('.hidden.md', child(graph, project.id, 'bible')!.id, 'h');
+    graph.addItem('pic.png', child(graph, project.id, 'bible')!.id, 'p');
+    expect((await provider.list(project)).map((f) => f.path).sort()).toEqual(['bible/x.md', 'project.json']);
+  });
+
+  it('a file this session wrote that a listing misses is confirmed by its path, not treated as absent', async () => {
+    const { graph, provider, project } = await connected();
+    await provider.write(project, 'manuscript/a.md', 'kept', null);
+    const folderId = child(graph, project.id, 'manuscript')!.id;
+    // A listing that lags behind the write: children of the folder come back empty once.
+    const original = graph.fetch;
+    let lag = true;
+    graph.fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (lag && url.startsWith(`${GRAPH}/me/drive/items/${folderId}/children`)) {
+        lag = false;
+        return new Response(JSON.stringify({ value: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return original(input, init);
+    };
+    expect((await provider.list(project)).map((f) => f.path)).toEqual(['manuscript/a.md']);
+  });
+
+  it('reads through the pre-authenticated download URL without an Authorization header', async () => {
+    const { graph, provider, project } = await connected();
+    await provider.write(project, 'manuscript/a.md', 'é — 😀', null);
+    expect((await provider.read(project, 'manuscript/a.md')).text).toBe('é — 😀');
+    const download = graph.requests.find((r) => r.url.includes('/__download/'))!;
+    expect(download.authorization).toBeNull();
+    for (const r of graph.requests.filter((x) => !x.url.includes('/__'))) expect(r.authorization).toMatch(/^Bearer /);
+  });
+
+  it('a missing file is FileMissingError', async () => {
+    const { provider, project } = await connected();
+    await expect(provider.read(project, 'bible/none.md')).rejects.toBeInstanceOf(FileMissingError);
+  });
+
+  it('files above 4 MB go through an upload session, without the Authorization header', async () => {
+    const { graph, provider, project } = await connected();
+    const big = 'a'.repeat(4 * 1024 * 1024 + 10);
+    const { revision } = await provider.write(project, 'manuscript/big.md', big, null);
+    const item = fileAt(graph, project, 'manuscript/big.md')!;
+    expect(item.content!.length).toBe(big.length);
+    expect(revision).toBe(item.eTag);
+    const chunks = graph.requests.filter((r) => r.url.includes('/__upload/'));
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const c of chunks) expect(c.authorization).toBeNull();
+    expect(graph.requests.some((r) => r.url.endsWith('big.md:/createUploadSession'))).toBe(true);
+
+    const bigger = `${big}b`;
+    const next = await provider.write(project, 'manuscript/big.md', bigger, revision);
+    expect(graph.textOf(item.id)).toBe(bigger);
+    const session = graph.requests.filter((r) => r.url.endsWith(`/items/${item.id}/createUploadSession`));
+    expect(session.at(-1)!.ifMatch).toBe(revision);
+    graph.setContent(item.id, 'changed elsewhere');
+    await expect(provider.write(project, 'manuscript/big.md', big, next.revision)).rejects.toBeInstanceOf(ConflictError);
+  });
+
+  it('a 401 invalidates the token and retries once; a second 401 throws AuthRequiredError', async () => {
+    const { graph, auth, provider, project } = await connected();
+    graph.expireTokens();
+    await provider.write(project, 'project.json', '{}', null);
+    expect(auth.invalidations).toBe(1);
+    graph.failWith(401, 2, undefined, 'InvalidAuthenticationToken');
+    await expect(provider.list(project)).rejects.toBeInstanceOf(AuthRequiredError);
+    expect(auth.invalidations).toBe(3);
+  });
+
+  it('403 is a GraphError, never a sign-in; 507 is a GraphError for a full OneDrive; neither is retried', async () => {
+    const { graph, provider, project, sleeps } = await connected();
+    graph.failWith(403, 1, undefined, 'accessDenied');
+    const refused = await provider.list(project).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(GraphError);
+    expect(refused).not.toBeInstanceOf(AuthRequiredError);
+    expect((refused as GraphError).status).toBe(403);
+    graph.failWith(507, 1, undefined, 'quotaLimitReached');
+    const error = await provider.write(project, 'project.json', '{}', null).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(GraphError);
+    expect((error as GraphError).status).toBe(507);
+    expect((error as GraphError).code).toBe('quotaLimitReached');
+    expect(sleeps).toEqual([]);
+  });
+
+  it('429 honours Retry-After; 5xx is retried with backoff up to 4 times, then OfflineError', async () => {
+    const { graph, provider, project, sleeps } = await connected();
+    graph.failWith(429, 1, 7);
+    await provider.list(project);
+    expect(sleeps).toEqual([7000]);
+
+    sleeps.length = 0;
+    graph.failWith(503, 2);
+    await provider.list(project);
+    expect(sleeps).toHaveLength(2);
+    expect(sleeps[0]).toBeGreaterThanOrEqual(1000);
+    expect(sleeps[1]).toBeGreaterThanOrEqual(2000);
+
+    sleeps.length = 0;
+    graph.failWith(500, 5);
+    await expect(provider.list(project)).rejects.toBeInstanceOf(OfflineError);
+    expect(sleeps).toHaveLength(4);
+    expect(sleeps[3]).toBeGreaterThanOrEqual(8000);
+  });
+
+  it('a network failure, a request that takes over the timeout and a body cut off are OfflineError', async () => {
+    const { graph, provider, project } = await connected();
+    graph.failNetwork(1);
+    await expect(provider.list(project)).rejects.toBeInstanceOf(OfflineError);
+
+    const slow = setup(graph, 50);
+    const original = graph.fetch;
+    graph.fetch = (_input, init) =>
+      new Promise((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
+    await expect(slow.provider.list(project)).rejects.toBeInstanceOf(OfflineError);
+
+    graph.fetch = async () =>
+      new Response(new ReadableStream({ start: (c) => c.error(new TypeError('network error')) }), { status: 200 });
+    await expect(provider.list(project)).rejects.toBeInstanceOf(OfflineError);
+    graph.fetch = original;
+  });
+
+  it('a missing book folder throws RemoteGoneError', async () => {
+    const { graph, provider, project } = await connected();
+    await provider.write(project, 'manuscript/a.md', 'x', null);
+    graph.remove(project.id);
+    await expect(provider.list(project)).rejects.toBeInstanceOf(RemoteGoneError);
+    await expect(provider.read(project, 'manuscript/a.md')).rejects.toBeInstanceOf(RemoteGoneError);
+    await expect(provider.write(project, 'manuscript/b.md', 'y', null)).rejects.toBeInstanceOf(RemoteGoneError);
+    await expect(provider.write(project, 'manuscript/a.md', 'y', 'rev')).rejects.toBeInstanceOf(RemoteGoneError);
+    await expect(provider.remove(project, 'manuscript/a.md', 'rev')).rejects.toBeInstanceOf(RemoteGoneError);
+  });
+
+  it('a sub-folder removed by hand is made again on the next create', async () => {
+    const { graph, provider, project } = await connected();
+    await provider.write(project, 'bible/a.md', 'x', null);
+    graph.remove(child(graph, project.id, 'bible')!.id);
+    await provider.write(project, 'bible/b.md', 'y', null);
+    expect(graph.textOf(fileAt(graph, project, 'bible/b.md')!.id)).toBe('y');
+  });
+
+  it('refuses paths outside the book format', async () => {
+    const { provider, project } = await connected();
+    await expect(provider.write(project, '../x.md', 'x', null)).rejects.toThrow('Invalid path');
+    await expect(provider.read(project, 'manuscript/a.txt')).rejects.toThrow('Invalid path');
+  });
+});
+
+describe('the download link', () => {
+  it('a link that is not https is never fetched: the file is read through /content with the token', async () => {
+    const graph = fakeGraph();
+    const fetched: string[] = [];
+    const provider = new OneDriveProvider(
+      graph.auth(),
+      async (input, init) => {
+        const url = new Request(input, init).url;
+        fetched.push(url);
+        const response = await graph.fetch(input, init);
+        const type = response.headers.get('Content-Type') ?? '';
+        if (!type.includes('json')) return response;
+        const text = (await response.text()).replaceAll(`${GRAPH}/__download/`, 'http://graph.microsoft.com/v1.0/__download/');
+        return new Response(text, { status: response.status, headers: response.headers });
+      },
+      { sleep: async () => {} },
+    );
+    await provider.connect();
+    const project = await provider.createProject('My Book');
+    await provider.write(project, 'manuscript/a.md', 'text', null);
+    expect((await provider.read(project, 'manuscript/a.md')).text).toBe('text');
+    expect(fetched.filter((u) => u.startsWith('http:'))).toEqual([]);
+  });
+});

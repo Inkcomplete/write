@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseSceneFile, serializeSceneFile } from './sceneFile';
+import { hasFrontMatter, parseSceneFile, serializeSceneFile } from './sceneFile';
 import { newId } from './ids';
 import type { SceneMeta } from './types';
 
@@ -24,6 +24,14 @@ describe('scene file', () => {
     const { meta, body } = parseSceneFile('Just text.');
     expect(body).toBe('Just text.');
     expect(meta).toMatchObject({ title: '', status: 'to-write', wordTarget: null, facts: [] });
+  });
+  it('hasFrontMatter tells a scene card from plain or broken text', () => {
+    expect(hasFrontMatter(serializeSceneFile(baseMeta, 'Body.'))).toBe(true);
+    expect(hasFrontMatter('---\n---\nBody.')).toBe(true);
+    expect(hasFrontMatter('Just text.')).toBe(false);
+    expect(hasFrontMatter('')).toBe(false);
+    expect(hasFrontMatter('---\n[a, b]\n---\nList, not a card.')).toBe(false);
+    expect(hasFrontMatter('---\nkey: [unclosed\n---\nBroken.')).toBe(false);
   });
   it('a body containing a --- line survives', () => {
     const body = 'Before.\n\n---\n\nAfter.';

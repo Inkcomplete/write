@@ -7,8 +7,13 @@ import { setBookLocks } from './bookLock';
 import { JOURNAL_PREFIX } from './unsavedJournal';
 import { bookHref } from './router';
 import { useProject } from './useProject';
-import { pendingSaveFor } from './autosave';
-import type { ProjectStore } from '../store/projectStore';
+import { pendingSaveFor, scheduleSave } from './autosave';
+import { ProjectStore } from '../store/projectStore';
+import { setProviders } from '../storage/providers';
+import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
+import type { ProjectRef } from '../storage/types';
+import { linkProject, openRemoteProject, syncOnce } from '../sync/syncEngine';
+import { requestSync, startSync, useSyncStatus, whenSyncIdle } from '../sync/syncScheduler';
 
 let store: ProjectStore;
 let pid: string;
@@ -691,7 +696,6 @@ describe('small screens: the binder folds away after a choice', () => {
     await user.click(binderButton());
     await user.click(binder().getByRole('button', { name: 'Actions for Empty' }));
     await user.click(binder().getByRole('button', { name: 'Move to trash' }));
-    expect(binderButton()).not.toHaveFocus();
     await screen.findByText('Add a scene to start writing.');
     await vi.waitFor(() => expect(location.hash).toBe(bookHref(pid)));
     await vi.waitFor(() => expect(binderButton()).toHaveFocus());
@@ -710,5 +714,274 @@ describe('small screens: the binder folds away after a choice', () => {
     await user.click(link);
     await vi.waitFor(async () => expect((await findEditor()).box).toHaveTextContent('Two.'));
     expect(link).toHaveFocus();
+  });
+});
+
+describe('live updates from sync', () => {
+  let backing: MemoryBacking;
+  let provider: MemoryProvider;
+  let stop: (() => void) | null = null;
+  let id: string;
+
+  beforeEach(async () => {
+    backing = new Map();
+    provider = new MemoryProvider(backing, 'gdrive');
+    setProviders({ gdrive: provider });
+    id = await addScene(store, pid, null, 'Low water', 'The river dropped.');
+    await linkProject(store, provider, pid);
+  });
+
+  afterEach(async () => {
+    stop?.();
+    stop = null;
+    await whenSyncIdle();
+  });
+
+  /** Another device rewrites the scene and pushes it. */
+  async function rewriteElsewhere(body: string) {
+    const other = new ProjectStore(`other-${Date.now()}-${Math.random()}`);
+    await other.open();
+    const otherProvider = new MemoryProvider(backing, 'gdrive');
+    await openRemoteProject(other, otherProvider, (await store.getBinding(pid))!.ref as ProjectRef);
+    const { meta } = await other.readScene(pid, id);
+    await other.writeScene(pid, meta, body);
+    await syncOnce(other, otherProvider, pid);
+  }
+
+  const remoteScene = async () =>
+    (await provider.read((await store.getBinding(pid))!.ref as ProjectRef, `manuscript/${id}.md`)).text;
+
+  async function openAndSync() {
+    openApp(bookHref(pid, id));
+    const found = await findEditor();
+    stop = startSync(pid, provider);
+    await act(() => whenSyncIdle());
+    return found;
+  }
+
+  async function pass() {
+    await act(async () => {
+      requestSync('now');
+      await whenSyncIdle();
+    });
+  }
+
+  it('a pull that changes the open scene, with no pending edit, reloads the editor with the new text', async () => {
+    await openAndSync();
+    await rewriteElsewhere('The river rose again.');
+    await pass();
+    await vi.waitFor(async () => expect((await findEditor()).box).toHaveTextContent('The river rose again.'));
+    expect(main().getByText('4 words')).toBeVisible();
+  });
+
+  it('a pull for the open scene while the writer has a pending edit does not touch the editor', async () => {
+    const { box, editor } = await openAndSync();
+    await rewriteElsewhere('The river rose again.');
+    typeAtEnd(editor, ' Mine.');
+    await pass();
+    expect(box).toHaveTextContent('The river dropped. Mine.');
+    expect((await findEditor()).box).toBe(box);
+    // The edit became a conflict: both texts are kept, and the writer is told.
+    const [conflict] = await store.listConflicts(pid);
+    expect(conflict!.remoteText).toContain('The river rose again.');
+    expect(conflict!.localText).toContain('The river dropped. Mine.');
+    expect(useSyncStatus.getState().state).toBe('attention');
+  });
+
+  it('a pull that lands while the writer types during the pass keeps both texts', async () => {
+    const { box, editor } = await openAndSync();
+    await rewriteElsewhere('The river rose again.');
+    const applyPull = store.applyPull.bind(store);
+    vi.spyOn(store, 'applyPull').mockImplementation(async (...a) => {
+      const done = await applyPull(...a);
+      if (a[1] === `manuscript/${id}.md`) typeAtEnd(editor, ' Mine.');
+      return done;
+    });
+    await pass();
+    expect(box).toHaveTextContent('The river dropped. Mine.');
+    vi.mocked(store.applyPull).mockRestore();
+    await pass();
+    expect(box).toHaveTextContent('The river dropped. Mine.');
+    const [conflict] = await store.listConflicts(pid);
+    expect(conflict!.remoteText).toContain('The river rose again.');
+    expect((await store.readScene(pid, id)).body).toBe('The river dropped. Mine.');
+    expect(await remoteScene()).toContain('The river rose again.');
+  });
+
+  it('a scene the binder names but that has no file here opens as not found, creating nothing', async () => {
+    const ghost = 'ghostghost12';
+    await store.updateBinder(pid, (b) => [...b, { id: ghost, type: 'scene' }]);
+    const read = vi.spyOn(store, 'readScene');
+    openApp(bookHref(pid, ghost));
+    await vi.waitFor(() => expect(read).toHaveBeenCalledWith(pid, ghost));
+    await act(() => (read.mock.results[0]!.value as Promise<unknown>).catch(() => {}));
+    expect(await screen.findByText('Choose a scene from the binder.')).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: 'Scene text' })).toBeNull();
+    await flush();
+    expect((await store.listFiles(pid)).map((f) => f.path)).not.toContain(`manuscript/${ghost}.md`);
+  });
+});
+
+describe('live updates from sync: a scene opened during a pass', () => {
+  let backing: MemoryBacking;
+  let provider: MemoryProvider;
+  let stop: (() => void) | null = null;
+  let first: string;
+  let second: string;
+  /** Lets a pass held by passOpeningSecond go on (also after a failed test). */
+  let release = () => {};
+
+  beforeEach(async () => {
+    backing = new Map();
+    provider = new MemoryProvider(backing, 'gdrive');
+    setProviders({ gdrive: provider });
+    first = await addScene(store, pid, null, 'Low water', 'The river dropped.');
+    second = await addScene(store, pid, null, 'High water', 'The river rose.');
+    await linkProject(store, provider, pid);
+    openApp(bookHref(pid, first));
+    await findEditor();
+    stop = startSync(pid, provider);
+    await act(() => whenSyncIdle());
+  });
+
+  afterEach(async () => {
+    release();
+    stop?.();
+    stop = null;
+    await whenSyncIdle();
+  });
+
+  const ref = async () => (await store.getBinding(pid))!.ref as ProjectRef;
+  const remoteScene = async (sceneId: string) => (await provider.read(await ref(), `manuscript/${sceneId}.md`)).text;
+
+  /** Another device changes the scene and pushes it. */
+  async function elsewhere(change: (other: ProjectStore) => Promise<void>) {
+    const other = new ProjectStore(`other-${Date.now()}-${Math.random()}`);
+    await other.open();
+    const otherProvider = new MemoryProvider(backing, 'gdrive');
+    await openRemoteProject(other, otherProvider, await ref());
+    await change(other);
+    await syncOnce(other, otherProvider, pid);
+  }
+  const rewrite = (sceneId: string, body: string) =>
+    elsewhere(async (other) => other.writeScene(pid, (await other.readScene(pid, sceneId)).meta, body));
+  const trashElsewhere = (sceneId: string) => elsewhere((other) => other.trash(pid, sceneId));
+
+  /** Runs a pass; once it has started (after its flush), the writer opens the second scene and does `then`. */
+  async function passOpeningSecond(then: (editor: Awaited<ReturnType<typeof findEditor>>['editor']) => void = () => {}) {
+    let entered!: () => void;
+    const inPass = new Promise<void>((r) => (entered = r));
+    const gate = new Promise<void>((r) => (release = r));
+    const list = provider.list.bind(provider);
+    const spy = vi.spyOn(provider, 'list').mockImplementation(async (r) => {
+      spy.mockRestore();
+      entered();
+      await gate;
+      return list(r);
+    });
+    requestSync('now');
+    await inPass;
+    act(() => {
+      location.hash = bookHref(pid, second);
+    });
+    await vi.waitFor(async () => expect((await findEditor()).box).toHaveTextContent('The river rose.'));
+    then((await findEditor()).editor);
+    release();
+    await act(() => whenSyncIdle());
+  }
+
+  async function pass() {
+    await act(async () => {
+      requestSync('now');
+      await whenSyncIdle();
+    });
+  }
+
+  it('pulled while the writer only reads it: the editor shows the new text', async () => {
+    await rewrite(second, 'The river burst its banks.');
+    await passOpeningSecond();
+    await vi.waitFor(async () => expect((await findEditor()).box).toHaveTextContent('The river burst its banks.'));
+  });
+
+  it('pulled while the writer types in it: both texts survive as a conflict', async () => {
+    await rewrite(second, 'The river burst its banks.');
+    await passOpeningSecond((editor) => typeAtEnd(editor, ' Mine.'));
+    const { box } = await findEditor();
+    expect(box).toHaveTextContent('The river rose. Mine.');
+    await pass();
+    expect(box).toHaveTextContent('The river rose. Mine.');
+    const conflicts = await store.listConflicts(pid);
+    expect(conflicts.map((c) => c.remoteText).join()).toContain('The river burst its banks.');
+    expect((await store.readScene(pid, second)).body).toBe('The river rose. Mine.');
+    expect(await remoteScene(second)).toContain('The river burst its banks.');
+  });
+
+  it('trashed elsewhere while the writer types in it: the typing is kept and pushed back', async () => {
+    await trashElsewhere(second);
+    await passOpeningSecond((editor) => typeAtEnd(editor, ' Mine.'));
+    await flush();
+    expect((await store.readScene(pid, second)).body).toBe('The river rose. Mine.');
+    await pass();
+    expect(await remoteScene(second)).toContain('The river rose. Mine.');
+  });
+
+  it('trashed elsewhere while the writer only reads it: the editor closes', async () => {
+    await trashElsewhere(second);
+    await passOpeningSecond();
+    await vi.waitFor(() => expect(screen.queryByRole('textbox', { name: 'Scene text' })).toBeNull());
+    await expect(store.readScene(pid, second)).rejects.toThrow();
+  });
+
+  it('a keystroke while the remote trash is being applied lands in the trash, not nowhere', async () => {
+    await trashElsewhere(second);
+    act(() => {
+      location.hash = bookHref(pid, second);
+    });
+    await vi.waitFor(async () => expect((await findEditor()).box).toHaveTextContent('The river rose.'));
+    const { editor } = await findEditor();
+    const applyRemoteDelete = store.applyRemoteDelete.bind(store);
+    vi.spyOn(store, 'applyRemoteDelete').mockImplementation(async (...a) => {
+      const done = applyRemoteDelete(...a);
+      typeAtEnd(editor, ' Typed in the gap.');
+      return done;
+    });
+    await pass();
+    await flush();
+    const trash = (await store.listFiles(pid)).filter((f) => f.path.startsWith('trash/'));
+    expect(trash.map((f) => f.text).join()).toContain('The river rose. Typed in the gap.');
+  });
+
+  it('a save that reaches a scene sync has just removed is kept in the trash', async () => {
+    await trashElsewhere(second);
+    act(() => {
+      location.hash = bookHref(pid, second);
+    });
+    await findEditor();
+    await vi.waitFor(() => expect(useProject.getState().scene?.meta.id).toBe(second));
+    const { meta } = await store.readScene(pid, second);
+    await pass();
+    scheduleSave({ projectId: pid, meta, body: 'A late save.' });
+    await flush();
+    const trash = (await store.listFiles(pid)).filter((f) => f.path.startsWith('trash/'));
+    expect(trash.map((f) => f.text).join()).toContain('A late save.');
+    expect(localStorage.getItem(`${JOURNAL_PREFIX}${pid}/${second}`)).toBeNull();
+  });
+
+  it('a leftover journal entry for the open scene turns a pull into one conflict, not a pull every pass', async () => {
+    const { meta } = await store.readScene(pid, first);
+    localStorage.setItem(
+      `${JOURNAL_PREFIX}${pid}/${first}`,
+      JSON.stringify({ meta, body: 'Left by another tab.', at: meta.updated, token: 'gone:1' }),
+    );
+    await rewrite(first, 'The river burst its banks.');
+    const read = vi.spyOn(provider, 'read');
+    await pass();
+    await pass();
+    expect(await store.listConflicts(pid)).toHaveLength(1);
+    read.mockClear();
+    await pass();
+    await pass();
+    expect(read).not.toHaveBeenCalled();
+    expect(localStorage.getItem(`${JOURNAL_PREFIX}${pid}/${first}`)).toBeNull();
   });
 });

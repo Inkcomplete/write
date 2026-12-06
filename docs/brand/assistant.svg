@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="The Inkcomplete assistant: a drop of orange ink in glasses">
+  <path d="M128 14C82 78 52 120 52 166a76 76 0 0 0 152 0c0-46-30-88-76-152Z" fill="#E8742C"/>
+  <!-- glasses with googly eyes -->
+  <circle cx="92" cy="152" r="34" fill="#FFF8EF" stroke="#1B2428" stroke-width="11"/>
+  <circle cx="164" cy="152" r="34" fill="#FFF8EF" stroke="#1B2428" stroke-width="11"/>
+  <path d="M124 146q4-6 8 0M59 144l-15-9M197 144l15-9" fill="none" stroke="#1B2428" stroke-width="11" stroke-linecap="round"/>
+  <circle cx="103" cy="164" r="13" fill="#1B2428"/>
+  <circle cx="152" cy="140" r="13" fill="#1B2428"/>
+  <circle cx="107" cy="160" r="4" fill="#FFF8EF"/>
+  <circle cx="156" cy="136" r="4" fill="#FFF8EF"/>
+  <!-- deadpan mouth -->
+  <path d="M110 214h36" stroke="#5E240B" stroke-width="9" stroke-linecap="round"/>
+</svg>

@@ -8,6 +8,10 @@ import { bookHref } from './router';
 import { exportZip } from '../io/zip';
 import { SAVE_DELAY_MS } from './autosave';
 import type { ProjectStore } from '../store/projectStore';
+import { setProviders } from '../storage/providers';
+import { MemoryProvider } from '../storage/memoryProvider';
+import { linkProject } from '../sync/syncEngine';
+import { startSync, whenSyncIdle } from '../sync/syncScheduler';
 
 let store: ProjectStore;
 let pid: string;
@@ -198,6 +202,24 @@ describe('manuscript import', () => {
     expect(screen.getByText('Imported 1 chapter, 1 scene, 3 words.')).toHaveAttribute('role', 'status');
     expect(await screen.findByText('One')).toBeVisible(); // the binder refreshed
     expect((await store.loadManifest(pid)).binder).toHaveLength(1);
+  });
+
+  it('importing into a linked book asks for a push', async () => {
+    const provider = new MemoryProvider(new Map(), 'gdrive');
+    setProviders({ gdrive: provider });
+    await linkProject(store, provider, pid);
+    await open();
+    const stop = startSync(pid, provider);
+    try {
+      await act(() => whenSyncIdle());
+      expect(await screen.findByText('Saved to Google Drive')).toBeVisible();
+      upload('Import a manuscript', file('# One\n\nA b c.', 'draft.md'));
+      expect(await screen.findByText('Imported 1 chapter, 1 scene, 3 words.')).toBeVisible();
+      expect(await screen.findByText('Saving…')).toBeVisible();
+    } finally {
+      stop();
+      await whenSyncIdle();
+    }
   });
 
   it('uses plurals and thousands separators', async () => {

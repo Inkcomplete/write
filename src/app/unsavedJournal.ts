@@ -112,6 +112,17 @@ export function journalSaved(projectId: string, sceneId: string, seq: number): v
   });
 }
 
+/** Whether the scene has journalled text not yet known to be stored. */
+export function journalHas(projectId: string, sceneId: string): boolean {
+  return attempt((s) => s.getItem(keyOf(projectId, sceneId)) !== null) ?? false;
+}
+
+/** The scene's journalled text, if any. */
+export function journalEntry(projectId: string, sceneId: string): { meta: SceneMeta; body: string } | null {
+  const entry = parseEntry(attempt((s) => s.getItem(keyOf(projectId, sceneId))), sceneId);
+  return entry && { meta: entry.meta, body: entry.body };
+}
+
 /** The scene no longer exists, so its unsaved text has nowhere to go. */
 export function journalDrop(projectId: string, sceneId: string): void {
   attempt((s) => s.removeItem(keyOf(projectId, sceneId)));

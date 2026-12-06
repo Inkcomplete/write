@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>Signing in · Inkcomplete</title>
+<style>
+  body { margin: 0; padding: 40px 24px; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; text-align: center; }
+</style>
+</head>
+<body>
+<p>Signing in… This window closes by itself.</p>
+<script>
+  // Microsoft sends the sign-in back here. Hand code, state and error to the Inkcomplete page that
+  // opened this window (or holds this frame), on this origin only, then close. Nothing is stored.
+  (function () {
+    var params = new URLSearchParams(window.location.search);
+    var message = {
+      type: 'inkcomplete-auth',
+      code: params.get('code'),
+      state: params.get('state'),
+      error: params.get('error')
+    };
+    // Keep the one-time code out of the address bar and history.
+    history.replaceState(null, '', window.location.pathname);
+    var target = window.opener || (window.parent !== window ? window.parent : null);
+    if (target) target.postMessage(message, window.location.origin);
+    if (window.opener) setTimeout(function () { window.close(); }, 1000);
+  })();
+</script>
+</body>
+</html>

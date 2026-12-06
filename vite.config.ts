@@ -14,6 +14,8 @@ export default defineConfig({
         // Precache every build asset, including lazily loaded chunks.
         globPatterns: ['**/*.{js,css,html,svg,webmanifest}'],
         navigateFallback: 'index.html',
+        // Microsoft's sign-in redirect (auth.html?code=…) must reach the real page, not the app.
+        navigateFallbackDenylist: [/\/auth\.html/],
       },
       manifest: {
         name: 'Inkcomplete',

@@ -1,0 +1,836 @@
+// In-memory stand-in for the parts of the Google Drive REST v3 API that GDriveProvider uses.
+// It is deliberately strict: unknown query parameters, unknown `fields`, `q` syntax it does not
+// know, a missing or stale Authorization header, wrong content types and malformed multipart
+// bodies are all refused, so a mistake in the provider shows up as a test failure.
+//
+// Behaviours mimicked (from memory of Drive v3, see the Task 9 report):
+// - every content change gives a new `headRevisionId` and a later `modifiedTime`;
+// - folders have no headRevisionId, size or md5Checksum;
+// - a file inside a trashed folder reads as trashed too;
+// - `files.list` returns at most 100 files per page here (fewer than `pageSize`), with
+//   `nextPageToken` while more remain; a page token only works with the same `q`;
+// - `files/generateIds?count=n&space=drive` hands out ids a create may use as `id`; a create
+//   with an id that already exists answers 409, one that was never handed out answers 400;
+// - errors carry `{ error: { code, message, errors: [{ domain, reason, message }] } }`.
+// It runs in Node and in the browser (no Node-only APIs), so Playwright can use it too.
+
+export const FOLDER_MIME = 'application/vnd.google-apps.folder';
+/** The real id of "My Drive"; `'root'` is accepted as its alias in `q` and in `parents`. */
+export const MY_DRIVE_ID = 'my-drive-root';
+
+export interface FakeDriveFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  parents: string[];
+  /** null for folders. */
+  content: Uint8Array | null;
+  headRevisionId: string | null;
+  modifiedTime: string;
+  createdTime: string;
+  trashed: boolean;
+  appProperties: Record<string, string>;
+}
+
+export interface RecordedRequest {
+  method: string;
+  url: string;
+  authorization: string | null;
+  contentType: string | null;
+}
+
+export interface FakeDriveAuth {
+  getToken(interactive: boolean): Promise<string>;
+  invalidate(): void;
+}
+
+const API = 'https://www.googleapis.com/drive/v3/files';
+const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
+const PAGE_LIMIT = 100;
+const FILE_FIELDS = new Set([
+  'kind',
+  'id',
+  'name',
+  'mimeType',
+  'parents',
+  'headRevisionId',
+  'modifiedTime',
+  'createdTime',
+  'trashed',
+  'size',
+  'md5Checksum',
+  'appProperties',
+]);
+
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly reason: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function bad(message: string): never {
+  throw new HttpError(400, 'badRequest', message);
+}
+
+function errorResponse(status: number, reason: string, message: string): Response {
+  return new Response(
+    JSON.stringify({
+      error: { code: status, message, errors: [{ domain: 'global', reason, message }] },
+    }),
+    { status, headers: { 'Content-Type': 'application/json; charset=UTF-8' } },
+  );
+}
+
+function json(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+  });
+}
+
+/** Stand-in for md5 (the fake only needs "changes when the bytes change"). */
+function checksum(bytes: Uint8Array): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (const b of bytes) {
+    h1 = Math.imul(h1 ^ b, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ b, 0x5bd1e995) >>> 0;
+  }
+  return (h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0')).repeat(2);
+}
+
+// ---------- fields ----------
+
+interface FieldSpec {
+  top: Set<string>;
+  files: Set<string> | null;
+}
+
+function parseFields(raw: string | null, list: boolean): FieldSpec | null {
+  if (raw === null) return null;
+  const spec: FieldSpec = { top: new Set(), files: null };
+  let rest = raw;
+  if (list) {
+    const match = /files\(([^()]*)\)/.exec(rest);
+    if (match) {
+      spec.files = new Set(match[1]!.split(',').map((f) => f.trim()));
+      rest = rest.replace(match[0], 'files');
+    }
+  }
+  for (const part of rest.split(',').map((f) => f.trim())) {
+    if (part === '') bad(`Invalid field selection ${raw}`);
+    spec.top.add(part);
+  }
+  const known = list
+    ? new Set(['nextPageToken', 'files', 'kind', 'incompleteSearch'])
+    : FILE_FIELDS;
+  for (const f of spec.top) if (!known.has(f)) bad(`Invalid field selection ${f}`);
+  for (const f of spec.files ?? []) if (!FILE_FIELDS.has(f)) bad(`Invalid field selection ${f}`);
+  if (list && spec.top.has('files') && !spec.files) bad('Use files(...) to choose file fields');
+  return spec;
+}
+
+// ---------- q ----------
+
+type Token =
+  | { kind: 'str'; value: string }
+  | { kind: 'word'; value: string }
+  | { kind: 'sym'; value: string };
+
+function tokenize(q: string): Token[] {
+  const tokens: Token[] = [];
+  let i = 0;
+  while (i < q.length) {
+    const c = q[i]!;
+    if (c === ' ') {
+      i++;
+    } else if (c === "'") {
+      let value = '';
+      i++;
+      for (;;) {
+        if (i >= q.length) bad('Unterminated string in q');
+        const d = q[i]!;
+        if (d === '\\') {
+          const e = q[i + 1];
+          if (e !== "'" && e !== '\\') bad('Invalid escape in q');
+          value += e;
+          i += 2;
+        } else if (d === "'") {
+          i++;
+          break;
+        } else {
+          value += d;
+          i++;
+        }
+      }
+      tokens.push({ kind: 'str', value });
+    } else if (c === '!' && q[i + 1] === '=') {
+      tokens.push({ kind: 'sym', value: '!=' });
+      i += 2;
+    } else if ('()={}'.includes(c)) {
+      tokens.push({ kind: 'sym', value: c });
+      i++;
+    } else if (/[A-Za-z]/.test(c)) {
+      let value = '';
+      while (i < q.length && /[A-Za-z]/.test(q[i]!)) value += q[i++];
+      tokens.push({ kind: 'word', value });
+    } else {
+      bad(`Invalid character in q: ${c}`);
+    }
+  }
+  return tokens;
+}
+
+type Predicate = (file: FakeDriveFile) => boolean;
+
+function parseQuery(q: string, isTrashed: (f: FakeDriveFile) => boolean): Predicate {
+  const tokens = tokenize(q);
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const next = () => {
+    const t = tokens[pos++];
+    if (!t) bad('Unexpected end of q');
+    return t;
+  };
+  const expect = (kind: Token['kind'], value?: string): Token => {
+    const t = next();
+    if (t.kind !== kind || (value !== undefined && t.value !== value))
+      bad(`Unexpected ${t.value} in q`);
+    return t;
+  };
+  const isWord = (t: Token | undefined, value: string) => t?.kind === 'word' && t.value === value;
+
+  function expr(): Predicate {
+    const parts = [term()];
+    while (isWord(peek(), 'or')) {
+      pos++;
+      parts.push(term());
+    }
+    return (f) => parts.some((p) => p(f));
+  }
+  function term(): Predicate {
+    const parts = [factor()];
+    while (isWord(peek(), 'and')) {
+      pos++;
+      parts.push(factor());
+    }
+    return (f) => parts.every((p) => p(f));
+  }
+  function factor(): Predicate {
+    const t = next();
+    if (t.kind === 'sym' && t.value === '(') {
+      const inner = expr();
+      expect('sym', ')');
+      return inner;
+    }
+    if (t.kind === 'word' && t.value === 'not') {
+      const inner = factor();
+      return (f) => !inner(f);
+    }
+    if (t.kind === 'str') {
+      expect('word', 'in');
+      expect('word', 'parents');
+      const id = t.value === 'root' ? MY_DRIVE_ID : t.value;
+      return (f) => f.parents.includes(id);
+    }
+    if (t.kind === 'word' && (t.value === 'name' || t.value === 'mimeType')) {
+      const op = expect('sym').value;
+      if (op !== '=' && op !== '!=') bad(`Invalid operator ${op} for ${t.value}`);
+      const value = expect('str').value;
+      const field = t.value as 'name' | 'mimeType';
+      return (f) => (f[field] === value) === (op === '=');
+    }
+    if (t.kind === 'word' && t.value === 'trashed') {
+      const op = expect('sym').value;
+      if (op !== '=' && op !== '!=') bad(`Invalid operator ${op} for trashed`);
+      const word = expect('word').value;
+      if (word !== 'true' && word !== 'false') bad('trashed takes true or false');
+      const want = (word === 'true') === (op === '=');
+      return (f) => isTrashed(f) === want;
+    }
+    if (t.kind === 'word' && t.value === 'appProperties') {
+      expect('word', 'has');
+      expect('sym', '{');
+      expect('word', 'key');
+      expect('sym', '=');
+      const key = expect('str').value;
+      expect('word', 'and');
+      expect('word', 'value');
+      expect('sym', '=');
+      const value = expect('str').value;
+      expect('sym', '}');
+      return (f) => f.appProperties[key] === value;
+    }
+    bad(`Unsupported q term ${t.value}`);
+  }
+
+  const predicate = expr();
+  if (pos !== tokens.length) bad('Trailing input in q');
+  return predicate;
+}
+
+// ---------- multipart ----------
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder('utf-8', { ignoreBOM: true, fatal: true });
+
+function indexOf(haystack: Uint8Array, needle: Uint8Array, from: number): number {
+  outer: for (let i = from; i <= haystack.length - needle.length; i++) {
+    for (let j = 0; j < needle.length; j++) if (haystack[i + j] !== needle[j]) continue outer;
+    return i;
+  }
+  return -1;
+}
+
+function parsePartHeaders(raw: string): Map<string, string> {
+  const headers = new Map<string, string>();
+  for (const line of raw.split('\r\n')) {
+    const colon = line.indexOf(':');
+    if (colon <= 0) bad('Malformed multipart part header');
+    headers.set(line.slice(0, colon).trim().toLowerCase(), line.slice(colon + 1).trim());
+  }
+  return headers;
+}
+
+/** multipart/related with exactly two parts: JSON metadata, then the media. */
+function parseMultipart(
+  body: Uint8Array,
+  contentType: string,
+): { metadata: unknown; media: Uint8Array; mediaType: string } {
+  const match = /^multipart\/related;\s*boundary=("?)([^";]+)\1$/i.exec(contentType);
+  if (!match) bad('Expected Content-Type multipart/related with a boundary');
+  const boundary = match[2]!;
+  const delimiter = encoder.encode(`--${boundary}`);
+  const crlf = encoder.encode('\r\n');
+  const parts: Uint8Array[] = [];
+  if (indexOf(body, delimiter, 0) !== 0) bad('Multipart body must start with the boundary');
+  let pos = delimiter.length;
+  for (;;) {
+    if (body[pos] === 0x2d && body[pos + 1] === 0x2d) {
+      const after = pos + 2;
+      if (
+        after !== body.length &&
+        !(after + 2 === body.length && body[after] === 0x0d && body[after + 1] === 0x0a)
+      ) {
+        bad('Unexpected data after the closing boundary');
+      }
+      break;
+    }
+    if (body[pos] !== 0x0d || body[pos + 1] !== 0x0a) bad('Boundary must be followed by CRLF');
+    pos += 2;
+    const end = indexOf(body, encoder.encode(`\r\n--${boundary}`), pos);
+    if (end < 0) bad('Missing closing boundary');
+    parts.push(body.slice(pos, end));
+    pos = end + crlf.length + delimiter.length;
+  }
+  if (parts.length !== 2) bad('Multipart upload needs exactly two parts');
+  const split = (part: Uint8Array) => {
+    const sep = indexOf(part, encoder.encode('\r\n\r\n'), 0);
+    if (sep < 0) bad('Multipart part has no header block');
+    return {
+      headers: parsePartHeaders(decoder.decode(part.slice(0, sep))),
+      body: part.slice(sep + 4),
+    };
+  };
+  const meta = split(parts[0]!);
+  const media = split(parts[1]!);
+  if (!/^application\/json(;\s*charset=utf-8)?$/i.test(meta.headers.get('content-type') ?? '')) {
+    bad('First multipart part must be application/json');
+  }
+  const mediaType = media.headers.get('content-type');
+  if (!mediaType) bad('Media part needs a Content-Type');
+  let metadata: unknown;
+  try {
+    metadata = JSON.parse(decoder.decode(meta.body));
+  } catch {
+    bad('Metadata part is not JSON');
+  }
+  return { metadata, media: media.body, mediaType };
+}
+
+// ---------- the fake ----------
+
+export interface FakeDrive {
+  fetch: typeof fetch;
+  files: Map<string, FakeDriveFile>;
+  requests: RecordedRequest[];
+  /** Every token issued so far stops working (the next request with one gets 401). */
+  expireTokens(): void;
+  /**
+   * The next `times` requests answer `status` (403 uses `reason`, default userRateLimitExceeded),
+   * with a `Retry-After` header when `retryAfterSeconds` is given.
+   */
+  failWith(status: number, times: number, reason?: string, retryAfterSeconds?: number): void;
+  /** The next `times` requests fail as a network error (fetch rejects with TypeError). */
+  failNetwork(times: number): void;
+  /** Runs once, after the next request of `method` to a URL containing `urlPart` has been handled. */
+  afterRequest(method: string, urlPart: string, hook: () => void): void;
+  /** When true, upload responses leave out headRevisionId (files.get still has it). */
+  omitRevisionInUploadResponses: boolean;
+  /** When true, files and folders created through the API stay invisible to files.list (search lag). */
+  hideNewFilesFromSearch: boolean;
+  /** When set, files/generateIds answers this status (as if the endpoint were wrong). */
+  generateIdsStatus: number | null;
+  /** When true, a create that carries an `id` answers 400. */
+  rejectClientIds: boolean;
+  /** Ends the search lag: every file becomes visible to files.list. */
+  catchUpSearch(): void;
+  /** A valid access token. */
+  issueToken(): string;
+  /** A GoogleAuth stand-in that caches one token until invalidate(). */
+  auth(): FakeDriveAuth & { interactiveCalls: number; invalidations: number };
+  /** Test setup: put a file straight into the store. */
+  addFile(
+    file: Partial<FakeDriveFile> & { name: string; parents: string[] },
+    text?: string,
+  ): FakeDriveFile;
+  /** Test setup: change a file's content as another app would. */
+  setContent(id: string, text: string): void;
+  isTrashed(file: FakeDriveFile): boolean;
+  textOf(id: string): string;
+}
+
+export function fakeDrive(): FakeDrive {
+  const files = new Map<string, FakeDriveFile>();
+  const requests: RecordedRequest[] = [];
+  const validTokens = new Set<string>();
+  let tokenCounter = 0;
+  let idCounter = 0;
+  let revCounter = 0;
+  let clock = Date.parse('2026-01-01T00:00:00.000Z');
+  let failures: { status: number; times: number; reason: string; retryAfter?: number } | null =
+    null;
+  const issuedIds = new Set<string>();
+  const hiddenFromSearch = new Set<string>();
+  let networkFailures = 0;
+  const hooks: Array<{ method: string; urlPart: string; hook: () => void }> = [];
+
+  const now = () => new Date((clock += 1)).toISOString();
+  const newId = () => `f${(++idCounter).toString(36).padStart(6, '0')}x`;
+  const newRev = () => `0B${(++revCounter).toString(36)}rev`;
+
+  function isTrashed(file: FakeDriveFile): boolean {
+    const seen = new Set<string>();
+    let current: FakeDriveFile | undefined = file;
+    while (current && !seen.has(current.id)) {
+      if (current.trashed) return true;
+      seen.add(current.id);
+      current = current.parents.map((p) => files.get(p)).find((p) => p !== undefined);
+    }
+    return false;
+  }
+
+  function setBytes(file: FakeDriveFile, bytes: Uint8Array) {
+    file.content = bytes;
+    file.headRevisionId = newRev();
+    file.modifiedTime = now();
+  }
+
+  function addFile(
+    partial: Partial<FakeDriveFile> & { name: string; parents: string[] },
+    text?: string,
+  ): FakeDriveFile {
+    const time = now();
+    const isFolder = partial.mimeType === FOLDER_MIME;
+    const file: FakeDriveFile = {
+      id: partial.id ?? newId(),
+      mimeType: 'text/markdown',
+      content: isFolder ? null : encoder.encode(text ?? ''),
+      headRevisionId: isFolder ? null : newRev(),
+      modifiedTime: time,
+      createdTime: time,
+      trashed: false,
+      appProperties: {},
+      ...partial,
+    };
+    files.set(file.id, file);
+    return file;
+  }
+
+  function project(file: FakeDriveFile, fields: Set<string> | null): Record<string, unknown> {
+    const isFolder = file.mimeType === FOLDER_MIME;
+    const all: Record<string, unknown> = {
+      kind: 'drive#file',
+      id: file.id,
+      name: file.name,
+      mimeType: file.mimeType,
+      parents: [...file.parents],
+      modifiedTime: file.modifiedTime,
+      createdTime: file.createdTime,
+      trashed: isTrashed(file),
+      appProperties: { ...file.appProperties },
+    };
+    if (!isFolder && file.content) {
+      if (file.headRevisionId) all.headRevisionId = file.headRevisionId;
+      all.size = String(file.content.byteLength);
+      all.md5Checksum = checksum(file.content);
+    }
+    const chosen = fields ?? new Set(['kind', 'id', 'name', 'mimeType']);
+    return Object.fromEntries(Object.entries(all).filter(([k]) => chosen.has(k)));
+  }
+
+  function allowParams(url: URL, allowed: string[]) {
+    for (const key of url.searchParams.keys()) {
+      if (!allowed.includes(key)) bad(`Unknown parameter ${key}`);
+    }
+    for (const key of allowed)
+      if (url.searchParams.getAll(key).length > 1) bad(`Repeated parameter ${key}`);
+  }
+
+  function getFile(id: string): FakeDriveFile {
+    const file = files.get(id);
+    if (!file) throw new HttpError(404, 'notFound', `File not found: ${id}.`);
+    return file;
+  }
+
+  function checkContentType(request: Request, pattern: RegExp, what: string): string {
+    const type = request.headers.get('content-type') ?? '';
+    if (!pattern.test(type)) bad(`Expected Content-Type ${what}, got ${type || 'none'}`);
+    return type;
+  }
+
+  async function bytesOf(request: Request): Promise<Uint8Array> {
+    return new Uint8Array(await request.arrayBuffer());
+  }
+
+  function checkMetadata(raw: unknown, allowed: string[]): Record<string, unknown> {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
+      bad('Metadata must be an object');
+    const meta = raw as Record<string, unknown>;
+    for (const key of Object.keys(meta))
+      if (!allowed.includes(key)) bad(`Unknown metadata field ${key}`);
+    if ('name' in meta && (typeof meta.name !== 'string' || meta.name === ''))
+      bad('name must be a non-empty string');
+    if ('parents' in meta) {
+      const parents = meta.parents;
+      if (!Array.isArray(parents) || parents.length !== 1 || typeof parents[0] !== 'string') {
+        bad('parents must be an array with one id');
+      }
+      const parent = parents[0] === 'root' ? MY_DRIVE_ID : parents[0];
+      if (parent !== MY_DRIVE_ID) {
+        const folder = getFile(parent);
+        if (folder.mimeType !== FOLDER_MIME) bad('Parent is not a folder');
+      }
+      meta.parents = [parent];
+    }
+    if ('appProperties' in meta) {
+      const props = meta.appProperties;
+      if (typeof props !== 'object' || props === null) bad('appProperties must be an object');
+      for (const v of Object.values(props))
+        if (typeof v !== 'string') bad('appProperties values are strings');
+    }
+    return meta;
+  }
+
+  /** The `id` a create asked for, checked; undefined when none was given. */
+  function clientId(meta: Record<string, unknown>): string | undefined {
+    if (!('id' in meta)) return undefined;
+    const id = meta.id;
+    if (drive.rejectClientIds) bad('Client ids are not accepted');
+    if (typeof id !== 'string' || !issuedIds.has(id)) bad('The provided file ID is not usable.');
+    if (files.has(id)) {
+      throw new HttpError(409, 'duplicate', 'A file already exists with the provided ID.');
+    }
+    return id;
+  }
+
+  function created(file: FakeDriveFile): FakeDriveFile {
+    if (drive.hideNewFilesFromSearch) hiddenFromSearch.add(file.id);
+    return file;
+  }
+
+  function list(url: URL): Response {
+    allowParams(url, ['q', 'fields', 'pageSize', 'pageToken']);
+    const q = url.searchParams.get('q');
+    if (q === null) bad('This fake requires q');
+    const pageSizeRaw = url.searchParams.get('pageSize');
+    const pageSize = pageSizeRaw === null ? 100 : Number(pageSizeRaw);
+    if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 1000)
+      bad('pageSize must be 1..1000');
+    const fields = parseFields(url.searchParams.get('fields'), true);
+    const predicate = parseQuery(q, isTrashed);
+    let offset = 0;
+    const token = url.searchParams.get('pageToken');
+    if (token !== null) {
+      let parsed: { q: string; offset: number };
+      try {
+        parsed = JSON.parse(atob(token)) as { q: string; offset: number };
+      } catch {
+        bad('Invalid pageToken');
+      }
+      if (parsed.q !== q) bad('pageToken used with a different q');
+      offset = parsed.offset;
+    }
+    const matches = [...files.values()].filter((f) => !hiddenFromSearch.has(f.id) && predicate(f));
+    const page = matches.slice(offset, offset + Math.min(pageSize, PAGE_LIMIT));
+    const end = offset + page.length;
+    const body: Record<string, unknown> = {
+      kind: 'drive#fileList',
+      incompleteSearch: false,
+      files: page.map((f) =>
+        project(f, fields?.files ?? new Set(['kind', 'id', 'name', 'mimeType'])),
+      ),
+    };
+    if (end < matches.length) body.nextPageToken = btoa(JSON.stringify({ q, offset: end }));
+    const top = fields?.top ?? new Set(['kind', 'nextPageToken', 'incompleteSearch', 'files']);
+    return json(Object.fromEntries(Object.entries(body).filter(([k]) => top.has(k))));
+  }
+
+  async function handle(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const method = request.method;
+    const auth = request.headers.get('authorization');
+    requests.push({
+      method,
+      url: request.url,
+      authorization: auth,
+      contentType: request.headers.get('content-type'),
+    });
+
+    if (networkFailures > 0) {
+      networkFailures--;
+      throw new TypeError('Failed to fetch');
+    }
+    if (failures && failures.times > 0) {
+      failures.times--;
+      const { status, reason, retryAfter } = failures;
+      const response = errorResponse(status, reason, `Simulated ${status}`);
+      if (retryAfter !== undefined) response.headers.set('Retry-After', String(retryAfter));
+      return response;
+    }
+    if (url.protocol !== 'https:' || url.host !== 'www.googleapis.com')
+      bad(`Unexpected host ${url.host}`);
+    const match = /^Bearer (\S+)$/.exec(auth ?? '');
+    if (!match || !validTokens.has(match[1]!)) {
+      return errorResponse(401, 'authError', 'Invalid Credentials');
+    }
+    for (const value of url.searchParams.values()) {
+      if (validTokens.has(value) || value.includes(match[1]!)) bad('Token found in the URL');
+    }
+
+    const href = `${url.origin}${url.pathname}`;
+    const fileId = (base: string) => {
+      if (!href.startsWith(`${base}/`)) return null;
+      const id = decodeURIComponent(href.slice(base.length + 1));
+      return id.includes('/') ? null : id;
+    };
+
+    // files.list
+    if (method === 'GET' && href === API) return list(url);
+
+    // files.generateIds
+    if (method === 'GET' && href === `${API}/generateIds`) {
+      if (drive.generateIdsStatus !== null) {
+        throw new HttpError(drive.generateIdsStatus, 'notFound', 'Simulated generateIds failure');
+      }
+      allowParams(url, ['count', 'space']);
+      const count = Number(url.searchParams.get('count') ?? '10');
+      if (!Number.isInteger(count) || count < 1 || count > 1000) bad('count must be 1..1000');
+      if (url.searchParams.get('space') !== 'drive') bad('space must be drive');
+      const ids = Array.from({ length: count }, () => {
+        const id = `g${newId()}`;
+        issuedIds.add(id);
+        return id;
+      });
+      return json({ kind: 'drive#generatedIds', space: 'drive', ids });
+    }
+
+    // files.get (metadata or alt=media)
+    const getId = fileId(API);
+    if (method === 'GET' && getId !== null) {
+      allowParams(url, ['fields', 'alt']);
+      const file = getFile(getId);
+      const alt = url.searchParams.get('alt');
+      if (alt !== null) {
+        if (alt !== 'media') bad('alt must be media');
+        if (url.searchParams.has('fields')) bad('fields is not used with alt=media');
+        if (file.content === null)
+          throw new HttpError(
+            403,
+            'fileNotDownloadable',
+            'Only files with binary content can be downloaded.',
+          );
+        return new Response(file.content.slice(), {
+          status: 200,
+          headers: { 'Content-Type': file.mimeType },
+        });
+      }
+      return json(project(file, parseFields(url.searchParams.get('fields'), false)?.top ?? null));
+    }
+
+    // files.create, metadata only (folders)
+    if (method === 'POST' && href === API) {
+      allowParams(url, ['fields']);
+      checkContentType(request, /^application\/json(;\s*charset=utf-8)?$/i, 'application/json');
+      let raw: unknown;
+      try {
+        raw = JSON.parse(decoder.decode(await bytesOf(request)));
+      } catch {
+        bad('Body is not JSON');
+      }
+      const meta = checkMetadata(raw, ['id', 'name', 'mimeType', 'parents', 'appProperties']);
+      if (meta.mimeType !== FOLDER_MIME) bad('This fake creates only folders without media');
+      if (typeof meta.name !== 'string') bad('name is required');
+      const id = clientId(meta);
+      const file = addFile({
+        ...(id ? { id } : {}),
+        name: meta.name,
+        mimeType: FOLDER_MIME,
+        parents: (meta.parents as string[] | undefined) ?? [MY_DRIVE_ID],
+        appProperties: (meta.appProperties as Record<string, string> | undefined) ?? {},
+      });
+      created(file);
+      return json(project(file, parseFields(url.searchParams.get('fields'), false)?.top ?? null));
+    }
+
+    // files.create with media (multipart upload)
+    if (method === 'POST' && href === UPLOAD) {
+      allowParams(url, ['uploadType', 'fields']);
+      if (url.searchParams.get('uploadType') !== 'multipart') bad('uploadType must be multipart');
+      const type = checkContentType(request, /^multipart\/related;/i, 'multipart/related');
+      const { metadata, media, mediaType } = parseMultipart(await bytesOf(request), type);
+      const meta = checkMetadata(metadata, ['id', 'name', 'mimeType', 'parents']);
+      if (typeof meta.name !== 'string') bad('name is required');
+      if (!meta.parents) bad('This fake requires parents for uploads');
+      const id = clientId(meta);
+      const mimeType = typeof meta.mimeType === 'string' ? meta.mimeType : mediaType.split(';')[0]!;
+      if (mimeType.startsWith('application/vnd.google-apps.'))
+        bad('Uploads must not convert to Google formats');
+      const file = created(
+        addFile({
+          ...(id ? { id } : {}),
+          name: meta.name,
+          mimeType,
+          parents: meta.parents as string[],
+        }),
+      );
+      setBytes(file, media);
+      file.createdTime = file.modifiedTime;
+      const fields = parseFields(url.searchParams.get('fields'), false)?.top ?? null;
+      const body = project(file, fields);
+      if (drive.omitRevisionInUploadResponses) delete body.headRevisionId;
+      return json(body);
+    }
+
+    // files.update with media (simple upload)
+    const uploadId = fileId(UPLOAD);
+    if (method === 'PATCH' && uploadId !== null) {
+      allowParams(url, ['uploadType', 'fields']);
+      if (url.searchParams.get('uploadType') !== 'media') bad('uploadType must be media');
+      checkContentType(
+        request,
+        /^(text\/markdown|application\/json); charset=UTF-8$/i,
+        'text/markdown or application/json with charset',
+      );
+      const file = getFile(uploadId);
+      if (file.mimeType === FOLDER_MIME) bad('Cannot upload into a folder');
+      setBytes(file, await bytesOf(request));
+      const fields = parseFields(url.searchParams.get('fields'), false)?.top ?? null;
+      const body = project(file, fields);
+      if (drive.omitRevisionInUploadResponses) delete body.headRevisionId;
+      return json(body);
+    }
+
+    // files.update, metadata only (trash)
+    const patchId = fileId(API);
+    if (method === 'PATCH' && patchId !== null) {
+      allowParams(url, ['fields']);
+      checkContentType(request, /^application\/json(;\s*charset=utf-8)?$/i, 'application/json');
+      let raw: unknown;
+      try {
+        raw = JSON.parse(decoder.decode(await bytesOf(request)));
+      } catch {
+        bad('Body is not JSON');
+      }
+      const meta = checkMetadata(raw, ['trashed']);
+      if (typeof meta.trashed !== 'boolean') bad('trashed must be a boolean');
+      const file = getFile(patchId);
+      file.trashed = meta.trashed;
+      return json(project(file, parseFields(url.searchParams.get('fields'), false)?.top ?? null));
+    }
+
+    throw new HttpError(404, 'notFound', `No route for ${method} ${url.pathname}`);
+  }
+
+  const drive: FakeDrive = {
+    files,
+    requests,
+    omitRevisionInUploadResponses: false,
+    hideNewFilesFromSearch: false,
+    generateIdsStatus: null,
+    rejectClientIds: false,
+    catchUpSearch() {
+      hiddenFromSearch.clear();
+    },
+    async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+      const request = new Request(input, init);
+      let response: Response;
+      try {
+        response = await handle(request);
+      } catch (error) {
+        if (error instanceof HttpError)
+          response = errorResponse(error.status, error.reason, error.message);
+        else throw error;
+      }
+      const index = hooks.findIndex(
+        (h) => h.method === request.method && request.url.includes(h.urlPart),
+      );
+      if (index >= 0) hooks.splice(index, 1)[0]!.hook();
+      return response;
+    },
+    expireTokens() {
+      validTokens.clear();
+    },
+    failWith(status, times, reason, retryAfterSeconds) {
+      failures = {
+        status,
+        times,
+        retryAfter: retryAfterSeconds,
+        reason: reason ?? (status === 403 ? 'userRateLimitExceeded' : 'backendError'),
+      };
+    },
+    failNetwork(times) {
+      networkFailures = times;
+    },
+    afterRequest(method, urlPart, hook) {
+      hooks.push({ method, urlPart, hook });
+    },
+    issueToken() {
+      const token = `ya29.fake-token-${++tokenCounter}`;
+      validTokens.add(token);
+      return token;
+    },
+    auth() {
+      let token: string | null = null;
+      const stub = {
+        interactiveCalls: 0,
+        invalidations: 0,
+        getToken: async (interactive: boolean) => {
+          if (interactive) stub.interactiveCalls++;
+          token ??= drive.issueToken();
+          return token;
+        },
+        invalidate: () => {
+          stub.invalidations++;
+          token = null;
+        },
+      };
+      return stub;
+    },
+    addFile,
+    setContent(id, text) {
+      setBytes(getFile(id), encoder.encode(text));
+    },
+    isTrashed,
+    textOf(id) {
+      const content = getFile(id).content;
+      if (!content) throw new Error('No content');
+      return decoder.decode(content);
+    },
+  };
+  return drive;
+}

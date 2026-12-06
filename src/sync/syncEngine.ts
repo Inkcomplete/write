@@ -1,0 +1,518 @@
+import type { ProjectStore, SyncFile } from '../store/projectStore';
+import {
+  AuthRequiredError,
+  ConflictError,
+  FileMissingError,
+  OfflineError,
+  RemoteGoneError,
+  type ProjectRef,
+  type RemoteFile,
+  type StorageProvider,
+} from '../storage/types';
+import { InvalidProjectError, UnsupportedVersionError, parseManifest } from '../project/manifest';
+import { hasFrontMatter } from '../project/sceneFile';
+import type { Manifest } from '../project/types';
+import { mergeManifest } from './mergeManifest';
+
+export interface SyncResult {
+  /** Remote writes and removes made by this pass. */
+  pushed: number;
+  /** Remote changes applied locally: pulled files and remote deletions. */
+  pulled: number;
+  /** Conflicts recorded or updated in this pass (files other than project.json). */
+  conflicts: number;
+  /** Sentences from a project.json merge, for the writer. */
+  clashes: string[];
+  outcome: 'ok' | 'offline' | 'auth' | 'gone';
+  /**
+   * The remote project.json was refused: a newer format or unreadable (nothing was pulled, local
+   * edits were still pushed), or another book's (nothing was pulled or pushed).
+   */
+  problem?: 'remote-format' | 'remote-corrupt';
+}
+
+/** The remote book is already on this device (under the same project id). */
+export class AlreadyHereError extends Error {
+  constructor(readonly projectId: string) {
+    super('This book is already on this device');
+    this.name = 'AlreadyHereError';
+  }
+}
+
+interface Got {
+  text: string;
+  revision: string;
+}
+
+const MANIFEST = 'project.json';
+const MANUSCRIPT = 'manuscript/';
+const TRASH = 'trash/';
+const sceneIdOf = (path: string): string | null =>
+  path.startsWith(MANUSCRIPT) && path.endsWith('.md') ? path.slice(MANUSCRIPT.length, -3) : null;
+const manuscriptPath = (id: string) => `${MANUSCRIPT}${id}.md`;
+const trashPath = (id: string) => `${TRASH}${id}.md`;
+/** Empty or whitespace: a cut-off write holds no text, so it never replaces any. */
+const isBlank = (text: string) => text.trim() === '';
+
+/** Errors that end a pass; the files already handled stay handled. */
+function outcomeOf(e: unknown): SyncResult['outcome'] | null {
+  if (e instanceof OfflineError) return 'offline';
+  if (e instanceof AuthRequiredError) return 'auth';
+  if (e instanceof RemoteGoneError) return 'gone';
+  return null;
+}
+
+/**
+ * Why a remote manifest is refused, or null if it is readable and belongs to this book.
+ * Other errors propagate.
+ */
+function manifestProblem(text: string, projectId: string): SyncResult['problem'] | null {
+  try {
+    return parseManifest(text).id === projectId ? null : 'remote-corrupt';
+  } catch (e) {
+    if (e instanceof UnsupportedVersionError) return 'remote-format';
+    if (e instanceof InvalidProjectError) return 'remote-corrupt';
+    throw e;
+  }
+}
+
+/**
+ * One reconciliation pass between the local copy of a linked book and its remote folder.
+ * Paths are handled one at a time, start to finish: trash/ first, then the other files,
+ * then the remote removal of files deleted here, then project.json, so that neither a
+ * manifest nor a deletion runs ahead of the files it depends on. No store transaction is
+ * held across a provider call. Never overwrites or deletes text that exists on only one side.
+ */
+export async function syncOnce(store: ProjectStore, provider: StorageProvider, projectId: string): Promise<SyncResult> {
+  const binding = await store.getBinding(projectId);
+  if (!binding) throw new Error(`Book ${projectId} is not linked to a storage`);
+  const pass = new Pass(store, provider, projectId, binding.ref as ProjectRef);
+  try {
+    await pass.run();
+  } catch (e) {
+    const outcome = outcomeOf(e);
+    if (!outcome) throw e;
+    pass.result.outcome = outcome;
+  }
+  return pass.result;
+}
+
+/**
+ * Binds the book to a remote folder and pushes every file. The folder is created, unless one
+ * already holds this book (for example made by an earlier attempt whose response was lost).
+ * Throws if the book is already linked. Returns the folder and the first pass's result (which
+ * says whether everything was pushed).
+ */
+export async function linkProject(
+  store: ProjectStore,
+  provider: StorageProvider,
+  projectId: string,
+): Promise<{ ref: ProjectRef; result: SyncResult }> {
+  if (await store.getBinding(projectId)) throw new Error(`Book ${projectId} is already linked to a storage`);
+  const manifest = await store.loadManifest(projectId);
+  const ref = (await findFolderOf(provider, manifest)) ?? (await provider.createProject(manifest.title));
+  // Revisions from an earlier link mean nothing to this folder; every file is new to it.
+  await store.resetSyncState(projectId);
+  await store.setBinding(projectId, provider.id, ref);
+  const result = await syncOnce(store, provider, projectId);
+  return { ref, result };
+}
+
+/** A remote folder with the book's title whose project.json carries the book's id. */
+async function findFolderOf(provider: StorageProvider, manifest: Manifest): Promise<ProjectRef | null> {
+  for (const ref of await provider.listProjects()) {
+    if (ref.title !== manifest.title) continue;
+    try {
+      if (parseManifest((await provider.read(ref, MANIFEST)).text).id === manifest.id) return ref;
+    } catch (e) {
+      if (!(e instanceof FileMissingError || e instanceof RemoteGoneError || e instanceof InvalidProjectError || e instanceof UnsupportedVersionError)) {
+        throw e;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Downloads a remote book into a new local project under the manifest's own id, every
+ * file clean at its remote revision, and binds it. Throws AlreadyHereError if that
+ * project exists locally. Binder entries whose file is not in the folder are dropped (a
+ * local edit, pushed by the first pass). A failed download leaves nothing behind.
+ */
+export async function openRemoteProject(store: ProjectStore, provider: StorageProvider, ref: ProjectRef): Promise<string> {
+  // The manifest first: files pushed before it was written are then in the listing.
+  const head = await provider.read(ref, MANIFEST);
+  const { id } = parseManifest(head.text);
+  if ((await store.listProjects()).some((p) => p.id === id)) throw new AlreadyHereError(id);
+  const listed = await provider.list(ref);
+  const listedPaths = new Set(listed.map((f) => f.path));
+  try {
+    for (const { path } of listed.filter((f) => f.path !== MANIFEST).sort(byPath)) {
+      let got: Got;
+      try {
+        got = await provider.read(ref, path);
+      } catch (e) {
+        if (e instanceof FileMissingError) continue; // left to the first pass
+        throw e;
+      }
+      await store.applyPull(id, path, got.text, got.revision, null);
+    }
+    await store.applyPull(id, MANIFEST, head.text, head.revision, null);
+    await store.reconcileBinder(id, { add: () => false, prune: (sceneId) => !listedPaths.has(manuscriptPath(sceneId)) });
+    await store.setBinding(id, provider.id, ref);
+  } catch (e) {
+    await store.deleteProject(id);
+    throw e;
+  }
+  return id;
+}
+
+/** A readable manifest of another book. */
+function isForeignManifest(text: string, projectId: string): boolean {
+  try {
+    return parseManifest(text).id !== projectId;
+  } catch {
+    return false;
+  }
+}
+
+const byPath = (a: { path: string }, b: { path: string }) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+
+class Pass {
+  readonly result: SyncResult = { pushed: 0, pulled: 0, conflicts: 0, clashes: [], outcome: 'ok' };
+  /** The remote folder as this pass knows it: the listing, updated by every write, remove and read. */
+  private remote = new Map<string, RemoteFile>();
+  /** Local paths in the snapshot. */
+  private localPaths = new Set<string>();
+  /** Paths in the listing, as listed. */
+  private listed = new Set<string>();
+  /** The project.json revision in the listing. */
+  private listedManifestRev: string | null = null;
+  /** The remote project.json revision the local manifest is now based on; undefined if not settled this pass. */
+  private manifestBase: string | null | undefined = undefined;
+  /** A remote project.json already read (and validated) this pass. */
+  private prefetched: Got | null = null;
+  /** Set when the remote manifest is refused: only local changes are pushed, nothing is pulled. */
+  private pushOnly = false;
+  /** Scenes that arrived new from remote in this pass: their manifest may still be on its way. */
+  private arrived = new Set<string>();
+  /** Paths whose local and remote copies agree after this pass's handling. */
+  private inStep = new Set<string>();
+  /** Remote removals of files deleted here, run after every push. */
+  private removals: { path: string; revision: string }[] = [];
+  /** Each conflict already recorded and still open. */
+  private openConflicts = new Map<string, { remoteRev: string; remoteText: string }>();
+  /** Text of each local trash copy, as of the snapshot or as pulled in this pass. */
+  private trashText = new Map<string, string>();
+  /** Paths whose remote copy turned out to hold this device's text, written there by another device. */
+  private adoptedByOthers = new Set<string>();
+  /** Trash copies pulled from remote in this pass. */
+  private trashPulled = new Set<string>();
+
+  constructor(
+    private readonly store: ProjectStore,
+    private readonly provider: StorageProvider,
+    private readonly projectId: string,
+    private readonly ref: ProjectRef,
+  ) {}
+
+  async run(): Promise<void> {
+    const listed = await this.provider.list(this.ref);
+    for (const f of listed) {
+      this.remote.set(f.path, f);
+      this.listed.add(f.path);
+    }
+    this.listedManifestRev = this.remote.get(MANIFEST)?.revision ?? null;
+    const snap = await this.store.syncSnapshot(this.projectId);
+    for (const c of await this.store.listConflicts(this.projectId)) this.openConflicts.set(c.path, c);
+
+    // Refuse a remote manifest this device cannot read before pulling any file of the book.
+    // An empty one is a cut-off write: the local manifest is pushed over it like any empty file.
+    const localManifest = snap.files.find((f) => f.path === MANIFEST);
+    if (this.listedManifestRev !== null && this.listedManifestRev !== localManifest?.remoteRev) {
+      const got = await this.read(MANIFEST);
+      const problem = got && !isBlank(got.text) && manifestProblem(got.text, this.projectId);
+      if (problem) {
+        this.result.problem = problem;
+        // Another book's folder: this book's files do not belong there either.
+        if (got && isForeignManifest(got.text, this.projectId)) return;
+        this.pushOnly = true;
+      } else {
+        this.prefetched = got;
+      }
+    }
+
+    const files = new Map(snap.files.map((f) => [f.path, f]));
+    for (const [path, f] of files) {
+      this.localPaths.add(path);
+      if (path.startsWith(TRASH)) this.trashText.set(path, f.text);
+    }
+    const tombstones = new Map(snap.tombstones.map((t) => [t.path, t.remoteRev]));
+    const paths = [...new Set([...files.keys(), ...this.remote.keys(), ...tombstones.keys()])].filter((p) => p !== MANIFEST).sort();
+    const ordered = [...paths.filter((p) => p.startsWith(TRASH)), ...paths.filter((p) => !p.startsWith(TRASH))];
+    for (const path of ordered) await this.handle(path, files.get(path), tombstones.get(path), this.remote.get(path));
+    for (const { path, revision } of this.removals) await this.removeRemote(path, revision);
+
+    if (!this.pushOnly) {
+      // project.json last, from a fresh snapshot: the pass may have changed it (a scene pulled back).
+      const fresh = await this.store.syncSnapshot(this.projectId);
+      const tomb = fresh.tombstones.find((t) => t.path === MANIFEST)?.remoteRev;
+      await this.handle(MANIFEST, fresh.files.find((f) => f.path === MANIFEST), tomb, this.remote.get(MANIFEST));
+      await this.mendBinder();
+    }
+    await this.retireConflicts();
+  }
+
+  private async handle(path: string, local: SyncFile | undefined, tomb: string | undefined, remote: RemoteFile | undefined): Promise<void> {
+    if (local && tomb !== undefined) {
+      // The path was written again after a deletion: the file wins. A new row has no remote
+      // revision of its own; the deleted copy's is the remote text this device last saw.
+      await this.store.clearTombstone(this.projectId, path);
+      if (local.remoteRev === null) local = { ...local, remoteRev: tomb };
+      tomb = undefined;
+    }
+
+    if (!local) {
+      if (tomb !== undefined) return this.handleTombstone(path, tomb, remote);
+      if (!remote || this.pushOnly) return;
+      const got = await this.read(path);
+      if (!got || isBlank(got.text)) return; // an empty leftover holds no text: nothing to pull
+      if (path === MANIFEST) return this.pullManifest(got, null);
+      if (await this.store.applyPull(this.projectId, path, got.text, got.revision, null)) {
+        this.pulled(path, got.text);
+        const sceneId = sceneIdOf(path);
+        if (sceneId) this.arrived.add(sceneId);
+      }
+      return;
+    }
+
+    if (!remote) return this.handleRemotelyAbsent(path, local);
+
+    if (remote.revision === local.remoteRev) {
+      if (local.dirty) await this.push(path, local, local.remoteRev);
+      else this.settled(path, remote.revision);
+      return;
+    }
+
+    // Remote changed since this device last saw it.
+    if (this.pushOnly) return;
+    const open = this.openConflicts.get(path);
+    // Already waiting for the writer, unless the local text has since become the remote one.
+    if (local.dirty && open?.remoteRev === remote.revision && open.remoteText !== local.text) return;
+    const got = await this.read(path);
+    if (!got) return this.handle(path, local, undefined, undefined);
+    if (isBlank(got.text) && got.text !== local.text) {
+      // A cut-off write (or a file emptied outside the app) holds no text: put the local text back over it.
+      await this.push(path, local, got.revision);
+      return;
+    }
+    if (path.endsWith('.md') && !hasFrontMatter(got.text) && hasFrontMatter(local.text) && got.text !== local.text) {
+      // Text with no scene card is not this app's file: never pulled over a scene, the writer chooses.
+      if (open?.remoteRev !== got.revision) await this.conflict(path, got);
+      return;
+    }
+    if (!local.dirty) {
+      if (path === MANIFEST) return this.pullManifest(got, local.localRev);
+      if (await this.store.applyPull(this.projectId, path, got.text, got.revision, local.localRev)) this.pulled(path, got.text);
+      return;
+    }
+    if (got.text === local.text) {
+      // Same text on both sides: a write whose response was lost, or another device took this text.
+      await this.store.markPushed(this.projectId, path, local.localRev, got.revision, local.text);
+      if (local.pushing !== got.text) this.adoptedByOthers.add(path);
+      this.settled(path, got.revision);
+      return;
+    }
+    if (local.pushing !== null && got.text === local.pushing) {
+      // The remote copy is this device's own earlier push whose response was lost; typing went on since.
+      await this.store.adoptRemoteRev(this.projectId, path, got.revision);
+      await this.push(path, local, got.revision);
+      return;
+    }
+    if (path === MANIFEST) return this.mergeIntoManifest(local, got);
+    await this.conflict(path, got);
+  }
+
+  private async conflict(path: string, got: Got): Promise<void> {
+    await this.store.recordConflict(this.projectId, path, got.text, got.revision);
+    this.openConflicts.set(path, { remoteRev: got.revision, remoteText: got.text });
+    this.result.conflicts++;
+  }
+
+  /**
+   * A local file the remote folder does not have. It is deleted here only when it is a
+   * scene another device trashed: the listing has its trash copy, that copy is here and in
+   * step, and it is either new from remote in this pass or holds exactly this scene's text
+   * (an older trash copy says nothing about a newer text). Anything else (removed by hand,
+   * a partial or emptied folder) is pushed again.
+   */
+  private async handleRemotelyAbsent(path: string, local: SyncFile): Promise<void> {
+    const sceneId = sceneIdOf(path);
+    const trash = sceneId === null ? null : trashPath(sceneId);
+    const trashedElsewhere =
+      !local.dirty &&
+      local.remoteRev !== null &&
+      trash !== null &&
+      this.listed.has(trash) &&
+      this.inStep.has(trash) &&
+      (this.trashPulled.has(trash) || this.trashText.get(trash) === local.text);
+    if (!trashedElsewhere) return this.push(path, local, null);
+    if (this.pushOnly) return;
+    // The trash copy that arrived may hold other (older) text: keep this one in the trash too.
+    if (this.trashText.get(trash) !== local.text) await this.store.keepTrashCopy(this.projectId, local.text);
+    if (await this.store.applyRemoteDelete(this.projectId, path, local.localRev)) this.result.pulled++;
+  }
+
+  /** A file deleted here that the remote still had at `tomb` when it was deleted. */
+  private async handleTombstone(path: string, tomb: string, remote: RemoteFile | undefined): Promise<void> {
+    if (!remote) return this.store.clearTombstone(this.projectId, path);
+    if (remote.revision === tomb) {
+      this.removals.push({ path, revision: tomb });
+      return;
+    }
+    if (this.pushOnly) return;
+    // Edited on another device after this one deleted it: the edit wins.
+    const got = await this.read(path);
+    if (!got) return this.store.clearTombstone(this.projectId, path);
+    if (isBlank(got.text)) {
+      // Only an empty leftover: no edit to bring back, so the deletion goes ahead over it.
+      this.removals.push({ path, revision: got.revision });
+      return;
+    }
+    if (await this.store.restoreScene(this.projectId, path, got.text, got.revision)) this.pulled(path);
+  }
+
+  /**
+   * Runs after every push. A trashed scene is removed remotely only once this device's trash
+   * copy is the one on remote (in step). (A deletion with no trash copy here, such as a
+   * conflict resolved by keeping the deletion, has nothing to wait for.)
+   */
+  private async removeRemote(path: string, revision: string): Promise<void> {
+    const sceneId = sceneIdOf(path);
+    const trash = sceneId && trashPath(sceneId);
+    if (trash && this.localPaths.has(trash) && !this.inStep.has(trash)) return; // the next pass tries again
+    try {
+      await this.provider.remove(this.ref, path, revision);
+    } catch (e) {
+      if (e instanceof ConflictError) return; // edited remotely meanwhile: the next pass pulls it back
+      throw e;
+    }
+    this.remote.delete(path);
+    this.result.pushed++;
+    await this.store.clearTombstone(this.projectId, path);
+  }
+
+  /** Writes a pulled manifest, only if the local one is unchanged since the snapshot. */
+  private async pullManifest(got: Got, expectedLocalRev: number | null): Promise<void> {
+    if (manifestProblem(got.text, this.projectId)) return; // changed to something unreadable since the check; next pass reports it
+    if (!(await this.store.applyPull(this.projectId, MANIFEST, got.text, got.revision, expectedLocalRev))) return;
+    this.pulled(MANIFEST);
+    this.manifestBase = got.revision;
+  }
+
+  /** Both sides changed project.json: merge, save the result as a local edit, push it over the remote revision. */
+  private async mergeIntoManifest(local: SyncFile, got: Got): Promise<void> {
+    if (manifestProblem(got.text, this.projectId)) return;
+    // A row written by an older version may lack the field.
+    const base = local.baseText == null ? null : parseManifest(local.baseText);
+    const { merged, clashes } = mergeManifest(base, parseManifest(local.text), parseManifest(got.text));
+    if (!(await this.store.saveMergedManifest(this.projectId, merged, local.localRev))) return; // edited meanwhile: merge next pass
+    this.result.clashes.push(...clashes);
+    this.manifestBase = got.revision;
+    const saved = await this.manifestRow();
+    if (saved) await this.push(MANIFEST, saved, got.revision);
+  }
+
+  /**
+   * Every pass: a local scene file the binder does not name is appended at the end of the
+   * binder root (except scenes that arrived this pass, whose manifest may be on its way).
+   * A binder scene with no file on either side is removed, but only when the local manifest
+   * is based on the manifest revision the listing showed (so the listing has its files).
+   * A change is a local manifest edit, pushed at once.
+   */
+  private async mendBinder(): Promise<void> {
+    const canPrune = this.manifestBase !== undefined && this.manifestBase === this.listedManifestRev;
+    const changed = await this.store.reconcileBinder(this.projectId, {
+      add: (sceneId) => !this.arrived.has(sceneId),
+      prune: (sceneId) => canPrune && !this.remote.has(manuscriptPath(sceneId)),
+    });
+    if (!changed) return;
+    const row = await this.manifestRow();
+    if (row?.dirty) await this.push(MANIFEST, row, row.remoteRev);
+  }
+
+  /**
+   * Drops conflict records that no longer stand: both sides gone, or the file is clean and in
+   * step with remote. A record may be the last copy of the other side's text, so it is only
+   * dropped when that text is in a local file or another device has since written this
+   * device's text over it (it saw and replaced it). Otherwise it waits for the writer.
+   */
+  private async retireConflicts(): Promise<void> {
+    const conflicts = await this.store.listConflicts(this.projectId);
+    if (!conflicts.length) return;
+    const snap = await this.store.syncSnapshot(this.projectId);
+    const files = new Map(snap.files.map((f) => [f.path, f]));
+    const texts = new Set(snap.files.map((f) => f.text));
+    for (const { path, remoteText } of conflicts) {
+      const local = files.get(path);
+      const remote = this.remote.get(path);
+      const gone = !local && !remote;
+      const agreed = local && !local.dirty && local.remoteRev === (remote?.revision ?? null);
+      if ((gone || agreed) && (texts.has(remoteText) || this.adoptedByOthers.has(path))) await this.store.clearConflict(this.projectId, path);
+    }
+  }
+
+  private async manifestRow(): Promise<SyncFile | undefined> {
+    return (await this.store.syncSnapshot(this.projectId)).files.find((f) => f.path === MANIFEST);
+  }
+
+  private async push(path: string, local: SyncFile, ifRevision: string | null): Promise<void> {
+    await this.store.markPushing(this.projectId, path, local.text);
+    let revision: string;
+    try {
+      ({ revision } = await this.provider.write(this.ref, path, local.text, ifRevision));
+    } catch (e) {
+      if (e instanceof ConflictError) return; // remote changed during the pass: the next pass handles it
+      throw e;
+    }
+    this.result.pushed++;
+    await this.store.markPushed(this.projectId, path, local.localRev, revision, local.text);
+    this.settled(path, revision);
+    if (path === MANIFEST && this.manifestBase === undefined && ifRevision === this.listedManifestRev) this.manifestBase = ifRevision;
+  }
+
+  private pulled(path: string, text?: string): void {
+    this.result.pulled++;
+    this.inStep.add(path);
+    if (text !== undefined && path.startsWith(TRASH)) {
+      this.trashPulled.add(path);
+      this.trashText.set(path, text);
+    }
+  }
+
+  private settled(path: string, revision: string): void {
+    this.inStep.add(path);
+    if (!this.remote.has(path) || this.remote.get(path)!.revision !== revision) {
+      this.remote.set(path, { path, revision, modified: new Date().toISOString() });
+    }
+    if (path === MANIFEST && this.manifestBase === undefined && revision === this.listedManifestRev) this.manifestBase = revision;
+  }
+
+  /** Reads a remote file; null if it vanished since the listing (then it counts as absent). */
+  private async read(path: string): Promise<Got | null> {
+    if (path === MANIFEST && this.prefetched && this.prefetched.revision === this.remote.get(MANIFEST)?.revision) {
+      const got = this.prefetched;
+      this.prefetched = null;
+      return got;
+    }
+    try {
+      const got = await this.provider.read(this.ref, path);
+      this.remote.set(path, { path, revision: got.revision, modified: this.remote.get(path)?.modified ?? '' });
+      return got;
+    } catch (e) {
+      if (!(e instanceof FileMissingError)) throw e;
+      this.remote.delete(path);
+      return null;
+    }
+  }
+}

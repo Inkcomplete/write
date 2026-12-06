@@ -16,5 +16,9 @@ export default defineConfig({
     url: 'http://localhost:4173/write/',
     reuseExistingServer: !process.env.CI,
     timeout: 180_000,
+    // The tests talk to a fake Google and a fake Microsoft only. This overrides the real ids in
+    // .env.production for the test build, wherever the tests run (Vite never lets a .env file
+    // override the environment).
+    env: { VITE_GOOGLE_CLIENT_ID: 'test', VITE_MICROSOFT_CLIENT_ID: 'test' },
   },
 });

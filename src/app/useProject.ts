@@ -4,6 +4,7 @@ import { NotFoundError, StorageUnavailableError } from '../store/projectStore';
 import type { SceneIndexEntry } from '../store/projectStore';
 import { findNode, moveNode } from '../project/binder';
 import type { BinderNode, FolderLevel, Manifest, SceneMeta } from '../project/types';
+import { requestSync } from '../sync/syncScheduler';
 
 export interface OpenScene {
   meta: SceneMeta;
@@ -23,6 +24,12 @@ export interface ProjectState {
   load(projectId: string): Promise<void>;
   /** Re-reads the binder and scene index of the loaded project. */
   refresh(): Promise<void>;
+  /** As refresh, if `projectId` is the loaded project; otherwise does nothing. */
+  refreshBook(projectId: string): Promise<void>;
+  /** Shows text pulled by sync for the open scene (the editor reloads), if it is still open. */
+  showPulledScene(projectId: string, sceneId: string, scene: OpenScene): void;
+  /** Closes the open scene, if it is still open (sync removed its file). */
+  closeScene(projectId: string, sceneId: string): void;
   openScene(id: string | null): Promise<void>;
   addScene(parentId: string | null): Promise<string | null>;
   addFolder(parentId: string | null, level: FolderLevel): Promise<string | null>;
@@ -69,6 +76,12 @@ export const useProject = create<ProjectState>()((set, get) => {
     if (token === refreshToken && get().manifest?.id === projectId) set({ manifest, index });
   };
 
+  /** The store changed here: a linked book pushes it once the writer pauses. */
+  const changed = () => requestSync('edit');
+
+  const isOpen = (projectId: string, sceneId: string) =>
+    get().manifest?.id === projectId && get().openSceneId === sceneId;
+
   /** Runs an action; an unexpected failure is shown rather than thrown. */
   const guard = async <T>(action: () => Promise<T>): Promise<T | null> => {
     try {
@@ -106,6 +119,26 @@ export const useProject = create<ProjectState>()((set, get) => {
       await guard(() => refresh(pid()));
     },
 
+    async refreshBook(projectId) {
+      await guard(() => refresh(projectId));
+    },
+
+    showPulledScene(projectId, sceneId, scene) {
+      if (!isOpen(projectId, sceneId)) return;
+      const shown = get().scene;
+      // Already showing these words (the scene was read after the pull): keep the editor as it is.
+      if (shown && shown.body === scene.body && JSON.stringify(shown.meta) === JSON.stringify(scene.meta)) return;
+      openToken++; // a read still in flight must not put the older text back
+      set({ scene });
+    },
+
+    closeScene(projectId, sceneId) {
+      if (isOpen(projectId, sceneId)) {
+        openToken++;
+        set({ openSceneId: null, scene: null });
+      }
+    },
+
     async openScene(id) {
       const token = ++openToken;
       set({ openSceneId: id, scene: null });
@@ -129,6 +162,7 @@ export const useProject = create<ProjectState>()((set, get) => {
       return guard(async () => {
         const projectId = pid();
         const meta = await getStore().createScene(projectId, parentId, '');
+        changed();
         await refresh(projectId);
         return meta.id;
       });
@@ -138,6 +172,7 @@ export const useProject = create<ProjectState>()((set, get) => {
       return guard(async () => {
         const projectId = pid();
         const id = await getStore().createFolder(projectId, parentId, `Untitled ${level}`, level);
+        changed();
         await refresh(projectId);
         return id;
       });
@@ -153,6 +188,7 @@ export const useProject = create<ProjectState>()((set, get) => {
         await getStore().updateBinder(projectId, (binder) =>
           findNode(binder, id)?.node.type === 'folder' ? rename(binder) : binder,
         );
+        changed();
         await refresh(projectId);
       });
     },
@@ -162,6 +198,7 @@ export const useProject = create<ProjectState>()((set, get) => {
         const projectId = pid();
         // moveNode returns the same tree when either node is gone.
         await getStore().updateBinder(projectId, (binder) => moveNode(binder, id, parentId, index));
+        changed();
         await refresh(projectId);
       });
     },
@@ -170,6 +207,7 @@ export const useProject = create<ProjectState>()((set, get) => {
       await guard(async () => {
         const projectId = pid();
         await getStore().trash(projectId, id);
+        changed();
         await refresh(projectId);
         if (get().openSceneId === id) set({ openSceneId: null, scene: null });
       });
