@@ -1,6 +1,6 @@
 # For you to check
 
-Inkcomplete's tests use stand-ins for Google Drive, OneDrive and the browser's folder picker, because they cannot sign in to real accounts. The checks below are the ones that need you, your accounts and your devices. They are in order of importance: the first ones stop people using Inkcomplete at all if they fail, the later ones would cause annoyance. Together they take about half an hour, plus about 40 minutes for section 7 (the Claude assistant).
+Inkcomplete's tests use stand-ins for Google Drive, OneDrive and the browser's folder picker, because they cannot sign in to real accounts. The checks below are the ones that need you, your accounts and your devices. They are in order of importance: the first ones stop people using Inkcomplete at all if they fail, the later ones would cause annoyance. Together they take about half an hour, plus about 40 minutes for section 7 (the Claude assistant) and about 30 minutes for section 8 (the planning tools).
 
 Use a test book with two or three short scenes, not your real manuscript. If a check does not do what it says, note what you saw (the exact words on screen help most) and open an issue at https://github.com/Inkcomplete/write/issues. In every case your writing stays safe on the device.
 
@@ -117,6 +117,19 @@ These need a real Claude API key (from console.anthropic.com), and some need a s
 - [ ] **Work and school keys and limits.** If your key has a low rate limit, send a few questions quickly. **Should happen:** "You have reached your Claude usage limit for now." appears in the Assistant tab, and typing is not held up.
 
 - [ ] **The flaky end-to-end test.** `e2e/sync.spec.ts:198` failed once in one full run of the end-to-end tests and passed on every rerun; the cause is not established. It is a test of two devices syncing, not of the assistant. If it fails for you, rerun it alone three times (`npx playwright test e2e/sync.spec.ts:198`) and note what you see.
+
+## 8. Planning tools (step 4)
+
+These need two real devices, a screen reader or a phone. Use a test book kept in Google Drive or OneDrive, with two chapters of short scenes. Nothing here can lose your writing.
+
+- [ ] **Two devices, Google Drive.** On device A, add a story bible entry, a plot line with two notes, a beat template with a beat, a label on a scene, a section and a note page. Wait for "Saved to Google Drive", then open the book on device B (or click into its window). **Should happen:** all of it is on B: the entry under **Sideworld · story bible**, the notes, beat and template in **Plotris · plot grid**, the label pill, the section with its number, and the note page with its pencil, left out of the word total.
+- [ ] **Two devices, OneDrive.** Repeat the check above with a book kept in OneDrive. **Should happen:** the same.
+- [ ] **Both devices change the same things.** With both devices open, change the same plot note on each, and put a different label on the same scene on each, before either syncs (turn one device's network off for a moment). Then let both sync. **Should happen:** the top bar says **Needs your attention**; the screen lists "A note on the plot grid was changed on both devices. It now holds both versions." and "A scene’s marks were changed on both devices. Labels from both are kept, and it is complete if either device marked it."; the note holds both texts and the scene both labels, on both devices.
+- [ ] **A story bible entry changed on both devices.** Edit the same entry's text on both devices while one is offline, then sync. **Should happen:** **Needs your attention** shows the entry with **Keep this device** and **Keep other device** (no **Keep both**); the version you do not keep is in the trash of a zip export.
+- [ ] **Screen reader on the corkboard.** With VoiceOver, NVDA or TalkBack, open **Make a Scene · corkboard**, move to a card's **Move…** button and choose **Move to Chapter 2 · …**. **Should happen:** the button is read with the scene's name, the list is read item by item, and after the move you hear "Moved “…” to position … in Chapter 2 · …." Focus stays on the card's **Move…** button.
+- [ ] **Screen reader on the plot grid.** Open **Plotris · plot grid**, Tab into the grid and move with the arrow keys. **Should happen:** each cell is read as plot line, scene and note (or "empty"); Enter opens the note, Enter saves it; shaded cells also say "Quiet stretch, … scenes"; the **Noticed** list is read under the grid.
+- [ ] **Touch drag on a real phone.** On a phone, open the corkboard, press the handle (⠿) of a card and drag it onto another card, and to the screen's bottom edge. **Should happen:** the card moves, the page scrolls gently at the edge, the page never scrolls sideways, and the binder shows the new order.
+- [ ] **An older version against a new book.** Before updating, open the test book on a second device and leave it open there, without reloading. After the update, on the first device, add a note page and a beat, then type in the book on the second device and let both sync. **Should happen:** you can see what Known limits (manual section 31) describes: the old version shows the note page as an ordinary scene. Then reload the second device: the note page has its pencil again, and nothing typed is lost. Note whether the beats survived.
 
 ## Appendix: details written from memory (developer detail)
 

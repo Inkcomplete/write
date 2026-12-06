@@ -10,9 +10,17 @@ Last updated: 6 December 2026.
 - **Books, chapters and scenes.** A book is a tree of chapters (or acts and parts) holding scenes. Each scene is its own page.
 - **The binder.** The list of chapters and scenes on the left. Add, rename, reorder by dragging or with the keyboard, and move to the trash.
 - **The editor.** A clean page for the scene's text, with bold and italic. It saves as you type.
-- **The scene card.** For each scene: title, synopsis, status (To write, Outline, First draft, Revised, Final), point of view, place and a word target.
-- **Word counts.** For the open scene, above its text, and for the whole book, at the foot of the binder.
+- **The scene card.** For each scene: title, synopsis, status (To write, Outline, First draft, Revised, Final), a complete mark, labels, point of view, place and a word target.
+- **Word counts.** For the open scene, above its text, and for the whole book, at the foot of the binder. Note pages are not counted in the book's total.
 - **Light and dark.** The app follows your device's light or dark setting.
+
+### Planning
+- **Sideworld (story bible).** Characters, places, notes and research, kept in the binder under the chapters. Each entry has a title, other names it goes by and its own text, saved as you type like a scene. An entry moved to the trash stays in the book's files.
+- **Make a Scene (corkboard).** A card for every scene, grouped by chapter, showing its number, status, synopsis, point of view, word count, labels and complete mark. Drag a card, or use its Move… button with the keyboard, to move the scene; the binder changes with it.
+- **Plotris (plot grid).** Scenes down the side, plot lines across the top, and a short note in each cell where a thread touches a scene. Choose a beat template (Three acts, Save the Cat or Hero’s journey) to give each scene a beat. Under the grid, Noticed points out where a thread is missing for three scenes or more, or ends early.
+- **Labels and complete marks.** Put labels such as “Needs review”, “Rework” and “Sent for proofreading” on scenes and chapters, make your own, and dim the binder rows that do not have a chosen label. A complete mark is your own tick for a scene or chapter, beside its status.
+- **Sections.** A chapter can hold sections, numbered like 2.1, with their scenes numbered like 2.1.3.
+- **Note pages (Procrastinote).** Pages for ideas, research and scraps that sit in the binder but are not part of the book: not counted, not numbered, not on the corkboard or plot grid, and left out of what is sent to Claude.
 
 ### Keeping your work safe
 - **Saved on your device.** Every book lives in your browser's own storage. No account, no server.
@@ -37,6 +45,7 @@ Everything here is optional, has its own switch in Settings, and does nothing un
 - **Notes on a scene.** Margin notes on continuity, pacing and repetition, each with Show in text and Dismiss, and sometimes an Apply button for a small fix. Notes also keep a short list of facts about the scene on its card, which you can edit. Automatic notes are limited so they stay cheap; Check this scene asks at once.
 - **Ask Claude.** Questions about the open scene, with streamed answers and a Stop button. Nothing in your text is changed by a question.
 - **Check the whole book.** Claude reads the whole book and points to places to look at. It shows a size and an estimated price first, and sends nothing until you choose Send the whole book.
+- **Your story bible, where it matters.** Continue, notes and questions also send the story bible entries the scene names; a whole-book check sends them all. A typo fix does not change a title or other name from your story bible.
 - **A usage counter and a switch per book.** Settings shows what this session has used and an estimated cost. A book can have the assistant turned off.
 
 ### Yours
@@ -49,9 +58,8 @@ In the order they will arrive. Each numbered step has a written plan in `docs/su
 
 | Step | What you get |
 |---|---|
-| 4. Planning | Story bible (characters, places, notes, research). Corkboard with a card per scene. Plot grid with plot lines, beat templates and a note where a thread goes quiet. Labels such as "Needs review", complete marks, sections, and note pages that are not part of the book. |
-| 5. Screenplay | A script editor where Tab changes the line type and Enter starts the line that usually follows; page count; export to PDF, Final Draft and Fountain. |
-| 6. More storage and export | Any S3-compatible storage. Export a novel as a Word document or Markdown. |
+| 5. Screenplay | A script editor where Tab changes the line type and Enter starts the line that usually follows; page count; export to PDF, Final Draft and Fountain. Note pages are left out of these exports. |
+| 6. More storage and export | Any S3-compatible storage. Export a novel as a Word document or Markdown. Note pages are left out of these exports. |
 | 7. Look and pictures | Choose typeface, text size, line spacing and page width. Pictures in scenes and notes. Cover art. |
 | 8. History and trash | Earlier versions of every scene, kept on your device, with a view of what changed. Restore from the trash, or delete for good. |
 | 9. E-book and print | Export an EPUB e-book with cover and table of contents, and a typeset book interior as PDF in real book sizes. |

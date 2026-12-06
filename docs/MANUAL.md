@@ -29,8 +29,14 @@ Last updated: 6 December 2026.
 21. [Notes and facts](#21-notes-and-facts)
 22. [Ask Claude, and check the whole book](#22-ask-claude-and-check-the-whole-book)
 23. [What it costs, what is sent, and the limits](#23-what-it-costs-what-is-sent-and-the-limits)
-24. [If something looks wrong](#24-if-something-looks-wrong)
-25. [Known limits](#25-known-limits)
+24. [Sideworld: the story bible](#24-sideworld-the-story-bible)
+25. [Make a Scene: the corkboard](#25-make-a-scene-the-corkboard)
+26. [Plotris: the plot grid](#26-plotris-the-plot-grid)
+27. [Labels and complete marks](#27-labels-and-complete-marks)
+28. [Sections and numbering](#28-sections-and-numbering)
+29. [Procrastinote: note pages](#29-procrastinote-note-pages)
+30. [If something looks wrong](#30-if-something-looks-wrong)
+31. [Known limits](#31-known-limits)
 
 ## 1. Start a book
 
@@ -38,17 +44,17 @@ Last updated: 6 December 2026.
 2. Type a name under **Book title** and choose **Create book**.
 3. The book opens. Add a chapter, then add a scene inside it, and start typing.
 
-The home screen lists every book kept in this browser. Choose **All books** at the top of a book to return to it. To remove a book from this device, choose **Delete** beside it on the home screen. This cannot be undone on this device, but it never touches a copy of the book in your own storage (see section 9). For a book kept in your storage, the confirmation says so: "Its copy in … is left as it is, but changes not yet saved there are lost with the book." If you have just left the book, Inkcomplete first lets its last save to your storage finish.
+The home screen, under the name Inkcomplete and the line "Novel excuses for not finishing.", lists every book kept in this browser. Choose **All books** at the top of a book to return to it. To remove a book from this device, choose **Delete** beside it on the home screen. This cannot be undone on this device, but it never touches a copy of the book in your own storage (see section 9). For a book kept in your storage, the confirmation says so: "Its copy in … is left as it is, but changes not yet saved there are lost with the book." If you have just left the book, Inkcomplete first lets its last save to your storage finish.
 
 ## 2. The writing screen
 
 The screen has three parts.
 
-- **Binder** (left): your book's chapters and scenes, in order. The book's total word count is at the foot of the binder.
+- **Binder** (left): your book's chapters, sections, scenes and note pages, in order, and under them the story bible (section 24). The book's total word count is at the foot of the binder.
 - **Editor** (middle): the scene you are writing, with its place in the book (for example "Chapter 2 · Scene 3") and its word count above the text.
 - **Inspector** (right): two tabs, **Scene card** for the open scene and **Assistant** for Claude's help (sections 17 to 23).
 
-The bar at the top shows the book's title, the buttons **Export book**, **Import a manuscript**, **Storage** and **Settings**, and whether your work is saved (see section 11).
+The bar at the top shows the book's title, the buttons **Export book**, **Import a manuscript**, **Storage** and **Settings**, and whether your work is saved (see section 11). It also has three views of the book: **Write** (this screen), **Make a Scene · corkboard** (section 25) and **Plotris · plot grid** (section 26).
 
 On a phone or a narrow window the binder and the inspector fold away so the page has room. Open them with the **Binder** and **Scene card** buttons under the top bar.
 
@@ -56,15 +62,15 @@ The app follows your device's light or dark setting.
 
 ## 3. Chapters and scenes
 
-A book is a tree. Folders can be acts, parts or chapters, and can sit inside each other. Scenes hold the text.
+A book is a tree. Folders can be acts, parts, chapters or sections, and can sit inside each other. Scenes hold the text. Note pages sit among them but are not part of the book (section 29).
 
-- **Add** a chapter or a scene with **Add chapter** and **Add scene** at the top of the binder. A new chapter goes at the end of the book. A new scene goes into the chapter you have selected in the binder or, if none is selected, into the chapter of the scene you have open. A new scene is called "Untitled scene" until you name it.
-- **Every row has a ⋯ button** that opens its menu: **Move up**, **Move down**, **Move into…**, **Rename** (chapters only) and **Move to trash**.
+- **Add** a chapter or a scene with **Add chapter** and **Add scene** at the top of the binder. **Add section** and **Add note page** are there too (sections 28 and 29). A new chapter goes at the end of the book. A new scene goes into the chapter you have selected in the binder or, if none is selected, into the chapter of the scene you have open. A new scene is called "Untitled scene" until you name it.
+- **Every row has a ⋯ button** that opens its menu: **Move up**, **Move down**, **Move into…**, **Rename** (folders only), **Add section** (chapters only), **Add note page** (folders only), **Labels…** and **Mark as complete** (scenes, chapters and sections; section 27), **Turn into a note page** or **Turn into a scene** (scenes and note pages, section 29), and **Move to trash**.
 - **Rename** a chapter with **Rename** in its menu. A scene's name is its **Scene title** on the scene card.
 - **Reorder** by dragging a row up or down, or onto a chapter. With the keyboard, use **Move up**, **Move down** or **Move into…** in the row's menu.
-- **Remove** a scene or a chapter with **Move to trash** in its menu. If the scene has any words, Inkcomplete first asks "Move this scene to the trash?". If a chapter has scenes in it, Inkcomplete first asks whether to move the chapter and its scenes to the trash. A scene with no words goes straight away. A trashed scene leaves the binder but stays inside the book's files (see section 7), so its text is not destroyed. The app has no screen for the trash yet.
+- **Remove** a scene or a chapter with **Move to trash** in its menu. If the scene has any words, Inkcomplete first asks "Move this scene to the trash?". If a chapter has scenes or note pages in it, Inkcomplete first asks whether to move the chapter and what it holds to the trash, for example "Move “The ferry” and its 2 scenes and 1 note page to trash?". A scene with no words goes straight away. A trashed scene leaves the binder but stays inside the book's files (see section 7), so its text is not destroyed. The app has no screen for the trash yet.
 
-Scene numbers such as 3.2 are worked out from the order. You never type them.
+Scene numbers such as 3.2 are worked out from the order. You never type them. Section 28 explains how sections and note pages affect them.
 
 ## 4. Writing
 
@@ -72,7 +78,7 @@ Choose a scene in the binder and type. Use **Ctrl+B** (⌘B on a Mac) for bold a
 
 **You do not save.** Inkcomplete saves as you type. Each keystroke is also noted down at once, separately, so that if the tab closes or the browser crashes before the save finishes, the text is recovered when you next open the book.
 
-The word count for the scene and for the whole book updates as you write.
+The word count for the scene and for the whole book updates as you write. Note pages are not counted in the book's total.
 
 A book can be open for editing in **one tab at a time**. If you open it in a second tab you will see "This book is open in another tab". Close one of them and choose **Try again**. This keeps two tabs from overwriting each other.
 
@@ -84,13 +90,15 @@ The scene card in the inspector holds what you know about a scene besides its te
 |---|---|
 | Scene title | The name shown in the binder. |
 | Synopsis | One or two sentences on what happens. |
-| Status | To write, Outline, First draft, Revised or Final. |
+| Status | To write, Outline, First draft, Revised or Final: how far the draft is. |
+| Complete | Your own tick, separate from Status (section 27). |
+| Labels | Tick the labels the scene carries; **Manage labels…** changes the list (section 27). |
 | POV | Whose eyes the scene is seen through (point of view). |
 | Place | Where it happens. |
 | Word target | How long you want the scene to be. |
 | Facts | Short facts about the scene, for example "Mara has a broken wrist." Claude can add them (section 21). You can edit and remove them, and add your own. |
 
-None of it appears in the scene's text.
+None of it appears in the scene's text. A note page's card is smaller (section 29), and a story bible entry has none.
 
 ## 6. Bring in an existing manuscript
 
@@ -112,13 +120,14 @@ To open it elsewhere, go to the home screen on the other device and choose **Ope
 Inside the zip, every scene is a plain text file you can open in any text editor, so your writing is never locked inside Inkcomplete:
 
 ```
-project.json     the book's title and the order of chapters and scenes
-manuscript/      one file per scene
-trash/           scenes you moved to the trash, and the copies described in section 13
+project.json     the book's title, the order of chapters and scenes, the plot grid and the labels
+manuscript/      one file per scene and note page
+bible/           one file per story bible entry
+trash/           scenes and entries you moved to the trash, and the copies described in section 13
 settings.json    your Inkcomplete settings: the assistant switches and models
 ```
 
-Each scene file starts with a few lines between `---` marks that hold the scene card, including its title. The text follows.
+Each scene file starts with a few lines between `---` marks that hold the scene card, including its title. The text follows. A story bible entry's file is made the same way, with its title, type and other names at the top.
 
 **Settings in the zip.** The zip also holds your settings (section 18), but never your Claude API key. When you open a zip whose settings are newer than the ones in use, Inkcomplete asks "Use the settings in this zip?". Choose **Use these settings** to take them, or **Cancel** to keep yours. If the assistant was turned off for the book where you exported it, it stays off for the opened book, without asking.
 
@@ -214,7 +223,7 @@ The words at the right of the top bar tell you where your latest changes are.
 
 If the same scene was changed on this device and on another before they could sync, the top bar says **Needs your attention**. Click it to open the screen of the same name. It says "These scenes were changed on this device and on another. Nothing has been lost: choose which text to keep."
 
-Each scene has a card with its title and the two versions side by side, headed **This device** and **Other device**, with their word counts and when each was last changed. Paragraphs that differ are marked. If scene card details differ (Title, Status, Synopsis, POV or Place), they are listed above the two versions.
+Each scene has a card with its title and the two versions side by side, headed **This device** and **Other device**, with their word counts and when each was last changed. Paragraphs that differ are marked. If scene card details differ (Title, Status, Synopsis, POV, Place, Labels, Complete or Page), they are listed above the two versions. If only the labels and complete marks differ, the scene does not come here: they are joined (section 27). Story bible entries can come here too (section 24).
 
 Choose one of these for each scene:
 
@@ -237,7 +246,7 @@ A file in your storage that holds text but no scene card (for example one replac
 
 ## 13. Copies in the trash
 
-Inkcomplete never quietly throws text away. When text has to give way, it is kept as a new entry in the book's trash, with a title that says where it came from:
+Inkcomplete never quietly throws text away. When text has to give way, it is kept as a new entry in the book's trash, with a title that says where it came from. The same goes for story bible entries (section 24):
 
 - **"*title* (other device)"**: the other device's version of a scene, kept when you chose **Keep this device** or **Keep it removed**, or when you settled a scene that was in the trash.
 - **"*title* (this device)"**: this device's version of a scene, kept when you chose **Keep other device**, when you settled a scene that was in the trash, or when another device moved a scene to the trash while you were typing in it here (your words are kept).
@@ -298,7 +307,7 @@ Your key is encrypted on your device before it is stored. It is sent only to Ant
 
 **A second device.** The encrypted key reaches your other devices only through Google Drive or OneDrive, with your settings. It is never in a zip export and never in a folder on your computer.
 
-It is sent to your storage while a book kept there is open, and while **Settings** is open: as soon as you save or remove a key there, and when the screen opens. You do not need to go back to the book first. (**Settings** on the home screen uses the storage your books are kept in.) **Settings** never asks you to sign in. If this device is not signed in to that storage (for example, after the page was reloaded), the change is sent the next time a book kept there syncs.
+It is sent to your storage while a book kept there is open, and while **Settings** is open: as soon as you save or remove a key there, and when the screen opens. You do not need to go back to the book first. (**Settings** on the home screen uses the storage your books are kept in.) **Settings** does not set out to sign you in: it uses your storage only if this device is already signed in to it. If it is not (for example, after the page was reloaded), the change is sent the next time a book kept there syncs. If Google's permission runs out, or is withdrawn, while Settings is sending, you may be asked to sign in again, as in section 15.
 
 On the other device, open a book from the same storage and choose **Settings**. It says "A Claude key from another device is waiting. Enter its passphrase to use it here." Type the passphrase under **Passphrase used on the other device** and choose **Use that key**. After that, the assistant works there with no key typed.
 
@@ -306,7 +315,7 @@ If you change the passphrase on one device, type the new passphrase once on each
 
 If you remove the key on one device, it is removed on the others too, and they say "Your Claude key was removed on another device, so it has been removed here too. You can add it again in Settings."
 
-If the key in your storage was saved by a newer version of Inkcomplete, Settings says "The Claude key stored for your other devices was saved by a newer version of Inkcomplete, so this device keeps its own. Update the app to use it." Reload the page to get the newest version. The newer key is never overwritten.
+If the key in your storage was saved by a newer version of Inkcomplete, Settings says "The Claude key stored for your other devices was saved by a newer version of Inkcomplete, so this device keeps its own. Update the app to use it." (or, on a device with no key of its own, "The Claude key stored for your other devices was saved by a newer version of Inkcomplete. Update the app to use it here."). Reload the page to get the newest version. The newer key is never overwritten.
 
 **Settings travel with you.** For a book kept in Google Drive or OneDrive, Settings says "Settings follow you to your other devices through Google Drive or OneDrive. If you change the same setting on two devices, the latest change wins." A change reaches your other open devices within a few minutes. For a book kept in a folder it says "Settings stay on this device with folder storage."
 
@@ -393,9 +402,9 @@ Notes arrive by themselves once the scene has been still for 20 seconds, but onl
 2. Type your question under **Your question**. **Enter** sends it; **Shift+Enter** starts a new line. Or choose **Ask**.
 3. The answer appears bit by bit under your question, with "About N words sent with this question." when it is done. **Stop** ends it early.
 
-Claude sees your question, the open scene, short notes about the other scenes (their titles, synopses and facts), the story bible entries the scene names, and the questions and answers so far in this book. The conversation is kept per book, in memory only; it is gone when you close the tab, and **Clear** empties it earlier. Each earlier question is labelled with the scene you asked it in. A question never changes your text, and typing while the answer arrives does not stop it. While the assistant is paused, **Ask** is greyed out and the reason is written beside it.
+Claude sees your question, the open scene, short notes about the other scenes (their titles, synopses and facts; never note pages), the story bible entries the scene names, and the questions and answers so far in this book. The conversation is kept per book, in memory only; it is gone when you close the tab, and **Clear** empties it earlier. Each earlier question is labelled with the scene you asked it in. A question never changes your text, and typing while the answer arrives does not stop it. While the assistant is paused, **Ask** is greyed out and the reason is written beside it.
 
-**Check the whole book** sends the whole book to Claude, with every scene's title and synopsis and every story bible entry, to look for things that disagree with each other, loose ends and repetition across scenes. Nothing is sent when you choose **Check the whole book**. You first see a confirmation, for example "This sends the whole book to Claude (claude-opus-5-5): about 80,000 words, about 160,000 tokens (estimated). It costs about $0.64 to send, up to $0.96 with the answer." If your book has story bible entries, the confirmation says so (“…, with your story bible”) and the size and price include them. (Tokens are the pieces of text Claude counts and bills by; a word is one or two.) The size is counted on your device and made 35% larger to be safe, so it is an estimate. For a very small book on a cheap model it says "It costs less than $0.01, even with the answer." Only if you choose **Send the whole book** is anything sent. **Cancel**, or **Escape**, sends nothing.
+**Check the whole book** sends the whole book to Claude, with every scene's title and synopsis and every story bible entry (but no note page), to look for things that disagree with each other, loose ends and repetition across scenes. Nothing is sent when you choose **Check the whole book**. You first see a confirmation, for example "This sends the whole book to Claude (claude-opus-5-5): about 80,000 words, about 160,000 tokens (estimated). It costs about $0.64 to send, up to $0.96 with the answer." If your book has story bible entries, the confirmation says so (“…, with your story bible”) and the size and price include them. (Tokens are the pieces of text Claude counts and bills by; a word is one or two.) The size is counted on your device and made 35% larger to be safe, so it is an estimate. For a very small book on a cheap model it says "It costs less than $0.01, even with the answer." Only if you choose **Send the whole book** is anything sent. **Cancel**, or **Escape**, sends nothing.
 
 After you confirm, Inkcomplete asks Anthropic for an exact count first. If it is more than 10% above the figure you agreed to, you are asked again with the exact number. A book of more than 900,000 tokens is too long for one check, and the screen says so. While it runs, "Checking the whole book…" is shown, with **Stop checking**. The findings are listed scene by scene, with links; "Claude found nothing to point out in this book." means just that. Nothing is changed in your text.
 
@@ -418,7 +427,9 @@ After you confirm, Inkcomplete asks Anthropic for an exact count first. If it is
 - notes and questions send the open scene, its title and synopsis, and the same short notes on the other scenes;
 - a whole-book check sends the whole book, with every scene's title and synopsis, after you confirm.
 
-The story bible goes the same way. A continuation, notes and a question include the entries of your story bible whose title or other name appears in the scene (title, other names and text); entries the scene does not name are left out, and so are entries beyond about 6,000 tokens (the ones named nearest the end of the scene stay). A whole-book check sends every entry, and the size and price it shows include them. A typo check does not send the bible; it only uses the names, here in your browser, so that a fix does not change them. In a book where the assistant is off, no bible entry is sent.
+The story bible goes the same way. A continuation, notes and a question include the entries of your story bible whose title or other name appears in the scene (title, other names and text); entries the scene does not name are left out, and so are entries beyond about 6,000 tokens (the ones named nearest the end of the scene stay). An entry goes whole or not at all, so an entry larger than about 6,000 tokens on its own is never sent with these. A whole-book check sends every entry, and the size and price it shows include them. A typo check does not send the bible; it only uses the names, here in your browser, so that a fix does not change them. In a book where the assistant is off, no bible entry is sent.
+
+**Note pages are never sent**: not as other scenes, not in a whole-book check, and the assistant is off while one is open (section 29). Labels, complete marks, the corkboard and the plot grid are not sent either. An older version of Inkcomplete open on another device does not know note pages and can send them (section 31).
 
 Other scenes and bible entries are read afresh for each request, so a change you made, or one that arrived by sync, is what Claude sees.
 
@@ -426,11 +437,153 @@ It all goes straight from your browser to Anthropic, under Anthropic's own terms
 
 **The limits.** Fixes are a best effort (section 19). Claude can be wrong in notes and answers: it can misread your story, so treat them as a second opinion. The assistant works one device at a time, and your conversation does not travel between devices. Notes, answers and findings are not saved; they are gone when you leave the scene or close the tab.
 
-## 24. If something looks wrong
+## 24. Sideworld: the story bible
+
+*In the beginning there was a map. The book came later. Much later.*
+
+Sideworld (the story bible) keeps what you know about your book's world beside the book: its people, its places, notes and research. It sits in the binder, under the chapters, headed **Sideworld · story bible**. Its entries are not part of the book's text, its word count or its numbers.
+
+**Add an entry.** Choose **Add to story bible**, then **Character**, **Place**, **Note** or **Research**. The entry opens at once, called "Untitled character" (or "Untitled place", and so on), with the title selected so that what you type replaces it. Entries are listed by type under **Characters**, **Places**, **Notes** and **Research**, in the binder; a type with no entries is not shown. With no entries at all, the binder says "No sidequests yet. The main quest thanks you." and "Nothing here yet. Add the people and places of your book."
+
+**Write in an entry.** An open entry has four parts:
+
+| Field | Use it for |
+|---|---|
+| Title | The name the binder shows, and the name Claude looks for (see below). |
+| Type | Character, Place, Note or Research. Changing it moves the entry to that group. |
+| Also called | "Other names used in the book, separated by commas." For example "Mar, the ferrywoman". |
+| Entry text | As much as you like, with bold and italic, in the same kind of editor as a scene. |
+
+An entry saves as you type, exactly as a scene does: each keystroke is noted down at once, so a closed tab or a crash does not lose the last words, and they are recovered when you next open the book. While an entry is open, the **Scene card** tab says "Story bible entries have no scene card."
+
+**No assistant inside an entry.** Typo fixes, Continue and notes do not run while you write in an entry, and **Ask Claude** says "Open a scene to ask about it."
+
+**Move an entry to the trash.** Choose **Move to trash** under the entry. Inkcomplete always asks first: "Move “*title*” to the trash?". The entry leaves the binder but stays in the book's files, in the `trash` folder (section 7). If it cannot be moved, a banner says "Could not move this entry to the trash." and the entry stays open with its text.
+
+**What Claude is sent from it.** Only with the assistant on (sections 17 to 23). A continuation, notes and a question send the entries whose title or other name appears in the scene (in its title, synopsis or text, as a whole word, whatever the capital letters): each such entry's title, other names and text. At most about 6,000 tokens of entries go with one request. When more are named, the ones named nearest the end of the scene go first, and an entry is sent whole or not at all, so an entry larger than about 6,000 tokens on its own is never sent with these. A whole-book check sends every entry (section 22). A typo check sends no entry; it only uses the titles and other names, here in your browser, so that a fix does not change them.
+
+**On two devices.** Entries sync like scenes. If the same entry was changed on two devices, the **Needs your attention** screen shows both versions, with any differences in **Title**, **Type** and **Also called** listed above them, for example "Type: “Character” on this device, “Place” on the other device." The screen then says "These story bible entries were changed on this device and on another. Nothing has been lost: choose which text to keep." (or "These scenes and story bible entries…" when both kinds are waiting). Choose **Keep this device** or **Keep other device**; there is no **Keep both** for an entry. "“Keep this device” and “Keep other device” keep the version you do not choose in the trash." An entry you moved to the trash here but that was changed on the other device says "This entry was removed on this device. “Keep it removed” keeps the other device’s version in the trash." An entry with no title is shown as "Untitled entry".
+
+## 25. Make a Scene: the corkboard
+
+Make a Scene (the corkboard) shows the book as cards, one per scene, so you can see its shape and move scenes around. Choose **Make a Scene · corkboard** in the bar at the top of a book. (On a phone the tab shows only "Make a Scene".) **Write** takes you back to the writing screen.
+
+**Groups.** Cards are grouped by the folders at the top of the binder, usually chapters, in book order. Scenes that sit at the top level, outside any folder, are in a group called **No chapter**, which comes first. Each group has a heading such as "Chapter 1 · The Longest Winter · 3 scenes · 1,203 words". A group with no words yet says "outline only" instead of a word count. Once at least one scene in the group is marked complete, the heading ends with, for example, "2 of 3 complete"; until then that part is not shown. A chapter's labels show beside its heading. The scenes of a section stay in their chapter's group, each with a caption such as "Section 2.1 · The storm" (section 28).
+
+**Cards.** Each card shows the scene's number (such as 1.2), its status, a tick if it is complete, its title, its labels, its synopsis, its point of view and its word count. Choose the title to open the scene in the writing screen. Note pages have no card (section 29).
+
+**Move a card with the mouse or a finger.** Drag the handle (⠿) on the card. Dropping it on another card puts it before that card, or after it when you drag down within the same group. Dropping it on the empty part of a group puts it at the end of that group. Dropping it anywhere else moves nothing. Moving a card moves the scene in the book: the binder and the numbers change with it.
+
+**Move a card with the keyboard.** Each card has a **Move…** button. It opens a short list: **Move up**, **Move down**, and **Move to** each other group, for example "Move to Chapter 2 · Town". (When the book has no scenes at the top level, the list also offers **Move to No chapter**.) Use the arrow keys or Tab to choose, and Enter. **Escape** closes the list. Focus goes back to the card's **Move…** button, and a screen reader hears, for example, "Moved “Dawn” to position 3 in Chapter 2 · Town." You can also pick up the handle with Space or Enter, move it with the arrow keys, drop it with Space or Enter, or cancel with Escape.
+
+**The end of a group.** "The end of a group" means right after its last scene, wherever that scene sits. If the chapter ends with a section, a card moved to the end of the chapter (with **Move to** or by dropping on the group's empty part) lands inside that section, as its last scene. Its new number and caption show where it went. To put a scene after a section, use **Move into…** in the binder (section 3).
+
+**Add scene** on the corkboard adds a scene to the last group. In a book with no scenes the corkboard says "No drama yet. Give it time." and "No scenes yet. Add a scene to start your corkboard." An empty group says "No scenes here yet."
+
+On a phone the cards are in one column.
+
+## 26. Plotris: the plot grid
+
+Plotris (the plot grid) lines your scenes up against the threads of your story, so you can see where each thread is and where it goes quiet. Choose **Plotris · plot grid** in the bar at the top of a book. (On a phone the tab shows only "Plotris".) The screen says "Rows are scenes. Columns are plot lines. Empty cells show where a thread goes quiet."
+
+**Rows** are the scenes of the book, in order, each with its number, a tick if it is complete, its title (choose it to open the scene) and its labels. Note pages are not rows, and sections have no row of their own. With no scenes the grid says "No scenes yet."
+
+**Plot lines** are the columns: one for each thread you want to follow, such as a debt, a romance or a secret. Choose **Add plot line**. The new line is called "Plot line 1" (or the next number), with its name ready to type over; **Enter** saves the name. A plot line needs a name: an empty one is not taken, and the line keeps its old name. Each column has a **⋯** button with **Rename**, **Move left**, **Move right** and **Delete plot line**. Deleting always asks first: "Delete the plot line “Debt”?", or, when it holds notes, "Delete the plot line “Debt” and its 3 notes?". The notes go with it, and there is no undo. With no plot lines the grid says "No plot lines yet. Add one for each thread you want to follow, such as a debt, a romance or a secret."
+
+**Notes in cells.** Choose a cell, or press **Enter** on it, to write a short note on where that thread stands in that scene. **Enter** saves, **Shift+Enter** starts a new line, and **Escape** cancels what you typed in that cell. Leaving the cell also saves. With the keyboard, the grid is one stop for Tab; inside it, the arrow keys move between cells, and **Home** and **End** go to the first and last plot line of the row. A note can be up to 2,000 characters; at the limit the cell says "A note can be up to 2,000 characters. Typing stops here." (Longer notes belong in the scene card's synopsis or a note page.)
+
+**Notes that could not be saved are kept.** If a note cannot be saved, it is not thrown away. The cell keeps it with "Could not save this note. Your text is still here. Try again." If its plot line or scene was removed meanwhile (for example on another device), the note goes into a box under the grid, with "This plot line was removed on another device, so this note could not be saved. Your text is still here." or "This scene was removed, so this note could not be saved. Your text is still here." and "Select the text and copy it if you want to keep it." Such a note stays, also when you leave the plot grid or reload the page in the same tab, until you choose **Discard this note**, which asks "Discard this note? It cannot be brought back." first. **Escape** never throws a kept note away.
+
+**Beat templates.** Choose a **Beat template** above the grid to add a **Beat** column, and give each scene a beat from its list. Choose **None** to hide the column again.
+
+| Template | Its beats |
+|---|---|
+| Three acts | Setup, Inciting incident, Threshold, Rising action, Midpoint, Crisis, Climax, Resolution |
+| Save the Cat | Opening image, Theme stated, Set-up, Catalyst, Debate, Break into two, B story, Fun and games, Midpoint, Bad guys close in, All is lost, Dark night of the soul, Break into three, Finale, Final image |
+| Hero’s journey | Ordinary world, Call to adventure, Refusal of the call, Meeting the mentor, Crossing the threshold, Tests, allies and enemies, Approach, Ordeal, Reward, The road back, Resurrection, Return with the elixir |
+
+A scene's beat is kept when you switch to another template; it shows "—" there, and comes back when you switch back.
+
+**Where a thread goes quiet.** Once a plot line has a note, every run of three or more scenes in a row without a note in that line is shaded, and listed under **Noticed** below the grid, for example "“Debt” is not in 4 scenes in a row, from 2.1 Wreckage to 3.2 Burning the Pages." When a line has no note after a certain scene, it says "“Debt” has no scene after 2.2 The Stranger. Does it return, or does it end there?" The scene numbers are links to the scenes. Nothing is noticed before a line's first note, in a line with no notes, or in a book of fewer than three scenes. A screen reader hears "Quiet stretch, 4 scenes" in each shaded cell. This is simple counting on your device; nothing is sent anywhere.
+
+With no scenes or no plot lines the grid also says "Nothing to fit together yet. No plot holes either." On a phone the grid scrolls sideways inside its own box, and the Scene column stays where it is.
+
+**On two devices.** Plot lines, notes and beats are merged one by one. When both devices changed the same thing, **Needs your attention** lists what happened, for example "A note on the plot grid was changed on both devices. It now holds both versions." (this device's text, a blank line, then the other's), or "… The longer version is kept." when one text already holds the other, "A scene’s beat was changed on both devices. This device’s choice is kept.", "The beat template was changed on both devices. It keeps this device’s choice." and "Plot line “Debt” was removed on this device but a note in it was changed on the other, so it was kept." A plot line removed on one device and renamed or written in on the other comes back whole; remove it again if you meant to. If a note you are writing was changed on another device meanwhile, the cell shows both versions with the same sentence, and saves them both when you press **Enter** again.
+
+## 27. Labels and complete marks
+
+**Status and complete are different things.** A scene's **Status** (To write, Outline, First draft, Revised, Final) says how far the draft is. **Complete** is your own tick, for whatever "done" means to you, and it sits right under Status on the scene card. A scene can be Final and not complete, or complete at First draft. Neither changes the other.
+
+**Labels** are coloured tags for anything else, such as "Needs review". Every book starts with three: **Needs review** (amber), **Rework** (red) and **Sent for proofreading** (blue). You can rename, recolour and delete them, and add your own.
+
+**Put a label on a scene, chapter or section.** Open the row's **⋯** menu in the binder and choose **Labels…**. A dialog, "Labels for “*title*”", lists the book's labels with a tick box each. Tick the ones you want and choose **Done** (or press Escape). For an open scene you can also tick them on the scene card, under **Labels**. A label shows as a coloured pill after the title in the binder and on the corkboard; a scene's labels also show in the plot grid. On a chapter or section, a ticked label also gets a **Note for this label** box, up to 200 characters, for example why it needs review. That note shows when you point at the pill, and in the Labels… dialog.
+
+**Manage labels.** Choose **Manage labels…** in the Labels… dialog or on the scene card. The **Manage labels** dialog lists every label with its name (up to 60 characters), a colour (Teal, Amber, Red, Blue, Violet or Grey) and **Delete**. **Add a label** adds one called "New label", ready to rename. A new name is kept when you press Enter or leave the box; the first **Escape** puts back the name as it was. **Delete** asks first, saying how many places use it: "Delete the label “Rework”? It is removed from 2 places." Choose **Done** to close.
+
+**Show only one label.** When the book has labels, the binder has a **Show:** list at the top. Choose a label, and rows without it are dimmed. Choose **All** to show everything again.
+
+**Mark as complete.** Tick **Complete** on the scene card, or choose **Mark as complete** in a scene's, chapter's or section's **⋯** menu (**Mark as not complete** takes it off). A complete row has a tick before its title. When every scene in a chapter is complete, the binder offers **Mark chapter as complete** under it (or **Mark section as complete**). On the corkboard, a group's heading counts its complete scenes (section 25). Note pages have no complete mark.
+
+If a scene's last changes could not be saved yet, a mark is refused and a banner says "“*title*” was not marked: its last changes could not be saved on this device yet. Try again once they are saved." The banner goes once they are saved.
+
+**On two devices.** If only the labels and complete marks of a scene differ between two devices, they are joined, with no choice to make: the scene keeps the labels from both, and it is complete if either device marked it. **Needs your attention** then says "A scene’s marks were changed on both devices. Labels from both are kept, and it is complete if either device marked it." If the marks changed on one device and the text or another part of the scene card on the other, the scene goes to the **Needs your attention** screen like any other, and **Labels** and **Complete** are listed with the other differences. Changes to the label list itself are merged label by label; for example "The label “Rework” was renamed on both devices. It keeps this device’s name, “Redo”."
+
+## 28. Sections and numbering
+
+A chapter can hold **sections**: a level between the chapter and its scenes, for parts of a chapter such as a day, a place or a point of view.
+
+**Add a section.** Choose **Add section** at the top of the binder. It goes into the chapter you have selected in the binder (or the chapter of the section you have selected), otherwise into the chapter of the scene you have open. If there is no such chapter, for example when nothing is chosen or an act is chosen, the button is greyed out and the binder says "Choose a chapter first." A chapter's **⋯** menu also has **Add section**, which adds one to that chapter. A new section is called "Untitled section"; rename it with **Rename** in its menu. A section's row shows the word "Section" after its title. Put scenes into it by dragging them onto it, or with **Move into…** in their menu. A section can carry labels and a complete mark, like a chapter.
+
+**Numbers.** Numbers are worked out from the order; you never type them, and the binder does not show them. Chapters are numbered 1, 2, 3, and their scenes 2.1, 2.2. A section in chapter 2 is numbered like 2.1, and its scenes like 2.1.3. The editor's heading says, for example, "Chapter 2 · Section 2.1 · Scene 3", and the corkboard puts "Section 2.1 · *title*" on each of its cards.
+
+In any folder that holds sections, the loose scenes and the sections are counted in **one sequence**, in the order they sit. So a chapter holding a scene, then a section, then a scene numbers them 2.1, 2.2 and 2.3, and the section's own scenes are 2.2.1, 2.2.2. This applies wherever sections sit beside loose scenes, also at the top level of the book or inside an act. A chapter with no sections is numbered as it always was.
+
+A folder that holds only note pages (at least one, and no scene anywhere inside it), such as a "Research" chapter, takes no number and does not move the numbers of the folders after it. A new, empty folder does take a number.
+
+## 29. Procrastinote: note pages
+
+Procrastinote (note pages) gives you pages for ideas, research and scraps that live in the binder with your scenes but are **not part of the book**. Taking notes feels like work. It isn't writing.
+
+**Add a note page.** **Add note page** at the top of the binder adds one at the top level; **Add note page** in a chapter's or section's **⋯** menu adds one there. It opens at once, called "Untitled note". To turn an existing scene into a note page, choose **Turn into a note page** in its menu; **Turn into a scene** turns it back. Nothing in the text changes, but turning a page into a note page (or back) clears its undo history: **Ctrl+Z** cannot go back past that point.
+
+**How a note page looks.** In the binder a note page has a pencil before its title (screen readers hear "Note page"). The editor's heading says "Note page" and its word count, and the text box is called "Note page text". The **Scene card** tab shows the heading **Procrastinote · note page**, the line "Feels like work. Isn’t writing.", then "Note page · not part of the book.", and only two things: its **Note title** and its **Labels**.
+
+**What a note page is left out of.**
+
+- the book's word count at the foot of the binder;
+- the numbers of scenes and chapters (it has none, and it does not use one up);
+- the corkboard and the plot grid, including its quiet stretches;
+- "k of n complete" and the **Mark chapter as complete** offer;
+- everything sent to Claude: the short notes on other scenes and the whole-book check never include a note page. While a note page is open the assistant is off: no typo fixes, no continuations, no notes, and **Ask Claude** says "Open a scene to ask about it."
+
+A note page can carry labels but has no complete mark. (A complete mark it had as a scene is kept, hidden, and shows again if you turn it back into a scene.)
+
+A note page is kept in the zip export and synced to your storage like a scene. If one device turns a scene into a note page while the other edits it, the **Needs your attention** screen shows both, with a **Page** row ("Scene" or "Note page").
+
+**Move to trash** asks "Move this note page to the trash?" when the page has words. Moving a folder asks, counting scenes and note pages apart, for example "Move “The ferry” and its 2 scenes and 1 note page to trash?" or "Move “Research” and its 1 note page to trash?".
+
+## 30. If something looks wrong
 
 | You see | What it means and what to do |
 |---|---|
 | "This book is open in another tab" | The book is already open for editing. Close the other tab, or write there. |
+| "Choose a chapter first." under **Add section** | A section always goes inside a chapter. Choose a chapter (or a scene in it) in the binder first, or use **Add section** in the chapter's ⋯ menu (section 28). |
+| "“…” was not marked: its last changes could not be saved on this device yet. Try again once they are saved." | The scene's last typing is still waiting to be saved. Wait a moment and mark it again. If **Not saved** shows in the top bar, see that row below. |
+| "Could not move this entry to the trash." | The story bible entry stays open with its text. Try again; if it keeps happening, export the book as a zip. |
+| "This entry is not here any more. Choose another from the binder." | The story bible entry was moved to the trash, here or on another device. It is in the `trash` folder of a zip export. |
+| "Could not save that beat. The scene may have been removed." | The scene was moved to the trash, for example on another device, while you chose its beat. |
+| "Could not save this note. Your text is still here. Try again." on the plot grid | Press **Enter** in the cell to try again. The note is kept until it is saved or you discard it (section 26). |
+| "This plot line was removed on another device, so this note could not be saved. Your text is still here." or "This scene was removed, so this note could not be saved. Your text is still here." | The note waits in a box under the plot grid. Copy the text to where you want it, then choose **Discard this note**. |
+| "A note can be up to 2,000 characters. Typing stops here." | Plot grid notes are short. Put longer notes in the scene's synopsis or a note page. |
+| "This note is longer than 2,000 characters because two versions were joined. You can shorten it, but not make it longer." | Two devices changed the same plot grid note, and both versions were kept. Tidy it up. |
+| "A note on the plot grid was changed on both devices. It now holds both versions." | Both texts are in the cell, this device's first, then a blank line, then the other's. Keep what you want. |
+| "A scene’s marks were changed on both devices. Labels from both are kept, and it is complete if either device marked it." | Take off any label or complete mark you had removed on one device; it may have come back (section 31). |
+| A card moved to the end of a chapter landed inside a section | The end of a group is after its last scene, and that scene was in a section. Use **Move into…** in the binder to put the scene after the section (section 25). |
+| Scene numbers changed after you added a section or a note page | Inside a folder with sections, scenes and sections share one sequence, and a folder of only note pages takes no number (section 28). |
+| The corkboard heading has no "of … complete" | It appears once at least one scene in that group is marked complete. |
+| A label pill is missing from a scene | The label was deleted, perhaps on another device. Add a label with that name again and tick it on the scene. |
+| A note page is counted, numbered or has a full scene card on another device | That device runs an older version of Inkcomplete. Reload the page there (section 31). |
+| A plot line, label or story bible entry you removed is back | It was changed on another device before the two synced, so it was kept. Remove it again. |
 | "Could not save your last changes on this device." and **Not saved** in the top bar | The browser refused to store the text. Your latest typing is still held for recovery. Free some space, check that the browser is not in a private window, and export the book as a zip. |
 | "Could not save on this device. Your browser may be out of space or blocking storage." on the home screen | The browser refused to store a new or opened book. Free some space and check that the browser is not in a private window. |
 | "This book was saved by a newer version of Inkcomplete. Update the app to open it." | Reload the page to get the newest version, then open the book again. |
@@ -455,7 +608,7 @@ It all goes straight from your browser to Anthropic, under Anthropic's own terms
 | "Key saved · locked on this device" | The key is saved but not unlocked here. Choose **Unlock** and type your passphrase. |
 | "That passphrase did not unlock your key." | Check the passphrase. If you have forgotten it, choose **Replace key** and enter your API key again. |
 | "Your Claude key was changed on another device. Enter the new passphrase to use it here." | You changed the passphrase or key on another device. Type the new passphrase once here (section 17). |
-| "The Claude key stored for your other devices was saved by a newer version of Inkcomplete, so this device keeps its own. Update the app to use it." | Another device has a newer Inkcomplete. Reload the page here to get the newest version. The key in your storage is not touched. |
+| "The Claude key stored for your other devices was saved by a newer version of Inkcomplete, so this device keeps its own. Update the app to use it." or "The Claude key stored for your other devices was saved by a newer version of Inkcomplete. Update the app to use it here." | Another device has a newer Inkcomplete. Reload the page here to get the newest version. The key in your storage is not touched. |
 | "Your API key was not accepted. Check it in Settings." | Anthropic refused the key. Check it at console.anthropic.com and choose **Replace key**. |
 | "Claude could not be reached. Trying again shortly." | Anthropic is busy or unreachable. Nothing is lost and writing is not held up. It tries again by itself. |
 | "You have reached your Claude usage limit for now." | Wait a while, or look at the limits on your key at Anthropic. |
@@ -465,9 +618,20 @@ It all goes straight from your browser to Anthropic, under Anthropic's own terms
 
 Found a bug or want to ask for something? Open an issue at https://github.com/Inkcomplete/write/issues.
 
-## 25. Known limits
+## 31. Known limits
 
 - **Deleting files by hand in your storage.** If you delete or empty a scene's file yourself in your storage (in Google Drive, OneDrive or the folder), and another device has not synced for a while, that device can put its older text back on top of newer text when it next syncs. Delete scenes inside Inkcomplete instead, where they go to the trash.
 - **A folder on your computer has no bin or version history.** Google Drive and OneDrive keep deleted files in their bin, and earlier versions of files, for a while, so you can get older text back there. A folder on your computer keeps nothing like that: a file overwritten or deleted there is gone. Keep backups: export the book as a zip now and then (section 7).
 - **The assistant is a helper, not an editor.** Typo fixes miss real-word slips and some British and American spelling pairs (section 19). Notes and answers can be wrong. Nothing the assistant writes is saved except the fixes, continuations and notes you let it apply, which are ordinary edits in your book.
 - **The key and a shared address.** Every site published under the same GitHub account address, `inkcomplete.github.io`, can read this app's browser storage. While your key is remembered on the device (section 17), such a site could also use it. This matters only if someone publishes another site under that account; if you run your own copy, publish it under an account or domain that holds nothing else.
+- **An older version of Inkcomplete on another device, or in a tab left open.** Reload Inkcomplete on every device, and in every open tab, after an update. An older version knows nothing of what this step added. When it merges the book's details with a change from this device, it can drop the beats of the plot grid and the book's list of labels. It shows sections as plain folders, and starts the scene numbers again inside them. It shows note pages as ordinary scenes: it counts them in the word total, numbers them, runs the assistant inside them, and **may send them to Claude** as other scenes and in a whole-book check. With two devices on different versions, that is a privacy point: a note page you never meant for Claude can reach it from the older device.
+- **A plot note on a scene trashed elsewhere.** If one device moves a scene to the trash while the other writes a plot grid note for it, the note is kept in the book's details but is not shown anywhere, and nothing says so.
+- **A trashed scene or entry can come back.** If its copy in the trash and its removal reach another device in different syncs, a scene or story bible entry you moved to the trash can reappear. No text is lost. Move it to the trash again.
+- **The last words of a plot note.** A plot grid note is saved when you press Enter or leave the cell, not on every keystroke like a scene. If the browser crashes while you are typing in a cell, the words typed since the cell opened can be lost.
+- **A label deleted on one device while it is used on the other.** If you delete a label on one device while the other device puts that label on a scene, the label disappears from view on both. The scene's file still names it, but no pill shows. Make the label again and tick it on the scene.
+- **A label or complete mark taken off can come back.** If you take a label or a complete mark off a scene on one device, and the other device changed that scene's marks (or saved the scene) before the two synced, the mark comes back, because marks from both devices are joined (section 27). Take it off again.
+- **Marks on one device, text on the other.** A label or complete mark changed on one device while the scene's text or card was changed on the other goes to the **Needs your attention** screen (section 12), with **Labels** and **Complete** rows, and a **Page** row for a note page.
+- **A section removed while a scene moves out of it.** If one device removes a section while the other moves a scene out of it, that scene can end up in the trash. Its text is kept there (section 13).
+- **Marks on a chapter inside an act.** The corkboard groups by the folders at the top of the book. When a chapter sits inside an act, the chapter's labels and complete mark are not shown on the corkboard; they show in the binder.
+- **A starter label's pill can go missing.** In one rare case, when two copies of an older book are first synced together, a starter label ("Needs review", "Rework" or "Sent for proofreading") used on a chapter can drop out of the label list, and its pill is no longer shown. Make the label again and tick it on the chapter.
+- **Text left by a closed tab holds up its scene.** If a tab closed with unsaved words in a scene, that scene is not synced from this device until you reload the page here (the words are then recovered and saved).

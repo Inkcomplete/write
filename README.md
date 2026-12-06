@@ -1,6 +1,6 @@
 # Inkcomplete
 
-Every book starts unfinished.
+*Novel excuses for not finishing.*
 
 ## Why this exists
 
@@ -12,7 +12,11 @@ I'm sure the writing will get done as soon as the tool is perfected.
 
 *Claude built this. Claude built himself in. If you don't write, Claude might.*
 
-![Inkcomplete's writing view: the binder of chapters and scenes on the left, the scene editor in the middle, and the scene card on the right](docs/screenshots/write.png)
+![Inkcomplete's writing view: the binder of chapters, scenes, a note page and the story bible on the left, the scene editor in the middle, and the scene card with its status, complete mark and labels on the right](docs/screenshots/write.png)
+
+![Make a Scene, the corkboard: a card for each scene, grouped by chapter, with its number, status, synopsis, labels and complete marks](docs/screenshots/corkboard.png)
+
+![Plotris, the plot grid: scenes down the side, plot lines across the top, a beat for each scene, shaded cells where a thread goes quiet, and the "Noticed" notes under the grid](docs/screenshots/plot-grid.png)
 
 ![The Inkcomplete home screen listing three books](docs/screenshots/books.png)
 
@@ -21,6 +25,8 @@ I'm sure the writing will get done as soon as the tool is perfected.
 ## What it is
 
 Inkcomplete is a free, open-source writing studio that runs in your browser. Every book is kept in the browser's own storage on your device, so it works offline once it has loaded once. You can also keep a book in your own storage: a folder on your computer, your Google Drive or your OneDrive. Inkcomplete then keeps that copy up to date as you write, so you can open the book on another device and carry on. If the same scene was changed on two devices, Inkcomplete shows you both versions and lets you choose, and the version you do not choose is kept in the book's trash rather than thrown away (also when you keep a scene removed: the other device's version is kept in the trash, titled "… (other device)").
+
+Inkcomplete also helps you plan. Sideworld (the story bible) keeps your characters, places, notes and research beside the book. Make a Scene (the corkboard) shows a card for every scene, chapter by chapter, and moving a card moves the scene. Plotris (the plot grid) lines your scenes up against the threads of your story and points out where a thread goes quiet. Labels such as "Needs review", a complete mark, sections inside chapters and note pages that are not part of the book keep the rest in order.
 
 There is no Inkcomplete account and no Inkcomplete server.
 
@@ -53,6 +59,12 @@ Found a security problem? Please report it privately through [GitHub security ad
 ### Use it
 
 Open https://inkcomplete.github.io/write/, give your book a title and choose Create book. Add a chapter, add a scene, and write. It saves as you type.
+
+### Plan your book
+
+- **Sideworld (story bible).** Under the chapters in the binder, choose Add to story bible and pick Character, Place, Note or Research. Give the entry a title, other names it goes by, and as much text as you like. It saves as you type, like a scene.
+- **Make a Scene (corkboard).** Choose Make a Scene · corkboard at the top of a book to see a card for every scene, grouped by chapter. Drag a card, or use its Move… button, to move the scene; the binder follows.
+- **Plotris (plot grid).** Choose Plotris · plot grid to see your scenes as rows. Add a plot line for each thread you follow, such as a debt or a romance, and write a short note where it touches a scene. Pick a beat template to give each scene a beat. Under the grid, Noticed points out where a thread is missing for three scenes or more.
 
 ### Bring an existing book
 
@@ -87,7 +99,6 @@ See [the user manual](docs/MANUAL.md) for the full guide and [the feature list](
 
 Planned, not available yet, roughly in this order:
 
-- Planning tools: story bible, corkboard and plot grid
 - Screenplay mode
 - S3-compatible storage, and export as a Word document or Markdown
 - Typeface and page settings, pictures in scenes, and cover art
