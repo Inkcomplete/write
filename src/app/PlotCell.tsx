@@ -55,6 +55,7 @@ const PlotCell = memo(function PlotCell({
   scene,
   line,
   tabIndex,
+  quiet,
   onStart,
 }: {
   /** "Debt, Low water": the plot line and the scene. */
@@ -65,13 +66,15 @@ const PlotCell = memo(function PlotCell({
   scene: string;
   line: string;
   tabIndex: 0 | -1;
+  /** "Quiet stretch, 4 scenes" on the first cell of a stretch: part of its name, so it is heard as the arrow keys reach it. */
+  quiet?: string;
   onStart(sceneId: string, plotLineId: string): void;
 }) {
   return (
     <button
       type="button"
       className={text ? 'plot-cell-btn' : 'plot-cell-btn empty'}
-      aria-label={`${label}: ${text ? text.replace(/\s+/g, ' ') : 'empty'}`}
+      aria-label={`${label}: ${text ? text.replace(/\s+/g, ' ') : 'empty'}${quiet ? `. ${quiet}` : ''}`}
       data-cell=""
       data-row={row}
       data-col={col}

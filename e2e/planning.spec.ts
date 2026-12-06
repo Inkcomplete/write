@@ -22,6 +22,24 @@ test.afterEach(() => {
 
 const binder = (page: Page) => page.getByRole('navigation', { name: 'Binder' });
 
+/** The book details (project.json) as stored on this device, parsed; one per book. */
+function storedManifests(page: Page): Promise<Record<string, unknown>[]> {
+  return page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((res, rej) => {
+      const r = indexedDB.open('inkcomplete');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    const rows = await new Promise<{ path: string; text: string }[]>((res, rej) => {
+      const r = db.transaction('files').objectStore('files').getAll();
+      r.onsuccess = () => res(r.result as { path: string; text: string }[]);
+      r.onerror = () => rej(r.error);
+    });
+    db.close();
+    return rows.filter((row) => row.path === 'project.json').map((row) => JSON.parse(row.text) as Record<string, unknown>);
+  });
+}
+
 async function newBook(page: Page, title: string) {
   await page.goto('./');
   await expect(page.getByText('Novel excuses for not finishing.')).toBeVisible();
@@ -182,7 +200,10 @@ test('(3) plot grid by keyboard: lines, notes, Three acts, a beat, a reload, and
   await expect(noticed).toContainText('“Romance” has no scene after 1.2 Mist. Does it return, or does it end there?');
   await expect(page.locator('td.plot-gap')).toHaveCount(6);
 
-  await page.waitForTimeout(400);
+  // Saved on this device before the reload: the template and the beat.
+  await expect
+    .poll(async () => (await storedManifests(page)).map((m) => [m.beatTemplate, Object.values((m.beats ?? {}) as object)]))
+    .toEqual([['three-acts', ['setup']]]);
   await page.reload();
   await expect.poll(() => page.locator('thead .plot-line-title').allTextContents()).toEqual(['Debt', 'Romance']);
   await expect(page.getByRole('button', { name: 'Debt, Dawn: Owes Kell.' })).toBeVisible();

@@ -63,10 +63,13 @@ describe('Plot grid: where a thread goes quiet', () => {
     await open();
     const marked = document.querySelectorAll('td.plot-gap');
     expect(marked).toHaveLength(3);
-    // Only the first cell of the stretch speaks, and says how long it is.
-    const spoken = [...marked].map((td) => td.querySelector('.sr-only')?.textContent ?? null);
-    expect(spoken).toEqual(['Quiet stretch, 3 scenes', null, null]);
-    expect(screen.getByRole('button', { name: 'Romance, Mud: empty' }).closest('td')).toHaveClass('plot-gap');
+    // Only the first cell of the stretch speaks, in its own name (heard when the arrow keys reach it), and says how long it is.
+    const spoken = [...marked].map((td) => td.querySelector('button')!.getAttribute('aria-label'));
+    expect(spoken).toEqual(['Romance, Mud: empty. Quiet stretch, 3 scenes', 'Romance, Ford: empty', 'Romance, Rain: empty']);
+    expect(screen.getByRole('button', { name: 'Romance, Mud: empty. Quiet stretch, 3 scenes' }).closest('td')).toHaveClass('plot-gap');
+    // While its note is being written, the cell still says so beside the box.
+    await userEvent.click(screen.getByRole('button', { name: 'Romance, Mud: empty. Quiet stretch, 3 scenes' }));
+    expect(screen.getByRole('textbox', { name: 'Romance, Mud' }).closest('td')!.querySelector('.sr-only')).toHaveTextContent('Quiet stretch, 3 scenes');
     expect(screen.getByRole('button', { name: 'Romance, Low water: Meet.' }).closest('td')).not.toHaveClass('plot-gap');
   });
 

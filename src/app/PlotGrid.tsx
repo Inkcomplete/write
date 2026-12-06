@@ -320,24 +320,27 @@ export default function PlotGrid({
                       const here = editing?.sceneId === r.sceneId && editing.plotLineId === p.id;
                       const key = cellKey(r.sceneId, p.id);
                       const gapLength = starts.get(key);
+                      const quietWords = gapLength === undefined ? undefined : `Quiet stretch, ${plural(gapLength, 'scene')}`;
                       const keptHere = keptNoteFor(kept, projectId, r.sceneId, p.id);
                       return (
                         <td key={p.id} className={quiet.has(key) ? 'plot-cell plot-gap' : 'plot-cell'}>
-                          {gapLength !== undefined && <span className="sr-only">Quiet stretch, {plural(gapLength, 'scene')}</span>}
                           {here || keptHere ? (
-                            <CellEditor
-                              projectId={projectId}
-                              sceneId={r.sceneId}
-                              plotLineId={p.id}
-                              label={label}
-                              initial={keptHere?.text ?? r.cells[p.id] ?? ''}
-                              unsaved={keptHere?.result}
-                              keptBase={keptHere?.base}
-                              focus={here}
-                              draft={draft}
-                              onDiscard={keptHere ? () => setDiscarding(keptHere) : undefined}
-                              onClose={closeEditor(r.sceneId, p.id)}
-                            />
+                            <>
+                              {quietWords && <span className="sr-only">{quietWords}</span>}
+                              <CellEditor
+                                projectId={projectId}
+                                sceneId={r.sceneId}
+                                plotLineId={p.id}
+                                label={label}
+                                initial={keptHere?.text ?? r.cells[p.id] ?? ''}
+                                unsaved={keptHere?.result}
+                                keptBase={keptHere?.base}
+                                focus={here}
+                                draft={draft}
+                                onDiscard={keptHere ? () => setDiscarding(keptHere) : undefined}
+                                onClose={closeEditor(r.sceneId, p.id)}
+                              />
+                            </>
                           ) : (
                             <PlotCell
                               label={label}
@@ -347,6 +350,7 @@ export default function PlotGrid({
                               scene={r.sceneId}
                               line={p.id}
                               tabIndex={tabStop(r.sceneId, p.id, ri === 0 && ci === 0)}
+                              quiet={quietWords}
                               onStart={startEdit}
                             />
                           )}
