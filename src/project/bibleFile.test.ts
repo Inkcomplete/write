@@ -43,4 +43,51 @@ describe('bible file', () => {
   it('text without front matter is all body', () => {
     expect(parseBibleFile('just words')).toEqual({ meta: expect.objectContaining({ id: '', type: 'note' }), body: 'just words' });
   });
+
+  it('keeps the text of front matter it cannot read, and adds no second header block on write', () => {
+    const text = '---\nid: a\nid: b\ntitle: [unclosed\n---\nThe words.';
+    const p = parseBibleFile(text);
+    expect(p.body).toBe('The words.');
+    const out = serializeBibleFile({ ...p.meta, title: 'Mara' }, p.body);
+    expect(out.match(/^---$/gm)).toHaveLength(2);
+    expect(out.endsWith('---\nThe words.')).toBe(true);
+    // Nothing of the unreadable header is lost: it is kept, word for word, as a value.
+    expect(parseBibleFile(out).meta.extra).toEqual({ unreadableFrontMatter: 'id: a\nid: b\ntitle: [unclosed' });
+    expect(serializeBibleFile(parseBibleFile(out).meta, 'The words.')).toBe(out);
+  });
+
+  it('reads CRLF files; the body is kept as it is', () => {
+    const p = parseBibleFile('---\r\nid: a\r\ntitle: Mara\r\ntype: character\r\naliases:\r\n  - Mar\r\n---\r\nLine one.\r\nLine two.');
+    expect(p.meta).toMatchObject({ id: 'a', title: 'Mara', type: 'character', aliases: ['Mar'] });
+    expect(p.body).toBe('Line one.\r\nLine two.');
+    const once = serializeBibleFile(p.meta, p.body);
+    expect(serializeBibleFile(parseBibleFile(once).meta, parseBibleFile(once).body)).toBe(once);
+  });
+
+  it('reads an empty alias list written on disk', () => {
+    expect(parseBibleFile('---\nid: a\naliases: []\n---\nx').meta.aliases).toEqual([]);
+  });
+
+  const titles = ['Mara: the elder', '"Quoted"', "O'Neil", 'a, b, c', '  spaced  ', 'Ǆ Łódź 東京 Москва', '😀', 'null', 'true', '123', '2026-01-01', '---', '- x', '#x', '&a', '*a', '!t', '|', '>', '{a}', '[a]', ''];
+  const bodies = ['', '---', '---\nnot front matter\n---\nafter', 'x\r\ny', '\n\nleading blank lines'];
+  it('round trips odd titles and aliases with bodies that look like front matter', () => {
+    for (const title of titles) {
+      for (const body of bodies) {
+        const m: BibleMeta = { ...meta, title, aliases: [title || 'x', 'Other: name', 'Comma, inside'] };
+        const once = serializeBibleFile(m, body);
+        const p = parseBibleFile(once);
+        expect(p.meta.title).toBe(title);
+        expect(p.body).toBe(body);
+        expect(serializeBibleFile(p.meta, p.body)).toBe(once);
+      }
+    }
+  });
+
+  it('a file from a newer version keeps its extra keys, nested ones too, through a save', () => {
+    const text = '---\nid: a\ntitle: T\ntype: place\nzz: [1, 2]\nmap:\n  inner: yes\n---\nbody';
+    const p = parseBibleFile(text);
+    const again = parseBibleFile(serializeBibleFile(p.meta, p.body));
+    expect(again.meta.extra).toEqual({ zz: [1, 2], map: { inner: 'yes' } });
+    expect(again.meta).toMatchObject({ id: 'a', title: 'T', type: 'place' });
+  });
 });

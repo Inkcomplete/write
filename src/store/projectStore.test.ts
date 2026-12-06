@@ -886,6 +886,23 @@ describe('ProjectStore sync support', () => {
       await store.trashBibleEntry(m.id, 'nope');
     });
 
+    it('an entry’s id is its file name, whatever its front matter says', async () => {
+      const { store } = await fresh();
+      const m = await store.createProject('P', 'novel');
+      const fileId = 'abcabcabcabc';
+      await store.writeRawFile(m.id, `bible/${fileId}.md`, '---\nid: zzzzzzzzzzzz\ntitle: Mara\ntype: character\n---\nWords.');
+      await store.writeRawFile(m.id, 'bible/noidnoidnoid.md', '---\ntitle: Nobody\n---\nMore.');
+      expect((await store.bibleIndex(m.id)).map((e) => e.id).sort()).toEqual([fileId, 'noidnoidnoid']);
+      const read = await store.readBibleEntry(m.id, fileId);
+      expect(read.meta.id).toBe(fileId);
+      await store.writeBibleEntry(m.id, read.meta, 'Edited.');
+      expect((await store.listFiles(m.id)).filter((f) => f.path.startsWith('bible/')).map((f) => f.path).sort()).toEqual([
+        `bible/${fileId}.md`,
+        'bible/noidnoidnoid.md',
+      ]);
+      expect((await store.readBibleEntry(m.id, fileId)).body).toBe('Edited.');
+    });
+
     it('writeBibleEntry after trash rejects and leaves no ghost entry', async () => {
       const { store } = await fresh();
       const m = await store.createProject('P', 'novel');

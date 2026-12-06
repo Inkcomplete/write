@@ -1,12 +1,14 @@
 import { stringify } from 'yaml';
 import { BIBLE_TYPES } from './types';
 import type { BibleMeta, BibleType } from './types';
-import { readFrontMatter, str } from './sceneFile';
+import { FRONT_MATTER, readFrontMatter, str } from './sceneFile';
 
 export { BIBLE_TYPES } from './types';
 export type { BibleType, BibleMeta } from './types';
 
 const KNOWN_KEYS = ['id', 'title', 'type', 'aliases', 'updated'];
+/** The key under which the text of an unreadable header is kept. */
+const UNREADABLE = 'unreadableFrontMatter';
 
 /** Blank names and repeats (ignoring case) dropped; the first spelling stays. */
 function cleanAliases(list: string[]): string[] {
@@ -24,7 +26,14 @@ function cleanAliases(list: string[]): string[] {
 export function parseBibleFile(text: string): { meta: BibleMeta; body: string } {
   const meta: BibleMeta = { id: '', title: '', type: 'note', aliases: [], updated: '' };
   const fm = readFrontMatter(text);
-  if (!fm) return { meta, body: text };
+  if (!fm) {
+    const fence = FRONT_MATTER.exec(text);
+    if (!fence) return { meta, body: text };
+    // A header this version cannot read: its text is kept word for word as a value, so a save
+    // neither loses it nor stacks a second header above it.
+    meta.extra = { [UNREADABLE]: fence[1] ?? '' };
+    return { meta, body: text.slice(fence[0].length) };
+  }
   const d = fm.data;
   meta.id = str(d.id);
   meta.title = str(d.title);

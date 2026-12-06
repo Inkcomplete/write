@@ -256,7 +256,7 @@ export class ProjectStore {
 
   async createBibleEntry(projectId: string, type: BibleType, title: string): Promise<BibleMeta> {
     const meta: BibleMeta = { id: newId(), title, type, aliases: [], updated: now() };
-    await this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
+    await this.tx('rw', [this.db.projects, this.db.files], async () => {
       if (!(await this.db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
       await this.putFile(projectId, biblePath(meta.id), serializeBibleFile(meta, ''));
     });
@@ -267,14 +267,14 @@ export class ProjectStore {
     const row = await this.db.files.get([projectId, biblePath(id)]);
     if (!row) throw new NotFoundError(`Bible entry ${id} not found`);
     const parsed = parseBibleFile(row.text);
-    if (!parsed.meta.id) parsed.meta.id = id;
+    parsed.meta.id = id; // the file name is the id, whatever the front matter says
     return parsed;
   }
 
   /** Refuses a missing entry (trashed, or removed by sync), so a late autosave cannot bring it back. */
   async writeBibleEntry(projectId: string, meta: BibleMeta, body: string): Promise<void> {
     const stamped = { ...meta, updated: now() };
-    await this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
+    await this.tx('rw', [this.db.projects, this.db.files], async () => {
       if (!(await this.db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
       if (!(await this.db.files.get([projectId, biblePath(meta.id)]))) {
         throw new NotFoundError(`Bible entry ${meta.id} not found`);
@@ -291,7 +291,7 @@ export class ProjectStore {
       .filter((r) => r.path.startsWith(BIBLE) && r.path.endsWith('.md'))
       .map((r) => {
         const { meta } = parseBibleFile(r.text);
-        if (!meta.id) meta.id = r.path.slice(BIBLE.length, -3);
+        meta.id = r.path.slice(BIBLE.length, -3); // the file name is the id, whatever the front matter says
         return meta;
       });
     return metas.sort((a, b) => BIBLE_TYPES.indexOf(a.type) - BIBLE_TYPES.indexOf(b.type) || a.title.localeCompare(b.title));
@@ -300,11 +300,11 @@ export class ProjectStore {
   /** Moves the entry to trash/<id>.md and leaves a tombstone if it was ever pushed, as trash() does for scenes. */
   async trashBibleEntry(projectId: string, id: string): Promise<void> {
     const { db } = this;
-    await this.tx('rw', [db.projects, db.files, db.sceneIndex, db.tombstones], async () => {
+    await this.tx('rw', [db.files, db.tombstones], async () => {
       const row = await db.files.get([projectId, biblePath(id)]);
       if (!row) return;
       const earlier = await db.files.get([projectId, trashPath(id)]);
-      if (earlier && parseSceneFile(earlier.text).body !== parseBibleFile(row.text).body) {
+      if (earlier && parseBibleFile(earlier.text).body !== parseBibleFile(row.text).body) {
         await this.addTrashCopy(projectId, earlier.text, 'earlier copy');
       }
       await this.putFile(projectId, trashPath(id), row.text);
