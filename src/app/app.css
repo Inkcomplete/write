@@ -310,7 +310,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 .book-kind-choice label { display: inline-flex; flex: none; align-items: center; gap: 6px; white-space: nowrap; min-height: 36px; font-size: var(--text-md); cursor: pointer; }
 .book-kind-choice input { margin: 0; accent-color: var(--accent); }
 
-.home-footer { margin-top: 12px; padding-top: 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: var(--text-sm); }
+.home-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; margin-top: 12px; padding-top: 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: var(--text-sm); }
 
 /* "Open in another tab", storage problems, "Opening…" */
 .home.notice { max-width: 600px; padding-top: 64px; }
@@ -837,6 +837,7 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .storage-failure { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .storage-failure [role='alert'] { color: var(--danger-strong); background: var(--danger-bg); padding: 8px 10px; border-radius: var(--radius-sm); }
 .storage-more { font-size: var(--text-sm); }
+.storage-more a + a { margin-left: 16px; }
 .remote-books { display: flex; flex-direction: column; gap: 10px; }
 .remote-books h2 { font-size: var(--text-h2); font-weight: 600; }
 .remote-books ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }

@@ -69,7 +69,7 @@ describe('home screen', () => {
   it('shows the footer', async () => {
     openApp('#/');
     expect(await screen.findByRole('contentinfo')).toHaveTextContent(
-      "Claude built this. Claude built himself in. If you don't write, Claude might.",
+      "Claude built most of this... Claude built himself in too. If you don't write, Claude might.",
     );
   });
 

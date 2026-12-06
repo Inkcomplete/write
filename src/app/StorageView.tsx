@@ -468,6 +468,7 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
       )}
       <p className="storage-more">
         <a href={`${import.meta.env.BASE_URL}privacy.html`}>Privacy</a>
+        <a href={`${import.meta.env.BASE_URL}manual/`}>Manual</a>
       </p>
       {confirmMove && linked && (
         <ConfirmDialog
@@ -676,6 +677,7 @@ export function OpenFromStorage() {
       )}
       <p className="storage-more">
         <a href={`${import.meta.env.BASE_URL}privacy.html`}>Privacy</a>
+        <a href={`${import.meta.env.BASE_URL}manual/`}>Manual</a>
       </p>
     </main>
   );
