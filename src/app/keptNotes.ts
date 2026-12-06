@@ -26,6 +26,8 @@ export interface KeptNote {
   plotLineId: string;
   text: string;
   result: Unsaved;
+  /** The note as the book held it when this text was typed; if the book holds something else now, saving keeps both. */
+  base?: string;
   /** “Debt, Low water”, for when the plot line or scene is gone. */
   label: string;
 }
@@ -70,17 +72,41 @@ export function resetKeptNotes() {
   put([]);
 }
 
+const chains = new Map<string, Promise<unknown>>();
+
 /**
  * The one way a plot grid note is saved. Anything but 'saved' keeps the text (and says why through
- * the kept notes), so no path can drop it. Running saves are tracked so flushPendingSave waits.
+ * the kept notes), so no path can drop it, a write that throws included. Saves of one cell run one
+ * after another, so a later failure is never undone by an earlier success. Running saves are tracked
+ * so flushPendingSave waits (for a while).
  */
-export async function saveNote(projectId: string, sceneId: string, plotLineId: string, text: string, label: string): Promise<PlotSaveResult> {
-  if (useProject.getState().manifest?.id !== projectId) {
-    keepNote({ projectId, sceneId, plotLineId, text, result: 'failed', label });
-    return 'failed';
-  }
-  const result = await trackCellSave(useProject.getState().setCell(sceneId, plotLineId, text));
-  if (result === 'saved') dropNote({ projectId, sceneId, plotLineId });
-  else keepNote({ projectId, sceneId, plotLineId, text, result, label });
-  return result;
+export function saveNote(
+  projectId: string,
+  sceneId: string,
+  plotLineId: string,
+  text: string,
+  label: string,
+  base?: string,
+): Promise<PlotSaveResult> {
+  const key = `${projectId}\n${sceneId}\n${plotLineId}`;
+  const typedAgainst = base ?? useProject.getState().manifest?.cells[`${sceneId}:${plotLineId}`] ?? '';
+  const keep = (result: Unsaved) => keepNote({ projectId, sceneId, plotLineId, text, result, base: typedAgainst, label });
+  const run = (chains.get(key) ?? Promise.resolve()).then(async (): Promise<PlotSaveResult> => {
+    if (useProject.getState().manifest?.id !== projectId) {
+      keep('failed');
+      return 'failed';
+    }
+    let result: PlotSaveResult;
+    try {
+      result = await useProject.getState().setCell(sceneId, plotLineId, text);
+    } catch (e) {
+      console.error(e);
+      result = 'failed';
+    }
+    if (result === 'saved') dropNote({ projectId, sceneId, plotLineId });
+    else keep(result);
+    return result;
+  });
+  chains.set(key, run);
+  return trackCellSave(run, () => keep('failed'));
 }

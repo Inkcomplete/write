@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
 import { useProject } from './useProject';
-import { dropNote, problemFor, saveNote } from './keptNotes';
+import { dropNote, keepNote, keptNoteFor, problemFor, saveNote, useKeptNotes } from './keptNotes';
 import type { Unsaved } from './keptNotes';
 import { cellKey, MAX_CELL_LENGTH } from '../project/manifest';
 
@@ -17,7 +17,13 @@ export interface CellDraft {
   text: string;
   /** The note as it stood in the book when typing began. */
   base: string;
+  /** What the field opened with, and whether that was a kept note (which is saved as it is, untouched or not). */
+  opened: string;
+  kept: boolean;
 }
+
+/** Nothing was typed: saving would write what the book already had (or, worse, an older copy of it). */
+export const untouched = (d: Pick<CellDraft, 'text' | 'opened' | 'kept'>) => !d.kept && d.text.trim() === d.opened.trim();
 
 /** The note as it stands in the book now ('' when there is none). */
 export const storedNote = (sceneId: string, plotLineId: string) =>
@@ -93,6 +99,7 @@ export function CellEditor({
   label,
   initial,
   unsaved,
+  keptBase,
   focus,
   draft,
   onDiscard,
@@ -105,6 +112,8 @@ export function CellEditor({
   initial: string;
   /** Why a kept note is here, when it is. */
   unsaved?: Unsaved;
+  /** For a kept note: what the book held when it was typed. */
+  keptBase?: string;
   /** The writer opened this one: it takes focus and counts as the note being typed. */
   focus: boolean;
   draft: MutableRefObject<CellDraft | null>;
@@ -117,7 +126,8 @@ export function CellEditor({
   const [problem, setProblem] = useState<string | null>(unsaved ? problemFor(unsaved) : null);
   const [both, setBoth] = useState(false);
   const textRef = useRef(initial);
-  const base = useRef(storedNote(sceneId, plotLineId));
+  const base = useRef(keptBase ?? storedNote(sceneId, plotLineId));
+  const opened = useRef({ opened: initial, kept: !!unsaved });
   const own = useRef<CellDraft | null>(null);
   const settled = useRef(false);
   const saving = useRef(false);
@@ -129,7 +139,7 @@ export function CellEditor({
     own.current =
       d && d.sceneId === sceneId && d.plotLineId === plotLineId
         ? d
-        : { sceneId, plotLineId, projectId, label, text: initial, base: base.current };
+        : { sceneId, plotLineId, projectId, label, text: initial, base: base.current, opened: initial, kept: !!unsaved };
     draft.current = own.current;
   }
 
@@ -142,8 +152,8 @@ export function CellEditor({
   // Leaving with typed words unsaved (the column went, another cell opened): save them, or keep them.
   useEffect(
     () => () => {
-      if (typed.current && !settled.current && !saving.current) {
-        void saveNote(projectId, sceneId, plotLineId, textToSave({ sceneId, plotLineId, text: textRef.current, base: base.current }), label);
+      if (typed.current && !settled.current && !saving.current && !untouched({ text: textRef.current, ...opened.current })) {
+        void saveNote(projectId, sceneId, plotLineId, textToSave({ sceneId, plotLineId, text: textRef.current, base: base.current }), label, base.current);
       }
       if (own.current && draft.current === own.current) draft.current = null;
     },
@@ -155,6 +165,12 @@ export function CellEditor({
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight + 2, Math.max(160, window.innerHeight * 0.6))}px`;
   }, [text]);
+
+  /** A kept note follows what is in its field, so a page hide or a reload has the latest words. */
+  const updateKept = (next: string) => {
+    const cur = keptNoteFor(useKeptNotes.getState().notes, projectId, sceneId, plotLineId);
+    if (cur) keepNote({ ...cur, text: next });
+  };
 
   const setBoth_ = (next: string) => {
     textRef.current = next;
@@ -172,6 +188,11 @@ export function CellEditor({
     if (settled.current || saving.current) return;
     const snapshot = textRef.current;
     const stored = storedNote(sceneId, plotLineId);
+    if (untouched({ text: snapshot, ...opened.current })) {
+      // Nothing typed: leave the book's note (which may have changed since) alone.
+      finish(focusCell);
+      return;
+    }
     if (snapshot.trim() === stored) {
       dropNote({ projectId, sceneId, plotLineId });
       finish(focusCell);
@@ -188,11 +209,13 @@ export function CellEditor({
       return;
     }
     saving.current = true;
-    const result = await saveNote(projectId, sceneId, plotLineId, snapshot, label);
+    const result = await saveNote(projectId, sceneId, plotLineId, snapshot, label, base.current);
     saving.current = false;
     if (settled.current) return;
     if (result !== 'saved') {
       setProblem(problemFor(result));
+      // Words typed while that save ran are kept too.
+      if (textRef.current !== snapshot) updateKept(textRef.current);
       return;
     }
     setProblem(null);
@@ -232,6 +255,7 @@ export function CellEditor({
           setBoth(false);
           textRef.current = e.target.value;
           if (own.current) own.current.text = e.target.value;
+          updateKept(e.target.value);
           setText(e.target.value);
         }}
         onKeyDown={onKeyDown}

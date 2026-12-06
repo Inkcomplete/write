@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ConfirmDialog from './ConfirmDialog';
 import GapNotes from './GapNotes';
 import KeptNotes from './KeptNotes';
-import PlotCell, { CellEditor, storedNote, textToSave } from './PlotCell';
+import PlotCell, { CellEditor, storedNote, textToSave, untouched } from './PlotCell';
 import type { CellDraft } from './PlotCell';
 import PlotLineHeader from './PlotLineHeader';
 import { dropNote, keptNoteFor, saveNote, useKeptNotes } from './keptNotes';
@@ -80,7 +80,7 @@ export default function PlotGrid({
     const flush = () => {
       const d = draft.current;
       if (!d || d.projectId !== projectId || useProject.getState().manifest?.id !== projectId) return;
-      if (d.text.trim() !== storedNote(d.sceneId, d.plotLineId)) void saveNote(projectId, d.sceneId, d.plotLineId, textToSave(d), d.label);
+      if (!untouched(d) && d.text.trim() !== storedNote(d.sceneId, d.plotLineId)) void saveNote(projectId, d.sceneId, d.plotLineId, textToSave(d), d.label, d.base);
     };
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') flush();
@@ -326,6 +326,7 @@ export default function PlotGrid({
                               label={label}
                               initial={keptHere?.text ?? r.cells[p.id] ?? ''}
                               unsaved={keptHere?.result}
+                              keptBase={keptHere?.base}
                               focus={here}
                               draft={draft}
                               onDiscard={keptHere ? () => setDiscarding(keptHere) : undefined}

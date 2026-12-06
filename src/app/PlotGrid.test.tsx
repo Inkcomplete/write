@@ -3,7 +3,7 @@ import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addScene, freshStore, openApp } from './testing';
 import { useProject } from './useProject';
-import { keptNoteFor, resetKeptNotes, saveNote, useKeptNotes } from './keptNotes';
+import { keepNote, keptNoteFor, resetKeptNotes, saveNote, useKeptNotes } from './keptNotes';
 import { flushPendingSave } from './autosave';
 import { cellKey } from '../project/manifest';
 import { BEAT_TEMPLATES } from '../project/beats';
@@ -642,5 +642,120 @@ describe('Plot grid: typed text never vanishes', () => {
     await waitFor(() => expect(flushed).toBe(true));
     expect((await manifest()).cells[cellKey(low, debt)]).toBe('Late.');
     expect(keptNoteFor(useKeptNotes.getState().notes, pid, low, debt)).toBeUndefined();
+  });
+
+  it('writes nothing for a cell that was opened and not changed, even if the book’s note changed meanwhile', async () => {
+    await store.setCell(pid, low, debt, 'A');
+    await open();
+    const user = userEvent.setup();
+    await user.click(await cell('Debt', 'Low water', 'A'));
+    await store.setCell(pid, low, debt, 'X');
+    await useProject.getState().renamePlotLine(romance, 'Romance'); // a pull: the view refreshes
+    const spy = vi.spyOn(store, 'setCell');
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    hidden.mockRestore();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(spy).not.toHaveBeenCalled();
+    expect((await manifest()).cells[cellKey(low, debt)]).toBe('X');
+    await user.keyboard('{Enter}'); // an untouched Enter does not merge or write either
+    expect(await cell('Debt', 'Low water', 'X')).toBeVisible();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('a kept note does not overwrite a value saved for its cell since: both go in the field first', async () => {
+    await store.setCell(pid, low, debt, 'Other.');
+    keepNote({ projectId: pid, sceneId: low, plotLineId: debt, text: 'Kept.', result: 'failed', base: '', label: 'Debt, Low water' });
+    await open();
+    const user = userEvent.setup();
+    const box = await screen.findByRole('textbox', { name: 'Debt, Low water' });
+    expect(box).toHaveValue('Kept.');
+    box.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByText('A note on the plot grid was changed on both devices. It now holds both versions.')).toBeVisible();
+    expect(box).toHaveValue('Other.\n\nKept.');
+    expect((await manifest()).cells[cellKey(low, debt)]).toBe('Other.');
+    await user.keyboard('{Enter}');
+    await waitFor(async () => expect((await manifest()).cells[cellKey(low, debt)]).toBe('Other.\n\nKept.'));
+    await waitFor(() => expect(useKeptNotes.getState().notes).toEqual([]));
+  });
+
+  it('a save that throws keeps the note like a failed save', async () => {
+    await open();
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const spy = vi.spyOn(useProject.getState(), 'setCell').mockRejectedValueOnce(new Error('boom'));
+    await expect(saveNote(pid, low, debt, 'Thrown.', 'Debt, Low water')).resolves.toBe('failed');
+    expect(keptNoteFor(useKeptNotes.getState().notes, pid, low, debt)).toMatchObject({ text: 'Thrown.', result: 'failed' });
+    spy.mockRestore();
+    err.mockRestore();
+  });
+
+  it('what is typed in a kept note is kept as it is typed, and words typed while a save runs are kept if it fails', async () => {
+    await open();
+    const user = userEvent.setup();
+    await user.click(await cell('Debt', 'Low water'));
+    const { gate, release } = hold();
+    vi.spyOn(store, 'setCell').mockImplementationOnce(async () => {
+      await gate;
+      throw new Error('disk');
+    });
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await user.type(screen.getByRole('textbox'), 'First.{Enter}');
+    await user.type(screen.getByRole('textbox'), ' More.'); // typed while the first save is held
+    release();
+    await screen.findByText('Could not save this note. Your text is still here. Try again.');
+    err.mockRestore();
+    useProject.setState({ failed: false });
+    expect(keptNoteFor(useKeptNotes.getState().notes, pid, low, debt)?.text).toBe('First. More.');
+    await user.type(screen.getByRole('textbox'), ' Even more.');
+    expect(keptNoteFor(useKeptNotes.getState().notes, pid, low, debt)?.text).toBe('First. More. Even more.');
+  });
+
+  it('saves of one cell run in turn: a later failure is not undone by an earlier success', async () => {
+    await open();
+    const { gate, release } = hold();
+    const real = store.setCell.bind(store);
+    const spy = vi.spyOn(store, 'setCell');
+    spy.mockImplementationOnce(async (...a) => {
+      await gate;
+      return real(...a);
+    });
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    spy.mockRejectedValueOnce(new Error('later'));
+    const first = saveNote(pid, low, debt, 'One.', 'Debt, Low water');
+    const second = saveNote(pid, low, debt, 'Two.', 'Debt, Low water');
+    await new Promise((r) => setTimeout(r, 30));
+    expect(spy).toHaveBeenCalledTimes(1); // the second waits for the first
+    release();
+    expect(await first).toBe('saved');
+    expect(await second).toBe('failed');
+    err.mockRestore();
+    useProject.setState({ failed: false });
+    expect(keptNoteFor(useKeptNotes.getState().notes, pid, low, debt)?.text).toBe('Two.');
+  });
+
+  it('flushPendingSave stops waiting after 5 seconds for a save that never settles, and keeps its note', async () => {
+    await open();
+    vi.spyOn(store, 'setCell').mockImplementationOnce(() => new Promise(() => {}));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      void saveNote(pid, low, debt, 'Stuck.', 'Debt, Low water');
+      let flushed = false;
+      void flushPendingSave().then(() => (flushed = true));
+      await vi.advanceTimersByTimeAsync(4_900);
+      expect(flushed).toBe(false);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(flushed).toBe(true);
+      expect(keptNoteFor(useKeptNotes.getState().notes, pid, low, debt)).toMatchObject({ text: 'Stuck.', result: 'failed' });
+      // Later flushes are not held up by it.
+      await flushPendingSave();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
