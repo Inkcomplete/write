@@ -230,11 +230,10 @@ function chooseForm(line: ScriptLine, ctx: LineContext, st: ReadState, atFileSta
   if (type === 'raw' && !(atFileStart && text.startsWith(BOM))) return isBlankLine(text) ? null : text;
   // Inside a boneyard, a note or a title page the line is swallowed: it keeps its exact bytes, mark
   // included, so closing the construct gives it back its type (ruling N1).
+  // A line with no bytes of its own yet is written as it would be outside the construct.
   if (swallowed(ctx, st)) {
     if (line.source !== undefined && readsAsText(line.source, line)) return line.source;
-    if (isBlankLine(text)) return null;
-    const marked = markedForm(type, text);
-    return marked !== null && (line.forced || type === 'centred') ? marked : text;
+    return chooseForm(line, ctx, { ...st, boneyard: false, note: false, titlePage: false }, atFileStart);
   }
   const candidates: string[] = [];
   if (line.source !== undefined) candidates.push(line.source);

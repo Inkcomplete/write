@@ -811,3 +811,16 @@ describe('fix round 2 (re-review N1 to N5)', () => {
     expect(serialiseFountain(s)).toBe('a.\r\n\nb.\n');
   });
 });
+
+describe('fix round 2: a new line inside a construct', () => {
+  it('is written as it would be outside it, so closing the construct keeps its type', () => {
+    const s: Script = {
+      lines: [{ type: 'character', text: 'BOB' }, { type: 'dialogue', text: 'Hi.' }, { type: 'scene', text: 'snow field' }, { type: 'character', text: 'MARY' }],
+      gaps: ['', '\n', '\n\n', '\n\n', '\n'],
+    };
+    const opened = settle({ ...s, lines: s.lines.map((l, i) => (i === 1 ? editText(l, '/*Hi.') : l)) });
+    expect(serialiseFountain(opened)).toBe('BOB\n/*Hi.\n\n.snow field\n\n@MARY\n');
+    const closed = settle({ ...opened, lines: opened.lines.map((l, i) => (i === 1 ? editText(l, 'Hi.') : l)) });
+    expect(closed.lines.map((l) => [l.type, l.text])).toEqual([['character', 'BOB'], ['dialogue', 'Hi.'], ['scene', 'snow field'], ['character', 'MARY']]);
+  });
+});
