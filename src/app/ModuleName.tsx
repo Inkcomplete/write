@@ -8,6 +8,7 @@ export const MODULES = {
   corkboard: { name: 'Make a Scene', plain: 'corkboard' },
   plot: { name: 'Plotris', plain: 'plot grid' },
   bible: { name: 'Sideworld', plain: 'story bible' },
+  note: { name: 'Procrastinote', plain: 'note page' },
 } as const;
 
 export default function ModuleName({ module }: { module: keyof typeof MODULES }) {

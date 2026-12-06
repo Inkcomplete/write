@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { SCENE_STATUSES } from '../project/types';
 import type { Label, SceneMeta, SceneStatus } from '../project/types';
+import ModuleName from './ModuleName';
 
 export const STATUS_LABELS: Record<SceneStatus, string> = {
   'to-write': 'To write',
@@ -238,7 +239,13 @@ function NoteCard({
 }) {
   return (
     <form className="scene-card" onSubmit={(e) => e.preventDefault()}>
-      <p className="note-page-note">Note page · not part of the book.</p>
+      <div className="note-page-head">
+        <h2>
+          <ModuleName module="note" />
+        </h2>
+        <p className="dry-line">Feels like work. Isn’t writing.</p>
+        <p className="note-page-note">Note page · not part of the book.</p>
+      </div>
       <div className="field">
         <label htmlFor="card-title">Note title</label>
         <input id="card-title" value={meta.title} placeholder="Untitled note" onChange={(e) => onChange({ title: e.target.value })} />

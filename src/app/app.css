@@ -973,7 +973,10 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .row-level { flex: none; font-size: var(--text-xs); color: var(--muted); }
 .binder-row .row-level::before { content: '· '; }
 .binder-reason { margin: 0; padding: 0 10px; font-size: var(--text-sm); color: var(--fg-soft); }
-.note-page-note { margin: 0 0 10px; color: var(--fg-soft); font-weight: 600; }
+.note-page-head { display: flex; flex-direction: column; gap: 4px; margin: 0 0 10px; }
+.note-page-head h2 { font-size: var(--text-xl); font-weight: 600; }
+.note-page-head .dry-line { font-size: var(--text-sm); }
+.note-page-note { color: var(--fg-soft); font-weight: 600; }
 .cork-section { font-size: var(--text-sm); color: var(--muted); overflow-wrap: anywhere; }
 
 /* Corkboard and plot grid */
