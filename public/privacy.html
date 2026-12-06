@@ -79,7 +79,7 @@
 </ul>
 
 <h2>What Google receives</h2>
-<p>Only once you choose or point at Google Drive, or open a book kept there. Your browser then talks directly to Google: to <code>accounts.google.com</code> for your sign-in and to <code>www.googleapis.com</code> for the book files, both when it reads them and when it saves them. Google receives your sign-in and the book files, sent directly from your browser to Google. Nothing passes through a server of ours, because there is none. Google handles them under its own terms and privacy policy, as with any file in your Drive.</p>
+<p>Only once you choose Google Drive, point at or move the keyboard focus onto one of its buttons (<em>Use Google Drive</em>, <em>Look in Google Drive</em>, <em>Sign in</em>), or open a book kept there. Your browser then talks directly to Google: to <code>accounts.google.com</code> for your sign-in and to <code>www.googleapis.com</code> for the book files, both when it reads them and when it saves them. Google receives your sign-in and the book files, sent directly from your browser to Google. Nothing passes through a server of ours, because there is none. Google handles them under its own terms and privacy policy, as with any file in your Drive.</p>
 <p>Inkcomplete asks Google for two permissions:</p>
 <ul>
   <li><code>drive.file</code>: to see and change only the files Inkcomplete itself creates in your Drive.</li>
@@ -87,7 +87,7 @@
 </ul>
 
 <h2>What Microsoft receives</h2>
-<p>Only once you choose OneDrive, or open a book kept there. Your browser then talks directly to Microsoft: to <code>login.microsoftonline.com</code> for your sign-in, and to Microsoft Graph at <code>graph.microsoft.com</code> to find, create and save the book files. The contents of a file are not downloaded from <code>graph.microsoft.com</code> itself: Microsoft Graph names a Microsoft file server for each download, and Inkcomplete fetches the file from there. In the same way, a file larger than 4 MB is uploaded to a Microsoft file server that Microsoft Graph names for that upload. Your sign-in is not sent to those file servers; the address Microsoft Graph gives is enough. Microsoft receives your sign-in and the book files, sent directly from your browser to Microsoft. Nothing passes through a server of ours, because there is none. Microsoft handles them under its own terms and privacy statement, as with any file in your OneDrive.</p>
+<p>Only once you choose OneDrive, or open a book kept there. Your browser then talks directly to Microsoft: to <code>login.microsoftonline.com</code> for your sign-in, and to Microsoft Graph at <code>graph.microsoft.com</code> to find, create and save the book files. The contents of a file are normally not downloaded from <code>graph.microsoft.com</code> itself: Microsoft Graph names a Microsoft file server for each download, and Inkcomplete fetches the file from there (if Microsoft Graph names no secure address, the file is read from <code>graph.microsoft.com</code> instead). In the same way, a file larger than 4 MB is uploaded to a Microsoft file server that Microsoft Graph names for that upload. Your sign-in is not sent to those file servers; the address Microsoft Graph gives is enough. Microsoft receives your sign-in and the book files, sent directly from your browser to Microsoft. Nothing passes through a server of ours, because there is none. Microsoft handles them under its own terms and privacy statement, as with any file in your OneDrive.</p>
 <p>Inkcomplete asks Microsoft for two permissions:</p>
 <ul>
   <li><code>Files.ReadWrite.AppFolder</code>: to see and change only Inkcomplete’s own folder, <em>Apps / Inkcomplete</em>, in your OneDrive.</li>
@@ -102,7 +102,7 @@
 <ul>
   <li>Inkcomplete has no analytics, no advertising and no tracking of any kind.</li>
   <li>Inkcomplete sets no cookies. (Google’s and Microsoft’s sign-in pages, which are their own pages, may use their own cookies under their own terms.)</li>
-  <li>Until you choose or point at Google Drive, or choose OneDrive (or open a book kept in either), the page loads nothing but its own files. Pointing at the Google Drive button loads Google’s sign-in code from Google early, so the sign-in window can open at once; that is an ordinary download from Google, and no book or sign-in is sent with it.</li>
+  <li>Until you choose Google Drive or OneDrive (or open a book kept in either), the page loads nothing but its own files, with one exception: pointing at a Google Drive button, or moving the keyboard focus onto it, already loads Google’s sign-in code from <code>accounts.google.com</code>, before you have clicked anything. This is done so the sign-in window can open the moment you click; browsers block a sign-in window that opens later. It is an ordinary download from Google: Google sees your address and browser as with any page you visit, but no book and no sign-in is sent with it. Pointing at a OneDrive button sends nothing to Microsoft; it only gets the sign-in ready inside your browser.</li>
   <li>The app’s files are served by GitHub Pages. Like any web host, GitHub may keep ordinary request logs under its own privacy statement. Once loaded, the app also works offline.</li>
 </ul>
 

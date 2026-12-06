@@ -2,7 +2,7 @@
 
 This manual covers what is live today at https://inkcomplete.github.io/write/. It grows with every release. For what is coming, see [FEATURES.md](FEATURES.md).
 
-Last updated: 5 December 2026.
+Last updated: 6 December 2026.
 
 ## Contents
 
@@ -23,6 +23,7 @@ Last updated: 5 December 2026.
 15. [Signing in again](#15-signing-in-again)
 16. [Use it offline or install it](#16-use-it-offline-or-install-it)
 17. [If something looks wrong](#17-if-something-looks-wrong)
+18. [Known limits](#18-known-limits)
 
 ## 1. Start a book
 
@@ -30,7 +31,7 @@ Last updated: 5 December 2026.
 2. Type a name under **Book title** and choose **Create book**.
 3. The book opens. Add a chapter, then add a scene inside it, and start typing.
 
-The home screen lists every book kept in this browser. Choose **All books** at the top of a book to return to it. To remove a book from this device, choose **Delete** beside it on the home screen. This cannot be undone on this device, but it never touches a copy of the book in your own storage (see section 9).
+The home screen lists every book kept in this browser. Choose **All books** at the top of a book to return to it. To remove a book from this device, choose **Delete** beside it on the home screen. This cannot be undone on this device, but it never touches a copy of the book in your own storage (see section 9). For a book kept in your storage, the confirmation says so: "Its copy in … is left as it is, but changes not yet saved there are lost with the book." If you have just left the book, Inkcomplete first lets its last save to your storage finish.
 
 ## 2. The writing screen
 
@@ -214,18 +215,20 @@ Nothing goes to the trash if the two texts are the same, or if the trash already
 
 Two kinds of card work a little differently:
 
-- **"This scene was removed on this device."** You moved the scene to the trash here, but the other device changed it. **Restore other device's version** brings the scene back into the book with the other device's text (at the end of the binder if it is not already there). **Keep it removed** keeps it out of the book and also deletes the other device's version from your storage. Google Drive and OneDrive keep deleted files in their own bin for a while; a folder on your computer does not. The trash on this device still holds the scene as it was when you removed it here, but not the other device's changes. If in doubt, choose Restore other device's version, then move the scene to the trash again yourself.
+- **"This scene was removed on this device."** You moved the scene to the trash here, but the other device changed it. **Restore other device's version** brings the scene back into the book with the other device's text (at the end of the binder if it is not already there). **Keep it removed** keeps it out of the book; the other device's version is kept in the book's trash, titled "*scene title* (other device)", and saved to your storage with the rest of the trash. The screen then says "Kept “…” removed. The other device’s version is kept in the trash, titled “… (other device)”."
 - **"This scene is in the trash."** The scene was changed in the trash on both devices. Choose **Keep this device** or **Keep other device**. Both versions stay in the trash: the one you do not keep is added there as "*scene title* (this device)" or "*scene title* (other device)".
 
 If book details changed on both devices, they are listed at the top of the screen with a **Dismiss** button, for example "The book's title was changed on both devices. It keeps this device's title, "…"." For book details, this device's choice is always kept; the sentence tells you what was kept. Choose **Dismiss** once you have read it.
 
-If the scene changes while you are deciding, the screen says "This scene changed while you were looking. Check it again." and shows the new versions. When nothing is left, it says "Nothing needs your attention." with a link back to the book.
+If the scene changes while you are deciding, the screen says "This scene changed while you were looking. Check it again." and shows the new versions. If it was settled meanwhile (for example by a check with your storage), it says "This was settled meanwhile."
+
+A file in your storage that holds text but no scene card (for example one replaced by another program) never replaces a scene on its own: it is shown here as the other device's version, so you choose. An empty file in your storage (for example from a save that was cut off) holds no text; Inkcomplete writes this device's version back over it. When nothing is left, it says "Nothing needs your attention." with a link back to the book.
 
 ## 13. Copies in the trash
 
 Inkcomplete never quietly throws text away. When text has to give way, it is kept as a new entry in the book's trash, with a title that says where it came from:
 
-- **"*title* (other device)"**: the other device's version of a scene, kept when you chose **Keep this device**, or when you settled a scene that was in the trash.
+- **"*title* (other device)"**: the other device's version of a scene, kept when you chose **Keep this device** or **Keep it removed**, or when you settled a scene that was in the trash.
 - **"*title* (this device)"**: this device's version of a scene, kept when you chose **Keep other device**, when you settled a scene that was in the trash, or when another device moved a scene to the trash while you were typing in it here (your words are kept).
 - **"*title* (duplicate in Google Drive)"**: Google Drive sometimes ends up with two copies of the same scene file. The storage screen then says "Google Drive holds two copies of … Inkcomplete uses the newer one." Choose **OK** to close the note. If the two copies hold different words, the copy not used is kept in the trash under this title. "Newer" means the copy Google Drive dates later, which is not always the one with your latest words, so if a scene looks older than you expect, look at this copy.
 
@@ -239,7 +242,9 @@ You can link the book again later. Inkcomplete then saves the whole book again. 
 
 **Move a book to another folder.** Stop syncing, then choose **Use a folder** and pick the new place. The old folder is left as it was.
 
-If Inkcomplete can no longer use a book's folder, the storage screen says "Inkcomplete needs your permission to use the folder again." and shows **Allow access** and **Choose another folder**. **Allow access** asks your browser for permission again. **Choose another folder** saves the book into the folder you pick, in a folder named after the book, unless a different book already has a folder of that name there; then it says "That folder holds a different book." and nothing changes. If the folder there holds an earlier copy of this same book, any differences are shown as scenes that need your attention. Moving forgets scenes that were waiting for your choice, so settle those first.
+If Inkcomplete can no longer use a book's folder, the storage screen says "Inkcomplete needs your permission to use the folder again." and shows **Allow access** and **Choose another folder**. **Allow access** asks your browser for permission again. **Choose another folder** saves the book into the folder you pick, in a folder named after the book, unless a different book already has a folder of that name there; then it says "That folder holds a different book." and nothing changes. If the folder there holds an earlier copy of this same book, any differences are shown as scenes that need your attention. Moving forgets scenes that were waiting for your choice, so settle those first: if some are still waiting, Inkcomplete asks before it moves the book, and says that the other version stays in the old folder but the side-by-side view will be gone.
+
+If the move does not work, the screen says why. "The book was not moved." means the book is still linked to its old folder. "The book is no longer linked to its old folder; your text on this device is safe." means the book is now kept on this device only; choose **Use a folder** to link it again.
 
 ## 15. Signing in again
 
@@ -279,9 +284,14 @@ You can install it so it opens in its own window: in Chrome or Edge, use the ins
 | "Google sign-in did not finish. Try again." or "Microsoft sign-in did not finish. Try again." | Try again. With Google, make sure you allow Inkcomplete to use its files in your Drive. |
 | "Your Google Drive is full." or "Your OneDrive is full." | Make room in your storage. Your writing keeps saving on this device. |
 | "Google Drive refused the request. Try again later." or "OneDrive refused the request. Try again later." | Try again later. If it keeps happening, open an issue (below). |
+| "OneDrive did not let Inkcomplete use its folder there. Work and school accounts may not allow it; a personal Microsoft account does. Your copy on this device is safe." (on the storage screen, with **Needs your attention** in the top bar) | Signing in again does not help. Ask your administrator, use a personal Microsoft account, or use another storage. |
 | "Your browser cannot save to a folder. Use Chrome or Edge on a computer, or keep using zip export." | Use Google Drive or OneDrive instead, or use Chrome or Edge on a computer. |
 | "That folder holds a different book." | Pick another folder, or rename the book's folder there first. |
 | "Google Drive holds two copies of …" | See section 13. |
-| **Sign in to keep saving** comes back straight after you have signed in to OneDrive with a work or school account | Your organisation may not allow Inkcomplete to use OneDrive. Your writing is safe on this device. Ask your administrator, or use another storage. |
 
 Found a bug or want to ask for something? Open an issue at https://github.com/Inkcomplete/write/issues.
+
+## 18. Known limits
+
+- **Deleting files by hand in your storage.** If you delete a scene's file yourself in your storage (in Google Drive, OneDrive or the folder), and another device has not synced for a while, that device can put its older text back on top of newer text when it next syncs. Delete scenes inside Inkcomplete instead, where they go to the trash.
+- **A folder on your computer has no bin or version history.** Google Drive and OneDrive keep deleted files in their bin, and earlier versions of files, for a while, so you can get older text back there. A folder on your computer keeps nothing like that: a file overwritten or deleted there is gone. Keep backups: export the book as a zip now and then (section 7).
