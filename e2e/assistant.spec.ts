@@ -49,7 +49,7 @@ async function type(page: Page, text: string) {
 
 /** From the book: Settings, then a key with a passphrase, then back to the book. */
 async function saveKey(page: Page, passphrase = PASSPHRASE) {
-  await page.getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await page.getByLabel('Claude API key', { exact: true }).fill(TEST_KEY);
   await page.getByLabel('Passphrase', { exact: true }).fill(passphrase);
   await page.getByLabel('Repeat passphrase', { exact: true }).fill(passphrase);
@@ -78,7 +78,7 @@ async function assistantTab(page: Page) {
 
 // ---- One device ----------------------------------------------------------------------------------
 
-test('no request reaches api.anthropic.com before a key is saved', async ({ page, claude }) => {
+test('no request reaches api.anthropic.com before a key is saved, even with every switch on', async ({ page, claude }) => {
   await claude.install(page.context());
   const stray: string[] = [];
   page.on('request', (r) => {
@@ -86,6 +86,14 @@ test('no request reaches api.anthropic.com before a key is saved', async ({ page
   });
   await newBook(page, 'No Key Yet');
   await addScene(page);
+  // The switches are off until a key is saved; turn them on by hand, so only the missing key stops requests.
+  await page.getByRole('link', { name: 'Settings' }).click();
+  for (const behaviour of ['Fix spelling and typos', 'Continue my sentence', 'Notes on my scene']) {
+    const on = page.getByRole('radiogroup', { name: behaviour }).getByLabel('On', { exact: true });
+    await on.click();
+    await expect(on).toBeChecked();
+  }
+  await backToBook(page);
   await type(page, 'teh cat sat. The door opened');
   await assistantTab(page);
   await expect(page.getByText('Add your Claude API key in Settings to switch the assistant on.', { exact: true })).toBeVisible();
@@ -93,6 +101,14 @@ test('no request reaches api.anthropic.com before a key is saved', async ({ page
   expect(claude.calls).toHaveLength(0);
   expect(stray).toEqual([]);
   await expect(sceneText(page)).toHaveText('teh cat sat. The door opened');
+
+  // Positive control: the same scene with a key does send, so the silence above was the missing key.
+  claude.fixes = [{ find: 'teh', replace: 'the', kind: 'typo' }];
+  await saveKey(page);
+  await backToBook(page);
+  await type(page, ' More.');
+  await expect.poll(() => claude.calls.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  expect(claude.calls.every((c) => c.key === TEST_KEY)).toBe(true);
 });
 
 test('save a key with a passphrase, type "teh cat", it becomes "the cat", Ctrl+Z restores "teh cat"', async ({ page, claude }) => {
@@ -168,6 +184,42 @@ test('ask a question: the streamed answer appears and the manuscript is unchange
   await expect(sceneText(page)).toHaveText('Mara waited at the ford.');
 });
 
+test('a passkey (virtual authenticator with PRF): add it, forget the key, reload, unlock with the passkey', async ({ page, claude }) => {
+  // Chromium's DevTools virtual authenticator, with the PRF extension the vault needs.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable', { enableUI: false });
+  await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      ctap2Version: 'ctap2_1',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      hasPrf: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  await claude.install(page.context());
+  claude.fixes = [{ find: 'teh', replace: 'the', kind: 'typo' }];
+  await newBook(page, 'Passkey');
+  await addScene(page);
+  await saveKey(page);
+  await page.getByRole('button', { name: 'Also use a passkey on this device' }).click();
+  await expect(page.getByText('Passkey added. It can unlock your key on this device.')).toBeVisible();
+  await page.getByRole('button', { name: 'Forget on this device' }).click();
+  await expect(page.locator('.key-status')).toHaveText('Key saved · locked on this device');
+  await page.reload();
+  await expect(page.locator('.key-status')).toHaveText('Key saved · locked on this device');
+  await page.getByRole('button', { name: 'Unlock' }).click();
+  await page.getByRole('button', { name: 'Use a passkey' }).click();
+  await expect(page.locator('.key-status')).toContainText('Key saved · ends in');
+  await backToBook(page);
+  await type(page, 'teh cat sat.');
+  await expect(sceneText(page)).toHaveText('the cat sat.', { timeout: 10_000 });
+  expect(claude.of('fix').at(-1)?.key).toBe(TEST_KEY);
+});
+
 // ---- Two devices ---------------------------------------------------------------------------------
 
 async function linkToDrive(page: Page) {
@@ -210,10 +262,12 @@ async function deviceAWithKey(google: FakeGoogle, claude: FakeClaude, title: str
 }
 
 test('device B: sign in to storage, enter the passphrase, the assistant works without re-entering the key', async ({ google, claude }) => {
-  const a = await deviceAWithKey(google, claude, 'Two Devices');
-  claude.fixes = [{ find: 'teh', replace: 'the', kind: 'typo' }];
+  await deviceAWithKey(google, claude, 'Two Devices');
   const b = await google.device('B');
-  await claude.install(b.context);
+  // B's own fake, so the calls checked below are B's.
+  const claudeB = new FakeClaude();
+  claudeB.fixes = [{ find: 'teh', replace: 'the', kind: 'typo' }];
+  await claudeB.install(b.context);
   await openFromDrive(b.page, 'Two Devices');
   await b.page.getByRole('link', { name: 'Settings' }).click();
   await expect(b.page.getByText('A Claude key from another device is waiting. Enter its passphrase to use it here.')).toBeVisible();
@@ -226,14 +280,16 @@ test('device B: sign in to storage, enter the passphrase, the assistant works wi
   await b.page.keyboard.press('Control+End');
   await b.page.keyboard.type(' teh cat sat.');
   await expect(sceneText(b.page)).toContainText('the cat sat.', { timeout: 10_000 });
-  expect(claude.of('fix').at(-1)?.key).toBe(TEST_KEY);
-  void a;
+  expect(claudeB.of('fix').length).toBeGreaterThan(0);
+  expect(claudeB.calls.every((c) => c.key === TEST_KEY)).toBe(true);
 });
 
 test('wrong passphrase on device B: clear message, writing still works', async ({ google, claude }) => {
   await deviceAWithKey(google, claude, 'Wrong Passphrase');
   const b = await google.device('B');
-  await claude.install(b.context);
+  // B's own fake, so every call it records is B's; B's switches are on (synced from A), but it has no key.
+  const claudeB = new FakeClaude();
+  await claudeB.install(b.context);
   await openFromDrive(b.page, 'Wrong Passphrase');
   await b.page.getByRole('link', { name: 'Settings' }).click();
   await b.page.getByLabel('Passphrase used on the other device').fill('not the right passphrase');
@@ -246,7 +302,7 @@ test('wrong passphrase on device B: clear message, writing still works', async (
   await b.page.keyboard.type(' Still writing.');
   await expect(sceneText(b.page)).toContainText('Still writing.');
   await b.page.waitForTimeout(4500);
-  expect(claude.calls.filter((c) => c.key !== null)).toHaveLength(0); // no key on this device, so no request
+  expect(claudeB.calls).toHaveLength(0); // no key on this device, so no request at all
 });
 
 test('the stored vault file and all browser storage contain no plain API key', async ({ google, claude }) => {
