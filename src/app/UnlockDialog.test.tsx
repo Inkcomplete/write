@@ -6,11 +6,14 @@ import { addPasskey, forgetOnThisDevice, getVault, resetVaultForTests, setApiKey
 import { fakePasskeys, TEST_API_KEY as KEY, TEST_PASSPHRASE as PASS } from '../vault/testing';
 import { resetSettingsForTests } from '../settings/settings';
 
+// Fast PBKDF2 for tests; crypto.iterations.test.ts checks the real count.
+vi.mock('../vault/params', () => ({ PBKDF2_ITERATIONS: 1000 }));
+
 let passkeys: ReturnType<typeof fakePasskeys>;
 
 async function lockedVault(withPasskey: boolean, supported = true) {
   passkeys = fakePasskeys(supported);
-  await resetVaultForTests({ passkeys, iterations: 1000 });
+  await resetVaultForTests({ passkeys });
   await setApiKey(KEY, PASS);
   if (withPasskey) await addPasskey();
   await forgetOnThisDevice();

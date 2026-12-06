@@ -11,13 +11,13 @@ import { useEffect } from 'react';
 import { create } from 'zustand';
 import {
   addPasskeyWrap,
+  changePassphrase as rotate,
   createVault,
   nonExtractableCopy,
   readSecret,
   unlockWithPassphrase,
   unlockWithPrf,
   type VaultFile,
-  type VaultOptions,
 } from './crypto';
 import { browserPasskeys, type PasskeyAdapter } from './passkey';
 import { saveSettings, settingsDb } from '../settings/settings';
@@ -53,7 +53,6 @@ const useStore = create<VaultView>(() => ({ state: 'none', hasPasskey: false, re
 let file: VaultFile | null = null;
 let dataKey: CryptoKey | null = null;
 let passkeys: PasskeyAdapter | null = null;
-let options: VaultOptions | undefined;
 let loading: Promise<void> | null = null;
 
 const adapter = () => (passkeys ??= browserPasskeys());
@@ -106,19 +105,23 @@ async function remember(key: CryptoKey): Promise<void> {
   dataKey = key;
 }
 
-/** Creates or replaces the vault. The first key saved switches the assistant on. */
+/** Writes a new file and remembers its key, in one transaction. */
+async function store(next: { file: VaultFile; dataKey: CryptoKey }): Promise<void> {
+  const remembered = await nonExtractableCopy(next.dataKey);
+  await settingsDb.transaction('rw', settingsDb.vault, async () => {
+    await settingsDb.vault.put({ id: FILE, value: next.file });
+    await settingsDb.vault.put({ id: KEY, value: remembered });
+  });
+  file = next.file;
+  dataKey = next.dataKey;
+  publish();
+}
+
+/** Creates or replaces the vault with a new data key; passkey wraps go. The first key saved switches the assistant on. */
 export function setApiKey(apiKey: string, passphrase: string): Promise<void> {
   return serial(async () => {
     const wasNone = !file;
-    const made = await createVault(apiKey, passphrase, options);
-    const stored = await nonExtractableCopy(made.dataKey);
-    await settingsDb.transaction('rw', settingsDb.vault, async () => {
-      await settingsDb.vault.put({ id: FILE, value: made.file });
-      await settingsDb.vault.put({ id: KEY, value: stored });
-    });
-    file = made.file;
-    dataKey = made.dataKey;
-    publish();
+    await store(await createVault(apiKey, passphrase));
     // The key is saved either way; switches that failed to save can still be set by hand.
     if (wasNone) {
       await saveSettings({ assistant: { fix: 'on', continue: 'on', notes: 'on' } }).catch((e: unknown) =>
@@ -143,6 +146,18 @@ export function unlock(method: { passphrase: string } | { passkey: true }): Prom
     }
     await remember(key);
     publish();
+  });
+}
+
+/**
+ * Checks the current passphrase, then rotates the data key under the new one (crypto.changePassphrase).
+ * Passkey wraps are removed. The vault is unlocked afterwards. Nothing changes on failure.
+ */
+export function changePassphrase(current: string, next: string): Promise<void> {
+  return serial(async () => {
+    if (!file) throw new NoVaultError();
+    const key = await unlockWithPassphrase(file, current);
+    await store(await rotate(file, key, next));
   });
 }
 
@@ -216,7 +231,7 @@ export function useVault(): VaultView {
 
 /** Tests only: forgets memory (and storage unless `keepStorage`), as a reload or a fresh device would. */
 export async function resetVaultForTests(
-  opts: { keepStorage?: boolean; passkeys?: PasskeyAdapter; iterations?: number } = {},
+  opts: { keepStorage?: boolean; passkeys?: PasskeyAdapter } = {},
 ): Promise<void> {
   await queue;
   if (!opts.keepStorage) await settingsDb.vault.clear();
@@ -224,6 +239,5 @@ export async function resetVaultForTests(
   dataKey = null;
   loading = null;
   passkeys = opts.passkeys ?? null;
-  options = opts.iterations ? { iterations: opts.iterations } : undefined;
   publish();
 }

@@ -9,6 +9,7 @@ import ConfirmDialog from './ConfirmDialog';
 import UnlockDialog, { WRONG_PASSPHRASE } from './UnlockDialog';
 import {
   addPasskey,
+  changePassphrase,
   forgetOnThisDevice,
   getApiKey,
   passkeySupported,
@@ -17,7 +18,7 @@ import {
   unlock,
   useVault,
 } from '../vault/vault';
-import { MIN_PASSPHRASE_LENGTH, WrongPassphraseError } from '../vault/crypto';
+import { MIN_PASSPHRASE_LENGTH, UnusablePasskeyError, VaultError, WrongPassphraseError } from '../vault/crypto';
 import { PasskeyCancelledError } from '../vault/passkey';
 
 const SAVE_FAILED = 'Could not save on this device.';
@@ -104,6 +105,50 @@ function ModelField({
 const PASSKEY_ADDED = 'Passkey added. It can unlock your key on this device.';
 const PASSKEY_NOT_ADDED = 'The passkey was not added.';
 const PASSKEY_UNUSABLE = 'That passkey cannot unlock your key. Your passphrase still works.';
+const PASSKEYS_REMOVED = 'Your passkeys were removed with the old passphrase. Add them again below.';
+const PASSPHRASE_CHANGED = 'Passphrase changed.';
+const OLD_COPIES =
+  "Older copies of your key file may remain in your storage's version history and still open with the old passphrase. If someone else may know the old passphrase, make a new API key at Anthropic and replace it here.";
+
+/** The new-passphrase checks shared by saving a key and changing the passphrase; null when fine. */
+function passphraseProblem(first: string, second: string): string | null {
+  if (Array.from(first.normalize('NFKC')).length < MIN_PASSPHRASE_LENGTH) {
+    return `The passphrase must be at least ${MIN_PASSPHRASE_LENGTH} characters.`;
+  }
+  if (first.normalize('NFKC') !== second.normalize('NFKC')) return 'The two passphrases do not match.';
+  return null;
+}
+
+/** A password field with its label. */
+function Secret({
+  id,
+  label,
+  value,
+  onChange,
+  disabled,
+  autoComplete,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange(value: string): void;
+  disabled: boolean;
+  autoComplete: 'current-password' | 'new-password';
+}) {
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <input
+        id={id}
+        type="password"
+        autoComplete={autoComplete}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </div>
+  );
+}
 
 /** Enter a key and the passphrase that encrypts it. Nothing typed here is kept after saving. */
 function KeyForm({ onSaved, onCancel }: { onSaved(): void; onCancel?(): void }) {
@@ -117,10 +162,8 @@ function KeyForm({ onSaved, onCancel }: { onSaved(): void; onCancel?(): void }) 
     e.preventDefault();
     const key = apiKey.trim();
     if (!key) return setError('Enter your Claude API key.');
-    if (Array.from(first).length < MIN_PASSPHRASE_LENGTH) {
-      return setError(`The passphrase must be at least ${MIN_PASSPHRASE_LENGTH} characters.`);
-    }
-    if (first !== second) return setError('The two passphrases do not match.');
+    const problem = passphraseProblem(first, second);
+    if (problem) return setError(problem);
     setBusy(true);
     setError(null);
     try {
@@ -128,7 +171,8 @@ function KeyForm({ onSaved, onCancel }: { onSaved(): void; onCancel?(): void }) 
       onSaved();
     } catch (err) {
       console.error('Could not save the API key.', (err as Error)?.name);
-      setError(SAVE_FAILED);
+      // VaultError messages are plain and carry no secrets (for example, no WebCrypto on this page).
+      setError(err instanceof VaultError ? err.message : SAVE_FAILED);
       setBusy(false);
     }
   };
@@ -150,28 +194,15 @@ function KeyForm({ onSaved, onCancel }: { onSaved(): void; onCancel?(): void }) 
         />
       </div>
       <p className="storage-note">Your key is encrypted on this device before it is stored, and is sent only to Anthropic.</p>
-      <div className="field">
-        <label htmlFor="set-passphrase">Passphrase</label>
-        <input
-          id="set-passphrase"
-          type="password"
-          autoComplete="new-password"
-          value={first}
-          disabled={busy}
-          onChange={(e) => setFirst(e.target.value)}
-        />
-      </div>
-      <div className="field">
-        <label htmlFor="set-passphrase-again">Repeat passphrase</label>
-        <input
-          id="set-passphrase-again"
-          type="password"
-          autoComplete="new-password"
-          value={second}
-          disabled={busy}
-          onChange={(e) => setSecond(e.target.value)}
-        />
-      </div>
+      <Secret id="set-passphrase" label="Passphrase" value={first} onChange={setFirst} disabled={busy} autoComplete="new-password" />
+      <Secret
+        id="set-passphrase-again"
+        label="Repeat passphrase"
+        value={second}
+        onChange={setSecond}
+        disabled={busy}
+        autoComplete="new-password"
+      />
       <p className="storage-note">
         Your key is encrypted with this passphrase. It is your backup: it unlocks your key on any device, including where
         a passkey is not available. Use at least {MIN_PASSPHRASE_LENGTH} characters. If you forget it, enter your API key
@@ -193,6 +224,97 @@ function KeyForm({ onSaved, onCancel }: { onSaved(): void; onCancel?(): void }) 
         )}
       </div>
     </form>
+  );
+}
+
+/** Change the passphrase; the vault rotates its data key and drops passkey wraps. */
+function ChangePassphrase({ onChanged }: { onChanged(): void }) {
+  const [open, setOpen] = useState(false);
+  const [current, setCurrent] = useState('');
+  const [first, setFirst] = useState('');
+  const [second, setSecond] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const close = () => {
+    setOpen(false);
+    setCurrent('');
+    setFirst('');
+    setSecond('');
+    setError(null);
+  };
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!current) return setError('Enter your current passphrase.');
+    const problem = passphraseProblem(first, second);
+    if (problem) return setError(problem);
+    setBusy(true);
+    setError(null);
+    try {
+      await changePassphrase(current, first);
+      close();
+      onChanged();
+    } catch (err) {
+      if (err instanceof WrongPassphraseError) {
+        setError(WRONG_PASSPHRASE);
+      } else {
+        console.error('Could not change the passphrase.', (err as Error)?.name);
+        setError(SAVE_FAILED);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="setting">
+      {open ? (
+        <form className="setting key-form" onSubmit={(e) => void submit(e)}>
+          <Secret
+            id="set-current-passphrase"
+            label="Current passphrase"
+            value={current}
+            onChange={setCurrent}
+            disabled={busy}
+            autoComplete="current-password"
+          />
+          <Secret
+            id="set-new-passphrase"
+            label="New passphrase"
+            value={first}
+            onChange={setFirst}
+            disabled={busy}
+            autoComplete="new-password"
+          />
+          <Secret
+            id="set-new-passphrase-again"
+            label="Repeat new passphrase"
+            value={second}
+            onChange={setSecond}
+            disabled={busy}
+            autoComplete="new-password"
+          />
+          {error && (
+            <p role="alert" className="error">
+              {error}
+            </p>
+          )}
+          <div className="setting-actions">
+            <button type="submit" className="btn-primary" disabled={busy}>
+              {busy ? 'Saving…' : 'Save passphrase'}
+            </button>
+            <button type="button" disabled={busy} onClick={close}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : (
+        <button type="button" onClick={() => setOpen(true)}>
+          Change passphrase
+        </button>
+      )}
+      <p className="storage-note">{OLD_COPIES}</p>
+    </div>
   );
 }
 
@@ -218,7 +340,7 @@ function PasskeyOffer() {
           ? WRONG_PASSPHRASE
           : e instanceof PasskeyCancelledError
             ? PASSKEY_NOT_ADDED
-            : e instanceof Error && e.name.startsWith('Passkey')
+            : e instanceof UnusablePasskeyError || (e instanceof Error && e.name.startsWith('Passkey'))
               ? PASSKEY_UNUSABLE
               : SAVE_FAILED;
       if (!(e instanceof Error && (e.name.startsWith('Passkey') || e instanceof WrongPassphraseError))) {
@@ -280,8 +402,9 @@ function PasskeyOffer() {
 }
 
 function ApiKeySection() {
-  const { state } = useVault();
+  const { state, hasPasskey } = useVault();
   const [replacing, setReplacing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [unlocking, setUnlocking] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [lastFour, setLastFour] = useState<string | null>(null);
@@ -318,7 +441,13 @@ function ApiKeySection() {
     <section className="storage-card" aria-labelledby="key-title">
       <h2 id="key-title">Your Claude API key</h2>
       {state === 'none' || replacing ? (
-        <KeyForm onSaved={() => setReplacing(false)} onCancel={replacing ? () => setReplacing(false) : undefined} />
+        <KeyForm
+          onSaved={() => {
+            setReplacing(false);
+            setNotice(hasPasskey ? PASSKEYS_REMOVED : null);
+          }}
+          onCancel={replacing ? () => setReplacing(false) : undefined}
+        />
       ) : (
         <>
           <p className="key-status">
@@ -328,6 +457,14 @@ function ApiKeySection() {
                 ? `Key saved · ends in ••••${lastFour}`
                 : 'Key saved'}
           </p>
+          {state === 'unlocked' && (
+            <ChangePassphrase onChanged={() => setNotice(hasPasskey ? PASSKEYS_REMOVED : PASSPHRASE_CHANGED)} />
+          )}
+          {notice && (
+            <p role="status" className="storage-note">
+              {notice}
+            </p>
+          )}
           {state === 'unlocked' && supported && <PasskeyOffer />}
           {error && (
             <p role="alert" className="error">
@@ -340,7 +477,13 @@ function ApiKeySection() {
                 Unlock
               </button>
             )}
-            <button type="button" onClick={() => setReplacing(true)}>
+            <button
+              type="button"
+              onClick={() => {
+                setNotice(null);
+                setReplacing(true);
+              }}
+            >
               Replace key
             </button>
             {state === 'unlocked' && (

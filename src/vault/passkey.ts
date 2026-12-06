@@ -42,6 +42,8 @@ export class PasskeyFailedError extends Error {
 /** The fixed PRF input. The browser hashes it with a WebAuthn-specific prefix before the authenticator sees it. */
 export const PRF_INPUT = new TextEncoder().encode('inkcomplete vault passkey prf v1');
 const TIMEOUT_MS = 120_000;
+/** WebAuthn PRF outputs are 32 bytes; the vault refuses anything else. */
+const PRF_BYTES = 32;
 
 function encode(bytes: ArrayBuffer): string {
   let text = '';
@@ -73,12 +75,13 @@ async function call<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+/** The PRF output as its own 32-byte buffer, or null if there is none or it has another length. */
 function prfResult(credential: Credential | null): ArrayBuffer | null {
   const first = (credential as PublicKeyCredential | null)?.getClientExtensionResults().prf?.results?.first;
   if (!first) return null;
-  if (first instanceof ArrayBuffer) return first;
-  const view = first as ArrayBufferView;
-  return new Uint8Array(view.buffer, view.byteOffset, view.byteLength).slice().buffer;
+  const bytes =
+    first instanceof ArrayBuffer ? new Uint8Array(first) : new Uint8Array(first.buffer, first.byteOffset, first.byteLength);
+  return bytes.byteLength === PRF_BYTES ? bytes.slice().buffer : null;
 }
 
 export function webAuthnAdapter(

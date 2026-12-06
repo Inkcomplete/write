@@ -45,7 +45,7 @@ describe('WebAuthn passkey adapter', () => {
     expect(get.userVerification).toBe('required');
     expect(get.allowCredentials?.map((c) => new Uint8Array(c.id as ArrayBuffer))).toEqual([RAW_ID]);
     expect(get.extensions?.prf).toEqual({ eval: { first: PRF_INPUT } });
-    expect(out.prfOutput).toBe(PRF_OUT);
+    expect(out.prfOutput).toEqual(PRF_OUT);
   });
 
   it('refuses a passkey without PRF', async () => {
@@ -53,6 +53,18 @@ describe('WebAuthn passkey adapter', () => {
     await expect(webAuthnAdapter(creds, 'example.org').create()).rejects.toBeInstanceOf(PasskeyUnsupportedError);
     const none = fakeCredentials(credential({ enabled: true }), credential(undefined));
     await expect(webAuthnAdapter(none, 'example.org').create()).rejects.toBeInstanceOf(PasskeyUnsupportedError);
+  });
+
+  it('hands over exactly the 32-byte PRF result and refuses any other length', async () => {
+    const view = new Uint8Array(40).fill(7).subarray(4, 36);
+    const creds = fakeCredentials(credential({ enabled: true, results: { first: view } }));
+    const out = await webAuthnAdapter(creds, 'example.org').create();
+    expect(out.prfOutput.byteLength).toBe(32);
+    expect(new Uint8Array(out.prfOutput)).toEqual(new Uint8Array(32).fill(7));
+    for (const size of [0, 16, 64]) {
+      const odd = fakeCredentials(null, credential({ results: { first: new ArrayBuffer(size) } }));
+      await expect(webAuthnAdapter(odd, 'example.org').evaluate(['AQID'])).rejects.toBeInstanceOf(PasskeyUnsupportedError);
+    }
   });
 
   it('evaluate asks only for the stored credential ids and returns which one answered', async () => {

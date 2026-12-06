@@ -4,6 +4,7 @@ import { act, renderHook } from '@testing-library/react';
 import {
   NeedsPassphraseError,
   addPasskey,
+  changePassphrase,
   forgetOnThisDevice,
   getApiKey,
   getVault,
@@ -20,15 +21,18 @@ import { PasskeyCancelledError } from './passkey';
 import { fakePasskeys, TEST_API_KEY as KEY, TEST_PASSPHRASE as PASS } from './testing';
 import { loadSettings, resetSettingsForTests, saveSettings, settingsDb } from '../settings/settings';
 
+// Fast PBKDF2 for tests; crypto.iterations.test.ts checks the real count.
+vi.mock('./params', () => ({ PBKDF2_ITERATIONS: 1000 }));
+
 let passkeys: ReturnType<typeof fakePasskeys>;
 
 /** Drops everything held in memory, as a page reload would; storage stays. */
-const reload = () => resetVaultForTests({ keepStorage: true, passkeys, iterations: 1000 });
+const reload = () => resetVaultForTests({ keepStorage: true, passkeys });
 
 beforeEach(async () => {
   await resetSettingsForTests();
   passkeys = fakePasskeys();
-  await resetVaultForTests({ passkeys, iterations: 1000 });
+  await resetVaultForTests({ passkeys });
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -139,6 +143,39 @@ describe('assistant switches', () => {
     await forgetOnThisDevice();
     await setApiKey('sk-ant-third-key-5678', PASS);
     expect((await loadSettings()).assistant).toEqual({ fix: 'ask', continue: 'on', notes: 'off' });
+  });
+});
+
+describe('changing the passphrase', () => {
+  it('needs the current passphrase, rotates the data key and removes passkey wraps', async () => {
+    await setApiKey(KEY, PASS);
+    await addPasskey();
+    const before = await storedFile();
+    await expect(changePassphrase('not the passphrase', 'a brand new passphrase')).rejects.toBeInstanceOf(
+      WrongPassphraseError,
+    );
+    expect(await storedFile()).toEqual(before);
+    await changePassphrase(PASS, 'a brand new passphrase');
+    const after = (await storedFile())!;
+    expect(after.wraps.map((w) => w.kind)).toEqual(['passphrase']);
+    expect(after.secret.data).not.toBe(before!.secret.data);
+    expect(await getVault()).toMatchObject({ state: 'unlocked', hasPasskey: false, rewrapNeedsPassphrase: false });
+    expect(await getApiKey()).toBe(KEY);
+    await reload();
+    expect(await getApiKey()).toBe(KEY);
+    await forgetOnThisDevice();
+    await expect(unlock({ passphrase: PASS })).rejects.toBeInstanceOf(WrongPassphraseError);
+    await unlock({ passphrase: 'a brand new passphrase' });
+    expect(await getApiKey()).toBe(KEY);
+  });
+
+  it('works from a locked vault too, and does not switch the assistant on again', async () => {
+    await setApiKey(KEY, PASS);
+    await saveSettings({ assistant: { fix: 'off' } });
+    await forgetOnThisDevice();
+    await changePassphrase(PASS, 'a brand new passphrase');
+    expect((await getVault()).state).toBe('unlocked');
+    expect((await loadSettings()).assistant.fix).toBe('off');
   });
 });
 

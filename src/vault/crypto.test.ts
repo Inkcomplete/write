@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  DEFAULT_ITERATIONS,
   UnsupportedVaultError,
+  UnusablePasskeyError,
   VaultDamagedError,
   VaultError,
+  VaultUnavailableError,
   WeakPassphraseError,
   WrongPasskeyError,
   WrongPassphraseError,
@@ -18,9 +19,9 @@ import {
   type VaultFile,
 } from './crypto';
 
-// PBKDF2 at the real 600,000 iterations is slow; most tests use a small count.
-// One test below runs at the real default.
-const fast = { iterations: 1000 };
+// PBKDF2 at the real 600,000 iterations is slow, so this file runs with a small count.
+// crypto.iterations.test.ts checks the real count without this mock.
+vi.mock('./params', () => ({ PBKDF2_ITERATIONS: 1000 }));
 const API_KEY = 'sk-ant-api03-test-key-0123456789abcdefghijklmnopqrstuvwxyz';
 const PASSPHRASE = 'correct horse battery staple';
 
@@ -28,7 +29,10 @@ function prf(seed: number): ArrayBuffer {
   return new Uint8Array(32).map((_, i) => (seed * 31 + i * 7) & 0xff).buffer;
 }
 
-/** Changes one character of a base64url string to another valid character. */
+/**
+ * Changes the first character of a base64url string to another valid character. Always the first:
+ * the last character can carry unused bits, so changing it may decode to the same bytes.
+ */
 function tamper(text: string): string {
   const first = text[0] === 'A' ? 'B' : 'A';
   return first + text.slice(1);
@@ -61,7 +65,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('vault crypto', () => {
   it('round trip: create, unlock with the passphrase, read the same key', async () => {
-    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE, fast);
+    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE);
     expect(await readSecret(file, dataKey)).toBe(API_KEY);
     const unlocked = await unlockWithPassphrase(file, PASSPHRASE);
     expect(await readSecret(file, unlocked)).toBe(API_KEY);
@@ -72,12 +76,12 @@ describe('vault crypto', () => {
   });
 
   it('a wrong passphrase throws WrongPassphraseError and nothing else', async () => {
-    const { file } = await createVault(API_KEY, PASSPHRASE, fast);
+    const { file } = await createVault(API_KEY, PASSPHRASE);
     await expectVaultError(unlockWithPassphrase(file, 'wrong passphrase!!'), WrongPassphraseError);
   });
 
   it('the file contains neither the API key nor the passphrase in any encoding', async () => {
-    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE, fast);
+    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE);
     const withPasskey = await addPasskeyWrap(file, dataKey, prf(1), 'cred-1');
     for (const f of [file, withPasskey]) {
       const json = JSON.stringify(f);
@@ -92,8 +96,8 @@ describe('vault crypto', () => {
   });
 
   it('two vaults for the same key and passphrase differ (fresh salt and IVs)', async () => {
-    const a = (await createVault(API_KEY, PASSPHRASE, fast)).file;
-    const b = (await createVault(API_KEY, PASSPHRASE, fast)).file;
+    const a = (await createVault(API_KEY, PASSPHRASE)).file;
+    const b = (await createVault(API_KEY, PASSPHRASE)).file;
     expect(a.secret.iv).not.toBe(b.secret.iv);
     expect(a.secret.data).not.toBe(b.secret.data);
     expect(a.wraps[0].salt).not.toBe(b.wraps[0].salt);
@@ -106,7 +110,7 @@ describe('vault crypto', () => {
   });
 
   it('a passkey wrap unlocks with the right PRF output and fails with another', async () => {
-    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE, fast);
+    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE);
     const next = await addPasskeyWrap(file, dataKey, prf(1), 'cred-1');
     expect(next.wraps.map((w) => w.kind)).toEqual(['passphrase', 'passkey']);
     expect(next.wraps[1].credentialId).toBe('cred-1');
@@ -121,30 +125,36 @@ describe('vault crypto', () => {
   });
 
   it('adding a passkey again for the same credential replaces its wrap', async () => {
-    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE, fast);
+    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE);
     const once = await addPasskeyWrap(file, dataKey, prf(1), 'cred-1');
     const twice = await addPasskeyWrap(once, dataKey, prf(3), 'cred-1');
     expect(twice.wraps.filter((w) => w.kind === 'passkey')).toHaveLength(1);
     expect(await readSecret(twice, await unlockWithPrf(twice, prf(3), 'cred-1'))).toBe(API_KEY);
   });
 
-  it('changePassphrase keeps the secret, drops the old passphrase wrap, keeps passkey wraps', async () => {
-    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE, fast);
+  it('changePassphrase rotates the data key: new key, secret re-encrypted, new passphrase wrap, passkey wraps removed', async () => {
+    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE);
     const withPasskey = await addPasskeyWrap(file, dataKey, prf(1), 'cred-1');
-    const next = await changePassphrase(withPasskey, dataKey, 'a brand new passphrase', fast);
-    expect(next.secret).toEqual(file.secret);
-    expect(next.wraps.filter((w) => w.kind === 'passphrase')).toHaveLength(1);
-    expect(next.wraps.filter((w) => w.kind === 'passkey')).toEqual(
-      withPasskey.wraps.filter((w) => w.kind === 'passkey'),
-    );
-    await expectVaultError(unlockWithPassphrase(next, PASSPHRASE), WrongPassphraseError);
-    expect(await readSecret(next, await unlockWithPassphrase(next, 'a brand new passphrase'))).toBe(API_KEY);
-    expect(await readSecret(next, await unlockWithPrf(next, prf(1), 'cred-1'))).toBe(API_KEY);
-    await expect(changePassphrase(next, dataKey, 'too short', fast)).rejects.toBeInstanceOf(WeakPassphraseError);
+    // Works from the non-extractable copy remembered on a device, too.
+    const stored = await nonExtractableCopy(dataKey);
+    const next = await changePassphrase(withPasskey, stored, 'a brand new passphrase');
+    expect(next.file.wraps.map((w) => w.kind)).toEqual(['passphrase']);
+    expect(next.file.secret.data).not.toBe(file.secret.data);
+    expect(next.dataKey.extractable).toBe(true);
+    const oldRaw = new Uint8Array(await crypto.subtle.exportKey('raw', dataKey));
+    const newRaw = new Uint8Array(await crypto.subtle.exportKey('raw', next.dataKey));
+    expect(newRaw).not.toEqual(oldRaw);
+    // Whoever held the old data key cannot read the new file.
+    await expectVaultError(readSecret(next.file, dataKey), VaultDamagedError);
+    await expectVaultError(unlockWithPassphrase(next.file, PASSPHRASE), WrongPassphraseError);
+    await expectVaultError(unlockWithPrf(next.file, prf(1), 'cred-1'), WrongPasskeyError);
+    expect(await readSecret(next.file, next.dataKey)).toBe(API_KEY);
+    expect(await readSecret(next.file, await unlockWithPassphrase(next.file, 'a brand new passphrase'))).toBe(API_KEY);
+    await expectVaultError(changePassphrase(next.file, next.dataKey, 'too short'), WeakPassphraseError);
   });
 
   it('replaceSecret changes the secret under the same data key and a new IV', async () => {
-    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE, fast);
+    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE);
     const next = await replaceSecret(file, dataKey, 'sk-ant-api03-another-key');
     expect(next.wraps).toEqual(file.wraps);
     expect(next.secret.iv).not.toBe(file.secret.iv);
@@ -153,15 +163,15 @@ describe('vault crypto', () => {
   });
 
   it('operations that rewrap or re-encrypt refuse a data key that does not belong to the file', async () => {
-    const { file } = await createVault(API_KEY, PASSPHRASE, fast);
-    const other = (await createVault(API_KEY, PASSPHRASE, fast)).dataKey;
+    const { file } = await createVault(API_KEY, PASSPHRASE);
+    const other = (await createVault(API_KEY, PASSPHRASE)).dataKey;
     await expectVaultError(addPasskeyWrap(file, other, prf(1), 'cred-1'), VaultDamagedError);
-    await expectVaultError(changePassphrase(file, other, 'a brand new passphrase', fast), VaultDamagedError);
+    await expectVaultError(changePassphrase(file, other, 'a brand new passphrase'), VaultDamagedError);
     await expectVaultError(replaceSecret(file, other, API_KEY), VaultDamagedError);
   });
 
   it('a tampered ciphertext, IV or salt fails to unlock', async () => {
-    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE, fast);
+    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE);
     const withPasskey = await addPasskeyWrap(file, dataKey, prf(1), 'cred-1');
     const [pass, key] = withPasskey.wraps;
     const wrapCases: VaultFile[] = [
@@ -194,15 +204,15 @@ describe('vault crypto', () => {
   });
 
   it('a passphrase shorter than 12 characters is refused with WeakPassphraseError', async () => {
-    await expectVaultError(createVault(API_KEY, 'elevenchars', fast), WeakPassphraseError);
+    await expectVaultError(createVault(API_KEY, 'elevenchars'), WeakPassphraseError);
     // Characters, not UTF-16 units: eleven emoji are still eleven characters.
-    await expectVaultError(createVault(API_KEY, '🔑'.repeat(11), fast), WeakPassphraseError);
-    const { file } = await createVault(API_KEY, 'twelve chars', fast);
+    await expectVaultError(createVault(API_KEY, '🔑'.repeat(11)), WeakPassphraseError);
+    const { file } = await createVault(API_KEY, 'twelve chars');
     expect(file.wraps).toHaveLength(1);
   });
 
   it('an unknown file version throws UnsupportedVaultError', async () => {
-    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE, fast);
+    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE);
     const future = { ...file, version: 2 } as unknown as VaultFile;
     await expectVaultError(unlockWithPassphrase(future, PASSPHRASE), UnsupportedVaultError);
     await expectVaultError(unlockWithPrf(future, prf(1), 'cred-1'), UnsupportedVaultError);
@@ -210,22 +220,8 @@ describe('vault crypto', () => {
     await expectVaultError(replaceSecret(future, dataKey, API_KEY), UnsupportedVaultError);
   });
 
-  it('uses PBKDF2 with 600000 iterations', async () => {
-    const deriveKey = vi.spyOn(crypto.subtle, 'deriveKey');
-    const { file } = await createVault(API_KEY, PASSPHRASE);
-    expect(DEFAULT_ITERATIONS).toBe(600_000);
-    expect(file.wraps[0].iterations).toBe(600_000);
-    await unlockWithPassphrase(file, PASSPHRASE);
-    const pbkdf2 = deriveKey.mock.calls.map(([alg]) => alg as Pbkdf2Params);
-    expect(pbkdf2).toHaveLength(2);
-    for (const alg of pbkdf2) {
-      expect(alg).toMatchObject({ name: 'PBKDF2', iterations: 600_000, hash: 'SHA-256' });
-      expect(new Uint8Array(alg.salt as ArrayBuffer).byteLength).toBe(16);
-    }
-  });
-
   it('derives the passkey key by HKDF-SHA-256 over the PRF output', async () => {
-    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE, fast);
+    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE);
     const deriveKey = vi.spyOn(crypto.subtle, 'deriveKey');
     await addPasskeyWrap(file, dataKey, prf(1), 'cred-1');
     expect(deriveKey).toHaveBeenCalledTimes(1);
@@ -233,15 +229,15 @@ describe('vault crypto', () => {
   });
 
   it('a stored iteration count that is not a sane positive integer is refused', async () => {
-    const { file } = await createVault(API_KEY, PASSPHRASE, fast);
-    for (const iterations of [0, -1, 1.5, 100_000_000]) {
+    const { file } = await createVault(API_KEY, PASSPHRASE);
+    for (const iterations of [0, -1, 1.5, 999, 100_000_000, undefined]) {
       const bad = { ...file, wraps: [{ ...file.wraps[0], iterations }] };
       await expectVaultError(unlockWithPassphrase(bad, PASSPHRASE), VaultDamagedError);
     }
   });
 
   it('the session key is extractable so it can be rewrapped; the copy for storage is not', async () => {
-    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE, fast);
+    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE);
     expect(dataKey.extractable).toBe(true);
     const unlocked = await unlockWithPassphrase(file, PASSPHRASE);
     expect(unlocked.extractable).toBe(true);
@@ -254,5 +250,57 @@ describe('vault crypto', () => {
     await expect(crypto.subtle.exportKey('raw', stored)).rejects.toThrow();
     expect(await readSecret(file, stored)).toBe(API_KEY);
     expect(await readSecret(await replaceSecret(file, stored, 'sk-new'), stored)).toBe('sk-new');
+  });
+  it('the passphrase is normalised (NFKC) before the length check and the key derivation', async () => {
+    const nfd = 'cafe\u0301 cre\u0300me bru\u0302le\u0301e';
+    const nfc = nfd.normalize('NFC');
+    expect(nfd).not.toBe(nfc);
+    const { file } = await createVault(API_KEY, nfd);
+    expect(await readSecret(file, await unlockWithPassphrase(file, nfc))).toBe(API_KEY);
+    // Full-width letters fold to ASCII.
+    const wide = await createVault(API_KEY, '\uff43\uff4f\uff52\uff52\uff45\uff43\uff54 horse battery');
+    expect(await readSecret(wide.file, await unlockWithPassphrase(wide.file, 'correct horse battery'))).toBe(API_KEY);
+    // Six "ff" ligatures are twelve characters once normalised.
+    await createVault(API_KEY, '\ufb00'.repeat(6));
+  });
+
+  it('a PRF output that is not exactly 32 bytes is refused before any key is derived', async () => {
+    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE);
+    const withPasskey = await addPasskeyWrap(file, dataKey, prf(1), 'cred-1');
+    const deriveKey = vi.spyOn(crypto.subtle, 'deriveKey');
+    for (const bad of [new ArrayBuffer(0), new ArrayBuffer(16), new ArrayBuffer(64)]) {
+      await expectVaultError(addPasskeyWrap(file, dataKey, bad, 'cred-2'), UnusablePasskeyError);
+      await expectVaultError(unlockWithPrf(withPasskey, bad, 'cred-1'), WrongPasskeyError);
+    }
+    expect(deriveKey).not.toHaveBeenCalled();
+  });
+
+  it('without WebCrypto (an insecure page) every call fails with VaultUnavailableError', async () => {
+    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE);
+    vi.stubGlobal('crypto', { getRandomValues: <T,>(a: T) => a });
+    try {
+      await expectVaultError(createVault(API_KEY, PASSPHRASE), VaultUnavailableError);
+      await expectVaultError(unlockWithPassphrase(file, PASSPHRASE), VaultUnavailableError);
+      await expectVaultError(readSecret(file, dataKey), VaultUnavailableError);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('a malformed wrap list or wrapped key is damage, not a crash', async () => {
+    const { file, dataKey } = await createVault(API_KEY, PASSPHRASE);
+    const withPasskey = await addPasskeyWrap(file, dataKey, prf(1), 'cred-1');
+    const [pass, key] = withPasskey.wraps;
+    const cases = [
+      [null],
+      [{ ...pass, kind: 'other' }],
+      [pass, { ...key, credentialId: 7 }],
+      [{ ...pass, salt: 5 }],
+      [{ ...pass, data: pass.data.slice(4) }, { ...key, data: key.data.slice(4) }],
+    ] as unknown as VaultFile['wraps'][];
+    for (const wraps of cases) {
+      await expectVaultError(unlockWithPassphrase({ ...withPasskey, wraps }, PASSPHRASE), VaultDamagedError);
+      await expectVaultError(unlockWithPrf({ ...withPasskey, wraps }, prf(1), 'cred-1'), VaultDamagedError);
+    }
   });
 });

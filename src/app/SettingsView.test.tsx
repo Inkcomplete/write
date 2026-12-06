@@ -8,6 +8,9 @@ import { parseHash } from './router';
 import { addPasskey, forgetOnThisDevice, getApiKey, getVault, resetVaultForTests, setApiKey } from '../vault/vault';
 import { fakePasskeys, TEST_API_KEY as KEY, TEST_PASSPHRASE as PASS } from '../vault/testing';
 
+// Fast PBKDF2 for tests; crypto.iterations.test.ts checks the real count.
+vi.mock('../vault/params', () => ({ PBKDF2_ITERATIONS: 1000 }));
+
 let pid: string;
 let passkeys: ReturnType<typeof fakePasskeys>;
 
@@ -16,7 +19,7 @@ beforeEach(async () => {
   pid = (await store.createProject('The Salt Road', 'novel')).id;
   await resetSettingsForTests();
   passkeys = fakePasskeys();
-  await resetVaultForTests({ passkeys, iterations: 1000 });
+  await resetVaultForTests({ passkeys });
 });
 afterEach(() => {
   cleanup();
@@ -146,7 +149,7 @@ describe('API key', () => {
   it('when PRF is unsupported no passkey is offered', async () => {
     const user = userEvent.setup();
     passkeys = fakePasskeys(false);
-    await resetVaultForTests({ passkeys, iterations: 1000 });
+    await resetVaultForTests({ passkeys });
     openApp('#/settings');
     await enterKey(user);
     await screen.findByText(/Key saved/);
@@ -157,7 +160,7 @@ describe('API key', () => {
   it('after a reload, adding a passkey asks for the passphrase first', async () => {
     const user = userEvent.setup();
     await setApiKey(KEY, PASS);
-    await resetVaultForTests({ keepStorage: true, passkeys, iterations: 1000 });
+    await resetVaultForTests({ keepStorage: true, passkeys });
     openApp('#/settings');
     await user.click(await screen.findByRole('button', { name: 'Also use a passkey on this device' }));
     expect(passkeys.create).not.toHaveBeenCalled();
@@ -193,6 +196,45 @@ describe('API key', () => {
     await enterKey(user, 'sk-ant-new-key-9876', 'a brand new passphrase', 'a brand new passphrase');
     expect(await screen.findByText('Key saved · ends in ••••9876')).toBeInTheDocument();
     expect(await getApiKey()).toBe('sk-ant-new-key-9876');
+  });
+
+  it('changing the passphrase needs the current one, warns about old copies and says passkeys were removed', async () => {
+    const user = userEvent.setup();
+    await setApiKey(KEY, PASS);
+    await addPasskey();
+    openApp('#/settings');
+    const card = await screen.findByRole('region', { name: 'Your Claude API key' });
+    expect(card).toHaveTextContent(
+      "Older copies of your key file may remain in your storage's version history and still open with the old passphrase. If someone else may know the old passphrase, make a new API key at Anthropic and replace it here.",
+    );
+    await user.click(screen.getByRole('button', { name: 'Change passphrase' }));
+    await user.type(screen.getByLabelText('Current passphrase'), 'not the passphrase');
+    await user.type(screen.getByLabelText('New passphrase'), 'a brand new passphrase');
+    await user.type(screen.getByLabelText('Repeat new passphrase'), 'a brand new passphrase');
+    await user.click(screen.getByRole('button', { name: 'Save passphrase' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('That passphrase did not unlock your key.');
+    expect((await getVault()).hasPasskey).toBe(true);
+    await user.clear(screen.getByLabelText('Current passphrase'));
+    await user.type(screen.getByLabelText('Current passphrase'), PASS);
+    await user.click(screen.getByRole('button', { name: 'Save passphrase' }));
+    expect(
+      await screen.findByText('Your passkeys were removed with the old passphrase. Add them again below.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText('Current passphrase')).toBeNull();
+    expect((await getVault()).hasPasskey).toBe(false);
+    expect(screen.getByRole('button', { name: 'Also use a passkey on this device' })).toBeInTheDocument();
+  });
+
+  it('replacing a key that had passkeys says they were removed', async () => {
+    const user = userEvent.setup();
+    await setApiKey(KEY, PASS);
+    await addPasskey();
+    openApp('#/settings');
+    await user.click(await screen.findByRole('button', { name: 'Replace key' }));
+    await enterKey(user, 'sk-ant-new-key-9876', 'a brand new passphrase', 'a brand new passphrase');
+    expect(
+      await screen.findByText('Your passkeys were removed with the old passphrase. Add them again below.'),
+    ).toBeInTheDocument();
   });
 
   it('removeApiKey after confirmation deletes the vault; the assistant goes idle', async () => {
