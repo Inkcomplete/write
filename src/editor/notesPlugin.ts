@@ -28,12 +28,17 @@ import { getAssistant } from '../assistant/claudeProvider';
 import { getAssistantStatus, statusForReason, subscribeAssistantStatus, type AssistantStatus } from '../assistant/status';
 import { AssistantUnavailable } from '../assistant/types';
 import { NOTES_LIMITS, TIMINGS } from '../assistant/defaults';
-import { NOTES_TEXT } from '../assistant/prompts';
+import { NOTES_TEXT, instructionsFor } from '../assistant/prompts';
+import { docText } from './scriptLines';
+import { suggestionTransaction } from './scriptAssist';
 import { continueInFlight, fixInFlight, subscribeContinueSettled, subscribeFixSettled } from '../assistant/fixActivity';
 import { holdProbe, type Probe } from '../assistant/probe';
 import {
   NOTES_REFUSED_TEXT,
   NOTES_SCHEMA,
+  NOTE_KINDS,
+  SCREENPLAY_NOTES_SCHEMA,
+  SCREENPLAY_NOTE_KINDS,
   NOTES_TOO_LONG_TEXT,
   NOTES_TOO_SHORT_TEXT,
   NO_NOTES_TEXT,
@@ -67,6 +72,11 @@ export interface NotesOptions {
   revision(): Promise<string | null>;
   /** The writer is editing the scene's facts: facts wait until focus leaves them. */
   factsBusy?(): boolean;
+  /**
+   * In a screenplay (the script editor): the scene goes as Fountain, notes may be `unfilmable`, and
+   * a suggestion is offered and applied only if it keeps every line's type and hidden marks (F10, F31).
+   */
+  script?: boolean;
 }
 
 /** Statuses in which a request may be made (a request is what clears overloaded and rate-limit). */
@@ -463,7 +473,7 @@ export class NotesController {
   private async ask(run: Run, token: number | null): Promise<void> {
     const doc = this.view.state.doc;
     const [context, revision] = await Promise.all([
-      this.opts.loadContext(docToMd(doc.toJSON())),
+      this.opts.loadContext(this.opts.script ? docText(doc) : docToMd(doc.toJSON())),
       this.opts.revision().catch(() => null),
     ]);
     if (!this.live(run)) return;
@@ -476,7 +486,8 @@ export class NotesController {
       ...list(NOTES_TEXT.writerFacts, facts.filter((f) => factsEdited.includes(f))),
       ...list(NOTES_TEXT.earlierFacts, facts.filter((f) => !factsEdited.includes(f))),
     ].join('\n\n');
-    if (estimateTokens([NOTES_TEXT.instructions, ...context.stable, volatile]) > NOTES_LIMITS.maxInputTokens) {
+    const instructions = instructionsFor(this.opts.script ? 'screenplay' : 'novel', 'notes');
+    if (estimateTokens([instructions, ...context.stable, volatile]) > NOTES_LIMITS.maxInputTokens) {
       this.completed(run);
       setSceneNotes(this.opts.sceneId, { notice: NOTES_TOO_LONG_TEXT });
       return;
@@ -485,10 +496,10 @@ export class NotesController {
     try {
       const result = await getAssistant().complete<unknown>({
         model: 'deep',
-        instructions: NOTES_TEXT.instructions,
+        instructions,
         stable: context.stable,
         volatile,
-        schema: NOTES_SCHEMA,
+        schema: this.opts.script ? SCREENPLAY_NOTES_SCHEMA : NOTES_SCHEMA,
         maxTokens: NOTES_LIMITS.maxTokens,
         // Tried again by the controller itself (the editor's one probe, growing waits).
         maxRetries: 0,
@@ -537,7 +548,7 @@ export class NotesController {
   }
 
   private answered(run: Run, value: unknown, revision: string | null): void {
-    const read = readNotesAnswer(value);
+    const read = readNotesAnswer(value, this.opts.script ? SCREENPLAY_NOTE_KINDS : NOTE_KINDS);
     if (!read) return;
     const before = this.mem.notes;
     this.mem.notes = read.notes
@@ -616,6 +627,9 @@ export class NotesController {
       const live = liveAt(doc, from, to, n.quote);
       if (!live) return;
       n.anchored = true;
+      // In a screenplay a suggestion is offered only where it keeps every line's type and hidden
+      // marks: otherwise the note stays, without its button (F10).
+      if (this.opts.script && n.suggestion && !this.suggestionAt(from, n.quote, n.suggestion)) delete n.suggestion;
       marks.push({ id: n.id, number: i + 1, from, to, quote: n.quote, live });
     });
     this.view.dispatch(this.view.state.tr.setMeta(notesKey, { set: marks } satisfies MarksMeta).setMeta('addToHistory', false));
@@ -677,12 +691,28 @@ export class NotesController {
     const { state } = this.view;
     if (!liveAt(state.doc, mark.from, mark.to, note.quote)) return; // the row says the text has changed
     const at = mark.from + note.quote.indexOf(note.suggestion.find);
-    const tr = state.tr.insertText(note.suggestion.replace, at, at + note.suggestion.find.length);
+    let tr = state.tr.insertText(note.suggestion.replace, at, at + note.suggestion.find.length);
+    if (this.opts.script) {
+      const kept = this.suggestionAt(mark.from, note.quote, note.suggestion);
+      if (!kept) {
+        // It would change a line's type or a hidden mark now: the button goes, nothing changes (F10).
+        delete note.suggestion;
+        this.publish();
+        return;
+      }
+      tr = kept;
+    }
     this.settle(id, tr);
     this.view.dispatch(closeHistory(tr));
     // Typing that follows starts an undo step of its own.
     this.view.dispatch(closeHistory(this.view.state.tr));
     this.publish();
+  }
+
+  /** In a screenplay: the transaction of a note's suggestion on the passage at `from`, or null when it may not go in. */
+  private suggestionAt(from: number, quote: string, suggestion: { find: string; replace: string }) {
+    const at = from + quote.indexOf(suggestion.find);
+    return suggestionTransaction(this.view.state, at, suggestion.find, suggestion.replace);
   }
 
   /** Moves the caret to the start of the note's passage and shows it (the writer asked). */
@@ -705,6 +735,7 @@ export const Notes = Extension.create<NotesOptions, { controller: NotesControlle
     facts: () => ({ facts: [], factsEdited: [] }),
     onFacts: () => undefined,
     revision: () => Promise.resolve(null),
+    script: false,
   }),
   addStorage: () => ({ controller: null }),
   addProseMirrorPlugins() {

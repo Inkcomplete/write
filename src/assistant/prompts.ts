@@ -87,3 +87,42 @@ export const WHOLE_BOOK_TEXT = {
     'Write in the same spelling variety (British or American) as the draft. At most forty findings, the most important first. A book with nothing to point out gets an empty list.',
   ].join('\n'),
 } as const;
+
+/** The requests whose instructions differ in a screenplay (F30). */
+export type PromptKind = 'fix' | 'continue' | 'notes' | 'ask' | 'wholeBook';
+
+/**
+ * What Claude is told in a screenplay, after a request's own instructions (F30): the conventions
+ * every request shares, then one or two sentences of the request's own. A novel's instructions are
+ * the blocks above, byte for byte, so a novel's cache is not disturbed.
+ */
+export const SCREENPLAY_TEXT = {
+  conventions:
+    'This draft is a screenplay, written in Fountain. Scene headings (INT. or EXT.), character names and transitions are in capitals. Action is in the present tense and says only what can be seen or heard. Dialogue goes on the lines under the speaking character’s name, with any direction for how it is said in brackets on a line of its own.',
+  fix: 'Here each paragraph is one line of the script: action, dialogue or a parenthetical. Never change capitals or brackets, and never add a full stop at the end of a line.',
+  continue:
+    'Write in Fountain, and at most one element: more of the line where the text stops, or one new line after it. Start a new line with a line break, or with two line breaks when a blank line comes before it in Fountain (a new element). If the writer is on a new, empty line, write only the text of that line, in its type.',
+  notes:
+    'Also leave an "unfilmable" note where a line of action states a thought or feeling that cannot be seen or heard. Its "quote" is that passage, and its "note" is exactly: “<quote>” tells us a thought. Show it with an action?',
+  ask: 'The scenes are given in Fountain, as the writer wrote them.',
+  wholeBook: 'Each scene is given in Fountain, as the writer wrote it.',
+  /** In a continuation request, after the end of the text: the type of the line the writer is on. */
+  lineType: 'The writer is on a line of this type',
+} as const;
+
+const NOVEL_INSTRUCTIONS: Record<PromptKind, string> = {
+  fix: FIX_TEXT.instructions,
+  continue: CONTINUE_TEXT.instructions,
+  notes: NOTES_TEXT.instructions,
+  ask: ASK_TEXT.instructions,
+  wholeBook: WHOLE_BOOK_TEXT.instructions,
+};
+
+const SCREENPLAY_INSTRUCTIONS = Object.fromEntries(
+  (Object.keys(NOVEL_INSTRUCTIONS) as PromptKind[]).map((k) => [k, [NOVEL_INSTRUCTIONS[k], SCREENPLAY_TEXT.conventions, SCREENPLAY_TEXT[k]].join('\n')]),
+) as Record<PromptKind, string>;
+
+/** The standing instructions of a request in a book of this kind: the same bytes for every request of that kind. */
+export function instructionsFor(book: 'novel' | 'screenplay', kind: PromptKind): string {
+  return (book === 'screenplay' ? SCREENPLAY_INSTRUCTIONS : NOVEL_INSTRUCTIONS)[kind];
+}

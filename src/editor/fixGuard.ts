@@ -306,6 +306,8 @@ export interface GuardOptions {
   declined?: (before: string, after: string, place: string) => boolean;
   /** Story-bible names and aliases: words equal to one of them (any case) are never changed. */
   names?: readonly string[];
+  /** Whether a missing full stop at the very end of the text may be added (default true; not in a screenplay line). */
+  finalStop?: boolean;
 }
 
 /**
@@ -322,7 +324,7 @@ export function planFixes(text: string, proposed: ProposedFix[], options: GuardO
     const at = text.indexOf(find);
     if (at < 0 || text.indexOf(find, at + 1) >= 0) continue;
     if (digits(find) !== digits(replace)) continue;
-    const endsParagraph = at + find.length === text.length;
+    const endsParagraph = (options.finalStop ?? true) && at + find.length === text.length;
     if (!marksKept(marksOf(find), marksOf(replace), endsParagraph, replace)) continue;
     if (spaceRuns(find) !== spaceRuns(replace)) continue;
     if (!wordsKept(text, at, find, replace, names)) continue;

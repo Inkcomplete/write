@@ -136,6 +136,13 @@ export function pendingSaveFor(projectId: string, sceneId: string): { meta: Scen
   return save && save.kind !== 'bible' ? { meta: save.meta, body: save.body } : null;
 }
 
+/** The kind of file an unsaved scene snapshot is for (`fountain` for a screenplay scene), or null when none waits. */
+export function pendingSaveExt(projectId: string, sceneId: string): 'md' | 'fountain' | null {
+  const save = pending.get(keyOf(projectId, sceneId));
+  if (!save || save.kind === 'bible') return null;
+  return save.kind === 'script' ? 'fountain' : 'md';
+}
+
 /** The unsaved snapshot of a story bible entry, if a save for it is waiting (or has failed). */
 export function pendingBibleSaveFor(projectId: string, id: string): { meta: BibleMeta; body: string } | null {
   const save = pending.get(keyOf(projectId, id));

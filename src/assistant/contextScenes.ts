@@ -8,14 +8,21 @@ import { NotFoundError } from '../store/projectStore';
 import type { ProjectStore } from '../store/projectStore';
 import type { Manifest, SceneMeta } from '../project/types';
 import type { ContextScene } from './context';
+import type { SceneExt } from '../project/paths';
 
 type Scene = { meta: SceneMeta; body: string };
+type Stored = Scene & { ext?: SceneExt };
 
 export interface LoadOptions {
-  /** A scene's unsaved text and card (waiting for autosave), used before the stored copy. */
-  unsaved?: (sceneId: string) => Scene | null;
+  /** A scene's unsaved text and card (waiting for autosave), used before the stored copy; `ext`: its file's kind. */
+  unsaved?: (sceneId: string) => Stored | null;
   /** Every scene's text, for the whole-book check. Otherwise only the scene being written has it. */
   allText?: boolean;
+  /**
+   * The book's own scene files (`fountain` in a screenplay): a scene whose stored file is of the
+   * other kind (a stray `.fountain` in a novel, a `.md` in a screenplay) is never sent.
+   */
+  ext?: SceneExt;
 }
 
 /**
@@ -36,15 +43,16 @@ export async function loadContextScenes(
       scenes.push(current);
       continue;
     }
-    const scene = options.unsaved?.(id) ?? (await readOrNull(store, projectId, id));
+    const scene: Stored | null = options.unsaved?.(id) ?? (await readOrNull(store, projectId, id));
     // A note page is not manuscript: never sent as another scene, nor as part of the whole book.
     if (!scene || scenePage(scene.meta) === 'note') continue;
+    if (options.ext && scene.ext !== undefined && scene.ext !== options.ext) continue;
     scenes.push(options.allText ? scene : { meta: scene.meta });
   }
   return scenes;
 }
 
-async function readOrNull(store: Pick<ProjectStore, 'readScene'>, projectId: string, sceneId: string): Promise<Scene | null> {
+async function readOrNull(store: Pick<ProjectStore, 'readScene'>, projectId: string, sceneId: string): Promise<Stored | null> {
   try {
     return await store.readScene(projectId, sceneId);
   } catch (e) {

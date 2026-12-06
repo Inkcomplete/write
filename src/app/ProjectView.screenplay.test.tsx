@@ -1,12 +1,12 @@
 // A screenplay in the book view (Task 4A): a .fountain file opens in the script editor, chosen by
-// its extension (preflight F6), with the prose editor's journal, autosave and one-tab rule; the
-// assistant offers nothing in a screenplay yet (F14).
+// its extension (preflight F6), with the prose editor's journal, autosave and one-tab rule. The
+// assistant in a screenplay is tested in screenplayAssistant.test.tsx (Task 8).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
-import { SCREENPLAY_ASSISTANT_TEXT, flushPendingSave } from './ProjectView';
+import { flushPendingSave } from './ProjectView';
 import { addScene, findEditor, freshStore, memoryLocks, openApp } from './testing';
 import { bookHref } from './router';
 import { setBookLocks } from './bookLock';
@@ -154,16 +154,6 @@ describe('book view: a screenplay scene', () => {
     typeAt(editor, 0, '!');
     await act(() => flushPendingSave());
     expect((await store.readScene(pid, id)).body).toBe('Ideas.!\n\nMARA\nNot tonight.\n');
-  });
-
-  it('the assistant offers nothing in a screenplay, and says so', async () => {
-    const { pid, id } = await screenplay();
-    openApp(bookHref(pid, id));
-    await findEditor();
-    await userEvent.setup().click(screen.getByRole('tab', { name: 'Assistant' }));
-    expect(SCREENPLAY_ASSISTANT_TEXT).toBe('The assistant does not work in screenplays yet. Nothing in a screenplay is sent to Claude.');
-    expect(screen.getByText(SCREENPLAY_ASSISTANT_TEXT)).toBeVisible();
-    expect(screen.queryByRole('button', { name: /Check the whole book|Suggest the next sentence|Check now/ })).toBeNull();
   });
 });
 

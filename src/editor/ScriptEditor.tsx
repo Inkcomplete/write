@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
-import { Extension, Node } from '@tiptap/core';
+import { Extension, Node, type AnyExtension } from '@tiptap/core';
 import Text from '@tiptap/extension-text';
 import History from '@tiptap/extension-history';
 import Placeholder from '@tiptap/extension-placeholder';
@@ -8,6 +8,10 @@ import { Plugin, PluginKey } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import type { LineType } from '../screenplay/fountain';
 import { TYPE_LABELS } from '../screenplay/lineTypes';
+import { ContinueButtons, type EditorAssistant } from './SceneEditor';
+import { FixAsYouType } from './fixPlugin';
+import { Continue, continueShown } from './continuePlugin';
+import { Notes } from './notesPlugin';
 import {
   blankLineTransaction,
   caretLineType,
@@ -163,6 +167,9 @@ const ScriptKeys = Extension.create({
               return false;
             }
             if (event.ctrlKey || event.metaKey || event.altKey) return false;
+            // A continuation on screen: Tab accepts it (the Continue extension takes the key), it
+            // neither changes the line type nor leaves the editor (F9).
+            if (event.key === 'Tab' && !event.shiftKey && continueShown(view.state)) return false;
             const run = (tr: ReturnType<typeof tabTransaction>) => {
               if (tr) view.dispatch(tr);
               return true;
@@ -215,11 +222,26 @@ const ScriptKeys = Extension.create({
 });
 
 /**
+ * The assistant's extensions in a screenplay, as SceneEditor's for prose (same switches, same
+ * options), each told it works on script lines (F29): fixes and notes' suggestions only where they
+ * keep every line's type and hidden marks, continuations as at most one element (scriptAssist.ts).
+ */
+function assistantExtensions(assistant: EditorAssistant | undefined): AnyExtension[] {
+  if (!assistant) return [];
+  const { projectId, sceneId, names, loadContext, notes } = assistant;
+  const extensions: AnyExtension[] = [FixAsYouType.configure({ projectId, sceneId, names, script: true })];
+  if (loadContext) extensions.push(Continue.configure({ projectId, sceneId, loadContext, script: true }));
+  if (loadContext && notes) extensions.push(Notes.configure({ projectId, sceneId, loadContext, ...notes, script: true }));
+  return extensions;
+}
+
+/**
  * Edits one screenplay scene or note page (a .fountain file) line by line. `body` is read once,
  * when the editor mounts (give it a new `key` for different content); `onChange` gets the whole
  * Fountain text after each edit that changes it, the same contract as SceneEditor, so the journal,
  * autosave and sync are the prose editor's. Opening and leaving without typing calls nothing, so
- * the file is not written. No assistant (it comes to screenplays later).
+ * the file is not written. `assistant` (read once, like `body`) switches the assistant on, as in
+ * SceneEditor; a note page gets none.
  */
 export default function ScriptEditor({
   body,
@@ -228,6 +250,7 @@ export default function ScriptEditor({
   emptyType = 'scene',
   onLineType,
   control,
+  assistant,
 }: {
   body: string;
   onChange(body: string): void;
@@ -239,6 +262,8 @@ export default function ScriptEditor({
   onLineType?(type: LineType): void;
   /** Filled with the picker's way in while the editor is mounted. */
   control?: MutableRefObject<ScriptControl | null>;
+  /** Which scene of which book this is, for the assistant; without it the editor has no assistant features. */
+  assistant?: EditorAssistant;
 }) {
   const onChangeRef = useRef(onChange);
   useEffect(() => {
@@ -252,9 +277,19 @@ export default function ScriptEditor({
   const [announcement, setAnnouncement] = useState('');
   const seen = useRef<{ types: LineType[]; caret: number; reported: LineType | null } | null>(null);
   const [content] = useState(() => scriptContent(body, emptyType));
+  const [extensions] = useState(() => [
+    ScriptDocument,
+    Line,
+    Text,
+    History,
+    Placeholder.configure({ placeholder: 'Start writing…' }),
+    ScriptKeys,
+    ...assistantExtensions(assistant),
+  ]);
+  const wrap = useRef<HTMLDivElement>(null);
 
   const editor = useEditor({
-    extensions: [ScriptDocument, Line, Text, History, Placeholder.configure({ placeholder: 'Start writing…' }), ScriptKeys],
+    extensions,
     content,
     editorProps: {
       attributes: { 'aria-label': label, 'aria-multiline': 'true', class: 'manuscript script', spellcheck: 'true' },
@@ -304,8 +339,9 @@ export default function ScriptEditor({
   }, [editor, control]);
 
   return (
-    <div className="scene-text script-text">
+    <div className="scene-text script-text" ref={wrap}>
       <EditorContent editor={editor} />
+      {assistant && <ContinueButtons editor={editor} sceneId={assistant.sceneId} wrap={wrap} />}
       <div role="status" aria-live="polite" className="sr-only">
         {announcement}
       </div>

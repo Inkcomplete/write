@@ -23,7 +23,8 @@ import { Probe, holdProbe } from '../assistant/probe';
 import { announce } from '../assistant/assistantStore';
 import { estimateWholeBook, sceneNumbers } from '../assistant/context';
 import { ASK_LIMITS, WHOLE_BOOK_LIMITS } from '../assistant/defaults';
-import { ASK_TEXT, WHOLE_BOOK_TEXT } from '../assistant/prompts';
+import { instructionsFor } from '../assistant/prompts';
+import { useProject } from './useProject';
 import { AssistantUnavailable } from '../assistant/types';
 import { estimateTokens } from '../assistant/estimateTokens';
 import { pricesFor } from '../assistant/usage';
@@ -54,6 +55,9 @@ import {
 } from '../assistant/ask';
 
 const DEGRADED: ReadonlySet<AssistantStatus> = new Set(['overloaded', 'rate-limit']);
+
+/** The open book's kind, read when a request is made: a screenplay's instructions say so (F30). */
+const bookKind = (): 'novel' | 'screenplay' => (useProject.getState().manifest?.kind === 'screenplay' ? 'screenplay' : 'novel');
 
 /** The probe of the whole book when no scene is open. */
 const BOOK_PROBE = '\u0000book';
@@ -204,12 +208,13 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
       const context = await askContext(projectId, sceneId);
       const parts = askParts(context, earlier, question);
       updateTurn(id, { words: parts.words, sceneTitle: context.title });
-      const texts = [ASK_TEXT.instructions, ...context.stable, ...(parts.history ?? []).map((h) => h.text), parts.volatile];
+      const instructions = instructionsFor(bookKind(), 'ask');
+      const texts = [instructions, ...context.stable, ...(parts.history ?? []).map((h) => h.text), parts.volatile];
       if (estimateTokens(texts) > ASK_LIMITS.maxInputTokens) throw new AssistantUnavailable('too-long');
       const result = await getAssistant().stream(
         {
           model: 'deep',
-          instructions: ASK_TEXT.instructions,
+          instructions,
           stable: context.stable,
           history: parts.history,
           volatile: parts.volatile,
@@ -277,7 +282,7 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
       }
       const payload = estimateWholeBook(input);
       const words = countWords([...payload.stable, payload.volatile].join('\n'));
-      const local = estimateTokens([WHOLE_BOOK_TEXT.instructions, ...payload.stable, payload.volatile]);
+      const local = estimateTokens([instructionsFor(bookKind(), 'wholeBook'), ...payload.stable, payload.volatile]);
       const tokens = Math.ceil(local * WHOLE_BOOK_LIMITS.estimateFactor);
       if (tokens > WHOLE_BOOK_LIMITS.maxInputTokens) {
         setBook({ step: 'notice', text: bookTooLargeText(tokens) });
@@ -305,7 +310,7 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
     bookArea.current?.focus();
     setBook({ step: 'running', abort });
     announce(BOOK_CHECKING_TEXT);
-    const shape = { model: 'deep' as const, instructions: WHOLE_BOOK_TEXT.instructions, ...confirmed.payload, schema: WHOLE_BOOK_SCHEMA };
+    const shape = { model: 'deep' as const, instructions: instructionsFor(bookKind(), 'wholeBook'), ...confirmed.payload, schema: WHOLE_BOOK_SCHEMA };
     const end = (next: Book) => {
       const onStop = document.activeElement === stopBookButton.current;
       setBook(next);

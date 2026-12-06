@@ -43,8 +43,6 @@ import type { SceneMeta } from '../project/types';
 
 export { flushPendingSave };
 
-/** Said in the assistant panel of a screenplay, where the assistant offers nothing yet. */
-export const SCREENPLAY_ASSISTANT_TEXT = 'The assistant does not work in screenplays yet. Nothing in a screenplay is sent to Claude.';
 
 function countLabel(body: string, meta: SceneMeta): string {
   const words = formatWords(countWords(body));
@@ -333,8 +331,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
     );
   }
 
-  // A screenplay shows pages where a novel shows words (F24, F36). No assistant in a screenplay yet
-  // (preflight F14): nothing of it is offered, so no Fountain is sent with prose prompts.
+  // A screenplay shows pages where a novel shows words (F24, F36).
   const screenplay = manifest.kind === 'screenplay';
   if (view !== 'write') {
     return (
@@ -373,6 +370,36 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   // in the script editor, never in the Markdown editor, which would rewrite its text.
   const isScript = draft !== null && (draft.ext === 'fountain' || index.find((e) => e.id === draft.meta.id)?.ext === 'fountain');
   const position = draft && !isNote && scenePositionLabel(manifest.binder, draft.meta.id, notePageIds(index));
+  // The assistant works on a scene of the book's own kind only: prose in a novel, Fountain in a
+  // screenplay (Task 8). A note page, a stray .fountain file in a novel or a .md file in a
+  // screenplay gets none, so nothing of it is sent to Claude.
+  const assisted = draft !== null && !isNote && isScript === screenplay;
+  const assistant =
+    draft && assisted
+      ? {
+          projectId,
+          sceneId: draft.meta.id,
+          loadContext: bookContext(projectId, draft.meta.id),
+          // From the live index and unsaved renames, read when a fix is judged (the editor is built once).
+          names: () => currentBibleNames(projectId),
+          notes: {
+            facts: () => {
+              const meta = metaOf(draft.meta.id);
+              return { facts: meta?.facts ?? [], factsEdited: meta?.factsEdited ?? [] };
+            },
+            // Through the scene draft, like the writer's edits to the card: one writer of
+            // the scene file, journalled, saved and synced. The writer's facts stay, the
+            // ones the writer deleted are not added again, and an unchanged list is not saved.
+            onFacts: (machine: string[]) =>
+              editMeta(draft.meta.id, (meta) => {
+                const facts = mergeFacts(meta, machine, deletedFacts(projectId, draft.meta.id));
+                return facts ? { facts } : null;
+              }),
+            revision: () => getStore().sceneSyncState(projectId, draft.meta.id),
+            factsBusy: editingFacts,
+          },
+        }
+      : undefined;
   return (
     <div className="book">
       <TopBar title={manifest.title} projectId={projectId} kind={manifest.kind} view={view} />
@@ -463,6 +490,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                   onChange={(body) => edit(draft.meta.id, { body })}
                   onLineType={setLineType}
                   control={scriptControl}
+                  assistant={assistant}
                 />
               ) : (
               <SceneEditor
@@ -471,29 +499,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                 label={isNote ? 'Note page text' : undefined}
                 body={draft.body}
                 onChange={(body) => edit(draft.meta.id, { body })}
-                assistant={isNote ? undefined : {
-                  projectId,
-                  sceneId: draft.meta.id,
-                  loadContext: bookContext(projectId, draft.meta.id),
-                  // From the live index and unsaved renames, read when a fix is judged (the editor is built once).
-                  names: () => currentBibleNames(projectId),
-                  notes: {
-                    facts: () => {
-                      const meta = metaOf(draft.meta.id);
-                      return { facts: meta?.facts ?? [], factsEdited: meta?.factsEdited ?? [] };
-                    },
-                    // Through the scene draft, like the writer's edits to the card: one writer of
-                    // the scene file, journalled, saved and synced. The writer's facts stay, the
-                    // ones the writer deleted are not added again, and an unchanged list is not saved.
-                    onFacts: (machine) =>
-                      editMeta(draft.meta.id, (meta) => {
-                        const facts = mergeFacts(meta, machine, deletedFacts(projectId, draft.meta.id));
-                        return facts ? { facts } : null;
-                      }),
-                    revision: () => getStore().sceneSyncState(projectId, draft.meta.id),
-                    factsBusy: editingFacts,
-                  },
-                }}
+                assistant={assistant}
               />
               )}
             </article>
@@ -542,14 +548,9 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           onManageLabels={() => setManagingLabels(true)}
           lineType={isScript ? { type: lineType, onChange: (t) => scriptControl.current?.setType(t) } : undefined}
           assistant={
-            screenplay ? (
-              <div className="assistant">
-                <p className="assistant-idle">{SCREENPLAY_ASSISTANT_TEXT}</p>
-              </div>
-            ) : (
             <AssistantPanel
               projectId={projectId}
-              sceneId={isNote || isScript ? null : (draft?.meta.id ?? null)}
+              sceneId={assisted ? draft.meta.id : null}
               onSuggest={() => {
                 // On small screens the panel covers the text: fold it so the suggestion shows.
                 if (panelNow.current !== 'assistant') return;
@@ -560,7 +561,6 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                 if (panelNow.current === 'assistant') setPanel(null);
               }}
             />
-            )
           }
         />
       </div>

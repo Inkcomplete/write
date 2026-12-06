@@ -1,12 +1,13 @@
 // The context the assistant sends about the scene being written, from the open book: the other
 // scenes' cards from the store (unsaved edits first) and this scene with the editor's own text.
 import { useProject } from './useProject';
-import { pendingBibleSaveFor, pendingSaveFor } from './autosave';
+import { pendingBibleSaveFor, pendingSaveExt, pendingSaveFor } from './autosave';
 import { getStore } from './store';
 import { NotFoundError } from '../store/projectStore';
 import { buildContext, titleOf, type BibleEntry, type ContextInput } from '../assistant/context';
 import { getSettings } from '../settings/settings';
-import type { BibleMeta, SceneMeta } from '../project/types';
+import type { BibleMeta, Manifest, SceneMeta } from '../project/types';
+import { sceneExt } from '../project/paths';
 import { loadContextScenes } from '../assistant/contextScenes';
 import type { ContextLoader } from '../editor/continuePlugin';
 
@@ -61,15 +62,29 @@ export function currentBibleNames(projectId: string): string[] {
   );
 }
 
+/**
+ * Where the context reads the book's scenes from: unsaved edits first, then the store; only files
+ * of the book's own kind (`.md` in a novel, `.fountain` in a screenplay), so a stray file of the
+ * other kind is never sent.
+ */
+function ownScenes(projectId: string, manifest: Pick<Manifest, 'kind'>) {
+  const ext = sceneExt(manifest.kind);
+  return {
+    ext,
+    unsaved: (id: string) => {
+      const save = pendingSaveFor(projectId, id);
+      return save && { ...save, ext: pendingSaveExt(projectId, id)! };
+    },
+  };
+}
+
 export function bookContext(projectId: string, sceneId: string): ContextLoader {
   return async (body) => {
     const { manifest, scene } = useProject.getState();
     if (!manifest || manifest.id !== projectId) throw new Error('The book is not open.');
     const meta = pendingSaveFor(projectId, sceneId)?.meta ?? (scene?.meta.id === sceneId ? scene.meta : null);
     if (!meta) throw new Error('The scene is not open.');
-    const scenes = await loadContextScenes(getStore(), projectId, manifest, { meta, body }, {
-      unsaved: (id) => pendingSaveFor(projectId, id),
-    });
+    const scenes = await loadContextScenes(getStore(), projectId, manifest, { meta, body }, ownScenes(projectId, manifest));
     return buildContext({ manifest, scenes, currentSceneId: sceneId, bible: await loadBible(projectId) });
   };
 }
@@ -89,9 +104,6 @@ export async function askContext(projectId: string, sceneId: string): Promise<{ 
 export async function wholeBookInput(projectId: string): Promise<ContextInput> {
   const { manifest } = useProject.getState();
   if (!manifest || manifest.id !== projectId) throw new Error('The book is not open.');
-  const scenes = await loadContextScenes(getStore(), projectId, manifest, null, {
-    unsaved: (id) => pendingSaveFor(projectId, id),
-    allText: true,
-  });
+  const scenes = await loadContextScenes(getStore(), projectId, manifest, null, { ...ownScenes(projectId, manifest), allText: true });
   return { manifest, scenes, currentSceneId: '', bible: await loadBible(projectId) };
 }

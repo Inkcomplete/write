@@ -10,6 +10,10 @@
 // - P2: the screen is what a reload of the saved text shows, and nothing is left to settle;
 // - P3: an edit and its inverse (a character typed then deleted, a character changed and changed back,
 //   a construct opened and closed) give back the exact bytes, with every line's type as before.
+// - the assistant (Task 8; F9, F10): a fix or a note's suggestion accepted in a line goes in only in
+//   action, dialogue or parenthetical text and changes exactly the characters it claims, with every
+//   line's type kept, or not at all; an accepted continuation adds at most one element at the end,
+//   which shows exactly what was suggested; each is one undo step, and redo puts it back.
 // - P5: copied text is, in other apps, each line selected in part as its selected visible characters
 //   and each line selected whole as its saved bytes; pasted back here (whole or partial lines, with or
 //   without marks) it shows exactly the selected visible characters: no mark shows as text.
@@ -24,7 +28,10 @@ import type { EditorView } from '@tiptap/pm/view';
 import { AllSelection, TextSelection } from '@tiptap/pm/state';
 import type { Slice } from '@tiptap/pm/model';
 import ScriptEditor, { type ScriptControl } from '../ScriptEditor';
+import { closeHistory } from '@tiptap/pm/history';
 import { docText, readCopied, savedLines, settleTransaction } from '../scriptLines';
+import { charOps } from '../fixGuard';
+import { continuationTransaction, fixTransaction, suggestionTransaction, type ScriptPiece } from '../scriptAssist';
 import { parseFountain, type LineType } from '../../screenplay/fountain';
 import { generate, rng } from '../../screenplay/testing/generate';
 
@@ -247,6 +254,12 @@ const WORDS = ['a', 'Hello ', 'INT. ', 'EXT. BAY - DAY', 'MARA', 'he', '(beat)',
 const PASTES = ['@bob', '.5 seconds later', '!wow', '> THE END <', ' ', '\t', '  ', '~La la', 'BRICK ^', 'one', '# Act', '= syn',
   'A.\nB.', '@bob\nHi.', 'INT. HOUSE - DAY\n\nHe sits.\n', 'BOB\nHi.\n\nShe goes.', '/*\nhidden\n*/\n', '\r\n\r\nx\r\n',
   'x\r\n@y\r\n.z', '\nfoo', 'foo\n', '\n', '  \n\t\n!a', '[[\nnote\n]]', 'Title: X\nAuthor: Y\n\nINT. A'];
+/** What Claude might put in a line (a fix, a note's suggestion), including what would change how it reads. */
+const FIXES = ['the', 'a', '', 'É', 'INT. ', 'EXT. BAY - DAY', 'CUT TO:', ':', '(', ')', '!', '@', '.', '>', '<', '~', '#', '=',
+  '[[', ']]', '/*', '*/', ' ', '  ', 'MARA', 'Mara', 'TO:', 'beat', '日本'];
+/** What Claude might continue with: the text of one line. */
+const CONTINUATIONS = [' and waits.', 'She goes.', 'MARA', '(beat)', 'INT. ROOF - NIGHT', 'EXT. BAY - DAY', 'CUT TO:', '@bob', '!wow',
+  '.5 SECONDS', '> THE END <', '[[a note]]', '# Act', '= syn', '~La la', ' ', 'Not tonight.', 'Title: X', '/* x */', 'é'];
 const PICKS: Exclude<LineType, 'raw'>[] = ['scene', 'action', 'character', 'parenthetical', 'dialogue', 'transition', 'centred'];
 
 interface Step {
@@ -336,7 +349,7 @@ export async function runSessions(sessions: number, seed: number, replay?: Repla
       const kind = pick([
         'type', 'type', 'type', 'selectType', 'enter', 'shiftEnter', 'backspaceStart', 'deleteEnd', 'backspaceMid', 'tab', 'shiftTab',
         'picker', 'selectDelete', 'cut', 'paste', 'paste', 'pasteOver', 'drop', 'selectAllDelete', 'undo', 'redo',
-        'pairType', 'pairChange', 'pairConstruct', 'copyBack', 'cutBack',
+        'pairType', 'pairChange', 'pairConstruct', 'copyBack', 'cutBack', 'assistFix', 'assistNote', 'assistContinue',
       ]);
       let step: Step = { kind, want: null };
       let pair: string | null = null;
@@ -489,6 +502,52 @@ export async function runSessions(sessions: number, seed: number, replay?: Repla
         press(box, 'Backspace');
         step = { kind, want: [''] };
         log.push([kind]);
+      } else if (kind === 'assistFix' || kind === 'assistNote' || kind === 'assistContinue') {
+        // Accepting what Claude offered, through the transactions the assistant uses (scriptAssist.ts),
+        // dispatched as the plugins dispatch them: one undo step each.
+        let tr: ReturnType<typeof fixTransaction> = null;
+        let want: string[];
+        if (kind === 'assistContinue') {
+          const piece: ScriptPiece = { breaks: pick([0, 1, 2] as const), text: pick(CONTINUATIONS) };
+          select(editor, [before.length - 1, Infinity]);
+          tr = continuationTransaction(editor.state, piece);
+          want = piece.breaks === 0 ? [...before.slice(0, -1), before.at(-1)! + piece.text] : [...before, piece.text];
+          log.push([kind, piece, tr !== null]);
+        } else {
+          const [i, o] = somewhere(editor);
+          const length = Math.min(Math.floor(r() * 4), before[i]!.length - o);
+          const find = before[i]!.slice(o, o + length);
+          const replace = pick(FIXES);
+          if (find === replace) continue;
+          tr =
+            kind === 'assistFix'
+              ? fixTransaction(editor.state, posOf(editor, i) - 1, charOps(find, replace).map((c) => ({ ...c, at: c.at + o })))
+              : suggestionTransaction(editor.state, posOf(editor, i, o), find, replace);
+          want = replaced(before, [i, o], [i, o + length], replace);
+          if (tr && !['action', 'dialogue', 'parenthetical'].includes(types(editor)[i]!))
+            extra.push(`the assistant changed a ${types(editor)[i]} line`);
+          log.push([kind, [i, o], find, replace, tr !== null]);
+        }
+        const typesBefore = types(editor);
+        if (tr) {
+          act(() => {
+            view.dispatch(closeHistory(tr));
+            view.dispatch(closeHistory(view.state.tr));
+          });
+          if (kind !== 'assistContinue' && JSON.stringify(types(editor)) !== JSON.stringify(typesBefore))
+            extra.push('an accepted fix changed a line type');
+          if (kind === 'assistContinue' && JSON.stringify(types(editor).slice(0, typesBefore.length)) !== JSON.stringify(typesBefore))
+            extra.push('an accepted continuation changed the type of a line already there');
+          const afterText = docText(editor.state.doc);
+          act(() => void editor.commands.undo());
+          if (docText(editor.state.doc) !== beforeText) extra.push('undo did not take the accepted suggestion out in one step');
+          act(() => void editor.commands.redo());
+          if (docText(editor.state.doc) !== afterText) extra.push('redo did not put the accepted suggestion back');
+        } else {
+          want = before;
+          if (docText(editor.state.doc) !== beforeText) extra.push('a refused suggestion changed the text');
+        }
+        step = { kind, want };
       } else if (kind === 'undo' || kind === 'redo') {
         act(() => void (kind === 'undo' ? editor.commands.undo() : editor.commands.redo()));
         log.push([kind]);
