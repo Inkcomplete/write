@@ -9,13 +9,16 @@ import {
   type Usage,
 } from './types';
 import { addUsage } from './usage';
-import { setAssistantStatus, statusForReason } from './status';
+import { reportStatus, statusForReason } from './status';
 
 export type FakeStep =
   | {
       value: unknown;
-      /** Text pieces a stream delivers; the stream's value is their join. */
-      deltas?: string[];
+      /**
+       * Text pieces a stream delivers; `{ reset: true }` is a fallback restart. The stream's value
+       * is the join of the pieces after the last reset.
+       */
+      deltas?: Array<string | { reset: true }>;
       usage?: Partial<Usage>;
       model?: string;
       /** The answer waits for this; an abort meanwhile rejects with AbortError. */
@@ -51,23 +54,35 @@ export class FakeAssistant implements AssistantProvider {
     return this.steps.length;
   }
 
-  private async answer(req: AssistantRequest, onText?: (delta: string) => void): Promise<AssistantResult<unknown>> {
+  private async answer(
+    req: AssistantRequest,
+    on?: { text: (delta: string) => void; reset: () => void },
+  ): Promise<AssistantResult<unknown>> {
     this.requests.push(req);
     const step = this.steps.shift();
     if (!step) throw new Error('FakeAssistant: no scripted answer for this request.');
     await untilGateOrAbort(step.gate, req.signal);
     if ('fail' in step) {
       const status = statusForReason(step.fail);
-      if (status) setAssistantStatus(status);
+      if (status) reportStatus(status);
       throw new AssistantUnavailable(step.fail);
     }
     const usage: Usage = { input: 0, cachedRead: 0, cacheWrite: 0, output: 0, ...step.usage };
     addUsage(usage);
-    setAssistantStatus('ok');
+    reportStatus('ok');
     let value = step.value;
-    if (onText && step.deltas) {
-      step.deltas.forEach((d) => onText(d));
-      value = step.deltas.join('');
+    if (on && step.deltas) {
+      let text = '';
+      for (const d of step.deltas) {
+        if (typeof d === 'string') {
+          on.text(d);
+          text += d;
+        } else {
+          on.reset();
+          text = '';
+        }
+      }
+      value = text;
     }
     return { value, usage, model: step.model ?? `fake-${req.model}` };
   }
@@ -76,8 +91,8 @@ export class FakeAssistant implements AssistantProvider {
     return (await this.answer(req)) as AssistantResult<T>;
   }
 
-  async stream(req: AssistantRequest, onText: (delta: string) => void): Promise<AssistantResult> {
-    return (await this.answer(req, onText)) as AssistantResult;
+  async stream(req: AssistantRequest, onText: (delta: string) => void, onReset: () => void): Promise<AssistantResult> {
+    return (await this.answer(req, { text: onText, reset: onReset })) as AssistantResult;
   }
 
   async countTokens(req: Omit<AssistantRequest, 'signal' | 'maxTokens'>): Promise<number> {

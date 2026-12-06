@@ -12,7 +12,7 @@ import {
 import { createClaudeProvider, type ClaudeDeps, type SdkClient } from './claudeProvider';
 import { AssistantUnavailable, type AssistantRequest } from './types';
 import { getUsage, resetUsageForTests } from './usage';
-import { getAssistantStatus, resetAssistantStatusForTests } from './status';
+import { getAssistantStatus, resetAssistantStatusForTests, setAssistantStatus } from './status';
 
 const KEY = 'sk-ant-api03-SECRET-test-key-0123456789';
 const FAST = 'model-fast-from-settings';
@@ -27,6 +27,7 @@ interface Msg {
     cache_read_input_tokens: number | null;
     cache_creation_input_tokens: number | null;
     output_tokens: number;
+    iterations?: Array<Record<string, unknown>> | null;
   };
 }
 
@@ -43,18 +44,22 @@ function stub() {
     async () => message(),
   );
   const countTokens = vi.fn(async (_params: Record<string, unknown>) => ({ input_tokens: 1234 }));
-  let deltas: string[] = ['Hel', 'lo, ', 'world'];
+  // A scripted stream: strings are text deltas, objects are raw SDK stream events.
+  let script: Array<string | Record<string, unknown>> = ['Hel', 'lo, ', 'world'];
   let final: Msg | Error = message({ content: [{ type: 'text', text: 'Hello, world' }] });
   const stream = vi.fn((_params: Record<string, unknown>, _opts?: { signal?: AbortSignal }) => {
-    const listeners: Array<(d: string) => void> = [];
+    const listeners: Record<string, Array<(x: unknown) => void>> = { text: [], streamEvent: [] };
     return {
-      on(event: string, cb: (d: string) => void) {
-        if (event === 'text') listeners.push(cb);
+      on(event: string, cb: (x: unknown) => void) {
+        listeners[event]?.push(cb);
         return this;
       },
       async finalMessage() {
         await Promise.resolve();
-        for (const d of deltas) listeners.forEach((l) => l(d));
+        for (const item of script) {
+          if (typeof item === 'string') listeners.text.forEach((l) => l(item));
+          else listeners.streamEvent.forEach((l) => l(item));
+        }
         if (final instanceof Error) throw final;
         return final;
       },
@@ -66,8 +71,8 @@ function stub() {
     create,
     stream,
     countTokens,
-    setStream(d: string[], f: Msg | Error) {
-      deltas = d;
+    setStream(items: Array<string | Record<string, unknown>>, f: Msg | Error) {
+      script = items;
       final = f;
     },
   };
@@ -159,14 +164,14 @@ describe('Claude provider', () => {
   });
 
   it('deep requests carry the fallback beta with fallbacks "default"', async () => {
-    const p = createClaudeProvider(deps);
-    await p.complete(req({ model: 'deep' }));
-    await p.complete(req({ model: 'fast' }));
-    const [deep, fast] = s.create.mock.calls.map((c) => c[0]);
-    expect(deep.betas).toEqual(['server-side-fallback-2026-07-01']);
-    expect(deep.fallbacks).toBe('default');
-    expect(fast).not.toHaveProperty('betas');
-    expect(fast).not.toHaveProperty('fallbacks');
+    await createClaudeProvider(deps).complete(req({ model: 'deep' }));
+    expect(sent().betas).toEqual(['server-side-fallback-2026-07-01']);
+    expect(sent().fallbacks).toBe('default');
+  });
+
+  it('fast requests carry it too, so an Opus model chosen for fast in settings is covered', async () => {
+    await createClaudeProvider(deps).complete(req({ model: 'fast' }));
+    expect(sent()).toMatchObject({ betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
   });
 
   it('returns the text and the model that answered', async () => {
@@ -231,7 +236,7 @@ describe('Claude provider', () => {
     });
   });
 
-  it('an aborted signal rejects with AbortError and adds nothing to usage', async () => {
+  it('a request aborted before any response rejects with AbortError and adds nothing to usage', async () => {
     const before = new AbortController();
     before.abort();
     await expect(createClaudeProvider(deps).complete(req({ signal: before.signal }))).rejects.toMatchObject({
@@ -239,7 +244,7 @@ describe('Claude provider', () => {
     });
     expect(s.create).not.toHaveBeenCalled();
 
-    // Cancelled while in flight: the SDK throws its abort error.
+    // Cancelled while in flight, before an answer: the SDK throws its abort error.
     const during = new AbortController();
     s.create.mockImplementationOnce(async (_p, opts) => {
       expect(opts?.signal).toBe(during.signal);
@@ -249,8 +254,10 @@ describe('Claude provider', () => {
     await expect(createClaudeProvider(deps).complete(req({ signal: during.signal }))).rejects.toMatchObject({
       name: 'AbortError',
     });
+    expect(getUsage()).toEqual({ input: 0, cachedRead: 0, cacheWrite: 0, output: 0, requests: 0 });
+  });
 
-    // Cancelled just as the answer arrived: the answer is dropped.
+  it('a complete answer discarded because of an abort still counts in full', async () => {
     const late = new AbortController();
     s.create.mockImplementationOnce(async () => {
       late.abort();
@@ -259,7 +266,100 @@ describe('Claude provider', () => {
     await expect(createClaudeProvider(deps).complete(req({ signal: late.signal }))).rejects.toMatchObject({
       name: 'AbortError',
     });
-    expect(getUsage()).toEqual({ input: 0, cachedRead: 0, cacheWrite: 0, output: 0, requests: 0 });
+    expect(getUsage()).toEqual({ input: 10, cachedRead: 5, cacheWrite: 3, output: 7, requests: 1 });
+  });
+
+  it('a stream aborted midway counts input from message_start and output from the last message_delta', async () => {
+    const ctl = new AbortController();
+    s.setStream(
+      [
+        {
+          type: 'message_start',
+          message: { usage: { input_tokens: 40, cache_read_input_tokens: 30, cache_creation_input_tokens: 2, output_tokens: 1 } },
+        },
+        'Once',
+        { type: 'message_delta', delta: { stop_reason: null }, usage: { output_tokens: 6 } },
+        ' upon',
+        { type: 'message_delta', delta: { stop_reason: null }, usage: { output_tokens: 9 } },
+      ],
+      new APIUserAbortError(),
+    );
+    s.stream.mockImplementationOnce((p, o) => {
+      const real = s.stream.getMockImplementation()!(p, o);
+      const finalMessage = real.finalMessage.bind(real);
+      return Object.assign(real, {
+        finalMessage: async () => {
+          try {
+            return await finalMessage();
+          } finally {
+            ctl.abort();
+          }
+        },
+      });
+    });
+    await expect(createClaudeProvider(deps).stream(req({ signal: ctl.signal }), () => {}, () => {})).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(getUsage()).toEqual({ input: 40, cachedRead: 30, cacheWrite: 2, output: 9, requests: 1 });
+  });
+
+  it('a stream aborted after message_start but before any message_delta counts zero output', async () => {
+    s.setStream(
+      [{ type: 'message_start', message: { usage: { input_tokens: 40, cache_read_input_tokens: null, cache_creation_input_tokens: null, output_tokens: 1 } } }],
+      new APIUserAbortError(),
+    );
+    await expect(createClaudeProvider(deps).stream(req(), () => {}, () => {})).rejects.toMatchObject({ name: 'AbortError' });
+    expect(getUsage()).toEqual({ input: 40, cachedRead: 0, cacheWrite: 0, output: 0, requests: 1 });
+  });
+
+  it('a stream that fails before message_start adds nothing', async () => {
+    s.setStream([], new APIConnectionError({ message: 'x' }));
+    await expect(createClaudeProvider(deps).stream(req(), () => {}, () => {})).rejects.toMatchObject({ reason: 'offline' });
+    expect(getUsage().requests).toBe(0);
+  });
+
+  it('with a server-side fallback, usage sums every billed attempt in usage.iterations', async () => {
+    const iterations = [
+      { type: 'message', input_tokens: 100, cache_read_input_tokens: 50, cache_creation_input_tokens: 10, output_tokens: 20 },
+      { type: 'fallback_message', input_tokens: 101, cache_read_input_tokens: 0, cache_creation_input_tokens: 60, output_tokens: 30 },
+    ];
+    s.create.mockResolvedValueOnce(
+      message({ usage: { input_tokens: 101, cache_read_input_tokens: 0, cache_creation_input_tokens: 60, output_tokens: 30, iterations } }),
+    );
+    const r = await createClaudeProvider(deps).complete(req({ model: 'deep' }));
+    expect(r.usage).toEqual({ input: 201, cachedRead: 50, cacheWrite: 70, output: 50 });
+    expect(getUsage()).toEqual({ input: 201, cachedRead: 50, cacheWrite: 70, output: 50, requests: 1 });
+  });
+
+  it('when the whole fallback chain refuses, every declined attempt is counted', async () => {
+    const iterations = [
+      { type: 'message', input_tokens: 100, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0 },
+      { type: 'message', input_tokens: 100, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 4 },
+    ];
+    s.create.mockResolvedValueOnce(
+      message({
+        stop_reason: 'refusal',
+        content: [],
+        usage: { input_tokens: 100, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 4, iterations },
+      }),
+    );
+    await expect(createClaudeProvider(deps).complete(req({ model: 'deep' }))).rejects.toMatchObject({ reason: 'refused' });
+    expect(getUsage()).toMatchObject({ input: 200, output: 4, requests: 1 });
+  });
+
+  it('other stop reasons are handled outcomes, never success', async () => {
+    const p = createClaudeProvider(deps);
+    const cases: Array<[string, string]> = [
+      ['model_context_window_exceeded', 'too-long'],
+      ['pause_turn', 'incomplete'],
+      ['compaction', 'incomplete'],
+      ['tool_use', 'incomplete'],
+    ];
+    for (const [stop, reason] of cases) {
+      s.create.mockResolvedValueOnce(message({ stop_reason: stop, content: [{ type: 'text', text: 'partial' }] }));
+      await expect(p.complete(req())).rejects.toMatchObject({ reason });
+    }
+    expect(getUsage().requests).toBe(4);
   });
 
   it('usage adds input, cache read, cache write and output from each response', async () => {
@@ -275,7 +375,7 @@ describe('Claude provider', () => {
 
   it('stream delivers deltas in order and resolves with the full text', async () => {
     const got: string[] = [];
-    const r = await createClaudeProvider(deps).stream(req({ model: 'deep' }), (d) => got.push(d));
+    const r = await createClaudeProvider(deps).stream(req({ model: 'deep' }), (d) => got.push(d), () => got.push('RESET'));
     expect(got).toEqual(['Hel', 'lo, ', 'world']);
     expect(r.value).toBe('Hello, world');
     const [params, opts] = s.stream.mock.calls[0];
@@ -287,7 +387,68 @@ describe('Claude provider', () => {
 
   it('a stream that ends in a refusal rejects as refused', async () => {
     s.setStream(['par'], message({ stop_reason: 'refusal', content: [{ type: 'text', text: 'par' }] }));
-    await expect(createClaudeProvider(deps).stream(req(), () => {})).rejects.toMatchObject({ reason: 'refused' });
+    await expect(createClaudeProvider(deps).stream(req(), () => {}, () => {})).rejects.toMatchObject({ reason: 'refused' });
+  });
+
+  it('a mid-stream fallback tells the consumer to reset and drops the declined partial from the value', async () => {
+    const got: string[] = [];
+    s.setStream(
+      [
+        'The decl',
+        { type: 'content_block_start', index: 1, content_block: { type: 'fallback', from: { model: DEEP }, to: { model: 'other' } } },
+        'Fresh ',
+        'answer',
+      ],
+      message({
+        model: 'other',
+        content: [
+          { type: 'text', text: 'The decl' },
+          { type: 'fallback' },
+          { type: 'text', text: 'Fresh ' },
+          { type: 'text', text: 'answer' },
+        ],
+      }),
+    );
+    const r = await createClaudeProvider(deps).stream(req({ model: 'deep' }), (d) => got.push(d), () => got.push('RESET'));
+    expect(got).toEqual(['The decl', 'RESET', 'Fresh ', 'answer']);
+    expect(r.value).toBe('Fresh answer');
+    expect(r.model).toBe('other');
+  });
+
+  it('a complete answer reads only the text after the last fallback block', async () => {
+    s.create.mockResolvedValueOnce(
+      message({ content: [{ type: 'text', text: 'old' }, { type: 'fallback' }, { type: 'text', text: 'new' }] }),
+    );
+    expect((await createClaudeProvider(deps).complete(req({ model: 'deep' }))).value).toBe('new');
+  });
+
+  it('a vault or settings failure becomes "other", never a raw error', async () => {
+    deps.getApiKey = vi.fn(async () => {
+      throw new Error('IndexedDB broke');
+    });
+    await expect(createClaudeProvider(deps).complete(req())).rejects.toBeInstanceOf(AssistantUnavailable);
+    deps.getApiKey = vi.fn(async () => KEY);
+    deps.loadSettings = vi.fn(async () => {
+      throw new Error('IndexedDB broke');
+    });
+    await expect(createClaudeProvider(deps).stream(req(), () => {}, () => {})).rejects.toMatchObject({ reason: 'other' });
+    await expect(
+      createClaudeProvider(deps).countTokens({ model: 'fast', stable: [], volatile: 'v', instructions: 'i' }),
+    ).rejects.toMatchObject({ reason: 'other' });
+  });
+
+  it('never replaces the panel’s "off" status; any answer from the API clears offline or overloaded', async () => {
+    setAssistantStatus('off');
+    await createClaudeProvider(deps).complete(req());
+    expect(getAssistantStatus()).toBe('off');
+    s.create.mockRejectedValueOnce(new RateLimitError(429, undefined, 'x', new Headers()));
+    await createClaudeProvider(deps).complete(req()).catch(() => {});
+    expect(getAssistantStatus()).toBe('off');
+
+    setAssistantStatus('overloaded');
+    s.create.mockResolvedValueOnce(message({ stop_reason: 'refusal', content: [] }));
+    await createClaudeProvider(deps).complete(req()).catch(() => {});
+    expect(getAssistantStatus()).toBe('ok');
   });
 
   it('countTokens counts the same system and messages, without max_tokens', async () => {

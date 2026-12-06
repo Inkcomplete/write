@@ -10,7 +10,12 @@ export interface AssistantRequest {
   volatile: string;
   /** Standing instructions. Sent first of all, before `stable`. */
   instructions: string;
-  /** A JSON schema: the answer is constrained to it and returned parsed. */
+  /**
+   * A JSON schema: the answer is constrained to it and returned parsed. Structured outputs accept
+   * a subset of JSON Schema: every object needs `additionalProperties: false` and `required`, and
+   * keywords such as `minLength`, `minimum` or `pattern` are rejected (the request fails as
+   * `other`).
+   */
   schema?: object;
   maxTokens: number;
   signal: AbortSignal;
@@ -40,6 +45,10 @@ export type UnavailableReason =
   | 'overloaded'
   | 'refused'
   | 'truncated'
+  /** The request did not fit the model's context window. */
+  | 'too-long'
+  /** The answer stopped before it was finished for another reason; asking again may work. */
+  | 'incomplete'
   | 'other';
 
 const MESSAGES: Record<UnavailableReason, string> = {
@@ -51,6 +60,8 @@ const MESSAGES: Record<UnavailableReason, string> = {
   overloaded: 'Claude is busy.',
   refused: 'Claude declined this request.',
   truncated: 'Claude’s answer was cut short.',
+  'too-long': 'The request was too long for Claude.',
+  incomplete: 'Claude could not complete the answer. Try again.',
   other: 'The assistant request failed.',
 };
 
@@ -69,7 +80,11 @@ export class AssistantUnavailable extends Error {
 
 export interface AssistantProvider {
   complete<T = string>(req: AssistantRequest): Promise<AssistantResult<T>>;
-  stream(req: AssistantRequest, onText: (delta: string) => void): Promise<AssistantResult>;
+  /**
+   * `onText` receives the answer as it arrives. `onReset` means: forget the text received so far,
+   * a fallback model starts the answer again (the resolved value holds only the new answer).
+   */
+  stream(req: AssistantRequest, onText: (delta: string) => void, onReset: () => void): Promise<AssistantResult>;
   countTokens(req: Omit<AssistantRequest, 'signal' | 'maxTokens'>): Promise<number>;
 }
 

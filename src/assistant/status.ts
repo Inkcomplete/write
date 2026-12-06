@@ -30,6 +30,14 @@ export function setAssistantStatus(status: AssistantStatus): void {
   if (useStore.getState().status !== status) useStore.setState({ status });
 }
 
+/**
+ * What a request's outcome says about the assistant. Never replaces `off`, which the panel owns:
+ * a request made while a book is off says nothing about that book.
+ */
+export function reportStatus(status: AssistantStatus): void {
+  if (useStore.getState().status !== 'off') setAssistantStatus(status);
+}
+
 export function getAssistantStatus(): AssistantStatus {
   return useStore.getState().status;
 }

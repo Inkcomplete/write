@@ -6,8 +6,10 @@
 // by itself, so there is no retry loop here.
 import type Anthropic from '@anthropic-ai/sdk';
 import type {
+  BetaIterationsUsage,
   BetaMessage,
   BetaOutputConfig,
+  BetaRawMessageStreamEvent,
   BetaTextBlockParam,
   MessageCountTokensParams,
   MessageCreateParamsNonStreaming,
@@ -25,14 +27,14 @@ import {
   type Usage,
 } from './types';
 import { addUsage } from './usage';
-import { setAssistantStatus, statusForReason } from './status';
+import { reportStatus, statusForReason } from './status';
 
 type Sdk = typeof import('@anthropic-ai/sdk');
 
 /** The part of the SDK client this provider uses. */
 export type SdkClient = Pick<Anthropic, 'beta'>;
 
-/** Server-side fallback when a deep model declines; routed by the API, no model list kept here. */
+/** Server-side fallback when a model declines; routed by the API, no model list kept here. */
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 
 let sdk: Promise<Sdk> | null = null;
@@ -85,18 +87,57 @@ async function modelId(deps: ClaudeDeps, kind: 'fast' | 'deep'): Promise<string>
   return (await deps.loadSettings()).models[kind];
 }
 
-function usageOf(m: BetaMessage): Usage {
+interface UsageFields {
+  input_tokens: number | null;
+  cache_read_input_tokens?: number | null;
+  cache_creation_input_tokens?: number | null;
+  output_tokens: number;
+  iterations?: BetaIterationsUsage | null;
+}
+
+/**
+ * What the writer is billed for. With a server-side fallback the top-level usage covers only the
+ * attempt that answered; `iterations` lists every attempt (declined ones as `message`, the
+ * serving one as `fallback_message`), so those are summed when present.
+ */
+function billed(u: UsageFields): Usage {
+  const attempts = (u.iterations ?? []).filter((i) => i.type === 'message' || i.type === 'fallback_message');
+  if (attempts.length > 0) {
+    return attempts.reduce<Usage>(
+      (sum, i) => ({
+        input: sum.input + i.input_tokens,
+        cachedRead: sum.cachedRead + (i.cache_read_input_tokens ?? 0),
+        cacheWrite: sum.cacheWrite + (i.cache_creation_input_tokens ?? 0),
+        output: sum.output + i.output_tokens,
+      }),
+      { input: 0, cachedRead: 0, cacheWrite: 0, output: 0 },
+    );
+  }
   return {
-    input: m.usage.input_tokens,
-    cachedRead: m.usage.cache_read_input_tokens ?? 0,
-    cacheWrite: m.usage.cache_creation_input_tokens ?? 0,
-    output: m.usage.output_tokens,
+    input: u.input_tokens ?? 0,
+    cachedRead: u.cache_read_input_tokens ?? 0,
+    cacheWrite: u.cache_creation_input_tokens ?? 0,
+    output: u.output_tokens,
   };
 }
 
+/** The answer's text: after a fallback block, only what the fallback model wrote. */
 function textOf(m: BetaMessage): string {
-  return m.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
+  let start = 0;
+  m.content.forEach((b, i) => {
+    if (b.type === 'fallback') start = i + 1;
+  });
+  return m.content
+    .slice(start)
+    .map((b) => (b.type === 'text' ? b.text : ''))
+    .join('');
 }
+
+const STOP_REASONS: Partial<Record<string, UnavailableReason>> = {
+  refusal: 'refused',
+  max_tokens: 'truncated',
+  model_context_window_exceeded: 'too-long',
+};
 
 function reasonFor(e: unknown, s: Sdk): UnavailableReason {
   if (e instanceof s.AuthenticationError) return 'bad-key';
@@ -110,16 +151,28 @@ function reasonFor(e: unknown, s: Sdk): UnavailableReason {
 
 function fail(reason: UnavailableReason): never {
   const status = statusForReason(reason);
-  if (status) setAssistantStatus(status);
+  if (status) reportStatus(status);
   throw new AssistantUnavailable(reason);
 }
 
 export function createClaudeProvider(deps: ClaudeDeps = defaultDeps): AssistantProvider {
+  async function readKey(): Promise<string> {
+    let key: string | null;
+    let locked = false;
+    try {
+      key = await deps.getApiKey();
+      if (!key) locked = await deps.isLocked();
+    } catch {
+      return fail('other'); // Local storage failed; nothing was sent.
+    }
+    if (!key) return fail(locked ? 'locked' : 'no-key');
+    return key;
+  }
+
   /** Reads the key, makes a client for this call only, and turns every failure into a known one. */
   async function call<R>(signal: AbortSignal | undefined, run: (client: SdkClient) => Promise<R>): Promise<R> {
     if (signal?.aborted) throw abortError();
-    const key = await deps.getApiKey();
-    if (!key) fail((await deps.isLocked()) ? 'locked' : 'no-key');
+    const key = await readKey();
     if (signal?.aborted) throw abortError();
     let s: Sdk;
     let client: SdkClient;
@@ -140,37 +193,37 @@ export function createClaudeProvider(deps: ClaudeDeps = defaultDeps): AssistantP
   }
 
   async function params(req: AssistantRequest): Promise<MessageCreateParamsNonStreaming> {
-    const p: MessageCreateParamsNonStreaming = {
+    return {
       model: await modelId(deps, req.model),
       max_tokens: req.maxTokens,
       system: system(req),
       messages: [{ role: 'user', content: req.volatile }],
       output_config: outputConfig(req),
+      // On every request, so a model chosen in settings is covered whatever its kind; a model
+      // without fallback support simply runs alone.
+      betas: [FALLBACK_BETA],
+      fallbacks: 'default',
     };
-    if (req.model === 'deep') {
-      p.betas = [FALLBACK_BETA];
-      p.fallbacks = 'default';
-    }
-    return p;
   }
 
-  /** Counts usage, then checks why the answer ended before anything reads it. */
-  function finish(m: BetaMessage): { text: string; usage: Usage } {
-    const usage = usageOf(m);
+  /**
+   * Counts what was billed, however the request then ends; drops the answer if the request was
+   * cancelled meanwhile; then checks why the answer ended before anything reads it.
+   */
+  function finish(m: BetaMessage, signal: AbortSignal): { text: string; usage: Usage } {
+    const usage = billed(m.usage);
     addUsage(usage);
-    if (m.stop_reason === 'refusal') throw new AssistantUnavailable('refused');
-    if (m.stop_reason === 'max_tokens') throw new AssistantUnavailable('truncated');
-    setAssistantStatus('ok');
-    return { text: textOf(m), usage };
+    if (signal.aborted) throw abortError();
+    reportStatus('ok'); // The API answered, whatever the answer.
+    if (m.stop_reason === 'end_turn' || m.stop_reason === 'stop_sequence') return { text: textOf(m), usage };
+    throw new AssistantUnavailable(STOP_REASONS[m.stop_reason ?? ''] ?? 'incomplete');
   }
 
   return {
     async complete<T = string>(req: AssistantRequest): Promise<AssistantResult<T>> {
-      const p = await params(req);
       return call(req.signal, async (client) => {
-        const m = await client.beta.messages.create(p, { signal: req.signal });
-        if (req.signal.aborted) throw abortError();
-        const { text, usage } = finish(m);
+        const m = await client.beta.messages.create(await params(req), { signal: req.signal });
+        const { text, usage } = finish(m, req.signal);
         let value: unknown = text;
         if (req.schema) {
           try {
@@ -183,28 +236,54 @@ export function createClaudeProvider(deps: ClaudeDeps = defaultDeps): AssistantP
       });
     },
 
-    async stream(req: AssistantRequest, onText: (delta: string) => void): Promise<AssistantResult> {
-      const p = await params(req);
+    async stream(req: AssistantRequest, onText: (delta: string) => void, onReset: () => void): Promise<AssistantResult> {
       return call(req.signal, async (client) => {
-        const s = client.beta.messages.stream(p, { signal: req.signal });
+        const s = client.beta.messages.stream(await params(req), { signal: req.signal });
+        // Usage reported so far, counted if the stream ends early: input from message_start,
+        // output from the last message_delta.
+        let seen: Usage | null = null;
+        s.on('streamEvent', (event: BetaRawMessageStreamEvent) => {
+          if (event.type === 'message_start') {
+            seen = { ...billed(event.message.usage), output: 0 };
+          } else if (event.type === 'message_delta' && seen) {
+            const u = event.usage;
+            seen = u.iterations?.length
+              ? billed(u)
+              : {
+                  input: u.input_tokens ?? seen.input,
+                  cachedRead: u.cache_read_input_tokens ?? seen.cachedRead,
+                  cacheWrite: u.cache_creation_input_tokens ?? seen.cacheWrite,
+                  output: u.output_tokens,
+                };
+          } else if (event.type === 'content_block_start' && event.content_block.type === 'fallback') {
+            if (!req.signal.aborted) onReset();
+          }
+        });
         s.on('text', (delta) => {
           if (!req.signal.aborted) onText(delta);
         });
-        const m = await s.finalMessage();
-        if (req.signal.aborted) throw abortError();
-        const { text, usage } = finish(m);
+        let m: BetaMessage;
+        try {
+          m = await s.finalMessage();
+        } catch (e) {
+          if (seen) addUsage(seen);
+          throw e;
+        }
+        const { text, usage } = finish(m, req.signal);
         return { value: text, usage, model: m.model };
       });
     },
 
     async countTokens(req: Shape): Promise<number> {
-      const p: MessageCountTokensParams = {
-        model: await modelId(deps, req.model),
-        system: system(req),
-        messages: [{ role: 'user', content: req.volatile }],
-        output_config: outputConfig(req),
-      };
-      return call(undefined, async (client) => (await client.beta.messages.countTokens(p)).input_tokens);
+      return call(undefined, async (client) => {
+        const p: MessageCountTokensParams = {
+          model: await modelId(deps, req.model),
+          system: system(req),
+          messages: [{ role: 'user', content: req.volatile }],
+          output_config: outputConfig(req),
+        };
+        return (await client.beta.messages.countTokens(p)).input_tokens;
+      });
     },
   };
 }

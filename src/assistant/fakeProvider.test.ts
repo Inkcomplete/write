@@ -32,8 +32,15 @@ describe('FakeAssistant', () => {
   it('streams scripted deltas and resolves with their text', async () => {
     const fake = new FakeAssistant().script({ value: 'ignored', deltas: ['a', 'b'] });
     const got: string[] = [];
-    expect((await fake.stream(req(), (d) => got.push(d))).value).toBe('ab');
+    expect((await fake.stream(req(), (d) => got.push(d), () => got.push('RESET'))).value).toBe('ab');
     expect(got).toEqual(['a', 'b']);
+  });
+
+  it('a scripted reset in a stream tells the consumer to start again', async () => {
+    const fake = new FakeAssistant().script({ value: 'ignored', deltas: ['old', { reset: true }, 'new'] });
+    const got: string[] = [];
+    expect((await fake.stream(req(), (d) => got.push(d), () => got.push('RESET'))).value).toBe('new');
+    expect(got).toEqual(['old', 'RESET', 'new']);
   });
 
   it('fails with a scripted reason and sets the shared status', async () => {
