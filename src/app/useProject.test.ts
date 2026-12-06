@@ -254,7 +254,7 @@ describe('useProject', () => {
       await step(() => s().renamePlotLine(debt, 'The debt'));
       await step(() => s().movePlotLine(love, 0));
       expect(s().manifest!.plotLines.map((p) => p.title)).toEqual(['Love', 'The debt']);
-      expect(await step(() => s().setCell(scene, debt, ' Owes Kell. '))).toBe(true);
+      expect(await step(() => s().setCell(scene, debt, ' Owes Kell. '))).toBe('saved');
       expect(s().manifest!.cells).toEqual({ [`${scene}:${debt}`]: 'Owes Kell.' });
       await step(() => s().setBeatTemplate('three-acts'));
       expect(await step(() => s().setBeat(scene, 'midpoint'))).toBe(true);
@@ -264,16 +264,38 @@ describe('useProject', () => {
       expect(s().failed).toBe(false);
     });
 
-    it('a cell or beat for a plot line or scene that is gone resolves false and refreshes, without failing', async () => {
+    it('setCell says why a note was not saved: its line or scene is gone, or it is too long; nothing fails', async () => {
       await s().load(pid);
       const scene = (await s().addScene(null))!;
+      const other = (await s().addScene(null))!;
       const line = (await s().addPlotLine('Debt'))!;
+      const kept = (await s().addPlotLine('Love'))!;
+      await expect(s().setCell(scene, kept, 'x'.repeat(2001))).resolves.toBe('too-long');
       await store.removePlotLine(pid, line); // another tab or a sync
-      await store.trash(pid, scene);
-      await expect(s().setCell(scene, line, 'x')).resolves.toBe(false);
-      await expect(s().setBeat(scene, 'setup')).resolves.toBe(false);
-      expect(s().manifest!.plotLines).toEqual([]);
+      await expect(s().setCell(scene, line, 'x')).resolves.toBe('line-gone');
+      await store.trash(pid, other);
+      await expect(s().setCell(other, kept, 'x')).resolves.toBe('scene-gone');
+      await expect(s().setBeat(other, 'setup')).resolves.toBe(false);
+      expect(s().manifest!.plotLines.map((p) => p.id)).toEqual([kept]);
       expect(s().failed).toBe(false);
+    });
+
+    it('asks for a sync only when the store wrote something', async () => {
+      await s().load(pid);
+      const scene = (await s().addScene(null))!;
+      const line = (await s().addPlotLine(''))!;
+      expect(s().manifest!.plotLines[0]!.title).toBe('Plot line 1');
+      await s().setCell(scene, line, 'Owes');
+      const synced = vi.mocked(requestSync);
+      synced.mockClear();
+      await s().setCell(scene, line, ' Owes ');
+      await s().renamePlotLine(line, '   ');
+      await s().movePlotLine(line, 4);
+      await s().setBeat(scene, null);
+      await s().setBeatTemplate(null);
+      await s().removePlotLine('nosuchline00');
+      await s().setCell(scene, 'nosuchline00', 'x');
+      expect(synced).not.toHaveBeenCalled();
     });
 
     it('an unexpected failure marks the view failed instead of rejecting', async () => {
@@ -281,6 +303,10 @@ describe('useProject', () => {
       vi.spyOn(console, 'error').mockImplementation(() => {});
       vi.spyOn(store, 'addPlotLine').mockRejectedValue(new Error('disk'));
       await expect(s().addPlotLine('Debt')).resolves.toBeNull();
+      expect(s().failed).toBe(true);
+      useProject.setState({ failed: false });
+      vi.spyOn(store, 'setCell').mockRejectedValue(new Error('disk'));
+      await expect(s().setCell('a', 'b', 'c')).resolves.toBe('failed');
       expect(s().failed).toBe(true);
     });
   });

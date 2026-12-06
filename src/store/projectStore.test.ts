@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import Dexie from 'dexie';
-import { ProjectStore, StorageUnavailableError, NotFoundError } from './projectStore';
-import { createManifest, serializeManifest } from '../project/manifest';
+import { ProjectStore, StorageUnavailableError, NotFoundError, PlotLineNotFoundError, SceneNotFoundError, CellTooLongError } from './projectStore';
+import { createManifest, MAX_CELL_LENGTH, serializeManifest } from '../project/manifest';
 import { parseSceneFile, readFrontMatter, serializeSceneFile } from '../project/sceneFile';
 import { parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { sceneIds } from '../project/binder';
@@ -773,11 +773,19 @@ describe('ProjectStore sync support', () => {
     const row = (await fileRow(store, m.id, 'project.json'))!;
     const merged = { ...(await store.loadManifest(m.id)), title: 'Merged' };
     await store.createFolder(m.id, null, 'Moved on');
-    expect(await store.saveMergedManifest(m.id, merged, row.localRev)).toBe(false);
+    const theirs = { text: serializeManifest({ ...merged, title: 'Theirs' }), remoteRev: 'r7' };
+    expect(await store.saveMergedManifest(m.id, merged, row.localRev, theirs)).toBe(false);
     expect((await store.loadManifest(m.id)).title).toBe('P');
     const now = (await fileRow(store, m.id, 'project.json'))!;
-    expect(await store.saveMergedManifest(m.id, merged, now.localRev)).toBe(true);
-    expect(await fileRow(store, m.id, 'project.json')).toMatchObject({ dirty: true, localRev: now.localRev + 1 });
+    expect(await store.saveMergedManifest(m.id, merged, now.localRev, theirs)).toBe(true);
+    // The merge holds the other device's copy, so that copy is now what this one is based on:
+    // a push that fails is retried as a plain push, not merged again against the older base.
+    expect(await fileRow(store, m.id, 'project.json')).toMatchObject({
+      dirty: true,
+      localRev: now.localRev + 1,
+      remoteRev: 'r7',
+      baseText: theirs.text,
+    });
     expect((await store.listProjects())[0]!.title).toBe('Merged');
   });
 
@@ -1078,6 +1086,70 @@ describe('ProjectStore plot grid', () => {
     return { store, name, id: m.id, s1: s1.id, s2: s2.id };
   }
   const text = async (store: ProjectStore, id: string) => (await store.listFiles(id)).find((f) => f.path === 'project.json')!.text;
+
+  it('addPlotLine trims the title; an empty one becomes “Plot line N”, N not taken yet', async () => {
+    const { store, id } = await book();
+    expect((await store.addPlotLine(id, '  Debt ')).title).toBe('Debt');
+    expect((await store.addPlotLine(id, '')).title).toBe('Plot line 2');
+    expect((await store.addPlotLine(id)).title).toBe('Plot line 3');
+    await store.renamePlotLine(id, (await store.loadManifest(id)).plotLines[0]!.id, 'Plot line 4');
+    expect((await store.addPlotLine(id, '   ')).title).toBe('Plot line 5');
+  });
+
+  it('renamePlotLine refuses an empty title and trims; each change method says whether it wrote', async () => {
+    const { store, id, s1 } = await book();
+    const a = await store.addPlotLine(id, 'A');
+    expect(await store.renamePlotLine(id, a.id, '  ')).toBe(false);
+    expect(await store.renamePlotLine(id, a.id, ' Aye ')).toBe(true);
+    expect((await store.loadManifest(id)).plotLines).toEqual([{ id: a.id, title: 'Aye' }]);
+    expect(await store.renamePlotLine(id, a.id, 'Aye')).toBe(false);
+    expect(await store.movePlotLine(id, a.id, 3)).toBe(false);
+    expect(await store.setCell(id, s1, a.id, 'x')).toBe(true);
+    expect(await store.setCell(id, s1, a.id, 'x')).toBe(false);
+    expect(await store.setBeatTemplate(id, 'three-acts')).toBe(true);
+    expect(await store.setBeatTemplate(id, 'three-acts')).toBe(false);
+    expect(await store.setBeat(id, s1, null)).toBe(false);
+    expect(await store.setBeat(id, s1, 'setup')).toBe(true);
+    expect(await store.removePlotLine(id, a.id)).toBe(true);
+    expect(await store.removePlotLine(id, a.id)).toBe(false);
+  });
+
+  it('setCell says which is gone: PlotLineNotFoundError or SceneNotFoundError (both NotFoundError)', async () => {
+    const { store, id, s1 } = await book();
+    const p = await store.addPlotLine(id, 'Debt');
+    await expect(store.setCell(id, s1, 'nosuchline00', 'x')).rejects.toBeInstanceOf(PlotLineNotFoundError);
+    await expect(store.setCell(id, 'nosuchscene0', p.id, 'x')).rejects.toBeInstanceOf(SceneNotFoundError);
+    await expect(store.setBeat(id, 'nosuchscene0', 'x')).rejects.toBeInstanceOf(SceneNotFoundError);
+  });
+
+  it('setCell refuses a note longer than 2,000 characters with CellTooLongError, unless it is no longer than the note there now', async () => {
+    const { store, id, s1 } = await book();
+    const p = await store.addPlotLine(id, 'Debt');
+    expect(MAX_CELL_LENGTH).toBe(2000);
+    await store.setCell(id, s1, p.id, ` ${'a'.repeat(2000)} `);
+    await expect(store.setCell(id, s1, p.id, 'b'.repeat(2001))).rejects.toBeInstanceOf(CellTooLongError);
+    expect((await store.loadManifest(id)).cells[`${s1}:${p.id}`]).toBe('a'.repeat(2000));
+    // A merge can join two notes into a longer one: the writer may still shorten it.
+    const long = 'c'.repeat(3000);
+    const m = await store.loadManifest(id);
+    await store.saveManifest(id, { ...m, cells: { [`${s1}:${p.id}`]: long } });
+    expect(await store.setCell(id, s1, p.id, long.slice(0, 2500))).toBe(true);
+    await expect(store.setCell(id, s1, p.id, long.slice(0, 2600))).rejects.toBeInstanceOf(CellTooLongError);
+  });
+
+  it('a plot grid save drops cells and beats of scenes gone for good, never those of trashed scenes', async () => {
+    const { store, id, s1, s2 } = await book();
+    const p = await store.addPlotLine(id, 'Debt');
+    await store.setCell(id, s1, p.id, 'Trashed note');
+    await store.setBeat(id, s1, 'setup');
+    await store.trash(id, s1);
+    const m = await store.loadManifest(id);
+    await store.saveManifest(id, { ...m, cells: { ...m.cells, 'gone00000000:x': 'Gone', odd: 'Odd' }, beats: { ...m.beats, gone00000000: 'climax' } });
+    await store.setCell(id, s2, p.id, 'Here');
+    const after = await store.loadManifest(id);
+    expect(after.cells).toEqual({ [`${s1}:${p.id}`]: 'Trashed note', [`${s2}:${p.id}`]: 'Here', odd: 'Odd' });
+    expect(after.beats).toEqual({ [s1]: 'setup' });
+  });
 
   it('addPlotLine appends a line with a new id and returns it', async () => {
     const { store, id } = await book();

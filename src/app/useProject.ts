@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { getStore } from './store';
-import { NotFoundError, StorageUnavailableError } from '../store/projectStore';
+import { CellTooLongError, NotFoundError, PlotLineNotFoundError, SceneNotFoundError, StorageUnavailableError } from '../store/projectStore';
 import type { SceneIndexEntry } from '../store/projectStore';
 import { findNode, moveNode } from '../project/binder';
 import { dropTarget } from '../project/corkboard';
@@ -8,6 +8,13 @@ import type { BibleMeta, BibleType, BinderNode, FolderLevel, Manifest, SceneMeta
 import { defaultEntryTitle } from './bibleLabels';
 import { requestSync } from '../sync/syncScheduler';
 import type { BeatTemplate } from '../project/beats';
+
+/**
+ * How a plot grid change went: saved (or nothing to change), its plot line or scene is no longer
+ * in the book (removed by another tab or a sync), the note is too long (MAX_CELL_LENGTH), or it
+ * failed unexpectedly (the view shows its failed state).
+ */
+export type PlotSaveResult = 'saved' | 'line-gone' | 'scene-gone' | 'too-long' | 'failed';
 
 export interface OpenScene {
   meta: SceneMeta;
@@ -83,19 +90,19 @@ export interface ProjectState {
   saveScene(meta: SceneMeta, body: string, projectId?: string): Promise<boolean>;
   /** As saveScene, for a story bible entry. */
   saveBibleEntry(meta: BibleMeta, body: string, projectId?: string): Promise<boolean>;
-  // Plot grid. Each runs one store read-modify-write, asks for a sync and refreshes the manifest.
-  /** Appends a plot line; resolves its id (null on failure). */
-  addPlotLine(title: string): Promise<string | null>;
-  /** Renames a plot line; one that is gone (removed by another tab or a sync) is left alone. */
+  // Plot grid. Each runs one store read-modify-write, asks for a sync if it wrote, and refreshes the manifest.
+  /** Appends a plot line (an empty title becomes “Plot line N”); resolves its id (null on failure). */
+  addPlotLine(title?: string): Promise<string | null>;
+  /** Renames a plot line; an empty title, or a line that is gone (another tab or a sync), is left alone. */
   renamePlotLine(id: string, title: string): Promise<void>;
   movePlotLine(id: string, toIndex: number): Promise<void>;
   /** Removes a plot line and all its cells. */
   removePlotLine(id: string): Promise<void>;
   /**
-   * Sets a cell (trimmed; empty removes it). Resolves false, changing nothing, when the plot line
-   * or the scene is no longer in the book.
+   * Sets a cell (trimmed; empty removes it). Anything but 'saved' changed nothing: the UI keeps
+   * the typed text and says why (I3).
    */
-  setCell(sceneId: string, plotLineId: string, text: string): Promise<boolean>;
+  setCell(sceneId: string, plotLineId: string, text: string): Promise<PlotSaveResult>;
   setBeatTemplate(id: BeatTemplate['id'] | null): Promise<void>;
   /** Sets a scene's beat (null clears it). Resolves false when the scene is no longer in the binder. */
   setBeat(sceneId: string, beatId: string | null): Promise<boolean>;
@@ -152,24 +159,24 @@ export const useProject = create<ProjectState>()((set, get) => {
     !!a && a.body === b.body && JSON.stringify(a.meta) === JSON.stringify(b.meta);
 
   /**
-   * Runs a change to the loaded book's manifest, then asks for a sync and refreshes. Resolves the
-   * change's result, false when its plot line or scene is gone (NotFoundError), or null when it
-   * failed unexpectedly (shown, not thrown).
+   * Runs a store change to the loaded book's manifest (resolving whether it wrote), asks for a
+   * sync only if it wrote, and refreshes. An unexpected failure is shown, not thrown.
    */
-  const changeBook = async <T>(change: (projectId: string) => Promise<T>): Promise<T | false | null> =>
-    guard(async () => {
+  const changeBook = async (change: (projectId: string) => Promise<boolean>): Promise<PlotSaveResult> =>
+    (await guard(async (): Promise<PlotSaveResult> => {
       const projectId = pid();
-      let result: T | false;
+      let result: PlotSaveResult = 'saved';
       try {
-        result = await change(projectId);
+        if (await change(projectId)) changed();
       } catch (e) {
-        if (!(e instanceof NotFoundError)) throw e;
-        result = false;
+        if (e instanceof PlotLineNotFoundError) result = 'line-gone';
+        else if (e instanceof SceneNotFoundError) result = 'scene-gone';
+        else if (e instanceof CellTooLongError) result = 'too-long';
+        else throw e;
       }
-      changed();
       await refresh(projectId);
       return result;
-    });
+    })) ?? 'failed';
 
   /** Runs an action; an unexpected failure is shown rather than thrown. */
   const guard = async <T>(action: () => Promise<T>): Promise<T | null> => {
@@ -405,8 +412,12 @@ export const useProject = create<ProjectState>()((set, get) => {
     },
 
     async addPlotLine(title) {
-      const line = await changeBook((projectId) => getStore().addPlotLine(projectId, title));
-      return line ? line.id : null;
+      let id: string | null = null;
+      const result = await changeBook(async (projectId) => {
+        id = (await getStore().addPlotLine(projectId, title)).id;
+        return true;
+      });
+      return result === 'saved' ? id : null;
     },
 
     async renamePlotLine(id, title) {
@@ -422,7 +433,7 @@ export const useProject = create<ProjectState>()((set, get) => {
     },
 
     async setCell(sceneId, plotLineId, text) {
-      return (await changeBook((projectId) => getStore().setCell(projectId, sceneId, plotLineId, text).then(() => true))) === true;
+      return changeBook((projectId) => getStore().setCell(projectId, sceneId, plotLineId, text));
     },
 
     async setBeatTemplate(id) {
@@ -430,7 +441,7 @@ export const useProject = create<ProjectState>()((set, get) => {
     },
 
     async setBeat(sceneId, beatId) {
-      return (await changeBook((projectId) => getStore().setBeat(projectId, sceneId, beatId).then(() => true))) === true;
+      return (await changeBook((projectId) => getStore().setBeat(projectId, sceneId, beatId))) === 'saved';
     },
   };
 });

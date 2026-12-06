@@ -1,6 +1,18 @@
 import type { BinderNode, Manifest, PlotLine } from '../project/types';
-import { findNode, insertNode, removeNode } from '../project/binder';
-import { beatsOf, splitCellKey } from '../project/manifest';
+import { findNode, insertNode, removeNode, sceneIds } from '../project/binder';
+import { beatsOf, dropGoneScenes, splitCellKey } from '../project/manifest';
+
+/** Said when a plot grid note typed on one device belongs to a scene that went to the trash. */
+export const TRASHED_NOTE = 'A note on the plot grid belongs to a scene that is now in the trash. The note is kept with the scene.';
+
+export interface MergeOptions {
+  /**
+   * Where a scene's file is on either device: in the manuscript, only in the trash, or nowhere.
+   * When given, the cells and beats of scenes in neither the merged binder nor any file are
+   * dropped, and a scene left only in the trash counts as trashed even if the binder still has it.
+   */
+  sceneFile?: (sceneId: string) => 'manuscript' | 'trash' | null;
+}
 
 /**
  * Three-way merge of a book's manifest (project.json). Pure: inputs are never mutated.
@@ -13,6 +25,7 @@ export function mergeManifest(
   base: Manifest | null,
   local: Manifest,
   remote: Manifest,
+  options: MergeOptions = {},
 ): { merged: Manifest; clashes: string[] } {
   const clashes: string[] = [];
   const hasBase = base !== null;
@@ -33,8 +46,6 @@ export function mergeManifest(
   const { plotLines, revived } = mergePlotLines(base, local, remote, clashes);
   const cells = mergeCells(base, local, remote, revived, clashes);
   const beats = mergeBeats(base, local, remote, clashes);
-  // Several nodes taken out of one removed folder produce the same sentence; say it once.
-  const uniqueClashes = [...new Set(clashes)];
 
   const known: Record<string, unknown> = {
     formatVersion: local.formatVersion,
@@ -49,20 +60,57 @@ export function mergeManifest(
   // An optional key is written only once a book uses it (absent means empty).
   if ('beats' in local || 'beats' in remote || Object.keys(beats).length) known.beats = beats;
 
-  return { merged: assemble(local, remote, known), clashes: uniqueClashes };
+  let merged = assemble(base, local, remote, known);
+  const { sceneFile } = options;
+  if (sceneFile) merged = dropGoneScenes(merged, (id) => sceneFile(id) !== null);
+  if (base) noteNotesOfTrashedScenes(base, local, remote, merged, (id) => sceneFile?.(id) === 'trash', clashes);
+  // Several nodes taken out of one removed folder produce the same sentence; say it once.
+  return { merged, clashes: [...new Set(clashes)] };
+}
+
+/**
+ * A note added or changed on a device that still had its scene, for a scene the merge took out of
+ * the binder (moved to the trash on the other device), or one left only in the trash, is kept but
+ * no longer shown: say so.
+ */
+function noteNotesOfTrashedScenes(
+  base: Manifest,
+  local: Manifest,
+  remote: Manifest,
+  merged: Manifest,
+  onlyInTrash: (sceneId: string) => boolean,
+  clashes: string[],
+): void {
+  const [inBase, inMerged, inLocal, inRemote] = [base, merged, local, remote].map((m) => new Set(sceneIds(m.binder)));
+  const changedWithScene = (side: Manifest, has: Set<string>, key: string, sceneId: string) =>
+    has.has(sceneId) && own(side.cells, key) !== undefined && own(side.cells, key) !== own(base.cells, key);
+  for (const key of Object.keys(merged.cells)) {
+    const sceneId = splitCellKey(key)?.sceneId;
+    if (sceneId === undefined || !inBase!.has(sceneId) || (inMerged!.has(sceneId) && !onlyInTrash(sceneId))) continue;
+    if (changedWithScene(local, inLocal!, key, sceneId) || changedWithScene(remote, inRemote!, key, sceneId)) {
+      clashes.push(TRASHED_NOTE);
+      return;
+    }
+  }
 }
 
 /**
  * The merged manifest in local's key order, then remote's, then any other known key. A key this
- * version does not know (written by a newer version) is kept: local's value, else remote's.
+ * version does not know (written by a newer version) merges three-way as a whole value: a change
+ * on one side lands (a removal too); a change on both keeps local's, unless local removed it.
  */
-function assemble(local: Manifest, remote: Manifest, known: Record<string, unknown>): Manifest {
+function assemble(base: Manifest | null, local: Manifest, remote: Manifest, known: Record<string, unknown>): Manifest {
   const out: Record<string, unknown> = {};
-  const l = local as unknown as Record<string, unknown>;
-  const r = remote as unknown as Record<string, unknown>;
+  const record = (m: Manifest | null) => (m ?? {}) as unknown as Record<string, unknown>;
+  const [b, l, r] = [record(base), record(local), record(remote)];
+  /** The value as JSON text (the three-way rule compares by identity), or undefined when absent. */
+  const json = (m: Record<string, unknown>, key: string) => (Object.hasOwn(m, key) ? JSON.stringify(m[key]) : undefined);
   for (const key of new Set([...Object.keys(l), ...Object.keys(r), ...Object.keys(known)])) {
     if (Object.hasOwn(known, key)) out[key] = known[key];
-    else if (!KNOWN_KEYS.has(key)) out[key] = Object.hasOwn(l, key) ? l[key] : r[key];
+    else if (!KNOWN_KEYS.has(key)) {
+      const res = merge3(base !== null, json(b, key), json(l, key), json(r, key));
+      if (res.value !== undefined) out[key] = res.value === json(l, key) ? l[key] : r[key];
+    }
   }
   return out as unknown as Manifest;
 }
@@ -94,10 +142,12 @@ function linesWithChangedCells(base: Manifest | null, side: Manifest): Set<strin
 
 /**
  * Two orders of plot line ids as one: `primary` as it is, then each id only `secondary` has,
- * placed after the id it follows there (or first, if it leads).
+ * placed after the id it follows there (or first, if it leads). Lines added in the same place on
+ * both sides are ordered by id, so the result does not depend on which side is primary.
  */
-function mergeOrder(primary: string[], secondary: string[]): string[] {
+function mergeOrder(primary: string[], secondary: string[], base: Set<string>): string[] {
   const out = [...primary];
+  const inSecondary = new Set(secondary);
   secondary.forEach((id, i) => {
     if (out.includes(id)) return;
     let at = 0;
@@ -108,6 +158,7 @@ function mergeOrder(primary: string[], secondary: string[]): string[] {
         break;
       }
     }
+    while (at < out.length && !inSecondary.has(out[at]!) && !base.has(out[at]!) && out[at]! < id) at++;
     out.splice(at, 0, id);
   });
   return out;
@@ -129,13 +180,11 @@ function mergePlotLines(
   const ids = (m: Manifest) => m.plotLines.map((p) => p.id);
   const shared = (m: Manifest) => ids(m).filter((id) => b.has(id) && l.has(id) && r.has(id)).join();
   const reordered = (m: Manifest) => base !== null && shared(m) !== shared(base);
-  const order = reordered(local) || !reordered(remote) ? mergeOrder(ids(local), ids(remote)) : mergeOrder(ids(remote), ids(local));
-
   const changedCells = { local: linesWithChangedCells(base, local), remote: linesWithChangedCells(base, remote) };
   /** Lines kept although one side removed them, with the side that removed them. */
   const revived = new Map<string, 'local' | 'remote'>();
-  const out: PlotLine[] = [];
-  for (const id of order) {
+  const kept = new Map<string, string>();
+  for (const id of new Set([...ids(local), ...ids(remote)])) {
     const res = merge3(base !== null, b.get(id), l.get(id), r.get(id));
     const name = b.get(id) ?? l.get(id) ?? r.get(id);
     if (res.clash) {
@@ -154,8 +203,17 @@ function mergePlotLines(
     // A line kept although one side removed it is kept whole.
     if (title !== undefined && b.has(id) && !l.has(id)) revived.set(id, 'local');
     else if (title !== undefined && b.has(id) && !r.has(id)) revived.set(id, 'remote');
-    if (title !== undefined) out.push({ id, title });
+    if (title !== undefined) kept.set(id, title);
   }
+
+  // Order only the lines kept: a line one side removed is no landmark for the other side's additions.
+  const keptIds = (m: Manifest) => ids(m).filter((id) => kept.has(id));
+  const baseIds = new Set(b.keys());
+  const order =
+    reordered(local) || !reordered(remote)
+      ? mergeOrder(keptIds(local), keptIds(remote), baseIds)
+      : mergeOrder(keptIds(remote), keptIds(local), baseIds);
+  const out: PlotLine[] = order.map((id) => ({ id, title: kept.get(id)! }));
   return { plotLines: out, revived };
 }
 
@@ -187,8 +245,13 @@ function mergeCells(
       if (l === undefined) clashes.push('A note on the plot grid was removed on this device but changed on the other, so it was kept.');
       else if (r === undefined) clashes.push('A note on the plot grid was removed on the other device but changed on this one, so it was kept.');
       else {
-        value = l.includes(r) ? l : r.includes(l) ? r : `${l}\n\n${r}`;
-        clashes.push('A note on the plot grid was changed on both devices. It now holds both versions.');
+        const longer = l.includes(r) ? l : r.includes(l) ? r : null;
+        value = longer ?? `${l}\n\n${r}`;
+        clashes.push(
+          longer === null
+            ? 'A note on the plot grid was changed on both devices. It now holds both versions.'
+            : 'A note on the plot grid was changed on both devices. The longer version is kept.',
+        );
       }
     }
     if (value !== undefined) out[key] = value;

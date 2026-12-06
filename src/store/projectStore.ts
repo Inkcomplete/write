@@ -1,7 +1,17 @@
 import type { Table } from 'dexie';
 import { InkDb } from './db';
 import type { FileRow, ProviderId, SceneIndexRow } from './db';
-import { beatsOf, cellKey, createManifest, splitCellKey, parseManifest, serializeManifest } from '../project/manifest';
+import {
+  beatsOf,
+  cellKey,
+  createManifest,
+  dropGoneScenes,
+  MAX_CELL_LENGTH,
+  parseManifest,
+  scenesOffBinder,
+  serializeManifest,
+  splitCellKey,
+} from '../project/manifest';
 import type { BeatTemplate } from '../project/beats';
 import { findNode, insertNode, removeNode, sceneIds } from '../project/binder';
 import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
@@ -62,6 +72,30 @@ export class NotFoundError extends Error {
   }
 }
 
+/** A plot grid change names a plot line that is not in the book (removed by another tab or a sync). */
+export class PlotLineNotFoundError extends NotFoundError {
+  constructor(message = 'Plot line not found') {
+    super(message);
+    this.name = 'PlotLineNotFoundError';
+  }
+}
+
+/** A plot grid change names a scene that is not in the binder (trashed, here or by a sync). */
+export class SceneNotFoundError extends NotFoundError {
+  constructor(message = 'Scene not found') {
+    super(message);
+    this.name = 'SceneNotFoundError';
+  }
+}
+
+/** A plot grid note is longer than `MAX_CELL_LENGTH` (and longer than the note it replaces). */
+export class CellTooLongError extends Error {
+  constructor(message = `A plot grid note can be at most ${MAX_CELL_LENGTH} characters`) {
+    super(message);
+    this.name = 'CellTooLongError';
+  }
+}
+
 const MANIFEST_PATH = 'project.json';
 const MANUSCRIPT = 'manuscript/';
 const manuscriptPath = (id: string) => `${MANUSCRIPT}${id}.md`;
@@ -93,13 +127,13 @@ export class ProjectStore {
     this.db = new InkDb(dbName);
   }
 
-  /** Runs a transaction; Dexie wraps errors thrown inside it, so unwrap our own NotFoundError. */
+  /** Runs a transaction; Dexie wraps errors thrown inside it, so unwrap our own errors. */
   private async tx<T>(mode: 'r' | 'rw', tables: Table[], fn: () => Promise<T>): Promise<T> {
     try {
       return await this.db.transaction(mode, tables, fn);
     } catch (e) {
       const inner = (e as { inner?: unknown }).inner;
-      throw inner instanceof NotFoundError ? inner : e;
+      throw inner instanceof NotFoundError || inner instanceof CellTooLongError ? inner : e;
     }
   }
 
@@ -166,34 +200,53 @@ export class ProjectStore {
 
   /**
    * Read-modify-write of the whole manifest in one transaction. `change` is pure; returning the
-   * same object writes nothing.
+   * same object writes nothing. A write also drops the cells and beats of scenes gone for good
+   * (not in the binder, no manuscript or trash file here); a trashed scene keeps its own.
+   * Resolves whether it wrote.
    */
-  private async updateManifest(projectId: string, change: (m: Manifest) => Manifest): Promise<void> {
-    await this.tx('rw', [this.db.projects, this.db.files], async () => {
+  private async updateManifest(projectId: string, change: (m: Manifest) => Manifest): Promise<boolean> {
+    return this.tx('rw', [this.db.projects, this.db.files], async () => {
       const m = await this.loadManifest(projectId);
-      const next = change(m);
-      if (next !== m) await this.putManifest(projectId, next);
+      let next = change(m);
+      if (next === m) return false;
+      const offBinder = scenesOffBinder(next);
+      if (offBinder.length) {
+        const paths = new Set(await this.filePaths(projectId));
+        next = dropGoneScenes(next, (id) => paths.has(manuscriptPath(id)) || paths.has(trashPath(id)));
+      }
+      await this.putManifest(projectId, next);
+      return true;
     });
   }
 
-  async addPlotLine(projectId: string, title: string): Promise<PlotLine> {
-    const line: PlotLine = { id: newId(), title };
-    await this.updateManifest(projectId, (m) => ({ ...m, plotLines: [...m.plotLines, line] }));
+  /** Appends a plot line. The title is trimmed; an empty one becomes “Plot line N”, with N not taken yet. */
+  async addPlotLine(projectId: string, title = ''): Promise<PlotLine> {
+    const line: PlotLine = { id: newId(), title: title.trim() };
+    await this.updateManifest(projectId, (m) => {
+      if (!line.title) {
+        const taken = new Set(m.plotLines.map((p) => p.title));
+        let n = m.plotLines.length + 1;
+        while (taken.has(`Plot line ${n}`)) n++;
+        line.title = `Plot line ${n}`;
+      }
+      return { ...m, plotLines: [...m.plotLines, line] };
+    });
     return line;
   }
 
-  /** Renames a plot line; a line that is gone (removed on another device) changes nothing. */
-  async renamePlotLine(projectId: string, id: string, title: string): Promise<void> {
-    await this.updateManifest(projectId, (m) =>
-      m.plotLines.some((p) => p.id === id && p.title !== title)
-        ? { ...m, plotLines: m.plotLines.map((p) => (p.id === id ? { ...p, title } : p)) }
+  /** Renames a plot line (trimmed). An empty title, or a line that is gone, changes nothing. Resolves whether it wrote. */
+  async renamePlotLine(projectId: string, id: string, title: string): Promise<boolean> {
+    const name = title.trim();
+    return this.updateManifest(projectId, (m) =>
+      name && m.plotLines.some((p) => p.id === id && p.title !== name)
+        ? { ...m, plotLines: m.plotLines.map((p) => (p.id === id ? { ...p, title: name } : p)) }
         : m,
     );
   }
 
-  /** Moves a plot line to `toIndex` (clamped to the list); a line that is gone changes nothing. */
-  async movePlotLine(projectId: string, id: string, toIndex: number): Promise<void> {
-    await this.updateManifest(projectId, (m) => {
+  /** Moves a plot line to `toIndex` (clamped to the list); a line that is gone changes nothing. Resolves whether it wrote. */
+  async movePlotLine(projectId: string, id: string, toIndex: number): Promise<boolean> {
+    return this.updateManifest(projectId, (m) => {
       const from = m.plotLines.findIndex((p) => p.id === id);
       const to = Math.max(0, Math.min(m.plotLines.length - 1, Math.trunc(toIndex)));
       if (from < 0 || from === to) return m;
@@ -203,9 +256,9 @@ export class ProjectStore {
     });
   }
 
-  /** Removes a plot line and all of its cells. */
-  async removePlotLine(projectId: string, id: string): Promise<void> {
-    await this.updateManifest(projectId, (m) => {
+  /** Removes a plot line and all of its cells. Resolves whether it wrote. */
+  async removePlotLine(projectId: string, id: string): Promise<boolean> {
+    return this.updateManifest(projectId, (m) => {
       if (!m.plotLines.some((p) => p.id === id)) return m;
       const cells = Object.fromEntries(Object.entries(m.cells).filter(([key]) => splitCellKey(key)?.plotLineId !== id));
       return { ...m, plotLines: m.plotLines.filter((p) => p.id !== id), cells };
@@ -214,16 +267,21 @@ export class ProjectStore {
 
   /**
    * Sets the note where plot line `plotLineId` meets scene `sceneId`, trimmed; an empty text removes
-   * it. Throws NotFoundError (writing nothing) if the plot line or the scene is not in the book;
-   * a trashed scene is not in the binder, and its cells stay in the file untouched.
+   * it. Writing nothing, it throws PlotLineNotFoundError or SceneNotFoundError (both NotFoundError)
+   * if the plot line or the scene is not in the book (a trashed scene is not in the binder; its
+   * cells stay in the file untouched), and CellTooLongError for a note over MAX_CELL_LENGTH that is
+   * also longer than the note there now (a merged note may be shortened step by step).
+   * Resolves whether it wrote.
    */
-  async setCell(projectId: string, sceneId: string, plotLineId: string, text: string): Promise<void> {
+  async setCell(projectId: string, sceneId: string, plotLineId: string, text: string): Promise<boolean> {
     const value = text.trim();
-    await this.updateManifest(projectId, (m) => {
-      if (!m.plotLines.some((p) => p.id === plotLineId)) throw new NotFoundError(`Plot line ${plotLineId} not found`);
-      if (!sceneIds(m.binder).includes(sceneId)) throw new NotFoundError(`Scene ${sceneId} not found`);
+    return this.updateManifest(projectId, (m) => {
+      if (!m.plotLines.some((p) => p.id === plotLineId)) throw new PlotLineNotFoundError(`Plot line ${plotLineId} not found`);
+      if (!sceneIds(m.binder).includes(sceneId)) throw new SceneNotFoundError(`Scene ${sceneId} not found`);
       const key = cellKey(sceneId, plotLineId);
-      if ((Object.hasOwn(m.cells, key) ? m.cells[key] : '') === value) return m;
+      const current = Object.hasOwn(m.cells, key) ? m.cells[key]! : '';
+      if (current === value) return m;
+      if (value.length > MAX_CELL_LENGTH && value.length > current.length) throw new CellTooLongError();
       const cells = { ...m.cells };
       if (value) cells[key] = value;
       else delete cells[key];
@@ -231,21 +289,26 @@ export class ProjectStore {
     });
   }
 
-  /** Chooses the beat template (null for none). The beats set so far are kept (plan D2). */
-  async setBeatTemplate(projectId: string, id: BeatTemplate['id'] | null): Promise<void> {
-    await this.updateManifest(projectId, (m) => (m.beatTemplate === id ? m : { ...m, beatTemplate: id }));
+  /** Chooses the beat template (null for none). The beats set so far are kept (plan D2). Resolves whether it wrote. */
+  async setBeatTemplate(projectId: string, id: BeatTemplate['id'] | null): Promise<boolean> {
+    return this.updateManifest(projectId, (m) => (m.beatTemplate === id ? m : { ...m, beatTemplate: id }));
   }
 
-  /** Sets a scene's beat (null clears it). Throws NotFoundError if the scene is not in the binder. */
-  async setBeat(projectId: string, sceneId: string, beatId: string | null): Promise<void> {
-    await this.updateManifest(projectId, (m) => {
-      if (!sceneIds(m.binder).includes(sceneId)) throw new NotFoundError(`Scene ${sceneId} not found`);
+  /** Sets a scene's beat (null clears it). Throws SceneNotFoundError if the scene is not in the binder. Resolves whether it wrote. */
+  async setBeat(projectId: string, sceneId: string, beatId: string | null): Promise<boolean> {
+    return this.updateManifest(projectId, (m) => {
+      if (!sceneIds(m.binder).includes(sceneId)) throw new SceneNotFoundError(`Scene ${sceneId} not found`);
       const beats = { ...beatsOf(m) };
       if ((Object.hasOwn(beats, sceneId) ? beats[sceneId] : null) === beatId) return m;
       if (beatId === null) delete beats[sceneId];
       else beats[sceneId] = beatId;
       return { ...m, beats };
     });
+  }
+
+  /** The paths of every file of a book, without reading their text. */
+  async filePaths(projectId: string): Promise<string[]> {
+    return (await this.db.files.where('projectId').equals(projectId).primaryKeys()).map((key) => key[1]);
   }
 
   async listFiles(projectId: string): Promise<{ path: string; text: string }[]> {
@@ -508,12 +571,24 @@ export class ProjectStore {
     });
   }
 
-  /** Saves a merged manifest as a local edit, unless project.json changed since the snapshot (`expectedLocalRev`). */
-  async saveMergedManifest(projectId: string, m: Manifest, expectedLocalRev: number): Promise<boolean> {
+  /**
+   * Saves a merged manifest as a local edit, unless project.json changed since the snapshot
+   * (`expectedLocalRev`). The merge took in `remote` (the other device's copy at `remoteRev`), so
+   * that copy becomes the base and revision this edit is on: if the push fails, the next pass
+   * pushes it again instead of merging it again against the older base.
+   */
+  async saveMergedManifest(
+    projectId: string,
+    m: Manifest,
+    expectedLocalRev: number,
+    remote: { text: string; remoteRev: string },
+  ): Promise<boolean> {
     return this.tx('rw', [this.db.projects, this.db.files], async () => {
       const row = await this.db.files.get([projectId, MANIFEST_PATH]);
       if (row?.localRev !== expectedLocalRev) return false;
       await this.putManifest(projectId, m);
+      const saved = (await this.db.files.get([projectId, MANIFEST_PATH]))!;
+      await this.db.files.put({ ...saved, remoteRev: remote.remoteRev, baseText: remote.text });
       return true;
     });
   }

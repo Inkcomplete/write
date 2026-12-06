@@ -32,6 +32,12 @@ class TestProvider extends MemoryProvider {
   hook: ((op: string, path?: string) => Promise<void> | void) | null = null;
   onWrite: { at: number; run: () => Promise<void> | void } | null = null;
   onRead: { path: string; run: () => Promise<void> } | null = null;
+  /** Called when a write landed but its answer was lost (failAfterNext fired on it). */
+  onLost: ((path: string, text: string) => void) | null = null;
+
+  private armed(): boolean {
+    return (this as unknown as { afterError: Error | null }).afterError !== null;
+  }
 
   private async pre(op: string, path?: string) {
     this.calls++;
@@ -72,7 +78,13 @@ class TestProvider extends MemoryProvider {
       this.onWrite = null;
       await run();
     }
-    return super.write(project, path, text, ifRevision);
+    const armed = this.armed();
+    try {
+      return await super.write(project, path, text, ifRevision);
+    } catch (e) {
+      if (armed && !this.armed()) this.onLost?.(path, text);
+      throw e;
+    }
   }
 
   override async remove(project: ProjectRef, path: string, ifRevision: string) {
@@ -1049,6 +1061,68 @@ describe('syncEngine', () => {
     });
   });
 
+  describe('the plot grid', () => {
+    const trashedNote = 'A note on the plot grid belongs to a scene that is now in the trash. The note is kept with the scene.';
+    /** Fails every write of project.json from `d` during its next sync. */
+    const failManifestWrites = (d: Device) => {
+      d.provider.hook = (op, path) => {
+        if (op === 'write' && path === 'project.json') d.provider.failNext(new OfflineError('x'));
+      };
+    };
+
+    it('a note typed on B for a scene A trashed is kept with the scene, and B is told', async () => {
+      const { A, B, id, metas, sync } = await twoDevices();
+      const line = await A.store.addPlotLine(id, 'Debt');
+      await sync(A);
+      await sync(B);
+      await A.store.trash(id, metas[0]!.id);
+      await B.store.setCell(id, metas[0]!.id, line.id, 'Owes Kell.');
+      await sync(A);
+      const result = await sync(B);
+      expect(result.clashes).toEqual([trashedNote]);
+      await sync(A);
+      for (const d of [A, B]) {
+        const m = await d.store.loadManifest(id);
+        expect(sceneIds(m.binder)).toEqual([metas[1]!.id]);
+        expect(m.cells).toEqual({ [`${metas[0]!.id}:${line.id}`]: 'Owes Kell.' });
+      }
+    });
+
+    it('the same when the scene leaves the binder without a manifest merge (A’s project.json never arrived)', async () => {
+      const { A, B, id, metas, sync, remoteFiles } = await twoDevices();
+      const line = await A.store.addPlotLine(id, 'Debt');
+      await sync(A);
+      await sync(B);
+      await A.store.trash(id, metas[0]!.id);
+      await B.store.setCell(id, metas[0]!.id, line.id, 'Owes Kell.');
+      failManifestWrites(A);
+      expect((await sync(A)).outcome).toBe('offline');
+      A.provider.hook = null;
+      expect(remoteFiles().has(`trash/${metas[0]!.id}.md`)).toBe(true);
+      const result = await sync(B);
+      expect(result.clashes).toEqual([trashedNote]);
+      expect(await binderScenes(B, id)).toEqual([metas[1]!.id]);
+      expect((await B.store.loadManifest(id)).cells).toEqual({ [`${metas[0]!.id}:${line.id}`]: 'Owes Kell.' });
+    });
+
+    it('a merged project.json whose push failed is pushed on the next pass, not merged and reported again', async () => {
+      const { A, B, id, metas, sync, remoteFiles } = await twoDevices();
+      const line = await A.store.addPlotLine(id, 'Debt');
+      await sync(A);
+      await sync(B);
+      await A.store.setCell(id, metas[0]!.id, line.id, 'From A.');
+      await sync(A);
+      await B.store.setCell(id, metas[0]!.id, line.id, 'From B.');
+      failManifestWrites(B);
+      const first = await sync(B);
+      B.provider.hook = null;
+      expect(first.clashes).toEqual(['A note on the plot grid was changed on both devices. It now holds both versions.']);
+      const second = await sync(B);
+      expect(second.clashes).toEqual([]);
+      expect(JSON.parse(remoteFiles().get('project.json')!.text).cells).toEqual({ [`${metas[0]!.id}:${line.id}`]: 'From B.\n\nFrom A.' });
+    });
+  });
+
   it('converges: after random edits on A and B and alternating syncs with no conflicts pending, both stores hold identical files', async () => {
     const seeds = Number(process.env.SEEDS ?? 300);
     const failures: string[] = [];
@@ -1096,11 +1170,32 @@ async function convergeRun(seed: number): Promise<string | null> {
     return entryOps.get(entryId)!;
   };
   const entryOfPath = (path: string | undefined) => (path && /^(?:bible|trash)\/(.+)\.md$/.exec(path)?.[1]) || null;
-  /** Plot grid notes written and not yet replaced or removed on the device that wrote them. */
-  const liveCells = new Set<string>();
+  /** Plot grid notes written and not yet replaced or removed on the device that wrote them: scene and writer. */
+  const liveCells = new Map<string, { scene: string; by: string }>();
   const forgetCells = (text: string | undefined) => {
     for (const t of text?.match(/C\d+_\d+_[AB]/g) ?? []) liveCells.delete(t);
   };
+  /**
+   * Per plot line: the devices that removed it, those that renamed it or wrote a note in it, and
+   * whether a project.json holding it was written with its answer lost (the device then takes its
+   * own earlier push for the other device's change, as for story bible entries).
+   */
+  const lineOps = new Map<string, { removed: Set<string>; touched: Set<string>; unclear: boolean }>();
+  const lineOpsOf = (line: string) => {
+    if (!lineOps.has(line)) lineOps.set(line, { removed: new Set(), touched: new Set(), unclear: false });
+    return lineOps.get(line)!;
+  };
+  for (const d of [A, B])
+    d.provider.onLost = (path, text) => {
+      if (path !== 'project.json') return;
+      log.push(`LOST ${name(d)} project.json`);
+      for (const line of JSON.parse(text).plotLines as { id: string }[]) lineOpsOf(line.id).unclear = true;
+    };
+  /** Per scene: the devices that set or cleared its beat, and the last choice made. */
+  const beatOps = new Map<string, { by: Set<string>; last: string | null }>();
+  /** Per scene: the devices that trashed it, and the notes the trashing device had for it then. */
+  const trashOps = new Map<string, { by: Set<string>; seen: Set<string> }>();
+  const clashesSeen: string[] = [];
   let uid = 0;
   const fail = (what: string) => `seed ${seed}: ${what}\n  ${log.slice(-Number(process.env.LOGLINES ?? 25)).join('\n  ')}`;
 
@@ -1119,6 +1214,7 @@ async function convergeRun(seed: number): Promise<string | null> {
       } else if (p < 0.25) {
         const line = pick(lines);
         await d.store.renamePlotLine(id, line, `L${uid++}`);
+        lineOpsOf(line).touched.add(name(d));
         log.push(`${tag}${name(d)} plot rename ${line}`);
       } else if (p < 0.32) {
         const line = pick(lines);
@@ -1129,6 +1225,7 @@ async function convergeRun(seed: number): Promise<string | null> {
         const line = pick(lines);
         for (const [key, text] of Object.entries(m.cells)) if (key.endsWith(`:${line}`)) forgetCells(text);
         await d.store.removePlotLine(id, line);
+        lineOpsOf(line).removed.add(name(d));
         log.push(`${tag}${name(d)} plot remove ${line}`);
       } else if (p < 0.8 && scenes.length) {
         const [sceneId, line] = [pick(scenes), pick(lines)];
@@ -1137,7 +1234,10 @@ async function convergeRun(seed: number): Promise<string | null> {
         const text = rand() < 0.15 ? '' : `C${seed}_${uid++}_${name(d)}`;
         await d.store.setCell(id, sceneId, line, text);
         forgetCells(old);
-        if (text) liveCells.add(text);
+        if (text) {
+          liveCells.set(text, { scene: sceneId, by: name(d) });
+          lineOpsOf(line).touched.add(name(d));
+        }
         log.push(`${tag}${name(d)} cell ${key} ${JSON.stringify(old)} -> ${text}`);
       } else if (p < 0.88) {
         const template = pick([null, 'three-acts', 'save-the-cat', 'heros-journey'] as const);
@@ -1147,6 +1247,8 @@ async function convergeRun(seed: number): Promise<string | null> {
         const sceneId = pick(scenes);
         const beat = pick([null, 'setup', 'midpoint', 'climax']);
         await d.store.setBeat(id, sceneId, beat);
+        const ops = beatOps.get(sceneId) ?? { by: new Set<string>(), last: null };
+        beatOps.set(sceneId, { by: ops.by.add(name(d)), last: beat });
         log.push(`${tag}${name(d)} beat ${sceneId} ${beat}`);
       }
       return;
@@ -1194,6 +1296,14 @@ async function convergeRun(seed: number): Promise<string | null> {
       log.push(`${tag}${name(d)} create ${s.id} ${text}`);
     } else if (r < 0.8 && scenes.length > 1) {
       const sceneId = pick(scenes);
+      const cellsBefore = Object.entries((await d.store.loadManifest(id)).cells)
+        .filter(([key]) => key.startsWith(`${sceneId}:`))
+        .map(([, text]) => text)
+        .join('\n');
+      const ops = trashOps.get(sceneId) ?? { by: new Set<string>(), seen: new Set<string>() };
+      ops.by.add(name(d));
+      for (const t of cellsBefore.match(/C\d+_\d+_[AB]/g) ?? []) ops.seen.add(t);
+      trashOps.set(sceneId, ops);
       await d.store.trash(id, sceneId);
       log.push(`${tag}${name(d)} trash ${sceneId}`);
     } else if (scenes.length > 1) {
@@ -1244,6 +1354,7 @@ async function convergeRun(seed: number): Promise<string | null> {
         }
       };
       const result = await sync(d).catch((e: unknown) => String(e));
+      if (typeof result !== 'string') clashesSeen.push(...result.clashes);
       d.provider.hook = null;
       log.push(`${name(d)} sync ${JSON.stringify(result)}`);
       if (typeof result === 'string') return fail(`sync threw ${result}`);
@@ -1264,6 +1375,7 @@ async function convergeRun(seed: number): Promise<string | null> {
         moved = true;
       }
       const r = await sync(d).catch((e: unknown) => String(e));
+      if (typeof r !== 'string') clashesSeen.push(...r.clashes);
       log.push(`${name(d)} settle ${JSON.stringify(r)}`);
       if (typeof r === 'string') return fail(`settle threw ${r}`);
       if (r.pushed || r.pulled || r.conflicts) moved = true;
@@ -1306,12 +1418,39 @@ async function convergeRun(seed: number): Promise<string | null> {
   if (key([...remoteFiles()].map(([path, f]) => ({ path, text: f.text }))) !== a) return fail('A and remote differ');
   const kept = (await A.store.listFiles(id)).filter((f) => /^(manuscript|bible|trash)\//.test(f.path)).map((f) => f.text).join('\n');
   for (const t of live) if (!kept.includes(t)) return fail(`text lost: ${t}`);
-  // Every plot grid note still live is in a cell, and every cell's plot line is in the book.
+  // The plot grid. Every note still live for a scene in the binder or the trash is in its cell,
+  // and every cell's plot line is in the book.
   const manifest = await A.store.loadManifest(id);
-  const cellText = Object.values(manifest.cells).join('\n');
-  for (const t of liveCells) if (!cellText.includes(t)) return fail(`plot note lost: ${t}`);
+  const inBinder = new Set(sceneIds(manifest.binder));
+  const paths = new Set((await A.store.listFiles(id)).map((f) => f.path));
+  const inTrash = (scene: string) => !inBinder.has(scene) && paths.has(`trash/${scene}.md`);
   const lineIds = new Set(manifest.plotLines.map((l) => l.id));
-  for (const key of Object.keys(manifest.cells)) if (!lineIds.has(key.split(':')[1]!)) return fail(`cell ${key} has no plot line`);
+  for (const [key, text] of Object.entries(manifest.cells)) {
+    if (!lineIds.has(key.split(':')[1]!)) return fail(`cell ${key} has no plot line`);
+    if (!inBinder.has(key.split(':')[0]!) && !paths.has(`trash/${key.split(':')[0]}.md`)) return fail(`cell ${key} of a scene gone for good: ${text}`);
+  }
+  for (const [t, { scene }] of liveCells) {
+    if (!inBinder.has(scene) && !inTrash(scene)) continue;
+    if (!Object.entries(manifest.cells).some(([key, text]) => key.startsWith(`${scene}:`) && text.includes(t)))
+      return fail(`plot note lost: ${t} (scene ${scene})`);
+  }
+  // A note typed for a scene the other device trashed without seeing that note: the writer was told.
+  const trashedNote = 'A note on the plot grid belongs to a scene that is now in the trash. The note is kept with the scene.';
+  for (const [t, { scene, by }] of liveCells) {
+    const ops = trashOps.get(scene);
+    if (!inTrash(scene) || !ops || ops.by.has(by) || ops.seen.has(t)) continue;
+    if (!clashesSeen.includes(trashedNote)) return fail(`note ${t} for a scene trashed on the other device, and no sentence`);
+  }
+  // A line removed on one device stays removed unless the other device renamed it or wrote in it (T7-b).
+  for (const [line, { removed, touched, unclear }] of lineOps) {
+    const stays = [...removed].some((dev) => !touched.has(dev === 'A' ? 'B' : 'A'));
+    if (stays && !unclear && lineIds.has(line)) return fail(`plot line ${line} removed on ${[...removed]} came back`);
+  }
+  // A beat set by one device only, for a scene still in the binder, is that device's last choice.
+  const beats = manifest.beats ?? {};
+  for (const [scene, { by, last }] of beatOps) {
+    if (by.size === 1 && inBinder.has(scene) && (beats[scene] ?? null) !== last) return fail(`beat of ${scene}: ${beats[scene]} != ${last}`);
+  }
   return null;
 }
 

@@ -230,6 +230,73 @@ describe('mergeManifest', () => {
       expect(clashes.some((c) => /mood|timeline|shared/.test(c))).toBe(false);
     });
 
+    it('a key only a newer version knows merges three-way: a change on either side lands, a change on both keeps this device’s', () => {
+      const withKey = (v: unknown) => ({ ...manifest([]), timeline: v }) as Manifest;
+      const without = manifest([]);
+      const b = deepFreeze(withKey({ start: 1890 }));
+      const theirs = withKey({ start: 1901 });
+      const mine = withKey({ start: 1920 });
+      const value = (m: Manifest) => (m as unknown as { timeline?: unknown }).timeline;
+      expect(value(mergeManifest(b, { ...b, title: 'Mine' }, theirs).merged)).toEqual({ start: 1901 });
+      expect(value(mergeManifest(b, mine, { ...b, title: 'Theirs' }).merged)).toEqual({ start: 1920 });
+      expect(value(mergeManifest(b, mine, theirs).merged)).toEqual({ start: 1920 });
+      // Removed on one side and left alone on the other: removed. Removed on one, changed on the other: the change.
+      expect('timeline' in mergeManifest(b, { ...b, title: 'Mine' }, without).merged).toBe(false);
+      expect('timeline' in mergeManifest(b, without, { ...b, title: 'Theirs' }).merged).toBe(false);
+      expect(value(mergeManifest(b, without, theirs).merged)).toEqual({ start: 1901 });
+      expect(value(mergeManifest(b, mine, without).merged)).toEqual({ start: 1920 });
+      // No base: this device's value, else the other's.
+      expect(value(mergeManifest(null, without, theirs).merged)).toEqual({ start: 1901 });
+      expect(value(mergeManifest(null, mine, theirs).merged)).toEqual({ start: 1920 });
+    });
+
+    it('a note changed for a scene the other device moved to the trash is kept with the scene, and the writer is told', () => {
+      const sentence = 'A note on the plot grid belongs to a scene that is now in the trash. The note is kept with the scene.';
+      const b = deepFreeze(manifest([s('s1'), s('s2')], { plotLines: lines('p1'), cells: { 's1:p1': 'Owes' } }));
+      const trashed = manifest([s('s2')], { plotLines: lines('p1'), cells: { 's1:p1': 'Owes' } });
+      const typed = manifest([s('s1'), s('s2')], { plotLines: lines('p1'), cells: { 's1:p1': 'Owes Kell' } });
+      for (const [l, r] of [[trashed, typed], [typed, trashed]] as const) {
+        const { merged, clashes } = mergeManifest(b, l, r);
+        expect(sceneIds(merged.binder)).toEqual(['s2']);
+        expect(merged.cells).toEqual({ 's1:p1': 'Owes Kell' });
+        expect(clashes).toEqual([sentence]);
+      }
+      // A note left alone, or one changed on the device that trashed the scene: nothing to say.
+      expect(mergeManifest(b, trashed, { ...b, title: 'X' }).clashes).toEqual([]);
+      const trashedAfterTyping = manifest([s('s2')], { plotLines: lines('p1'), cells: { 's1:p1': 'Owes Kell' } });
+      expect(mergeManifest(b, trashedAfterTyping, { ...b, title: 'X' }).clashes).toEqual([]);
+      // The binder kept the scene (moved here, say) but its file is only in the trash now: the same.
+      const moved = manifest([s('s2'), s('s1')], { plotLines: lines('p1'), cells: { 's1:p1': 'Owes Kell' } });
+      const onlyTrash = { sceneFile: (id: string) => (id === 's1' ? ('trash' as const) : ('manuscript' as const)) };
+      expect(mergeManifest(b, moved, trashed, onlyTrash).clashes).toContain(sentence);
+      expect(mergeManifest(b, moved, trashed).clashes).not.toContain(sentence);
+    });
+
+    it('cells and beats of scenes gone for good are dropped when the caller says which scenes still exist', () => {
+      const b = deepFreeze(
+        manifest([s('s1')], {
+          plotLines: lines('p1'),
+          cells: { 's1:p1': 'Here', 'trashed:p1': 'In the trash', 'gone:p1': 'Gone', odd: 'Odd' },
+          beats: { s1: 'setup', trashed: 'crisis', gone: 'climax' },
+        }),
+      );
+      const sceneFile = (id: string) => (id === 'trashed' ? 'trash' : id === 's1' ? 'manuscript' : null);
+      const { merged } = mergeManifest(b, { ...b, title: 'L' }, { ...b, title: 'R' }, { sceneFile });
+      expect(merged.cells).toEqual({ 's1:p1': 'Here', 'trashed:p1': 'In the trash', odd: 'Odd' });
+      expect(merged.beats).toEqual({ s1: 'setup', trashed: 'crisis' });
+      // Without the option nothing is dropped.
+      expect(mergeManifest(b, { ...b, title: 'L' }, { ...b, title: 'R' }).merged.cells).toEqual(b.cells);
+    });
+
+    it('plot lines added in the same place on both devices come out in the same order whichever side merges', () => {
+      const b = deepFreeze(manifest([], { plotLines: lines('p1', 'p2') }));
+      const local = manifest([], { plotLines: lines('p1', 'xb', 'xa', 'p2') });
+      const remote = manifest([], { plotLines: lines('p1', 'xc', 'p2') });
+      const one = mergeManifest(b, local, remote).merged.plotLines.map((p) => p.id);
+      expect(mergeManifest(b, remote, local).merged.plotLines.map((p) => p.id)).toEqual(one);
+      expect(one).toEqual(['p1', 'xb', 'xa', 'xc', 'p2']);
+    });
+
     it('writes no beats key when neither side has one', () => {
       expect('beats' in mergeManifest(base, manifest([]), manifest([], { title: 'X' })).merged).toBe(false);
       expect(mergeManifest(base, manifest([]), manifest([], { beats: { s1: 'setup' } })).merged.beats).toEqual({ s1: 'setup' });
@@ -275,7 +342,7 @@ describe('mergeManifest', () => {
       expect(both.clashes).toEqual(['A note on the plot grid was changed on both devices. It now holds both versions.']);
       const longer = mergeManifest(b, manifest([], { plotLines: lines('p1'), cells: { 's1:p1': 'Owes Kell.' } }), manifest([], { plotLines: lines('p1'), cells: { 's1:p1': 'Owes Kell. Pays half.' } }));
       expect(longer.merged.cells).toEqual({ 's1:p1': 'Owes Kell. Pays half.' });
-      expect(longer.clashes).toEqual(['A note on the plot grid was changed on both devices. It now holds both versions.']);
+      expect(longer.clashes).toEqual(['A note on the plot grid was changed on both devices. The longer version is kept.']);
       const noBase = mergeManifest(null, manifest([], { plotLines: lines('p1'), cells: { 's1:p1': 'A' } }), manifest([], { plotLines: lines('p1'), cells: { 's1:p1': 'B' } }));
       expect(noBase.merged.cells).toEqual({ 's1:p1': 'A\n\nB' });
     });
@@ -356,6 +423,8 @@ describe('mergeManifest', () => {
         }
         const b = deepFreeze(manifest([], { plotLines: lines('p1', 'p2', 'p3', 'p4'), cells, beats }));
         // Local owns plot lines p1 and p3 and scenes s1–s3; remote owns p2 and p4 and s4–s6.
+        // Both sides add lines; one side (chosen per seed) may also move lines.
+        const mover = rand() < 0.5 ? 'l' : 'r';
         const change = (own: string[], ownScenes: string[], tag: string, mayReorder: boolean): Manifest => {
           let m: Manifest = { ...b, plotLines: [...b.plotLines], cells: { ...b.cells }, beats: { ...b.beats } };
           for (let i = 0; i < 6; i++) {
@@ -374,7 +443,13 @@ describe('mergeManifest', () => {
               const sc = pick(ownScenes);
               if (rand() < 0.3) delete m.beats![sc];
               else m.beats![sc] = pick(['midpoint', 'resolution', `${tag}${i}`]);
-            } else if (mayReorder) {
+            } else if (r < 0.9 && mayReorder && m.plotLines.length > 1) {
+              const from = Math.floor(rand() * m.plotLines.length);
+              const moved = m.plotLines[from]!;
+              const rest = m.plotLines.filter((_, j) => j !== from);
+              const to = Math.floor(rand() * (rest.length + 1));
+              m = { ...m, plotLines: [...rest.slice(0, to), moved, ...rest.slice(to)] };
+            } else {
               const added = { id: `${tag}n${i}`, title: 'New' };
               const at = Math.floor(rand() * (m.plotLines.length + 1));
               m = { ...m, plotLines: [...m.plotLines.slice(0, at), added, ...m.plotLines.slice(at)] };
@@ -382,8 +457,8 @@ describe('mergeManifest', () => {
           }
           return deepFreeze(m);
         };
-        const local = change(['p1', 'p3'], ['s1', 's2', 's3'], 'l', true);
-        const remote = change(['p2', 'p4'], ['s4', 's5', 's6'], 'r', false);
+        const local = change(['p1', 'p3'], ['s1', 's2', 's3'], 'l', mover === 'l');
+        const remote = change(['p2', 'p4'], ['s4', 's5', 's6'], 'r', mover === 'r');
         const one = mergeManifest(b, local, remote);
         const other = mergeManifest(b, remote, local);
         expect(one.clashes, `seed ${seed}`).toEqual([]);

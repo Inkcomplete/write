@@ -9,10 +9,10 @@ import {
   type RemoteFile,
   type StorageProvider,
 } from '../storage/types';
-import { InvalidProjectError, UnsupportedVersionError, parseManifest } from '../project/manifest';
+import { InvalidProjectError, UnsupportedVersionError, parseManifest, splitCellKey } from '../project/manifest';
 import { hasFrontMatter } from '../project/sceneFile';
 import type { Manifest } from '../project/types';
-import { mergeManifest } from './mergeManifest';
+import { mergeManifest, TRASHED_NOTE } from './mergeManifest';
 
 export interface SyncResult {
   /** Remote writes and removes made by this pass. */
@@ -424,12 +424,29 @@ class Pass {
     if (manifestProblem(got.text, this.projectId)) return;
     // A row written by an older version may lack the field.
     const base = local.baseText == null ? null : parseManifest(local.baseText);
-    const { merged, clashes } = mergeManifest(base, parseManifest(local.text), parseManifest(got.text));
-    if (!(await this.store.saveMergedManifest(this.projectId, merged, local.localRev))) return; // edited meanwhile: merge next pass
+    const paths = new Set([...(await this.store.filePaths(this.projectId)), ...this.remote.keys()]);
+    const sceneFile = (id: string) => (paths.has(manuscriptPath(id)) ? 'manuscript' : paths.has(trashPath(id)) ? 'trash' : null);
+    const { merged, clashes } = mergeManifest(base, parseManifest(local.text), parseManifest(got.text), { sceneFile });
+    const remote = { text: got.text, remoteRev: got.revision };
+    if (!(await this.store.saveMergedManifest(this.projectId, merged, local.localRev, remote))) return; // edited meanwhile: merge next pass
     this.result.clashes.push(...clashes);
     this.manifestBase = got.revision;
     const saved = await this.manifestRow();
     if (saved) await this.push(MANIFEST, saved, got.revision);
+  }
+
+  /**
+   * A scene that left the binder because its file went to the trash on another device, without a
+   * manifest merge to say so, may hold plot grid notes typed here: say they are kept with it.
+   */
+  private async noteTrashedNotes(pruned: string[]): Promise<void> {
+    if (!pruned.length) return;
+    const paths = new Set([...(await this.store.filePaths(this.projectId)), ...this.remote.keys()]);
+    const cells = Object.keys((await this.store.loadManifest(this.projectId)).cells);
+    const trashedWithNotes = pruned.some(
+      (id) => paths.has(trashPath(id)) && cells.some((key) => splitCellKey(key)?.sceneId === id),
+    );
+    if (trashedWithNotes) this.result.clashes.push(TRASHED_NOTE);
   }
 
   /**
@@ -441,11 +458,17 @@ class Pass {
    */
   private async mendBinder(): Promise<void> {
     const canPrune = this.manifestBase !== undefined && this.manifestBase === this.listedManifestRev;
+    const pruned: string[] = [];
     const changed = await this.store.reconcileBinder(this.projectId, {
       add: (sceneId) => !this.arrived.has(sceneId),
-      prune: (sceneId) => canPrune && !this.remote.has(manuscriptPath(sceneId)),
+      prune: (sceneId) => {
+        const prune = canPrune && !this.remote.has(manuscriptPath(sceneId));
+        if (prune) pruned.push(sceneId);
+        return prune;
+      },
     });
     if (!changed) return;
+    await this.noteTrashedNotes(pruned);
     const row = await this.manifestRow();
     if (row?.dirty) await this.push(MANIFEST, row, row.remoteRev);
   }
