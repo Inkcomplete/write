@@ -10,6 +10,7 @@ import History from '@tiptap/extension-history';
 import Placeholder from '@tiptap/extension-placeholder';
 import { docToMd, mdToDoc } from './markdown';
 import { FixAsYouType } from './fixPlugin';
+import { Continue } from './continuePlugin';
 
 /**
  * The scene schema has no hard break (the Markdown writer keeps only paragraph
@@ -40,7 +41,7 @@ function buildExtensions(assistant: EditorAssistant | undefined) {
     Placeholder.configure({ placeholder: 'Start writing…' }),
     LineBreaks,
   ];
-  if (assistant) extensions.push(FixAsYouType.configure(assistant));
+  if (assistant) extensions.push(FixAsYouType.configure(assistant), Continue.configure(assistant));
   return extensions;
 }
 

@@ -269,7 +269,7 @@ const SETTINGS_FIXES: ReadonlySet<AssistantStatus> = new Set(['no-key', 'bad-key
 /** The Assistant tab's content, for the scene open in the editor (if any). */
 export default function AssistantPanel({ projectId, sceneId }: { projectId: string; sceneId: string | null }) {
   const status = useAssistantStatus();
-  const { fixes, notice } = useSceneAssist(sceneId);
+  const { fixes, notice, continueNotice } = useSceneAssist(sceneId);
   const { pending } = useVault();
   const settingsLinkShown = status !== 'ok' && SETTINGS_FIXES.has(status);
   const [unlocking, setUnlocking] = useState(false);
@@ -304,6 +304,7 @@ export default function AssistantPanel({ projectId, sceneId }: { projectId: stri
           )}
         </div>
       )}
+      {continueNotice && <p className="muted">{continueNotice}</p>}
       <FixesSection
         fixes={fixes}
         notice={notice}

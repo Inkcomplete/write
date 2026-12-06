@@ -36,6 +36,16 @@ export const FIX_LIMITS = {
   inFlight: 2,
 } as const;
 
+/** Bounds of a continuation request. */
+export const CONTINUE_LIMITS = {
+  /** One sentence needs far fewer; the answer is cut to its first sentence anyway. */
+  maxTokens: 200,
+  /** Stable context and scene together longer than this (in characters) are not sent, and the panel says so once. */
+  maxChars: 400_000,
+  /** Of the scene's last paragraph, at most this much is quoted again as the exact end of the text. */
+  endChars: 300,
+} as const;
+
 /**
  * US dollars per million tokens, for the default models (Anthropic's list prices on 2026-11-03).
  * A model not listed here has no estimate.

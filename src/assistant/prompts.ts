@@ -32,3 +32,17 @@ export const FIX_TEXT = {
   paragraph: 'Paragraph to check',
   after: 'Paragraph after (context only)',
 } as const;
+
+/** What a continuation request says. The stable context comes first, then the scene being written. */
+export const CONTINUE_TEXT = {
+  instructions: [
+    'You suggest how a draft of a work of fiction goes on.',
+    'Write only what comes next in the scene being written: at most one sentence, continuing from exactly where its text stops.',
+    'If the text stops in the middle of a sentence, finish that sentence and stop.',
+    'Match the writer’s voice, tense, point of view, spelling variety (British or American) and choice of quotation marks and dashes. Stay true to the scene, the other scenes and the story bible.',
+    'Begin exactly where the text stops: start with a space if the next word needs one, and never repeat the writer’s words.',
+    'Reply with the continuation alone, in plain text: no Markdown, no quotation marks around it, no comments or explanations.',
+  ].join('\n'),
+  endsWith: 'The text stops here (exactly as typed, between « and »)',
+  newParagraph: 'The writer has just started a new, empty paragraph.',
+} as const;

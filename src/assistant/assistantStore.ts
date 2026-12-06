@@ -20,6 +20,8 @@ export interface SceneAssist {
   fixes: FixItem[];
   /** A plain note about fixes, such as a paragraph skipped for its length. */
   notice: string | null;
+  /** A plain note about continuations, such as the scene being too long to send. */
+  continueNotice?: string | null;
 }
 
 /** What the panel's buttons do; registered by the editor holding the scene. */
@@ -51,6 +53,10 @@ export function setSceneFixes(sceneId: string, fixes: FixItem[]): void {
 
 export function setSceneNotice(sceneId: string, notice: string | null): void {
   update(sceneId, { notice });
+}
+
+export function setSceneContinueNotice(sceneId: string, continueNotice: string | null): void {
+  update(sceneId, { continueNotice });
 }
 
 /** Forgets the scene's fixes and notice (its editor closed). */

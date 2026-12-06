@@ -533,6 +533,8 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 /* A fix in the text: a quiet dotted underline; a suggestion waiting for Accept: a wavy one. */
 .manuscript .fix-applied { text-decoration: underline dotted var(--accent); text-underline-offset: 3px; }
 .manuscript .fix-suggested { text-decoration: underline wavy var(--accent); text-underline-offset: 3px; }
+/* A suggested next sentence after the caret: grey, never underlined or styled like the writer's own marks. */
+.manuscript .continue-ghost { color: var(--muted); font-weight: normal; font-style: normal; text-decoration: none; pointer-events: none; user-select: none; }
 .assistant-section h2 { margin: 0; }
 /* The global field rule stretches every input; checkboxes and radios keep their natural size. */
 .assistant input[type='checkbox'], .assistant input[type='radio'] { flex: none; width: auto; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); }
