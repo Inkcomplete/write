@@ -17,6 +17,7 @@ import { findNode, insertNode, removeNode, sceneIds, updateFolder } from '../pro
 import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { parseSceneFile, scenePage, serializeSceneFile } from '../project/sceneFile';
 import { countWords } from '../project/wordCount';
+import { scriptSceneTitle } from '../project/sceneTitle';
 import {
   biblePath,
   isBiblePath,
@@ -1189,7 +1190,7 @@ export class ProjectStore {
       const entry: SceneIndexRow = {
         projectId,
         id,
-        title: meta.title,
+        title: parsePath(path)!.ext === 'fountain' && scenePage(meta) !== 'note' ? scriptSceneTitle(body, meta.title) : meta.title,
         synopsis: meta.synopsis,
         status: meta.status,
         pov: meta.pov,

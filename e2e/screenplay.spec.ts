@@ -38,3 +38,32 @@ test('write a screenplay scene with Tab and Enter; after a reload the text and l
   await expect(page.getByLabel('Scene text')).toContainText('Late again.');
   await expect.poll(shown).toEqual(expected);
 });
+
+test('set a line to Centred from the Line type picker; after a reload it is still centred', async ({ page }) => {
+  await page.goto('./');
+  await page.getByLabel('Book title').fill('Harbour Lights');
+  await page.getByRole('radio', { name: 'A screenplay' }).check();
+  await page.getByRole('button', { name: 'Create book' }).click();
+  await page.getByRole('button', { name: 'Add chapter' }).click();
+  await page.getByRole('button', { name: 'Add scene' }).click();
+  const text = page.getByLabel('Scene text');
+  await text.click();
+  await page.keyboard.type('INT. DOCK - NIGHT');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Rain on the boards.');
+
+  const picker = page.getByRole('group', { name: 'Line type' });
+  await picker.getByRole('radio', { name: 'Centred' }).check();
+  await expect(text.locator('p.line').nth(1)).toHaveAttribute('data-line-type', 'centred');
+  await expect(text).toBeFocused();
+  await page.keyboard.type(' More.'); // the caret stayed where it was: the end of the line
+  await expect(text.locator('p.line').nth(1)).toHaveText('Rain on the boards. More.');
+
+  await page.waitForTimeout(800);
+  await page.reload();
+  const line = page.getByLabel('Scene text').locator('p.line').nth(1);
+  await expect(line).toHaveAttribute('data-line-type', 'centred');
+  await expect(line).toHaveText('Rain on the boards. More.');
+  // the scene's title in the binder is its heading
+  await expect(page.getByRole('navigation', { name: /binder/i }).or(page.locator('.binder')).getByText('INT. DOCK - NIGHT').first()).toBeVisible();
+});

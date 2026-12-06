@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
-import ScriptEditor from './ScriptEditor';
+import ScriptEditor, { typeAnnouncement } from './ScriptEditor';
 import { docText, settleTransaction } from './scriptLines';
 import { parseFountain, type LineType } from '../screenplay/fountain';
 import { generate, rng } from '../screenplay/testing/generate';
@@ -450,4 +450,20 @@ describe('ScriptEditor: what the writer sees is what a reload shows', () => {
     }
     expect(first).toBeUndefined();
   }, 120_000);
+});
+
+describe('typeAnnouncement', () => {
+  it('names the caret line when its type changes, and says nothing when nothing does', () => {
+    expect(typeAnnouncement({ types: ['action'], caret: 0 }, { types: ['character'], caret: 0 })).toBe('Character');
+    expect(typeAnnouncement({ types: ['action'], caret: 0 }, { types: ['action'], caret: 0 })).toBe('');
+  });
+
+  it('names a neighbour whose type an edit changed', () => {
+    expect(typeAnnouncement({ types: ['character', 'dialogue'], caret: 0 }, { types: ['action', 'action'], caret: 0 })).toBe(
+      'Action. Next line is now Action',
+    );
+    expect(typeAnnouncement({ types: ['scene', 'action', 'dialogue'], caret: 1 }, { types: ['scene', 'action', 'action'], caret: 1 })).toBe(
+      'Next line is now Action',
+    );
+  });
 });

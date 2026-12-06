@@ -12,7 +12,9 @@ import BibleEditor from './BibleEditor';
 import ConfirmDialog from './ConfirmDialog';
 import LabelDialogs, { labelUsage } from './LabelPicker';
 import SceneEditor from '../editor/SceneEditor';
-import ScriptEditor from '../editor/ScriptEditor';
+import ScriptEditor, { type ScriptControl } from '../editor/ScriptEditor';
+import { LineTypeSelect } from './LineTypePicker';
+import type { LineType } from '../screenplay/fountain';
 import {
   flushPendingSave,
   pendingBibleSaveFor,
@@ -158,6 +160,9 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   // On small screens the binder and the inspector column fold away; at most one is open.
   // 'inspector' shows the column on its scene card tab, 'assistant' on its assistant tab.
   const [panel, setPanel] = useState<Panel | null>(null);
+  // The Line type picker (inspector and, on narrow screens, the scene header) and the open script's editor.
+  const [lineType, setLineType] = useState<LineType | null>(null);
+  const scriptControl = useRef<ScriptControl | null>(null);
   const [tab, setTabNow] = useState<InspectorTab>(rememberedTab);
   const setTab = (next: InspectorTab) => {
     setTabNow(next);
@@ -429,7 +434,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
               <header className="scene-header">
                 {isNote && <span>Note page</span>}
                 {position && <span>{position}</span>}
-                <span>{isNote ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
+                <span>{isNote || isScript ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
+                {isScript && <LineTypeSelect type={lineType} onChange={(t) => scriptControl.current?.setType(t)} />}
               </header>
               {isScript ? (
                 <ScriptEditor
@@ -438,6 +444,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                   emptyType={isNote ? 'action' : 'scene'}
                   body={draft.body}
                   onChange={(body) => edit(draft.meta.id, { body })}
+                  onLineType={setLineType}
+                  control={scriptControl}
                 />
               ) : (
               <SceneEditor
@@ -515,6 +523,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           onTab={setTab}
           labels={labels}
           onManageLabels={() => setManagingLabels(true)}
+          lineType={isScript ? { type: lineType, onChange: (t) => scriptControl.current?.setType(t) } : undefined}
           assistant={
             screenplay ? (
               <div className="assistant">

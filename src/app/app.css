@@ -1034,3 +1034,20 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
    controls and are not in the tab order, so they show no focus ring. */
 h1[tabindex="-1"]:focus, h1[tabindex="-1"]:focus-visible,
 h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
+
+/* Line type picker (screenplay): radios in the inspector; one select in the scene header on narrow and touch screens, which have no Tab. */
+.line-type-group { display: flex; flex-direction: column; gap: 8px; margin: 0 0 8px; padding: 0; border: 0; min-width: 0; }
+.line-type-group legend { padding: 0; margin-bottom: 6px; }
+.line-type-group ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.line-type-group label { display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; }
+.line-type-group input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); }
+.line-type-group p { margin: 0; }
+.script-help { margin: 0 0 16px; font-size: var(--text-sm); }
+.inspector-footer { margin: 16px 0 0; font-size: var(--text-sm); }
+.line-type-select { display: none; align-items: center; gap: 8px; flex-basis: 100%; }
+.line-type-select label { white-space: nowrap; }
+.line-type-select select { flex: 1 1 auto; min-width: 0; min-height: 40px; }
+@media (max-width: 760px), (pointer: coarse) {
+  .line-type-select { display: flex; }
+  .line-type-group { display: none; }
+}

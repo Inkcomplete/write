@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { SCENE_STATUSES } from '../project/types';
 import type { Label, SceneMeta, SceneStatus } from '../project/types';
 import ModuleName from './ModuleName';
+import { LineTypeGroup, type LineTypeControl } from './LineTypePicker';
+import ScriptHelp, { SCRIPT_FOOTER } from './ScriptHelp';
 
 export const STATUS_LABELS: Record<SceneStatus, string> = {
   'to-write': 'To write',
@@ -261,11 +263,14 @@ function SceneCard({
   labels,
   onChange,
   onManageLabels,
+  script = false,
 }: {
   meta: SceneMeta | null;
   labels: readonly Label[];
   onChange(change: CardChange): void;
   onManageLabels(): void;
+  /** A screenplay scene: its title is its first scene heading (F11) and it has no word target. */
+  script?: boolean;
 }) {
   return (
     <>
@@ -275,15 +280,17 @@ function SceneCard({
         <NoteCard meta={meta} labels={labels} onChange={onChange} onManageLabels={onManageLabels} />
       ) : (
         <form className="scene-card" onSubmit={(e) => e.preventDefault()}>
-          <div className="field">
-            <label htmlFor="card-title">Scene title</label>
-            <input
-              id="card-title"
-              value={meta.title}
-              placeholder="Untitled scene"
-              onChange={(e) => onChange({ title: e.target.value })}
-            />
-          </div>
+          {!script && (
+            <div className="field">
+              <label htmlFor="card-title">Scene title</label>
+              <input
+                id="card-title"
+                value={meta.title}
+                placeholder="Untitled scene"
+                onChange={(e) => onChange({ title: e.target.value })}
+              />
+            </div>
+          )}
           <div className="field">
             <label htmlFor="card-synopsis">Synopsis</label>
             <Synopsis sceneId={meta.id} value={meta.synopsis} onChange={(synopsis) => onChange({ synopsis })} />
@@ -313,18 +320,20 @@ function SceneCard({
               <input id="card-place" value={meta.place} onChange={(e) => onChange({ place: e.target.value })} />
             </div>
           </div>
-          <div className="field">
-            <label htmlFor="card-target">Word target</label>
-            <input
-              id="card-target"
-              type="number"
-              min={1}
-              step={1}
-              inputMode="numeric"
-              value={meta.wordTarget ?? ''}
-              onChange={(e) => onChange({ wordTarget: parseTarget(e.target.value) })}
-            />
-          </div>
+          {!script && (
+            <div className="field">
+              <label htmlFor="card-target">Word target</label>
+              <input
+                id="card-target"
+                type="number"
+                min={1}
+                step={1}
+                inputMode="numeric"
+                value={meta.wordTarget ?? ''}
+                onChange={(e) => onChange({ wordTarget: parseTarget(e.target.value) })}
+              />
+            </div>
+          )}
           <Facts key={meta.id} meta={meta} onChange={onChange} />
         </form>
       )}
@@ -376,7 +385,10 @@ export default function Inspector({
   assistant,
   labels = [],
   onManageLabels = () => {},
+  lineType,
 }: {
+  /** Given while a script (a .fountain scene or note page) is open: the Line type picker, its help and the footer show. */
+  lineType?: LineTypeControl;
   /** The book's labels, as shown. */
   labels?: readonly Label[];
   onManageLabels?(): void;
@@ -424,7 +436,22 @@ export default function Inspector({
         {entry ? (
           <p className="muted">Story bible entries have no scene card.</p>
         ) : (
-          <SceneCard meta={meta} labels={labels} onChange={onChange} onManageLabels={onManageLabels} />
+          <>
+            {lineType && meta && (
+              <>
+                <LineTypeGroup {...lineType} />
+                <ScriptHelp />
+              </>
+            )}
+            <SceneCard
+              meta={meta}
+              labels={labels}
+              onChange={onChange}
+              onManageLabels={onManageLabels}
+              script={lineType !== undefined && meta?.page !== 'note'}
+            />
+            {lineType && meta && <p className="inspector-footer muted">{SCRIPT_FOOTER}</p>}
+          </>
         )}
       </div>
       <div

@@ -7,6 +7,7 @@ import { journalBibleEdit, journalDrop, journalEdit, journalSaved, journalScript
 import { removedBySync, requestSync } from '../sync/syncScheduler';
 import { getStore } from './store';
 import { serializeSceneFile } from '../project/sceneFile';
+import { headingTitle } from '../project/sceneTitle';
 import { serializeBibleFile } from '../project/bibleFile';
 
 export const SAVE_DELAY_MS = 500;
@@ -200,6 +201,14 @@ export function useSceneDraft(projectId: string) {
   const draft = useDraft(projectId, scene, openSceneId, pendingSaveFor, (meta, body, ext) =>
     scheduleSave(ext === 'fountain' ? { kind: 'script', projectId, meta, body } : { projectId, meta, body }),
   );
+  // A screenplay scene's front-matter title follows its first scene heading, but only in a save that
+  // changed the body, so opening and leaving never rewrites a file (F11). A scene with no heading
+  // keeps its title; a note page keeps its own.
+  const edit: typeof draft.edit = (sceneId, change) => {
+    const cur = draft.metaOf(sceneId);
+    const heading = change.body !== undefined && draft.draft?.ext === 'fountain' && cur?.page !== 'note' ? headingTitle(change.body) : null;
+    draft.edit(sceneId, heading !== null && heading !== cur?.title ? { ...change, meta: { ...change.meta, title: heading } } : change);
+  };
   // Card changes made outside the scene card (a label or the complete mark, from the binder) go
   // through this draft while it is open, so its next save cannot put the old card back (F43).
   useLayoutEffect(() => {
@@ -209,7 +218,7 @@ export function useSceneDraft(projectId: string) {
       if (openSceneEditor === editor) openSceneEditor = null;
     };
   });
-  return draft;
+  return { ...draft, edit };
 }
 
 let openSceneEditor: {

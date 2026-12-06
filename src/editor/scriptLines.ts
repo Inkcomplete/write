@@ -214,15 +214,48 @@ export function tabTransaction(state: EditorState, shift: boolean): Transaction 
     const was = tr.doc.child(i).attrs.lineType as LineType;
     if (was === 'raw') continue;
     for (let candidate = nextOnTab(was, shift); candidate !== was; candidate = nextOnTab(candidate, shift)) {
-      const trial = state.apply(tr).tr;
-      retypeLine(trial, i, candidate);
-      if (settledLines(trial.doc)?.[i]?.type === candidate) {
-        retypeLine(tr, i, candidate);
-        break;
-      }
+      if (retypeIfKept(state, tr, i, candidate)) break;
     }
   }
   return tr.docChanged ? tr : null;
+}
+
+/** Gives line `i` the type `to` in `tr` only if a reload of the saved text would read it back as `to`. */
+function retypeIfKept(state: EditorState, tr: Transaction, i: number, to: LineType): boolean {
+  const trial = state.apply(tr).tr;
+  retypeLine(trial, i, to);
+  if (settledLines(trial.doc)?.[i]?.type !== to) return false;
+  retypeLine(tr, i, to);
+  return true;
+}
+
+/**
+ * The Line type picker: every line the selection touches becomes `to`, by the same step Tab takes
+ * (retypeIfKept), so the caret stays and a type the file would not keep is refused. Raw lines keep
+ * their type. Null when nothing changes.
+ */
+export function setTypeTransaction(state: EditorState, to: LineType): Transaction | null {
+  const tr = state.tr;
+  const { from, to: end } = state.selection;
+  const first = lineAt(state.doc, from).index;
+  const last = lineAt(state.doc, end).index;
+  for (let i = first; i <= last; i++) {
+    const was = tr.doc.child(i).attrs.lineType as LineType;
+    if (was !== 'raw' && was !== to) retypeIfKept(state, tr, i, to);
+  }
+  return tr.docChanged ? tr : null;
+}
+
+/** The type of the line the caret is in. */
+export function caretLineType(state: EditorState): LineType {
+  return lineAt(state.doc, state.selection.from).node.attrs.lineType as LineType;
+}
+
+/** Every line's type, in order. */
+export function lineTypes(doc: PMNode): LineType[] {
+  const types: LineType[] = [];
+  doc.forEach((n) => types.push(n.attrs.lineType as LineType));
+  return types;
 }
 
 /** Enter (Task 3, F19): the line that usually follows, a blank line before a new element. */
