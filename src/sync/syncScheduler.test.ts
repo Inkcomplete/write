@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { addScene, freshStore } from '../app/testing';
-import { flushPendingSave, scheduleSave } from '../app/autosave';
+import { flushPendingSave, scheduleSave, useSceneDraft } from '../app/autosave';
 import { useProject } from '../app/useProject';
 import { ProjectStore } from '../store/projectStore';
 import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
@@ -514,6 +514,50 @@ describe('a pull into the open scene', () => {
     expect(useProject.getState().scene?.meta.labels).toEqual(['rework', 'needs-review']);
     expect(await remote(scenePath(sceneId))).toContain('needs-review');
     expect(await remote(scenePath(sceneId))).toContain('rework');
+  });
+
+  it('a mark changed in the open scene’s card during the pass survives the merge: the labels are joined, never replaced', async () => {
+    await openBook();
+    const draft = renderHook(() => useSceneDraft(pid));
+    await act(async () => {});
+    expect(draft.result.current.draft?.meta.id).toBe(sceneId);
+    await (await otherDevice()).label(sceneId, 'needs-review');
+    await useProject.getState().setLabel(sceneId, 'rework', true);
+    await flushPendingSave();
+    await addLaterFile();
+    const { reached, release } = holdAtLaterFile(async (path) => {
+      // a mark changed in the open card; its save is still pending when the merge is written
+      if (path === scenePath(sceneId)) act(() => draft.result.current.editMeta(sceneId, (m) => ({ labels: [...(m.labels ?? []), 'sent-for-proofreading'] })));
+    });
+    requestSync('now');
+    await reached;
+    release();
+    await whenSyncIdle();
+    await flushPendingSave();
+    const marks = new Set((await store.readScene(pid, sceneId)).meta.labels);
+    expect(marks).toEqual(new Set(['rework', 'needs-review', 'sent-for-proofreading']));
+    draft.unmount();
+  });
+
+  it('a scene typed in and then left (not open) is not merged under its pending save: the other device’s labels are not overwritten', async () => {
+    await link();
+    await useProject.getState().load(pid);
+    await begin();
+    await (await otherDevice()).label(sceneId, 'needs-review');
+    await store.setLabel(pid, sceneId, 'rework', true);
+    const { meta } = await store.readScene(pid, sceneId);
+    const failing = vi.spyOn(store, 'writeScene').mockRejectedValue(new Error('disk')); // the save stays pending
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    scheduleSave({ projectId: pid, meta, body: 'Typed, then left for another scene.' });
+    await flushPendingSave();
+    requestSync('now');
+    await whenSyncIdle();
+    failing.mockRestore();
+    await flushPendingSave();
+    expect(await remote(scenePath(sceneId))).toContain('needs-review');
+    requestSync('now');
+    await whenSyncIdle();
+    expect(await remote(scenePath(sceneId))).toContain('needs-review');
   });
 
   it('pulled by a pass of a session that was stopped meanwhile: the reopened editor shows the pulled text', async () => {

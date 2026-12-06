@@ -297,13 +297,23 @@ async function onePass(s: Session): Promise<void> {
     if (!file || !guarded(file)) return store.saveMergedScene(pid, path, text, expectedLocalRev, remoteRev);
     // Another tab's unsaved words for this scene: leave it for a later pass (they reach the store first).
     if (!typedIn(file.id) && journalHas(projectId, file.id)) return false;
+    // Typed in and then left (a pending save for a scene that is not open): the save would overwrite
+    // the merged marks, and no card is there to join them into. Wait for the save, then merge.
+    if (typedIn(file.id) && file.id !== openFileOf(projectId, 'scene')) return false;
     if (!(await store.saveMergedScene(pid, path, text, expectedLocalRev, remoteRev))) return false;
     if (file.id !== openFileOf(projectId, 'scene')) return true;
     const merged = parseSceneFile(text);
     // From this check on nothing is awaited. Typing since the pass began: the joined marks go into
     // the draft, so its next save keeps them; otherwise the editor shows the merged card at once.
-    if (typedIn(file.id)) editOpenScene(projectId, file.id, () => ({ labels: merged.meta.labels, done: merged.meta.done }));
-    else useProject.getState().showPulledScene(projectId, file.id, { meta: { ...merged.meta, id: file.id }, body: merged.body });
+    // Marks are only ever joined here, never replaced: a mark changed in the card meanwhile survives.
+    if (typedIn(file.id)) {
+      editOpenScene(projectId, file.id, (m) => {
+        const labels = [...new Set([...(m.labels ?? []), ...(merged.meta.labels ?? [])])];
+        const done = Boolean(m.done || merged.meta.done);
+        const same = labels.length === (m.labels ?? []).length && done === Boolean(m.done);
+        return same ? null : { labels, done };
+      });
+    } else useProject.getState().showPulledScene(projectId, file.id, { meta: { ...merged.meta, id: file.id }, body: merged.body });
     return true;
   };
   watched.applyRemoteDelete = async (pid, path, expectedLocalRev) => {

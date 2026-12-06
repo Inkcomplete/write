@@ -24,7 +24,7 @@ describe('mergeSceneMarks', () => {
     const remote = file({ labels: ['needs-review'], done: true, updated: '2026-12-03T10:00:00.000Z' });
     const r = mergeSceneMarks(local, remote)!;
     expect(r.sentence).toBe(MARKS_MERGED);
-    expect(MARKS_MERGED).toBe('A scene’s labels were changed on both devices. Both sets are kept.');
+    expect(MARKS_MERGED).toBe('A scene’s marks were changed on both devices. Labels from both are kept, and it is complete if either device marked it.');
     const { meta: m, body } = parseSceneFile(r.text);
     expect(body).toBe('The tide went out.');
     expect(m.labels).toEqual(['rework', 'needs-review']);
@@ -56,6 +56,19 @@ describe('mergeSceneMarks', () => {
     expect(mergeSceneMarks(base, file({ facts: ['Ann is 12'] }))).toBeNull();
     expect(mergeSceneMarks(base, file({ page: 'note' }))).toBeNull();
     expect(mergeSceneMarks(base, file({ extra: { mood: 'grey' } }))).toBeNull();
+  });
+
+  it('refuses when a value this version cannot read differs: an unknown status, a non-number target, an unknown key', () => {
+    const local = file({ labels: ['rework'] });
+    // The other device (a newer version) wrote values this version would read as defaults.
+    expect(mergeSceneMarks(local, local.replace('status: first-draft', 'status: polished'))).toBeNull();
+    expect(mergeSceneMarks(local.replace('status: first-draft', 'status: draft2'), local.replace('status: first-draft', 'status: polished'))).toBeNull();
+    expect(mergeSceneMarks(local, local.replace('wordTarget: null', 'wordTarget: lots'))).toBeNull();
+    expect(mergeSceneMarks(local, local.replace('factsEdited: []', 'factsEdited: []\nmood: grey'))).toBeNull();
+    expect(mergeSceneMarks(local.replace('factsEdited: []', 'factsEdited: []\nmood: blue'), local.replace('factsEdited: []', 'factsEdited: []\nmood: grey'))).toBeNull();
+    // The same unknown values on both sides do not stop the merge.
+    const same = local.replace('status: first-draft', 'status: polished');
+    expect(mergeSceneMarks(same, same.replace('rework', 'needs-review'))).not.toBeNull();
   });
 
   it('refuses when a side has no scene card, or holds marks this version cannot read', () => {

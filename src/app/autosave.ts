@@ -47,6 +47,13 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 /** Writes run one after another, so an older save can never land after a newer one. */
 let queue: Promise<void> = Promise.resolve();
 
+const savedListeners = new Set<(projectId: string, id: string) => void>();
+/** Calls `fn` each time a save of a scene or entry has been written. Returns the way to stop. */
+export function onSaved(fn: (projectId: string, id: string) => void): () => void {
+  savedListeners.add(fn);
+  return () => void savedListeners.delete(fn);
+}
+
 export const useSaveStatus = create<{ failed: boolean }>()(() => ({ failed: false }));
 
 async function write(save: QueuedSave): Promise<void> {
@@ -68,6 +75,7 @@ async function write(save: QueuedSave): Promise<void> {
       journalDrop(save.projectId, save.meta.id, kind);
     }
     useSaveStatus.setState({ failed: false });
+    savedListeners.forEach((fn) => fn(save.projectId, save.meta.id));
   } catch (e) {
     console.error(e);
     useSaveStatus.setState({ failed: true });

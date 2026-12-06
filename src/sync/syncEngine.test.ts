@@ -1232,7 +1232,7 @@ describe('syncEngine', () => {
       await sync(A);
       const r = await sync(B);
       expect(r.conflicts).toBe(0);
-      expect(r.clashes).toEqual(['A scene’s labels were changed on both devices. Both sets are kept.']);
+      expect(r.clashes).toEqual(['A scene’s marks were changed on both devices. Labels from both are kept, and it is complete if either device marked it.']);
       await sync(A);
       for (const d of [A, B]) {
         expect(await d.store.listConflicts(id)).toEqual([]);
@@ -1358,7 +1358,8 @@ async function convergeRun(seed: number): Promise<string | null> {
    */
   const markOps = new Map<string, { by: Set<string>; last: boolean | string }>();
   /** Folders some device removed: one kept by the other device's change comes back as that device has it. */
-  const foldersRemoved = new Set<string>();
+  /** Folders trashed, by the devices that trashed them. */
+  const foldersRemoved = new Map<string, Set<string>>();
   /** Marks some device took off (a label unticked, complete unmarked). */
   const offOps = new Set<string>();
   const markOf = (key: string, d: Device, value: boolean | string) => {
@@ -1500,7 +1501,7 @@ async function convergeRun(seed: number): Promise<string | null> {
         textChanged.add(sceneId);
       }
       await d.store.trash(id, sec.id);
-      foldersRemoved.add(sec.id);
+      foldersRemoved.set(sec.id, (foldersRemoved.get(sec.id) ?? new Set<string>()).add(name(d)));
       log.push(`${tag}${name(d)} section remove ${sec.id}`);
     } else if (scenes.length) {
       const sceneId = pick(scenes);
@@ -1838,7 +1839,9 @@ async function convergeRun(seed: number): Promise<string | null> {
     const [node, what] = key.split('|') as [string, string];
     const folder = folderById.get(node);
     if (folder) {
-      if (foldersRemoved.has(node)) continue;
+      // Left out only when the device that marked the chapter also trashed it; a chapter another
+      // device trashed and this one marked is still checked (F44).
+      if ([...by].some((d) => foldersRemoved.get(node)?.has(d))) continue;
       // A chapter mark changed on one device only is that device's last choice, unless a label
       // removal took it off (a label removed on the device that did not use it: checked below).
       if (manifestUnclear) continue;
@@ -1879,7 +1882,7 @@ async function convergeRun(seed: number): Promise<string | null> {
       const { by: remover, seen } = removals[0]!;
       for (const [key, { by, last }] of markOps) {
         const [node, what] = key.split('|') as [string, string];
-        if (what !== l || !folderById.has(node) || foldersRemoved.has(node) || seen.has(node) || by.size !== 1 || by.has(remover) || last !== true) continue;
+        if (what !== l || !folderById.has(node) || [...by].some((d) => foldersRemoved.get(node)?.has(d)) || seen.has(node) || by.size !== 1 || by.has(remover) || last !== true) continue;
         if (!labelIds.has(l)) return fail(`label ${l} removed on ${remover} while used on ${node} by the other device: lost`);
         if (!folderById.get(node)!.labels?.includes(l)) return fail(`label ${l} removed on ${remover}: gone from ${node}`);
       }

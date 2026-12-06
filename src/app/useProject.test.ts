@@ -378,6 +378,38 @@ describe('useProject labels and complete marks', () => {
     expect(s().notice).toBeNull();
   });
 
+  it('the refused-mark notice clears once that scene’s pending save lands, without another mark', async () => {
+    const { sc } = await book();
+    const { meta } = await store.readScene(pid, sc);
+    const { scheduleSave, flushPendingSave, resetAutosave } = await import('./autosave');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const write = vi.spyOn(store, 'writeScene').mockRejectedValue(new Error('disk full'));
+    scheduleSave({ projectId: pid, meta, body: 'Words that could not be saved.' });
+    expect(await s().setDone(sc, true)).toBe(false);
+    expect(s().notice).not.toBeNull();
+    write.mockRestore();
+    await flushPendingSave();
+    expect(s().notice).toBeNull();
+    expect((await store.readScene(pid, sc)).body).toBe('Words that could not be saved.');
+    resetAutosave();
+  });
+
+  it('a mark on another scene succeeding does not clear the notice for this one', async () => {
+    const { sc } = await book();
+    const other = await store.createScene(pid, null, 'Other');
+    await s().load(pid);
+    const { meta } = await store.readScene(pid, sc);
+    const { scheduleSave, resetAutosave } = await import('./autosave');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const write = vi.spyOn(store, 'writeScene').mockRejectedValue(new Error('disk full'));
+    scheduleSave({ projectId: pid, meta, body: 'Unsaved.' });
+    expect(await s().setDone(sc, true)).toBe(false);
+    expect(await s().setDone(other.id, true)).toBe(true);
+    expect(s().notice).not.toBeNull();
+    write.mockRestore();
+    resetAutosave();
+  });
+
   it('a mark made while the open scene is still loading reaches the editor (its next save keeps it)', async () => {
     const { sc } = await book();
     let release!: () => void;

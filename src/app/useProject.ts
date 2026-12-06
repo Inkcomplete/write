@@ -5,7 +5,7 @@ import type { SceneIndexEntry } from '../store/projectStore';
 import { UNTITLED_NOTE, findNode, moveNode } from '../project/binder';
 import { dropTarget, notePageIds } from '../project/corkboard';
 import type { BibleMeta, BibleType, BinderNode, FolderLevel, LabelColour, Manifest, PageKind, SceneMeta } from '../project/types';
-import { editOpenScene, flushPendingSave, hasPendingSave } from './autosave';
+import { editOpenScene, flushPendingSave, hasPendingSave, onSaved } from './autosave';
 import { defaultEntryTitle } from './bibleLabels';
 import { requestSync } from '../sync/syncScheduler';
 import type { BeatTemplate } from '../project/beats';
@@ -216,6 +216,22 @@ export const useProject = create<ProjectState>()((set, get) => {
       return found;
     })) ?? false;
 
+  /** The scene whose mark was refused, so its notice clears when that scene is marked or saved. */
+  let refused: { projectId: string; nodeId: string } | null = null;
+  const clearRefused = (projectId: string, nodeId: string) => {
+    if (refused?.projectId !== projectId || refused.nodeId !== nodeId) return;
+    refused = null;
+    set({ notice: null });
+  };
+  let watchingSaves = false;
+  const watchSaves = () => {
+    if (watchingSaves) return;
+    watchingSaves = true; // registered on first use: autosave and this store import each other
+    onSaved((projectId, id) => {
+      if (!hasPendingSave(projectId, id)) clearRefused(projectId, id);
+    });
+  };
+
   /** A scene's marks: through the open scene's draft if it is open (F43), else after its pending save lands. */
   const markScene = async (
     nodeId: string,
@@ -225,18 +241,21 @@ export const useProject = create<ProjectState>()((set, get) => {
     const projectId = get().manifest?.id;
     if (projectId && editOpenScene(projectId, nodeId, draftChange)) {
       await flushPendingSave(); // the binder shows it now, not after the autosave delay
+      if (!hasPendingSave(projectId, nodeId)) clearRefused(projectId, nodeId);
       return true;
     }
     await flushPendingSave();
     if (projectId && hasPendingSave(projectId, nodeId)) {
       // Its last changes keep failing to save: a mark written now would be overwritten when they land.
       const title = get().index.find((e) => e.id === nodeId)?.title || 'Untitled scene';
+      refused = { projectId, nodeId };
+      watchSaves();
       set({ notice: `“${title}” was not marked: its last changes could not be saved on this device yet. Try again once they are saved.` });
       return false;
     }
     const done = await mark(storeChange);
     if (!done || !projectId) return done;
-    set({ notice: null });
+    clearRefused(projectId, nodeId);
     // The scene may be opening, from a read made before this mark: give the editor the marked card.
     if (get().openSceneId === nodeId && !editOpenScene(projectId, nodeId, draftChange)) {
       const scene = await guard(() => getStore().readScene(projectId, nodeId));
