@@ -834,4 +834,65 @@ describe('ProjectStore sync support', () => {
       expect(await store.listConflicts(m.id)).toEqual([]);
     });
   }
+
+  describe('story bible', () => {
+    it('creates, reads, writes and indexes entries by type then title', async () => {
+      const { store } = await fresh();
+      const m = await store.createProject('P', 'novel');
+      const b = await store.createBibleEntry(m.id, 'place', 'Zed Quay');
+      const a = await store.createBibleEntry(m.id, 'character', 'mara');
+      const c = await store.createBibleEntry(m.id, 'character', 'Aled');
+      await store.createBibleEntry(m.id, 'research', 'Tides');
+      expect(a.id).toMatch(/^[a-z0-9]{12}$/i);
+      expect(a.type).toBe('character');
+      expect((await store.readBibleEntry(m.id, a.id)).body).toBe('');
+      await store.writeBibleEntry(m.id, { ...a, aliases: ['Mar'] }, 'Tall.');
+      const read = await store.readBibleEntry(m.id, a.id);
+      expect(read.body).toBe('Tall.');
+      expect(read.meta.aliases).toEqual(['Mar']);
+      expect((await store.bibleIndex(m.id)).map((e) => e.title)).toEqual(['Aled', 'mara', 'Zed Quay', 'Tides']);
+      expect(c.title).toBe('Aled');
+      expect(b.type).toBe('place');
+      // entries never appear as scenes or in the binder
+      expect(await store.sceneIndex(m.id)).toEqual([]);
+      expect((await store.loadManifest(m.id)).binder).toEqual([]);
+    });
+
+    it('writeBibleEntry bumps the local revision and marks the file dirty', async () => {
+      const { store } = await fresh();
+      const m = await store.createProject('P', 'novel');
+      const e = await store.createBibleEntry(m.id, 'note', 'N');
+      const path = `bible/${e.id}.md`;
+      const before = (await store.syncSnapshot(m.id)).files.find((f) => f.path === path)!;
+      await store.writeBibleEntry(m.id, e, 'words');
+      const after = (await store.syncSnapshot(m.id)).files.find((f) => f.path === path)!;
+      expect(after.localRev).toBe(before.localRev + 1);
+      expect(after.dirty).toBe(true);
+    });
+
+    it('trashBibleEntry moves the text to trash, leaves a tombstone for pushed files, and reads then throw', async () => {
+      const { store } = await fresh();
+      const m = await store.createProject('P', 'novel');
+      const e = await store.createBibleEntry(m.id, 'character', 'Mara');
+      await store.writeBibleEntry(m.id, e, 'keep me');
+      await store.markPushed(m.id, `bible/${e.id}.md`, (await store.syncSnapshot(m.id)).files.find((f) => f.path === `bible/${e.id}.md`)!.localRev, 'r1', 'x');
+      await store.trashBibleEntry(m.id, e.id);
+      expect(await store.bibleIndex(m.id)).toEqual([]);
+      const files = await store.listFiles(m.id);
+      expect(files.map((f) => f.path)).not.toContain(`bible/${e.id}.md`);
+      expect(files.find((f) => f.path === `trash/${e.id}.md`)!.text).toContain('keep me');
+      expect((await store.syncSnapshot(m.id)).tombstones).toEqual([{ path: `bible/${e.id}.md`, remoteRev: 'r1' }]);
+      await expect(store.readBibleEntry(m.id, e.id)).rejects.toBeInstanceOf(NotFoundError);
+      await store.trashBibleEntry(m.id, 'nope');
+    });
+
+    it('writeBibleEntry after trash rejects and leaves no ghost entry', async () => {
+      const { store } = await fresh();
+      const m = await store.createProject('P', 'novel');
+      const e = await store.createBibleEntry(m.id, 'note', 'N');
+      await store.trashBibleEntry(m.id, e.id);
+      await expect(store.writeBibleEntry(m.id, e, 'late autosave')).rejects.toBeInstanceOf(NotFoundError);
+      expect(await store.bibleIndex(m.id)).toEqual([]);
+    });
+  });
 });

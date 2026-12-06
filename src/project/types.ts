@@ -40,3 +40,17 @@ export interface SceneMeta {
 }
 
 export const SCENE_STATUSES: readonly SceneStatus[] = ['to-write', 'outline', 'first-draft', 'revised', 'final'];
+
+export type BibleType = 'character' | 'place' | 'note' | 'research';
+export const BIBLE_TYPES: readonly BibleType[] = ['character', 'place', 'note', 'research'];
+
+export interface BibleMeta {
+  id: string;
+  title: string;
+  type: BibleType;
+  /** Other names the entry goes by; used to spot it in a scene. */
+  aliases: string[];
+  updated: string;
+  /** Unknown front-matter keys, preserved on round trip. */
+  extra?: Record<string, unknown>;
+}

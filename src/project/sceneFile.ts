@@ -8,9 +8,9 @@ function defaultMeta(): SceneMeta {
   return { id: '', title: '', synopsis: '', status: 'to-write', pov: '', place: '', wordTarget: null, updated: '', facts: [], factsEdited: [] };
 }
 
-const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v : v == null ? d : String(v));
+export const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v : v == null ? d : String(v));
 
-const FRONT_MATTER = /^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
+export const FRONT_MATTER = /^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
 
 /** Whether the text starts with front matter parseSceneFile can read (a scene card). */
 export function hasFrontMatter(text: string): boolean {
@@ -22,6 +22,20 @@ export function hasFrontMatter(text: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** The front matter of `text` as a mapping, with the body after it; null if there is none or it is not a mapping. */
+export function readFrontMatter(text: string): { data: Record<string, unknown>; body: string } | null {
+  const m = FRONT_MATTER.exec(text);
+  if (!m) return null;
+  let data: unknown;
+  try {
+    data = parse(m[1] ?? '');
+  } catch {
+    return null;
+  }
+  if (data !== null && (typeof data !== 'object' || Array.isArray(data))) return null;
+  return { data: (data ?? {}) as Record<string, unknown>, body: text.slice(m[0].length) };
 }
 
 export function parseSceneFile(text: string): { meta: SceneMeta; body: string } {

@@ -3,10 +3,12 @@ import { InkDb } from './db';
 import type { FileRow, ProviderId, SceneIndexRow } from './db';
 import { createManifest, parseManifest, serializeManifest } from '../project/manifest';
 import { findNode, insertNode, removeNode, sceneIds } from '../project/binder';
+import { parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { parseSceneFile, serializeSceneFile } from '../project/sceneFile';
 import { countWords } from '../project/wordCount';
 import { newId } from '../project/ids';
-import type { BinderNode, FolderLevel, Manifest, ProjectKind, SceneMeta, SceneStatus } from '../project/types';
+import { BIBLE_TYPES } from '../project/types';
+import type { BibleMeta, BibleType, BinderNode, FolderLevel, Manifest, ProjectKind, SceneMeta, SceneStatus } from '../project/types';
 
 export interface ProjectSummary {
   id: string;
@@ -66,6 +68,8 @@ const TRASH = 'trash/';
 const trashPath = (id: string) => `${TRASH}${id}.md`;
 const sceneIdOf = (path: string): string | null =>
   path.startsWith(MANUSCRIPT) && path.endsWith('.md') ? path.slice(MANUSCRIPT.length, -3) : null;
+const BIBLE = 'bible/';
+const biblePath = (id: string) => `${BIBLE}${id}.md`;
 const now = () => new Date().toISOString();
 
 export class ProjectStore {
@@ -245,6 +249,67 @@ export class ProjectStore {
         await db.sceneIndex.delete([projectId, id]);
       }
       await this.putManifest(projectId, { ...m, binder: removeNode(m.binder, nodeId).tree });
+    });
+  }
+
+  // ---- Story bible: one file per entry under bible/, outside the binder and the scene index. ----
+
+  async createBibleEntry(projectId: string, type: BibleType, title: string): Promise<BibleMeta> {
+    const meta: BibleMeta = { id: newId(), title, type, aliases: [], updated: now() };
+    await this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
+      if (!(await this.db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
+      await this.putFile(projectId, biblePath(meta.id), serializeBibleFile(meta, ''));
+    });
+    return meta;
+  }
+
+  async readBibleEntry(projectId: string, id: string): Promise<{ meta: BibleMeta; body: string }> {
+    const row = await this.db.files.get([projectId, biblePath(id)]);
+    if (!row) throw new NotFoundError(`Bible entry ${id} not found`);
+    const parsed = parseBibleFile(row.text);
+    if (!parsed.meta.id) parsed.meta.id = id;
+    return parsed;
+  }
+
+  /** Refuses a missing entry (trashed, or removed by sync), so a late autosave cannot bring it back. */
+  async writeBibleEntry(projectId: string, meta: BibleMeta, body: string): Promise<void> {
+    const stamped = { ...meta, updated: now() };
+    await this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
+      if (!(await this.db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
+      if (!(await this.db.files.get([projectId, biblePath(meta.id)]))) {
+        throw new NotFoundError(`Bible entry ${meta.id} not found`);
+      }
+      await this.putFile(projectId, biblePath(meta.id), serializeBibleFile(stamped, body));
+      await this.db.projects.update(projectId, { updated: stamped.updated });
+    });
+  }
+
+  /** Every entry, computed from the files: grouped by type in BIBLE_TYPES order, then by title. */
+  async bibleIndex(projectId: string): Promise<BibleMeta[]> {
+    const rows = await this.db.files.where('projectId').equals(projectId).toArray();
+    const metas = rows
+      .filter((r) => r.path.startsWith(BIBLE) && r.path.endsWith('.md'))
+      .map((r) => {
+        const { meta } = parseBibleFile(r.text);
+        if (!meta.id) meta.id = r.path.slice(BIBLE.length, -3);
+        return meta;
+      });
+    return metas.sort((a, b) => BIBLE_TYPES.indexOf(a.type) - BIBLE_TYPES.indexOf(b.type) || a.title.localeCompare(b.title));
+  }
+
+  /** Moves the entry to trash/<id>.md and leaves a tombstone if it was ever pushed, as trash() does for scenes. */
+  async trashBibleEntry(projectId: string, id: string): Promise<void> {
+    const { db } = this;
+    await this.tx('rw', [db.projects, db.files, db.sceneIndex, db.tombstones], async () => {
+      const row = await db.files.get([projectId, biblePath(id)]);
+      if (!row) return;
+      const earlier = await db.files.get([projectId, trashPath(id)]);
+      if (earlier && parseSceneFile(earlier.text).body !== parseBibleFile(row.text).body) {
+        await this.addTrashCopy(projectId, earlier.text, 'earlier copy');
+      }
+      await this.putFile(projectId, trashPath(id), row.text);
+      if (row.remoteRev != null) await db.tombstones.put({ projectId, path: row.path, remoteRev: row.remoteRev });
+      await db.files.delete([projectId, biblePath(id)]);
     });
   }
 
