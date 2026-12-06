@@ -21,7 +21,9 @@ export default defineConfig({
         // Microsoft's sign-in redirect (auth.html?code=…) must reach the real page, not the app.
         navigateFallbackDenylist: [/\/auth\.html/, /\/manual(\/|$)/],
         // The manual is plain pages on the same site: not precached, and never answered by the app shell.
-        globIgnores: ['manual/**'],
+        globIgnores: ['manual/**', 'sw-manual.js'],
+        // Sends a tab that an older copy of the app answered at the manual's address to the real page.
+        importScripts: ['sw-manual.js'],
       },
       manifest: {
         name: 'Inkcomplete',
