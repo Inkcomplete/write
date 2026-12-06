@@ -12,6 +12,7 @@ import {
   loadSettings,
   mergeSettings,
   normaliseSettings,
+  settingsFile,
 } from '../settings/settings';
 import { importChapters } from '../io/importIntoProject';
 import { markdownToBlocks, textToBlocks } from '../io/importMarkdown';
@@ -172,7 +173,7 @@ export function ExportButton({ projectId, title }: { projectId: string; title: s
     setFailed(false);
     try {
       await flushPendingSave();
-      const bytes = await exportZip(getStore(), projectId, JSON.stringify(await loadSettings()));
+      const bytes = await exportZip(getStore(), projectId, JSON.stringify(settingsFile(await loadSettings())));
       const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/zip' }));
       const a = document.createElement('a');
       a.href = url;

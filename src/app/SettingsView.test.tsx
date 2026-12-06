@@ -371,9 +371,22 @@ describe('settings and other devices', () => {
     ).toBeVisible();
   });
 
-  it('says that settings follow the writer and that the latest change wins', async () => {
+  it('says that settings follow the writer only when the open book is kept in Google Drive or OneDrive', async () => {
     openApp('#/settings');
-    expect(await screen.findByText(SETTINGS_SYNC_TEXT)).toBeVisible();
+    await screen.findByRole('heading', { name: 'Settings' });
+    expect(screen.queryByText(SETTINGS_SYNC_TEXT)).toBeNull();
+    cleanup();
+    await getStore().setBinding(pid, 'local', { id: 'folder-1', title: 'The Salt Road' });
+    openApp(`#/p/${pid}/settings`);
+    await screen.findByText('Settings stay on this device with folder storage.');
+    expect(screen.queryByText(SETTINGS_SYNC_TEXT)).toBeNull();
+    cleanup();
+    for (const provider of ['gdrive', 'onedrive'] as const) {
+      await getStore().setBinding(pid, provider, { id: 'folder-1', title: 'The Salt Road' });
+      openApp(`#/p/${pid}/settings`);
+      expect(await screen.findByText(SETTINGS_SYNC_TEXT)).toBeVisible();
+      cleanup();
+    }
   });
 
   it('a key removed on another device is told until dismissed', async () => {
@@ -424,6 +437,9 @@ describe('settings and other devices', () => {
         "This replaces the key stored for your other devices with the one on this device. They will ask for this device's passphrase.",
       ),
     ).toBeVisible();
+    expect(card.getByText('Passkeys added on this device will need adding again.')).toBeVisible();
+    await user.click(card.getByRole('button', { name: 'Replace it for my other devices' }));
+    expect(card.getByRole('alert')).toHaveTextContent("Enter this device's passphrase.");
     await user.type(card.getByLabelText("This device's passphrase"), PASS);
     await user.click(card.getByRole('button', { name: 'Replace it for my other devices' }));
     await waitFor(() => expect(card.queryByText(PENDING_TEXT.changed)).toBeNull());
@@ -438,6 +454,11 @@ describe('settings and other devices', () => {
     expect(await card.findByText(PENDING_TEXT.waiting)).toBeVisible();
     expect(card.getByLabelText('Claude API key')).toBeVisible();
     expect(card.queryByRole('button', { name: "Keep this device's key instead" })).toBeNull();
+  });
+
+  it('the vault and settings sentences use straight apostrophes', () => {
+    const texts = [...Object.values(PENDING_TEXT), NOTICE_REMOVED, DAMAGED_TEXT, SETTINGS_SYNC_TEXT];
+    for (const text of texts) expect(text).not.toMatch(/[‘’]/);
   });
 
   it('a key in storage that cannot be read is told, with the choice to keep this device’s', async () => {

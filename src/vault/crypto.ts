@@ -169,6 +169,13 @@ function checkWrap(w: unknown): void {
  */
 export const MAX_ROTATION = 1_000_000;
 
+/**
+ * The highest rotation accepted from storage (another device, or anyone who can write there):
+ * half of MAX_ROTATION, so a forged count can never use up the room this device needs to go
+ * above it. Keys made here stay at or below it too, so the other devices always accept them.
+ */
+export const STORAGE_MAX_ROTATION = MAX_ROTATION / 2;
+
 /** A whole number from 0 to MAX_ROTATION. */
 export const isRotation = (v: unknown): v is number =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= MAX_ROTATION;

@@ -90,7 +90,10 @@ function ModelField({
   );
 }
 
-/** Where the open book's storage keeps settings: a sentence when it cannot, else nothing. */
+/**
+ * Where the open book's storage keeps settings: that they follow the writer (Google Drive or
+ * OneDrive), or why they stay on this device; nothing without a book or for a book on this device.
+ */
 function SettingsSyncNote({ projectId }: { projectId: string | null }) {
   const refused = useSettingsSync((s) => s.refused);
   const [provider, setProvider] = useState<ProviderId | null>(null);
@@ -111,7 +114,9 @@ function SettingsSyncNote({ projectId }: { projectId: string | null }) {
       ? FOLDER_SETTINGS_TEXT
       : provider && provider === refused
         ? REFUSED_TEXT[provider]
-        : null;
+        : provider === 'gdrive' || provider === 'onedrive'
+          ? SETTINGS_SYNC_TEXT
+          : null;
   return text ? <p className="storage-note">{text}</p> : null;
 }
 
@@ -160,7 +165,6 @@ export default function SettingsView({ projectId }: { projectId: string | null }
           {error}
         </p>
       )}
-      <p className="storage-note">{SETTINGS_SYNC_TEXT}</p>
       <SettingsSyncNote projectId={projectId} />
       <ApiKeySection />
       <section className="storage-card" aria-labelledby="assistant-title">

@@ -5,7 +5,9 @@
 // unless this device has proved it opens, and nothing is uploaded over a vault in storage that
 // this device has not reconciled with:
 // 1. rotation only goes up, also across a removal (the removal marker carries its own rotation);
-//    a file or marker whose rotation is not a whole number up to crypto.MAX_ROTATION is damaged;
+//    a file or marker whose rotation is not a whole number up to crypto.STORAGE_MAX_ROTATION (half
+//    the local limit) is damaged, so storage can never use up the count. A key entered afresh
+//    here (vault.setApiKey) always works, and goes to storage over a damaged vault;
 // 2. the same data key (keyId and rotation) as here, unlocked: the remote secret is taken only if
 //    it opens with the key held here; passkey wraps are joined; this device's passphrase wrap is
 //    kept. A secret that does not open, or another passphrase wrap, means the remote is damaged.
@@ -18,7 +20,7 @@
 // 6. no vault.previous.json: the pending slot replaces it.
 // A damaged vault in storage is never applied, and overwritten only by the writer's choice (Keep
 // this device's key instead).
-import { isRotation, validateVaultFile, type VaultFile } from '../vault/crypto';
+import { STORAGE_MAX_ROTATION, isRotation, validateVaultFile, type VaultFile } from '../vault/crypto';
 import {
   applyRemovalFromElsewhere,
   clearUploadOver,
@@ -61,14 +63,16 @@ function readRemoteVault(text: string | null): RemoteVault {
   } catch {
     return { kind: 'damaged', rotation: null };
   }
-  const rotation = isObject(raw) && isRotation(raw.rotation) ? raw.rotation : null;
+  const fromStorage = (v: unknown): v is number => isRotation(v) && v <= STORAGE_MAX_ROTATION;
+  const rotation = isObject(raw) && fromStorage(raw.rotation) ? raw.rotation : null;
   if (isObject(raw) && raw.version === 1 && typeof raw.removed === 'string' && !('secret' in raw)) {
     // A marker from before markers carried a rotation counts as 0.
     if (raw.rotation === undefined) return { kind: 'removed', rotation: 0 };
     return rotation === null ? { kind: 'damaged', rotation: null } : { kind: 'removed', rotation };
   }
   try {
-    return { kind: 'file', file: validateVaultFile(raw) };
+    const file = validateVaultFile(raw);
+    return fromStorage(file.rotation) ? { kind: 'file', file } : { kind: 'damaged', rotation: null };
   } catch {
     return { kind: 'damaged', rotation };
   }
@@ -172,6 +176,10 @@ export async function syncVaultFile(store: AppDataStore): Promise<VaultSyncOutco
       if (mine && theirs.keyId === mine.keyId && theirs.rotation === mine.rotation) {
         await noLongerPending();
         return joinOneKey(store, mine, theirs, revision);
+      }
+      // Both at the storage cap, where the count cannot go higher: the writer's choice decides.
+      if (mine && mine.rotation === STORAGE_MAX_ROTATION && theirs.rotation === mine.rotation && local.uploadOver === mine.keyId) {
+        return push();
       }
       // Rule 3: another key, or a newer one. It waits until a credential entered here opens it.
       await setPendingVault(theirs);

@@ -3,8 +3,9 @@
 // vault.json. Only ciphertext ever leaves the device.
 //
 // Settings merge field by field (settings.mergeSettings): each setting and each book's switch
-// keeps its own stamp and the newer wins; a tie on a book's switch goes to off. Settings from a
-// newer app version, or with fields this version does not know, are never rewritten here.
+// keeps its own stamp and the newer wins; a tie on a book's switch goes to off; a stamp more than a
+// day ahead is not believed. Settings from a newer app version are never rewritten here; fields
+// this version does not know are carried through unchanged.
 // The vault: src/settings/vaultSync.ts.
 // Book sync never waits for any of this, and its failures never touch the book's sync status.
 import { create } from 'zustand';
@@ -13,6 +14,7 @@ import {
   loadSettings,
   mergeSettings,
   normaliseSettings,
+  settingsFile,
   subscribeSettingsSaves,
   UnsupportedSettingsError,
   type Settings,
@@ -119,27 +121,10 @@ async function syncOnce(store: AppDataStore): Promise<SettingsSyncResult> {
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const KNOWN: Record<string, readonly string[]> = {
-  '': ['version', 'assistant', 'models', 'perBook', 'stamps', 'updated'],
-  assistant: ['fix', 'continue', 'notes'],
-  models: ['fast', 'deep'],
-  stamps: ['assistant.fix', 'assistant.continue', 'assistant.notes', 'models.fast', 'models.deep'],
-  book: ['assistantOff', 'updated'],
-};
-
-/** Fields this version does not know: written by a later version, so never rewritten here. */
-function hasUnknownFields(raw: Record<string, unknown>): boolean {
-  const unknownIn = (value: unknown, known: readonly string[]) =>
-    isObject(value) && Object.keys(value).some((k) => !known.includes(k));
-  if (unknownIn(raw, KNOWN['']!)) return true;
-  for (const group of ['assistant', 'models', 'stamps'] as const) if (unknownIn(raw[group], KNOWN[group]!)) return true;
-  return isObject(raw.perBook) && Object.values(raw.perBook).some((book) => unknownIn(book, KNOWN.book!));
-}
-
 async function syncSettingsFile(store: AppDataStore): Promise<SettingsSyncResult> {
   const remote = await store.readAppFile(SETTINGS);
   const push = async (value: Settings) => {
-    await store.writeAppFile(SETTINGS, JSON.stringify(value), remote?.revision ?? null);
+    await store.writeAppFile(SETTINGS, JSON.stringify(settingsFile(value)), remote?.revision ?? null);
     return 'pushed' as const;
   };
   let raw: unknown = null;
@@ -155,7 +140,8 @@ async function syncSettingsFile(store: AppDataStore): Promise<SettingsSyncResult
   const theirs = normaliseSettings(raw);
   let mine = await loadSettings();
   let pulled = false;
-  if (canonical(mergeSettings(mine, theirs)) !== canonical(mine)) {
+  const file = (x: Settings) => canonical(settingsFile(x));
+  if (file(mergeSettings(mine, theirs)) !== file(mine)) {
     try {
       mine = await applyRemoteSettings(raw); // merged again inside the settings queue
     } catch (e) {
@@ -164,7 +150,7 @@ async function syncSettingsFile(store: AppDataStore): Promise<SettingsSyncResult
     }
     pulled = true;
   }
-  if (canonical(mine) !== canonical(theirs) && !hasUnknownFields(raw)) {
+  if (file(mine) !== file(theirs)) {
     await push(mine);
   } else if (!pulled) {
     return 'same';

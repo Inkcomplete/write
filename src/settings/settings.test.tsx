@@ -132,6 +132,31 @@ describe('per-field stamps', () => {
     expect(mergeSettings(base, ask).assistant.fix).toBe(mergeSettings(ask, base).assistant.fix);
   });
 
+  it('a change is stamped after the stamp it replaces, even when that one is ahead of this clock', async () => {
+    const ahead = new Date(Date.now() + 60 * 60_000).toISOString();
+    await applyRemoteSettings({ ...OLD_FORMAT, updated: ahead });
+    const saved = await saveSettings({ assistant: { fix: 'ask' } });
+    expect(Date.parse(saved.stamps['assistant.fix'])).toBe(Date.parse(ahead) + 1);
+  });
+
+  it('a stamp more than 24 hours ahead of this clock counts as now when merging, and a save rewrites it', async () => {
+    const far = '9999-01-01T00:00:00.000Z';
+    const base = normaliseSettings(OLD_FORMAT);
+    const forged: Settings = { ...base, assistant: { ...base.assistant, fix: 'off' }, stamps: { ...base.stamps, 'assistant.fix': far } };
+    const before = Date.now();
+    const merged = mergeSettings(base, forged);
+    expect(merged.assistant.fix).toBe('off');
+    expect(Date.parse(merged.stamps['assistant.fix'])).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(merged.stamps['assistant.fix'])).toBeLessThan(Date.now() + 1000);
+    expect(merged.updated).not.toBe(far);
+    // Stored before this rule existed: the next save rewrites it.
+    await settingsDb.rows.put({ id: 'settings', value: forged });
+    const saved = await saveSettings({ assistant: { notes: 'on' } });
+    expect(JSON.stringify(saved)).not.toContain('9999');
+    const later = await saveSettings({ assistant: { fix: 'on' } });
+    expect(later.assistant.fix).toBe('on');
+  });
+
   it('local saves are told to subscribeSettingsSaves; settings from elsewhere are not', async () => {
     const saves: string[] = [];
     const stop = subscribeSettingsSaves((s) => saves.push(s.updated));

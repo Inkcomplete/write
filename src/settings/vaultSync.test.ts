@@ -18,7 +18,7 @@ import {
   setApiKey,
   unlock,
 } from '../vault/vault';
-import { MAX_ROTATION, WrongPassphraseError, unlockWithPassphrase, type VaultFile } from '../vault/crypto';
+import { MAX_ROTATION, STORAGE_MAX_ROTATION, WrongPassphraseError, createVault, unlockWithPassphrase, type VaultFile } from '../vault/crypto';
 import { fakePasskeys, TEST_API_KEY as KEY, TEST_PASSPHRASE as PASS } from '../vault/testing';
 import { GDriveProvider } from '../storage/gdriveProvider';
 import { OneDriveProvider } from '../storage/onedriveProvider';
@@ -158,16 +158,12 @@ describe.each(backends)('vault sync through %s', (_name, backend) => {
       expect(await getApiKey()).toBe(KEY);
       expect(await remoteText()).toBe(text);
       expect(useSettingsSync.getState().damaged).toBe(true);
-      // The key can still be replaced here.
-      await setApiKey(OTHER_KEY, OTHER_PASS);
-      await sync();
-      expect(await remoteText()).toBe(text);
       // The writer's choice: this device's key goes to storage.
-      await keepThisDevicesKey(OTHER_PASS);
+      await keepThisDevicesKey(PASS);
       await sync();
       expect(await remoteFile()).toEqual(await savedVaultFile());
       expect(useSettingsSync.getState().damaged).toBe(false);
-      expect(await getApiKey()).toBe(OTHER_KEY);
+      expect(await getApiKey()).toBe(KEY);
     });
 
     it('a forged removal marker with a huge rotation removes nothing', async () => {
@@ -177,6 +173,87 @@ describe.each(backends)('vault sync through %s', (_name, backend) => {
       await sync();
       expect(await getApiKey()).toBe(KEY);
       expect(useSettingsSync.getState().damaged).toBe(true);
+    });
+  });
+
+  describe('rule 11: storage can never use up the count, and a key entered afresh always works', () => {
+    const CAP = STORAGE_MAX_ROTATION;
+    it('the storage cap is half the local one', () => {
+      expect(CAP).toBe(MAX_ROTATION / 2);
+    });
+
+    async function reachesB(b: Device, key: string, pass: string) {
+      await to(b);
+      await sync();
+      if ((await getVault()).pending !== 'none') await adoptPendingKey({ passphrase: pass });
+      expect(await getApiKey()).toBe(key);
+    }
+
+    it('a forged removal marker at the cap removes the key, and the key entered again reaches the other device', async () => {
+      const { a, b } = await bothWithKey();
+      await putRemote({ version: 1, removed: new Date().toISOString(), rotation: CAP });
+      await sync(); // B
+      expect((await getVault()).state).toBe('none');
+      await to(a);
+      await sync();
+      expect((await getVault()).state).toBe('none');
+      await setApiKey(OTHER_KEY, OTHER_PASS);
+      expect((await savedVaultFile())!.rotation).toBe(CAP);
+      await sync();
+      expect((await remoteFile()).rotation).toBe(CAP);
+      await reachesB(b, OTHER_KEY, OTHER_PASS);
+    });
+
+    it('a forged removal marker above the cap is ignored, and a key entered afresh replaces it in storage', async () => {
+      const { a, b } = await bothWithKey();
+      await putRemote({ version: 1, removed: new Date().toISOString(), rotation: CAP + 1 });
+      await sync(); // B
+      expect(await getApiKey()).toBe(KEY);
+      expect(useSettingsSync.getState().damaged).toBe(true);
+      await to(a);
+      await setApiKey(OTHER_KEY, OTHER_PASS);
+      await sync();
+      expect(await remoteFile()).toEqual(await savedVaultFile());
+      await reachesB(b, OTHER_KEY, OTHER_PASS);
+    });
+
+    it('a forged file at the cap waits; a key entered afresh works, and keeping it reaches the other device', async () => {
+      const { a, b } = await bothWithKey();
+      // Well-formed at the cap, under a passphrase the writer does not know.
+      await putRemote((await createVault(OTHER_KEY, 'the forger knows this one', CAP)).file);
+      await to(a);
+      await sync();
+      expect((await getVault()).pending).toBe('changed');
+      await setApiKey(KEY, THIRD_PASS);
+      expect(await getApiKey()).toBe(KEY);
+      await keepThisDevicesKey(THIRD_PASS);
+      expect((await savedVaultFile())!.rotation).toBe(CAP);
+      await sync();
+      expect(await remoteFile()).toEqual(await savedVaultFile());
+      await reachesB(b, KEY, THIRD_PASS);
+    });
+
+    it('a forged file above the cap is ignored, and a key entered afresh replaces it in storage', async () => {
+      const { a, b } = await bothWithKey();
+      await putRemote({ ...(await remoteFile()), rotation: CAP + 1 });
+      await to(a);
+      await sync();
+      expect(useSettingsSync.getState().damaged).toBe(true);
+      await setApiKey(OTHER_KEY, OTHER_PASS);
+      await sync();
+      expect(await remoteFile()).toEqual(await savedVaultFile());
+      await reachesB(b, OTHER_KEY, OTHER_PASS);
+    });
+
+    it('a damaged vault on this device is replaced by a key entered afresh', async () => {
+      await settingsDb.vault.put({ id: 'file', value: { version: 1, rotation: 'x', wraps: 'none' } });
+      await settingsDb.vault.put({ id: 'removed', value: MAX_ROTATION });
+      await resetVaultForTests({ keepStorage: true, passkeys });
+      await setApiKey(KEY, PASS);
+      expect(await getApiKey()).toBe(KEY);
+      expect((await savedVaultFile())!.rotation).toBeLessThanOrEqual(CAP);
+      await sync();
+      expect(await remoteFile()).toEqual(await savedVaultFile());
     });
   });
 
@@ -314,6 +391,21 @@ describe.each(backends)('vault sync through %s', (_name, backend) => {
       expect(PENDING_TEXT.waiting).toBe('A Claude key from another device is waiting. Enter its passphrase to use it here.');
       await adoptPendingKey({ passphrase: PASS });
       expect(await getApiKey()).toBe(KEY);
+    });
+
+    it('a key saved here while another is waiting: the notice says a different key is stored for the other devices', async () => {
+      await setApiKey(KEY, PASS);
+      await sync();
+      await to(await newDevice());
+      await sync();
+      expect((await getVault()).pending).toBe('waiting');
+      await setApiKey(OTHER_KEY, OTHER_PASS);
+      expect(await getVault()).toMatchObject({ state: 'unlocked', pending: 'different' });
+      expect(PENDING_TEXT.different).toBe(
+        "A different Claude key is stored for your other devices. Enter its passphrase to use it here, or keep this device's key.",
+      );
+      await sync();
+      expect((await getVault()).pending).toBe('different');
     });
 
     it('two devices that each saved a first key: the second to sync keeps its own and uploads nothing', async () => {

@@ -30,6 +30,9 @@ import {
   nonExtractableCopy,
   readSecret,
   renewVault,
+  isRotation,
+  validateVaultFile,
+  STORAGE_MAX_ROTATION,
   VaultDamagedError,
   unlockWithPassphrase,
   unlockWithPrf,
@@ -42,9 +45,10 @@ export type VaultState = 'none' | 'locked' | 'unlocked';
 
 /**
  * A key from another device that this device has not opened yet: 'changed' when this device has
- * a key of its own (which it keeps using meanwhile), 'waiting' when it has none.
+ * a key of its own (which it keeps using meanwhile), 'waiting' when it has none, 'different' when
+ * the writer saved a key here while that one was waiting.
  */
-export type PendingState = 'none' | 'changed' | 'waiting';
+export type PendingState = 'none' | 'changed' | 'waiting' | 'different';
 
 export interface VaultView {
   state: VaultState;
@@ -61,6 +65,8 @@ export interface VaultView {
 export const PENDING_TEXT: Record<Exclude<PendingState, 'none'>, string> = {
   changed: 'Your Claude key was changed on another device. Enter the new passphrase to use it here.',
   waiting: 'A Claude key from another device is waiting. Enter its passphrase to use it here.',
+  different:
+    "A different Claude key is stored for your other devices. Enter its passphrase to use it here, or keep this device's key.",
 };
 
 export class NeedsPassphraseError extends Error {
@@ -91,8 +97,13 @@ const USER = 'passkey-user';
 const PENDING = 'pending';
 /** The rotation of the last removal, while no key is saved (a whole number). */
 const REMOVED = 'removed';
-/** The keyId of a file the writer chose to upload over a vault in storage that cannot be read. */
+/**
+ * The keyId of a file the writer chose for storage (a key entered afresh, or kept over another):
+ * uploaded over a vault in storage that cannot be read, or one at the storage cap.
+ */
 const UPLOAD_OVER = 'upload-over';
+/** The keyId of the pending file when the writer saved a key here while it was waiting. */
+const PENDING_BESIDE = 'pending-beside';
 const CHANNEL = 'inkcomplete-vault';
 
 const useStore = create<VaultView>(() => ({
@@ -105,6 +116,7 @@ const useStore = create<VaultView>(() => ({
 
 let file: VaultFile | null = null;
 let pending: VaultFile | null = null;
+let pendingBeside: string | null = null;
 let removed: number | null = null;
 let dataKey: CryptoKey | null = null;
 let passkeys: PasskeyAdapter | null = null;
@@ -127,7 +139,7 @@ function publish(): void {
     state: !file ? 'none' : dataKey ? 'unlocked' : 'locked',
     hasPasskey: !!file?.wraps.some((w) => w.kind === 'passkey'),
     rewrapNeedsPassphrase: !!dataKey && !dataKey.extractable,
-    pending: !pending ? 'none' : file ? 'changed' : 'waiting',
+    pending: !pending ? 'none' : !file ? 'waiting' : pendingBeside === pending.keyId ? 'different' : 'changed',
     pendingHasPasskey: !!pending?.wraps.some((w) => w.kind === 'passkey'),
   };
   const now = useStore.getState();
@@ -137,21 +149,51 @@ function publish(): void {
 
 const sameFile = (a: VaultFile | null, b: VaultFile | null) => JSON.stringify(a) === JSON.stringify(b);
 
+/** A stored file, or null for none or one that is damaged (a key entered afresh replaces it). */
+function asFile(value: unknown): VaultFile | null {
+  if (value === undefined || value === null) return null;
+  try {
+    return validateVaultFile(value);
+  } catch {
+    return null;
+  }
+}
+
+/** A rotation this device can build on: a whole number no higher than storage accepts. */
+const usable = (v: unknown): v is number => isRotation(v) && v <= STORAGE_MAX_ROTATION;
+
+/**
+ * One above the highest usable rotation given, but never above the storage cap, so a key made
+ * here is always accepted by the other devices and making one never fails. At the cap it stays
+ * at the cap (UPLOAD_OVER then decides in storage).
+ */
+function rotationAbove(...values: unknown[]): number {
+  const highest = Math.max(-1, ...values.filter(usable));
+  return Math.min(highest + 1, STORAGE_MAX_ROTATION);
+}
+
+async function storedFile(): Promise<VaultFile | null> {
+  return asFile((await settingsDb.vault.get(FILE))?.value);
+}
+
 interface Stored {
   file: VaultFile | null;
   key: CryptoKey | null;
   pending: VaultFile | null;
+  pendingBeside: string | null;
   removed: number | null;
   uploadOver: string | null;
 }
 
 async function readStored(): Promise<Stored> {
-  const [f, k, p, r, u] = await settingsDb.vault.bulkGet([FILE, KEY, PENDING, REMOVED, UPLOAD_OVER]);
+  const [f, k, p, r, u, b] = await settingsDb.vault.bulkGet([FILE, KEY, PENDING, REMOVED, UPLOAD_OVER, PENDING_BESIDE]);
   return {
-    file: (f?.value as VaultFile | undefined) ?? null,
+    file: asFile(f?.value),
     key: k?.value instanceof CryptoKey ? k.value : null,
-    pending: (p?.value as VaultFile | undefined) ?? null,
-    removed: typeof r?.value === 'number' ? r.value : null,
+    pending: asFile(p?.value),
+    pendingBeside: typeof b?.value === 'string' ? b.value : null,
+    // A removal above the storage cap (recorded by an earlier version) is not built on.
+    removed: usable(r?.value) ? r.value : null,
     uploadOver: typeof u?.value === 'string' ? u.value : null,
   };
 }
@@ -187,6 +229,7 @@ async function refresh(): Promise<void> {
   if (!stored.file) staleLock = false;
   file = stored.file;
   pending = stored.pending;
+  pendingBeside = stored.pendingBeside;
   removed = stored.removed;
   dataKey = key;
   publish();
@@ -195,7 +238,7 @@ async function refresh(): Promise<void> {
 /** Deletes a remembered key that does not open `f`, if `f` is still the stored file. */
 async function dropKeyFor(f: VaultFile): Promise<void> {
   await settingsDb.transaction('rw', settingsDb.vault, async () => {
-    const now = ((await settingsDb.vault.get(FILE))?.value as VaultFile | undefined) ?? null;
+    const now = await storedFile();
     if (sameFile(now, f)) await settingsDb.vault.delete(KEY);
   });
 }
@@ -276,10 +319,10 @@ async function commit(
   expectedPending?: VaultFile | null,
 ): Promise<void> {
   await settingsDb.transaction('rw', settingsDb.vault, async () => {
-    const now = ((await settingsDb.vault.get(FILE))?.value as VaultFile | undefined) ?? null;
+    const now = await storedFile();
     if (!sameFile(now, expected)) throw new VaultChangedError();
     if (expectedPending !== undefined) {
-      const p = ((await settingsDb.vault.get(PENDING))?.value as VaultFile | undefined) ?? null;
+      const p = asFile((await settingsDb.vault.get(PENDING))?.value);
       if (!sameFile(p, expectedPending)) throw new VaultChangedError();
     }
     await write();
@@ -318,8 +361,6 @@ async function store(
   fileChanged();
 }
 
-/** The rotation a new key saved here starts from: one above this device's key or its last removal. */
-const nextRotation = () => (file ? file.rotation : (removed ?? -1)) + 1;
 
 /**
  * Creates or replaces the vault with a new data key; passkey wraps go. The rotation count goes on
@@ -329,7 +370,17 @@ const nextRotation = () => (file ? file.rotation : (removed ?? -1)) + 1;
 export function setApiKey(apiKey: string, passphrase: string): Promise<void> {
   return change(async () => {
     const before = file;
-    await store(before, await createVault(apiKey, passphrase, nextRotation()));
+    const next = await createVault(apiKey, passphrase, rotationAbove(before?.rotation, removed));
+    // Entered afresh: the writer's choice for storage. Saved while another key waits: say so.
+    const beside = !before && pending ? pending.keyId : null;
+    await store(before, next, async () => {
+      await settingsDb.vault.put({ id: UPLOAD_OVER, value: next.file.keyId });
+      if (beside) await settingsDb.vault.put({ id: PENDING_BESIDE, value: beside });
+    });
+    if (beside) {
+      pendingBeside = beside;
+      publish();
+    }
     // The key is saved either way; switches that failed to save can still be set by hand.
     if (!before) {
       await saveSettings({ assistant: { fix: 'on', continue: 'on', notes: 'on' } }).catch((e: unknown) =>
@@ -372,7 +423,7 @@ export function adoptPendingKey(method: { passphrase: string } | { passkey: true
     if (!p) throw new NoVaultError();
     const key = await openWith(p, method);
     const before = file;
-    await store(before, { file: p, dataKey: key }, () => settingsDb.vault.bulkDelete([PENDING, UPLOAD_OVER]), p);
+    await store(before, { file: p, dataKey: key }, () => settingsDb.vault.bulkDelete([PENDING, UPLOAD_OVER, PENDING_BESIDE]), p);
     pending = null;
     publish();
   });
@@ -390,13 +441,13 @@ export function keepThisDevicesKey(passphrase: string, atLeast = -1): Promise<vo
     if (!f) throw new NoVaultError();
     const p = pending;
     const key = await unlockWithPassphrase(f, passphrase);
-    const rotation = Math.max(f.rotation, p?.rotation ?? -1, removed ?? -1, atLeast) + 1;
+    const rotation = rotationAbove(f.rotation, p?.rotation, removed, atLeast);
     const next = await renewVault(f, key, passphrase, rotation);
     await store(
       f,
       next,
       async () => {
-        await settingsDb.vault.delete(PENDING);
+        await settingsDb.vault.bulkDelete([PENDING, PENDING_BESIDE]);
         await settingsDb.vault.put({ id: UPLOAD_OVER, value: next.file.keyId });
       },
       p,
@@ -488,9 +539,9 @@ export function forgetOnThisDevice(): Promise<void> {
 export function removeApiKey(): Promise<void> {
   return serial(async () => {
     await refresh();
-    const rotation = Math.max(file?.rotation ?? -1, pending?.rotation ?? -1, removed ?? -1) + 1;
+    const rotation = rotationAbove(file?.rotation, pending?.rotation, removed);
     await settingsDb.transaction('rw', settingsDb.vault, async () => {
-      await settingsDb.vault.bulkDelete([FILE, KEY, PENDING, UPLOAD_OVER]);
+      await settingsDb.vault.bulkDelete([FILE, KEY, PENDING, UPLOAD_OVER, PENDING_BESIDE]);
       await settingsDb.vault.put({ id: REMOVED, value: rotation });
     });
     announce();
@@ -573,7 +624,7 @@ export function applyRemovalFromElsewhere(expected: VaultFile | null, rotation: 
     const keep = Math.max(rotation, removed ?? -1);
     try {
       await commit(expected, async () => {
-        await settingsDb.vault.bulkDelete([FILE, KEY, PENDING, UPLOAD_OVER]);
+        await settingsDb.vault.bulkDelete([FILE, KEY, PENDING, UPLOAD_OVER, PENDING_BESIDE]);
         await settingsDb.vault.put({ id: REMOVED, value: keep });
       });
     } catch (e) {
@@ -659,6 +710,7 @@ export async function resetVaultForTests(
   if (!opts.keepStorage) await settingsDb.vault.clear();
   file = null;
   pending = null;
+  pendingBeside = null;
   removed = null;
   dataKey = null;
   staleLock = false;

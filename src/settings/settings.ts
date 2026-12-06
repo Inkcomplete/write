@@ -24,6 +24,19 @@ export interface Settings {
   stamps: Record<GlobalField, string>;
   /** ISO time of the last change. */
   updated: string;
+  /**
+   * Fields this version does not know (written by a later one), by where they sat in the file.
+   * Kept and written back unchanged (settingsFile), never dropped.
+   */
+  unknown?: UnknownFields;
+}
+
+export interface UnknownFields {
+  top?: Record<string, unknown>;
+  assistant?: Record<string, unknown>;
+  models?: Record<string, unknown>;
+  stamps?: Record<string, unknown>;
+  books?: Record<string, Record<string, unknown>>;
 }
 
 export type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
@@ -70,6 +83,97 @@ const text = (v: unknown, fallback: string) => (typeof v === 'string' && v.trim(
 
 const isStamp = (v: unknown): v is string => typeof v === 'string' && !Number.isNaN(Date.parse(v));
 const time = (stamp: string) => Date.parse(stamp);
+
+/** A stamp further ahead of this device's clock than this is not believed. */
+export const STAMP_AHEAD_LIMIT_MS = 24 * 60 * 60_000;
+
+/** `stamp`, or now if it is more than STAMP_AHEAD_LIMIT_MS ahead of this device's clock. */
+function believable(stamp: string, now: number): string {
+  return time(stamp) > now + STAMP_AHEAD_LIMIT_MS ? new Date(now).toISOString() : stamp;
+}
+
+/** A copy whose stamps are all believable (far-future ones become now). */
+function believed(s: Settings, now = Date.now()): Settings {
+  const out: Settings = structuredClone(s);
+  for (const f of GLOBAL_FIELDS) out.stamps[f] = believable(out.stamps[f], now);
+  for (const b of Object.values(out.perBook)) b.updated = believable(b.updated, now);
+  out.updated = believable(out.updated, now);
+  return out;
+}
+
+const KNOWN = {
+  top: ['version', 'assistant', 'models', 'perBook', 'stamps', 'updated'],
+  assistant: ['fix', 'continue', 'notes'],
+  models: ['fast', 'deep'],
+  stamps: [...GLOBAL_FIELDS] as string[],
+  book: ['assistantOff', 'updated'],
+};
+
+/** The entries of `value` whose names are not in `known`, or undefined when there are none. */
+function unknownIn(value: unknown, known: readonly string[]): Record<string, unknown> | undefined {
+  if (!isObject(value)) return undefined;
+  const extra = Object.entries(value).filter(([k]) => !known.includes(k));
+  return extra.length ? Object.fromEntries(extra) : undefined;
+}
+
+function unknownFields(raw: Record<string, unknown>, books: string[]): UnknownFields | undefined {
+  const out: UnknownFields = {};
+  const top = unknownIn(raw, KNOWN.top);
+  const assistant = unknownIn(raw.assistant, KNOWN.assistant);
+  const models = unknownIn(raw.models, KNOWN.models);
+  const stamps = unknownIn(raw.stamps, KNOWN.stamps);
+  if (top) out.top = top;
+  if (assistant) out.assistant = assistant;
+  if (models) out.models = models;
+  if (stamps) out.stamps = stamps;
+  const perBook = isObject(raw.perBook) ? raw.perBook : {};
+  for (const id of books) {
+    const extra = unknownIn(perBook[id], KNOWN.book);
+    if (extra) (out.books ??= {})[id] = extra;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Two sets of unknown fields joined; a clash goes by text, so every device keeps the same. */
+function joinUnknown(a?: UnknownFields, b?: UnknownFields): UnknownFields | undefined {
+  if (!a) return b && structuredClone(b);
+  if (!b) return structuredClone(a);
+  const join = (x?: Record<string, unknown>, y?: Record<string, unknown>) => {
+    if (!x || !y) return structuredClone(x ?? y);
+    const out = structuredClone(x);
+    for (const [k, v] of Object.entries(y)) {
+      if (!(k in out) || JSON.stringify(v) > JSON.stringify(out[k])) out[k] = structuredClone(v);
+    }
+    return out;
+  };
+  const out: UnknownFields = {};
+  for (const group of ['top', 'assistant', 'models', 'stamps'] as const) {
+    const joined = join(a[group], b[group]);
+    if (joined) out[group] = joined;
+  }
+  const ids = new Set([...Object.keys(a.books ?? {}), ...Object.keys(b.books ?? {})]);
+  for (const id of ids) {
+    const joined = join(a.books?.[id], b.books?.[id]);
+    if (joined) (out.books ??= {})[id] = joined;
+  }
+  return out;
+}
+
+/** The settings as the file stores them: the known fields with the unknown ones back in place. */
+export function settingsFile(s: Settings): Record<string, unknown> {
+  const u = s.unknown ?? {};
+  const perBook: Record<string, unknown> = {};
+  for (const [id, b] of Object.entries(s.perBook)) perBook[id] = { ...u.books?.[id], ...b };
+  return {
+    ...u.top,
+    version: 1,
+    assistant: { ...u.assistant, ...s.assistant },
+    models: { ...u.models, ...s.models },
+    perBook,
+    stamps: { ...u.stamps, ...s.stamps },
+    updated: s.updated,
+  };
+}
 const latest = (stamps: string[]) => stamps.reduce((a, b) => (time(b) > time(a) ? b : a), EPOCH);
 
 function getField(s: Pick<Settings, 'assistant' | 'models'>, field: GlobalField): string {
@@ -103,7 +207,9 @@ export function normaliseSettings(raw: unknown): Settings {
       }
     }
   }
+  const unknown = unknownFields(raw, Object.keys(perBook));
   return {
+    ...(unknown ? { unknown } : {}),
     version: 1,
     assistant: {
       fix: pick(a.fix, ['on', 'ask', 'off'], d.assistant.fix),
@@ -121,11 +227,17 @@ const normalise = normaliseSettings;
 /**
  * Two devices' settings, field by field: the newer stamp wins each global setting and each book's
  * switch. Equal stamps: a book's switch goes to off (the safe side for the writer's text); a global
- * setting goes by its value's text, so every device picks the same. The result is the same either
- * way round.
+ * setting goes by its value's text, so every device picks the same. A stamp more than a day ahead
+ * of this device's clock counts as now, so it pins nothing. Unknown fields of both are kept. The
+ * result is the same either way round.
  */
-export function mergeSettings(a: Settings, b: Settings): Settings {
+export function mergeSettings(first: Settings, second: Settings): Settings {
+  const now = Date.now();
+  const a = believed(first, now);
+  const b = believed(second, now);
   const out: Settings = structuredClone(a);
+  const unknown = joinUnknown(a.unknown, b.unknown);
+  if (unknown) out.unknown = unknown;
   for (const f of GLOBAL_FIELDS) {
     const ta = time(a.stamps[f]);
     const tb = time(b.stamps[f]);
@@ -160,9 +272,16 @@ export async function loadSettings(): Promise<Settings> {
   }
 }
 
-/** `patch` over `base`; only the fields it changes get a new stamp. */
-function merge(base: Settings, patch: DeepPartial<Settings>): Settings {
-  const now = new Date().toISOString();
+/**
+ * `patch` over `base`; only the fields it changes get a new stamp: the later of now and the stamp
+ * it replaces + 1 ms, so a change made after this device saw another value always wins, whatever
+ * the other device's clock said. Stamps too far ahead to believe are rewritten as now.
+ */
+function merge(stored: Settings, patch: DeepPartial<Settings>): Settings {
+  const clock = Date.now();
+  const base = believed(stored, clock);
+  const after = (stamp: string | undefined) =>
+    new Date(Math.min(Math.max(clock, stamp ? time(stamp) + 1 : 0), 8.64e15)).toISOString();
   const rawBooks: Record<string, unknown> = { ...base.perBook };
   for (const [id, v] of Object.entries(patch.perBook ?? {})) rawBooks[id] = { ...base.perBook[id], ...v };
   const wanted = normalise({
@@ -178,17 +297,19 @@ function merge(base: Settings, patch: DeepPartial<Settings>): Settings {
   for (const f of GLOBAL_FIELDS) {
     if (getField(wanted, f) !== getField(base, f)) {
       setField(next, f, getField(wanted, f));
-      next.stamps[f] = now;
+      next.stamps[f] = after(base.stamps[f]);
       changed = true;
     }
   }
   for (const [id, entry] of Object.entries(wanted.perBook)) {
     if (base.perBook[id]?.assistantOff !== entry.assistantOff) {
-      next.perBook[id] = { assistantOff: entry.assistantOff, updated: now };
+      next.perBook[id] = { assistantOff: entry.assistantOff, updated: after(base.perBook[id]?.updated) };
       changed = true;
     }
   }
-  if (changed) next.updated = now;
+  if (changed) {
+    next.updated = latest([...Object.values(next.stamps), ...Object.values(next.perBook).map((b) => b.updated), base.updated]);
+  }
   return next;
 }
 
@@ -206,7 +327,7 @@ const saveListeners = new Set<(settings: Settings) => void>();
 function serial(next: () => Promise<Settings>, local = false): Promise<Settings> {
   const run = async () => {
     const value = await next();
-    await settingsDb.rows.put({ id: ROW_ID, value });
+    await settingsDb.rows.put({ id: ROW_ID, value: settingsFile(value) });
     useStore.setState({ settings: value, hydrated: true });
     if (local) saveListeners.forEach((listener) => listener(value));
     return value;

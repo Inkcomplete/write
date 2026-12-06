@@ -42,6 +42,7 @@ const PASSKEYS_REMOVED = 'Your passkeys were removed with the old passphrase. Ad
 const PASSPHRASE_CHANGED = 'Passphrase changed.';
 const KEEP_CONFIRM =
   "This replaces the key stored for your other devices with the one on this device. They will ask for this device's passphrase.";
+const KEEP_PASSKEYS = 'Passkeys added on this device will need adding again.';
 const PASSKEY_CANCELLED = 'The passkey was not used. You can use the passphrase instead.';
 const PASSKEY_FAILED = 'That passkey could not open the key. You can use the passphrase instead.';
 const OLD_COPIES =
@@ -318,7 +319,7 @@ function KeepThisDevicesKey() {
     if (busy) return;
     const [passphrase] = takeSecrets(field);
     if (!passphrase) {
-      setError('Enter this device’s passphrase.');
+      setError("Enter this device's passphrase.");
       field.current?.focus();
       return;
     }
@@ -329,7 +330,7 @@ function KeepThisDevicesKey() {
       useSettingsSync.setState({ damaged: false, damagedRotation: null });
       close();
     } catch (err) {
-      if (!(err instanceof WrongPassphraseError)) console.error('Could not keep this device’s key.', (err as Error)?.name);
+      if (!(err instanceof WrongPassphraseError)) console.error("Could not keep this device's key.", (err as Error)?.name);
       setError(err instanceof WrongPassphraseError ? WRONG_PASSPHRASE : (vaultMessage(err) ?? SAVE_FAILED));
       field.current?.focus();
     } finally {
@@ -349,6 +350,7 @@ function KeepThisDevicesKey() {
   return (
     <form className="setting key-form" onSubmit={(e) => void submit(e)}>
       <p>{KEEP_CONFIRM}</p>
+      <p>{KEEP_PASSKEYS}</p>
       <SecretField
         id="keep-passphrase"
         label="This device's passphrase"

@@ -8,7 +8,6 @@ import {
   useSettingsSync,
 } from './settingsSync';
 import {
-  applyRemoteSettings,
   loadSettings,
   normaliseSettings,
   resetSettingsForTests,
@@ -37,7 +36,10 @@ beforeEach(async () => {
   app = drive.appData!;
   useSettingsSync.setState({ notice: null, refused: null });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 const remoteText = async (name: string) => (await app.readAppFile(name))?.text ?? null;
 const remoteJson = async <T>(name: string) => {
@@ -169,21 +171,68 @@ describe('syncSettings: settings.json', () => {
     expect(await remoteJson('settings.json')).toEqual(newer);
   });
 
-  it('a file with fields this version does not know is left alone, and an equal stamp never pulls twice', async () => {
+  it('fields this version does not know are carried through unchanged, and sync goes on', async () => {
     const stamp = '2026-11-01T10:00:00.000Z';
-    await applyRemoteSettings(settingsAt(stamp, 'ask'));
-    const withExtra = { ...normaliseSettings(settingsAt(stamp, 'on')), assistant: { fix: 'on', continue: 'on', notes: 'off', tone: 'warm' }, later: true };
-    await putRemote('settings.json', withExtra);
-    const text = await remoteText('settings.json');
-    const write = vi.spyOn(app, 'writeAppFile');
-    await syncSettings(drive);
+    const fromNewer = {
+      ...normaliseSettings(settingsAt(stamp, 'on')),
+      assistant: { fix: 'on', continue: 'on', notes: 'off', tone: 'warm' },
+      perBook: { book1: { assistantOff: true, updated: stamp, colour: 'red' } },
+      stamps: { ...normaliseSettings(settingsAt(stamp)).stamps, 'assistant.tone': stamp },
+      later: { a: [1, 2] },
+    };
+    await putRemote('settings.json', fromNewer);
+    expect(await syncSettings(drive)).toBe('pulled'); // this device knows none of the extra fields
     const put = vi.spyOn(settingsDb.rows, 'put');
-    expect(await syncSettings(drive)).toBe('same');
+    expect(await syncSettings(drive)).toBe('same'); // an equal stamp never pulls twice
     expect(put).not.toHaveBeenCalled();
     await saveSettings({ models: { deep: 'mine' } });
+    expect(await syncSettings(drive)).toBe('pushed');
+    const after = (await remoteJson('settings.json')) as Record<string, any>;
+    expect(after.models.deep).toBe('mine');
+    expect(after.later).toEqual({ a: [1, 2] });
+    expect(after.assistant.tone).toBe('warm');
+    expect(after.stamps['assistant.tone']).toBe(stamp);
+    expect(after.perBook.book1).toEqual({ assistantOff: true, updated: stamp, colour: 'red' });
+    // The device that wrote them sees this device's change.
+    const mine = await switchTo(fresh);
     await syncSettings(drive);
-    expect(write).not.toHaveBeenCalledWith('settings.json', expect.anything(), expect.anything());
-    expect(await remoteText('settings.json')).toBe(text);
+    expect((await loadSettings()).models.deep).toBe('mine');
+    void mine;
+  });
+
+  it('a device whose clock is an hour fast cannot make a later change on another device lose', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const real = new Date('2026-12-06T10:00:00Z').getTime();
+    vi.setSystemTime(real + 60 * 60_000); // A, an hour fast
+    await saveSettings({ perBook: { book1: { assistantOff: false } }, assistant: { fix: 'on' } });
+    await syncSettings(drive);
+    await switchTo(fresh);
+    vi.setSystemTime(real + 20 * 60_000); // B, right, twenty minutes later
+    await syncSettings(drive);
+    await saveSettings({ perBook: { book1: { assistantOff: true } }, assistant: { fix: 'ask' } });
+    await syncSettings(drive);
+    expect(await loadSettings()).toMatchObject({ perBook: { book1: { assistantOff: true } }, assistant: { fix: 'ask' } });
+    const remote = normaliseSettings(await remoteJson('settings.json'));
+    expect(remote.perBook.book1?.assistantOff).toBe(true);
+    expect(remote.assistant.fix).toBe('ask');
+    vi.useRealTimers();
+  });
+
+  it('a stamp more than a day ahead is taken as now, so it pins nothing', async () => {
+    await saveSettings({ perBook: { book1: { assistantOff: true } } });
+    const forged = {
+      ...normaliseSettings(settingsAt('2026-11-01T10:00:00.000Z')),
+      perBook: { book1: { assistantOff: false, updated: '9999-01-01T00:00:00.000Z' } },
+    };
+    await putRemote('settings.json', forged);
+    await syncSettings(drive);
+    const taken = await loadSettings();
+    expect(Date.parse(taken.perBook.book1!.updated)).toBeLessThan(Date.now() + 1000);
+    await saveSettings({ perBook: { book1: { assistantOff: true } } }); // the writer switches it off again
+    await syncSettings(drive);
+    expect((await loadSettings()).perBook.book1?.assistantOff).toBe(true);
+    expect(await remoteText('settings.json')).not.toContain('9999');
+    expect(normaliseSettings(await remoteJson('settings.json')).perBook.book1?.assistantOff).toBe(true);
   });
 
   it('a remote file in the format before per-field stamps is read, and not rewritten when nothing differs', async () => {
