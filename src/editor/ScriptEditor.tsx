@@ -11,7 +11,7 @@ import {
   blankLineTransaction,
   caretLineType,
   copiedText,
-  deleteLinesTransaction,
+  deleteTransaction,
   docEnding,
   docText,
   enterTransaction,
@@ -22,9 +22,9 @@ import {
   setTypeTransaction,
   settleTransaction,
   shiftEnterTransaction,
-  sliceLines,
   tabTransaction,
   textSlice,
+  typeOverTransaction,
 } from './scriptLines';
 
 /** Said to screen readers of a line the editor keeps exactly as written (type `raw`). */
@@ -39,21 +39,12 @@ export interface ScriptControl {
 const typeName = (type: LineType): string => (type === 'raw' ? KEPT_AS_WRITTEN : TYPE_LABELS[type]);
 
 /**
- * What a screen reader is told after an edit: the new type of the line the caret is in, and the new
- * type of any other line the edit changed (an empty line in a dialogue block ends the block, so the
- * line after it reads as Action). Only edits count; moving the caret says nothing.
+ * What a screen reader is told after an edit: the new type of the line the caret is in, when the
+ * edit changed it. Other lines are not named, so typing is not interrupted by news of lines the
+ * writer is not on. Only edits count; moving the caret says nothing.
  */
 export function typeAnnouncement(before: { types: LineType[]; caret: number }, after: { types: LineType[]; caret: number }): string {
-  const said: string[] = [];
-  if (before.types[before.caret] !== after.types[after.caret]) said.push(typeName(after.types[after.caret]!));
-  if (before.types.length === after.types.length) {
-    after.types.forEach((type, i) => {
-      if (i === after.caret || type === before.types[i]) return;
-      const which = i === after.caret + 1 ? 'Next line' : i === after.caret - 1 ? 'Previous line' : `Line ${i + 1}`;
-      said.push(`${which} is now ${typeName(type)}`);
-    });
-  }
-  return said.join('. ');
+  return before.types[before.caret] === after.types[after.caret] ? '' : typeName(after.types[after.caret]!);
 }
 
 /** The script's top node: its lines, and what comes before the first and after the last (scriptLines.ts). */
@@ -78,6 +69,8 @@ const Line = Node.create({
       lineType: { default: 'action', rendered: false },
       gap: { default: null, rendered: false },
       origin: { default: null, rendered: false },
+      chosen: { default: null, rendered: false },
+      written: { default: null, rendered: false },
     };
   },
   parseHTML() {
@@ -95,6 +88,9 @@ const Line = Node.create({
 
 const scriptKey = new PluginKey('scriptLines');
 
+/** Keys that are only held down with another (Shift before Shift+Tab): they neither disarm nor do anything. */
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn', 'OS']);
+
 /**
  * Tab, Shift+Tab, Enter, Shift+Enter, Backspace and Delete as Task 3 and F19 say; paste read as
  * Fountain; settle after every change. Escape then Tab leaves the editor (Tab is the browser's own
@@ -108,11 +104,17 @@ const ScriptKeys = Extension.create({
     return [
       new Plugin({
         key: scriptKey,
-        appendTransaction: (transactions, _old, state) =>
-          transactions.some((t) => t.docChanged) ? settleTransaction(state) : null,
+        appendTransaction: (transactions, _old, state) => {
+          if (!transactions.some((t) => t.docChanged)) return null;
+          // TipTap's clearDocument resets a script that shows no text after an edit over the whole
+          // document to default attributes, which would drop the bytes of a line that is only a
+          // forcing mark (`@`); the editor clears the whole text itself (clearSelection).
+          const tr = settleTransaction(state) ?? (state.doc.textContent === '' ? state.tr : null);
+          return tr?.setMeta('preventClearDocument', true) ?? null;
+        },
         props: {
           handleKeyDown(view, event) {
-            if (event.isComposing) return false;
+            if (event.isComposing || MODIFIER_KEYS.has(event.key)) return false;
             const leave = leaving;
             leaving = false;
             if (event.key === 'Escape') {
@@ -127,21 +129,40 @@ const ScriptKeys = Extension.create({
             if (event.key === 'Tab') return leave ? false : run(tabTransaction(view.state, event.shiftKey));
             if (event.key === 'Enter') return run(event.shiftKey ? shiftEnterTransaction(view.state) : enterTransaction(view.state));
             if (event.key === 'Backspace' || event.key === 'Delete') {
-              const tr = deleteLinesTransaction(view.state) ?? blankLineTransaction(view.state, event.key === 'Delete');
+              const tr = deleteTransaction(view.state) ?? blankLineTransaction(view.state, event.key === 'Delete');
               return tr ? run(tr) : false;
             }
             return false;
+          },
+          handleTextInput(view, from, to, text) {
+            const sel = view.state.selection;
+            if (sel.from !== from || sel.to !== to) return false;
+            const tr = typeOverTransaction(view.state, text);
+            if (tr) view.dispatch(tr);
+            return !!tr;
           },
           handleDOMEvents: {
             blur() {
               leaving = false;
               return false;
             },
+            cut(view, event) {
+              // Cutting whole lines takes them out as Backspace does (the last line keeps its type).
+              const tr = deleteTransaction(view.state);
+              const data = (event as ClipboardEvent).clipboardData;
+              if (!tr || !data) return false;
+              const slice = view.state.selection.content();
+              event.preventDefault();
+              data.clearData();
+              data.setData('text/html', view.serializeForClipboard(slice).dom.innerHTML);
+              data.setData('text/plain', copiedText(slice));
+              view.dispatch(tr.setMeta('uiEvent', 'cut'));
+              return true;
+            },
           },
           handlePaste(view, event, slice) {
-            const text = event.clipboardData?.getData('text/plain');
-            const pasted = text ? pastedLines(text, docEnding(view.state.doc)) : { lines: sliceLines(slice), endsWithBreak: false };
-            view.dispatch(insertLines(view.state, pasted));
+            const text = event.clipboardData?.getData('text/plain') || copiedText(slice);
+            view.dispatch(insertLines(view.state, pastedLines(text, docEnding(view.state.doc))));
             return true;
           },
           clipboardTextSerializer: (slice) => copiedText(slice),

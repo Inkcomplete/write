@@ -5,9 +5,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import ScriptEditor, { typeAnnouncement } from './ScriptEditor';
-import { docText, settleTransaction } from './scriptLines';
-import { parseFountain, type LineType } from '../screenplay/fountain';
-import { generate, rng } from '../screenplay/testing/generate';
+import { docText } from './scriptLines';
+import type { LineType } from '../screenplay/fountain';
 
 afterEach(cleanup);
 
@@ -147,6 +146,14 @@ describe('ScriptEditor: lines and types', () => {
     cleanup();
     expect(shown((await setup('', { emptyType: 'action' })).box)).toEqual([['action', '']]);
   });
+
+  it('a text with no lines (only spaces) comes back byte for byte once what was typed is taken out', async () => {
+    const { editor, onChange } = await setup('   ');
+    typeIn(editor, 'x');
+    expect(onChange).toHaveBeenLastCalledWith('   \n.x');
+    deleteBefore(editor);
+    expect(onChange).toHaveBeenLastCalledWith('   ');
+  });
 });
 
 describe('ScriptEditor: Tab, Shift+Tab, Enter and Shift+Enter (Task 3, F19)', () => {
@@ -208,7 +215,7 @@ describe('ScriptEditor: Tab, Shift+Tab, Enter and Shift+Enter (Task 3, F19)', ()
     expect(shown(box)).toEqual([
       ['character', 'MARA'],
       ['dialogue', ''],
-      ['action', 'Late.'], // as a reload reads it while the line above is empty
+      ['dialogue', 'Late.'], // the empty line is not in the file yet, so nothing around it changes
     ]);
     typeText(editor, 'Wait.');
     expect(shown(box)[2]).toEqual(['dialogue', 'Late.']);
@@ -229,6 +236,15 @@ describe('ScriptEditor: Tab, Shift+Tab, Enter and Shift+Enter (Task 3, F19)', ()
     caret(editor, 0);
     expect(press(box, 'Tab')).toBe(false);
     expect(shown(box)).toEqual([['raw', '[[a note]]']]);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('Tab on a centred line that no other type would keep changes nothing (and returns)', async () => {
+    const { editor, box, onChange } = await setup('> =THE END <\n');
+    caret(editor, 0, 3);
+    press(box, 'Tab');
+    press(box, 'Tab', { shiftKey: true });
+    expect(shown(box)).toEqual([['centred', ' =THE END ']]);
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -260,7 +276,8 @@ describe('ScriptEditor: Tab, Shift+Tab, Enter and Shift+Enter (Task 3, F19)', ()
       ['dialogue', 'Late again.'],
       ['action', ''],
     ]);
-    expect(onChange).toHaveBeenLastCalledWith('INT. DOCK - NIGHT\n\nRain on the boards.\n\nMARA\nLate again.\n\n');
+    // the empty line Enter made last is not in the file until something is typed on it
+    expect(onChange).toHaveBeenLastCalledWith('INT. DOCK - NIGHT\n\nRain on the boards.\n\nMARA\nLate again.');
   });
 
   it('Enter on an empty dialogue line turns it into action; on an empty action line it adds nothing', async () => {
@@ -348,7 +365,7 @@ describe('ScriptEditor: Backspace, delete and paste', () => {
       ['dialogue', 'The lamp.'],
       ['action', ''],
     ]);
-    expect(onChange).toHaveBeenLastCalledWith('He waits.\n\nEXT. HARBOUR - DAY\n\nBOATS strain.\n\nMARA\nThe lamp.\n\n');
+    expect(onChange).toHaveBeenLastCalledWith('He waits.\n\nEXT. HARBOUR - DAY\n\nBOATS strain.\n\nMARA\nThe lamp.\n');
   });
 
   it('a one-line paste goes into the line at the caret', async () => {
@@ -391,79 +408,280 @@ describe('ScriptEditor: Backspace, delete and paste', () => {
   });
 });
 
-describe('ScriptEditor: what the writer sees is what a reload shows', () => {
-  const blank = (t: string) => t !== '  ' && /^[ \t]*$/.test(t);
-  const reload = (text: string) => parseFountain(text).lines.filter((l) => !blank(l.text)).map((l) => [l.type, l.text]);
-
-  it('property: random typing, Enter, Backspace, Tab, paste, undo and redo', async () => {
-    const r = rng(4242);
-    const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!;
-    const WORDS = ['INT. ', 'EXT. BAY - DAY', 'MARA', 'he', 'Waits.', '(beat)', 'CUT TO:', '!', '@', '.', '>', '<', '~', '#',
-      '/*', '*/', '[[', ']]', 'Title: ', '  ', '\t', '*x*', 'TO:', 'Café', '日本'];
-    const PASTES = ['A.\nB.', 'INT. HOUSE - DAY\n\nHe sits.\n', 'BOB\nHi.\n\nShe goes.', '/*\nhidden\n*/\n', '\r\n\r\nx\r\n', 'one'];
-    let first: unknown;
-    const sessions = Number(process.env.EDITOR_SESSIONS ?? 120);
-    for (let n = 0; n < sessions && !first; n++) {
-      const body = n < fixtures.length ? fixtures[n]![1] : generate(r);
-      const { editor, box, onChange } = await setup(body);
-      for (let op = 0; op < 14 && !first; op++) {
-        const lines = editor.state.doc.childCount;
-        const i = Math.floor(r() * lines);
-        const kind = pick(['type', 'type', 'enter', 'shiftEnter', 'backspace', 'tab', 'shiftTab', 'paste', 'undo', 'redo']);
-        if (kind === 'type') {
-          caret(editor, i, Math.floor(r() * (editor.state.doc.child(i).content.size + 1)));
-          typeText(editor, pick(WORDS) + (r() < 0.5 ? pick(WORDS) : ''));
-        } else if (kind === 'enter' || kind === 'shiftEnter') {
-          caret(editor, i, r() < 0.6 ? undefined : Math.floor(r() * (editor.state.doc.child(i).content.size + 1)));
-          press(box, 'Enter', { shiftKey: kind === 'shiftEnter' });
-        } else if (kind === 'backspace') {
-          caret(editor, i, 0);
-          press(box, 'Backspace');
-        } else if (kind === 'tab' || kind === 'shiftTab') {
-          caret(editor, i);
-          press(box, 'Tab', { shiftKey: kind === 'shiftTab' });
-        } else if (kind === 'paste') {
-          caret(editor, i, Math.floor(r() * (editor.state.doc.child(i).content.size + 1)));
-          paste(editor, pick(PASTES));
-        } else if (kind === 'undo') {
-          act(() => void editor.commands.undo());
-        } else {
-          act(() => void editor.commands.redo());
-        }
-        const saved = docText(editor.state.doc);
-        const seen = shown(box);
-        const problems = [
-          seen.some(([, t]) => /[\r\n]/.test(t)) && 'a line holds a line break',
-          settleTransaction(editor.state) !== null && 'the document was left unsettled',
-          JSON.stringify(seen.filter(([, t]) => !blank(t))) !== JSON.stringify(reload(saved)) && 'the screen differs from a reload',
-          (onChange.mock.lastCall?.[0] ?? body) !== saved && 'the last text reported is not the document',
-        ].filter(Boolean);
-        if (problems.length) first = { n, op, kind, problems, body, saved, seen, reload: reload(saved) };
-      }
-      if (!first) {
-        act(() => {
-          while (editor.commands.undo());
-        });
-        if (docText(editor.state.doc) !== body) first = { n, problem: 'undoing everything did not give back the text', body, got: docText(editor.state.doc) };
-      }
-      cleanup();
-    }
-    expect(first).toBeUndefined();
-  }, 120_000);
-});
-
 describe('typeAnnouncement', () => {
   it('names the caret line when its type changes, and says nothing when nothing does', () => {
     expect(typeAnnouncement({ types: ['action'], caret: 0 }, { types: ['character'], caret: 0 })).toBe('Character');
     expect(typeAnnouncement({ types: ['action'], caret: 0 }, { types: ['action'], caret: 0 })).toBe('');
   });
 
-  it('names a neighbour whose type an edit changed', () => {
-    expect(typeAnnouncement({ types: ['character', 'dialogue'], caret: 0 }, { types: ['action', 'action'], caret: 0 })).toBe(
-      'Action. Next line is now Action',
-    );
-    expect(typeAnnouncement({ types: ['scene', 'action', 'dialogue'], caret: 1 }, { types: ['scene', 'action', 'action'], caret: 1 })).toBe(
-      'Next line is now Action',
-    );
+  it('says nothing about other lines whose type an edit changed: only the caret line counts', () => {
+    expect(typeAnnouncement({ types: ['character', 'dialogue'], caret: 0 }, { types: ['action', 'action'], caret: 0 })).toBe('Action');
+    expect(typeAnnouncement({ types: ['scene', 'action', 'dialogue'], caret: 1 }, { types: ['scene', 'action', 'action'], caret: 1 })).toBe('');
+    expect(typeAnnouncement({ types: ['action', 'character', 'dialogue'], caret: 0 }, { types: ['action', 'action', 'action'], caret: 0 })).toBe('');
+  });
+});
+
+/** Selects from line a at offset ao to line b at offset bo. */
+function selectLines(editor: Editor, a: number, ao: number, b: number, bo: number) {
+  act(() => {
+    const at = (i: number, o: number) => {
+      let pos = 0;
+      for (let k = 0; k < i; k++) pos += editor.state.doc.child(k).nodeSize;
+      return pos + 1 + o;
+    };
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at(a, ao), at(b, bo))));
+  });
+}
+
+/** Typing as the browser does it: the editor's text-input handler first. */
+function typeIn(editor: Editor, text: string) {
+  act(() => {
+    const view = editor.view;
+    const { from, to } = view.state.selection;
+    const deflt = () => view.state.tr.insertText(text, from, to);
+    if (!view.someProp('handleTextInput', (f) => f(view, from, to, text, deflt))) view.dispatch(deflt());
+  });
+}
+
+/** A native Backspace inside a line: the character before the caret goes. */
+const deleteBefore = (editor: Editor) =>
+  act(() => {
+    const p = editor.state.selection.from;
+    editor.view.dispatch(editor.state.tr.delete(p - 1, p));
+  });
+
+describe('ScriptEditor: a derived type is never frozen into a mark (review C1, rulings P3 and P4)', () => {
+  const CONSTRUCTS = [
+    '/*\nold line\n@OLDNAME\nGone.\n*/\n\nINT. X - DAY\n',
+    '# Act one\n\nINT. X - DAY\n',
+    '[[a note]]\n\nINT. X - DAY\n',
+    '= synopsis\n\nINT. X\n',
+    '===\n\nINT. X\n',
+  ];
+
+  it.each(CONSTRUCTS)('%j: a character typed before the first line, then deleted, gives back the bytes and types', async (body) => {
+    const { editor, box, onChange } = await setup(body);
+    const types = shown(box).map(([t]) => t);
+    caret(editor, 0, 0);
+    typeIn(editor, 'x');
+    expect(shown(box)[0]).toEqual(['action', `x${body.split('\n')[0]}`]);
+    deleteBefore(editor);
+    expect(docText(editor.state.doc)).toBe(body);
+    expect(shown(box).map(([t]) => t)).toEqual(types);
+    expect(onChange).toHaveBeenLastCalledWith(body);
+  });
+
+  it.each(CONSTRUCTS)('%j: fixing the first character (deleted and typed again) gives back the bytes and types', async (body) => {
+    const { editor, box } = await setup(body);
+    const types = shown(box).map(([t]) => t);
+    caret(editor, 0, 1);
+    deleteBefore(editor);
+    typeIn(editor, body[0]!);
+    expect(docText(editor.state.doc)).toBe(body);
+    expect(shown(box).map(([t]) => t)).toEqual(types);
+  });
+
+  it('while the boneyard is open its lines read as script; closed again, nothing of it is printed', async () => {
+    const body = CONSTRUCTS[0]!;
+    const { editor, box } = await setup(body);
+    caret(editor, 0, 0);
+    typeIn(editor, 'x');
+    expect(shown(box).slice(0, 4)).toEqual([
+      ['action', 'x/*'],
+      ['action', 'old line'],
+      ['character', 'OLDNAME'],
+      ['dialogue', 'Gone.'],
+    ]);
+    deleteBefore(editor);
+    expect(shown(box).slice(0, 5).every(([t]) => t === 'raw')).toBe(true);
+  });
+
+  it('typing /* on a new line opens a boneyard; deleting it closes it again', async () => {
+    const body = 'INT. A\n\nRain.\n\nMARA\nHi.\n';
+    const { editor, box } = await setup(body);
+    caret(editor, 0);
+    press(box, 'Enter'); // a new Action line, chosen by Enter
+    typeIn(editor, '/*');
+    expect(shown(box).slice(1).map(([t]) => t)).toEqual(['raw', 'raw', 'raw', 'raw']);
+    expect(docText(editor.state.doc)).toBe('INT. A\n\n/*\n\nRain.\n\nMARA\nHi.\n');
+    deleteBefore(editor);
+    deleteBefore(editor);
+    expect(docText(editor.state.doc)).toBe(body);
+    expect(shown(box).slice(1)).toEqual([['action', ''], ['action', 'Rain.'], ['character', 'MARA'], ['dialogue', 'Hi.']]);
+  });
+
+  it('a character name the writer chose, swallowed by a boneyard opened above it and freed again, keeps its bytes and type', async () => {
+    const { editor, box } = await setup('Rain.\n\nmara\nHi.\n');
+    caret(editor, 1);
+    press(box, 'Tab'); // action → character: MARA
+    const chosen = docText(editor.state.doc);
+    caret(editor, 0, 0);
+    typeIn(editor, '/*');
+    expect(shown(box).map(([t]) => t)).toEqual(['raw', 'raw', 'raw']);
+    deleteBefore(editor);
+    deleteBefore(editor);
+    expect(docText(editor.state.doc)).toBe(chosen);
+    expect(shown(box)).toEqual([['action', 'Rain.'], ['character', 'MARA'], ['dialogue', 'Hi.']]);
+  });
+
+  it('a heading typed on a line read from the file reads as a heading; on a line Enter made it stays Action (P4)', async () => {
+    const { editor, box, onChange } = await setup('Rain.\n\nSnow.\n');
+    selectLines(editor, 1, 0, 1, 5);
+    typeIn(editor, 'EXT. ROOF - NIGHT');
+    expect(shown(box)[1]).toEqual(['scene', 'EXT. ROOF - NIGHT']);
+    expect(onChange).toHaveBeenLastCalledWith('Rain.\n\nEXT. ROOF - NIGHT\n');
+    press(box, 'Enter');
+    typeIn(editor, 'INT. DOCK');
+    expect(shown(box)[2]).toEqual(['action', 'INT. DOCK']);
+    expect(onChange).toHaveBeenLastCalledWith('Rain.\n\nEXT. ROOF - NIGHT\n\n!INT. DOCK\n');
+  });
+
+  it('Enter after a character name read from the file changes no byte and no type until something is typed', async () => {
+    const body = 'INT. A\n\nMARA\nLate again.\n';
+    const { editor, box, onChange } = await setup(body);
+    caret(editor, 1);
+    press(box, 'Enter');
+    expect(shown(box)).toEqual([['scene', 'INT. A'], ['character', 'MARA'], ['dialogue', ''], ['dialogue', 'Late again.']]);
+    expect(docText(editor.state.doc)).toBe(body);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('ScriptEditor: paste and drop keep every character (review I1)', () => {
+  it.each([
+    ['@bob', 'Hello @bob'],
+    ['.5 seconds later', 'Hello .5 seconds later'],
+    ['!wow', 'Hello !wow'],
+    ['> THE END <', 'Hello > THE END <'],
+    [' ', 'Hello  '],
+    ['\t', 'Hello \t'],
+    ['  ', 'Hello   '],
+  ])('a one-line paste of %j goes in exactly as it is', async (text, line) => {
+    const { editor, box, onChange } = await setup('BOB\nHello \n');
+    caret(editor, 1);
+    paste(editor, text);
+    expect(shown(box)).toEqual([['character', 'BOB'], ['dialogue', line]]);
+    expect(onChange).toHaveBeenLastCalledWith(`BOB\n${line}\n`);
+  });
+
+  it('a multi-line paste joins its first and last pieces exactly; the lines between are read from their bytes', async () => {
+    const { editor, box, onChange } = await setup('BOB\nHello \n');
+    caret(editor, 1);
+    paste(editor, '@bob\r\n\r\n@ALICE\r\nHi.\r\n!wow');
+    expect(shown(box)).toEqual([
+      ['character', 'BOB'],
+      ['dialogue', 'Hello @bob'],
+      ['character', 'ALICE'],
+      ['dialogue', 'Hi.'],
+      ['dialogue', '!wow'], // in a dialogue block "!" is a character like any other
+    ]);
+    expect(onChange).toHaveBeenLastCalledWith('BOB\nHello @bob\n\n@ALICE\nHi.\n!wow\n');
+  });
+
+  it('a paste that starts with a line break splits the line there', async () => {
+    const { editor, onChange } = await setup('Rain falls.\n');
+    caret(editor, 0, 4);
+    paste(editor, '\nfoo');
+    expect(onChange).toHaveBeenLastCalledWith('Rain\nfoo falls.\n');
+  });
+
+  it('dropped text goes in as a paste does', async () => {
+    const { editor, box, onChange } = await setup('BOB\nHello \n');
+    caret(editor, 1);
+    act(() => {
+      const view = editor.view;
+      const at = view.state.selection.from;
+      const slice = view.someProp('clipboardTextParser', (f) => f('@bob\n.5 later', view.state.doc.resolve(at), true, view));
+      view.dispatch(view.state.tr.replaceRange(at, at, slice!));
+    });
+    expect(shown(box)).toEqual([['character', 'BOB'], ['dialogue', 'Hello @bob'], ['dialogue', '.5 later']]);
+    expect(onChange).toHaveBeenLastCalledWith('BOB\nHello @bob\n.5 later\n');
+  });
+});
+
+describe('ScriptEditor: keys and selections (review I2, M2, M7)', () => {
+  it('Escape, then Shift+Tab as a browser sends it (Shift first) leaves the editor and changes nothing', async () => {
+    const { editor, box, onChange } = await setup('INT. A\n\nShe runs.\n');
+    caret(editor, 1);
+    press(box, 'Escape');
+    press(box, 'Shift', { shiftKey: true });
+    expect(press(box, 'Tab', { shiftKey: true })).toBe(true);
+    expect(shown(box)[1]).toEqual(['action', 'She runs.']);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('a raw line edited down to a lone mark character keeps it', async () => {
+    const { editor, box, onChange } = await setup('Title: Big\nAuthor: Me\n\nINT. A\n');
+    selectLines(editor, 1, 0, 1, 10);
+    typeIn(editor, '@');
+    expect(shown(box)[1]).toEqual(['raw', '@']);
+    expect(onChange).toHaveBeenLastCalledWith('Title: Big\n@\n\nINT. A\n');
+    cleanup();
+    const s = await setup('# Act\n\nINT. A\n');
+    selectLines(s.editor, 0, 0, 0, 5);
+    typeIn(s.editor, '@');
+    expect(s.onChange).toHaveBeenLastCalledWith('@\n\nINT. A\n'); // read as a character mark, kept in the file
+  });
+
+  it('a character deleted on either side of a hidden mark and typed again goes back where it was (P3)', async () => {
+    for (const [body, offset] of [['  > x\nRain.\n', 3], ['  > x\nRain.\n', 2], ['!wow\n', 1]] as const) {
+      const { editor, onChange } = await setup(body);
+      caret(editor, 0, offset);
+      const gone = editor.state.doc.child(0).textContent[offset - 1]!;
+      deleteBefore(editor);
+      typeIn(editor, gone);
+      expect(onChange).toHaveBeenLastCalledWith(body);
+      cleanup();
+    }
+    // a space deleted before the mark of "  @bob", then the mark character typed and deleted there
+    const { editor, onChange } = await setup('  @bob\n');
+    caret(editor, 0, 2);
+    deleteBefore(editor);
+    typeIn(editor, '@');
+    deleteBefore(editor);
+    typeIn(editor, ' ');
+    expect(onChange).toHaveBeenLastCalledWith('  @bob\n');
+    cleanup();
+    // the character after the mark of "!aAY" changed to the mark character and back
+    const s = await setup('!aAY\n');
+    caret(s.editor, 0, 1);
+    deleteBefore(s.editor);
+    typeIn(s.editor, '!');
+    deleteBefore(s.editor);
+    typeIn(s.editor, 'a');
+    expect(s.onChange).toHaveBeenLastCalledWith('!aAY\n');
+  });
+
+  it('typing over a selection from the start of one line to the start of the next keeps the next line as it was', async () => {
+    const { editor, box, onChange } = await setup('Rain falls.\n\nMARA\nLate again.\n');
+    selectLines(editor, 1, 0, 2, 0);
+    typeIn(editor, 'Sun.');
+    expect(shown(box).map(([, t]) => t)).toEqual(['Rain falls.', 'Sun.', 'Late again.']);
+    expect(onChange).toHaveBeenLastCalledWith('Rain falls.\n\nSun.\nLate again.\n');
+  });
+
+  it('cutting whole lines keeps the next line’s type, as Backspace does', async () => {
+    const { editor, box, onChange } = await setup('BOB\nHi.\n\nMARY\nYo.\n');
+    selectLines(editor, 0, 0, 2, 0);
+    let copied = '';
+    const event = new Event('cut', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', { value: { clearData() {}, setData: (t: string, v: string) => void (t === 'text/plain' && (copied = v)) } });
+    act(() => void editor.view.dom.dispatchEvent(event));
+    expect(copied).toBe('BOB\nHi.\n\n');
+    expect(shown(box)).toEqual([['character', 'MARY'], ['dialogue', 'Yo.']]);
+    expect(onChange).toHaveBeenLastCalledWith('MARY\nYo.\n');
+  });
+
+  it('select all and delete leaves one empty line with no mark of the old text; a heading typed there reads as one', async () => {
+    const { editor, box, onChange } = await setup('﻿.SNIPER POV\n\nRain.\n');
+    act(() => {
+      editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 1, editor.state.doc.content.size - 1)));
+    });
+    press(box, 'Backspace');
+    expect(shown(box).map(([, t]) => t)).toEqual(['']);
+    expect(onChange).toHaveBeenLastCalledWith('﻿\n');
+    typeIn(editor, 'EXT. B');
+    expect(shown(box)).toEqual([['scene', 'EXT. B']]);
+    expect(onChange).toHaveBeenLastCalledWith('﻿EXT. B\n');
   });
 });

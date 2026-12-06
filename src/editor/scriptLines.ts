@@ -5,9 +5,14 @@
 // The document is a list of `line` nodes, one per Fountain line (src/screenplay/fountain.ts):
 // - `lineType` is the line's type, as a reload of the saved text would read it;
 // - `gap` is the blank-line run before it (the model's gaps[i]); null until filled in from F19;
-// - `origin` is the line as the file had it when it was opened (type, text, exact source, forcing
-//   mark). While the line still has that type and text its source is written again, so an
-//   untouched line keeps its bytes; a line typed in the editor has none.
+// - `chosen` is the type the writer chose for the line (Tab, Shift+Tab, the Line type picker, or the
+//   type Enter gives a new line), or null when the line's type is derived: what Fountain reads from
+//   its bytes (ruling P4). Only a chosen type may cause a forcing mark to be written;
+// - `origin` is the line as it was last read (type, text, exact source, forcing mark): when the file
+//   was opened, then after every edit. A derived line is its bytes: it writes its origin's source
+//   with the writer's edits to the text applied, the forcing mark (if any) staying where it stood,
+//   and is read again for what it says. So a derived type is never frozen into a mark, and an edit
+//   undone by hand (a character typed then deleted) gives back the exact bytes (ruling P3).
 // The doc's own attributes keep what comes before the first line (`lead`: a byte order mark, leading
 // blank lines) and after the last (`trail`).
 //
@@ -16,6 +21,7 @@
 import { Fragment, Slice, type Node as PMNode, type Schema } from '@tiptap/pm/model';
 import { TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import {
+  deleteLine,
   parseFountain,
   serialiseFountain,
   settle,
@@ -30,12 +36,29 @@ export interface LineOrigin {
   text: string;
   source?: string;
   forced?: boolean;
+  /**
+   * The forcing mark showed as text until this reading (an edit made the line read as forced):
+   * the writer saw it, so what they type just before where it stood goes before it.
+   */
+  shown?: boolean;
+  /**
+   * The edit that made this reading changed the text just after the mark: what the writer types
+   * at the mark's place again goes after it (spaces too), so retyping a deleted character puts it back.
+   */
+  after?: boolean;
 }
 
 export interface LineAttrs {
   lineType: LineType;
   gap: string | null;
   origin: LineOrigin | null;
+  /** The type the writer chose, or null when the type is what Fountain reads from the bytes. */
+  chosen: LineType | null;
+  /**
+   * A chosen line's text and the bytes it was last written as outside any construct: what it keeps
+   * when a construct opened above swallows it, so closing the construct gives back those bytes.
+   */
+  written: { text: string; bytes: string } | null;
 }
 
 const EOL = /\r\n|\r|\n/;
@@ -45,18 +68,37 @@ const endings = (gap: string) => gap.match(EOLS)?.length ?? 0;
 /** The gap without its last blank line (as removeBlankLine in fountain.ts). */
 const lessOneBlank = (gap: string) => gap.replace(/[ \t]*(?:\r\n|\r|\n)$/, '');
 
-/** The ProseMirror JSON for a Fountain text. An empty text is one empty line of `emptyType`. */
+/**
+ * The ProseMirror JSON for a Fountain text. Every line read from the file is derived. An empty text is
+ * one empty line of `emptyType`, chosen, as a new line Enter makes: the file has no line yet.
+ */
 export function scriptContent(body: string, emptyType: LineType) {
   const s = parseFountain(body);
   if (s.lines.length === 0) {
-    return { type: 'doc', attrs: { lead: s.gaps[0] ?? '', trail: '' }, content: [lineJSON({ lineType: emptyType, gap: null, origin: null }, '')] };
+    return {
+      type: 'doc',
+      attrs: { lead: s.gaps[0] ?? '', trail: '' },
+      content: [lineJSON({ lineType: emptyType, gap: null, origin: null, chosen: emptyType, written: null }, '')],
+    };
   }
   return {
     type: 'doc',
     attrs: { lead: s.gaps[0]!, trail: s.gaps[s.lines.length]! },
-    content: s.lines.map((l, i) => lineJSON({ lineType: l.type, gap: i === 0 ? null : s.gaps[i]!, origin: originOf(l) }, l.text)),
+    content: s.lines.map((l, i) => lineJSON({ lineType: l.type, gap: i === 0 ? null : s.gaps[i]!, origin: originOf(l), chosen: null, written: null }, l.text)),
   };
 }
+
+/** A new line whose type is read from its bytes (pasted lines, the rest of a line a line break split). */
+const derivedAttrs = (gap: string | null, origin: LineOrigin | null = null, lineType: LineType = 'action'): LineAttrs => ({
+  lineType,
+  gap,
+  origin,
+  chosen: null,
+  written: null,
+});
+
+/** A new line of the type the writer's key gave it (Enter, Shift+Enter). */
+const chosenAttrs = (type: LineType, gap: string | null): LineAttrs => ({ lineType: type, gap, origin: null, chosen: type, written: null });
 
 function originOf(l: ScriptLine): LineOrigin {
   const o: LineOrigin = { type: l.type, text: l.text };
@@ -81,31 +123,97 @@ export function docEnding(doc: PMNode): string {
   return '\n';
 }
 
-/** A line of the model from a node: the file's source and mark only while they still fit (editText, retype). */
+/** Where two texts start and stop differing: the common head, and where the changed part ends in `a`. */
+function changed(a: string, b: string): { head: number; endA: number } {
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  let tail = 0;
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  return { head, endA: a.length - tail };
+}
+
+/**
+ * The bytes of a derived line: its origin's source with the edits to its text since then applied.
+ * The forcing mark it was read with stays where it stood (a centred line keeps its `>` and `<` and
+ * the spaces outside them); it is never added, so the line is simply read again for what it says.
+ */
+export function derivedBytes(origin: LineOrigin | null, text: string): string {
+  if (!origin) return text;
+  const source = origin.source ?? origin.text;
+  if (origin.text === text) return source;
+  if (!origin.forced) return text;
+  if (origin.type === 'centred') {
+    const lead = /^[ \t]*/.exec(source)![0];
+    const trail = /[ \t]*$/.exec(source)![0];
+    return `${lead}>${text}<${trail}`;
+  }
+  // One mark character, at index `at` of the text it was read with: source = text[..at] + mark + text[at..].
+  let at = 0;
+  while (at < origin.text.length && source[at] === origin.text[at]) at++;
+  const mark = source[at] ?? '';
+  const { head, endA } = changed(origin.text, text);
+  const inserted = text.slice(head, text.length - (origin.text.length - endA));
+  if (head < at) at = endA <= at ? at + text.length - origin.text.length : head;
+  // Put in just before the mark: after it (the line stays forced, as editText keeps it), except
+  // spaces, which are more of the leading spaces it follows, and text where the writer saw the mark.
+  else if (head === at && endA === head && !origin.after && (origin.shown || /^[ \t]+$/.test(inserted))) at += inserted.length;
+  return text.slice(0, at) + mark + text.slice(at);
+}
+
+/** Whether a text read on its own line is a construct Fountain keeps as written (boneyard, note, section, synopsis...). */
+const readsAsRaw = (text: string) => parseFountain('\n' + text).lines[0]?.type === 'raw';
+
+/**
+ * A line of the model from a node. A derived line is its bytes, written as they are and read again
+ * (to the serialiser it is raw text). A chosen line is its type and text, written with a forcing
+ * mark where Fountain needs one, its file source kept while it still has that type and text; but a
+ * chosen line whose text is a construct (`/*`, `[[`, `#`, `=`...) is written as typed, so typing a
+ * construct opens it, as Fountain says (ruling P4).
+ */
 function modelLine(attrs: LineAttrs, text: string): ScriptLine {
-  const { lineType: type, origin } = attrs;
-  if (!origin || origin.type !== type) return { type, text };
-  if (origin.text !== text) return origin.forced ? { type, text, forced: true } : { type, text };
-  const line: ScriptLine = { type, text };
+  const { chosen, origin } = attrs;
+  if (chosen === null) return { type: 'raw', text: derivedBytes(origin, text) };
+  if (readsAsRaw(text)) return { type: 'raw', text };
+  if (!origin || origin.type !== chosen) return { type: chosen, text };
+  if (origin.text !== text) return origin.forced ? { type: chosen, text, forced: true } : { type: chosen, text };
+  const line: ScriptLine = { type: chosen, text };
   if (origin.source !== undefined) line.source = origin.source;
   if (origin.forced) line.forced = true;
   return line;
 }
 
-/** The Fountain model of the document. */
-export function docScript(doc: PMNode): Script {
+/**
+ * The Fountain model of the document, and for each of its lines the index of the document line it
+ * comes from. An empty line (the one being started; no bytes at all) is not in the file yet: the file reads as if
+ * it were deleted (deleteLine: the gap with more blank lines stays), so pressing Enter changes no
+ * byte and no neighbour's type until something is typed on the new line.
+ */
+function docModel(doc: PMNode): { script: Script; from: number[] } {
   const ending = docEnding(doc);
   const lines: ScriptLine[] = [];
   const gaps: string[] = [doc.attrs.lead as string];
+  const empty: number[] = [];
   let prev: LineType = 'action';
   doc.forEach((node, _offset, i) => {
     const attrs = node.attrs as LineAttrs;
-    lines.push(modelLine(attrs, node.textContent));
+    const line = modelLine(attrs, node.textContent);
+    lines.push(line);
     if (i > 0) gaps.push(attrs.gap ?? newLineGap(prev, attrs.lineType, ending));
+    if (line.text === '') empty.push(i);
     prev = attrs.lineType;
   });
   gaps.push(doc.attrs.trail as string);
-  return { lines, gaps };
+  let script: Script = { lines, gaps };
+  for (let k = empty.length - 1; k >= 0; k--) script = deleteLine(script, empty[k]!);
+  // No line writes anything: the file is only what comes before the first line and after the last.
+  if (script.lines.length === 0) script = { lines: [], gaps: [`${doc.attrs.lead as string}${doc.attrs.trail as string}`] };
+  const skip = new Set(empty);
+  return { script, from: lines.map((_, i) => i).filter((i) => !skip.has(i)) };
+}
+
+/** The Fountain model of the document (empty lines left out, see docModel). */
+export function docScript(doc: PMNode): Script {
+  return docModel(doc).script;
 }
 
 /** The text the document saves as. */
@@ -113,11 +221,27 @@ export function docText(doc: PMNode): string {
   return serialiseFountain(docScript(doc));
 }
 
-/** Each line's type and text as a reload of the document's saved text would read them. */
+/** Each document line's bytes as saved, or null for a line that writes none (empty or blank). */
+export function savedLines(doc: PMNode): (string | null)[] {
+  const { script, from } = docModel(doc);
+  const settled = settle(script).lines;
+  const out: (string | null)[] = Array.from({ length: doc.childCount }, () => null);
+  from.forEach((d, k) => (out[d] = settled[k]?.source ?? null));
+  return out;
+}
+
+/**
+ * Each document line's type and text as a reload of the saved text would read them; a line that
+ * writes nothing (empty or blank) has no `source` and its own type and text.
+ */
 function settledLines(doc: PMNode): ScriptLine[] | null {
-  const script = docScript(doc);
+  const { script, from } = docModel(doc);
   const settled = settle(script);
-  return settled.lines.length === script.lines.length ? settled.lines : null;
+  if (settled.lines.length !== script.lines.length) return null;
+  const out: ScriptLine[] = [];
+  doc.forEach((node) => out.push({ type: (node.attrs as LineAttrs).chosen ?? (node.attrs.lineType as LineType), text: node.textContent }));
+  from.forEach((d, k) => (out[d] = settled.lines[k]!));
+  return out;
 }
 
 interface LineAt {
@@ -171,14 +295,17 @@ function fittingGap(gap: string, prev: LineType, to: LineType, ending: string): 
   return n >= 2 ? ending : gap;
 }
 
-/** Gives line `index` type `to`: letter case and brackets as `retype` says (D4), the gap before it as F19 says. */
+/**
+ * Gives line `index` the type `to`, chosen by the writer: letter case and brackets as `retype` says
+ * (D4), the gap before it as F19 says.
+ */
 function retypeLine(tr: Transaction, index: number, to: LineType): void {
   const pos = lineStart(tr.doc, index);
   const node = tr.doc.child(index);
   const attrs = node.attrs as LineAttrs;
   const text = node.textContent;
   const next = retype({ type: attrs.lineType, text }, to).text;
-  const changed: LineAttrs = { ...attrs, lineType: to };
+  const changed: LineAttrs = { ...attrs, lineType: to, chosen: to };
   if (index > 0) {
     const ending = docEnding(tr.doc);
     const prev = tr.doc.child(index - 1).attrs.lineType as LineType;
@@ -213,9 +340,13 @@ export function tabTransaction(state: EditorState, shift: boolean): Transaction 
   for (let i = first; i <= last; i++) {
     const was = tr.doc.child(i).attrs.lineType as LineType;
     if (was === 'raw') continue;
-    for (let candidate = nextOnTab(was, shift); candidate !== was; candidate = nextOnTab(candidate, shift)) {
+    // Each type once at most: a centred line is not in the order, so the round never comes back to it.
+    const start = nextOnTab(was, shift);
+    let candidate = start;
+    do {
       if (retypeIfKept(state, tr, i, candidate)) break;
-    }
+      candidate = nextOnTab(candidate, shift);
+    } while (candidate !== was && candidate !== start);
   }
   return tr.docChanged ? tr : null;
 }
@@ -230,9 +361,10 @@ function retypeIfKept(state: EditorState, tr: Transaction, i: number, to: LineTy
 }
 
 /**
- * The Line type picker: every line the selection touches becomes `to`, by the same step Tab takes
- * (retypeIfKept), so the caret stays and a type the file would not keep is refused. Raw lines keep
- * their type. Null when nothing changes.
+ * The Line type picker: every line the selection touches becomes `to`, chosen, by the same step Tab
+ * takes (retypeIfKept), so the caret stays and a type the file would not keep is refused. A line
+ * that already reads as `to` keeps it as the writer's choice from now on. Raw lines keep their type.
+ * Null when nothing changes.
  */
 export function setTypeTransaction(state: EditorState, to: LineType): Transaction | null {
   const tr = state.tr;
@@ -240,8 +372,11 @@ export function setTypeTransaction(state: EditorState, to: LineType): Transactio
   const first = lineAt(state.doc, from).index;
   const last = lineAt(state.doc, end).index;
   for (let i = first; i <= last; i++) {
-    const was = tr.doc.child(i).attrs.lineType as LineType;
-    if (was !== 'raw' && was !== to) retypeIfKept(state, tr, i, to);
+    const node = tr.doc.child(i);
+    const attrs = node.attrs as LineAttrs;
+    if (attrs.lineType === 'raw') continue;
+    if (attrs.lineType !== to) retypeIfKept(state, tr, i, to);
+    else if (attrs.chosen !== to) tr.setNodeMarkup(lineStart(tr.doc, i), undefined, { ...attrs, chosen: to });
   }
   return tr.docChanged ? tr : null;
 }
@@ -261,7 +396,7 @@ export function lineTypes(doc: PMNode): LineType[] {
 /** Enter (Task 3, F19): the line that usually follows, a blank line before a new element. */
 export function enterTransaction(state: EditorState): Transaction {
   const tr = state.tr;
-  if (!state.selection.empty) tr.deleteSelection();
+  clearSelection(tr, true);
   const { $from } = tr.selection;
   const { node, pos, index } = lineAt(tr.doc, $from.pos);
   const type = node.attrs.lineType as LineType;
@@ -283,17 +418,17 @@ export function enterTransaction(state: EditorState): Transaction {
       if (next !== type) retypeLine(tr, index, next);
       return tr.scrollIntoView();
     }
-    tr.split(pos + 1 + text.length, 1, [{ type: line, attrs: { lineType: next, gap: newLineGap(type, next, ending), origin: null } }]);
+    tr.split(pos + 1 + text.length, 1, [{ type: line, attrs: chosenAttrs(next, newLineGap(type, next, ending)) }]);
     tr.setSelection(TextSelection.create(tr.doc, pos + text.length + 3));
   } else if (offset === 0) {
     // An empty line above (splitLine at offset 0); the line, its type and its bytes stay as they are.
     const inDialogue = type === 'dialogue' || type === 'parenthetical';
-    const above: LineAttrs = { lineType: inDialogue ? 'dialogue' : 'action', gap: node.attrs.gap as string | null, origin: null };
+    const above = chosenAttrs(inDialogue ? 'dialogue' : 'action', node.attrs.gap as string | null);
     tr.split($from.pos, 1, [{ type: line, attrs: { ...node.attrs, gap: inDialogue ? ending : ending + ending } }]);
     tr.setNodeMarkup(pos, undefined, above);
   } else {
     const next = nextOnEnter(type, false);
-    tr.split($from.pos, 1, [{ type: line, attrs: { lineType: next, gap: newLineGap(type, next, ending), origin: null } }]);
+    tr.split($from.pos, 1, [{ type: line, attrs: chosenAttrs(next, newLineGap(type, next, ending)) }]);
   }
   return tr.scrollIntoView();
 }
@@ -308,10 +443,10 @@ function sameElementType(type: LineType): LineType {
 /** Shift+Enter (F19): a line break inside the same element, one line ending before the new line. */
 export function shiftEnterTransaction(state: EditorState): Transaction {
   const tr = state.tr;
-  if (!state.selection.empty) tr.deleteSelection();
+  clearSelection(tr, true);
   const { $from } = tr.selection;
   const { node } = lineAt(tr.doc, $from.pos);
-  const attrs: LineAttrs = { lineType: sameElementType(node.attrs.lineType as LineType), gap: docEnding(tr.doc), origin: null };
+  const attrs = chosenAttrs(sameElementType(node.attrs.lineType as LineType), docEnding(tr.doc));
   tr.split($from.pos, 1, [{ type: tr.doc.type.schema.nodes.line!, attrs }]);
   return tr.scrollIntoView();
 }
@@ -319,7 +454,9 @@ export function shiftEnterTransaction(state: EditorState): Transaction {
 /**
  * Backspace at the start of a line with blank lines above it takes out one blank line, not the
  * whole gap (removeBlankLine); with none, the default join (joinLines) runs. Delete at the end of a
- * line does the same for the line below. Null when the default should run.
+ * line does the same for the line below; Delete in an empty line takes that line out (deleteLine:
+ * the gap with more blank lines stays). At the very start or end of the script the key does
+ * nothing. Null when the default should run.
  */
 export function blankLineTransaction(state: EditorState, forward: boolean): Transaction | null {
   const { $from, empty } = state.selection;
@@ -329,13 +466,18 @@ export function blankLineTransaction(state: EditorState, forward: boolean): Tran
   if (!forward && $from.parentOffset === 0) {
     if (index === 0) {
       const lead = state.doc.attrs.lead as string;
-      return endings(lead) > 0 && lessOneBlank(lead) !== lead ? tr.setDocAttribute('lead', lessOneBlank(lead)) : null;
+      return endings(lead) > 0 && lessOneBlank(lead) !== lead ? tr.setDocAttribute('lead', lessOneBlank(lead)) : tr;
     }
     const gap = node.attrs.gap as string | null;
     if (gap === null || endings(gap) < 2) return null;
     return tr.setNodeMarkup(lineStart(state.doc, index), undefined, { ...node.attrs, gap: lessOneBlank(gap) });
   }
-  if (forward && $from.parentOffset === node.content.size && index + 1 < state.doc.childCount) {
+  if (forward && $from.parentOffset === node.content.size) {
+    if (index + 1 === state.doc.childCount) return tr;
+    if (node.content.size === 0) {
+      removeLines(tr, index, index + 1);
+      return tr.setSelection(TextSelection.create(tr.doc, lineStart(tr.doc, index) + 1));
+    }
     const below = state.doc.child(index + 1);
     const gap = below.attrs.gap as string | null;
     if (gap === null || endings(gap) < 2) return null;
@@ -344,24 +486,79 @@ export function blankLineTransaction(state: EditorState, forward: boolean): Tran
   return null;
 }
 
+/** Whether the selection holds all the script's text, from the start of the first line to the end of the last. */
+function coversAll(tr: Transaction): boolean {
+  const { from, to, empty } = tr.selection;
+  return !empty && from <= 1 && to >= tr.doc.content.size - 1;
+}
+
+/** The selection's first and last line when it starts at the very start of a line and ends in a later line. */
+function fromLineStart(tr: Transaction): { a: number; b: number; offset: number } | null {
+  const { $from, $to, empty } = tr.selection;
+  if (empty || $from.depth !== 1 || $to.depth !== 1 || $from.parentOffset !== 0) return null;
+  const a = $from.index(0);
+  const b = $to.index(0);
+  return b > a ? { a, b, offset: $to.parentOffset } : null;
+}
+
 /**
- * Deleting a selection that runs from the start of one line to the start of another removes those
- * whole lines (deleteLine): the line after them keeps its own type and text, and the gap with more
- * blank lines stays, so no element is glued onto another. Null for any other selection.
+ * Takes out lines a..b-1 whole (deleteLine): the line after them keeps its own type, text and bytes,
+ * and of the two gaps the one with more blank lines stays, so no element is glued onto another.
  */
-export function deleteLinesTransaction(state: EditorState): Transaction | null {
-  const { $from, $to, empty } = state.selection;
-  if (empty || $from.parentOffset !== 0 || $to.parentOffset !== 0) return null;
-  const a = lineAt(state.doc, $from.pos);
-  const b = lineAt(state.doc, $to.pos);
-  if (b.index <= a.index) return null;
+function removeLines(tr: Transaction, a: number, b: number): void {
+  const doc = tr.doc;
+  const keep = doc.child(b).attrs as LineAttrs;
+  const before = doc.child(a).attrs.gap as string | null;
+  const gap = a === 0 ? keep.gap : before !== null && keep.gap !== null && endings(before) >= endings(keep.gap) ? before : keep.gap;
+  const from = lineStart(doc, a);
+  tr.delete(from, lineStart(doc, b));
+  tr.setNodeMarkup(from, undefined, { ...keep, gap });
+}
+
+/**
+ * Takes the selection out so that no line is glued onto another. A selection from the start of one
+ * line into a later one takes out the whole lines before the last, then the selected start of the
+ * last, which keeps its own type. Typing or pasting over a selection from the start of one line to
+ * the start of another replaces the text of the lines it covers and leaves the line it ends at as it
+ * was (review M7). Any other selection is deleted as usual. The caret ends where the selection began.
+ */
+function clearSelection(tr: Transaction, forInsert: boolean): void {
+  if (tr.selection.empty) return;
+  const span = fromLineStart(tr);
+  const start = span ? lineStart(tr.doc, span.a) + 1 : 0;
+  if (span && forInsert && span.offset === 0) tr.delete(start, lineStart(tr.doc, span.b) - 1);
+  else if (coversAll(tr)) {
+    // Everything selected: one fresh empty line (no forcing mark of the old first line survives).
+    tr.replaceWith(0, tr.doc.content.size, lineNode(tr.doc.type.schema, derivedAttrs(null), ''));
+    tr.setSelection(TextSelection.create(tr.doc, 1));
+    return;
+  } else if (span) {
+    removeLines(tr, span.a, span.b);
+    tr.delete(start, start + span.offset);
+  } else {
+    tr.deleteSelection();
+    return;
+  }
+  tr.setSelection(TextSelection.create(tr.doc, start));
+}
+
+/**
+ * Backspace or Delete over a selection from the start of one line into a later one, or over all
+ * the text (and cut, the same): see clearSelection. Null for any other selection.
+ */
+export function deleteTransaction(state: EditorState): Transaction | null {
   const tr = state.tr;
-  const keep = b.node.attrs as LineAttrs;
-  const before = a.node.attrs.gap as string | null;
-  const gap = a.index === 0 ? keep.gap : before !== null && keep.gap !== null && endings(before) >= endings(keep.gap) ? before : keep.gap;
-  tr.delete(a.pos, b.pos);
-  tr.setNodeMarkup(a.pos, undefined, { ...keep, gap });
+  if (!fromLineStart(tr) && !coversAll(tr)) return null;
+  clearSelection(tr, false);
   return tr.scrollIntoView();
+}
+
+/** Typing over a selection from the start of one line into a later one, or over all the text (clearSelection). Null for any other. */
+export function typeOverTransaction(state: EditorState, text: string): Transaction | null {
+  const tr = state.tr;
+  if (!fromLineStart(tr) && !coversAll(tr)) return null;
+  clearSelection(tr, true);
+  return tr.insertText(text).scrollIntoView();
 }
 
 export interface PastedLine {
@@ -369,56 +566,67 @@ export interface PastedLine {
   text: string;
 }
 
+/**
+ * Plain text to insert (paste, drop), split at its line breaks (ruling I1). `first` and `last` are
+ * the pieces that join the text either side of the caret, exactly as they are; `last` is null for
+ * text with no line break, which goes in as typed. The lines between are new lines whose types are
+ * read from the pasted bytes; blank lines between become the gaps. Line endings are made the file's.
+ */
 export interface Pasted {
-  lines: PastedLine[];
-  /** The text ended with a line break: the text after the caret keeps its own line, as it was. */
-  endsWithBreak: boolean;
+  first: string;
+  middle: PastedLine[];
+  last: string | null;
+  /** The gap before `last`. */
+  lastGap: string;
 }
 
-/** Plain text as lines, read as Fountain, with its line endings made the file's. */
 export function pastedLines(text: string, ending: string): Pasted {
-  const s = parseFountain(text);
+  const breaks = [...text.matchAll(EOLS)];
+  if (breaks.length === 0) return { first: text, middle: [], last: null, lastGap: '' };
   const fix = (g: string) => g.replace(EOLS, ending);
-  const lines: PastedLine[] = s.lines.map((l, i) => ({
-    attrs: { lineType: l.type, gap: i === 0 ? null : fix(s.gaps[i]!), origin: originOf(l) },
+  const firstBreak = breaks[0]!;
+  const lastBreak = breaks[breaks.length - 1]!;
+  const first = text.slice(0, firstBreak.index);
+  const last = text.slice(lastBreak.index + lastBreak[0].length);
+  if (breaks.length === 1) return { first, middle: [], last, lastGap: fix(firstBreak[0]) };
+  const s = parseFountain(text.slice(firstBreak.index + firstBreak[0].length, lastBreak.index));
+  const n = s.lines.length;
+  if (n === 0) return { first, middle: [], last, lastGap: fix(firstBreak[0] + s.gaps[0]! + lastBreak[0]) };
+  const middle = s.lines.map((l, i) => ({
+    attrs: derivedAttrs(fix(i === 0 ? firstBreak[0] + s.gaps[0]! : s.gaps[i]!), originOf(l), l.type),
     text: l.text,
   }));
-  const tail = s.gaps[s.lines.length] ?? '';
-  const endsWithBreak = s.lines.length > 0 && EOL.test(tail);
-  if (endsWithBreak) lines.push({ attrs: { lineType: 'action', gap: fix(tail), origin: null }, text: '' });
-  return { lines, endsWithBreak };
+  return { first, middle, last, lastGap: fix(s.gaps[n]! + lastBreak[0]) };
 }
 
 /**
- * Inserts pasted lines at the selection. One line goes into the line at the caret. Several lines:
- * the first joins the text before the caret (and keeps its own type when that text is empty), the
- * last joins the text after it; after a text that ends with a line break, the text after the caret
- * keeps its line as it was. No line ever holds a line break.
+ * Inserts pasted text at the selection (ruling I1). Text with no line break goes in as typed. Else
+ * the first piece joins the text before the caret and the last piece the text after it, exactly; the
+ * lines between are new lines read from the pasted bytes. No line ever holds a line break.
  */
 export function insertLines(state: EditorState, pasted: Pasted): Transaction {
   const tr = state.tr;
-  if (!state.selection.empty) tr.deleteSelection();
-  const lines = pasted.lines.map((l) => ({ text: l.text, attrs: { ...l.attrs } }));
-  if (lines.length === 0) return tr;
-  if (lines.length === 1) return tr.insertText(lines[0]!.text).scrollIntoView();
+  clearSelection(tr, true);
+  if (pasted.last === null) return pasted.first ? tr.insertText(pasted.first).scrollIntoView() : tr;
   const { $from } = tr.selection;
   const { node, pos } = lineAt(tr.doc, $from.pos);
   const text = node.textContent;
   const before = text.slice(0, $from.parentOffset);
   const after = text.slice($from.parentOffset);
   const own = node.attrs as LineAttrs;
-  const first = lines[0]!;
-  first.attrs = before === '' ? { ...first.attrs, gap: own.gap } : { ...own };
-  first.text = before + first.text;
-  const last = lines[lines.length - 1]!;
-  if (pasted.endsWithBreak) last.attrs = { ...own, gap: last.attrs.gap };
-  const caret = last.text.length;
-  last.text += after;
+  // The line keeps its attributes (type, bytes) where its own text goes; a line made only of pasted
+  // text is read from its bytes. Pasted into an empty line, the empty line is kept for the caret only
+  // when the paste ends with a line break.
+  const ownAt = before !== '' ? 'first' : after !== '' || pasted.last === '' ? 'last' : null;
   const schema = tr.doc.type.schema;
-  const nodes = lines.map((l) => lineNode(schema, l.attrs, l.text));
+  const nodes = [
+    lineNode(schema, ownAt === 'first' ? own : derivedAttrs(own.gap), before + pasted.first),
+    ...pasted.middle.map((l) => lineNode(schema, l.attrs, l.text)),
+    lineNode(schema, ownAt === 'last' ? { ...own, gap: pasted.lastGap } : derivedAttrs(pasted.lastGap), pasted.last + after),
+  ];
   tr.replaceWith(pos, pos + node.nodeSize, nodes);
   const lastStart = pos + nodes.slice(0, -1).reduce((n, x) => n + x.nodeSize, 0);
-  tr.setSelection(TextSelection.create(tr.doc, lastStart + 1 + (pasted.endsWithBreak ? 0 : caret)));
+  tr.setSelection(TextSelection.create(tr.doc, lastStart + 1 + pasted.last.length));
   return tr.scrollIntoView();
 }
 
@@ -426,39 +634,90 @@ function lineNode(schema: Schema, attrs: LineAttrs, text: string): PMNode {
   return schema.nodes.line!.create(attrs, text ? schema.text(text) : null);
 }
 
-/** Pasted lines from a slice (a paste with no plain text): its lines as they are. */
+/** Lines from a slice of the document: its lines as they are. */
 export function sliceLines(slice: Slice): PastedLine[] {
   const lines: PastedLine[] = [];
   slice.content.forEach((n) => {
-    if (n.isText) lines.push({ attrs: { lineType: 'action', gap: null, origin: null }, text: n.text ?? '' });
+    if (n.isText) lines.push({ attrs: derivedAttrs(null), text: n.text ?? '' });
     else lines.push({ attrs: { ...(n.attrs as LineAttrs) }, text: n.textContent.replace(EOLS, ' ') });
   });
   return lines;
 }
 
-/** Copied lines as text: one line's own text; several as Fountain, so pasting them reads their types back. */
+/**
+ * Copied lines as text: one line's own text; several as Fountain (each line written as the document
+ * writes it), so pasting them reads their types back.
+ */
 export function copiedText(slice: Slice): string {
   const lines = sliceLines(slice);
   if (lines.length <= 1) return lines[0]?.text ?? '';
   const script: Script = {
-    lines: lines.map((l) => ({ type: l.attrs.lineType, text: l.text })),
+    lines: lines.map((l) => modelLine(l.attrs, l.text)),
     gaps: ['', ...lines.slice(1).map((l) => (l.attrs.gap ?? '\n').replace(EOLS, '\n')), ''],
   };
   return serialiseFountain(script);
 }
 
-/** Plain text dropped into the editor, as a slice of lines. */
+/** Plain text dropped into the editor, as a slice: the same pieces and lines as a paste (pastedLines). */
 export function textSlice(schema: Schema, text: string, ending: string): Slice {
-  const { lines } = pastedLines(text, ending);
-  if (lines.length === 0) return Slice.empty;
-  return new Slice(Fragment.from(lines.map((l) => lineNode(schema, l.attrs, l.text))), 1, 1);
+  const pasted = pastedLines(text, ending);
+  if (pasted.last === null) return text ? new Slice(Fragment.from(schema.text(text)), 0, 0) : Slice.empty;
+  const nodes = [
+    lineNode(schema, derivedAttrs(null), pasted.first),
+    ...pasted.middle.map((l) => lineNode(schema, l.attrs, l.text)),
+    lineNode(schema, derivedAttrs(pasted.lastGap), pasted.last),
+  ];
+  return new Slice(Fragment.from(nodes), 1, 1);
 }
+
+/**
+ * Which side of its mark a line's last edit was on, for derivedBytes: 'shown' when the edit changed
+ * the text just before the mark (deleting "ü" from "ü@nïcödé" makes "@" a mark: the writer saw that
+ * character there), 'after' when it changed the text just after it. What the writer types at the
+ * mark's place next goes on that side, so deleting a character and typing it again restores the bytes.
+ * When the bytes cannot tell (a character next to the same character, typed or deleted at the mark,
+ * or a mark next to its own character), the side the line had before stays.
+ */
+function markSide(before: string, read: LineOrigin, was: LineOrigin): 'shown' | 'after' | null {
+  const source = read.source!;
+  let at = 0;
+  while (at < read.text.length && source[at] === read.text[at]) at++;
+  const { head, endA } = changed(source, before);
+  const size = endA - head; // what the edit left in the new bytes
+  // The same edit can sit anywhere from `low` to `head` when it is next to equal characters.
+  let tail = 0;
+  const shorter = Math.min(source.length, before.length);
+  while (tail < shorter && source[source.length - 1 - tail] === before[before.length - 1 - tail]) tail++;
+  let low = 0;
+  while (low < shorter - tail && source[low] === before[low]) low++;
+  low = Math.min(low, head);
+  // The mark can be any character of a run of the same character ("!!AY" read as "!AY").
+  let first = at;
+  while (first > 0 && source[first - 1] === source[at]) first--;
+  let onBefore = false;
+  let after = false;
+  for (let m = first; m <= at; m++) {
+    for (let h = low; h <= head; h++) if (h + size === m || (h <= m && m < h + size)) onBefore = true;
+    if (m + 1 >= low && m + 1 <= head) after = true;
+  }
+  if (onBefore && after) return was.shown ? 'shown' : was.after ? 'after' : null;
+  return onBefore ? 'shown' : after ? 'after' : null;
+}
+
+/** Whether two origins are the same reading. */
+const sameOrigin = (a: LineOrigin | null, b: LineOrigin | null) =>
+  a === b || (!!a && !!b && a.type === b.type && a.text === b.text && a.source === b.source && !!a.forced === !!b.forced);
+// (`shown` and `after` are left out: a reading that does not change keeps what it had.)
 
 /**
  * Runs after every change. A line break that reached a line's text (input the paste handler did
  * not see) splits it into lines; a new line's empty gap is filled in from F19 so it no longer
  * depends on its neighbours; then every line takes the type and text a reload would show (settle),
- * changing only the characters that differ, so the caret stays put. Null when nothing is needed.
+ * changing only the characters that differ, so the caret stays put. A derived line records the
+ * reading as its new origin (its bytes do not change); a chosen line keeps its choice and records
+ * the bytes it is written as, unless a construct opened above swallows it and its mark would show:
+ * then it is those recorded bytes from now on (derived), so closing the construct gives them back.
+ * Null when nothing is needed.
  */
 export function settleTransaction(state: EditorState): Transaction | null {
   const tr = state.tr;
@@ -471,7 +730,7 @@ export function settleTransaction(state: EditorState): Transaction | null {
   for (const { pos, node } of broken.reverse()) {
     const attrs = node.attrs as LineAttrs;
     const parts = node.textContent.split(EOLS);
-    const nodes = parts.map((p, k) => lineNode(schema, k === 0 ? attrs : { lineType: attrs.lineType, gap: ending, origin: null }, p));
+    const nodes = parts.map((p, k) => lineNode(schema, k === 0 ? attrs : derivedAttrs(ending, null, attrs.lineType), p));
     tr.replaceWith(pos, pos + node.nodeSize, nodes);
   }
   let prev: LineType = 'action';
@@ -490,9 +749,37 @@ export function settleTransaction(state: EditorState): Transaction | null {
     for (let i = tr.doc.childCount - 1; i >= 0; i--) {
       const node = tr.doc.child(i);
       const want = settled[i]!;
+      const attrs = node.attrs as LineAttrs;
+      if (want.source === undefined) {
+        // writes nothing (an empty line): nothing to read back; a chosen line shows its choice
+        if (attrs.chosen !== null && attrs.chosen !== attrs.lineType) tr.setNodeMarkup(lineStart(tr.doc, i), undefined, { ...attrs, lineType: attrs.chosen });
+        continue;
+      }
       const pos = lineStart(tr.doc, i);
-      if (want.type !== node.attrs.lineType) tr.setNodeMarkup(pos, undefined, { ...node.attrs, lineType: want.type });
-      replaceText(tr, pos + 1, node.textContent, want.text);
+      let next: LineAttrs;
+      let text = want.text;
+      if (attrs.chosen === null) {
+        const read = originOf(want);
+        if (read.forced && read.type !== 'centred' && attrs.origin?.source !== undefined) {
+          const side = markSide(attrs.origin.source, read, attrs.origin);
+          if (side) read[side] = true;
+        }
+        next = { ...attrs, lineType: want.type, origin: sameOrigin(read, attrs.origin) ? attrs.origin : read, written: null };
+      }
+      else if (want.text === node.textContent) {
+        const written = attrs.written?.text === node.textContent && attrs.written.bytes === want.source ? attrs.written : { text: node.textContent, bytes: want.source };
+        next = { ...attrs, lineType: want.type, written };
+      } else {
+        // Swallowed by a construct opened above, and its mark would show: from now on it is the bytes
+        // it was written as before (derived), so closing the construct gives them back.
+        const bytes = attrs.written?.text === node.textContent ? attrs.written.bytes : node.textContent;
+        next = { ...attrs, lineType: 'raw', chosen: null, origin: { type: 'raw', text: bytes, source: bytes }, written: null };
+        text = bytes;
+      }
+      if (next.lineType !== attrs.lineType || next.chosen !== attrs.chosen || next.written !== attrs.written || !sameOrigin(next.origin, attrs.origin)) {
+        tr.setNodeMarkup(pos, undefined, next);
+      }
+      replaceText(tr, pos + 1, node.textContent, text);
     }
     if (tr.steps.length === before) break;
   }
