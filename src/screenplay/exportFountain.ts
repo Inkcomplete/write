@@ -3,8 +3,10 @@
 // written, in order. Only the newlines at the end of each scene are touched (F23): they are cut to
 // exactly one, and one blank line joins one scene to the next. A scene's own line endings (LF, CRLF,
 // CR) are kept as they are, and the newline added after it is the scene's own kind, so a CRLF file
-// stays CRLF throughout and nothing inside a scene changes. No YAML, no front matter.
-import { lineEnding, serialiseFountain, type Script } from './fountain';
+// stays CRLF throughout and nothing inside a scene changes, with one exception (ruling 7A-a): a scene
+// that ends inside an open boneyard comment gets a closing `*/` line, so the comment ends with the
+// scene as it does in the app. No YAML, no front matter.
+import { endsInOpenBoneyard, lineEnding, serialiseFountain, type Script } from './fountain';
 import type { Manifest } from '../project/types';
 
 const TRAILING = /(?:\r\n|\r|\n)+$/;
@@ -17,9 +19,13 @@ export function fountainText(manifest: Pick<Manifest, 'title' | 'author'>, scrip
     .map((script) => {
       const text = serialiseFountain(script);
       const eol = LAST_ENDING.exec(text)?.[1] ?? lineEnding(script);
-      return { body: text.replace(TRAILING, ''), eol };
+      return { body: text.replace(TRAILING, ''), eol, open: endsInOpenBoneyard(script) };
     })
-    .filter((s) => s.body !== '');
+    .filter((s) => s.body !== '')
+    // A scene is parsed on its own in the app, so a comment it leaves open ends with it; in one
+    // file it would swallow every later scene. Ruling 7A-a: close it with a `*/` line (the only
+    // change to a scene's text). The last scene has nothing after it to swallow: left as written.
+    .map((s, i, all) => (s.open && i < all.length - 1 ? { ...s, body: `${s.body}${s.eol}*/` } : s));
   const eol = parts[0]?.eol ?? '\n';
   const title = oneLine(manifest.title);
   const author = oneLine(manifest.author ?? '');

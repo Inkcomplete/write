@@ -181,6 +181,14 @@ export function parseFountain(text: string): Script {
   return { lines, gaps };
 }
 
+/** True when the script's last line leaves a boneyard comment open (`/*` with no `*\/`): the parser reads on inside it. */
+export function endsInOpenBoneyard(script: Script): boolean {
+  const st = newState();
+  const n = script.lines.length;
+  script.lines.forEach((l, i) => readLine(l.source ?? l.text, contextAt(script.gaps, n, i), st));
+  return st.boneyard;
+}
+
 function contextAt(gaps: readonly string[], n: number, i: number): LineContext {
   return {
     blankBefore: i === 0 || lineEndings(gaps[i]!) >= 2,

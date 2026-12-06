@@ -55,6 +55,32 @@ describe('fountainText', () => {
     expect(out).toBe(`Title: T\n\n${sample.replace(/\n+$/, '')}\n`);
   });
 
+  it('closes a comment a scene leaves open, so it does not swallow the scenes after it (7A-a)', () => {
+    const a = 'INT. A - DAY\n\nOne.\n\n/* later';
+    const b = 'INT. B - DAY\n\nTwo.';
+    const c = 'INT. C - DAY\n\nThree.';
+    const out = fountainText({ title: '' }, scripts(a, b, c));
+    expect(out).toBe(`${a}\n*/\n\n${b}\n\n${c}\n`);
+    const parsed = parseFountain(out).lines.map((l) => l.type);
+    const alone = [...parseFountain(b).lines, ...parseFountain(c).lines].map((l) => l.type);
+    expect(parsed.slice(-alone.length)).toEqual(alone);
+  });
+
+  it('closes it with the scene’s own line ending, and after trailing newlines are cut', () => {
+    const out = fountainText({ title: '' }, scripts('INT. A - DAY\r\n\r\n/* open\r\n\r\n', 'INT. B - DAY'));
+    expect(out).toBe('INT. A - DAY\r\n\r\n/* open\r\n*/\r\n\r\nINT. B - DAY\n');
+  });
+
+  it('leaves a closed comment, a slash-star the parser does not open, and the last scene as written', () => {
+    const closed = 'INT. A - DAY\n\n/* done */\n\nOne.';
+    const inline = 'INT. B - DAY\n\nHe wrote /* here */ and /* there\n';
+    const lastOpen = 'INT. C - DAY\n\n/* open';
+    expect(fountainText({ title: '' }, scripts(closed, inline, lastOpen))).toBe(`${closed}\n\n${inline}\n${lastOpen}\n`);
+    // an unclosed boneyard inside a note line, or a closed-by-a-later-line one, is not open at the end
+    const multi = 'INT. D - DAY\n\n/* a\nb */\n\nTwo.';
+    expect(fountainText({ title: '' }, scripts(multi, 'INT. E - DAY'))).toBe(`${multi}\n\nINT. E - DAY\n`);
+  });
+
   it('encodes UTF-8 bytes', () => {
     const bytes = exportFountain({ title: 'T' }, scripts('Café 😀'));
     expect(new TextDecoder('utf-8', { fatal: true }).decode(bytes)).toBe('Title: T\n\nCafé 😀\n');
