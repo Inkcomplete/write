@@ -162,6 +162,9 @@ describe('book storage screen', () => {
     await linkProject(store, one, pid);
     openApp(`#/p/${pid}/storage`);
     await screen.findByRole('button', { name: 'Stop syncing' });
+    // Let the book's first pass finish, or its status would replace the lapsed sign-in set below.
+    await waitFor(() => expect(useSyncStatus.getState()).toMatchObject({ state: 'saved', provider: 'onedrive' }));
+    await whenSyncIdle();
     act(() => useSyncStatus.setState({ state: 'auth', provider: 'onedrive' }));
     expect(await within(card('OneDrive')).findByText('Sign in to Microsoft again to keep saving there.')).toBeVisible();
     expect(within(card('OneDrive')).getByRole('button', { name: 'Sign in' })).toBeVisible();
