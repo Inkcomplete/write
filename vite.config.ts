@@ -22,7 +22,7 @@ export default defineConfig({
       manifest: {
         name: 'Inkcomplete',
         short_name: 'Inkcomplete',
-        description: 'Novel excuses for not finishing.',
+        description: 'Every book starts unfinished.',
         start_url: '/write/',
         scope: '/write/',
         display: 'standalone',

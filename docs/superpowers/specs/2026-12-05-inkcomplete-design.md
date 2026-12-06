@@ -2,7 +2,7 @@
 
 Date: 2026-12-05
 Status: approved 2026-12-05
-Name: **Inkcomplete**. Tagline: "Novel excuses for not finishing." (Until step 4 it was "Every book starts unfinished."; changed with docs/brand/BRANDING.md.) (Logo and colours are provisional; the branding file could not be read.)
+Name: **Inkcomplete**. Tagline: "Every book starts unfinished." (Step 4 briefly used "Novel excuses for not finishing."; the owner chose the original on 2026-12-06.) (Logo and colours are provisional; the branding file could not be read.)
 Repository: `inkcomplete/write`, served at `https://inkcomplete.github.io/write/`. A front page at the root (`inkcomplete/inkcomplete.github.io`) comes later.
 UI reference: https://claude.ai/artifact/UArtSUUDmnBDYHDBMdtGf4
 

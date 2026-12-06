@@ -42,7 +42,7 @@ function storedManifests(page: Page): Promise<Record<string, unknown>[]> {
 
 async function newBook(page: Page, title: string) {
   await page.goto('./');
-  await expect(page.getByText('Novel excuses for not finishing.')).toBeVisible();
+  await expect(page.getByText('Every book starts unfinished.')).toBeVisible();
   await page.getByLabel('Book title').fill(title);
   await page.getByRole('button', { name: 'Create book' }).click();
   await expect(page.getByRole('heading', { name: title })).toBeVisible();

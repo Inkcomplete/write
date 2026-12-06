@@ -1,7 +1,7 @@
 # Inkcomplete — naming and tone
 
 **Inkcomplete** is an open source tool for writing books.
-Tagline: *Novel excuses for not finishing.*
+Tagline: *Every book starts unfinished.*
 
 ## Tone
 

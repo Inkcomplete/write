@@ -44,7 +44,7 @@ Last updated: 6 December 2026.
 2. Type a name under **Book title** and choose **Create book**.
 3. The book opens. Add a chapter, then add a scene inside it, and start typing.
 
-The home screen, under the name Inkcomplete and the line "Novel excuses for not finishing.", lists every book kept in this browser. Choose **All books** at the top of a book to return to it. To remove a book from this device, choose **Delete** beside it on the home screen. This cannot be undone on this device, but it never touches a copy of the book in your own storage (see section 9). For a book kept in your storage, the confirmation says so: "Its copy in … is left as it is, but changes not yet saved there are lost with the book." If you have just left the book, Inkcomplete first lets its last save to your storage finish.
+The home screen, under the name Inkcomplete and the line "Every book starts unfinished.", lists every book kept in this browser. Choose **All books** at the top of a book to return to it. To remove a book from this device, choose **Delete** beside it on the home screen. This cannot be undone on this device, but it never touches a copy of the book in your own storage (see section 9). For a book kept in your storage, the confirmation says so: "Its copy in … is left as it is, but changes not yet saved there are lost with the book." If you have just left the book, Inkcomplete first lets its last save to your storage finish.
 
 ## 2. The writing screen
 
