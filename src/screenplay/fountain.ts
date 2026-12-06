@@ -225,6 +225,17 @@ function markedForm(type: LineType, text: string): string | null {
  */
 function chooseForm(line: ScriptLine, ctx: LineContext, st: ReadState, atFileStart: boolean): string | null {
   const { type, text } = line;
+  // A raw line's text is its bytes: written exactly as they are, re-read for what they say (ruling N1/N2).
+  // (Not a text that starts with a byte order mark at the very start of the file: that would be read as one.)
+  if (type === 'raw' && !(atFileStart && text.startsWith(BOM))) return isBlankLine(text) ? null : text;
+  // Inside a boneyard, a note or a title page the line is swallowed: it keeps its exact bytes, mark
+  // included, so closing the construct gives it back its type (ruling N1).
+  if (swallowed(ctx, st)) {
+    if (line.source !== undefined && readsAsText(line.source, line)) return line.source;
+    if (isBlankLine(text)) return null;
+    const marked = markedForm(type, text);
+    return marked !== null && (line.forced || type === 'centred') ? marked : text;
+  }
   const candidates: string[] = [];
   if (line.source !== undefined) candidates.push(line.source);
   const marked = markedForm(type, text);
@@ -244,12 +255,28 @@ function chooseForm(line: ScriptLine, ctx: LineContext, st: ReadState, atFileSta
   );
 }
 
+/** Whether the next line is read inside a boneyard, a note or a title page, whatever it holds. */
+function swallowed(ctx: LineContext, st: ReadState): boolean {
+  if (ctx.blankBefore) return st.boneyard;
+  return st.boneyard || st.note || st.titlePage;
+}
+
+/** Whether `source` still spells the line's text (read on its own, in a dialogue block for dialogue). */
+function readsAsText(source: string, line: ScriptLine): boolean {
+  const st = newState();
+  st.dialogue = line.type === 'dialogue' || line.type === 'parenthetical';
+  return readLine(source, { blankBefore: false, blankAfter: false, titleAllowed: false }, st).text === line.text;
+}
+
 function normalisedGaps(script: Script): string[] {
   const n = script.lines.length;
   const ending = lineEnding(script);
   return Array.from({ length: n + 1 }, (_, i) => {
-    const g = script.gaps[i] ?? (i === 0 || i === n ? '' : ending);
-    return i > 0 && i < n && !HAS_EOL.test(g) ? ending + g : g;
+    let g = script.gaps[i] ?? (i === 0 || i === n ? '' : ending);
+    if (i > 0 && i < n && !HAS_EOL.test(g)) g = ending + g;
+    // spaces after the last line ending would join the next line's text: they end a blank line of their own
+    if (i < n && /(?:^|[\r\n])[ \t]+$/.test(g)) g += ending;
+    return g;
   });
 }
 
@@ -260,9 +287,10 @@ function normalisedGaps(script: Script): string[] {
  */
 function render(script: Script): { gaps: string[]; outs: string[] } {
   const { lines } = script;
-  const gaps = normalisedGaps(script);
+  const normal = normalisedGaps(script);
   const vanish = lines.map((l) => isBlankLine(l.text) && (l.source === undefined || isBlankLine(l.source)));
   for (;;) {
+    const gaps = keptApart(normal, lines, vanish);
     const outs = lines.map((l) => l.text);
     const kept: number[] = [];
     const effective = [gaps[0]!];
@@ -291,11 +319,24 @@ function render(script: Script): { gaps: string[]; outs: string[] } {
   }
 }
 
+/**
+ * Gaps with every line that writes nothing still a line ending apart from the next: a `\r` gap
+ * before such a line and a `\n` gap after it would otherwise read as one `\r\n` (review M-c).
+ */
+function keptApart(gaps: readonly string[], lines: readonly ScriptLine[], vanish: readonly boolean[]): string[] {
+  const out = [...gaps];
+  vanish.forEach((v, i) => {
+    if (v && lines[i]!.text === '' && out[i]!.endsWith('\r') && out[i + 1]!.startsWith('\n')) out[i] += '\n';
+  });
+  return out;
+}
+
 const joined = ({ gaps, outs }: { gaps: string[]; outs: string[] }) =>
   outs.reduce((acc, o, i) => acc + o + gaps[i + 1]!, gaps[0]!);
 
 /**
- * The text of the script. The contract: every non-blank line's `text` reads back exactly, in order;
+ * The text of the script. The contract: every non-blank line's `text` reads back exactly, in order,
+ * except that a raw line's text is its bytes (a swallowed line's forcing mark shows in its raw text);
  * a line keeps its type where Fountain can spell it there. A line is written as its `source` when
  * that reads back as the same type and text in its place; otherwise (edited, or moved into a new
  * context by an edit next to it) from its type and text, so the only bytes that change outside an
@@ -327,6 +368,7 @@ export function settle(script: Script): Script {
  * `at` 0, between it and the line below), so gaps[0] (a byte order mark, leading blank lines) stays first.
  */
 export function insertLine(script: Script, at: number, line: ScriptLine, gap: string): Script {
+  if (HAS_EOL.test(line.text)) throw new RangeError('A script line cannot hold a line break; split it into lines.');
   const lines = [...script.lines];
   const gaps = normalisedGaps(script);
   lines.splice(at, 0, line);
@@ -334,22 +376,50 @@ export function insertLine(script: Script, at: number, line: ScriptLine, gap: st
   return { lines, gaps };
 }
 
-/** The script without line i. The gap before it stays; the first and last gaps are never dropped. */
+/**
+ * The script without line i. Of the gaps either side of a middle line the one with more line endings
+ * stays (the one before on a tie), so deleting the last line of an element never glues the next
+ * element onto it (review N3). The first and last gaps are never dropped.
+ */
 export function deleteLine(script: Script, i: number): Script {
   const n = script.lines.length;
   if (i < 0 || i >= n) return script;
   const lines = script.lines.filter((_, j) => j !== i);
   const gaps = normalisedGaps(script);
   if (n === 1) gaps.splice(0, 2, gaps[0]! + gaps[1]!);
-  else gaps.splice(i === n - 1 ? i : i + 1, 1);
+  else if (i === n - 1) gaps.splice(i, 1);
+  else if (i > 0 && lineEndings(gaps[i + 1]!) > lineEndings(gaps[i]!)) gaps.splice(i, 1);
+  else gaps.splice(i + 1, 1);
   return { lines, gaps };
 }
 
-/** Line i joined with the line after it (Backspace at the start of line i+1): line i's type, both texts. */
+/**
+ * The script with one blank line taken out of the gap before line i (Backspace at the start of a
+ * line with blank lines above it, review N5): the last blank line and its line ending go. For line
+ * 0 the blank lines before the first line count. Unchanged when that gap holds no blank line.
+ */
+export function removeBlankLine(script: Script, i: number): Script {
+  const n = script.lines.length;
+  if (i < 0 || i > n) return script;
+  const gaps = normalisedGaps(script);
+  const gap = gaps[i]!;
+  const minimum = i === 0 ? 0 : 1; // after a line, the gap keeps that line's own ending
+  if (lineEndings(gap) <= minimum) return script;
+  gaps[i] = gap.replace(/[ \t]*(?:\r\n|\r|\n)$/, '');
+  if (lineEndings(gaps[i]!) === lineEndings(gap)) return script; // trailing spaces after the last ending: not a blank line of its own
+  return { lines: script.lines, gaps };
+}
+
+/**
+ * Line i joined with the line after it (Backspace at the start of line i+1): line i's type, both
+ * texts. Only for lines with no blank line between them: otherwise the script is returned
+ * unchanged, and removeBlankLine takes the blank lines out one at a time (review N5).
+ */
 export function joinLines(script: Script, i: number): Script {
   const a = script.lines[i];
   const b = script.lines[i + 1];
   if (!a || !b) return script;
+  if (lineEndings(script.gaps[i + 1] ?? '') > 1) return script;
   const lines = [...script.lines];
   lines.splice(i, 2, editText(a, a.text + b.text));
   const gaps = normalisedGaps(script);
@@ -360,10 +430,19 @@ export function joinLines(script: Script, i: number): Script {
 /**
  * Line i split at `offset` (Enter or Shift+Enter in the middle of it): the first part keeps the line,
  * the rest becomes a new line of `type` after `gap` (newLineGap for Enter, lineEnding for Shift+Enter).
+ * At offset 0 an empty line of `type` goes above instead, `gap` between them, and the line is untouched.
  */
 export function splitLine(script: Script, i: number, offset: number, type: LineType, gap: string): Script {
   const line = script.lines[i];
   if (!line) return script;
+  if (offset <= 0) {
+    // Enter at the start: an empty line of `type` above; the line, its type and bytes untouched (review N4).
+    const lines = [...script.lines];
+    lines.splice(i, 0, { type, text: '' });
+    const gaps = normalisedGaps(script);
+    gaps.splice(i + 1, 0, gap);
+    return { lines, gaps };
+  }
   const lines = [...script.lines];
   lines.splice(i, 1, editText(line, line.text.slice(0, offset)), { type, text: line.text.slice(offset) });
   const gaps = normalisedGaps(script);

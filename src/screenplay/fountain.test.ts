@@ -37,7 +37,10 @@
  * - A note `[[...]]` or boneyard `/*...*\/` filling the line. A line that starts `[[` without
  *   closing opens a note that runs to its `]]` or the next blank line; a line that starts `/*`
  *   without closing opens a boneyard that runs to the line holding `*\/`. An opener in the middle
- *   of a line is ordinary text, so typing one can never hide the lines after it.
+ *   of a line is ordinary text; one at the start of a line opens the construct (ruling I1 below).
+ * - A raw line's text is its exact bytes, forcing marks included, and it is written back as exactly
+ *   those bytes. A line swallowed by a construct keeps its bytes too, so closing the construct gives
+ *   every line back its type, byte for byte (rulings N1/N2).
  * - Inline notes and boneyard inside a line keep the line's type and are left out of `plainText`.
  *
  * Emphasis (F18): `*italic*`, `**bold**`, `***bold italic***`, `_underline_`, nested; `\*` and `\_`
@@ -59,6 +62,7 @@ import {
   editText,
   insertLine,
   joinLines,
+  removeBlankLine,
   settle,
   splitLine,
   emphasisRuns,
@@ -652,8 +656,8 @@ describe('fix round 1: an edited script never loses or gains a character of text
   it('I3: a neighbour moved into a new context keeps its text (only its mark changes)', () => {
     const s = parseFountain('BOB\nHi.\n\n!LOUD NOISE\n');
     const deleted = deleteLine(s, 1);
-    expect(serialiseFountain(deleted)).toBe('BOB\nLOUD NOISE\n');
-    expect(back(deleted)).toEqual([['character', 'BOB'], ['dialogue', 'LOUD NOISE']]);
+    expect(serialiseFountain(deleted)).toBe('@BOB\n\n!LOUD NOISE\n');
+    expect(back(deleted)).toEqual([['character', 'BOB'], ['action', 'LOUD NOISE']]);
     const s2 = parseFountain('\nBOB\n!wow\n');
     expect(back(deleteLine(s2, 0))).toEqual([['action', '!wow']]);
   });
@@ -730,8 +734,80 @@ describe('line helpers', () => {
   });
 
   it('joinLines joins a line with the next; splitLine splits it with the gap given', () => {
-    expect(srcs(joinLines(s, 1))).toBe('﻿A.\n\nB.C.\n');
+    expect(srcs(joinLines(parseFountain('a.\nb.\n'), 0))).toBe('a.b.\n');
+    // across a blank line nothing is joined: removeBlankLine takes the blank lines out first (N5)
+    expect(joinLines(s, 1)).toBe(s);
     // 'B' straight before another line reads as a character, so the action gets its mark
     expect(srcs(splitLine(s, 1, 1, 'action', '\n'))).toBe('﻿A.\n\n!B\n.\n\nC.\n');
+  });
+});
+
+describe('fix round 2 (re-review N1 to N5)', () => {
+  const marked = 'BOB\nHi.\n\n.SNIPER POV\n\n@McCLANE\nYo.\n\n> THE END <\n\n!LOUD\n';
+  const edit = (s: Script, i: number, text: string) => ({ ...s, lines: s.lines.map((l, j) => (j === i ? editText(l, text) : l)) });
+
+  it('N1: lines a typed /* swallows keep their bytes, marks included; closing it gives every type back', () => {
+    let s = parseFountain(marked);
+    s = settle(edit(s, 1, '/*Hi.'));
+    expect(serialiseFountain(s)).toBe('BOB\n/*Hi.\n\n.SNIPER POV\n\n@McCLANE\nYo.\n\n> THE END <\n\n!LOUD\n');
+    expect(s.lines.slice(2).map((l) => [l.type, l.text])).toEqual([
+      ['raw', '.SNIPER POV'],
+      ['raw', '@McCLANE'],
+      ['raw', 'Yo.'],
+      ['raw', '> THE END <'],
+      ['raw', '!LOUD'],
+    ]);
+    s = settle(edit(s, 1, 'Hi.'));
+    expect(serialiseFountain(s)).toBe(marked);
+    expect(s).toEqual(parseFountain(marked));
+  });
+
+  it('N1: the same for a note', () => {
+    const note = settle(edit(parseFountain('BOB\nHi.\n.SNIPER\n'), 1, '[[Hi.'));
+    expect(serialiseFountain(note)).toBe('BOB\n[[Hi.\n.SNIPER\n');
+    expect(serialiseFountain(settle(edit(note, 1, 'Hi.')))).toBe('BOB\nHi.\n.SNIPER\n');
+  });
+
+  it('N2: deleting a boneyard opener re-reads the lines as they are, with no ! added', () => {
+    const s = settle(deleteLine(parseFountain('/*\n.SNIPER POV\n@McCLANE\n> THE END <\n!LOUD\n*/\n'), 0));
+    expect(serialiseFountain(s)).toBe('.SNIPER POV\n@McCLANE\n> THE END <\n!LOUD\n*/\n');
+  });
+
+  it('N3: deleting the last line of an element keeps the blank line that separated elements', () => {
+    expect(serialiseFountain(settle(deleteLine(parseFountain('BOB\nHi.\n\nMARY ^\nYo.\n'), 1)))).toBe('@BOB\n\nMARY ^\nYo.\n');
+    expect(serialiseFountain(deleteLine(parseFountain('She runs.\nHe waits.\n\nINT. HOUSE - DAY\n'), 1))).toBe(
+      'She runs.\n\nINT. HOUSE - DAY\n',
+    );
+  });
+
+  it('N4: splitLine at offset 0 puts an empty line above and leaves the line untouched', () => {
+    const s = splitLine(parseFountain('INT. HOUSE - DAY\n\nHe waits.\n'), 0, 0, 'action', '\n\n');
+    expect(s.lines.map((l) => [l.type, l.text])).toEqual([['action', ''], ['scene', 'INT. HOUSE - DAY'], ['action', 'He waits.']]);
+    expect(serialiseFountain(settle(s))).toBe('\n\nINT. HOUSE - DAY\n\nHe waits.\n');
+    expect(settle(s).lines[1]!.type).toBe('scene');
+  });
+
+  it('N5: removeBlankLine takes one blank line out of a gap; joinLines refuses across blank lines', () => {
+    const s = parseFountain('a.\n\n\n\nb.\n');
+    expect(joinLines(s, 0)).toBe(s);
+    const one = removeBlankLine(s, 1);
+    expect(serialiseFountain(one)).toBe('a.\n\n\nb.\n');
+    const none = removeBlankLine(removeBlankLine(one, 1), 1);
+    expect(serialiseFountain(none)).toBe('a.\nb.\n');
+    expect(removeBlankLine(none, 1)).toBe(none);
+    expect(serialiseFountain(joinLines(none, 0))).toBe('a.b.\n');
+    expect(serialiseFountain(removeBlankLine(parseFountain('a.\r\n \t\r\nb.\r\n'), 1))).toBe('a.\r\nb.\r\n');
+    expect(serialiseFountain(removeBlankLine(parseFountain('﻿\n\na.\n'), 0))).toBe('﻿\na.\n');
+    expect(removeBlankLine(parseFountain('a.\n'), 1)).toEqual(parseFountain('a.\n'));
+  });
+
+  it('M-b: insertLine refuses a line break', () => {
+    expect(() => insertLine(parseFountain('A.\n'), 1, { type: 'action', text: 'B\nC' }, '\n\n')).toThrow(RangeError);
+  });
+
+  it('M-c: an empty line between a \\r gap and a \\n gap stays a blank line', () => {
+    const s: Script = { lines: [{ type: 'action', text: 'a.' }, { type: 'action', text: '' }, { type: 'action', text: 'b.' }], gaps: ['', '\r', '\n', '\n'] };
+    expect(parseFountain(serialiseFountain(s)).gaps[1]).toBe('\r\n\n');
+    expect(serialiseFountain(s)).toBe('a.\r\n\nb.\n');
   });
 });
