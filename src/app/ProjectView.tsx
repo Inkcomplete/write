@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import TopBar from './TopBar';
 import Binder from './Binder';
-import Inspector from './Inspector';
+import Inspector, { rememberTab, rememberedTab, tabPanelId, type InspectorTab } from './Inspector';
+import AssistantPanel, { AssistantGate } from './AssistantPanel';
 import ConflictView from './ConflictView';
 import { BookStorage } from './StorageView';
 import { useBookSync } from './bookSync';
@@ -33,6 +34,8 @@ function countLabel(body: string, meta: SceneMeta): string {
 /** Matches the breakpoint in app.css below which the binder and scene card fold away. */
 const SMALL_SCREEN = '(max-width: 760px)';
 const isSmallScreen = () => typeof window.matchMedia === 'function' && window.matchMedia(SMALL_SCREEN).matches;
+
+type Panel = 'binder' | 'inspector' | 'assistant';
 
 const RELEASE_TIMEOUT_MS = 5_000;
 
@@ -113,13 +116,23 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
   const draft = anyDraft && anyDraft.meta.id === sceneId ? anyDraft : null;
   const loadedId = manifest?.id ?? null;
 
-  // On small screens the binder and scene card fold away; at most one is open.
-  const [panel, setPanel] = useState<'binder' | 'inspector' | null>(null);
+  // On small screens the binder and the inspector column fold away; at most one is open.
+  // 'inspector' shows the column on its scene card tab, 'assistant' on its assistant tab.
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [tab, setTabNow] = useState<InspectorTab>(rememberedTab);
+  const setTab = (next: InspectorTab) => {
+    setTabNow(next);
+    rememberTab(next);
+  };
   const panelNow = useRef(panel);
   useEffect(() => {
     panelNow.current = panel;
   }, [panel]);
-  const toggle = (which: 'binder' | 'inspector') => setPanel((p) => (p === which ? null : which));
+  const toggle = (which: Panel) => {
+    const opening = panel !== which;
+    setPanel(opening ? which : null);
+    if (opening && which !== 'binder') setTab(which === 'assistant' ? 'assistant' : 'card');
+  };
   const pane = useRef<HTMLElement>(null);
   const binderToggle = useRef<HTMLButtonElement>(null);
   // Where focus goes once the binder has folded away: a scene's text, or (null) the Binder button.
@@ -247,12 +260,21 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
         <button
           type="button"
           aria-expanded={panel === 'inspector'}
-          aria-controls="inspector"
+          aria-controls={tabPanelId('card')}
           onClick={() => toggle('inspector')}
         >
           Scene card
         </button>
+        <button
+          type="button"
+          aria-expanded={panel === 'assistant'}
+          aria-controls={tabPanelId('assistant')}
+          onClick={() => toggle('assistant')}
+        >
+          Assistant
+        </button>
       </div>
+      <AssistantGate projectId={projectId} />
       <div className={`book-body${panel ? ` show-${panel}` : ''}`}>
         <Binder projectId={projectId} binder={manifest.binder} index={index} openSceneId={openSceneId} />
         <main className="editor-pane" ref={pane}>
@@ -272,7 +294,13 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
             )
           )}
         </main>
-        <Inspector meta={draft?.meta ?? null} onChange={(meta) => draft && edit(draft.meta.id, { meta })} />
+        <Inspector
+          meta={draft?.meta ?? null}
+          onChange={(meta) => draft && edit(draft.meta.id, { meta })}
+          tab={tab}
+          onTab={setTab}
+          assistant={<AssistantPanel projectId={projectId} />}
+        />
       </div>
     </div>
   );

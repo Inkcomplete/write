@@ -170,6 +170,11 @@ export function useSettings(): Settings {
   return useStore((s) => s.settings);
 }
 
+/** Whether the stored settings have been read, so `useSettings` no longer returns the defaults it starts with. */
+export function useSettingsReady(): boolean {
+  return useStore((s) => s.hydrated);
+}
+
 /** Forgets what is held in memory and on disk (tests only). */
 export async function resetSettingsForTests(): Promise<void> {
   await queue;

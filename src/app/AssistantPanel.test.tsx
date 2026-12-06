@@ -1,0 +1,345 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { addScene, findEditor, freshStore, openApp } from './testing';
+import { bookHref, settingsHref } from './router';
+import { INSPECTOR_TAB_KEY } from './Inspector';
+import { FakeAssistant } from '../assistant/fakeProvider';
+import { setAssistant } from '../assistant/claudeProvider';
+import {
+  STATUS_TEXT,
+  getAssistantStatus,
+  resetAssistantStatusForTests,
+  setAssistantStatus,
+  type AssistantStatus,
+} from '../assistant/status';
+import type { AssistantRequest } from '../assistant/types';
+import { resetSettingsForTests, saveSettings } from '../settings/settings';
+import { forgetOnThisDevice, resetVaultForTests, setApiKey } from '../vault/vault';
+import { fakePasskeys, TEST_API_KEY as KEY, TEST_PASSPHRASE as PASS } from '../vault/testing';
+
+// Fast PBKDF2 for tests; crypto.iterations.test.ts checks the real count.
+vi.mock('../vault/params', () => ({ PBKDF2_ITERATIONS: 1000 }));
+
+let pid: string;
+let sceneId: string;
+let fake: FakeAssistant;
+
+beforeEach(async () => {
+  const store = await freshStore();
+  pid = (await store.createProject('The Salt Road', 'novel')).id;
+  sceneId = await addScene(store, pid, null, 'Low water', 'The river dropped.');
+  await resetSettingsForTests();
+  await resetVaultForTests({ passkeys: fakePasskeys() });
+  resetAssistantStatusForTests();
+  fake = new FakeAssistant();
+  setAssistant(fake);
+});
+
+afterEach(() => {
+  cleanup();
+  setAssistant(null);
+  setOnline(true);
+  delete (window as { matchMedia?: unknown }).matchMedia;
+  vi.restoreAllMocks();
+});
+
+function setOnline(online: boolean) {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(online);
+}
+
+function goOffline(online: boolean) {
+  setOnline(online);
+  act(() => {
+    window.dispatchEvent(new Event(online ? 'online' : 'offline'));
+  });
+}
+
+const request = (): AssistantRequest => ({
+  model: 'fast',
+  stable: [],
+  volatile: 'Teh cat.',
+  instructions: 'Fix typos.',
+  maxTokens: 100,
+  signal: new AbortController().signal,
+});
+
+const assistantTab = () => screen.getByRole('tab', { name: 'Assistant' });
+const panel = () => within(screen.getByRole('tabpanel', { name: 'Assistant' }));
+const live = () => screen.getByTestId('assistant-live');
+
+/** Opens the book with the Assistant tab chosen. */
+async function openAssistant(user = userEvent.setup()) {
+  openApp(bookHref(pid, sceneId));
+  await findEditor();
+  await user.click(assistantTab());
+  return user;
+}
+
+async function unlockedKey() {
+  await setApiKey(KEY, PASS);
+}
+
+describe('assistant panel idle states', () => {
+  it('shows each of the seven exact idle texts in its state', async () => {
+    expect(Object.values(STATUS_TEXT)).toEqual(
+      expect.arrayContaining([
+        'Add your Claude API key in Settings to switch the assistant on.',
+        'You are offline. The assistant will be back when you are.',
+        'The assistant is off for this book.',
+        'Claude could not be reached. Trying again shortly.',
+        'Your API key was not accepted. Check it in Settings.',
+        'You have reached your Claude usage limit for now.',
+        'Unlock your Claude API key to switch the assistant on.',
+      ]),
+    );
+    // No key at all.
+    const user = await openAssistant();
+    expect(await panel().findByText(STATUS_TEXT['no-key'])).toBeVisible();
+
+    // A key saved and unlocked: the panel has nothing to explain.
+    await act(unlockedKey);
+    await waitFor(() => expect(panel().queryByText(STATUS_TEXT['no-key'])).toBeNull());
+    expect(getAssistantStatus()).toBe('ok');
+
+    // What requests report.
+    for (const status of ['bad-key', 'rate-limit', 'overloaded'] as const) {
+      act(() => setAssistantStatus(status));
+      expect(panel().getByText(STATUS_TEXT[status])).toBeVisible();
+    }
+    act(() => setAssistantStatus('ok'));
+
+    goOffline(false);
+    expect(await panel().findByText(STATUS_TEXT.offline)).toBeVisible();
+    goOffline(true);
+
+    await act(() => saveSettings({ perBook: { [pid]: { assistantOff: true } } }));
+    expect(await panel().findByText(STATUS_TEXT.off)).toBeVisible();
+    await act(() => saveSettings({ perBook: { [pid]: { assistantOff: false } } }));
+
+    await act(forgetOnThisDevice);
+    expect(await panel().findByText(STATUS_TEXT.locked)).toBeVisible();
+    expect(user).toBeTruthy();
+  });
+
+  it('with no key the panel links to Settings and makes no provider call', async () => {
+    await openAssistant();
+    expect(await panel().findByText(STATUS_TEXT['no-key'])).toBeVisible();
+    expect(panel().getByRole('link', { name: 'Go to Settings' })).toHaveAttribute('href', settingsHref(pid));
+    expect(fake.requests).toHaveLength(0);
+    expect(fake.counted).toHaveLength(0);
+  });
+
+  it('a bad key also links to Settings', async () => {
+    await unlockedKey();
+    await openAssistant();
+    act(() => setAssistantStatus('bad-key'));
+    expect(panel().getByRole('link', { name: 'Go to Settings' })).toHaveAttribute('href', settingsHref(pid));
+  });
+
+  it('a locked key offers Unlock, which opens the unlock dialog and clears the text once unlocked', async () => {
+    await unlockedKey();
+    await forgetOnThisDevice();
+    const user = await openAssistant();
+    expect(await panel().findByText(STATUS_TEXT.locked)).toBeVisible();
+    await user.click(panel().getByRole('button', { name: 'Unlock' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Unlock your Claude API key' }));
+    await user.type(dialog.getByLabelText('Passphrase'), PASS);
+    await user.click(dialog.getByRole('button', { name: 'Unlock' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(panel().queryByText(STATUS_TEXT.locked)).toBeNull());
+    expect(getAssistantStatus()).toBe('ok');
+    // Unlock has gone, so focus comes back to the panel rather than falling to the page.
+    expect(screen.getByRole('tabpanel', { name: 'Assistant' })).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it('cancelling the unlock dialog puts focus back on Unlock', async () => {
+    await unlockedKey();
+    await forgetOnThisDevice();
+    const user = await openAssistant();
+    await user.click(await panel().findByRole('button', { name: 'Unlock' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(panel().getByRole('button', { name: 'Unlock' })).toHaveFocus();
+  });
+
+  it('"The assistant is off for this book." when the per-book switch is off', async () => {
+    await unlockedKey();
+    await saveSettings({ perBook: { [pid]: { assistantOff: true } } });
+    await openAssistant();
+    expect(await panel().findByText('The assistant is off for this book.')).toBeVisible();
+    expect(getAssistantStatus()).toBe('off');
+    expect(panel().getByRole('link', { name: 'Go to Settings' })).toHaveAttribute('href', settingsHref(pid));
+    // A request outcome never replaces the book's own switch.
+    await expect(fake.script({ fail: 'overloaded' }).complete(request())).rejects.toThrow();
+    expect(panel().getByText('The assistant is off for this book.')).toBeVisible();
+    await act(() => saveSettings({ perBook: { [pid]: { assistantOff: false } } }));
+    await waitFor(() => expect(panel().queryByText('The assistant is off for this book.')).toBeNull());
+    expect(getAssistantStatus()).toBe('ok');
+  });
+
+  it('leaving the book lets go of its "off" status', async () => {
+    await unlockedKey();
+    await saveSettings({ perBook: { [pid]: { assistantOff: true } } });
+    await openAssistant();
+    await waitFor(() => expect(getAssistantStatus()).toBe('off'));
+    cleanup();
+    expect(getAssistantStatus()).toBe('ok');
+  });
+
+  it('going offline switches to the offline text and back when online', async () => {
+    await unlockedKey();
+    await openAssistant();
+    goOffline(false);
+    expect(await panel().findByText(STATUS_TEXT.offline)).toBeVisible();
+    expect(getAssistantStatus()).toBe('offline');
+    goOffline(true);
+    await waitFor(() => expect(panel().queryByText(STATUS_TEXT.offline)).toBeNull());
+    expect(getAssistantStatus()).toBe('ok');
+  });
+
+  it('opening a book while offline shows the offline text', async () => {
+    await unlockedKey();
+    setOnline(false);
+    await openAssistant();
+    expect(await panel().findByText(STATUS_TEXT.offline)).toBeVisible();
+  });
+
+  it('rate-limit and overloaded states clear by themselves after the next successful call', async () => {
+    await unlockedKey();
+    await openAssistant();
+    for (const fail of ['rate-limit', 'overloaded'] as const) {
+      fake.script({ fail }, { value: 'The cat.' });
+      await act(() => expect(fake.complete(request())).rejects.toThrow());
+      expect(panel().getByText(STATUS_TEXT[fail])).toBeVisible();
+      await act(() => fake.complete(request()));
+      expect(panel().queryByText(STATUS_TEXT[fail])).toBeNull();
+    }
+  });
+});
+
+describe('assistant panel sections', () => {
+  it('has Fixes, Notes and Ask Claude sections, each with an empty state', async () => {
+    await unlockedKey();
+    await openAssistant();
+    for (const name of ['Fixes', 'Notes', 'Ask Claude']) {
+      expect(panel().getByRole('region', { name })).toBeVisible();
+    }
+    expect(within(panel().getByRole('region', { name: 'Fixes' })).getByText('No fixes in this scene yet.')).toBeVisible();
+    expect(within(panel().getByRole('region', { name: 'Notes' })).getByText('No notes on this scene yet.')).toBeVisible();
+    expect(
+      within(panel().getByRole('region', { name: 'Ask Claude' })).getByText('Questions about this scene will appear here.'),
+    ).toBeVisible();
+  });
+});
+
+describe('inspector tabs', () => {
+  it('the scene card is the first tab and chosen by default', async () => {
+    openApp(bookHref(pid, sceneId));
+    await findEditor();
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs.map((t) => t.textContent)).toEqual(['Scene card', 'Assistant']);
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel', { name: 'Scene card' })).toBeVisible();
+    expect(screen.getByLabelText('Scene title')).toBeVisible();
+  });
+
+  it('follow the tabs pattern: arrow keys, Home and End, roving tabindex, panel labelled by its tab', async () => {
+    const user = userEvent.setup();
+    openApp(bookHref(pid, sceneId));
+    await findEditor();
+    const [card, assistant] = screen.getAllByRole('tab');
+    expect(card).toHaveAttribute('tabindex', '0');
+    expect(assistant).toHaveAttribute('tabindex', '-1');
+    act(() => card!.focus());
+    await user.keyboard('{ArrowRight}');
+    expect(assistant).toHaveFocus();
+    expect(assistant).toHaveAttribute('aria-selected', 'true');
+    expect(assistant).toHaveAttribute('tabindex', '0');
+    expect(card).toHaveAttribute('tabindex', '-1');
+    const assistantPanel = screen.getByRole('tabpanel', { name: 'Assistant' });
+    expect(assistant).toHaveAttribute('aria-controls', assistantPanel.id);
+    expect(assistantPanel).toHaveAttribute('aria-labelledby', assistant!.id);
+    expect(screen.queryByRole('tabpanel', { name: 'Scene card' })).toBeNull(); // hidden
+    await user.keyboard('{ArrowRight}'); // wraps
+    expect(card).toHaveFocus();
+    await user.keyboard('{ArrowLeft}');
+    expect(assistant).toHaveFocus();
+    await user.keyboard('{Home}');
+    expect(card).toHaveFocus();
+    await user.keyboard('{End}');
+    expect(assistant).toHaveFocus();
+  });
+
+  it('the panel can be collapsed and remembers that per device', async () => {
+    const user = await openAssistant();
+    expect(localStorage.getItem(INSPECTOR_TAB_KEY)).toBe('assistant');
+    cleanup();
+    openApp(bookHref(pid, sceneId));
+    await findEditor();
+    expect(assistantTab()).toHaveAttribute('aria-selected', 'true');
+    // Collapsing it: back to the scene card, remembered too.
+    await user.click(screen.getByRole('tab', { name: 'Scene card' }));
+    expect(localStorage.getItem(INSPECTOR_TAB_KEY)).toBe('card');
+    expect(screen.queryByRole('tabpanel', { name: 'Assistant' })).toBeNull();
+    cleanup();
+    openApp(bookHref(pid, sceneId));
+    await findEditor();
+    expect(screen.getByRole('tab', { name: 'Scene card' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('a remembered value it does not know falls back to the scene card', async () => {
+    localStorage.setItem(INSPECTOR_TAB_KEY, 'nonsense');
+    openApp(bookHref(pid, sceneId));
+    await findEditor();
+    expect(screen.getByRole('tab', { name: 'Scene card' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('at 390 px it is reachable through a real "Assistant" button with aria-expanded', async () => {
+    window.matchMedia = ((query: string) => ({ matches: true, media: query }) as MediaQueryList) as typeof window.matchMedia;
+    const user = userEvent.setup();
+    openApp(bookHref(pid, sceneId));
+    await findEditor();
+    const button = screen.getByRole('button', { name: 'Assistant' });
+    const cardButton = screen.getByRole('button', { name: 'Scene card' });
+    expect(button.tagName).toBe('BUTTON');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    await user.click(button);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(cardButton).toHaveAttribute('aria-expanded', 'false');
+    const assistantPanel = screen.getByRole('tabpanel', { name: 'Assistant' });
+    expect(button).toHaveAttribute('aria-controls', assistantPanel.id);
+    expect(document.querySelector('.book-body')).toHaveClass('show-assistant');
+    // "Scene card" swaps to the card; pressing it again folds the column away.
+    await user.click(cardButton);
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(cardButton).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('tabpanel', { name: 'Scene card' })).toBeVisible();
+    await user.click(cardButton);
+    expect(document.querySelector('.book-body')).not.toHaveClass('show-inspector');
+  });
+});
+
+describe('announcing the assistant status', () => {
+  it('is quiet when the book opens, then announces changes politely without taking focus from the text', async () => {
+    await unlockedKey();
+    openApp(bookHref(pid, sceneId));
+    const { box } = await findEditor();
+    act(() => box.focus());
+    expect(live()).toHaveAttribute('role', 'status');
+    expect(live()).toHaveAttribute('aria-live', 'polite');
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(live()).toHaveTextContent('');
+    act(() => setAssistantStatus('overloaded' as AssistantStatus));
+    expect(live()).toHaveTextContent(STATUS_TEXT.overloaded);
+    expect(box).toHaveFocus();
+    act(() => setAssistantStatus('ok'));
+    expect(live()).toHaveTextContent('The assistant is back on.');
+    expect(box).toHaveFocus();
+  });
+
+  it('the live region is outside the inspector, so it speaks on small screens with the column folded', async () => {
+    openApp(bookHref(pid, sceneId));
+    await findEditor();
+    expect(screen.getByRole('complementary', { name: 'Inspector' })).not.toContainElement(live());
+  });
+});
