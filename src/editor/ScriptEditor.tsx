@@ -40,8 +40,11 @@ export const KEPT_AS_WRITTEN = 'Kept as written';
 
 /** What the Line type picker (in the inspector and, on narrow screens, the scene header) asks of the editor. */
 export interface ScriptControl {
-  /** Gives the line the caret is in (or every line a selection touches) this type, as Tab would, and returns focus to the text. */
-  setType(type: Exclude<LineType, 'raw'>): void;
+  /**
+   * Gives the line the caret is in (or every line a selection touches) this type, as Tab would, and
+   * returns focus to the text unless `toText` is false (an arrow key in the picker keeps focus there).
+   */
+  setType(type: Exclude<LineType, 'raw'>, toText?: boolean): void;
 }
 
 const typeName = (type: LineType): string => (type === 'raw' ? KEPT_AS_WRITTEN : TYPE_LABELS[type]);
@@ -329,11 +332,11 @@ export default function ScriptEditor({
     onLineTypeRef.current?.(type);
     if (!control) return;
     control.current = {
-      setType(to) {
+      setType(to, toText = true) {
         const tr = setTypeTransaction(editor.state, to);
         if (tr) editor.view.dispatch(tr);
         else if (caretLineType(editor.state) !== to && caretLineType(editor.state) !== 'raw') setAnnouncement(`This line cannot be ${typeName(to)} here`);
-        editor.view.focus();
+        if (toText) editor.view.focus();
       },
     };
     return () => {

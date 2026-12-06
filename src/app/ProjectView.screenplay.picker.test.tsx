@@ -102,6 +102,53 @@ describe('the Line type picker', () => {
     expect(select.value).toBe('action');
   });
 
+  // (final review I1: arrow keys move within the group, ARIA radio group; focus goes back to the text
+  // only on a click, Enter or Space)
+  it('arrow keys change the type and keep focus in the group; Enter returns to the text', async () => {
+    const { pid, id } = await screenplay('INT. DOCK - NIGHT\n\nMARA\nRain on the boards.\n');
+    openApp(bookHref(pid, id));
+    const { box, editor } = await findEditor();
+    act(() => {
+      editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, editor.state.doc.content.size - 2)));
+    });
+    expect(checked()).toEqual(['dialogue']);
+    const user = userEvent.setup();
+    inspector().getByRole('radio', { name: 'Dialogue' }).focus();
+    await user.keyboard('{ArrowUp}');
+    expect(lines(box)[2]).toEqual(['parenthetical', '(Rain on the boards.)']);
+    expect(document.activeElement).toBe(inspector().getByRole('radio', { name: 'Parenthetical' }));
+    await user.keyboard('{ArrowDown}');
+    expect(lines(box)[2]).toEqual(['dialogue', 'Rain on the boards.']);
+    expect(document.activeElement).toBe(inspector().getByRole('radio', { name: 'Dialogue' }));
+    await user.keyboard('{Enter}');
+    expect(document.activeElement).toBe(box);
+  });
+
+  it('a click on the type the line already shows makes it the writer’s choice (re-review N4)', async () => {
+    const { pid, id } = await screenplay('INT. DOCK - NIGHT\n\nRain on the boards.\n');
+    openApp(bookHref(pid, id));
+    const { box, editor } = await findEditor();
+    act(() => {
+      editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, editor.state.doc.content.size - 2)));
+    });
+    expect(editor.state.doc.child(1).attrs.chosen).toBeNull();
+    await userEvent.setup().click(inspector().getByRole('radio', { name: 'Action' }));
+    expect(editor.state.doc.child(1).attrs.chosen).toBe('action');
+    expect(document.activeElement).toBe(box);
+  });
+
+  it('the select changed by the keyboard keeps focus', async () => {
+    const { pid, id } = await screenplay('INT. DOCK - NIGHT\n\nRain on the boards.\n');
+    openApp(bookHref(pid, id));
+    const { box } = await findEditor();
+    const select = screen.getByRole('combobox', { name: 'Line type' }) as HTMLSelectElement;
+    select.focus();
+    fireEvent.keyDown(select, { key: 'ArrowDown' });
+    fireEvent.change(select, { target: { value: 'action' } });
+    expect(lines(box)[0]).toEqual(['action', 'INT. DOCK - NIGHT']);
+    expect(document.activeElement).toBe(select);
+  });
+
   it('refuses a type the file would not keep, and says so', async () => {
     const { pid, id } = await screenplay('INT. DOCK - NIGHT\n\nRain on the boards.\n');
     openApp(bookHref(pid, id));

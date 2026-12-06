@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import type { LineType } from '../screenplay/fountain';
 import { TYPE_LABELS } from '../screenplay/lineTypes';
 import { KEPT_AS_WRITTEN } from '../editor/ScriptEditor';
@@ -10,8 +11,16 @@ const TYPES = Object.keys(TYPE_LABELS) as PickableType[];
 export interface LineTypeControl {
   /** The type of the line the caret is in; null before an editor has said. */
   type: LineType | null;
-  onChange(type: PickableType): void;
+  /**
+   * Gives the caret's line the type. `toText` is false when the change came from an arrow key (or
+   * another key that moves through the choices): focus stays on the picker, so a keyboard user can
+   * step through it (ARIA radio group, WCAG 3.2.2); a click, Enter or Space returns focus to the text.
+   */
+  onChange(type: PickableType, toText: boolean): void;
 }
+
+/** Keys that move through a radio group or a closed select without choosing. */
+const STEPS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown']);
 
 /**
  * The Line type picker for wide screens: seven radio buttons (the inspector). Below 760 px and on
@@ -20,6 +29,8 @@ export interface LineTypeControl {
  */
 export function LineTypeGroup({ type, onChange }: LineTypeControl) {
   const raw = type === 'raw';
+  /** The radio's change comes from an arrow key (browsers check the next radio and fire a click). */
+  const stepped = useRef(false);
   return (
     <fieldset className="line-type-group">
       <legend className="lbl">Line type</legend>
@@ -27,7 +38,29 @@ export function LineTypeGroup({ type, onChange }: LineTypeControl) {
         {TYPES.map((t) => (
           <li key={t}>
             <label>
-              <input type="radio" name="line-type" value={t} checked={type === t} disabled={raw || type === null} onChange={() => onChange(t)} />
+              <input
+                type="radio"
+                name="line-type"
+                value={t}
+                checked={type === t}
+                disabled={raw || type === null}
+                onKeyDown={(e) => {
+                  stepped.current = STEPS.has(e.key);
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    onChange(t, true);
+                  }
+                }}
+                onKeyUp={() => (stepped.current = false)}
+                onChange={() => {
+                  onChange(t, !stepped.current);
+                  stepped.current = false;
+                }}
+                // a click on the type the line already shows makes it the writer's choice (no change event fires)
+                onClick={() => {
+                  if (type === t && !stepped.current) onChange(t, true);
+                }}
+              />
               {TYPE_LABELS[t]}
             </label>
           </li>
@@ -40,6 +73,8 @@ export function LineTypeGroup({ type, onChange }: LineTypeControl) {
 
 /** The same picker as one labelled select, for the scene header on narrow and touch screens (F37). */
 export function LineTypeSelect({ type, onChange }: LineTypeControl) {
+  /** A closed select changes on each arrow key: focus stays on it then. */
+  const stepped = useRef(false);
   return (
     <div className="line-type-select">
       <label htmlFor="line-type-select">Line type</label>
@@ -47,7 +82,12 @@ export function LineTypeSelect({ type, onChange }: LineTypeControl) {
         id="line-type-select"
         value={type ?? ''}
         disabled={type === null || type === 'raw'}
-        onChange={(e) => onChange(e.target.value as PickableType)}
+        onKeyDown={(e) => (stepped.current = STEPS.has(e.key))}
+        onKeyUp={() => (stepped.current = false)}
+        onChange={(e) => {
+          onChange(e.target.value as PickableType, !stepped.current);
+          stepped.current = false;
+        }}
       >
         {(type === null || type === 'raw') && (
           <option value="" disabled>

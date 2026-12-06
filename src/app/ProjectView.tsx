@@ -479,7 +479,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                 ) : (
                   <span>{isNote || isScript ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
                 )}
-                {isScript && <LineTypeSelect type={lineType} onChange={(t) => scriptControl.current?.setType(t)} />}
+                {isScript && <LineTypeSelect type={lineType} onChange={(t, toText) => scriptControl.current?.setType(t, toText)} />}
               </header>
               {isScript ? (
                 <ScriptEditor
@@ -546,7 +546,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           onTab={setTab}
           labels={labels}
           onManageLabels={() => setManagingLabels(true)}
-          lineType={isScript ? { type: lineType, onChange: (t) => scriptControl.current?.setType(t) } : undefined}
+          lineType={isScript ? { type: lineType, onChange: (t, toText) => scriptControl.current?.setType(t, toText) } : undefined}
           assistant={
             <AssistantPanel
               projectId={projectId}

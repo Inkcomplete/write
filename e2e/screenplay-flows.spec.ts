@@ -331,6 +331,25 @@ test('(8) Escape then Tab leaves the script editor and changes no line type', as
   await expect.poll(() => lines(page)).toEqual([before[0], ['character', 'RAIN.']]);
 });
 
+test('(8b) the Line type radios: arrow keys move through the group and keep focus there; Enter goes back to the text', async ({ page, requests }) => {
+  void requests;
+  await newBook(page, 'Harbour Lights', 'A screenplay');
+  await newScene(page);
+  await page.keyboard.type('INT. DOCK - NIGHT');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Rain.');
+  const group = page.getByRole('group', { name: 'Line type' });
+  await group.getByRole('radio', { name: 'Action' }).focus();
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(() => lines(page)).toEqual([['scene', 'INT. DOCK - NIGHT'], ['character', 'RAIN.']]);
+  await expect(group.getByRole('radio', { name: 'Character' })).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(() => lines(page)).toEqual([['scene', 'INT. DOCK - NIGHT'], ['action', 'RAIN.']]);
+  await expect(group.getByRole('radio', { name: 'Action' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('Scene text')).toBeFocused();
+});
+
 test('(9) at 390 px wide no screenplay screen scrolls sideways', async ({ page, requests }) => {
   void requests;
   await page.setViewportSize({ width: 390, height: 844 });
