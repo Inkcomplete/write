@@ -78,9 +78,10 @@ export interface ProjectState {
   /**
    * The corkboard's move: as `move`, but the place is worked out from the binder as it is when the
    * write happens (before scene `beforeSceneId`, or the end of the group), not from an index read
-   * earlier. Resolves false when the write failed.
+   * earlier. Resolves 'moved' when the binder changed, 'unchanged' when nothing needed to move (it
+   * was already there, or the scene or group is gone), and 'failed' when the write failed.
    */
-  placeScene(id: string, groupFolderId: string | null, beforeSceneId: string | null): Promise<boolean>;
+  placeScene(id: string, groupFolderId: string | null, beforeSceneId: string | null): Promise<'moved' | 'unchanged' | 'failed'>;
   trash(id: string): Promise<void>;
   /**
    * Writes a scene into `projectId` (default: the loaded project). Resolves
@@ -364,17 +365,20 @@ export const useProject = create<ProjectState>()((set, get) => {
     async placeScene(id, groupFolderId, beforeSceneId) {
       const done = await guard(async () => {
         const projectId = pid();
+        let moved = false;
         await getStore().updateBinder(projectId, (binder) => {
           const target = dropTarget(binder, id, groupFolderId, beforeSceneId);
           const here = findNode(binder, id);
           if (!here || (here.parentId === target.parentId && here.index === target.index)) return binder;
-          return moveNode(binder, id, target.parentId, target.index);
+          const next = moveNode(binder, id, target.parentId, target.index);
+          moved = next !== binder;
+          return next;
         });
-        changed();
+        if (moved) changed();
         await refresh(projectId);
-        return true;
+        return moved ? ('moved' as const) : ('unchanged' as const);
       });
-      return done === true;
+      return done ?? 'failed';
     },
 
     async trash(id) {

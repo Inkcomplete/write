@@ -209,7 +209,7 @@ describe('Corkboard', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Move… Low water' }));
     const real = useProject.getState().placeScene;
-    const spy = vi.fn().mockResolvedValue(false);
+    const spy = vi.fn().mockResolvedValue('failed');
     useProject.setState({ placeScene: spy });
     await user.click(screen.getByRole('button', { name: 'Move down' }));
     await waitFor(() => expect(spy).toHaveBeenCalled());
@@ -220,13 +220,97 @@ describe('Corkboard', () => {
     useProject.setState({ placeScene: real });
   });
 
-  it('Tab out of an open menu closes it', async () => {
+  it('the menu works by keyboard: Enter opens it, arrows reach every item, Enter activates', async () => {
+    const { a, b } = await twoChapters();
+    openApp(`#/p/${pid}/corkboard`);
+    const user = userEvent.setup();
+    const button = await screen.findByRole('button', { name: 'Move… Mud' });
+    button.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: 'Move up' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('button', { name: 'Move to Chapter 2 · The town' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('button', { name: 'Move to No chapter' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}'); // wraps
+    expect(screen.getByRole('button', { name: 'Move up' })).toHaveFocus();
+    await user.keyboard('{End}');
+    expect(screen.getByRole('button', { name: 'Move to No chapter' })).toHaveFocus();
+    await user.keyboard('{Home}{Enter}');
+    await waitFor(() => expect(cardTitles(group(/The river/))).toEqual(['Mud', 'Low water']));
+    expect(await binderIds()).toContain(a);
+    expect(await binderIds()).toContain(b);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Move… Mud' })).toHaveFocus());
+  });
+
+  it('Escape closes the menu and returns to Move…; Tab through the items, then past the last, closes it', async () => {
+    await twoChapters();
+    openApp(`#/p/${pid}/corkboard`);
+    const user = userEvent.setup();
+    const button = await screen.findByRole('button', { name: 'Move… Low water' });
+    button.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: 'Move down' })).toHaveFocus(); // Move up is disabled
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('button', { name: 'Move down' })).toBeNull();
+    expect(button).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Move to Chapter 2 · The town' })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Move to No chapter' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Move down' })).toBeVisible();
+    await user.tab();
+    expect(screen.queryByRole('button', { name: 'Move down' })).toBeNull();
+  });
+
+  it('says “stays where it is” when the write finds nothing to move', async () => {
     await twoChapters();
     openApp(`#/p/${pid}/corkboard`);
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Move… Low water' }));
-    await user.tab();
-    expect(screen.queryByRole('button', { name: 'Move up' })).toBeNull();
+    const real = useProject.getState().placeScene;
+    useProject.setState({ placeScene: vi.fn().mockResolvedValue('unchanged') });
+    await user.click(screen.getByRole('button', { name: 'Move down' }));
+    await waitFor(() =>
+      expect(screen.getByRole('status', { name: 'Corkboard changes' })).toHaveTextContent('“Low water” stays where it is.'),
+    );
+    useProject.setState({ placeScene: real });
+  });
+
+  describe('placeScene at write time', () => {
+    const binderOf = async () => (await store.loadManifest(pid)).binder;
+    it('a scene that is gone: nothing moves', async () => {
+      const { c } = await twoChapters();
+      await useProject.getState().load(pid);
+      const before = await binderOf();
+      expect(await useProject.getState().placeScene('gone', null, null)).toBe('unchanged');
+      expect(c).toBeTruthy();
+      expect(await binderOf()).toEqual(before);
+    });
+    it('a group that is gone: nothing moves', async () => {
+      const { a } = await twoChapters();
+      await useProject.getState().load(pid);
+      const before = await binderOf();
+      expect(await useProject.getState().placeScene(a, 'gone', null)).toBe('unchanged');
+      expect(await binderOf()).toEqual(before);
+    });
+    it('a “before” scene that is gone: the scene goes to the end of the group, nothing lost or doubled', async () => {
+      const { a, b, c, two } = await twoChapters();
+      await useProject.getState().load(pid);
+      expect(await useProject.getState().placeScene(a, two, 'gone')).toBe('moved');
+      const binder = await binderOf();
+      expect(sceneIds(binder).sort()).toEqual([a, b, c].sort());
+      const town = binder.find((n) => n.id === two) as Extract<BinderNode, { type: 'folder' }>;
+      expect(town.children.map((n) => n.id)).toEqual([c, a]);
+    });
+    it('a scene already in place: unchanged, and no write', async () => {
+      const { a, one } = await twoChapters();
+      await useProject.getState().load(pid);
+      const before = JSON.stringify(await binderOf());
+      expect(await useProject.getState().placeScene(a, one, a)).toBe('unchanged');
+      expect(JSON.stringify(await binderOf())).toBe(before);
+    });
   });
 
   it('flushes unsaved typing when going to the Corkboard, and the card opens the latest text', async () => {

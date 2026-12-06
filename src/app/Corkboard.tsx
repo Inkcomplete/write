@@ -104,8 +104,13 @@ export default function Corkboard({
       return;
     }
     pendingFocus.current = { selector, after: binder };
-    if (!(await actions().placeScene(id, to.groupFolderId, to.before))) {
-      pendingFocus.current = null; // a failed move must not pull focus later
+    const result = await actions().placeScene(id, to.groupFolderId, to.before);
+    if (result !== 'moved') {
+      pendingFocus.current = null; // nothing moved: focus must not be pulled later
+      if (result === 'unchanged') {
+        setAnnouncement(`“${name}” stays where it is.`);
+        root.current?.querySelector<HTMLElement>(selector)?.focus();
+      }
       return;
     }
     const { manifest, index: rows } = useProject.getState();
@@ -115,18 +120,18 @@ export default function Corkboard({
 
   const choicesFor = (g: CorkGroup, at: number): MoveChoice[] => {
     const scene = g.scenes[at]!;
-    const run = (to: CorkGroup, before: string | null) => () => {
+    const run = (groupFolderId: string | null, before: string | null) => () => {
       setMenu(null);
-      void place(scene.id, { groupFolderId: to.folderId, before }, 'move');
+      void place(scene.id, { groupFolderId, before }, 'move');
     };
     const others = groups.filter((o) => o !== g);
     return [
-      { key: 'up', label: 'Move up', disabled: at === 0, run: run(g, g.scenes[at - 1]?.id ?? null) },
-      { key: 'down', label: 'Move down', disabled: at === g.scenes.length - 1, run: run(g, g.scenes[at + 2]?.id ?? null) },
-      ...others.map((o) => ({ key: groupKey(o), label: `Move to ${groupLabel(o)}`, run: run(o, null) })),
+      { key: 'up', label: 'Move up', disabled: at === 0, run: run(g.folderId, g.scenes[at - 1]?.id ?? null) },
+      { key: 'down', label: 'Move down', disabled: at === g.scenes.length - 1, run: run(g.folderId, g.scenes[at + 2]?.id ?? null) },
+      ...others.map((o) => ({ key: groupKey(o), label: `Move to ${groupLabel(o)}`, run: run(o.folderId, null) })),
       // Nothing sits loose, so there is no “No chapter” group yet: this makes one.
       ...(g.folderId !== null && !groups.some((o) => o.folderId === null)
-        ? [{ key: 'root', label: 'Move to No chapter', run: run({ ...g, folderId: null }, null) }]
+        ? [{ key: 'root', label: 'Move to No chapter', run: run(null, null) }]
         : []),
     ];
   };

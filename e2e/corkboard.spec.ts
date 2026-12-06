@@ -159,3 +159,31 @@ test('a touch drag held at the screen edge scrolls gently', async ({ browser }) 
   expect(moved).toBeLessThan(400);
   await context.close();
 });
+
+for (const [name, width] of [['1280', 1280], ['390', 390]] as const) {
+  test(`the Move… menu works with the keyboard alone at ${name} px`, async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width, height: 800 } });
+    const page = await context.newPage();
+    await bookWithChapters(page);
+    await page.getByRole('button', { name: 'Move… Dawn' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('button', { name: 'Move down' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'Move… Dawn' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: 'Move to Chapter 2 · Town' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: 'Move to Chapter 3 · Hills' })).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => titles(page, 'Town')).toEqual(['Market', 'Inn', 'Dawn']);
+    await expect(page.getByRole('button', { name: 'Move… Dawn' })).toBeFocused();
+    // Tab past the last item closes the menu.
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('End');
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: 'Move up' })).toHaveCount(0);
+    await context.close();
+  });
+}
