@@ -504,6 +504,8 @@ test('B typing in the scene when A’s change arrives keeps both texts as a choi
   await expect(b.page.getByLabel('Scene text')).toHaveText('Base. From B. More B.');
   await b.page.reload();
   await expect(b.page.getByLabel('Scene text')).toHaveText('Base. From B. More B.');
+  // After a reload the status reads "Saving…" (not a button) until the first pass has run.
+  await expect(status(b.page)).toHaveText('Needs your attention');
   await status(b.page).click();
   await expect(b.page.getByRole('region', { name: 'This device' })).toContainText('More B.');
   await expect(b.page.getByRole('region', { name: 'Other device' })).toContainText('From A.');
