@@ -70,8 +70,14 @@ function ModelField({
   onSave: (model: string) => void;
 }) {
   const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
+  // Text the writer has typed and not yet committed. The saved model can arrive (or change from
+  // another tab) while they type; it must not replace what they are typing.
+  const typing = useRef(false);
+  useEffect(() => {
+    if (!typing.current) setDraft(value);
+  }, [value]);
   const commit = () => {
+    typing.current = false;
     const next = draft.trim();
     if (next === '') setDraft(value);
     else if (next !== value) onSave(next);
@@ -86,7 +92,10 @@ function ModelField({
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            typing.current = true;
+            setDraft(e.target.value);
+          }}
           onBlur={commit}
           onKeyDown={(e) => e.key === 'Enter' && commit()}
         />
