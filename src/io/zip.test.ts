@@ -131,6 +131,40 @@ describe('zip export/import', () => {
     expect((await store.listFiles(id)).map((f) => f.path).sort()).toEqual([`manuscript/${ID_B}.md`, 'project.json']);
   });
 
+  it('ignores story bible entries with .. , absolute paths, backslashes, other names or folders', async () => {
+    const store = await fresh();
+    const entry = (id: string) => serializeBibleFile({ id, title: 'Mara', type: 'character', aliases: [], updated: '' }, 'Words.');
+    const bytes = zipSync({
+      'project.json': strToU8(manifestText()),
+      [`../bible/${ID_A}.md`]: strToU8(entry(ID_A)),
+      [`/bible/${ID_A}.md`]: strToU8(entry(ID_A)),
+      [`bible\\${ID_A}.md`]: strToU8(entry(ID_A)),
+      [`bible/../bible/${ID_A}.md`]: strToU8(entry(ID_A)),
+      [`bible/sub/${ID_A}.md`]: strToU8(entry(ID_A)),
+      [`bible/${ID_A}.txt`]: strToU8(entry(ID_A)),
+      [`bible/Mara.md`]: strToU8(entry(ID_A)),
+      [`__MACOSX/bible/${ID_A}.md`]: strToU8('junk'),
+      [`bible/${ID_B}.md`]: strToU8(entry(ID_B)),
+    });
+    const id = await importZip(store, bytes);
+    expect((await store.listFiles(id)).map((f) => f.path).sort()).toEqual([`bible/${ID_B}.md`, 'project.json']);
+  });
+
+  it('refuses a zip with the same id as a scene and as a story bible entry, writing nothing', async () => {
+    const store = await fresh();
+    const entry = serializeBibleFile({ id: ID_A, title: 'Mara', type: 'character', aliases: [], updated: '' }, 'Words.');
+    const cases: Record<string, Uint8Array>[] = [
+      { [`manuscript/${ID_A}.md`]: strToU8(sceneText(ID_A)), [`bible/${ID_A}.md`]: strToU8(entry) },
+      // A scene in the binder with no file is written empty on import: the same clash.
+      { [`bible/${ID_A}.md`]: strToU8(entry) },
+    ];
+    for (const files of cases) {
+      const bytes = zipSync({ 'project.json': strToU8(manifestText({ binder: [{ id: ID_A, type: 'scene' }] })), ...files });
+      await expect(importZip(store, bytes)).rejects.toBeInstanceOf(InvalidProjectError);
+    }
+    expect(await store.listProjects()).toHaveLength(0);
+  });
+
   it('accepts a project wrapped in one top-level directory', async () => {
     const store = await fresh();
     const bytes = zipSync({

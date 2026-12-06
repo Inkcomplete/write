@@ -1038,6 +1038,21 @@ describe('ProjectStore sync support', () => {
       );
     });
 
+    it('keepTrashCopy counts only the endings the app writes as a side: “Mara (young)” in the trash does not hold “Mara”', async () => {
+      const { store } = await fresh();
+      const m = await store.createProject('P', 'novel');
+      const meta = { id: 'aaaaaaaaaaaa', title: 'Mara', type: 'character' as const, aliases: [], updated: '' };
+      await store.writeRawFile(m.id, 'trash/bbbbbbbbbbbb.md', serializeBibleFile({ ...meta, id: 'bbbbbbbbbbbb', title: 'Mara (young)' }, 'notes'));
+      await store.keepTrashCopy(m.id, serializeBibleFile(meta, 'notes'));
+      expect((await trashCopies(store, m.id)).map((f) => parseBibleFile(f.text).meta.title).sort()).toEqual(['Mara (this device)', 'Mara (young)']);
+      // An ending the app writes still counts: nothing more is added.
+      for (const side of ['other device', 'duplicate in Google Drive']) {
+        await store.writeRawFile(m.id, 'trash/cccccccccccc.md', serializeBibleFile({ ...meta, id: 'cccccccccccc', title: `Mara Vel (${side})` }, 'more'));
+        await store.keepTrashCopy(m.id, serializeBibleFile({ ...meta, title: 'Mara Vel' }, 'more'));
+        expect(await trashCopies(store, m.id)).toHaveLength(3);
+      }
+    });
+
     it('an id with path characters reaches no other file', async () => {
       const { store } = await fresh();
       const m = await store.createProject('P', 'novel');

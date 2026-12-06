@@ -134,7 +134,8 @@ function sameTrashText(kept: string, text: string): boolean {
   if (!isBibleText(kept)) return false;
   const a = parseBibleFile(kept);
   const b = parseBibleFile(text);
-  const title = a.meta.title === b.meta.title || /^(.*) \([^()]*\)$/.exec(a.meta.title)?.[1] === b.meta.title;
+  // Only the endings the app writes count as a side: “Mara (young)” is another title.
+  const title = a.meta.title === b.meta.title || /^(.*) \((?:this device|other device|duplicate in Google Drive)\)$/.exec(a.meta.title)?.[1] === b.meta.title;
   return title && a.body === b.body && a.meta.type === b.meta.type && JSON.stringify(a.meta.aliases) === JSON.stringify(b.meta.aliases);
 }
 const now = () => new Date().toISOString();
@@ -867,7 +868,7 @@ export class ProjectStore {
   /**
    * Keeps `text` as a new trash entry ("<title> (<side>)"), unless a trash file already holds the
    * same words (for a story bible entry: the same words, type and aliases, and its title, as it
-   * is or with a "(<side>)" ending). It never compares with the manuscript: a Drive duplicate is
+   * is or with one of the "(<side>)" endings the app writes). It never compares with the manuscript: a Drive duplicate is
    * kept while the provider lists, before the pass pulls the copy that is used over the scene, so
    * the scene's text may be about to be replaced.
    */

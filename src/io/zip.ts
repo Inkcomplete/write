@@ -173,6 +173,14 @@ export async function importZip(store: ProjectStore, bytes: Uint8Array): Promise
       toWrite.push({ path, text });
     }
   }
+  // A scene and a story bible entry share one pending-save slot per id: never both with the same id.
+  const sceneIdsInZip = new Set(collectSceneIds(manifest.binder));
+  for (const path of files.keys()) if (path.startsWith('manuscript/')) sceneIdsInZip.add(IMPORTABLE_RE.exec(path)![2]!);
+  for (const path of files.keys()) {
+    if (path.startsWith('bible/') && sceneIdsInZip.has(IMPORTABLE_RE.exec(path)![2]!)) {
+      throw new InvalidProjectError(`${path} has the same id as a scene`);
+    }
+  }
   for (const id of collectSceneIds(manifest.binder)) {
     const path = `manuscript/${id}.md`;
     if (files.has(path)) continue;
