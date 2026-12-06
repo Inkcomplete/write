@@ -70,12 +70,15 @@
 
 <p>Inkcomplete is a web page that runs entirely in your browser. Nothing you write is sent to the Inkcomplete project or to anyone working on it. There is no Inkcomplete account and no Inkcomplete database.</p>
 
+<p>One exception is yours to switch on. If you add your own Claude API key and switch the assistant on, the text it works on is sent from your browser straight to Anthropic, the company that makes Claude. See <a href="#anthropic">What Anthropic receives</a>. Without a key, nothing is ever sent to Anthropic.</p>
+
 <h2>What is stored where</h2>
 <ul>
   <li><strong>In your browser on this device.</strong> Every book is kept in your browser’s own storage on this device (IndexedDB). Text you have typed but that has not been saved yet is kept for a moment in the browser’s local storage, so it survives a closed tab. This is always the case, whichever storage you choose below.</li>
   <li><strong>In a folder on your computer</strong> (Chrome and Edge on a computer only). If you choose a folder, Inkcomplete writes each book into its own folder inside it. Your browser remembers which folder you chose, in its storage on this device, so it can ask for permission again next time. Inkcomplete forgets the folder when you stop syncing the book or delete it.</li>
   <li><strong>In your own Google Drive.</strong> If you choose Google Drive, Inkcomplete keeps each book in its own folder inside a folder called <em>Inkcomplete</em> in your Drive. Inkcomplete can only see the files it creates in your Drive, not your other files.</li>
   <li><strong>In your own OneDrive.</strong> If you choose OneDrive, Inkcomplete keeps each book in a folder inside <em>Apps / Inkcomplete</em> in your OneDrive. That folder is the only part of your OneDrive Inkcomplete can see: it cannot see your other files.</li>
+  <li><strong>Your settings and your Claude API key.</strong> Your settings (which assistant features are on, which models, which books have the assistant off) and your Claude API key are kept in your browser on this device. The key is stored only in encrypted form. If the book you have open is kept in Google Drive or OneDrive, the settings and the encrypted key are also kept there, in the hidden app folder that only Inkcomplete can use, so they follow you to your other devices. They are never put in a zip export or in a folder on your computer.</li>
 </ul>
 
 <h2>What Google receives</h2>
@@ -83,7 +86,7 @@
 <p>Inkcomplete asks Google for two permissions:</p>
 <ul>
   <li><code>drive.file</code>: to see and change only the files Inkcomplete itself creates in your Drive.</li>
-  <li><code>drive.appdata</code>: a small hidden folder in your Drive that only Inkcomplete can use, for its own settings. It is asked for now so you are not asked again when a later version uses it; this version keeps nothing there.</li>
+  <li><code>drive.appdata</code>: a small hidden folder in your Drive that only Inkcomplete can use. Inkcomplete keeps two small files there: your settings, and your Claude API key in encrypted form (see below). Your books are not kept there.</li>
 </ul>
 
 <h2>What Microsoft receives</h2>
@@ -94,6 +97,22 @@
   <li><code>offline_access</code>: so Inkcomplete can renew the sign-in while the tab stays open, without asking you again.</li>
 </ul>
 
+<h2 id="anthropic">What Anthropic receives</h2>
+<p>Only once you have saved a Claude API key, and only for an assistant feature you have switched on, in a book where the assistant is not turned off, while the page is visible and you are online. Your browser then talks directly to Anthropic at <code>api.anthropic.com</code>, with your key. Nothing passes through a server of ours, because there is none. Anthropic handles what it receives under its own terms and privacy policy; it may keep it for a time under those terms, so check them before sending anything private. You are billed by Anthropic, not by Inkcomplete.</p>
+<p>What is sent, and when:</p>
+<ul>
+  <li><strong>Typo fixes.</strong> After you pause in a paragraph: that paragraph, with a little of the paragraphs on either side for context.</li>
+  <li><strong>Continuing a sentence.</strong> After you pause at the end of your text, or when you ask: the scene so far, with short notes on your other scenes (their synopses and the facts kept on their cards).</li>
+  <li><strong>Notes on a scene.</strong> After the scene has changed and been still for a while, or when you choose <em>Check this scene</em>: the open scene, with short notes on your other scenes, and the scene's own list of facts.</li>
+  <li><strong>Ask Claude.</strong> When you press Ask: your question, the open scene, short notes on your other scenes, and the earlier questions and answers in this book from this session.</li>
+  <li><strong>Check the whole book.</strong> Only after you have seen the estimated size and price and chosen <em>Send the whole book</em>: the whole book. Nothing from the book is sent before that. (Right after you confirm, the exact size is asked from Anthropic.)</li>
+</ul>
+<p>Your answers from Claude are shown on screen and are not stored: notes, answers and findings are gone when you leave the scene or close the tab. Anything the assistant changes in your text (a fix, a continuation you accept, a note you apply) is an ordinary edit of your book. Inkcomplete itself keeps no copy of what was sent.</p>
+
+<h2>Your Claude API key</h2>
+<p>You choose a passphrase when you save your key, and may add a passkey on a device that supports it. The key is encrypted on your device (AES-GCM) before it is stored, using a key made from your passphrase or passkey. Only the encrypted file is stored: in your browser, and, for a book kept in Google Drive or OneDrive, in the hidden app folder there. It is never stored in plain form, and never put in a zip export, a log or a web address. The key is read into the open tab's memory when it is unlocked, and sent only to <code>api.anthropic.com</code>, in the header of each request. It is never sent to Inkcomplete or to Google or Microsoft in plain form. Anyone who knows your passphrase and can read your storage can open the encrypted file, so choose a passphrase you do not use elsewhere. If someone else may know it, make a new API key at Anthropic.</p>
+<p>Another web page published under the same address as this one, <code>inkcomplete.github.io</code>, could read this site's browser storage, including the encrypted key. Inkcomplete's own account publishes only this one site. If you run your own copy, keep it at an address that no one else uses.</p>
+
 <h2>Your sign-in</h2>
 <p>When you sign in to Google, Inkcomplete gets a short-lived access token from Google. The token is kept in memory only: it is never written to your browser’s storage, to a cookie or to a file, and it is gone when the tab closes. It lasts about an hour; after that, Inkcomplete may ask you to press “Sign in to keep saving”. Your books keep saving on this device meanwhile.</p>
 <p>When you sign in to Microsoft, Microsoft sends your browser back to a small page of Inkcomplete’s own, <code>auth.html</code>, with a one-time code in its address. That page passes the code to the Inkcomplete tab and closes; it stores nothing. Like any address, it may appear in GitHub Pages’ ordinary request logs, but the code is useless without a secret value that never leaves your browser. Inkcomplete then gets an access token and a renewal token from Microsoft. Both are kept in memory only, in the same way, and are gone when the tab closes. While the tab is open, Inkcomplete renews the access token by itself. After you reload the page, it asks Microsoft once, out of sight, whether you are still signed in; if Microsoft cannot tell without showing you a page, Inkcomplete shows “Sign in to keep saving” and waits for you to press it.</p>
@@ -102,7 +121,7 @@
 <ul>
   <li>Inkcomplete has no analytics, no advertising and no tracking of any kind.</li>
   <li>Inkcomplete sets no cookies. (Google’s and Microsoft’s sign-in pages, which are their own pages, may use their own cookies under their own terms.)</li>
-  <li>Until you choose Google Drive or OneDrive (or open a book kept in either), the page loads nothing but its own files, with one exception: pointing at a Google Drive button, or moving the keyboard focus onto it, already loads Google’s sign-in code from <code>accounts.google.com</code>, before you have clicked anything. This is done so the sign-in window can open the moment you click; browsers block a sign-in window that opens later. It is an ordinary download from Google: Google sees your address and browser as with any page you visit, but no book and no sign-in is sent with it. Pointing at a OneDrive button sends nothing to Microsoft; it only gets the sign-in ready inside your browser.</li>
+  <li>Until you choose Google Drive or OneDrive (or open a book kept in either), or save a Claude API key, the page loads nothing but its own files, with one exception: pointing at a Google Drive button, or moving the keyboard focus onto it, already loads Google’s sign-in code from <code>accounts.google.com</code>, before you have clicked anything. This is done so the sign-in window can open the moment you click; browsers block a sign-in window that opens later. It is an ordinary download from Google: Google sees your address and browser as with any page you visit, but no book and no sign-in is sent with it. Pointing at a OneDrive button sends nothing to Microsoft; it only gets the sign-in ready inside your browser.</li>
   <li>The app’s files are served by GitHub Pages. Like any web host, GitHub may keep ordinary request logs under its own privacy statement. Once loaded, the app also works offline.</li>
 </ul>
 
@@ -110,6 +129,7 @@
 <ul>
   <li>To remove Inkcomplete’s access to your Google Drive, go to your Google Account → Security → Your connections to third-party apps &amp; services (on older pages: Third-party access), choose Inkcomplete and remove its access. The book files stay in your Drive until you delete them yourself.</li>
   <li>To remove Inkcomplete’s access to your OneDrive, sign in to your Microsoft account and remove Inkcomplete from the apps that can access your account (for a personal account: Privacy → Apps and services; for a work or school account: My Apps or My Account → Apps). The book files stay in <em>Apps / Inkcomplete</em> until you delete them yourself.</li>
+  <li>To remove your Claude API key, open Settings and choose Remove key. This removes it from this device and, through sync, from your other devices. To stop Anthropic holding anything, delete the key at console.anthropic.com.</li>
   <li>To stop saving a book to a storage, open the book, choose Storage, then Stop syncing. The book stays on this device and its files stay where they are; nothing is deleted.</li>
   <li>To remove a book from this device, delete it from the list of books. To remove everything Inkcomplete keeps in this browser, clear this site’s data in your browser’s settings.</li>
 </ul>
@@ -117,7 +137,7 @@
 <h2>Questions</h2>
 <p>Inkcomplete is open source (AGPL-3.0). You can read every line of it, and ask questions, at <a href="https://github.com/Inkcomplete/write">github.com/Inkcomplete/write</a>.</p>
 
-<p class="muted"><a href="./">Back to Inkcomplete</a> · Last changed 5 December 2026.</p>
+<p class="muted"><a href="./">Back to Inkcomplete</a> · Last changed 6 December 2026.</p>
 </article>
 </main>
 </body>

@@ -24,19 +24,25 @@ Inkcomplete is a free, open-source writing studio that runs in your browser. Eve
 
 There is no Inkcomplete account and no Inkcomplete server.
 
+If you have your own Claude API key, Inkcomplete can also help as you write: it can quietly fix typos, offer the next sentence, leave notes on a scene, and answer questions about your book. Every one of these is optional, has its own switch, and does nothing until you add a key.
+
 ## Your books are yours
 
 Your books are stored in your own storage and nowhere else. Every book is kept in your browser on your own device. If you choose, a book is also kept in a folder on your computer, or in your own Google Drive or OneDrive. You choose which, book by book.
 
 Inkcomplete has no server and no accounts of its own, so nobody but you has access to your books through Inkcomplete. We cannot read them, because they never reach us. If you keep a book in Google Drive or OneDrive, it sits in your account there, under that company's terms, like any other file of yours.
 
+If you add a Claude API key and switch the assistant on, the text it works on is sent from your browser straight to Anthropic, under Anthropic's terms. That is the only time text from your book leaves your own storage for anyone else, and it never passes through anything of ours. What is sent, and when, is in the [privacy page](public/privacy.html) and in the [manual](docs/MANUAL.md).
+
 ## Security
 
-- **No server, no account, no tracking.** Inkcomplete is a set of static files served by GitHub Pages. There is no Inkcomplete login, no analytics and no advertising, and the app sends nothing to us. It talks only to the address it is loaded from, and to Google or Microsoft once you choose Google Drive or OneDrive, open a book kept there, or point at the Google Drive button (which loads Google's sign-in code early so that its window can open at once). Those addresses are Google's sign-in service (accounts.google.com) and the Google Drive service (www.googleapis.com), or Microsoft's sign-in service (login.microsoftonline.com), Microsoft Graph (graph.microsoft.com), and the Microsoft file servers that Graph names for each download and for each upload larger than 4 MB.
-- **Narrow access to your cloud storage.** When you connect Google Drive or OneDrive, you sign in with Google or Microsoft directly; Inkcomplete never sees your password. From Google it asks for two permissions: to see and change only the files Inkcomplete itself creates in your Drive (`drive.file`), and a small hidden folder in your Drive that only Inkcomplete can use (`drive.appdata`, which this version does not use yet). From Microsoft it asks for two: to see and change only Inkcomplete's own folder in your OneDrive, Apps / Inkcomplete (`Files.ReadWrite.AppFolder`), and to renew the sign-in while the tab stays open (`offline_access`). None of these permissions lets Inkcomplete see the rest of your files.
+- **No server, no account, no tracking.** Inkcomplete is a set of static files served by GitHub Pages. There is no Inkcomplete login, no analytics and no advertising, and the app sends nothing to us. It talks only to the address it is loaded from, and to Google or Microsoft once you choose Google Drive or OneDrive, open a book kept there, or point at the Google Drive button (which loads Google's sign-in code early so that its window can open at once). Those addresses are Google's sign-in service (accounts.google.com) and the Google Drive service (www.googleapis.com), or Microsoft's sign-in service (login.microsoftonline.com), Microsoft Graph (graph.microsoft.com), and the Microsoft file servers that Graph names for each download and for each upload larger than 4 MB. Once you have saved a Claude API key, it also talks to Anthropic (api.anthropic.com), and only for assistant features that are switched on. With no key, it sends nothing there.
+- **Narrow access to your cloud storage.** When you connect Google Drive or OneDrive, you sign in with Google or Microsoft directly; Inkcomplete never sees your password. From Google it asks for two permissions: to see and change only the files Inkcomplete itself creates in your Drive (`drive.file`), and a small hidden folder in your Drive that only Inkcomplete can use (`drive.appdata`, where your settings and your encrypted Claude key are kept so they follow you to your other devices). From Microsoft it asks for two: to see and change only Inkcomplete's own folder in your OneDrive, Apps / Inkcomplete (`Files.ReadWrite.AppFolder`), and to renew the sign-in while the tab stays open (`offline_access`). None of these permissions lets Inkcomplete see the rest of your files.
 - **Sign-in is kept in memory only.** The pass Google or Microsoft gives Inkcomplete after you sign in is kept in the open tab's memory. It is never written to your browser's storage, to a cookie or to a file, it is sent only to Google or Microsoft, and it is gone when you close the tab. You can withdraw Inkcomplete's access at any time in your Google or Microsoft account settings.
+- **Your Claude API key is stored encrypted.** When you save the key you also choose a passphrase of at least 12 characters, and you can add a passkey on a device that supports it. The key is encrypted on your device (AES-GCM 256, the passphrase turned into a key with PBKDF2-SHA-256 at 600,000 rounds, a passkey with HKDF-SHA-256) before anything is stored. Only the encrypted file is ever stored: in your browser, and, if the open book is kept in Google Drive or OneDrive, in the hidden app folder there, so a second device can use it once you type the passphrase there. The key is never in a zip export, a log, a web address or plain storage. Requests go straight from your browser to Anthropic with your key; they do not pass through any server of ours. While the key is unlocked it sits in the open tab's memory.
+- **One site per account (owner note).** Every GitHub Pages site under the Inkcomplete account shares one web address, `inkcomplete.github.io`, so another site published there could read this app's browser storage (books and the remembered, encrypted key) and could ask for the passkey. Keep that account for this one site, or move to a custom domain. If you run your own copy, the same applies to your account.
 - **Open source.** Every line is in this repository under the AGPL, so anyone can check these claims, and you can run your own copy.
-- **What Inkcomplete does not protect against.** Books kept in the browser are not encrypted there: anyone who can use your browser profile on your device can open them, so lock your device. Clearing the browser's data deletes books that are stored only in the browser. Keep a zip export or connect a storage you trust.
+- **What Inkcomplete does not protect against.** Books kept in the browser are not encrypted there: anyone who can use your browser profile on your device can open them, so lock your device. Clearing the browser's data deletes books that are stored only in the browser. Keep a zip export or connect a storage you trust. The assistant sends text to Anthropic only while it is switched on, and it can be wrong: it never changes your words except for a typo fix, a continuation you accept or a note you apply, and each is one undo step. Anyone who knows your passphrase and can reach your storage can open your key, so choose a passphrase you do not use elsewhere.
 
 Found a security problem? Please report it privately through [GitHub security advisories](https://github.com/Inkcomplete/write/security/advisories/new) rather than a public issue.
 
@@ -54,6 +60,17 @@ Use Import a manuscript inside a book to bring in a .docx or Markdown file. Head
 
 Inside a book, choose Storage. Pick Google Drive, OneDrive or a folder on your computer (the folder option works in Chrome and Edge on a computer). From then on Inkcomplete saves the book there as you write, and the top bar says where it was last saved. On another device, choose Open a book from storage on the home screen, find the book and open it. The [manual](docs/MANUAL.md) explains each step and what to do if the top bar asks for your attention.
 
+### Use Claude (optional)
+
+You need your own Claude API key from Anthropic (console.anthropic.com). Anthropic bills your key; Inkcomplete does not. In a book, choose Settings, paste the key under Claude API key, choose a passphrase, and choose Save key. Fix spelling and typos, Continue my sentence and Notes on my scene then switch on. Each has its own switch in Settings, and a book can have the assistant turned off altogether.
+
+- **Fix spelling and typos** corrects obvious slips in a paragraph once you pause, never rewords, and lists each fix with Undo. It can be set to ask you first.
+- **Continue my sentence** offers a few grey words after you pause at the end of the text. Tab accepts them; any other key dismisses them.
+- **Notes on my scene** leaves notes on continuity, pacing and repetition in the Assistant tab, and keeps a short list of facts on the scene card.
+- **Ask Claude** answers questions about the scene or, after you confirm, the whole book.
+
+Cost: fixes and continuations use a small, cheap model and cost very little. Notes, questions and whole-book checks use a larger model and cost more. The whole-book check shows an estimated price and waits for you before anything is sent. Settings shows a running counter, "Usage this session". The [manual](docs/MANUAL.md) has the details and the limits.
+
 ### Back up or move devices
 
 Choose Export book to download the book as a zip file. On the other device, choose Open a book from a zip file on the home screen. For a book kept only in the browser, the zip is the only backup: clearing your browser's data deletes it, and a browser may also clear it by itself if you have not visited for a while or the device runs low on space (Inkcomplete asks the browser to keep your books, but the browser decides). Export the ones you care about, or keep them in your own storage. A book can be open for editing in one tab at a time.
@@ -68,7 +85,6 @@ See [the user manual](docs/MANUAL.md) for the full guide and [the feature list](
 
 Planned, not available yet, roughly in this order:
 
-- Claude assistance with your own key: typo fixes, continuations and continuity notes
 - Planning tools: story bible, corkboard and plot grid
 - Screenplay mode
 - S3-compatible storage, and export as a Word document or Markdown
