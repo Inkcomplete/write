@@ -8,6 +8,8 @@ Inkcomplete does not track you or how you use it, in any way. So I have no idea 
 
 If you are, please **star this repository** (the ☆ Star button at the top of the page). It is the only way I can tell.
 
+And if you would like to say hello, [there is a thread for that](https://github.com/Inkcomplete/write/discussions/1).
+
 ## Why this exists
 
 I wanted to write a book. I tried Word. I tried Google Docs. I even paid for Scrivener. Nothing got written.
