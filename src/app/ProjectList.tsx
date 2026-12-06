@@ -6,6 +6,7 @@ import { askToKeepStorage, getStore } from './store';
 import { OpenBook } from './ImportExport';
 import { OPEN_FROM_STORAGE_HREF, bookHref, navigate, settingsHref } from './router';
 import type { ProjectSummary, ProviderId } from '../store/projectStore';
+import type { ProjectKind } from '../project/types';
 import { whenSyncIdle } from '../sync/syncScheduler';
 
 /** Where a linked book's copy is, as the delete dialog names it. */
@@ -23,6 +24,7 @@ export default function ProjectList() {
   /** The storage each linked book is kept in. */
   const [linked, setLinked] = useState<Record<string, ProviderId>>({});
   const [title, setTitle] = useState('');
+  const [kind, setKind] = useState<ProjectKind>('novel');
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<ProjectSummary | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
@@ -69,7 +71,7 @@ export default function ProjectList() {
     setStorageError(null);
     askToKeepStorage();
     try {
-      const m = await getStore().createProject(trimmed, 'novel');
+      const m = await getStore().createProject(trimmed, kind);
       navigate(bookHref(m.id));
     } catch (err) {
       console.error(err);
@@ -121,6 +123,15 @@ export default function ProjectList() {
               aria-describedby={error ? 'book-title-error' : undefined}
             />
           </div>
+          <fieldset className="book-kind-choice">
+            <legend>What are you writing?</legend>
+            <label>
+              <input type="radio" name="book-kind" checked={kind === 'novel'} onChange={() => setKind('novel')} />A novel
+            </label>
+            <label>
+              <input type="radio" name="book-kind" checked={kind === 'screenplay'} onChange={() => setKind('screenplay')} />A screenplay
+            </label>
+          </fieldset>
           <button type="submit" className="btn-primary">
             Create book
           </button>
@@ -152,6 +163,7 @@ export default function ProjectList() {
             <li key={p.id}>
               <a href={bookHref(p.id)}>
                 <span className="book-name">{p.title}</span>
+                {p.kind === 'screenplay' && <span className="book-kind">Screenplay</span>}
                 <span className="book-date">Edited {new Date(p.updated).toLocaleDateString()}</span>
               </a>
               <button

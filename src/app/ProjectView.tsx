@@ -12,6 +12,7 @@ import BibleEditor from './BibleEditor';
 import ConfirmDialog from './ConfirmDialog';
 import LabelDialogs, { labelUsage } from './LabelPicker';
 import SceneEditor from '../editor/SceneEditor';
+import ScriptEditor from '../editor/ScriptEditor';
 import {
   flushPendingSave,
   pendingBibleSaveFor,
@@ -37,6 +38,9 @@ import { countWords } from '../project/wordCount';
 import type { SceneMeta } from '../project/types';
 
 export { flushPendingSave };
+
+/** Said in the assistant panel of a screenplay, where the assistant offers nothing yet. */
+export const SCREENPLAY_ASSISTANT_TEXT = 'The assistant does not work in screenplays yet. Nothing in a screenplay is sent to Claude.';
 
 function countLabel(body: string, meta: SceneMeta): string {
   const words = formatWords(countWords(body));
@@ -306,7 +310,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   if (screen === 'conflicts') {
     return (
       <div className="book">
-        <TopBar title={manifest.title} projectId={projectId} />
+        <TopBar title={manifest.title} projectId={projectId} kind={manifest.kind} />
         <ConflictView projectId={projectId} />
       </div>
     );
@@ -314,7 +318,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   if (screen === 'storage') {
     return (
       <div className="book">
-        <TopBar title={manifest.title} projectId={projectId} />
+        <TopBar title={manifest.title} projectId={projectId} kind={manifest.kind} />
         <BookStorage projectId={projectId} title={manifest.title} />
       </div>
     );
@@ -323,7 +327,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   if (view !== 'write') {
     return (
       <div className="book">
-        <TopBar title={manifest.title} projectId={projectId} view={view} />
+        <TopBar title={manifest.title} projectId={projectId} kind={manifest.kind} view={view} />
         {failed && readError}
         {saveFailed && (
           <p role="alert" className="banner error">
@@ -347,13 +351,15 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   const hasScenes = index.length > 0;
   const labels = labelsOf(manifest);
   const isNote = draft?.meta.page === 'note';
-  // A screenplay scene (a .fountain file) is never given to the Markdown editor, which would rewrite
-  // its text (preflight F6). The script editor comes later in this step; until then it is not opened.
+  // The editor is chosen by the file's extension (preflight F6): a .fountain scene or note page opens
+  // in the script editor, never in the Markdown editor, which would rewrite its text.
   const isScript = draft !== null && (draft.ext === 'fountain' || index.find((e) => e.id === draft.meta.id)?.ext === 'fountain');
+  // No assistant in a screenplay yet (preflight F14): nothing of it is offered, so no Fountain is sent with prose prompts.
+  const screenplay = manifest.kind === 'screenplay';
   const position = draft && !isNote && scenePositionLabel(manifest.binder, draft.meta.id, notePageIds(index));
   return (
     <div className="book">
-      <TopBar title={manifest.title} projectId={projectId} view={view} />
+      <TopBar title={manifest.title} projectId={projectId} kind={manifest.kind} view={view} />
       {failed && readError}
       {saveFailed && (
         <p role="alert" className="banner error">
@@ -426,7 +432,13 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                 <span>{isNote ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
               </header>
               {isScript ? (
-                <p className="empty-note" role="note">This version of Inkcomplete cannot edit screenplay scenes yet. The scene’s text is kept exactly as it is.</p>
+                <ScriptEditor
+                  key={`${draft.key}:${isNote ? 'note' : 'text'}`}
+                  label={isNote ? 'Note page text' : undefined}
+                  emptyType={isNote ? 'action' : 'scene'}
+                  body={draft.body}
+                  onChange={(body) => edit(draft.meta.id, { body })}
+                />
               ) : (
               <SceneEditor
                 // A note page has no assistant: the editor is built again when the page changes kind.
@@ -504,6 +516,11 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           labels={labels}
           onManageLabels={() => setManagingLabels(true)}
           assistant={
+            screenplay ? (
+              <div className="assistant">
+                <p className="assistant-idle">{SCREENPLAY_ASSISTANT_TEXT}</p>
+              </div>
+            ) : (
             <AssistantPanel
               projectId={projectId}
               sceneId={isNote || isScript ? null : (draft?.meta.id ?? null)}
@@ -517,6 +534,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                 if (panelNow.current === 'assistant') setPanel(null);
               }}
             />
+            )
           }
         />
       </div>

@@ -52,6 +52,7 @@
 
   /* Type */
   --sans: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --script: 'Courier Prime', 'Courier New', Courier, monospace;
   --serif: Literata, 'Iowan Old Style', Charter, 'Bitstream Charter', 'Sitka Text', Cambria, Georgia, serif;
   --text-xs: 12px;
   --text-sm: 13px;
@@ -303,6 +304,11 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 .books button { margin-top: auto; align-self: flex-start; min-height: 36px; font-size: var(--text-sm); }
 .book-name { font-weight: 600; font-size: var(--text-xl); line-height: 1.3; overflow-wrap: anywhere; }
 .book-date { color: var(--muted); font-size: var(--text-sm); }
+.book-kind { color: var(--fg-soft); font-size: var(--text-sm); font-weight: 600; }
+.book-kind-choice { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.book-kind-choice legend { float: left; margin-right: 6px; padding: 0; font-size: var(--text-md); font-weight: 600; }
+.book-kind-choice label { display: inline-flex; flex: none; align-items: center; gap: 6px; white-space: nowrap; min-height: 36px; font-size: var(--text-md); cursor: pointer; }
+.book-kind-choice input { margin: 0; accent-color: var(--accent); }
 
 .home-footer { margin-top: 12px; padding-top: 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: var(--text-sm); }
 
@@ -549,6 +555,25 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 }
 .manuscript:focus-visible { outline: none; }
 .manuscript p { margin: 0 0 var(--gap); }
+/* A screenplay page: one monospace column about 61 characters wide, each line placed by its type. */
+.manuscript.script { font-family: var(--script); font-size: var(--text-xl); line-height: 1.5; width: min(61ch, 100%); margin: 0 auto; }
+.manuscript.script p.line { margin: 0; min-height: 1.5em; white-space: pre-wrap; }
+.manuscript.script p.line[data-blank-lines='1'] { margin-top: 1.5em; }
+.manuscript.script p.line[data-blank-lines='2'] { margin-top: 3em; }
+.manuscript.script p.line[data-blank-lines='3'] { margin-top: 4.5em; }
+.manuscript.script p.line[data-line-type='scene'] { font-weight: 700; }
+.manuscript.script p.line[data-line-type='character'] { margin-left: 22ch; }
+.manuscript.script p.line[data-line-type='parenthetical'] { margin-left: 16ch; max-width: 25ch; }
+.manuscript.script p.line[data-line-type='dialogue'] { margin-left: 11ch; max-width: 35ch; }
+.manuscript.script p.line[data-line-type='transition'] { text-align: right; }
+.manuscript.script p.line[data-line-type='centred'] { text-align: center; }
+.manuscript.script p.line[data-line-type='raw'] { color: var(--muted); }
+@media (max-width: 760px) {
+  .manuscript.script { overflow-wrap: anywhere; }
+  .manuscript.script p.line[data-line-type='character'] { margin-left: 36%; }
+  .manuscript.script p.line[data-line-type='parenthetical'] { margin-left: 26%; max-width: 41%; }
+  .manuscript.script p.line[data-line-type='dialogue'] { margin-left: 18%; max-width: 57%; }
+}
 .manuscript p.is-editor-empty:first-child::before { content: attr(data-placeholder); color: var(--muted); float: left; height: 0; pointer-events: none; }
 .empty-note { max-width: 620px; margin: 0 auto; padding: 24px 0; }
 

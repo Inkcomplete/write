@@ -97,6 +97,32 @@ describe('App', () => {
     }
   });
 
+  it('asks what is being written: a novel by default, or a screenplay, which opens on its Script tab', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const choice = await screen.findByRole('group', { name: 'What are you writing?' });
+    expect(within(choice).getByRole('radio', { name: 'A novel' })).toBeChecked();
+    expect(within(choice).getByRole('radio', { name: 'A screenplay' })).not.toBeChecked();
+    await user.type(screen.getByLabelText('Book title'), 'Harbour Lights');
+    await user.click(within(choice).getByRole('radio', { name: 'A screenplay' }));
+    await user.click(screen.getByRole('button', { name: 'Create book' }));
+    const views = await screen.findByRole('navigation', { name: 'Views' });
+    expect(within(views).getByRole('link', { name: 'Script' })).toHaveAttribute('aria-current', 'page');
+    expect(within(views).queryByRole('link', { name: 'Write' })).toBeNull();
+    const [book] = await store.listProjects();
+    expect(book).toMatchObject({ title: 'Harbour Lights', kind: 'screenplay' });
+    // Markdown and Word files are prose: a screenplay offers no manuscript import (D10)
+    expect(screen.queryByText('Import a manuscript')).toBeNull();
+  });
+
+  it('shows Screenplay under a screenplay’s title in the book list, and nothing more under a novel’s', async () => {
+    await store.createProject('The Salt Road', 'novel');
+    await store.createProject('Harbour Lights', 'screenplay');
+    render(<App />);
+    expect(await screen.findByRole('link', { name: /Harbour Lights/ })).toHaveTextContent(/^Harbour LightsScreenplayEdited/);
+    expect(screen.getByRole('link', { name: /The Salt Road/ })).not.toHaveTextContent('Screenplay');
+  });
+
   it('lists existing books with title and last-edited date', async () => {
     const m = await store.createProject('The Salt Road', 'novel');
     const [summary] = await store.listProjects();
