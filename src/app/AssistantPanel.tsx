@@ -5,7 +5,7 @@
 //
 // Nothing here moves focus on its own: the writer may be typing. Focus moves only after the
 // writer used a control in the panel (the unlock dialog).
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import UnlockDialog from './UnlockDialog';
 import { settingsHref } from './router';
 import {
@@ -18,6 +18,7 @@ import {
 import { useSettings, useSettingsReady } from '../settings/settings';
 import { PENDING_TEXT, getVault, subscribeVault, useVault } from '../vault/vault';
 import { TIMINGS } from '../assistant/defaults';
+import { getFixActions, useAnnouncement, useSceneAssist, type FixItem } from '../assistant/assistantStore';
 
 /** Announced when the assistant can work again after being idle. */
 const BACK_ON = 'The assistant is back on.';
@@ -156,6 +157,14 @@ export function AssistantGate({ projectId }: { projectId: string }) {
     last.current = status;
     setSaid(status === 'ok' ? BACK_ON : STATUS_TEXT[status]);
   }, [ready, status]);
+  // What the editor's assistant did (a fix made or suggested): said once, politely.
+  const announcement = useAnnouncement();
+  const lastSaid = useRef(announcement?.n ?? 0);
+  useEffect(() => {
+    if (!announcement || announcement.n === lastSaid.current) return;
+    lastSaid.current = announcement.n;
+    setSaid(announcement.text);
+  }, [announcement]);
   return (
     <p className="sr-only" role="status" aria-live="polite" data-testid="assistant-live">
       {said}
@@ -163,21 +172,86 @@ export function AssistantGate({ projectId }: { projectId: string }) {
   );
 }
 
-function Section({ title, empty }: { title: string; empty: string }) {
+function Section({ title, empty, children }: { title: string; empty: string; children?: ReactNode }) {
   const id = useId();
   return (
     <section className="assistant-section" aria-labelledby={id}>
       <h2 id={id} className="lbl">
         {title}
       </h2>
-      <p className="muted">{empty}</p>
+      {children ?? <p className="muted">{empty}</p>}
     </section>
   );
 }
 
-/** Fixes made or suggested in the open scene (Task 8). */
-export function FixesSection() {
-  return <Section title="Fixes" empty="No fixes in this scene yet." />;
+const fixLabel = (f: FixItem) => `“${f.before}” to “${f.after}”`;
+
+/**
+ * Fixes made or suggested in the open scene, newest first. Undo takes a fix out of the text (or
+ * dismisses a suggestion); Accept puts a suggestion in. After a button, focus goes to the next
+ * fix's first button, or to the list's heading when none is left: the writer acted here.
+ */
+export function FixesSection({
+  fixes,
+  notice = null,
+  onUndo,
+  onAccept,
+}: {
+  fixes: FixItem[];
+  notice?: string | null;
+  onUndo(id: string): void;
+  onAccept(id: string): void;
+}) {
+  const list = useRef<HTMLUListElement>(null);
+  const heading = useRef<HTMLParagraphElement>(null);
+  const after = (index: number, act: () => void) => {
+    act();
+    // The list re-renders without the item (or with it applied); focus what is now in its place.
+    setTimeout(() => {
+      const rows = list.current?.querySelectorAll('li') ?? [];
+      const row = rows[Math.min(index, rows.length - 1)];
+      (row?.querySelector('button') ?? heading.current)?.focus();
+    }, 0);
+  };
+  const shown = [...fixes].reverse();
+  return (
+    <Section title="Fixes" empty="No fixes in this scene yet.">
+      {notice && <p className="muted">{notice}</p>}
+      {shown.length === 0 ? (
+        <p className="muted" ref={heading} tabIndex={-1}>
+          No fixes in this scene yet.
+        </p>
+      ) : (
+        <ul className="fix-list" ref={list}>
+          {shown.map((f, i) => (
+            <li key={f.id} className="fix-row">
+              <span className="fix-change">
+                <del>{f.before}</del>
+                <span aria-hidden="true"> → </span>
+                <span className="sr-only"> to </span>
+                <ins>{f.after}</ins>
+                {f.status === 'suggested' && <span className="muted"> (suggested)</span>}
+              </span>
+              <span className="fix-actions">
+                {f.status === 'suggested' && (
+                  <button type="button" aria-label={`Accept fix ${fixLabel(f)}`} onClick={() => after(i, () => onAccept(f.id))}>
+                    Accept
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label={`${f.status === 'suggested' ? 'Dismiss' : 'Undo'} fix ${fixLabel(f)}`}
+                  onClick={() => after(i, () => onUndo(f.id))}
+                >
+                  {f.status === 'suggested' ? 'Dismiss' : 'Undo'}
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
 }
 
 /** Claude's notes on the open scene (Task 10). */
@@ -192,9 +266,10 @@ export function AskSection() {
 
 const SETTINGS_FIXES: ReadonlySet<AssistantStatus> = new Set(['no-key', 'bad-key', 'off']);
 
-/** The Assistant tab's content. */
-export default function AssistantPanel({ projectId }: { projectId: string }) {
+/** The Assistant tab's content, for the scene open in the editor (if any). */
+export default function AssistantPanel({ projectId, sceneId }: { projectId: string; sceneId: string | null }) {
   const status = useAssistantStatus();
+  const { fixes, notice } = useSceneAssist(sceneId);
   const { pending } = useVault();
   const settingsLinkShown = status !== 'ok' && SETTINGS_FIXES.has(status);
   const [unlocking, setUnlocking] = useState(false);
@@ -229,7 +304,12 @@ export default function AssistantPanel({ projectId }: { projectId: string }) {
           )}
         </div>
       )}
-      <FixesSection />
+      <FixesSection
+        fixes={fixes}
+        notice={notice}
+        onUndo={(id) => sceneId && getFixActions(sceneId)?.undo(id)}
+        onAccept={(id) => sceneId && getFixActions(sceneId)?.accept(id)}
+      />
       <NotesSection />
       <AskSection />
       {unlocking && (

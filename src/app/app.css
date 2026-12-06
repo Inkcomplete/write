@@ -524,6 +524,15 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 }
 .assistant-notice p { overflow-wrap: anywhere; margin: 0; }
 .assistant-section { display: flex; flex-direction: column; gap: 8px; }
+.fix-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.fix-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.fix-change { overflow-wrap: anywhere; }
+.fix-change del { color: var(--muted); }
+.fix-change ins { text-decoration: none; font-weight: 600; }
+.fix-actions { display: flex; gap: 6px; }
+/* A fix in the text: a quiet dotted underline; a suggestion waiting for Accept: a wavy one. */
+.manuscript .fix-applied { text-decoration: underline dotted var(--accent); text-underline-offset: 3px; }
+.manuscript .fix-suggested { text-decoration: underline wavy var(--accent); text-underline-offset: 3px; }
 .assistant-section h2 { margin: 0; }
 /* The global field rule stretches every input; checkboxes and radios keep their natural size. */
 .assistant input[type='checkbox'], .assistant input[type='radio'] { flex: none; width: auto; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); }

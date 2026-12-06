@@ -284,7 +284,12 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
                 {position && <span>{position}</span>}
                 <span>{countLabel(draft.body, draft.meta)}</span>
               </header>
-              <SceneEditor key={draft.key} body={draft.body} onChange={(body) => edit(draft.meta.id, { body })} />
+              <SceneEditor
+                key={draft.key}
+                body={draft.body}
+                onChange={(body) => edit(draft.meta.id, { body })}
+                assistant={{ projectId, sceneId: draft.meta.id }}
+              />
             </article>
           ) : (
             !openSceneId && (
@@ -299,7 +304,7 @@ function Book({ projectId, sceneId, view = 'book' }: BookProps) {
           onChange={(meta) => draft && edit(draft.meta.id, { meta })}
           tab={tab}
           onTab={setTab}
-          assistant={<AssistantPanel projectId={projectId} />}
+          assistant={<AssistantPanel projectId={projectId} sceneId={draft?.meta.id ?? null} />}
         />
       </div>
     </div>

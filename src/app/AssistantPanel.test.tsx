@@ -2,6 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addScene, findEditor, freshStore, openApp } from './testing';
+import { flushPendingSave } from './autosave';
+import { getStore } from './store';
+import { JOURNAL_PREFIX } from './unsavedJournal';
+import { resetAssistantStoreForTests } from '../assistant/assistantStore';
+import { resetFixMemoryForTests } from '../editor/fixPlugin';
 import { bookHref, settingsHref } from './router';
 import { INSPECTOR_TAB_KEY } from './Inspector';
 import { FakeAssistant } from '../assistant/fakeProvider';
@@ -21,6 +26,11 @@ import { fakePasskeys, TEST_API_KEY as KEY, TEST_PASSPHRASE as PASS } from '../v
 
 // Fast PBKDF2 for tests; crypto.iterations.test.ts checks the real count.
 vi.mock('../vault/params', () => ({ PBKDF2_ITERATIONS: 1000 }));
+// A short idle wait for fixes, so the book-level fix tests run in real time.
+vi.mock('../assistant/defaults', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../assistant/defaults')>();
+  return { ...real, TIMINGS: { ...real.TIMINGS, fixIdleMs: 30 } };
+});
 
 let pid: string;
 let sceneId: string;
@@ -33,6 +43,8 @@ beforeEach(async () => {
   await resetSettingsForTests();
   await resetVaultForTests({ passkeys: fakePasskeys() });
   resetAssistantStatusForTests();
+  resetAssistantStoreForTests();
+  resetFixMemoryForTests();
   fake = new FakeAssistant();
   setAssistant(fake);
 });
@@ -464,5 +476,110 @@ describe('announcing the assistant status', () => {
     openApp(bookHref(pid, sceneId));
     await findEditor();
     expect(screen.getByRole('complementary', { name: 'Inspector' })).not.toContainElement(live());
+  });
+});
+
+describe('fixes in the panel', () => {
+  const teh = { value: { fixes: [{ find: 'teh', replace: 'the', kind: 'typo' }] } };
+
+  /** Opens the book on the Assistant tab with a key saved (which switches fixes on), then types at the start. */
+  async function typeTeh() {
+    await unlockedKey();
+    const user = await openAssistant();
+    const { box, editor } = await findEditor();
+    act(() => {
+      box.focus();
+      editor.commands.setTextSelection(1);
+      editor.commands.insertContent('teh cat ');
+    });
+    return { user, box, editor };
+  }
+
+  it('a fix is listed with before, after and Undo, announced politely once, and journalled and saved like typing', async () => {
+    fake.script(teh);
+    const { box, editor } = await typeTeh();
+    await waitFor(() => expect(editor.getText()).toBe('the cat The river dropped.'));
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0]!.volatile).toContain('teh cat The river dropped.');
+    expect(panel().getByText('teh').tagName).toBe('DEL');
+    expect(panel().getByText('the').tagName).toBe('INS');
+    expect(panel().getByRole('button', { name: 'Undo fix “teh” to “the”' })).toBeVisible();
+    expect(live()).toHaveTextContent('Fixed “teh” to “the”.');
+    expect(box.querySelector('.fix-applied')).toHaveTextContent('the');
+    expect(document.activeElement).toBe(box); // the writer keeps typing
+    // Journalled at once, then saved by autosave, like typing.
+    expect(localStorage.getItem(`${JOURNAL_PREFIX}${pid}/${sceneId}`)).toContain('the cat The river dropped.');
+    await act(() => flushPendingSave());
+    expect((await getStore().readScene(pid, sceneId)).body).toBe('the cat The river dropped.');
+  });
+
+  it('Undo in the panel puts the original back, even after typing elsewhere', async () => {
+    fake.script(teh);
+    const { user, editor } = await typeTeh();
+    await waitFor(() => expect(editor.getText()).toBe('the cat The river dropped.'));
+    act(() => {
+      editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+      editor.commands.insertContent(' Then it rose.');
+    });
+    await user.click(panel().getByRole('button', { name: 'Undo fix “teh” to “the”' }));
+    expect(editor.getText()).toBe('teh cat The river dropped. Then it rose.');
+    expect(panel().getByText('No fixes in this scene yet.')).toBeVisible();
+    await waitFor(() => expect(panel().getByText('No fixes in this scene yet.')).toHaveFocus());
+    await act(() => flushPendingSave());
+    expect((await getStore().readScene(pid, sceneId)).body).toBe('teh cat The river dropped. Then it rose.');
+  });
+
+  it('"ask" mode: the panel offers Accept and Dismiss; nothing changes until Accept', async () => {
+    fake.script(teh);
+    await unlockedKey();
+    await saveSettings({ assistant: { fix: 'ask' } });
+    const user = await openAssistant();
+    const { box, editor } = await findEditor();
+    act(() => {
+      box.focus();
+      editor.commands.setTextSelection(1);
+      editor.commands.insertContent('teh cat ');
+    });
+    const accept = await panel().findByRole('button', { name: 'Accept fix “teh” to “the”' });
+    expect(panel().getByRole('button', { name: 'Dismiss fix “teh” to “the”' })).toBeVisible();
+    expect(live()).toHaveTextContent('Claude suggests a fix: “teh” to “the”.');
+    expect(editor.getText()).toBe('teh cat The river dropped.');
+    await user.click(accept);
+    expect(editor.getText()).toBe('the cat The river dropped.');
+    expect(panel().getByRole('button', { name: 'Undo fix “teh” to “the”' })).toBeVisible();
+  });
+
+  it('a locked key: typing makes no request', async () => {
+    await unlockedKey();
+    await forgetOnThisDevice();
+    await openAssistant();
+    const { box, editor } = await findEditor();
+    act(() => {
+      box.focus();
+      editor.commands.insertContent('teh cat ');
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(getAssistantStatus()).toBe('locked');
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it('switching scenes clears the list; a late answer never lands in the other scene', async () => {
+    let release!: () => void;
+    fake.script({ ...teh, gate: new Promise<void>((r) => (release = r)) });
+    const other = await addScene(getStore(), pid, null, 'High water', 'teh tide came in.');
+    const { editor } = await typeTeh();
+    await waitFor(() => expect(fake.requests).toHaveLength(1));
+    const signal = fake.requests[0]!.signal;
+    act(() => {
+      location.hash = bookHref(pid, other);
+    });
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Scene text' })).toHaveTextContent('teh tide came in.'));
+    expect(signal.aborted).toBe(true);
+    release();
+    await new Promise((r) => setTimeout(r, 50));
+    const now = (await findEditor()).editor;
+    expect(now).not.toBe(editor);
+    expect(now.getText()).toBe('teh tide came in.');
+    expect(panel().getByText('No fixes in this scene yet.')).toBeVisible();
   });
 });

@@ -390,6 +390,11 @@ export function useSettings(): Settings {
   return useStore((s) => s.settings);
 }
 
+/** The current settings, for code outside React (editor plugins). The defaults until they have been read. */
+export function getSettings(): Settings {
+  return useStore.getState().settings;
+}
+
 /** Whether the stored settings have been read, so `useSettings` no longer returns the defaults it starts with. */
 export function useSettingsReady(): boolean {
   return useStore((s) => s.hydrated);

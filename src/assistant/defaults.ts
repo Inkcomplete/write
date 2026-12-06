@@ -19,6 +19,21 @@ export const TIMINGS = {
   notesIdleMs: 20_000,
   /** A connection failure while the browser says it is online (a captive portal, say) is tried again after this. */
   offlineRetryMs: 60_000,
+  /** A fix request that found Claude busy or at its usage limit is tried again after this, if the paragraph is unchanged. */
+  fixRetryMs: 30_000,
+} as const;
+
+/** Bounds of a fix request. */
+export const FIX_LIMITS = {
+  /** A paragraph shorter than this (spaces at the ends left out) is not checked. */
+  minChars: 3,
+  /** A paragraph longer than this is skipped, and the panel says so once. */
+  maxChars: 4000,
+  /** Of each neighbouring paragraph, sent for context, at most this much (the end of the one before, the start of the one after). */
+  neighbourChars: 1000,
+  maxTokens: 2048,
+  /** Fix requests waiting for an answer at once, per open scene. */
+  inFlight: 2,
 } as const;
 
 /**

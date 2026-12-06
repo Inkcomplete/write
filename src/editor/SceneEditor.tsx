@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { Extension } from '@tiptap/core';
 import Document from '@tiptap/extension-document';
@@ -9,6 +9,7 @@ import Italic from '@tiptap/extension-italic';
 import History from '@tiptap/extension-history';
 import Placeholder from '@tiptap/extension-placeholder';
 import { docToMd, mdToDoc } from './markdown';
+import { FixAsYouType } from './fixPlugin';
 
 /**
  * The scene schema has no hard break (the Markdown writer keeps only paragraph
@@ -22,27 +23,47 @@ const LineBreaks = Extension.create({
   },
 });
 
-const extensions = [
-  Document,
-  Paragraph,
-  Text,
-  Bold,
-  Italic,
-  History,
-  Placeholder.configure({ placeholder: 'Start writing…' }),
-  LineBreaks,
-];
+/** Which scene of which book the editor holds, for the assistant's plugins. */
+export interface EditorAssistant {
+  projectId: string;
+  sceneId: string;
+}
+
+function buildExtensions(assistant: EditorAssistant | undefined) {
+  const extensions = [
+    Document,
+    Paragraph,
+    Text,
+    Bold,
+    Italic,
+    History,
+    Placeholder.configure({ placeholder: 'Start writing…' }),
+    LineBreaks,
+  ];
+  if (assistant) extensions.push(FixAsYouType.configure(assistant));
+  return extensions;
+}
 
 /**
- * Edits one scene body. `body` is read once, when the editor mounts; give the
- * component a new `key` to load different content. This way a parent re-render
- * can never reset the document or move the caret while the writer is typing.
+ * Edits one scene body. `body` and `assistant` are read once, when the editor
+ * mounts; give the component a new `key` to load different content. This way a
+ * parent re-render can never reset the document or move the caret while the
+ * writer is typing. Without `assistant` the editor has no assistant features.
  */
-export default function SceneEditor({ body, onChange }: { body: string; onChange(body: string): void }) {
+export default function SceneEditor({
+  body,
+  onChange,
+  assistant,
+}: {
+  body: string;
+  onChange(body: string): void;
+  assistant?: EditorAssistant;
+}) {
   const onChangeRef = useRef(onChange);
   useEffect(() => {
     onChangeRef.current = onChange;
   }, [onChange]);
+  const [extensions] = useState(() => buildExtensions(assistant));
 
   const editor = useEditor({
     extensions,

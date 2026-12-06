@@ -42,6 +42,13 @@ export function getAssistantStatus(): AssistantStatus {
   return useStore.getState().status;
 }
 
+/** Calls `listener` whenever the status changes. */
+export function subscribeAssistantStatus(listener: (status: AssistantStatus) => void): () => void {
+  return useStore.subscribe((now, before) => {
+    if (now.status !== before.status) listener(now.status);
+  });
+}
+
 /** The current status; re-renders when it changes. */
 export function useAssistantStatus(): AssistantStatus {
   return useStore((s) => s.status);
