@@ -37,7 +37,7 @@ describe('settings screen', () => {
     await user.click(screen.getByRole('radio', { name: 'Ask me first' }));
     await waitFor(async () => expect((await loadSettings()).assistant.fix).toBe('ask'));
     expect(screen.getByRole('radio', { name: 'Ask me first' })).toBeChecked();
-    await user.click(within3('Notes on my scene', 'On'));
+    await user.click(radioIn('Notes on my scene', 'On'));
     await waitFor(async () => expect((await loadSettings()).assistant.notes).toBe('on'));
   });
 
@@ -79,11 +79,11 @@ describe('settings screen', () => {
     await user.click(screen.getByRole('radio', { name: 'Ask me first' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not save on this device.');
     expect(screen.getByRole('radio', { name: 'Ask me first' })).not.toBeChecked();
-    expect(within3('Fix spelling and typos', 'Off')).toBeChecked();
+    expect(radioIn('Fix spelling and typos', 'Off')).toBeChecked();
   });
 });
 
-function within3(group: string, option: string): HTMLElement {
+function radioIn(group: string, option: string): HTMLElement {
   const g = screen.getByRole('radiogroup', { name: group });
   return Array.from(g.querySelectorAll('input')).find((i) => i.parentElement?.textContent === option)!;
 }

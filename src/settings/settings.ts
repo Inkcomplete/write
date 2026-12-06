@@ -74,10 +74,14 @@ function normalise(raw: unknown): Settings {
   };
 }
 
+async function readSettings(): Promise<Settings> {
+  const row = await settingsDb.rows.get(ROW_ID);
+  return normalise(row?.value);
+}
+
 export async function loadSettings(): Promise<Settings> {
   try {
-    const row = await settingsDb.rows.get(ROW_ID);
-    return normalise(row?.value);
+    return await readSettings();
   } catch {
     return defaultSettings();
   }
@@ -106,7 +110,7 @@ let queue: Promise<unknown> = Promise.resolve();
 /** Merges the patch into the stored settings and notifies `useSettings`. Rejects, changing nothing, if storage fails. */
 export function saveSettings(patch: DeepPartial<Settings>): Promise<Settings> {
   const run = async () => {
-    const next = merge(await loadSettings(), patch);
+    const next = merge(await readSettings(), patch);
     await settingsDb.rows.put({ id: ROW_ID, value: next });
     useStore.setState({ settings: next, hydrated: true });
     return next;
