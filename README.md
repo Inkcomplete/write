@@ -54,9 +54,15 @@ How your books and your Claude key are protected, and what Inkcomplete does not 
 
 ## Get going
 
-### Use it
+### How to use it
 
 Open https://inkcomplete.github.io/write/, give your book a title and choose Create book. Add a chapter, add a scene, and write. It saves as you type.
+
+### Support
+
+Inkcomplete is free. If it helps you write (or procrastinate), you can [buy me a coffee](https://paypal.me/awasen). I promise to write at least ten words of my own book for every donation. I need a lot of coffee, too.
+
+If something does not work, or you are missing something, please [open an issue](https://github.com/Inkcomplete/write/issues).
 
 ### Plan your book
 
@@ -119,10 +125,6 @@ npm run e2e        # end-to-end tests (Playwright) against the production build
 ```
 
 The end-to-end tests need a Chromium for Playwright (`npx playwright install chromium`).
-
-## Support
-
-Inkcomplete is free. If it helps you write (or procrastinate), you can [buy me a coffee](https://paypal.me/awasen). I promise to write at least ten words of my own book for every donation. I need a lot of coffee, too.
 
 ## Licence
 
