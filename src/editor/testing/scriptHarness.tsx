@@ -368,12 +368,16 @@ export async function runSessions(sessions: number, seed: number, replay?: Repla
         log.push([kind, a, b]);
       } else if (kind === 'enter' || kind === 'shiftEnter') {
         const at: Pos = r() < 0.6 ? [Math.floor(r() * before.length), Infinity] : somewhere(editor);
-        at[1] = Math.min(at[1], before[at[0]]!.length);
+        const line = before[at[0]]!;
+        at[1] = Math.min(at[1], line.length);
+        // Enter just before a parenthetical's closing bracket ends the line after the bracket (enterTransaction)
+        const beforeClose = kind === 'enter' && types(editor)[at[0]] === 'parenthetical' && /^\)[ \t]*$/.test(line.slice(at[1]));
         select(editor, at);
         press(box, 'Enter', { shiftKey: kind === 'shiftEnter' });
         const added = texts(editor).length === before.length + 1;
+        const end: Pos = [at[0], line.length];
         // Enter on an empty line, or in an empty "()", changes its type instead of adding a line
-        step = { kind, want: added ? replaced(before, at, at, '\n') : before, loose: true };
+        step = { kind, want: !added ? before : beforeClose ? replaced(before, end, end, '\n') : replaced(before, at, at, '\n'), loose: true };
         log.push([kind, at]);
       } else if (kind === 'backspaceStart') {
         const i = Math.floor(r() * before.length);
