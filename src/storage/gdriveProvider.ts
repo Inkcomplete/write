@@ -166,9 +166,9 @@ export function safeFolderName(title: string): string {
     // eslint-disable-next-line no-control-regex
     .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '')
     .replace(/\s+/g, ' ')
-    .replace(/^[.\s]+|[.\s]+$/g, '')
-    .slice(0, 100)
-    .trim();
+    .replace(/^[.\s]+|[.\s]+$/g, '');
+  // Cut on code points (never half an emoji), then trim again: the cut may end on a dot or space.
+  name = [...name].slice(0, 100).join('').replace(/[.\s]+$/, '');
   if (name === '') name = 'Untitled';
   return RESERVED_NAMES.test(name) ? `${name}_` : name;
 }
@@ -181,12 +181,6 @@ function newestFirst(a: DriveFile, b: DriveFile): number {
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function errorName(error: unknown): string {
-  return typeof error === 'object' && error !== null && 'name' in error
-    ? String((error as { name: unknown }).name)
-    : '';
 }
 
 /** Retry-After in whole seconds (the form Google sends), capped; undefined when absent. */
@@ -301,7 +295,7 @@ export class GDriveProvider implements StorageProvider {
         if (id) this.pendingProjects.set(name, id);
         const response = await this.createFolderRequest(name, root, { [BOOK_PROPERTY]: '1' }, id);
         if (response.ok) {
-          folder = (await response.json()) as DriveFile;
+          folder = (await jsonOf<DriveFile>(response));
         } else if (response.status === 409 && id) {
           const made = await this.metadata(id);
           if (
@@ -529,7 +523,7 @@ export class GDriveProvider implements StorageProvider {
         this.pendingCreates.set(key, entry);
       }
       const response = await this.upload(name, parent, text, id);
-      if (response.ok) return (await response.json()) as DriveFile;
+      if (response.ok) return (await jsonOf<DriveFile>(response));
       if (response.status === 404) {
         // The folder went away since it was looked up: verify again (RemoteGone if the book went).
         this.stale(op);
@@ -633,7 +627,7 @@ export class GDriveProvider implements StorageProvider {
     if (found) return (this.rootId = found);
     const response = await this.createFolderRequest(ROOT_NAME, null, undefined, null);
     if (!response.ok) throw await this.failure(response);
-    this.rootId = ((await response.json()) as DriveFile).id;
+    this.rootId = ((await jsonOf<DriveFile>(response))).id;
     return this.rootId;
   }
 
@@ -648,7 +642,7 @@ export class GDriveProvider implements StorageProvider {
       );
     }
     if (!response.ok) throw await this.failure(response);
-    const folder = (await response.json()) as DriveFile;
+    const folder = (await jsonOf<DriveFile>(response));
     this.cache(project.id).folders.set(dir, [folder.id]);
     this.memory(project.id).folders.set(dir, folder.id);
     this.verified.set(folder.id, this.now());
@@ -854,7 +848,7 @@ export class GDriveProvider implements StorageProvider {
       { headers: { 'Content-Type': mediaType(name) }, body: text },
       [404],
     );
-    return response.status === 404 ? null : ((await response.json()) as DriveFile);
+    return response.status === 404 ? null : ((await jsonOf<DriveFile>(response)));
   }
 
   /** files.create with media in one multipart/related request. 400/404/409 are returned. */
@@ -888,7 +882,7 @@ export class GDriveProvider implements StorageProvider {
 
   private async metadata(id: string): Promise<DriveFile | null> {
     const response = await this.send('GET', fileUrl(API, id, { fields: META_FIELDS }), {}, [404]);
-    return response.status === 404 ? null : ((await response.json()) as DriveFile);
+    return response.status === 404 ? null : ((await jsonOf<DriveFile>(response)));
   }
 
   /** Every page of a files.list query. */
@@ -957,7 +951,7 @@ export class GDriveProvider implements StorageProvider {
 
   private async json<T>(method: string, url: string, init: SendInit = {}): Promise<T> {
     const response = await this.send(method, url, init);
-    return (await response.json()) as T;
+    return (await jsonOf<T>(response));
   }
 
   /**
@@ -998,16 +992,20 @@ export class GDriveProvider implements StorageProvider {
         reject(new OfflineError('Google Drive did not answer in time.'));
       }, this.timeoutMs);
     });
-    const request = this.fetchImpl(url, { ...init, signal: controller.signal });
+    // The whole answer, body included, must arrive within the timeout; callers get it buffered.
+    const request = (async (): Promise<Response> => {
+      const response = await this.fetchImpl(url, { ...init, signal: controller.signal });
+      const body = await response.arrayBuffer();
+      const { status, statusText, headers } = response;
+      return new Response(NULL_BODY_STATUSES.includes(status) ? null : body, { status, statusText, headers });
+    })();
     request.catch(() => undefined); // its rejection after a timeout is expected
     try {
       return await Promise.race([request, timedOut]);
     } catch (error) {
       if (error instanceof OfflineError) throw error;
-      if (error instanceof TypeError || errorName(error) === 'AbortError') {
-        throw new OfflineError('Google Drive could not be reached.');
-      }
-      throw error;
+      // fetch itself failing, or the body being cut off on the way.
+      throw new OfflineError('Google Drive could not be reached.');
     } finally {
       clearTimeout(timer);
     }
@@ -1029,6 +1027,17 @@ export class GDriveProvider implements StorageProvider {
       return new AuthRequiredError('Google Drive needs permission to keep saving.');
     }
     return new DriveError(status, reason);
+  }
+}
+
+const NULL_BODY_STATUSES = [101, 103, 204, 205, 304];
+
+/** The JSON of a buffered answer; unreadable JSON on an OK answer means it was garbled on the way. */
+async function jsonOf<T>(response: Response): Promise<T> {
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new OfflineError('Google Drive sent an answer that could not be read.');
   }
 }
 

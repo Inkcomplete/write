@@ -174,34 +174,9 @@ describe('GoogleAuth', () => {
     pending!({ access_token: 'stale', expires_in: '3600', scope: BOTH });
     await expect(first).rejects.toBeInstanceOf(AuthRequiredError);
     await expect(second).resolves.toBe('second');
-    expect(auth.expiresAt()).not.toBeNull();
+    await expect(auth.getToken(false)).resolves.toBe('second');
   });
 
-  it('expiresAt is null without a token and the expiry time with one', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(1_000_000);
-    const { auth } = setup();
-    expect(auth.expiresAt()).toBeNull();
-    await auth.getToken(true);
-    expect(auth.expiresAt()).toBe(1_000_000 + 3600_000);
-    auth.invalidate();
-    expect(auth.expiresAt()).toBeNull();
-  });
-
-  it('signOut clears the token first and resolves after 5 s if Google never calls back', async () => {
-    vi.useFakeTimers();
-    const { auth, fake } = setup();
-    await auth.getToken(true);
-    fake.api.revoke = () => undefined;
-    const done = vi.fn();
-    const p = auth.signOut().then(done);
-    expect(auth.expiresAt()).toBeNull();
-    await vi.advanceTimersByTimeAsync(4_900);
-    expect(done).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(200);
-    await p;
-    expect(done).toHaveBeenCalled();
-  });
 
   it('invalidate() forces the next getToken to fetch a new token', async () => {
     const { auth, fake } = setup();
@@ -256,26 +231,14 @@ describe('GoogleAuth', () => {
     expect(loadScript).toHaveBeenCalledTimes(1);
   });
 
-  it('exposes granted scopes and treats a missing drive.file as AuthRequiredError', async () => {
+  it('accepts a token with drive.file and treats a missing drive.file as AuthRequiredError', async () => {
     const { auth, fake } = setup();
-    expect(auth.grantedScopes()).toEqual([]);
     fake.setRespond((_r, cb) => cb({ access_token: SECRET, expires_in: '3600', scope: DRIVE_FILE }));
-    await auth.getToken(true);
-    expect(auth.grantedScopes()).toEqual([DRIVE_FILE]);
+    await expect(auth.getToken(true)).resolves.toBe(SECRET);
 
     const other = setup();
     other.fake.setRespond((_r, cb) => cb({ access_token: SECRET, expires_in: '3600', scope: DRIVE_APPDATA }));
     await expect(other.auth.getToken(true)).rejects.toBeInstanceOf(AuthRequiredError);
-    expect(other.auth.grantedScopes()).toEqual([]);
-  });
-
-  it('signOut revokes the token and clears it', async () => {
-    const { auth, fake } = setup();
-    await auth.getToken(true);
-    await auth.signOut();
-    expect(fake.revoked).toEqual([SECRET]);
-    await auth.getToken(false);
-    expect(fake.requests).toHaveLength(2);
   });
 
   it('a script that fails to load throws OfflineError, and a later call retries the load', async () => {

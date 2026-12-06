@@ -10,9 +10,23 @@ function defaultMeta(): SceneMeta {
 
 const str = (v: unknown, d = ''): string => (typeof v === 'string' ? v : v == null ? d : String(v));
 
+const FRONT_MATTER = /^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
+
+/** Whether the text starts with front matter parseSceneFile can read (a scene card). */
+export function hasFrontMatter(text: string): boolean {
+  const m = FRONT_MATTER.exec(text);
+  if (!m) return false;
+  try {
+    const data: unknown = parse(m[1] ?? '');
+    return data === null || (typeof data === 'object' && !Array.isArray(data));
+  } catch {
+    return false;
+  }
+}
+
 export function parseSceneFile(text: string): { meta: SceneMeta; body: string } {
   const meta = defaultMeta();
-  const m = /^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(text);
+  const m = FRONT_MATTER.exec(text);
   if (!m) return { meta, body: text };
   let data: unknown;
   try {

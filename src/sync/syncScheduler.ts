@@ -5,6 +5,9 @@ import { journalDrop, journalEntry, journalHas } from '../app/unsavedJournal';
 import { useProject } from '../app/useProject';
 import { parseSceneFile } from '../project/sceneFile';
 import { AuthRequiredError, OfflineError, type StorageProvider } from '../storage/types';
+import { DriveError } from '../storage/gdriveProvider';
+import { GraphError } from '../storage/onedriveProvider';
+import { explainError } from '../storage/providers';
 import type { ProjectStore, ProviderId } from '../store/projectStore';
 import { syncOnce, type SyncResult } from './syncEngine';
 
@@ -30,11 +33,16 @@ export interface SyncStatusState {
    * is newer or unreadable, the remote folder is gone, or the pass failed. Null otherwise.
    */
   problem: SyncProblem | null;
+  /**
+   * With problem `failed`: a plain sentence for a refusal from Google Drive or OneDrive that trying
+   * again will not fix (shown on the storage screen). Null otherwise.
+   */
+  detail: string | null;
 }
 
 export type SyncProblem = 'remote-format' | 'remote-corrupt' | 'remote-gone' | 'failed';
 
-const unlinked: SyncStatusState = { state: 'device', waiting: 0, provider: null, clashes: [], problem: null };
+const unlinked: SyncStatusState = { state: 'device', waiting: 0, provider: null, clashes: [], problem: null, detail: null };
 
 export const useSyncStatus = create<SyncStatusState>()(() => ({ ...unlinked }));
 
@@ -251,16 +259,15 @@ async function onePass(s: Session): Promise<void> {
   const busy = (sceneId: string) => typedIn(sceneId) || journalHas(projectId, sceneId);
   const guarded = (sceneId: string) => sceneId === openSceneOf(projectId) || busy(sceneId);
 
-  // The engine sees the store through this view, so the pass can tell what it did to guarded scenes.
-  /** Guarded scenes this pass pulled new text into, with the remote revision they were based on. */
-  const pulledOver = new Map<string, string | null>();
+  // The engine sees the store through this view, so the pass can settle what it does to guarded scenes.
   const watched: ProjectStore = Object.create(store);
   watched.applyPull = async (pid, path, text, remoteRev, expectedLocalRev) => {
     const sceneId = sceneIdOf(path);
     if (!sceneId || !guarded(sceneId)) return store.applyPull(pid, path, text, remoteRev, expectedLocalRev);
     const baseRev = (await syncRow(store, pid, path))?.remoteRev ?? null;
     const applied = await store.applyPull(pid, path, text, remoteRev, expectedLocalRev);
-    if (applied && !pulledOver.has(sceneId)) pulledOver.set(sceneId, baseRev);
+    // At once, not when the pass ends: the editor must never hold older text over a clean pulled row.
+    if (applied) await settleScene(store, projectId, sceneId, baseRev, typedIn);
     return applied;
   };
   watched.applyRemoteDelete = async (pid, path, expectedLocalRev) => {
@@ -284,16 +291,16 @@ async function onePass(s: Session): Promise<void> {
   }
 
   try {
-    for (const [sceneId, baseRev] of pulledOver) await settleScene(store, s, sceneId, baseRev, typedIn);
-    if (s.stopped) return;
+    // Also for a stopped session: the writer may be back in the book (refreshBook checks which is loaded).
     if (result && result.pulled + result.pushed + result.conflicts + result.clashes.length > 0) {
       await useProject.getState().refreshBook(projectId);
     }
+    if (s.stopped) return;
     await updateStatus(store, s, result, failure);
   } catch (e) {
     if (!s.stopped) {
       console.error(e);
-      useSyncStatus.setState({ state: 'attention', problem: 'failed' });
+      useSyncStatus.setState({ state: 'attention', problem: 'failed', detail: null });
     }
   }
 }
@@ -307,30 +314,36 @@ async function onePass(s: Session): Promise<void> {
  */
 async function settleScene(
   store: ProjectStore,
-  s: Session,
+  projectId: string,
   sceneId: string,
   baseRev: string | null,
   typedIn: (sceneId: string) => boolean,
 ): Promise<void> {
-  const { projectId } = s;
   const path = manuscriptPath(sceneId);
   const row = await syncRow(store, projectId, path);
-  // From here to the reload nothing is awaited, so no keystroke can come in between.
   if (!row) return;
   const keepBase = async () => {
     if (baseRev !== null) await store.adoptRemoteRev(projectId, path, baseRev);
   };
+  // From this check to the reload below nothing is awaited, so no keystroke can come in between.
   if (typedIn(sceneId) || row.dirty) return keepBase();
   const leftover = journalEntry(projectId, sceneId);
   if (leftover) {
     await keepBase();
     await store.writeScene(projectId, leftover.meta, leftover.body);
-    journalDrop(projectId, sceneId);
-    if (!s.stopped) useProject.getState().showPulledScene(projectId, sceneId, leftover);
+    // The writer may have typed during those writes: their text is in the journal and on its way to
+    // the store, so neither the journal nor the editor is touched.
+    if (typedIn(sceneId)) return;
+    const now = journalEntry(projectId, sceneId);
+    if (now && sameScene(now, leftover)) journalDrop(projectId, sceneId);
+    useProject.getState().showPulledScene(projectId, sceneId, leftover);
     return;
   }
-  if (!s.stopped) useProject.getState().showPulledScene(projectId, sceneId, parseSceneFile(row.text));
+  useProject.getState().showPulledScene(projectId, sceneId, parseSceneFile(row.text));
 }
+
+const sameScene = (a: { meta: object; body: string }, b: { meta: object; body: string }) =>
+  a.body === b.body && JSON.stringify(a.meta) === JSON.stringify(b.meta);
 
 async function updateStatus(store: ProjectStore, s: Session, result: SyncResult | null, failure: unknown): Promise<void> {
   const snap = await store.syncSnapshot(s.projectId);
@@ -341,12 +354,14 @@ async function updateStatus(store: ProjectStore, s: Session, result: SyncResult 
 
   let state: SyncState;
   let problem: SyncProblem | null = null;
+  let detail: string | null = null;
   if (failure instanceof OfflineError || result?.outcome === 'offline') state = 'offline';
   else if (failure instanceof AuthRequiredError || result?.outcome === 'auth') state = 'auth';
   else if (failure || !result) {
     console.error(failure);
     state = 'attention';
     problem = 'failed';
+    if (failure instanceof GraphError || failure instanceof DriveError) detail = explainError(failure, s.provider.id);
   } else if (result.outcome === 'gone' || result.problem) {
     state = 'attention';
     problem = result.problem ?? 'remote-gone';
@@ -355,7 +370,7 @@ async function updateStatus(store: ProjectStore, s: Session, result: SyncResult 
   // Open conflicts and unread clashes always need the writer, whatever the pass reported.
   if (conflicts > 0 || clashes.length > 0) state = 'attention';
 
-  useSyncStatus.setState({ state, waiting, clashes, problem });
+  useSyncStatus.setState({ state, waiting, clashes, problem, detail });
   // Changes left behind by an otherwise good pass (a write that raced another device): try again soon.
   if (state === 'saving') requestSync('edit');
 }

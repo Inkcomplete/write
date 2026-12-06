@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { GDriveProvider, type DuplicateReport } from './gdriveProvider';
+import { GDriveProvider, safeFolderName, type DuplicateReport } from './gdriveProvider';
 import { providerContract } from './providerContract';
 import { FOLDER_MIME, MY_DRIVE_ID, fakeDrive, type FakeDrive } from './testing/fakeDrive';
 import {
@@ -274,6 +274,53 @@ describe('GDriveProvider', () => {
     drive.failNetwork(1);
     await expect(provider.list(project)).rejects.toBeInstanceOf(OfflineError);
     await expect(provider.list(project)).resolves.toEqual([]);
+  });
+
+  describe('a response body cut off or stalled on the way', () => {
+    /** One fake Drive behind a fetch whose answers, once armed, have a body that fails or never ends. */
+    async function cutting(mode: 'error' | 'stall') {
+      const drive = fakeDrive();
+      let armed = false;
+      const cut: typeof fetch = async (input, init) => {
+        const response = await drive.fetch(input, init);
+        if (!armed) return response;
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            if (mode === 'error') controller.error(new TypeError('network error'));
+          },
+        });
+        return new Response(body, { status: response.status, headers: response.headers });
+      };
+      const provider = new GDriveProvider(drive.auth(), cut, { sleep: async () => {}, timeoutMs: 50 });
+      await provider.connect();
+      const project = await provider.createProject('My Book');
+      await provider.write(project, 'manuscript/a.md', 'text', null);
+      const fresh = new GDriveProvider(drive.auth(), cut, { sleep: async () => {}, timeoutMs: 50 });
+      await fresh.connect();
+      armed = true;
+      return { provider: fresh, project };
+    }
+
+    it.each(['error', 'stall'] as const)('read, list and write reject with OfflineError (%s)', async (mode) => {
+      const { provider, project } = await cutting(mode);
+      await expect(provider.read(project, 'manuscript/a.md')).rejects.toBeInstanceOf(OfflineError);
+      await expect(provider.list(project)).rejects.toBeInstanceOf(OfflineError);
+      await expect(provider.write(project, 'manuscript/b.md', 'more', null)).rejects.toBeInstanceOf(OfflineError);
+    });
+
+    it('unreadable JSON in an OK answer is OfflineError', async () => {
+      const drive = fakeDrive();
+      let armed = false;
+      const garbled: typeof fetch = async (input, init) => {
+        const response = await drive.fetch(input, init);
+        return armed && response.ok ? new Response('{"files": [', { status: 200 }) : response;
+      };
+      const provider = new GDriveProvider(drive.auth(), garbled, { sleep: async () => {} });
+      await provider.connect();
+      const project = await provider.createProject('My Book');
+      armed = true;
+      await expect(provider.list(project)).rejects.toBeInstanceOf(OfflineError);
+    });
   });
 
   it('a trashed or missing book folder throws RemoteGoneError', async () => {
@@ -858,5 +905,14 @@ describe('Drive search lagging behind writes', () => {
     await provider.list(project);
     const byPath = Object.fromEntries(duplicates.map((d) => [d.path, d.differingTexts]));
     expect(byPath).toEqual({ 'manuscript/a.md': ['mine'], 'manuscript/b.md': [] });
+  });
+});
+
+describe('safeFolderName', () => {
+  it('cut at 100 characters, never leaves a trailing dot or space or half an emoji', () => {
+    expect(safeFolderName(`${'a'.repeat(98)} .tail`)).toBe('a'.repeat(98));
+    const name = safeFolderName(`${'b'.repeat(99)}😀😀`);
+    expect(name).toBe(`${'b'.repeat(99)}😀`);
+    expect(name.isWellFormed()).toBe(true);
   });
 });

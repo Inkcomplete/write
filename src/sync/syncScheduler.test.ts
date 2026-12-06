@@ -6,6 +6,8 @@ import { useProject } from '../app/useProject';
 import { ProjectStore } from '../store/projectStore';
 import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
 import { AuthRequiredError, type ProjectRef } from '../storage/types';
+import { GraphError } from '../storage/onedriveProvider';
+import { JOURNAL_PREFIX, journalEntry } from '../app/unsavedJournal';
 import * as engine from './syncEngine';
 import { linkProject, openRemoteProject, syncOnce } from './syncEngine';
 import { PULL_EVERY_MS, PUSH_IDLE_MS, PUSH_MAX_MS, requestSync, signIn, startSync, useSyncStatus, whenSyncIdle } from './syncScheduler';
@@ -22,6 +24,8 @@ let pid: string;
 let sceneId: string;
 let stop: (() => void) | null = null;
 let n = 0;
+/** Lets a pass held by a test go on, also after a failed assertion. */
+let releaseHeld = () => {};
 
 beforeEach(async () => {
   store = await freshStore();
@@ -32,6 +36,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  releaseHeld();
+  releaseHeld = () => {};
   stop?.();
   stop = null;
   await whenSyncIdle();
@@ -159,7 +165,7 @@ describe('when a pass runs', () => {
     let running = 0;
     let most = 0;
     let release!: () => void;
-    const gate = new Promise<void>((r) => (release = r));
+    const gate = new Promise<void>((r) => (release = releaseHeld = r));
     const real = provider.list.bind(provider);
     const list = vi.spyOn(provider, 'list').mockImplementation(async (r) => {
       running++;
@@ -306,6 +312,23 @@ describe('status', () => {
     expect(await signIn()).toBeNull();
   });
 
+  it('a pass refused by OneDrive (403) needs attention with a plain reason, never a sign-in', async () => {
+    await link();
+    await begin();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    provider.failNext(new GraphError(403, 'accessDenied'));
+    requestSync('now');
+    await whenSyncIdle();
+    expect(useSyncStatus.getState()).toMatchObject({
+      state: 'attention',
+      problem: 'failed',
+      detail: expect.stringContaining('OneDrive did not let Inkcomplete use its folder there.'),
+    });
+    requestSync('now');
+    await whenSyncIdle();
+    expect(useSyncStatus.getState()).toMatchObject({ state: 'saved', problem: null, detail: null });
+  });
+
   it('an open conflict record needs attention even when the pass reports none', async () => {
     await link();
     await store.recordConflict(pid, scenePath(sceneId), 'The other device kept these words.', 'rev-x');
@@ -393,5 +416,126 @@ describe('the open scene', () => {
     requestSync('now');
     await whenSyncIdle();
     expect(await remote(scenePath(sceneId))).toContain('Still writing this.');
+  });
+});
+
+describe('a pull into the open scene', () => {
+  const later = 'notes/later.md';
+
+  /** Holds the pass when it reads a remote file that sorts after the scene; resolves once it is held. */
+  function holdAtLaterFile(afterRead: (path: string) => Promise<void> = async () => {}) {
+    let release!: () => void;
+    let held!: () => void;
+    const gate = new Promise<void>((r) => (release = releaseHeld = r));
+    const reached = new Promise<void>((r) => (held = r));
+    const read = provider.read.bind(provider);
+    vi.spyOn(provider, 'read').mockImplementation(async (r, path) => {
+      if (path === later) {
+        held();
+        await gate;
+      }
+      const got = await read(r, path);
+      await afterRead(path);
+      return got;
+    });
+    return { reached, release };
+  }
+
+  async function openBook() {
+    await link();
+    await useProject.getState().load(pid);
+    await useProject.getState().openScene(sceneId);
+    await begin();
+  }
+
+  async function addLaterFile() {
+    const r = await ref();
+    await provider.write(r, later, 'Notes.', null);
+  }
+
+  it('reaches the editor before the pass ends', async () => {
+    await openBook();
+    await (await otherDevice()).write(sceneId, 'The river rose.');
+    await addLaterFile();
+    const { reached, release } = holdAtLaterFile();
+    requestSync('now');
+    await reached;
+    expect(useProject.getState().scene?.body).toBe('The river rose.');
+    release();
+    await whenSyncIdle();
+  });
+
+  it('typed in during the pass: the base revision is kept before the pass ends, and the next pass records a conflict', async () => {
+    await openBook();
+    const base = (await store.db.files.get([pid, scenePath(sceneId)]))!.remoteRev;
+    await (await otherDevice()).write(sceneId, 'The river rose.');
+    await addLaterFile();
+    const { reached, release } = holdAtLaterFile(async (path) => {
+      if (path === scenePath(sceneId)) await edit(sceneId, 'Mine, typed during the pass.');
+    });
+    requestSync('now');
+    await reached;
+    expect((await store.db.files.get([pid, scenePath(sceneId)]))!.remoteRev).toBe(base);
+    release();
+    await whenSyncIdle();
+    await flushPendingSave();
+    vi.mocked(provider.read).mockRestore();
+    requestSync('now');
+    await whenSyncIdle();
+    const conflicts = await store.listConflicts(pid);
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0]!.remoteText).toContain('The river rose.');
+    expect((await store.readScene(pid, sceneId)).body).toBe('Mine, typed during the pass.');
+  });
+
+  it('pulled by a pass of a session that was stopped meanwhile: the reopened editor shows the pulled text', async () => {
+    await openBook();
+    await (await otherDevice()).write(sceneId, 'The river rose.');
+    let release!: () => void;
+    let held!: () => void;
+    const gate = new Promise<void>((r) => (release = releaseHeld = r));
+    const reached = new Promise<void>((r) => (held = r));
+    const list = provider.list.bind(provider);
+    const spy = vi.spyOn(provider, 'list').mockImplementation(async (r) => {
+      spy.mockRestore();
+      held();
+      await gate;
+      return list(r);
+    });
+    requestSync('now');
+    await reached;
+    // The writer leaves the book and comes back while the pass waits.
+    stop!();
+    await useProject.getState().load(pid);
+    await useProject.getState().openScene(sceneId);
+    expect(useProject.getState().scene?.body).toBe('The river dropped.');
+    stop = startSync(pid, provider);
+    release();
+    await whenSyncIdle();
+    expect(useProject.getState().scene?.body).toBe('The river rose.');
+  });
+
+  it('typed in while a leftover journal entry is being stored: the typing is kept and the editor is not reloaded', async () => {
+    await openBook();
+    const { meta } = await store.readScene(pid, sceneId);
+    localStorage.setItem(
+      `${JOURNAL_PREFIX}${pid}/${sceneId}`,
+      JSON.stringify({ meta, body: 'Left by another tab.', at: meta.updated, token: 'gone:1' }),
+    );
+    await (await otherDevice()).write(sceneId, 'The river rose.');
+    const writeScene = store.writeScene.bind(store);
+    const spy = vi.spyOn(store, 'writeScene').mockImplementation(async (...a) => {
+      spy.mockRestore();
+      // The writer types while the leftover is being written.
+      scheduleSave({ projectId: pid, meta, body: 'Typed during the write.' });
+      return writeScene(...a);
+    });
+    requestSync('now');
+    await whenSyncIdle();
+    expect(journalEntry(pid, sceneId)?.body).toBe('Typed during the write.');
+    expect(useProject.getState().scene?.body).toBe('The river dropped.');
+    await flushPendingSave();
+    expect((await store.readScene(pid, sceneId)).body).toBe('Typed during the write.');
+    localStorage.clear();
   });
 });

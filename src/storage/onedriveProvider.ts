@@ -484,10 +484,12 @@ export class OneDriveProvider implements StorageProvider {
     return items;
   }
 
-  /** The file's text, through its pre-authenticated download URL (no token is sent there). */
+  /** The file's text, through its pre-authenticated https download URL (no token is sent there), else /content. */
   private async download(item: GraphItem): Promise<string> {
     if (item.size === 0) return '';
-    const link = item['@microsoft.graph.downloadUrl'];
+    const given = item['@microsoft.graph.downloadUrl'];
+    // Only an https link is used; anything else is read through Graph itself.
+    const link = typeof given === 'string' && given.startsWith('https://') ? given : null;
     const reply = link
       ? await this.send('GET', link, { auth: false }, [404, 410])
       : await this.send('GET', `${itemUrl(item.id)}/content`, {}, [404, 410]);
@@ -588,7 +590,8 @@ export class OneDriveProvider implements StorageProvider {
   private failure(reply: Reply): Error {
     const status = reply.status;
     if (status === 429 || (status >= 500 && status !== 507)) return new RetryableError(String(status), retryAfterMs(reply.headers));
-    if (status === 401 || status === 403) return new AuthRequiredError('OneDrive needs permission to keep saving.');
+    if (status === 401) return new AuthRequiredError('OneDrive needs permission to keep saving.');
+    // 403: this account may not use the app folder (work and school accounts): signing in again does not help.
     return new GraphError(status, codeOf(reply.body));
   }
 }

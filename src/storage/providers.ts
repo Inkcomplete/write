@@ -112,7 +112,7 @@ async function keepDuplicate(report: DuplicateReport): Promise<boolean> {
       if (binding?.provider === 'gdrive' && (binding.ref as { id?: string }).id === report.project.id) projectId = p.id;
     }
     if (!projectId) return false;
-    for (const text of report.differingTexts) await store.keepDuplicateCopy(projectId, text);
+    for (const text of report.differingTexts) await store.keepTrashCopy(projectId, text, 'duplicate in Google Drive');
   }
   reportDuplicate(report.project.id, report.path);
   return true;
@@ -338,6 +338,8 @@ export function chooseAnotherFolder(projectId: string | null): Promise<void> {
 
 export const REMOTE_FORMAT_TEXT = 'This book was saved by a newer version of Inkcomplete. Update the app on this device.';
 export const REMOTE_CORRUPT_TEXT = 'The book’s file in storage could not be read. Your copy on this device is safe.';
+export const ONEDRIVE_FORBIDDEN_TEXT =
+  'OneDrive did not let Inkcomplete use its folder there. Work and school accounts may not allow it; a personal Microsoft account does. Your copy on this device is safe.';
 export const REMOTE_GONE_TEXT = 'The book’s folder is no longer in storage. Your copy on this device is safe.';
 
 /** A plain sentence for a failed storage action. Never shows a raw Google or Microsoft reason code. */
@@ -370,6 +372,7 @@ export function explainError(error: unknown, provider: ProviderId): string {
   if (error instanceof InvalidProjectError) return REMOTE_CORRUPT_TEXT;
   if (error instanceof DifferentBookError) return 'That folder holds a different book.';
   if (error instanceof GraphError) {
+    if (error.status === 403) return ONEDRIVE_FORBIDDEN_TEXT;
     return error.status === 507 || error.code === 'quotaLimitReached'
       ? 'Your OneDrive is full.'
       : 'OneDrive refused the request. Try again later.';

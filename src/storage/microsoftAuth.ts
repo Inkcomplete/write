@@ -53,7 +53,7 @@ export class MicrosoftAuthRequiredError extends AuthRequiredError {
   constructor(
     message: string,
     /** popup_blocked, popup_closed, login_required, silent_timeout, missing_scope, sign_in_needed,
-     * signed_out, not_configured, or Microsoft's own error code (access_denied, invalid_grant, …). */
+     * not_configured, or Microsoft's own error code (access_denied, invalid_grant, …). */
     readonly reason: string,
   ) {
     super(message);
@@ -138,8 +138,6 @@ export class MicrosoftAuth {
   private expiry = 0;
   private refreshToken: string | null = null;
   private silentTried = false;
-  /** Bumped by signOut: anything started before it is not kept. */
-  private generation = 0;
   private prepared: Attempt | null = null;
   private preparing: Promise<void> | null = null;
   private readonly pending = new Set<Pending>();
@@ -209,14 +207,6 @@ export class MicrosoftAuth {
     this.expiry = 0;
   }
 
-  /** Forgets both tokens; a sign-in still in progress is abandoned. */
-  async signOut(): Promise<void> {
-    this.generation += 1;
-    this.invalidate();
-    this.refreshToken = null;
-    for (const p of [...this.pending]) p.reject(new MicrosoftAuthRequiredError('Signed out.', 'signed_out'));
-  }
-
   private track(kind: 'interactive' | 'quiet', run: Promise<string>): Promise<string> {
     const promise = run.finally(() => {
       if (this.inFlight[kind] === promise) this.inFlight[kind] = null;
@@ -252,7 +242,6 @@ export class MicrosoftAuth {
 
   /** Opens the window synchronously (with its address when prepared, otherwise blank first). */
   private signInWithWindow(): Promise<string> {
-    const generation = this.generation;
     const prepared = this.prepared;
     this.prepared = null;
     let win: SignInWindow | null;
@@ -279,7 +268,7 @@ export class MicrosoftAuth {
             if (opened.closed) reject(new MicrosoftAuthRequiredError('The sign-in window was closed.', 'popup_closed'));
           }, CLOSED_POLL_MS);
         });
-        return await this.finish(reply, attempt, generation);
+        return await this.finish(reply, attempt);
       } finally {
         clearInterval(timer);
         try {
@@ -293,7 +282,6 @@ export class MicrosoftAuth {
 
   /** prompt=none in a hidden frame: answers only if Microsoft can sign in without showing anything. */
   private async signInHidden(): Promise<string> {
-    const generation = this.generation;
     const attempt = this.prepared ?? (await newAttempt());
     if (this.prepared === attempt) this.prepared = null;
     let frame: { remove(): void } | null = null;
@@ -306,7 +294,7 @@ export class MicrosoftAuth {
         );
         frame = this.openFrame(this.authorizeUrl(attempt, true));
       });
-      return await this.finish(reply, attempt, generation);
+      return await this.finish(reply, attempt);
     } finally {
       clearTimeout(timer);
       (frame as { remove(): void } | null)?.remove();
@@ -343,7 +331,7 @@ export class MicrosoftAuth {
     }
   }
 
-  private async finish(reply: AuthMessage, attempt: Attempt, generation: number): Promise<string> {
+  private async finish(reply: AuthMessage, attempt: Attempt): Promise<string> {
     if (reply.error || !reply.code) {
       throw new MicrosoftAuthRequiredError('Microsoft sign-in did not finish.', reply.error ?? 'no_code');
     }
@@ -355,11 +343,10 @@ export class MicrosoftAuth {
       code_verifier: attempt.verifier,
       scope: MICROSOFT_SCOPES,
     });
-    return this.keep(response, generation);
+    return this.keep(response);
   }
 
   private async refresh(): Promise<string> {
-    const generation = this.generation;
     const refreshToken = this.refreshToken;
     if (!refreshToken) throw new MicrosoftAuthRequiredError('Sign in to Microsoft to keep saving.', 'sign_in_needed');
     try {
@@ -369,17 +356,14 @@ export class MicrosoftAuth {
         refresh_token: refreshToken,
         scope: MICROSOFT_SCOPES,
       });
-      return this.keep(response, generation);
+      return this.keep(response);
     } catch (error) {
       if (error instanceof AuthRequiredError && this.refreshToken === refreshToken) this.refreshToken = null;
       throw error;
     }
   }
 
-  private keep(response: TokenResponse, generation: number): string {
-    if (generation !== this.generation) {
-      throw new MicrosoftAuthRequiredError('The sign-in was cancelled.', 'signed_out');
-    }
+  private keep(response: TokenResponse): string {
     if (!response.access_token) throw new MicrosoftAuthRequiredError('Microsoft sent no token.', 'no_token');
     if (!hasAppFolderScope(response.scope)) {
       throw new MicrosoftAuthRequiredError('OneDrive access was not granted.', 'missing_scope');

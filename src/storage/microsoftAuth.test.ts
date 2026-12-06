@@ -296,20 +296,6 @@ describe('MicrosoftAuth', () => {
     expect(s.graph.tokenRequests.filter((r) => r.grant_type === 'refresh_token')).toHaveLength(1);
   });
 
-  it('signOut forgets both tokens; a sign-in finishing afterwards is not kept', async () => {
-    const s = await signedIn();
-    await s.auth.signOut();
-    await expect(s.auth.getToken(false)).rejects.toBeInstanceOf(AuthRequiredError);
-
-    const t = setup();
-    const token = t.auth.getToken(true).catch((e: unknown) => e);
-    await vi.waitFor(() => expect(t.windows[0]!.location.href).toMatch(/^https:\/\/login/));
-    const location = t.graph.authorize(t.windows[0]!.location.href);
-    await t.auth.signOut();
-    t.deliver(location);
-    expect(await token).toBeInstanceOf(AuthRequiredError);
-  });
-
   it('without a client id it is not configured and asks for nothing', async () => {
     const s = setup(fakeGraph(), '');
     expect(s.auth.isConfigured()).toBe(false);

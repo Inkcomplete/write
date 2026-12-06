@@ -10,6 +10,7 @@ import {
   type StorageProvider,
 } from '../storage/types';
 import { InvalidProjectError, UnsupportedVersionError, parseManifest } from '../project/manifest';
+import { hasFrontMatter } from '../project/sceneFile';
 import type { Manifest } from '../project/types';
 import { mergeManifest } from './mergeManifest';
 
@@ -23,7 +24,10 @@ export interface SyncResult {
   /** Sentences from a project.json merge, for the writer. */
   clashes: string[];
   outcome: 'ok' | 'offline' | 'auth' | 'gone';
-  /** The remote project.json was refused (newer format or unreadable): nothing was pulled, local edits were still pushed. */
+  /**
+   * The remote project.json was refused: a newer format or unreadable (nothing was pulled, local
+   * edits were still pushed), or another book's (nothing was pulled or pushed).
+   */
   problem?: 'remote-format' | 'remote-corrupt';
 }
 
@@ -47,6 +51,8 @@ const sceneIdOf = (path: string): string | null =>
   path.startsWith(MANUSCRIPT) && path.endsWith('.md') ? path.slice(MANUSCRIPT.length, -3) : null;
 const manuscriptPath = (id: string) => `${MANUSCRIPT}${id}.md`;
 const trashPath = (id: string) => `${TRASH}${id}.md`;
+/** Empty or whitespace: a cut-off write holds no text, so it never replaces any. */
+const isBlank = (text: string) => text.trim() === '';
 
 /** Errors that end a pass; the files already handled stay handled. */
 function outcomeOf(e: unknown): SyncResult['outcome'] | null {
@@ -56,11 +62,13 @@ function outcomeOf(e: unknown): SyncResult['outcome'] | null {
   return null;
 }
 
-/** Why a remote manifest is refused, or null if it is readable. Other errors propagate. */
-function manifestProblem(text: string): SyncResult['problem'] | null {
+/**
+ * Why a remote manifest is refused, or null if it is readable and belongs to this book.
+ * Other errors propagate.
+ */
+function manifestProblem(text: string, projectId: string): SyncResult['problem'] | null {
   try {
-    parseManifest(text);
-    return null;
+    return parseManifest(text).id === projectId ? null : 'remote-corrupt';
   } catch (e) {
     if (e instanceof UnsupportedVersionError) return 'remote-format';
     if (e instanceof InvalidProjectError) return 'remote-corrupt';
@@ -159,6 +167,15 @@ export async function openRemoteProject(store: ProjectStore, provider: StoragePr
   return id;
 }
 
+/** A readable manifest of another book. */
+function isForeignManifest(text: string, projectId: string): boolean {
+  try {
+    return parseManifest(text).id !== projectId;
+  } catch {
+    return false;
+  }
+}
+
 const byPath = (a: { path: string }, b: { path: string }) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 
 class Pass {
@@ -210,12 +227,15 @@ class Pass {
     for (const c of await this.store.listConflicts(this.projectId)) this.openConflicts.set(c.path, c);
 
     // Refuse a remote manifest this device cannot read before pulling any file of the book.
+    // An empty one is a cut-off write: the local manifest is pushed over it like any empty file.
     const localManifest = snap.files.find((f) => f.path === MANIFEST);
     if (this.listedManifestRev !== null && this.listedManifestRev !== localManifest?.remoteRev) {
       const got = await this.read(MANIFEST);
-      const problem = got && manifestProblem(got.text);
+      const problem = got && !isBlank(got.text) && manifestProblem(got.text, this.projectId);
       if (problem) {
         this.result.problem = problem;
+        // Another book's folder: this book's files do not belong there either.
+        if (got && isForeignManifest(got.text, this.projectId)) return;
         this.pushOnly = true;
       } else {
         this.prefetched = got;
@@ -256,7 +276,7 @@ class Pass {
       if (tomb !== undefined) return this.handleTombstone(path, tomb, remote);
       if (!remote || this.pushOnly) return;
       const got = await this.read(path);
-      if (!got) return;
+      if (!got || isBlank(got.text)) return; // an empty leftover holds no text: nothing to pull
       if (path === MANIFEST) return this.pullManifest(got, null);
       if (await this.store.applyPull(this.projectId, path, got.text, got.revision, null)) {
         this.pulled(path, got.text);
@@ -281,6 +301,16 @@ class Pass {
     if (local.dirty && open?.remoteRev === remote.revision && open.remoteText !== local.text) return;
     const got = await this.read(path);
     if (!got) return this.handle(path, local, undefined, undefined);
+    if (isBlank(got.text) && got.text !== local.text) {
+      // A cut-off write (or a file emptied outside the app) holds no text: put the local text back over it.
+      await this.push(path, local, got.revision);
+      return;
+    }
+    if (path.endsWith('.md') && !hasFrontMatter(got.text) && hasFrontMatter(local.text) && got.text !== local.text) {
+      // Text with no scene card is not this app's file: never pulled over a scene, the writer chooses.
+      if (open?.remoteRev !== got.revision) await this.conflict(path, got);
+      return;
+    }
     if (!local.dirty) {
       if (path === MANIFEST) return this.pullManifest(got, local.localRev);
       if (await this.store.applyPull(this.projectId, path, got.text, got.revision, local.localRev)) this.pulled(path, got.text);
@@ -300,6 +330,10 @@ class Pass {
       return;
     }
     if (path === MANIFEST) return this.mergeIntoManifest(local, got);
+    await this.conflict(path, got);
+  }
+
+  private async conflict(path: string, got: Got): Promise<void> {
     await this.store.recordConflict(this.projectId, path, got.text, got.revision);
     this.openConflicts.set(path, { remoteRev: got.revision, remoteText: got.text });
     this.result.conflicts++;
@@ -340,6 +374,11 @@ class Pass {
     // Edited on another device after this one deleted it: the edit wins.
     const got = await this.read(path);
     if (!got) return this.store.clearTombstone(this.projectId, path);
+    if (isBlank(got.text)) {
+      // Only an empty leftover: no edit to bring back, so the deletion goes ahead over it.
+      this.removals.push({ path, revision: got.revision });
+      return;
+    }
     if (await this.store.restoreScene(this.projectId, path, got.text, got.revision)) this.pulled(path);
   }
 
@@ -365,7 +404,7 @@ class Pass {
 
   /** Writes a pulled manifest, only if the local one is unchanged since the snapshot. */
   private async pullManifest(got: Got, expectedLocalRev: number | null): Promise<void> {
-    if (manifestProblem(got.text)) return; // changed to something unreadable since the check; next pass reports it
+    if (manifestProblem(got.text, this.projectId)) return; // changed to something unreadable since the check; next pass reports it
     if (!(await this.store.applyPull(this.projectId, MANIFEST, got.text, got.revision, expectedLocalRev))) return;
     this.pulled(MANIFEST);
     this.manifestBase = got.revision;
@@ -373,8 +412,9 @@ class Pass {
 
   /** Both sides changed project.json: merge, save the result as a local edit, push it over the remote revision. */
   private async mergeIntoManifest(local: SyncFile, got: Got): Promise<void> {
-    if (manifestProblem(got.text)) return;
-    const base = local.baseText === null ? null : parseManifest(local.baseText);
+    if (manifestProblem(got.text, this.projectId)) return;
+    // A row written by an older version may lack the field.
+    const base = local.baseText == null ? null : parseManifest(local.baseText);
     const { merged, clashes } = mergeManifest(base, parseManifest(local.text), parseManifest(got.text));
     if (!(await this.store.saveMergedManifest(this.projectId, merged, local.localRev))) return; // edited meanwhile: merge next pass
     this.result.clashes.push(...clashes);

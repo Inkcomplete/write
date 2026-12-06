@@ -105,14 +105,16 @@ describe('LocalProvider', () => {
       expect(p.isConnected()).toBe(false);
     });
 
-    it('a cancelled folder picker throws AuthRequiredError', async () => {
+    it('an AbortError is not taken for a missing permission', async () => {
       const p = new LocalProvider({
         pick: async () => {
           throw new DOMException('cancelled', 'AbortError');
         },
         handles: memoryHandles(),
       });
-      await expect(p.connect()).rejects.toBeInstanceOf(AuthRequiredError);
+      const error = await p.connect().catch((e: unknown) => e);
+      expect(error).not.toBeInstanceOf(AuthRequiredError);
+      expect((error as DOMException).name).toBe('AbortError');
     });
 
     it('a permission that lapses later makes operations throw AuthRequiredError', async () => {
@@ -167,6 +169,13 @@ describe('LocalProvider', () => {
       expect((await provider.createProject('???')).id).toBe('Untitled');
       expect((await provider.createProject('..hidden. ')).id).toBe('hidden');
       expect((await provider.createProject('CON')).id).toBe('CON_');
+    });
+
+    it('a long title is cut at 100 characters with no trailing dot or space or half an emoji', async () => {
+      const { provider } = await connected();
+      expect((await provider.createProject(`${'a'.repeat(98)} .tail`)).id).toBe('a'.repeat(98));
+      const { id } = await provider.createProject(`${'b'.repeat(99)}😀😀`);
+      expect(id).toBe(`${'b'.repeat(99)}😀`);
     });
 
     it('lists only folders, not loose files or hidden folders', async () => {
@@ -277,6 +286,82 @@ describe('LocalProvider', () => {
       expect((await provider.read(project, 'manuscript/new.md')).text).toBe('theirs');
     });
 
+    it('a create over a leftover empty file takes it over; over a file with text it still conflicts', async () => {
+      const { provider, project, root } = await connected();
+      const book = await root.getDirectoryHandle(project.id);
+      await book.put('manuscript/left.md', '');
+      const { revision } = await provider.write(project, 'manuscript/left.md', 'text', null);
+      expect(await provider.read(project, 'manuscript/left.md')).toEqual({ text: 'text', revision });
+      await book.put('manuscript/full.md', 'theirs');
+      await expect(provider.write(project, 'manuscript/full.md', 'mine', null)).rejects.toBeInstanceOf(ConflictError);
+      expect((await provider.read(project, 'manuscript/full.md')).text).toBe('theirs');
+    });
+
+    describe('a file deleted outside the app mid-operation is never "the book is gone"', () => {
+      /** Deletes manuscript/a.md the nth time its handle's getFile runs. */
+      async function deleteOnGetFile(nth: number, create = false) {
+        const s = await connected();
+        const book = await s.root.getDirectoryHandle(s.project.id);
+        const revision = create ? null : (await s.provider.write(s.project, 'manuscript/a.md', 'mine', null)).revision;
+        const dir = await book.getDirectoryHandle('manuscript', { create: true });
+        const getFileHandle = dir.getFileHandle.bind(dir);
+        let calls = 0;
+        vi.spyOn(dir, 'getFileHandle').mockImplementation(async (name, options) => {
+          const handle = await getFileHandle(name, options);
+          const getFile = handle.getFile.bind(handle);
+          handle.getFile = async () => {
+            if (name === 'a.md' && ++calls === nth) dir.entries.delete('a.md');
+            return getFile();
+          };
+          return handle;
+        });
+        return { ...s, revision, dir };
+      }
+
+      it('list skips it', async () => {
+        const { provider, project, dir } = await deleteOnGetFile(1);
+        await provider.write(project, 'manuscript/b.md', 'b', null);
+        const values = dir.values.bind(dir);
+        vi.spyOn(dir, 'values').mockImplementation(async function* () {
+          for await (const entry of values()) {
+            if (entry.kind === 'file' && entry.name === 'a.md') dir.entries.delete('a.md');
+            yield entry;
+          }
+        });
+        expect((await provider.list(project)).map((f) => f.path)).toEqual(['manuscript/b.md']);
+      });
+
+      it('write: gone before the first check, a create goes ahead', async () => {
+        const { provider, project } = await deleteOnGetFile(1);
+        await expect(provider.write(project, 'manuscript/a.md', 'new', null)).resolves.toBeDefined();
+        expect((await provider.read(project, 'manuscript/a.md')).text).toBe('new');
+      });
+
+      it('write: gone before the first check, an update conflicts', async () => {
+        const { provider, project, revision } = await deleteOnGetFile(1);
+        await expect(provider.write(project, 'manuscript/a.md', 'new', revision)).rejects.toBeInstanceOf(ConflictError);
+      });
+
+      it('write: gone at the baseline or at the re-check is a conflict', async () => {
+        for (const nth of [2, 3]) {
+          const { provider, project, revision } = await deleteOnGetFile(nth);
+          await expect(provider.write(project, 'manuscript/a.md', 'new', revision)).rejects.toBeInstanceOf(ConflictError);
+        }
+      });
+
+      it('write: gone right after it was written answers a revision that matches nothing', async () => {
+        const { provider, project, revision } = await deleteOnGetFile(4);
+        const written = await provider.write(project, 'manuscript/a.md', 'new', revision);
+        expect(written.revision).toMatch(/^gone-/);
+        expect(await provider.list(project)).toEqual([]);
+      });
+
+      it('remove: gone at the re-check is done', async () => {
+        const { provider, project, revision } = await deleteOnGetFile(2);
+        await expect(provider.remove(project, 'manuscript/a.md', revision!)).resolves.toBeUndefined();
+      });
+    });
+
     it('refuses to remove after an outside edit, keeping it', async () => {
       const { provider, project, root } = await connected();
       const { revision } = await provider.write(project, 'trash/x.md', 'x', null);
@@ -325,7 +410,6 @@ describe('LocalProvider', () => {
     it('isSupported is false without showDirectoryPicker', () => {
       expect('showDirectoryPicker' in window).toBe(false);
       expect(isFolderStorageSupported()).toBe(false);
-      expect(LocalProvider.isSupported()).toBe(false);
     });
 
     it('isSupported is true when the browser has showDirectoryPicker', () => {

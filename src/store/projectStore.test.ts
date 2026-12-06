@@ -581,14 +581,14 @@ describe('ProjectStore sync support', () => {
     expect(trash[0]!.text).toContain('title: One (this device)');
   });
 
-  it('keepDuplicateCopy keeps a Drive duplicate in the trash, even with the scene’s current words, once', async () => {
+  it('keepTrashCopy keeps a Drive duplicate in the trash, even with the scene’s current words, once', async () => {
     const { store } = await fresh();
     const { m, s } = await bookWithScene(store);
     await store.writeScene(m.id, { ...s, title: 'One' }, 'current words');
     // The scene's words may be about to be replaced by the copy Drive uses: keep them.
     const current = serializeSceneFile({ ...s, title: 'One' }, 'current words');
-    await store.keepDuplicateCopy(m.id, current);
-    await store.keepDuplicateCopy(m.id, current);
+    await store.keepTrashCopy(m.id, current, 'duplicate in Google Drive');
+    await store.keepTrashCopy(m.id, current, 'duplicate in Google Drive');
     const trash = (await store.listFiles(m.id)).filter((f) => f.path.startsWith('trash/'));
     expect(trash).toHaveLength(1);
     expect(trash[0]!.text).toContain('current words');
@@ -656,6 +656,24 @@ describe('ProjectStore sync support', () => {
     expect(await store.listConflicts(m.id)).toEqual([]);
     expect((await store.syncSnapshot(m.id)).tombstones).toEqual([{ path, remoteRev: 'r2' }]);
     expect(await fileRow(store, m.id, path)).toBeUndefined();
+  });
+
+  it('resolveConflict local on a trashed scene keeps the other device\'s text as a trash entry, once', async () => {
+    const { store } = await fresh();
+    const { m, path, remote } = await trashedConflict(store);
+    const shown = (await store.listConflicts(m.id))[0]!;
+    expect(await store.resolveConflict(m.id, path, 'local', { localText: shown.localText, remoteRev: shown.remoteRev })).toBe('resolved');
+    const trash = (await store.listFiles(m.id)).filter((f) => f.path.startsWith('trash/'));
+    const kept = trash.filter((f) => parseSceneFile(f.text).body === 'remote words');
+    expect(kept).toHaveLength(1);
+    expect(parseSceneFile(kept[0]!.text).meta.title).toBe('Remote (other device)');
+    expect((await store.syncSnapshot(m.id)).tombstones).toEqual([{ path, remoteRev: 'r2' }]);
+    expect(remote).not.toBe(kept[0]!.text);
+    // Text already in the trash is not kept twice.
+    await store.recordConflict(m.id, path, kept[0]!.text, 'r4');
+    await resolve(store, m.id, path, 'local');
+    const after = (await store.listFiles(m.id)).filter((f) => f.path.startsWith('trash/') && parseSceneFile(f.text).body === 'remote words');
+    expect(after).toHaveLength(1);
   });
 
   it('resolveConflict local on a missing file with no tombstone creates one', async () => {

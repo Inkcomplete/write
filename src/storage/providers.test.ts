@@ -152,6 +152,9 @@ describe('explainError', () => {
   it('words OneDrive failures plainly', () => {
     expect(explainError(new AuthRequiredError('x'), 'onedrive')).toBe('Microsoft sign-in did not finish. Try again.');
     expect(explainError(new GraphError(507, 'quotaLimitReached'), 'onedrive')).toBe('Your OneDrive is full.');
+    expect(explainError(new GraphError(403, 'accessDenied'), 'onedrive')).toBe(
+      'OneDrive did not let Inkcomplete use its folder there. Work and school accounts may not allow it; a personal Microsoft account does. Your copy on this device is safe.',
+    );
     expect(explainError(new GraphError(400, 'invalidRequest'), 'onedrive')).toBe('OneDrive refused the request. Try again later.');
   });
 

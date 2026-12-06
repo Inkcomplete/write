@@ -263,7 +263,8 @@ export class ProjectStore {
           localRev,
           remoteRev,
           dirty,
-          baseText,
+          // A row written by an older version may lack these fields.
+          baseText: baseText ?? null,
           pushing: pushing ?? null,
         })),
         tombstones: tombstones.map(({ path, remoteRev }) => ({ path, remoteRev })),
@@ -379,30 +380,19 @@ export class ProjectStore {
     });
   }
 
-  /** Keeps `text` as a new trash entry ("<title> (this device)"), unless a trash file already holds the same words. */
-  async keepTrashCopy(projectId: string, text: string): Promise<void> {
-    const { db } = this;
-    await this.tx('rw', [db.files, db.sceneIndex], async () => {
-      const rows = await db.files.where('projectId').equals(projectId).toArray();
-      const { body } = parseSceneFile(text);
-      if (rows.some((r) => r.path.startsWith(TRASH) && parseSceneFile(r.text).body === body)) return;
-      await this.addTrashCopy(projectId, text, 'this device');
-    });
-  }
-
   /**
-   * Keeps the text of a duplicate file found in Google Drive (one not used) as a new trash entry
-   * ("<title> (duplicate in Google Drive)"), unless a trash entry already holds the same words.
-   * It never compares with the manuscript: this runs while the provider lists, before the pass
-   * pulls the copy that is used over the scene, so the scene's text may be about to be replaced.
+   * Keeps `text` as a new trash entry ("<title> (<side>)"), unless a trash file already holds the
+   * same words. It never compares with the manuscript: a Drive duplicate is kept while the provider
+   * lists, before the pass pulls the copy that is used over the scene, so the scene's text may be
+   * about to be replaced.
    */
-  async keepDuplicateCopy(projectId: string, text: string): Promise<void> {
+  async keepTrashCopy(projectId: string, text: string, side: 'this device' | 'duplicate in Google Drive' = 'this device'): Promise<void> {
     const { db } = this;
     await this.tx('rw', [db.files, db.sceneIndex], async () => {
       const rows = await db.files.where('projectId').equals(projectId).toArray();
       const { body } = parseSceneFile(text);
       if (rows.some((r) => r.path.startsWith(TRASH) && parseSceneFile(r.text).body === body)) return;
-      await this.addTrashCopy(projectId, text, 'duplicate in Google Drive');
+      await this.addTrashCopy(projectId, text, side);
     });
   }
 
@@ -473,7 +463,8 @@ export class ProjectStore {
    * path no choice drops text: the side not kept is added as another trash entry; on a manuscript
    * path local and remote keep the replaced side as a trash entry too.
    * If the local file is gone (for example trashed): local accepts the deletion, so the
-   * tombstone targets the conflict's remote revision; remote and both restore the remote
+   * tombstone targets the conflict's remote revision, and the remote text of a scene or trash
+   * copy is kept as a trash entry ("<title> (other device)"); remote and both restore the remote
    * text at its path (appended to the binder root if a scene not in the binder).
    */
   async resolveConflict(
@@ -491,6 +482,8 @@ export class ProjectStore {
       const trashed = path.startsWith(TRASH);
       if (!row) {
         if (choice === 'local') {
+          // The deletion stands, but the other device's text is kept in the trash, never dropped.
+          if (path.startsWith(TRASH) || sceneIdOf(path)) await this.keepReplaced(projectId, conflict.remoteText, '', 'other device');
           await db.tombstones.put({ projectId, path, remoteRev: conflict.remoteRev });
         } else {
           await this.restoreRemote(projectId, path, conflict.remoteText, conflict.remoteRev);

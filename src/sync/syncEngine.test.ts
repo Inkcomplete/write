@@ -755,6 +755,122 @@ describe('syncEngine', () => {
     expect((await A.store.loadManifest(id)).formatVersion).toBe(1);
   });
 
+  describe('an empty or unreadable remote file', () => {
+    it('a zero-byte remote scene never replaces clean local text: the local text is pushed over it', async () => {
+      const { A, id, metas, sync, remoteFiles } = await twoDevices();
+      const path = scenePath(metas[0]!.id);
+      remoteFiles().set(path, { text: '', revision: 'e1', modified: '' });
+      expect(await sync(A)).toMatchObject({ conflicts: 0, outcome: 'ok' });
+      expect(await body(A, id, metas[0]!.id)).toBe('Opening words of scene 1.');
+      expect(remoteFiles().get(path)!.text).toContain('Opening words of scene 1.');
+      expect(await A.store.listConflicts(id)).toEqual([]);
+      expect(await row(A, id, path)).toMatchObject({ dirty: false, remoteRev: remoteFiles().get(path)!.revision });
+    });
+
+    it('a whitespace-only remote scene under a local edit: the edit is pushed over it, no conflict', async () => {
+      const { A, id, metas, sync, remoteFiles } = await twoDevices();
+      const path = scenePath(metas[0]!.id);
+      await A.store.writeScene(id, metas[0]!, 'Newer words.');
+      remoteFiles().set(path, { text: ' \n', revision: 'e2', modified: '' });
+      expect(await sync(A)).toMatchObject({ conflicts: 0, outcome: 'ok' });
+      expect(remoteFiles().get(path)!.text).toContain('Newer words.');
+      expect(await A.store.listConflicts(id)).toEqual([]);
+    });
+
+    it('a zero-byte remote project.json is not a problem: the local manifest is pushed over it', async () => {
+      const { A, id, sync, remoteFiles } = await twoDevices();
+      remoteFiles().set('project.json', { text: '', revision: 'e3', modified: '' });
+      const result = await sync(A);
+      expect(result.problem).toBeUndefined();
+      expect(result.outcome).toBe('ok');
+      const local = (await A.store.listFiles(id)).find((f) => f.path === 'project.json')!.text;
+      expect(remoteFiles().get('project.json')!.text).toBe(local);
+      expect(await sync(A)).toEqual({ pushed: 0, pulled: 0, conflicts: 0, clashes: [], outcome: 'ok' });
+    });
+
+    it('a remote scene without front matter over a clean local scene is a conflict, recorded once', async () => {
+      const { A, id, metas, sync, remoteFiles } = await twoDevices();
+      const path = scenePath(metas[0]!.id);
+      remoteFiles().set(path, { text: 'Words with no card at all.', revision: 'n1', modified: '' });
+      expect(await sync(A)).toMatchObject({ conflicts: 1, pulled: 0 });
+      expect(await sync(A)).toMatchObject({ conflicts: 0, pulled: 0 });
+      expect(await body(A, id, metas[0]!.id)).toBe('Opening words of scene 1.');
+      const conflicts = await A.store.listConflicts(id);
+      expect(conflicts).toHaveLength(1);
+      expect(conflicts[0]).toMatchObject({ path, remoteText: 'Words with no card at all.', remoteRev: 'n1' });
+      expect(remoteFiles().get(path)!.text).toBe('Words with no card at all.');
+    });
+
+    it('a scene trashed here whose remote file became empty is not brought back; the empty file is removed', async () => {
+      const { A, id, metas, sync, remoteFiles } = await twoDevices();
+      const sceneId = metas[0]!.id;
+      const path = scenePath(sceneId);
+      await A.store.trash(id, sceneId);
+      remoteFiles().set(path, { text: '', revision: 'e5', modified: '' });
+      await sync(A);
+      expect(await row(A, id, path)).toBeUndefined();
+      expect(await binderScenes(A, id)).not.toContain(sceneId);
+      expect(remoteFiles().has(path)).toBe(false);
+      expect((await A.store.syncSnapshot(id)).tombstones).toEqual([]);
+    });
+
+    it('an empty remote file with no local file creates nothing here', async () => {
+      const { A, id, sync, remoteFiles } = await twoDevices();
+      const stray = 'manuscript/zzzzzzzzzzzz.md';
+      remoteFiles().set(stray, { text: '', revision: 'e4', modified: '' });
+      expect(await sync(A)).toMatchObject({ pulled: 0, conflicts: 0, outcome: 'ok' });
+      expect(await row(A, id, stray)).toBeUndefined();
+      expect(await binderScenes(A, id)).not.toContain('zzzzzzzzzzzz');
+    });
+  });
+
+  it('a remote project.json of another book is refused: nothing pulled, nothing pushed', async () => {
+    const { A, id, metas, sync, remoteFiles } = await twoDevices();
+    const other = { ...(await A.store.loadManifest(id)), id: 'otherbook123', title: 'Another Book' };
+    remoteFiles().set('project.json', { text: JSON.stringify(other), revision: 'f1', modified: '' });
+    remoteFiles().set('manuscript/zzzzzzzzzzzz.md', { text: 'stray', revision: 'y1', modified: '' });
+    await A.store.writeScene(id, metas[0]!, 'Not for that folder.');
+    const before = await A.store.loadManifest(id);
+    const writes = A.provider.writes;
+    expect(await sync(A)).toMatchObject({ outcome: 'ok', pulled: 0, pushed: 0, problem: 'remote-corrupt' });
+    expect(await A.store.loadManifest(id)).toEqual(before);
+    expect(A.provider.writes).toBe(writes);
+    expect(A.provider.removes).toBe(0);
+    expect(await row(A, id, 'manuscript/zzzzzzzzzzzz.md')).toBeUndefined();
+    expect(remoteFiles().get(scenePath(metas[0]!.id))!.text).not.toContain('Not for that folder.');
+  });
+
+  it('a manifest row written by an older version (no baseText field) still merges', async () => {
+    const { A, B, id, metas, sync } = await twoDevices(3);
+    await A.store.updateBinder(id, (b) => moveNode(b, metas[2]!.id, null, 0));
+    await B.store.updateBinder(id, (b) => moveNode(b, metas[1]!.id, null, 0));
+    await sync(B);
+    const manifestRow = (await A.store.db.files.get([id, 'project.json']))!;
+    const { baseText: _dropped, ...older } = manifestRow;
+    await A.store.db.files.put(older as typeof manifestRow);
+    expect(await sync(A)).toMatchObject({ outcome: 'ok' });
+    expect(await binderScenes(A, id)).toHaveLength(3);
+  });
+
+  it('"keep it removed" keeps the other device\'s text in the trash and on remote, while the scene is removed remotely', async () => {
+    const { A, B, id, metas, sync, remoteFiles } = await twoDevices();
+    const sceneId = metas[0]!.id;
+    const path = scenePath(sceneId);
+    await B.store.writeScene(id, metas[0]!, 'B text only.');
+    await sync(B);
+    await A.store.writeScene(id, metas[0]!, 'A text.');
+    await sync(A);
+    await A.store.trash(id, sceneId);
+    await resolve(A.store, id, path, 'local');
+    await sync(A);
+    await sync(A);
+    expect(remoteFiles().has(path)).toBe(false);
+    const remoteTrash = [...remoteFiles()].filter(([p]) => p.startsWith('trash/')).map(([, f]) => f.text);
+    expect(remoteTrash.some((t) => t.includes('B text only.') && t.includes('(other device)'))).toBe(true);
+    const localTrash = (await A.store.listFiles(id)).filter((f) => f.path.startsWith('trash/')).map((f) => f.text);
+    expect(localTrash.some((t) => t.includes('B text only.'))).toBe(true);
+  });
+
   it('openRemoteProject drops binder entries whose file is not in the folder at all', async () => {
     const { A, id, ref, backing, remoteFiles } = await twoDevices();
     const s = await A.store.createScene(id, null, 'Lost');
@@ -1047,7 +1163,7 @@ describe('a Drive duplicate with this device’s text', () => {
     const provider = new GDriveProvider(drive.auth(), drive.fetch, {
       sleep: async () => {},
       onDuplicate: async (report) => {
-        for (const text of report.differingTexts) await store.keepDuplicateCopy(m.id, text);
+        for (const text of report.differingTexts) await store.keepTrashCopy(m.id, text, 'duplicate in Google Drive');
       },
     });
     await provider.connect();
@@ -1069,5 +1185,29 @@ describe('a Drive duplicate with this device’s text', () => {
 
     await syncOnce(store, provider, m.id);
     expect(await trash()).toHaveLength(1);
+  });
+});
+
+describe('over Google Drive when an answer is cut off on the way', () => {
+  it('the pass ends offline, not failed', async () => {
+    const drive = fakeDrive();
+    let armed = false;
+    const cut: typeof fetch = async (input, init) => {
+      const response = await drive.fetch(input, init);
+      if (!armed) return response;
+      const body = new ReadableStream<Uint8Array>({ start: (c) => c.error(new TypeError('network error')) });
+      return new Response(body, { status: response.status, headers: response.headers });
+    };
+    const store = new ProjectStore(`drive-cut-${Date.now()}-${n++}`);
+    await store.open();
+    const provider = new GDriveProvider(drive.auth(), cut, { sleep: async () => {} });
+    await provider.connect();
+    const m = await store.createProject('Cut', 'novel');
+    const scene = await store.createScene(m.id, null, 'One');
+    await linkProject(store, provider, m.id);
+    await store.writeScene(m.id, scene, 'Typed while the line was bad.');
+    armed = true;
+    expect(await syncOnce(store, provider, m.id)).toMatchObject({ outcome: 'offline' });
+    expect((await store.syncSnapshot(m.id)).files.find((f) => f.path === `manuscript/${scene.id}.md`)?.dirty).toBe(true);
   });
 });

@@ -80,8 +80,10 @@ function isAbsent(error: unknown): boolean {
 
 /**
  * The revision is `<lastModified>-<size>`. The API gives nothing stronger. Accepted
- * risk: an outside edit made in the same millisecond that leaves the size unchanged
- * is not noticed.
+ * risk: an outside edit that leaves the size unchanged and lands within the file
+ * system's timestamp granularity is not noticed. That granularity is the disk's, not
+ * the browser's: fine on most disks, but up to 2 seconds on FAT-formatted drives
+ * (many USB sticks and SD cards), and some synced or network folders are coarse too.
  */
 function revisionOf(file: FileLike): string {
   return `${file.lastModified}-${file.size}`;
@@ -90,6 +92,16 @@ function revisionOf(file: FileLike): string {
 /** Decode without stripping a leading byte order mark, so text round-trips exactly. */
 async function textOf(file: FileLike): Promise<string> {
   return new TextDecoder('utf-8', { ignoreBOM: true }).decode(await file.arrayBuffer());
+}
+
+/** The file behind a handle, or null if it was deleted (outside the app) since the handle was got. */
+async function fileOrNull(handle: FileHandleLike): Promise<FileLike | null> {
+  try {
+    return await handle.getFile();
+  } catch (error) {
+    if (isAbsent(error)) return null;
+    throw error;
+  }
 }
 
 function validSegment(segment: string): boolean {
@@ -118,9 +130,9 @@ function safeFolderName(title: string): string {
   let name = title
     // eslint-disable-next-line no-control-regex
     .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '')
-    .replace(/^[.\s]+|[.\s]+$/g, '')
-    .slice(0, 100)
-    .trim();
+    .replace(/^[.\s]+|[.\s]+$/g, '');
+  // Cut on code points (never half an emoji), then trim again: the cut may end on a dot or space.
+  name = [...name].slice(0, 100).join('').replace(/[.\s]+$/, '');
   if (name === '') name = 'Untitled';
   return RESERVED_NAMES.test(name) ? `${name}_` : name;
 }
@@ -130,10 +142,6 @@ export class LocalProvider implements StorageProvider {
   private root: DirectoryHandleLike | null = null;
 
   constructor(private readonly options: LocalProviderOptions = {}) {}
-
-  static isSupported(): boolean {
-    return isFolderStorageSupported();
-  }
 
   async connect(): Promise<void> {
     await this.guard(async () => {
@@ -188,7 +196,8 @@ export class LocalProvider implements StorageProvider {
       const book = await this.book(project);
       const files: RemoteFile[] = [];
       const add = async (path: string, handle: FileHandleLike) => {
-        const file = await handle.getFile();
+        const file = await fileOrNull(handle);
+        if (!file) return; // deleted outside the app since the folder was read
         files.push({
           path,
           revision: revisionOf(file),
@@ -239,7 +248,9 @@ export class LocalProvider implements StorageProvider {
       const segments = parsePath(path);
       const book = await this.book(project);
       const existing = await this.findFile(book, segments);
-      const current = existing ? revisionOf(await this.fileOrMissing(existing, path)) : null;
+      const found = existing && (await fileOrNull(existing));
+      // A leftover empty file (a create cut off before its text was written) holds nothing: a create takes it over.
+      const current = found && !(ifRevision === null && found.size === 0) ? revisionOf(found) : null;
       if (ifRevision === null ? current !== null : current !== ifRevision) {
         throw new ConflictError(`Revision mismatch for ${path}`);
       }
@@ -250,8 +261,11 @@ export class LocalProvider implements StorageProvider {
         dir = await dir.getDirectoryHandle(segment, { create: true });
       }
       // Creating makes an empty file at once, so a create is compared against that empty file.
-      const handle = await dir.getFileHandle(name, { create: true });
-      const baseline = revisionOf(await handle.getFile());
+      // A file deleted outside the app from here on is a conflict: the next pass looks again.
+      const handle = await dir.getFileHandle(name, { create: true }).catch((error: unknown) => {
+        throw isAbsent(error) ? new ConflictError(`${path} changed during the write`) : error;
+      });
+      const baseline = revisionOf(await this.fileOrConflict(handle, path));
       if (current === null && !baseline.endsWith('-0')) {
         throw new ConflictError(`Revision mismatch for ${path}`);
       }
@@ -261,12 +275,14 @@ export class LocalProvider implements StorageProvider {
       try {
         writable = await handle.createWritable();
         await writable.write(text);
-        if (revisionOf(await handle.getFile()) !== expected) {
+        if (revisionOf(await this.fileOrConflict(handle, path)) !== expected) {
           throw new ConflictError(`Revision mismatch for ${path}`);
         }
         await writable.close();
         writable = null;
-        return { revision: revisionOf(await handle.getFile()) };
+        const written = await fileOrNull(handle);
+        // Written, then deleted outside the app at once: a revision nothing matches, so the next pass pushes again.
+        return { revision: written ? revisionOf(written) : `gone-${crypto.randomUUID()}` };
       } catch (error) {
         await writable?.abort().catch(() => undefined);
         // Do not leave behind the empty file this call made, unless someone else took it over.
@@ -285,17 +301,14 @@ export class LocalProvider implements StorageProvider {
       const book = await this.book(project);
       const handle = await this.findFile(book, segments);
       if (!handle) return;
-      let file: FileLike;
-      try {
-        file = await handle.getFile();
-      } catch (error) {
-        if (isAbsent(error)) return;
-        throw error;
-      }
+      const file = await fileOrNull(handle);
+      if (!file) return;
       if (revisionOf(file) !== ifRevision) throw new ConflictError(`Revision mismatch for ${path}`);
       const dir = await this.findDirectory(book, segments.slice(0, -1));
       if (!dir) return;
-      if (revisionOf(await handle.getFile()) !== ifRevision) {
+      const again = await fileOrNull(handle);
+      if (!again) return; // deleted outside the app meanwhile: done
+      if (revisionOf(again) !== ifRevision) {
         throw new ConflictError(`Revision mismatch for ${path}`);
       }
       await dir.removeEntry(segments[segments.length - 1] as string).catch((error: unknown) => {
@@ -369,6 +382,12 @@ export class LocalProvider implements StorageProvider {
     }
   }
 
+  private async fileOrConflict(handle: FileHandleLike, path: string): Promise<FileLike> {
+    const file = await fileOrNull(handle);
+    if (!file) throw new ConflictError(`${path} was deleted during the write`);
+    return file;
+  }
+
   private async fileOrMissing(handle: FileHandleLike, path: string): Promise<FileLike> {
     try {
       return await handle.getFile();
@@ -386,7 +405,6 @@ export class LocalProvider implements StorageProvider {
       switch (errorName(error)) {
         case 'NotAllowedError':
         case 'SecurityError':
-        case 'AbortError':
           throw new AuthRequiredError(error instanceof Error ? error.message : 'Permission needed');
         case 'NotFoundError':
           throw new RemoteGoneError(error instanceof Error ? error.message : 'Folder is gone');

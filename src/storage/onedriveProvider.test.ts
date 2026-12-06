@@ -281,10 +281,13 @@ describe('OneDriveProvider', () => {
     expect(auth.invalidations).toBe(3);
   });
 
-  it('403 is AuthRequiredError; 507 is a GraphError for a full OneDrive and is not retried', async () => {
+  it('403 is a GraphError, never a sign-in; 507 is a GraphError for a full OneDrive; neither is retried', async () => {
     const { graph, provider, project, sleeps } = await connected();
     graph.failWith(403, 1, undefined, 'accessDenied');
-    await expect(provider.list(project)).rejects.toBeInstanceOf(AuthRequiredError);
+    const refused = await provider.list(project).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(GraphError);
+    expect(refused).not.toBeInstanceOf(AuthRequiredError);
+    expect((refused as GraphError).status).toBe(403);
     graph.failWith(507, 1, undefined, 'quotaLimitReached');
     const error = await provider.write(project, 'project.json', '{}', null).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(GraphError);
@@ -353,5 +356,30 @@ describe('OneDriveProvider', () => {
     const { provider, project } = await connected();
     await expect(provider.write(project, '../x.md', 'x', null)).rejects.toThrow('Invalid path');
     await expect(provider.read(project, 'manuscript/a.txt')).rejects.toThrow('Invalid path');
+  });
+});
+
+describe('the download link', () => {
+  it('a link that is not https is never fetched: the file is read through /content with the token', async () => {
+    const graph = fakeGraph();
+    const fetched: string[] = [];
+    const provider = new OneDriveProvider(
+      graph.auth(),
+      async (input, init) => {
+        const url = new Request(input, init).url;
+        fetched.push(url);
+        const response = await graph.fetch(input, init);
+        const type = response.headers.get('Content-Type') ?? '';
+        if (!type.includes('json')) return response;
+        const text = (await response.text()).replaceAll(`${GRAPH}/__download/`, 'http://graph.microsoft.com/v1.0/__download/');
+        return new Response(text, { status: response.status, headers: response.headers });
+      },
+      { sleep: async () => {} },
+    );
+    await provider.connect();
+    const project = await provider.createProject('My Book');
+    await provider.write(project, 'manuscript/a.md', 'text', null);
+    expect((await provider.read(project, 'manuscript/a.md')).text).toBe('text');
+    expect(fetched.filter((u) => u.startsWith('http:'))).toEqual([]);
   });
 });

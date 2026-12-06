@@ -75,8 +75,6 @@ interface InFlight {
   generation: number;
 }
 
-const SIGN_OUT_TIMEOUT_MS = 5_000;
-
 /**
  * Google access token for Drive via the token model. The token is kept in memory only.
  *
@@ -91,7 +89,6 @@ const SIGN_OUT_TIMEOUT_MS = 5_000;
 export class GoogleAuth {
   private token: string | null = null;
   private expiry = 0;
-  private scopes: string[] = [];
   private client: GisTokenClient | null = null;
   private api: GisApi | null = null;
   private inFlight: InFlight | null = null;
@@ -106,16 +103,6 @@ export class GoogleAuth {
 
   isConfigured(): boolean {
     return this.clientId !== '';
-  }
-
-  /** Scopes the writer actually granted to the current token (empty without a token). */
-  grantedScopes(): string[] {
-    return [...this.scopes];
-  }
-
-  /** When the current token lapses (ms since epoch), or null without a token. */
-  expiresAt(): number | null {
-    return this.token ? this.expiry : null;
   }
 
   getToken(interactive: boolean): Promise<string> {
@@ -155,22 +142,6 @@ export class GoogleAuth {
     this.generation += 1;
     this.token = null;
     this.expiry = 0;
-    this.scopes = [];
-  }
-
-  async signOut(): Promise<void> {
-    const token = this.token;
-    this.invalidate();
-    if (token && this.api) {
-      const api = this.api;
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, SIGN_OUT_TIMEOUT_MS);
-        api.revoke(token, () => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
-    }
   }
 
   /**
@@ -239,7 +210,6 @@ export class GoogleAuth {
     this.needConsent = false;
     this.token = response.access_token;
     this.expiry = Date.now() + Number(response.expires_in) * 1000;
-    this.scopes = (response.scope ?? '').split(' ').filter(Boolean);
     this.settle(response.access_token);
   }
 

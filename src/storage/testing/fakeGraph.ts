@@ -406,6 +406,12 @@ export function fakeGraph(): FakeGraph {
       allowParams(url, []);
       return newFolder(target().id, await bodyJson(request));
     }
+    if (method === 'GET' && rest === '/content') {
+      allowParams(url, []);
+      const item = target();
+      if (isFolder(item)) throw new HttpError(400, 'invalidRequest', 'Not a file');
+      return new Response(item.content!.slice(), { status: 200, headers: { 'Content-Type': 'application/octet-stream' } });
+    }
     if (method === 'PUT' && rest === '/content') {
       const bytes = new Uint8Array(await request.arrayBuffer());
       if (bytes.length > 4 * 1024 * 1024) throw new HttpError(413, 'requestTooLarge', 'Use an upload session above 4 MB');
