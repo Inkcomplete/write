@@ -5,10 +5,8 @@ import {
   beatsOf,
   cellKey,
   createManifest,
-  dropGoneScenes,
   MAX_CELL_LENGTH,
   parseManifest,
-  scenesOffBinder,
   serializeManifest,
   splitCellKey,
 } from '../project/manifest';
@@ -200,20 +198,14 @@ export class ProjectStore {
 
   /**
    * Read-modify-write of the whole manifest in one transaction. `change` is pure; returning the
-   * same object writes nothing. A write also drops the cells and beats of scenes gone for good
-   * (not in the binder, no manuscript or trash file here); a trashed scene keeps its own.
+   * same object writes nothing. Notes of scenes not in the binder are kept as they are.
    * Resolves whether it wrote.
    */
   private async updateManifest(projectId: string, change: (m: Manifest) => Manifest): Promise<boolean> {
     return this.tx('rw', [this.db.projects, this.db.files], async () => {
       const m = await this.loadManifest(projectId);
-      let next = change(m);
+      const next = change(m);
       if (next === m) return false;
-      const offBinder = scenesOffBinder(next);
-      if (offBinder.length) {
-        const paths = new Set(await this.filePaths(projectId));
-        next = dropGoneScenes(next, (id) => paths.has(manuscriptPath(id)) || paths.has(trashPath(id)));
-      }
       await this.putManifest(projectId, next);
       return true;
     });

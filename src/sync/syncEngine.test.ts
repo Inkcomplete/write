@@ -12,7 +12,7 @@ import type { StorageProvider } from '../storage/types';
 import { createFakeDirectory } from '../storage/testing/fakeDirectory';
 import { fakeDrive } from '../storage/testing/fakeDrive';
 import { fakeGraph } from '../storage/testing/fakeGraph';
-import { AlreadyHereError, linkProject, openRemoteProject, syncOnce } from './syncEngine';
+import { AlreadyHereError, clashesOf, linkProject, openRemoteProject, syncOnce } from './syncEngine';
 
 /** Settles a conflict as the writer would, after being shown its current versions. */
 async function resolve(store: ProjectStore, projectId: string, path: string, choice: 'local' | 'remote' | 'both') {
@@ -1105,6 +1105,80 @@ describe('syncEngine', () => {
       expect((await B.store.loadManifest(id)).cells).toEqual({ [`${metas[0]!.id}:${line.id}`]: 'Owes Kell.' });
     });
 
+    it('a scene the other device made, noted and trashed while this pass’s listing was older keeps its note on both devices', async () => {
+      const { A, B, id, metas, sync } = await twoDevices();
+      const line = await A.store.addPlotLine(id, 'Debt');
+      await sync(A);
+      await sync(B);
+      await A.store.renamePlotLine(id, line.id, 'Debts'); // remote project.json changes before B lists: B merges
+      await sync(A);
+      await B.store.setCell(id, metas[0]!.id, line.id, 'Mine.');
+      let sceneId = '';
+      // B lists first; then A makes, notes and trashes a scene and pushes trash/S.md and project.json,
+      // so B reads a project.json naming a scene its listing has no file for.
+      B.provider.calls = 0;
+      const ops: string[] = [];
+      B.provider.hook = async (op) => {
+        ops.push(op);
+        if (B.provider.calls !== 2) return;
+        const s = await A.store.createScene(id, null, 'Brief');
+        sceneId = s.id;
+        await A.store.setCell(id, s.id, line.id, 'Their note.');
+        await A.store.setBeat(id, s.id, 'setup');
+        await A.store.trash(id, s.id);
+        await sync(A);
+      };
+      await sync(B);
+      B.provider.hook = null;
+      expect(ops[0]).toBe('list');
+      expect(sceneId).not.toBe('');
+      for (let i = 0; i < 2; i++) {
+        await sync(A);
+        await sync(B);
+      }
+      for (const d of [A, B]) {
+        const m = await d.store.loadManifest(id);
+        expect(m.cells[`${sceneId}:${line.id}`]).toBe('Their note.');
+        expect(m.cells[`${metas[0]!.id}:${line.id}`]).toBe('Mine.');
+        expect(m.beats).toEqual({ [sceneId]: 'setup' });
+        expect(m.plotLines.map((p) => p.title)).toEqual(['Debts']);
+      }
+    });
+
+    it('the sentences of a merge whose push then fails with an error that ends the pass still reach the writer', async () => {
+      const { A, B, id, metas, sync } = await twoDevices();
+      const line = await A.store.addPlotLine(id, 'Debt');
+      await sync(A);
+      await sync(B);
+      await A.store.setCell(id, metas[0]!.id, line.id, 'From A.');
+      await sync(A);
+      await B.store.setCell(id, metas[0]!.id, line.id, 'From B.');
+      B.provider.hook = (op, path) => {
+        if (op === 'write' && path === 'project.json') B.provider.failNext(new Error('quota exceeded'));
+      };
+      const error = await sync(B).catch((e: unknown) => e);
+      B.provider.hook = null;
+      expect(error).toBeInstanceOf(Error);
+      expect(clashesOf(error)).toEqual(['A note on the plot grid was changed on both devices. It now holds both versions.']);
+      expect(clashesOf(new Error('plain'))).toEqual([]);
+      expect(clashesOf('not an error')).toEqual([]);
+    });
+
+    it('says the trash sentence once when both the merge and the binder repair find it', async () => {
+      const { A, B, id, metas, sync } = await twoDevices(3);
+      const line = await A.store.addPlotLine(id, 'Debt');
+      await sync(A);
+      await sync(B);
+      await A.store.trash(id, metas[0]!.id);
+      await B.store.updateBinder(id, (b) => moveNode(b, metas[0]!.id, null, 2));
+      await B.store.setCell(id, metas[0]!.id, line.id, 'Owes Kell.');
+      await sync(A);
+      const result = await sync(B);
+      expect(result.clashes.filter((c) => c === trashedNote)).toHaveLength(1);
+      expect(await binderScenes(B, id)).not.toContain(metas[0]!.id);
+      expect((await B.store.loadManifest(id)).cells[`${metas[0]!.id}:${line.id}`]).toBe('Owes Kell.');
+    });
+
     it('a merged project.json whose push failed is pushed on the next pass, not merged and reported again', async () => {
       const { A, B, id, metas, sync, remoteFiles } = await twoDevices();
       const line = await A.store.addPlotLine(id, 'Debt');
@@ -1418,19 +1492,17 @@ async function convergeRun(seed: number): Promise<string | null> {
   if (key([...remoteFiles()].map(([path, f]) => ({ path, text: f.text }))) !== a) return fail('A and remote differ');
   const kept = (await A.store.listFiles(id)).filter((f) => /^(manuscript|bible|trash)\//.test(f.path)).map((f) => f.text).join('\n');
   for (const t of live) if (!kept.includes(t)) return fail(`text lost: ${t}`);
-  // The plot grid. Every note still live for a scene in the binder or the trash is in its cell,
-  // and every cell's plot line is in the book.
+  // The plot grid. Every note still live is in its cell, also for a scene in no binder and no file
+  // (notes are never dropped with their scene), and every cell's plot line is in the book.
   const manifest = await A.store.loadManifest(id);
   const inBinder = new Set(sceneIds(manifest.binder));
   const paths = new Set((await A.store.listFiles(id)).map((f) => f.path));
   const inTrash = (scene: string) => !inBinder.has(scene) && paths.has(`trash/${scene}.md`);
   const lineIds = new Set(manifest.plotLines.map((l) => l.id));
-  for (const [key, text] of Object.entries(manifest.cells)) {
+  for (const key of Object.keys(manifest.cells)) {
     if (!lineIds.has(key.split(':')[1]!)) return fail(`cell ${key} has no plot line`);
-    if (!inBinder.has(key.split(':')[0]!) && !paths.has(`trash/${key.split(':')[0]}.md`)) return fail(`cell ${key} of a scene gone for good: ${text}`);
   }
   for (const [t, { scene }] of liveCells) {
-    if (!inBinder.has(scene) && !inTrash(scene)) continue;
     if (!Object.entries(manifest.cells).some(([key, text]) => key.startsWith(`${scene}:`) && text.includes(t)))
       return fail(`plot note lost: ${t} (scene ${scene})`);
   }

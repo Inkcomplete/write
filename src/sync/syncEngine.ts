@@ -92,6 +92,19 @@ function manifestProblem(text: string, projectId: string): SyncResult['problem']
  * manifest nor a deletion runs ahead of the files it depends on. No store transaction is
  * held across a provider call. Never overwrites or deletes text that exists on only one side.
  */
+/**
+ * The clash sentences a pass had collected before it ended with an error (see syncOnce); an empty
+ * list for any other value.
+ */
+export function clashesOf(e: unknown): string[] {
+  const carried = e instanceof Error ? (e as Error & { syncClashes?: unknown }).syncClashes : undefined;
+  return Array.isArray(carried) ? carried.filter((c): c is string => typeof c === 'string') : [];
+}
+
+/**
+ * One sync pass. An error that ends the pass is thrown on, carrying the clash sentences already
+ * found (a merge saved before its push failed): read them with clashesOf.
+ */
 export async function syncOnce(store: ProjectStore, provider: StorageProvider, projectId: string): Promise<SyncResult> {
   const binding = await store.getBinding(projectId);
   if (!binding) throw new Error(`Book ${projectId} is not linked to a storage`);
@@ -100,7 +113,11 @@ export async function syncOnce(store: ProjectStore, provider: StorageProvider, p
     await pass.run();
   } catch (e) {
     const outcome = outcomeOf(e);
-    if (!outcome) throw e;
+    if (!outcome) {
+      if (pass.result.clashes.length && e instanceof Error)
+        Object.assign(e, { syncClashes: [...new Set([...clashesOf(e), ...pass.result.clashes])] });
+      throw e;
+    }
     pass.result.outcome = outcome;
   }
   return pass.result;
@@ -446,7 +463,7 @@ class Pass {
     const trashedWithNotes = pruned.some(
       (id) => paths.has(trashPath(id)) && cells.some((key) => splitCellKey(key)?.sceneId === id),
     );
-    if (trashedWithNotes) this.result.clashes.push(TRASHED_NOTE);
+    if (trashedWithNotes && !this.result.clashes.includes(TRASHED_NOTE)) this.result.clashes.push(TRASHED_NOTE);
   }
 
   /**

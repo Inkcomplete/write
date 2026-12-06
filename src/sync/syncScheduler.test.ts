@@ -338,6 +338,16 @@ describe('status', () => {
     expect(useSyncStatus.getState().state).toBe('attention');
   });
 
+  it('clash sentences carried by a pass that failed are still shown', async () => {
+    await link();
+    await begin();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(syncOnce).mockRejectedValueOnce(Object.assign(new Error('quota'), { syncClashes: ['Both devices renamed "One".'] }));
+    requestSync('now');
+    await whenSyncIdle();
+    expect(useSyncStatus.getState()).toMatchObject({ state: 'attention', clashes: ['Both devices renamed "One".'] });
+  });
+
   it('clash sentences are kept across passes without repeats', async () => {
     await link();
     await begin();

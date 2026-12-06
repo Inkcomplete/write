@@ -1137,18 +1137,35 @@ describe('ProjectStore plot grid', () => {
     await expect(store.setCell(id, s1, p.id, long.slice(0, 2600))).rejects.toBeInstanceOf(CellTooLongError);
   });
 
-  it('a plot grid save drops cells and beats of scenes gone for good, never those of trashed scenes', async () => {
+  it('a plot grid save keeps cells and beats of scenes not in the binder, trashed or with no file at all', async () => {
     const { store, id, s1, s2 } = await book();
     const p = await store.addPlotLine(id, 'Debt');
     await store.setCell(id, s1, p.id, 'Trashed note');
     await store.setBeat(id, s1, 'setup');
     await store.trash(id, s1);
     const m = await store.loadManifest(id);
-    await store.saveManifest(id, { ...m, cells: { ...m.cells, 'gone00000000:x': 'Gone', odd: 'Odd' }, beats: { ...m.beats, gone00000000: 'climax' } });
+    const orphans = { cells: { ...m.cells, 'gone00000000:x': 'Gone', odd: 'Odd' }, beats: { ...m.beats, gone00000000: 'climax' } };
+    await store.saveManifest(id, { ...m, ...orphans });
     await store.setCell(id, s2, p.id, 'Here');
+    await store.setBeat(id, s2, 'crisis');
     const after = await store.loadManifest(id);
-    expect(after.cells).toEqual({ [`${s1}:${p.id}`]: 'Trashed note', [`${s2}:${p.id}`]: 'Here', odd: 'Odd' });
-    expect(after.beats).toEqual({ [s1]: 'setup' });
+    expect(after.cells).toEqual({ ...orphans.cells, [`${s2}:${p.id}`]: 'Here' });
+    expect(after.beats).toEqual({ ...orphans.beats, [s2]: 'crisis' });
+  });
+
+  it('a pulled project.json naming a scene this device has no file for keeps its note through the next plot grid save', async () => {
+    const { store, id, s2 } = await book();
+    const p = await store.addPlotLine(id, 'Debt');
+    // As a pull would write it: the other device's scene S was trashed there before this device saw any file of it.
+    const m = await store.loadManifest(id);
+    const pulled = { ...m, cells: { ...m.cells, [`elsewhere000:${p.id}`]: 'Their note' }, beats: { elsewhere000: 'setup' } };
+    const row = (await store.db.files.get([id, 'project.json']))!;
+    await store.markPushed(id, 'project.json', row.localRev, 'r1', row.text);
+    expect(await store.applyPull(id, 'project.json', serializeManifest(pulled), 'r2', row.localRev)).toBe(true);
+    await store.setCell(id, s2, p.id, 'Mine');
+    const after = await store.loadManifest(id);
+    expect(after.cells[`elsewhere000:${p.id}`]).toBe('Their note');
+    expect(after.beats).toEqual({ elsewhere000: 'setup' });
   });
 
   it('addPlotLine appends a line with a new id and returns it', async () => {

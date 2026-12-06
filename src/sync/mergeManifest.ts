@@ -1,6 +1,6 @@
 import type { BinderNode, Manifest, PlotLine } from '../project/types';
 import { findNode, insertNode, removeNode, sceneIds } from '../project/binder';
-import { beatsOf, dropGoneScenes, splitCellKey } from '../project/manifest';
+import { beatsOf, splitCellKey } from '../project/manifest';
 
 /** Said when a plot grid note typed on one device belongs to a scene that went to the trash. */
 export const TRASHED_NOTE = 'A note on the plot grid belongs to a scene that is now in the trash. The note is kept with the scene.';
@@ -8,8 +8,8 @@ export const TRASHED_NOTE = 'A note on the plot grid belongs to a scene that is 
 export interface MergeOptions {
   /**
    * Where a scene's file is on either device: in the manuscript, only in the trash, or nowhere.
-   * When given, the cells and beats of scenes in neither the merged binder nor any file are
-   * dropped, and a scene left only in the trash counts as trashed even if the binder still has it.
+   * Used only to say so when a note belongs to a scene left only in the trash, even if the binder
+   * still has it. Notes are never dropped: those of a scene in no binder and no file are kept.
    */
   sceneFile?: (sceneId: string) => 'manuscript' | 'trash' | null;
 }
@@ -60,9 +60,8 @@ export function mergeManifest(
   // An optional key is written only once a book uses it (absent means empty).
   if ('beats' in local || 'beats' in remote || Object.keys(beats).length) known.beats = beats;
 
-  let merged = assemble(base, local, remote, known);
+  const merged = assemble(base, local, remote, known);
   const { sceneFile } = options;
-  if (sceneFile) merged = dropGoneScenes(merged, (id) => sceneFile(id) !== null);
   if (base) noteNotesOfTrashedScenes(base, local, remote, merged, (id) => sceneFile?.(id) === 'trash', clashes);
   // Several nodes taken out of one removed folder produce the same sentence; say it once.
   return { merged, clashes: [...new Set(clashes)] };

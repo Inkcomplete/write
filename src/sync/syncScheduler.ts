@@ -10,7 +10,7 @@ import { DriveError } from '../storage/gdriveProvider';
 import { GraphError } from '../storage/onedriveProvider';
 import { explainError } from '../storage/providers';
 import type { ProjectStore, ProviderId } from '../store/projectStore';
-import { syncOnce, type SyncResult } from './syncEngine';
+import { clashesOf, syncOnce, type SyncResult } from './syncEngine';
 
 /** Push once the writer has stopped for this long… */
 export const PUSH_IDLE_MS = 5_000;
@@ -316,7 +316,8 @@ async function onePass(s: Session): Promise<void> {
 
   try {
     // Also for a stopped session: the writer may be back in the book (refreshBook checks which is loaded).
-    if (result && result.pulled + result.pushed + result.conflicts + result.clashes.length > 0) {
+    // A pass that failed after saving a merge carries that merge's clash sentences on the error.
+    if ((result && result.pulled + result.pushed + result.conflicts + result.clashes.length > 0) || clashesOf(failure).length) {
       await useProject.getState().refreshBook(projectId);
     }
     if (s.stopped) return;
@@ -401,7 +402,7 @@ async function updateStatus(store: ProjectStore, s: Session, result: SyncResult 
   const waiting = snap.files.filter((f) => f.dirty).length + snap.tombstones.length;
   const conflicts = (await store.listConflicts(s.projectId)).length;
   if (s.stopped) return;
-  const clashes = [...new Set([...useSyncStatus.getState().clashes, ...(result?.clashes ?? [])])];
+  const clashes = [...new Set([...useSyncStatus.getState().clashes, ...(result?.clashes ?? []), ...clashesOf(failure)])];
 
   let state: SyncState;
   let problem: SyncProblem | null = null;

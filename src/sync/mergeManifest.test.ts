@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { BinderNode, Manifest } from '../project/types';
 import { findNode, insertNode, moveNode, removeNode, sceneIds } from '../project/binder';
 import { mergeManifest } from './mergeManifest';
+import { beatsOf, cellKey } from '../project/manifest';
 
 const s = (id: string): BinderNode => ({ id, type: 'scene' });
 const f = (id: string, children: BinderNode[], title = id): BinderNode => ({ id, type: 'folder', title, children });
@@ -272,7 +273,7 @@ describe('mergeManifest', () => {
       expect(mergeManifest(b, moved, trashed).clashes).not.toContain(sentence);
     });
 
-    it('cells and beats of scenes gone for good are dropped when the caller says which scenes still exist', () => {
+    it('cells and beats of scenes in no binder and with no file anywhere are kept as they are (never dropped)', () => {
       const b = deepFreeze(
         manifest([s('s1')], {
           plotLines: lines('p1'),
@@ -281,11 +282,13 @@ describe('mergeManifest', () => {
         }),
       );
       const sceneFile = (id: string) => (id === 'trashed' ? 'trash' : id === 's1' ? 'manuscript' : null);
-      const { merged } = mergeManifest(b, { ...b, title: 'L' }, { ...b, title: 'R' }, { sceneFile });
-      expect(merged.cells).toEqual({ 's1:p1': 'Here', 'trashed:p1': 'In the trash', odd: 'Odd' });
-      expect(merged.beats).toEqual({ s1: 'setup', trashed: 'crisis' });
-      // Without the option nothing is dropped.
-      expect(mergeManifest(b, { ...b, title: 'L' }, { ...b, title: 'R' }).merged.cells).toEqual(b.cells);
+      const local = manifest([s('s1')], { ...b, title: 'L', cells: { ...b.cells, 's1:p1': 'Here, changed' } });
+      const { merged, clashes } = mergeManifest(b, local, { ...b, title: 'R' }, { sceneFile });
+      expect(merged.cells).toEqual({ ...b.cells, 's1:p1': 'Here, changed' });
+      expect(beatsOf(merged)).toEqual(b.beats);
+      // Readers that walk the binder see only s1; the others never get in the way.
+      expect(sceneIds(merged.binder).map((id) => [merged.cells[cellKey(id, 'p1')], beatsOf(merged)[id]])).toEqual([['Here, changed', 'setup']]);
+      expect(clashes).toEqual(['The book’s title was changed on both devices. It keeps this device’s title, “L”.']);
     });
 
     it('plot lines added in the same place on both devices come out in the same order whichever side merges', () => {
