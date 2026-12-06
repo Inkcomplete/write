@@ -189,6 +189,19 @@ export function endsInOpenBoneyard(script: Script): boolean {
   return st.boneyard;
 }
 
+/**
+ * How many of the script's first lines are its title-page block (`Title:`, `Author:` ...): the
+ * lines up to the first blank line, when the first line starts with a title-page key and the file
+ * has nothing before it. 0 when there is no title page.
+ */
+export function titlePageLines(script: Script): number {
+  const first = script.lines[0];
+  if (!first?.source || !TITLE_KEY.test(first.source) || (script.gaps[0] !== '' && script.gaps[0] !== BOM)) return 0;
+  let n = 1;
+  while (n < script.lines.length && lineEndings(script.gaps[n]!) < 2) n++;
+  return n;
+}
+
 function contextAt(gaps: readonly string[], n: number, i: number): LineContext {
   return {
     blankBefore: i === 0 || lineEndings(gaps[i]!) >= 2,

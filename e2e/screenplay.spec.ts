@@ -140,3 +140,45 @@ test('the Export menu downloads a Final Draft file and a Fountain file with the 
   expect(fountain.name).toBe('Harbour Lights.fountain');
   expect(fountain.text).toBe('Title: Harbour Lights\n\nINT. DOCK - NIGHT\n\nRain & *wind* on the boards.\n');
 });
+
+test('a script exported as Fountain imports into a new screenplay with the same scenes', async ({ page }) => {
+  const create = async () => {
+    await page.goto('./');
+    await page.getByLabel('Book title').fill('Harbour Lights');
+    await page.getByRole('radio', { name: 'A screenplay' }).check();
+    await page.getByRole('button', { name: 'Create book' }).click();
+    await expect(page.getByRole('heading', { name: 'Harbour Lights' })).toBeVisible();
+  };
+  const exportFountain = async () => {
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('menuitem', { name: 'Fountain (.fountain)' }).click();
+    const chunks: Buffer[] = [];
+    for await (const c of await (await download).createReadStream()) chunks.push(c as Buffer);
+    return Buffer.concat(chunks);
+  };
+  await create();
+  await page.getByRole('button', { name: 'Add chapter' }).click();
+  for (const [heading, action] of [
+    ['INT. DOCK - NIGHT', 'Rain on the boards.'],
+    ['EXT. HARBOUR - DAY', 'Gulls – café 日本語.'],
+  ] as const) {
+    await page.getByRole('button', { name: 'Add scene' }).click();
+    await page.getByLabel('Scene text').click();
+    await page.keyboard.type(heading);
+    await page.keyboard.press('Enter');
+    await page.keyboard.type(action);
+    await page.waitForTimeout(800);
+  }
+  const original = await exportFountain();
+  expect(original.toString('utf8')).toContain('INT. DOCK - NIGHT');
+  expect(original.toString('utf8')).toContain('EXT. HARBOUR - DAY');
+
+  await create();
+  await expect(page.getByLabel('Import a Fountain file')).toHaveAttribute('accept', '.fountain,.txt');
+  await page.getByLabel('Import a Fountain file').setInputFiles({ name: 'Harbour Lights.fountain', mimeType: 'text/plain', buffer: original });
+  await expect(page.getByRole('status').filter({ hasText: 'Imported 2 scenes.' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /INT\. DOCK - NIGHT/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /EXT\. HARBOUR - DAY/ })).toBeVisible();
+  expect((await exportFountain()).toString('utf8')).toBe(original.toString('utf8'));
+});

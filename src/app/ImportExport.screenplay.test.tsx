@@ -247,3 +247,51 @@ describe('the wording and the file name', () => {
     expect(pdfFileName('  ')).toBe('book.pdf');
   });
 });
+
+describe('Import a Fountain file', () => {
+  const upload = (f: File) => fireEvent.change(screen.getByLabelText('Import a Fountain file'), { target: { files: [f] } });
+  const script = 'Title: Film\nAuthor: Mara Quill\n\nINT. A - DAY\n\nOne.\n\n.B POV\n\nTwo.\n';
+
+  it('replaces Import a manuscript in a screenplay, accepts .fountain and .txt; a novel is unchanged', async () => {
+    const { pid } = await screenplay();
+    openApp(bookHref(pid));
+    const input = await screen.findByLabelText('Import a Fountain file');
+    expect(input).toHaveAttribute('accept', '.fountain,.txt');
+    expect(screen.queryByLabelText('Import a manuscript')).toBeNull();
+    cleanup();
+    const novel = (await store.createProject('The Salt Road', 'novel')).id;
+    openApp(bookHref(novel));
+    expect(await screen.findByLabelText('Import a manuscript')).toHaveAttribute('accept', '.md,.markdown,.txt,.docx');
+    expect(screen.queryByLabelText('Import a Fountain file')).toBeNull();
+  });
+
+  it('adds one scene per heading after the existing ones, reads the author, and reports with the plural', async () => {
+    const { pid, dock } = await screenplay();
+    openApp(bookHref(pid));
+    await screen.findByLabelText('Import a Fountain file');
+    upload(new File([script], 'film.fountain'));
+    const status = await screen.findByText('Imported 2 scenes.');
+    expect(status).toHaveAttribute('role', 'status');
+    const m = await store.loadManifest(pid);
+    expect(m.author).toBe('Mara Quill');
+    expect(m.binder).toHaveLength(3);
+    expect(m.binder[0]!.id).toBe(dock);
+    expect((await store.readScene(pid, m.binder[1]!.id)).body).toBe('INT. A - DAY\n\nOne.\n');
+    expect((await store.readScene(pid, m.binder[2]!.id)).body).toBe('.B POV\n\nTwo.\n');
+    expect(await screen.findByText('INT. A - DAY')).toBeVisible();
+    upload(new File(['INT. C - DAY\n\nx.'], 'one.TXT'));
+    expect(await screen.findByText('Imported 1 scene.')).toBeVisible();
+    expect((await store.loadManifest(pid)).author).toBe('Mara Quill');
+  });
+
+  it('says so for a blank file and an unsupported type, and adds nothing', async () => {
+    const { pid } = await screenplay();
+    openApp(bookHref(pid));
+    await screen.findByLabelText('Import a Fountain file');
+    upload(new File(['\n \n'], 'empty.fountain'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nothing to import was found in that file.');
+    upload(new File(['x'], 'pic.png'));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('That file type is not supported. Use .fountain or .txt.'));
+    expect((await store.loadManifest(pid)).binder).toHaveLength(1);
+  });
+});

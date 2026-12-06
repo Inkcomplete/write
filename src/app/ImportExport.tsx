@@ -20,6 +20,7 @@ import {
   saveSettings,
   settingsFile,
 } from '../settings/settings';
+import { importScenes, splitFountain } from '../screenplay/importFountain';
 import { importChapters } from '../io/importIntoProject';
 import { markdownToBlocks, textToBlocks } from '../io/importMarkdown';
 import { splitManuscript } from '../io/splitManuscript';
@@ -409,6 +410,47 @@ export function ImportManuscript({ projectId }: { projectId: string }) {
       />
       <label htmlFor="import-manuscript" className="file-button">
         Import a manuscript
+      </label>
+      <Notice message={message} />
+    </span>
+  );
+}
+
+/** Screenplay book view: appends a Fountain file to the open book, one scene per scene heading (F25, F50). */
+export function ImportFountain({ projectId }: { projectId: string }) {
+  const { busy, message, onChange } = useFileAction(
+    async (file) => {
+      // Inside a screenplay a .txt is Fountain too. Read as UTF-8, as the manuscript import reads text.
+      const ext = /\.([^.]*)$/.exec(file.name)?.[1].toLowerCase();
+      if (ext !== 'fountain' && ext !== 'txt') throw new NotImportable('unsupported');
+      const result = splitFountain(await file.text());
+      if (result.scenes.length === 0) throw new NotImportable('empty');
+      await flushPendingSave();
+      askToKeepStorage();
+      const n = await importScenes(getStore(), projectId, result);
+      requestSync('edit');
+      await useProject.getState().refresh();
+      return `Imported ${plural(n, 'scene')}.`;
+    },
+    (e) =>
+      e instanceof NotImportable
+        ? e.message === 'empty'
+          ? 'Nothing to import was found in that file.'
+          : 'That file type is not supported. Use .fountain or .txt.'
+        : 'Something went wrong. Nothing was imported.',
+  );
+  return (
+    <span className="topbar-tools">
+      <input
+        id="import-fountain"
+        className="file-input"
+        type="file"
+        accept=".fountain,.txt"
+        disabled={busy}
+        onChange={onChange}
+      />
+      <label htmlFor="import-fountain" className="file-button">
+        Import a Fountain file
       </label>
       <Notice message={message} />
     </span>
