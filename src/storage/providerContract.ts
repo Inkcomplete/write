@@ -76,6 +76,21 @@ export function providerContract(
       for (const f of files) expect(Number.isNaN(Date.parse(f.modified))).toBe(false);
     });
 
+    it('a screenplay scene (.fountain) and its trash copy round-trip and are listed beside Markdown files', async () => {
+      const { a, b, project } = await fresh();
+      const script = 'INT. DOCK - NIGHT\r\n\r\nMARA\n(quietly)\nThe boats — late. 😀\n';
+      const w1 = await a.write(project, 'manuscript/s1.fountain', script, null);
+      const w2 = await a.write(project, 'trash/s2.fountain', 'kept', null);
+      await a.write(project, 'manuscript/n1.md', 'novel', null);
+      expect(await b.read(project, 'manuscript/s1.fountain')).toEqual({ text: script, revision: w1.revision });
+      expect((await b.list(project)).map((f) => f.path).sort()).toEqual(['manuscript/n1.md', 'manuscript/s1.fountain', 'trash/s2.fountain']);
+      const w3 = await a.write(project, 'manuscript/s1.fountain', script + 'More.\n', w1.revision);
+      expect((await b.read(project, 'manuscript/s1.fountain')).text).toBe(script + 'More.\n');
+      await a.remove(project, 'trash/s2.fountain', w2.revision);
+      expect((await b.list(project)).map((f) => f.path).sort()).toEqual(['manuscript/n1.md', 'manuscript/s1.fountain']);
+      expect(w3.revision).not.toBe(w1.revision);
+    });
+
     it('changes the revision on every write', async () => {
       const { a, project } = await fresh();
       const first = await a.write(project, 'project.json', 'same', null);

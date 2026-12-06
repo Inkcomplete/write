@@ -37,7 +37,8 @@ export interface PlotLine {
 }
 
 export interface Manifest {
-  formatVersion: 1;
+  /** 1 for a novel; 2 for a screenplay (an older version of the app refuses it rather than lose its .fountain scenes). */
+  formatVersion: 1 | 2;
   id: string;
   title: string;
   kind: ProjectKind;

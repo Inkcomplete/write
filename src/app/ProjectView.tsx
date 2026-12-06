@@ -347,6 +347,9 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   const hasScenes = index.length > 0;
   const labels = labelsOf(manifest);
   const isNote = draft?.meta.page === 'note';
+  // A screenplay scene (a .fountain file) is never given to the Markdown editor, which would rewrite
+  // its text (preflight F6). The script editor comes later in this step; until then it is not opened.
+  const isScript = draft !== null && (draft.ext === 'fountain' || index.find((e) => e.id === draft.meta.id)?.ext === 'fountain');
   const position = draft && !isNote && scenePositionLabel(manifest.binder, draft.meta.id, notePageIds(index));
   return (
     <div className="book">
@@ -422,6 +425,9 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                 {position && <span>{position}</span>}
                 <span>{isNote ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
               </header>
+              {isScript ? (
+                <p className="empty-note" role="note">This version of Inkcomplete cannot edit screenplay scenes yet. The scene’s text is kept exactly as it is.</p>
+              ) : (
               <SceneEditor
                 // A note page has no assistant: the editor is built again when the page changes kind.
                 key={`${draft.key}:${isNote ? 'note' : 'text'}`}
@@ -452,6 +458,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                   },
                 }}
               />
+              )}
             </article>
           ) : entry ? (
             <BibleEditor
@@ -499,7 +506,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           assistant={
             <AssistantPanel
               projectId={projectId}
-              sceneId={isNote ? null : (draft?.meta.id ?? null)}
+              sceneId={isNote || isScript ? null : (draft?.meta.id ?? null)}
               onSuggest={() => {
                 // On small screens the panel covers the text: fold it so the suggestion shows.
                 if (panelNow.current !== 'assistant') return;

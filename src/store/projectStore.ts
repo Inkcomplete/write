@@ -17,6 +17,20 @@ import { findNode, insertNode, removeNode, sceneIds, updateFolder } from '../pro
 import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { parseSceneFile, scenePage, serializeSceneFile } from '../project/sceneFile';
 import { countWords } from '../project/wordCount';
+import {
+  biblePath,
+  isBiblePath,
+  isManuscriptPath,
+  isTrashPath,
+  parsePath,
+  pathWithId,
+  scenePath,
+  scenePaths,
+  splitBookPath,
+  trashPath,
+  trashPathFor,
+  type SceneExt,
+} from '../project/paths';
 import { newId } from '../project/ids';
 import { BIBLE_TYPES, LABEL_COLOURS } from '../project/types';
 import type {
@@ -54,6 +68,8 @@ export interface SceneIndexEntry {
   done?: boolean;
   /** 'note' for a note page (always filled in by `sceneIndex`). */
   page?: PageKind;
+  /** The scene file's extension: 'fountain' in a screenplay (always filled in by `sceneIndex`). */
+  ext?: SceneExt;
 }
 
 export type { ProviderId } from './db';
@@ -116,17 +132,14 @@ export class CellTooLongError extends Error {
 }
 
 const MANIFEST_PATH = 'project.json';
-const MANUSCRIPT = 'manuscript/';
-const manuscriptPath = (id: string) => `${MANUSCRIPT}${id}.md`;
-const TRASH = 'trash/';
-const trashPath = (id: string) => `${TRASH}${id}.md`;
-const sceneIdOf = (path: string): string | null =>
-  path.startsWith(MANUSCRIPT) && path.endsWith('.md') ? path.slice(MANUSCRIPT.length, -3) : null;
-const BIBLE = 'bible/';
-const biblePath = (id: string) => `${BIBLE}${id}.md`;
+/** The id of a scene file (manuscript/<id>.md or .fountain), else null. */
+const sceneIdOf = (path: string): string | null => {
+  const p = parsePath(path);
+  return p?.area === 'manuscript' ? p.id : null;
+};
 /** What a file holds: decided by its folder, or for trash/ (which holds both) by its front matter. */
 const kindOf = (path: string | null, text: string): 'scene' | 'bible' =>
-  path?.startsWith(BIBLE) ? 'bible' : path?.startsWith(MANUSCRIPT) ? 'scene' : isBibleText(text) ? 'bible' : 'scene';
+  path && isBiblePath(path) ? 'bible' : path && isManuscriptPath(path) ? 'scene' : isBibleText(text) ? 'bible' : 'scene';
 
 /** Whether trash file text `kept` already holds `text`: the same words, and for an entry its fields too. */
 function sameTrashText(kept: string, text: string): boolean {
@@ -481,7 +494,7 @@ export class ProjectStore {
     folder: (f: Extract<BinderNode, { type: 'folder' }>) => Extract<BinderNode, { type: 'folder' }>,
     scene: (meta: SceneMeta) => Partial<SceneMeta> | null,
   ): Promise<boolean> {
-    if (await this.db.files.get([projectId, manuscriptPath(nodeId)])) return this.updateScene(projectId, nodeId, scene);
+    if (await this.sceneRow(projectId, nodeId)) return this.updateScene(projectId, nodeId, scene);
     return this.updateManifest(projectId, (m) => {
       if (findNode(m.binder, nodeId)?.node.type !== 'folder') throw new NotFoundError(`Node ${nodeId} not found`);
       const binder = updateFolder(m.binder, nodeId, folder);
@@ -495,17 +508,41 @@ export class ProjectStore {
    */
   private async updateScene(projectId: string, sceneId: string, change: (meta: SceneMeta) => Partial<SceneMeta> | null): Promise<boolean> {
     return this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
-      const row = await this.db.files.get([projectId, manuscriptPath(sceneId)]);
+      const row = await this.sceneRow(projectId, sceneId);
       if (!row) throw new NotFoundError(`Scene ${sceneId} not found`);
       const { meta, body } = parseSceneFile(row.text);
       const fields = change(meta);
       if (!fields) return false;
       const next: SceneMeta = { ...meta, ...fields, updated: now() };
       for (const key of ['labels', 'done', 'page'] as const) if (next[key] === undefined) delete next[key];
-      await this.putFile(projectId, manuscriptPath(sceneId), serializeSceneFile(next, body));
+      await this.putFile(projectId, row.path, serializeSceneFile(next, body));
       await this.db.projects.update(projectId, { updated: next.updated });
       return true;
     });
+  }
+
+  /** The kind of book (from its project.json; a novel if it cannot be read). Reads the files table only. */
+  private async bookKind(projectId: string): Promise<ProjectKind> {
+    const row = await this.db.files.get([projectId, MANIFEST_PATH]);
+    try {
+      return row ? parseManifest(row.text).kind : 'novel';
+    } catch {
+      return 'novel';
+    }
+  }
+
+  /**
+   * The file of scene `sceneId`, whichever extension it has (preflight F12). A book holding both
+   * <id>.md and <id>.fountain is corrupt (F22): the file of the book's kind is the scene, and the
+   * other is never touched. Reads the files table only, so it can run in any transaction over it.
+   */
+  private async sceneRow(projectId: string, sceneId: string): Promise<FileRow | undefined> {
+    const rows = (await Promise.all(scenePaths(sceneId).map((p) => this.db.files.get([projectId, p])))).filter(
+      (r): r is FileRow => r !== undefined,
+    );
+    if (rows.length < 2) return rows[0];
+    const own = scenePath(await this.bookKind(projectId), sceneId);
+    return rows.find((r) => r.path === own) ?? rows[0];
   }
 
   /** The paths of every file of a book, without reading their text. */
@@ -540,7 +577,7 @@ export class ProjectStore {
     };
     await this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
       const m = await this.loadManifest(projectId);
-      await this.putFile(projectId, manuscriptPath(meta.id), serializeSceneFile(meta, ''));
+      await this.putFile(projectId, scenePath(m.kind, meta.id), serializeSceneFile(meta, ''));
       await this.putManifest(projectId, this.appendNode(m, parentId, { id: meta.id, type: 'scene' }));
     });
     return meta;
@@ -562,17 +599,19 @@ export class ProjectStore {
    * finds a conflict for the scene.
    */
   async sceneSyncState(projectId: string, sceneId: string): Promise<string> {
-    const key: [string, string] = [projectId, manuscriptPath(sceneId)];
-    const [row, conflict] = await Promise.all([this.db.files.get(key), this.db.conflicts.get(key)]);
+    const row = await this.sceneRow(projectId, sceneId);
+    const conflicts = await Promise.all((row ? [row.path] : scenePaths(sceneId)).map((p) => this.db.conflicts.get([projectId, p])));
+    const conflict = conflicts.find((c) => c !== undefined);
     return `${row?.remoteRev ?? ''}\u0000${conflict?.remoteRev ?? ''}`;
   }
 
-  async readScene(projectId: string, sceneId: string): Promise<{ meta: SceneMeta; body: string }> {
-    const row = await this.db.files.get([projectId, manuscriptPath(sceneId)]);
+  /** The scene's card and text, and its file's extension ('fountain' in a screenplay: never Markdown, preflight F6). */
+  async readScene(projectId: string, sceneId: string): Promise<{ meta: SceneMeta; body: string; ext: SceneExt }> {
+    const row = await this.sceneRow(projectId, sceneId);
     if (!row) throw new NotFoundError(`Scene ${sceneId} not found`);
     const parsed = parseSceneFile(row.text);
     if (!parsed.meta.id) parsed.meta.id = sceneId;
-    return parsed;
+    return { ...parsed, ext: parsePath(row.path)!.ext };
   }
 
   async writeScene(projectId: string, meta: SceneMeta, body: string): Promise<void> {
@@ -580,10 +619,9 @@ export class ProjectStore {
     await this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
       // Refuse to resurrect a trashed scene or write into a deleted project.
       if (!(await this.db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
-      if (!(await this.db.files.get([projectId, manuscriptPath(meta.id)]))) {
-        throw new NotFoundError(`Scene ${meta.id} not found`);
-      }
-      await this.putFile(projectId, manuscriptPath(meta.id), serializeSceneFile(stamped, body));
+      const row = await this.sceneRow(projectId, meta.id);
+      if (!row) throw new NotFoundError(`Scene ${meta.id} not found`);
+      await this.putFile(projectId, row.path, serializeSceneFile(stamped, body));
       await this.db.projects.update(projectId, { updated: stamped.updated });
     });
   }
@@ -598,13 +636,19 @@ export class ProjectStore {
     if (rows.some(stale)) {
       await this.tx('rw', [this.db.files, this.db.sceneIndex], async () => {
         for (const r of rows.filter(stale)) {
-          const file = await this.db.files.get([projectId, manuscriptPath(r.id)]);
+          const file = await this.sceneRow(projectId, r.id);
           if (file) await this.indexScene(projectId, file.path, file.text);
         }
       });
       rows = await this.db.sceneIndex.where('projectId').equals(projectId).toArray();
     }
-    return rows.map(({ projectId: _p, ...entry }) => ({ ...entry, labels: entry.labels ?? [], done: entry.done ?? false, page: entry.page ?? 'text' }));
+    return rows.map(({ projectId: _p, ...entry }) => ({
+      ...entry,
+      labels: entry.labels ?? [],
+      done: entry.done ?? false,
+      page: entry.page ?? 'text',
+      ext: entry.ext ?? 'md',
+    }));
   }
 
   async trash(projectId: string, nodeId: string): Promise<void> {
@@ -615,18 +659,20 @@ export class ProjectStore {
       if (!found) return;
       const ids = found.node.type === 'scene' ? [found.node.id] : sceneIds(found.node.children);
       for (const id of ids) {
-        const row = await db.files.get([projectId, manuscriptPath(id)]);
+        const row = await this.sceneRow(projectId, id);
         if (row) {
+          // The trash copy keeps the scene's extension (trash/<id>.fountain in a screenplay).
+          const trash = trashPathFor(row.path);
           // Never overwrite a trash copy with other words (for example the other device's): keep it as another entry.
-          const earlier = await db.files.get([projectId, trashPath(id)]);
+          const earlier = await db.files.get([projectId, trash]);
           if (earlier && parseSceneFile(earlier.text).body !== parseSceneFile(row.text).body) {
             await this.addTrashCopy(projectId, earlier.path, earlier.text, 'earlier copy');
           }
-          await this.putFile(projectId, trashPath(id), row.text);
+          await this.putFile(projectId, trash, row.text);
+          if (row.remoteRev != null) await db.tombstones.put({ projectId, path: row.path, remoteRev: row.remoteRev });
+          await db.files.delete([projectId, row.path]);
         }
-        if (row?.remoteRev != null) await db.tombstones.put({ projectId, path: row.path, remoteRev: row.remoteRev });
-        await db.files.delete([projectId, manuscriptPath(id)]);
-        await db.sceneIndex.delete([projectId, id]);
+        await this.reindexScene(projectId, id);
       }
       await this.putManifest(projectId, { ...m, binder: removeNode(m.binder, nodeId).tree });
     });
@@ -667,13 +713,13 @@ export class ProjectStore {
   /** Every entry, computed from the files: grouped by type in BIBLE_TYPES order, then by title. */
   async bibleIndex(projectId: string): Promise<BibleMeta[]> {
     const rows = await this.db.files.where('projectId').equals(projectId).toArray();
-    const metas = rows
-      .filter((r) => r.path.startsWith(BIBLE) && r.path.endsWith('.md'))
-      .map((r) => {
-        const { meta } = parseBibleFile(r.text);
-        meta.id = r.path.slice(BIBLE.length, -3); // the file name is the id, whatever the front matter says
-        return meta;
-      });
+    const metas = rows.flatMap((r) => {
+      const p = parsePath(r.path);
+      if (p?.area !== 'bible') return [];
+      const { meta } = parseBibleFile(r.text);
+      meta.id = p.id; // the file name is the id, whatever the front matter says
+      return [meta];
+    });
     return metas.sort((a, b) => BIBLE_TYPES.indexOf(a.type) - BIBLE_TYPES.indexOf(b.type) || a.title.localeCompare(b.title));
   }
 
@@ -683,11 +729,12 @@ export class ProjectStore {
     await this.tx('rw', [db.files, db.tombstones], async () => {
       const row = await db.files.get([projectId, biblePath(id)]);
       if (!row) return;
-      const earlier = await db.files.get([projectId, trashPath(id)]);
+      const trash = trashPathFor(row.path);
+      const earlier = await db.files.get([projectId, trash]);
       if (earlier && parseBibleFile(earlier.text).body !== parseBibleFile(row.text).body) {
         await this.addTrashCopy(projectId, earlier.path, earlier.text, 'earlier copy');
       }
-      await this.putFile(projectId, trashPath(id), row.text);
+      await this.putFile(projectId, trash, row.text);
       if (row.remoteRev != null) await db.tombstones.put({ projectId, path: row.path, remoteRev: row.remoteRev });
       await db.files.delete([projectId, biblePath(id)]);
     });
@@ -872,12 +919,18 @@ export class ProjectStore {
    * kept while the provider lists, before the pass pulls the copy that is used over the scene, so
    * the scene's text may be about to be replaced.
    */
-  async keepTrashCopy(projectId: string, text: string, side: 'this device' | 'duplicate in Google Drive' = 'this device'): Promise<void> {
+  async keepTrashCopy(
+    projectId: string,
+    text: string,
+    side: 'this device' | 'duplicate in Google Drive' = 'this device',
+    /** The extension of the file the text came from: a screenplay scene's copy stays .fountain (D8). */
+    ext: SceneExt = 'md',
+  ): Promise<void> {
     const { db } = this;
     await this.tx('rw', [db.files, db.sceneIndex], async () => {
-      const rows = (await db.files.where('projectId').equals(projectId).toArray()).filter((r) => r.path.startsWith(TRASH));
+      const rows = (await db.files.where('projectId').equals(projectId).toArray()).filter((r) => isTrashPath(r.path));
       if (rows.some((r) => sameTrashText(r.text, text))) return;
-      await this.addTrashCopy(projectId, null, text, side);
+      await this.addTrashCopy(projectId, null, text, side, ext);
     });
   }
 
@@ -908,7 +961,7 @@ export class ProjectStore {
       if (row.dirty || row.localRev !== expectedLocalRev) return false;
       await db.files.delete([projectId, path]);
       const sceneId = sceneIdOf(path);
-      if (sceneId) await db.sceneIndex.delete([projectId, sceneId]);
+      if (sceneId) await this.reindexScene(projectId, sceneId);
       return true;
     });
   }
@@ -965,10 +1018,10 @@ export class ProjectStore {
       if (!conflict) return 'changed';
       const row = await db.files.get([projectId, path]);
       if (conflict.remoteRev !== expected.remoteRev || (row?.text ?? '') !== expected.localText) return 'changed';
-      const trashed = path.startsWith(TRASH);
+      const trashed = isTrashPath(path);
       const sceneId = sceneIdOf(path);
       // A scene or story bible entry: the side a choice replaces is kept in the trash.
-      const keepsReplaced = !trashed && (sceneId !== null || path.startsWith(BIBLE));
+      const keepsReplaced = !trashed && (sceneId !== null || isBiblePath(path));
       if (!row) {
         if (choice === 'local') {
           // The deletion stands, but the other device's text is kept in the trash, never dropped.
@@ -984,7 +1037,7 @@ export class ProjectStore {
       } else {
         await db.files.put({ ...row, localRev: row.localRev + 1, remoteRev: conflict.remoteRev, dirty: true });
         const both = choice === 'both' && sceneId !== null && !trashed;
-        if (both) await this.addOtherDeviceCopy(projectId, sceneId, conflict.remoteText);
+        if (both) await this.addOtherDeviceCopy(projectId, path, sceneId, conflict.remoteText);
         if (trashed && row.text !== conflict.remoteText) await this.addTrashCopy(projectId, path, conflict.remoteText, 'other device');
         else if (keepsReplaced && !both) await this.keepReplaced(projectId, path, conflict.remoteText, row.text, 'other device');
       }
@@ -997,7 +1050,7 @@ export class ProjectStore {
   private async keepReplaced(projectId: string, path: string, replaced: string, kept: string, side: string): Promise<void> {
     if (replaced === kept) return;
     const rows = await this.db.files.where('projectId').equals(projectId).toArray();
-    if (rows.some((r) => r.path.startsWith(TRASH) && r.text === replaced)) return;
+    if (rows.some((r) => isTrashPath(r.path) && r.text === replaced)) return;
     await this.addTrashCopy(projectId, path, replaced, side);
   }
 
@@ -1014,24 +1067,26 @@ export class ProjectStore {
    * Keeps `text` (from `path`, or null when not known) as one more trash entry titled
    * "<title> (<side>)", so no choice drops text. A story bible entry stays an entry, a scene a scene.
    */
-  private async addTrashCopy(projectId: string, path: string | null, text: string, side: string): Promise<void> {
+  private async addTrashCopy(projectId: string, path: string | null, text: string, side: string, ext: SceneExt = 'md'): Promise<void> {
     const id = newId();
     if (kindOf(path, text) === 'bible') {
       const { meta, body } = parseBibleFile(text);
       const copy: BibleMeta = { ...meta, id, title: `${meta.title} (${side})`, updated: now() };
-      await this.putFile(projectId, trashPath(id), serializeBibleFile(copy, body));
+      await this.putFile(projectId, trashPath(id, 'md'), serializeBibleFile(copy, body));
       return;
     }
     const { meta, body } = parseSceneFile(text);
     const copy: SceneMeta = { ...meta, id, title: `${meta.title} (${side})`, updated: now() };
-    await this.putFile(projectId, trashPath(id), serializeSceneFile(copy, body));
+    // A scene's copy keeps the extension of the file it came from (D8).
+    await this.putFile(projectId, trashPath(id, (path && splitBookPath(path)?.ext) || ext), serializeSceneFile(copy, body));
   }
 
-  private async addOtherDeviceCopy(projectId: string, originalId: string, remoteText: string): Promise<void> {
+  /** "Keep both": the remote text as a new scene beside the original, in a file of the original's extension. */
+  private async addOtherDeviceCopy(projectId: string, path: string, originalId: string, remoteText: string): Promise<void> {
     const m = await this.loadManifest(projectId);
     const { meta, body } = parseSceneFile(remoteText);
     const copy: SceneMeta = { ...meta, id: newId(), title: `${meta.title} (other device)`, updated: now() };
-    await this.putFile(projectId, manuscriptPath(copy.id), serializeSceneFile(copy, body));
+    await this.putFile(projectId, pathWithId(path, copy.id), serializeSceneFile(copy, body));
     const node: BinderNode = { id: copy.id, type: 'scene' };
     const at = findNode(m.binder, originalId);
     const binder = at ? insertNode(m.binder, at.parentId, at.index + 1, node) : [...m.binder, node];
@@ -1095,9 +1150,19 @@ export class ProjectStore {
     await this.indexScene(projectId, path, text);
   }
 
+  /** Indexes the scene's file again after one of its files went (a twin may remain, F22), or takes it out of the index. */
+  private async reindexScene(projectId: string, sceneId: string): Promise<void> {
+    const rest = await this.sceneRow(projectId, sceneId);
+    if (rest) await this.indexScene(projectId, rest.path, rest.text);
+    else await this.db.sceneIndex.delete([projectId, sceneId]);
+  }
+
   private async indexScene(projectId: string, path: string, text: string): Promise<void> {
     const id = sceneIdOf(path);
     if (id) {
+      // With both <id>.md and <id>.fountain (F22), only the file of the book's kind is the scene.
+      const twin = scenePaths(id).find((p) => p !== path)!;
+      if ((await this.db.files.get([projectId, twin])) && path !== scenePath(await this.bookKind(projectId), id)) return;
       const { meta, body } = parseSceneFile(text);
       const entry: SceneIndexRow = {
         projectId,
@@ -1110,6 +1175,7 @@ export class ProjectStore {
         labels: meta.labels ?? [],
         done: meta.done === true,
         page: scenePage(meta),
+        ext: parsePath(path)!.ext,
       };
       await this.db.sceneIndex.put(entry);
     }

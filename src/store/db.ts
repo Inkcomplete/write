@@ -36,6 +36,8 @@ export interface SceneIndexRow {
   done?: boolean;
   /** Absent in rows written before note pages (read again from the file then). */
   page?: 'text' | 'note';
+  /** The scene file's extension. Absent in rows written before screenplays, which are all 'md'. */
+  ext?: 'md' | 'fountain';
 }
 
 export type ProviderId = 'gdrive' | 'onedrive' | 'local';

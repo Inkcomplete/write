@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { useProject } from './useProject';
 import type { BibleMeta, SceneMeta } from '../project/types';
-import { journalBibleEdit, journalDrop, journalEdit, journalSaved, type DraftKind } from './unsavedJournal';
+import { journalBibleEdit, journalDrop, journalEdit, journalSaved, journalScriptEdit, type DraftKind } from './unsavedJournal';
 import { removedBySync, requestSync } from '../sync/syncScheduler';
 import { getStore } from './store';
 import { serializeSceneFile } from '../project/sceneFile';
@@ -13,11 +13,12 @@ export const SAVE_DELAY_MS = 500;
 
 /**
  * A file's full text and card, captured when the edit was made: a scene (no `kind`, or
- * `kind: 'scene'`) or a story bible entry (`kind: 'bible'`). Both share one map and one queue,
- * so every flush (navigation, trash, sync pass, letting go of the book, page hide) covers both.
+ * `kind: 'scene'`), a screenplay scene (`kind: 'script'`, a .fountain file: journalled under its
+ * own prefix) or a story bible entry (`kind: 'bible'`). All share one map and one queue,
+ * so every flush (navigation, trash, sync pass, letting go of the book, page hide) covers them all.
  */
 export type PendingSave =
-  | { kind?: 'scene'; projectId: string; meta: SceneMeta; body: string }
+  | { kind?: 'scene' | 'script'; projectId: string; meta: SceneMeta; body: string }
   | { kind: 'bible'; projectId: string; meta: BibleMeta; body: string };
 
 type QueuedSave = PendingSave & {
@@ -70,7 +71,7 @@ async function write(save: QueuedSave): Promise<void> {
       // Sync removed the file (trashed on another device) under the writer: keep the words in the trash.
       if (removedBySync(save.projectId, save.meta.id)) {
         const text = save.kind === 'bible' ? serializeBibleFile(save.meta, save.body) : serializeSceneFile(save.meta, save.body);
-        await getStore().keepTrashCopy(save.projectId, text);
+        await getStore().keepTrashCopy(save.projectId, text, 'this device', save.kind === 'script' ? 'fountain' : 'md');
       }
       journalDrop(save.projectId, save.meta.id, kind);
     }
@@ -110,6 +111,7 @@ export function scheduleSave(save: PendingSave): void {
   // An edit made while an earlier save of the file is unfinished may be dated
   // before that save's stamp; the journal marks it so recovery still applies it.
   if (save.kind === 'bible') journalBibleEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key));
+  else if (save.kind === 'script') journalScriptEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key));
   else journalEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key));
   if (timer !== null) clearTimeout(timer);
   timer = setTimeout(() => void flushPendingSave(), SAVE_DELAY_MS);
@@ -180,6 +182,8 @@ export interface Draft<M extends SceneMeta | BibleMeta = SceneMeta> {
   body: string;
   /** Changes whenever the editor must load new content. */
   key: string;
+  /** 'fountain' for a screenplay scene: never given to the Markdown editor (preflight F6). Absent otherwise. */
+  ext?: 'fountain';
 }
 
 let draftVersion = 0;
@@ -193,7 +197,9 @@ let draftVersion = 0;
 export function useSceneDraft(projectId: string) {
   const scene = useProject((s) => s.scene);
   const openSceneId = useProject((s) => s.openSceneId);
-  const draft = useDraft(projectId, scene, openSceneId, pendingSaveFor, (meta, body) => scheduleSave({ projectId, meta, body }));
+  const draft = useDraft(projectId, scene, openSceneId, pendingSaveFor, (meta, body, ext) =>
+    scheduleSave(ext === 'fountain' ? { kind: 'script', projectId, meta, body } : { projectId, meta, body }),
+  );
   // Card changes made outside the scene card (a label or the complete mark, from the binder) go
   // through this draft while it is open, so its next save cannot put the old card back (F43).
   useLayoutEffect(() => {
@@ -239,13 +245,13 @@ export function useBibleDraft(projectId: string) {
 function useDraft<M extends SceneMeta | BibleMeta>(
   projectId: string,
   /** The file as last loaded into the book's state (a new object whenever it is loaded again). */
-  loaded: { meta: M; body: string } | null,
+  loaded: { meta: M; body: string; ext?: 'fountain' } | null,
   openId: string | null,
   pendingFor: (projectId: string, id: string) => { meta: M; body: string } | null,
-  save: (meta: M, body: string) => void,
+  save: (meta: M, body: string, ext: 'fountain' | undefined) => void,
 ) {
   const [draft, setDraft] = useState<Draft<M> | null>(null);
-  const [seen, setSeen] = useState<{ meta: M; body: string } | null>(null);
+  const [seen, setSeen] = useState<{ meta: M; body: string; ext?: 'fountain' } | null>(null);
 
   if (loaded !== seen) {
     setSeen(loaded);
@@ -254,7 +260,8 @@ function useDraft<M extends SceneMeta | BibleMeta>(
     const unsaved = loaded && pendingFor(projectId, loaded.meta.id);
     if (loaded && !(unsaved && draft?.meta.id === loaded.meta.id)) {
       const source = unsaved ?? loaded;
-      setDraft({ meta: source.meta, body: source.body, key: `${loaded.meta.id}:${++draftVersion}` });
+      const key = `${loaded.meta.id}:${++draftVersion}`;
+      setDraft(loaded.ext === 'fountain' ? { meta: source.meta, body: source.body, key, ext: 'fountain' } : { meta: source.meta, body: source.body, key });
     } else if (!loaded && draft && draft.meta.id !== openId) {
       setDraft(null);
     }
@@ -273,7 +280,7 @@ function useDraft<M extends SceneMeta | BibleMeta>(
     const next = { ...cur, meta: { ...cur.meta, ...change.meta }, body: change.body ?? cur.body };
     latest.current = next;
     setDraft(next);
-    save(next.meta, next.body);
+    save(next.meta, next.body, next.ext);
   };
 
   /**

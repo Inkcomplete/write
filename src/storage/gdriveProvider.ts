@@ -9,6 +9,7 @@
 // The API details here were written from memory of Drive v3 (the reference could not be
 // reached); every one is listed in the Task 9 and step 3 Task 4 reports for a human to check.
 import type { GoogleAuth } from './googleAuth';
+import { BOOK_FOLDERS as PATH_FOLDERS, bookExt, isBookFileName } from '../project/paths';
 import type { ProviderId } from '../store/projectStore';
 import {
   AppDataUnavailableError,
@@ -31,7 +32,7 @@ const ROOT_NAME = 'Inkcomplete';
 /** Alias of the hidden app-data folder, in `parents` and in `q`. */
 const APP_DATA = 'appDataFolder';
 const BOOK_PROPERTY = 'inkcompleteBook';
-const BOOK_FOLDERS = ['manuscript', 'bible', 'trash'];
+const BOOK_FOLDERS: readonly string[] = PATH_FOLDERS;
 const META_FIELDS = 'id,name,mimeType,parents,headRevisionId,modifiedTime,trashed,size,md5Checksum';
 const LIST_FIELDS = `nextPageToken,files(${META_FIELDS})`;
 const MAX_RETRIES = 4;
@@ -144,28 +145,28 @@ function fileUrl(base: string, id: string, params: Record<string, string>): stri
   return `${base}/${encodeURIComponent(id)}?${query(params)}`;
 }
 
-export function isOwnFile(name: string): boolean {
-  return name.endsWith('.md') && !/^[.~#]/.test(name);
-}
 
 function isContentFile(file: DriveFile): boolean {
   return !file.mimeType.startsWith('application/vnd.google-apps.');
 }
 
-/** The book format only: `project.json` or `manuscript|bible|trash/<name>.md`. */
+/** The book format only: `project.json` or `manuscript|bible|trash/<name>` with a book file name (.md or .fountain). */
 export function parsePath(path: string): { dir: string | null; name: string } {
   const segments = path.split('/');
   if (segments.length === 1 && path === 'project.json') return { dir: null, name: path };
-  if (segments.length === 2 && BOOK_FOLDERS.includes(segments[0]!) && isOwnFile(segments[1]!)) {
+  if (segments.length === 2 && BOOK_FOLDERS.includes(segments[0]!) && isBookFileName(segments[1]!)) {
     return { dir: segments[0]!, name: segments[1]! };
   }
   throw new Error(`Invalid path: ${JSON.stringify(path)}`);
 }
 
+/** A screenplay scene (.fountain) is plain text to Drive; a novel scene stays Markdown. */
 function mediaType(name: string): string {
   return name.endsWith('.json')
     ? 'application/json; charset=UTF-8'
-    : 'text/markdown; charset=UTF-8';
+    : bookExt(name) === 'fountain'
+      ? 'text/plain; charset=UTF-8'
+      : 'text/markdown; charset=UTF-8';
 }
 
 /** The title without characters that trouble other systems when the folder is synced to disk. */
@@ -378,7 +379,7 @@ export class GDriveProvider implements StorageProvider {
           `${inParents([...subFolders.keys()])} and trashed = false`,
         );
         for (const child of children) {
-          if (child.mimeType === FOLDER_MIME || !isContentFile(child) || !isOwnFile(child.name))
+          if (child.mimeType === FOLDER_MIME || !isContentFile(child) || !isBookFileName(child.name))
             continue;
           const dir = (child.parents ?? [])
             .map((p) => subFolders.get(p))

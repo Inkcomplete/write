@@ -26,9 +26,18 @@ export const STARTER_LABELS: readonly Label[] = [
   { id: 'sent-for-proofreading', title: 'Sent for proofreading', colour: 'blue' },
 ];
 
+/**
+ * The format a book of this kind is written in. A screenplay is 2 (preflight F1): an older version
+ * of the app refuses anything above 1 with its "saved by a newer version" messages, instead of
+ * opening a book whose scene files (.fountain) it cannot see. A novel stays 1, byte for byte.
+ */
+export function formatVersionOf(kind: ProjectKind): 1 | 2 {
+  return kind === 'screenplay' ? 2 : 1;
+}
+
 export function createManifest(title: string, kind: ProjectKind): Manifest {
   return {
-    formatVersion: 1,
+    formatVersion: formatVersionOf(kind),
     id: newId(),
     title,
     kind,
@@ -50,9 +59,10 @@ export function parseManifest(text: string): Manifest {
   if (typeof data !== 'object' || data === null || Array.isArray(data)) throw new InvalidProjectError();
   const m = data as Record<string, unknown>;
   if (typeof m.formatVersion !== 'number') throw new InvalidProjectError();
-  if (m.formatVersion > 1) throw new UnsupportedVersionError(m.formatVersion);
+  // Format 2 is a screenplay's; anything else above 1 is a newer version's.
+  if (m.formatVersion > 1 && !(m.formatVersion === 2 && m.kind === 'screenplay')) throw new UnsupportedVersionError(m.formatVersion);
   if (
-    m.formatVersion !== 1 ||
+    (m.formatVersion !== 1 && m.formatVersion !== 2) ||
     typeof m.id !== 'string' ||
     typeof m.title !== 'string' ||
     (m.kind !== 'novel' && m.kind !== 'screenplay') ||

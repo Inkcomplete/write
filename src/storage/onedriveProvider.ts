@@ -14,7 +14,8 @@
 //
 // The API details were written from memory of Graph v1.0 (the documentation could not be
 // reached); every one is listed in the Task 12 report (and step 3 Task 4's) for a human to check.
-import { isOwnFile, parsePath, safeFolderName } from './gdriveProvider';
+import { parsePath, safeFolderName } from './gdriveProvider';
+import { BOOK_FOLDERS as PATH_FOLDERS, bookExt, isBookFileName } from '../project/paths';
 import type { MicrosoftAuth } from './microsoftAuth';
 import type { ProviderId } from '../store/projectStore';
 import {
@@ -33,7 +34,7 @@ import {
 
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const APPROOT = `${GRAPH}/me/drive/special/approot`;
-const BOOK_FOLDERS = ['manuscript', 'bible', 'trash'];
+const BOOK_FOLDERS: readonly string[] = PATH_FOLDERS;
 /** Larger files go through an upload session. */
 const SIMPLE_UPLOAD_LIMIT = 4 * 1024 * 1024;
 /** Upload-session chunks must be multiples of 320 KiB. */
@@ -117,8 +118,9 @@ function jsonInit(body: unknown, headers: Record<string, string> = {}): SendInit
   return { headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) };
 }
 
+/** A screenplay scene (.fountain) is plain text; a novel scene stays Markdown. */
 function mediaType(name: string): string {
-  return name.endsWith('.json') ? 'application/json' : 'text/markdown';
+  return name.endsWith('.json') ? 'application/json' : bookExt(name) === 'fountain' ? 'text/plain' : 'text/markdown';
 }
 
 function defaultSleep(ms: number): Promise<void> {
@@ -235,7 +237,7 @@ export class OneDriveProvider implements StorageProvider {
         if (item.folder && BOOK_FOLDERS.includes(item.name)) {
           this.folders.set(`${project.id}/${item.name}`, item.id);
           for (const file of (await this.children(`${itemUrl(item.id)}/children`)) ?? []) {
-            if (file.file && isOwnFile(file.name)) found.set(`${item.name}/${file.name}`, file);
+            if (file.file && isBookFileName(file.name)) found.set(`${item.name}/${file.name}`, file);
           }
         } else if (item.file && item.name === 'project.json') {
           found.set(item.name, item);

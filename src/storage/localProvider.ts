@@ -1,4 +1,5 @@
 import type { ProviderId } from '../store/projectStore';
+import { BOOK_FOLDERS as PATH_FOLDERS, isBookFileName } from '../project/paths';
 import {
   AuthRequiredError,
   ConflictError,
@@ -63,7 +64,7 @@ export function isFolderStorageSupported(): boolean {
 }
 
 const MODE = { mode: 'readwrite' } as const;
-const BOOK_FOLDERS = ['manuscript', 'bible', 'trash'];
+const BOOK_FOLDERS: readonly string[] = PATH_FOLDERS;
 const RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 
 function errorName(error: unknown): string {
@@ -121,10 +122,6 @@ function checkProjectId(id: string): void {
   if (!validSegment(id)) throw new Error(`Invalid project id: ${JSON.stringify(id)}`);
 }
 
-/** Files the app owns. Anything else in the folder (.DS_Store, swap files, notes) is left alone. */
-function isRecognisedFile(name: string): boolean {
-  return name.endsWith('.md') && !/^[.~#]/.test(name);
-}
 
 function safeFolderName(title: string): string {
   let name = title
@@ -209,7 +206,8 @@ export class LocalProvider implements StorageProvider {
           await add(entry.name, entry);
         } else if (entry.kind === 'directory' && BOOK_FOLDERS.includes(entry.name)) {
           for await (const child of entry.values()) {
-            if (child.kind === 'file' && isRecognisedFile(child.name)) {
+            // Files the app owns (.md and .fountain). Anything else in the folder (.DS_Store, swap files, notes) is left alone.
+            if (child.kind === 'file' && isBookFileName(child.name)) {
               await add(`${entry.name}/${child.name}`, child);
             }
           }

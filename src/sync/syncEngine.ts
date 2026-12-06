@@ -11,6 +11,7 @@ import {
 } from '../storage/types';
 import { InvalidProjectError, UnsupportedVersionError, parseManifest, splitCellKey } from '../project/manifest';
 import { hasFrontMatter } from '../project/sceneFile';
+import { hasBookExtension, isManuscriptPath, isTrashPath, parsePath, scenePaths, trashPathFor, trashPaths } from '../project/paths';
 import type { Manifest } from '../project/types';
 import { mergeSceneMarks } from './mergeScene';
 import { mergeManifest, TRASHED_NOTE } from './mergeManifest';
@@ -46,21 +47,19 @@ interface Got {
 }
 
 const MANIFEST = 'project.json';
-const MANUSCRIPT = 'manuscript/';
-const TRASH = 'trash/';
-const BIBLE = 'bible/';
-const sceneIdOf = (path: string): string | null =>
-  path.startsWith(MANUSCRIPT) && path.endsWith('.md') ? path.slice(MANUSCRIPT.length, -3) : null;
-/**
- * The id of a file that goes to trash/<id>.md when trashed (a scene or a story bible entry), or
- * null. The one rule for both places that tie a deletion to its trash copy.
- */
-const trashableId = (path: string): string | null => {
-  const folder = [MANUSCRIPT, BIBLE].find((f) => path.startsWith(f));
-  return folder && path.endsWith('.md') ? path.slice(folder.length, -3) : null;
+/** The id of a scene file (manuscript/<id>.md or .fountain), else null. */
+const sceneIdOf = (path: string): string | null => {
+  const p = parsePath(path);
+  return p?.area === 'manuscript' ? p.id : null;
 };
-const manuscriptPath = (id: string) => `${MANUSCRIPT}${id}.md`;
-const trashPath = (id: string) => `${TRASH}${id}.md`;
+/**
+ * The trash copy a file goes to when trashed (a scene or a story bible entry; same id and
+ * extension), or null. The one rule for both places that tie a deletion to its trash copy.
+ */
+const trashCopyOf = (path: string): string | null => {
+  const p = parsePath(path);
+  return p && p.area !== 'trash' ? trashPathFor(path) : null;
+};
 /** Empty or whitespace: a cut-off write holds no text, so it never replaces any. */
 const isBlank = (text: string) => text.trim() === '';
 
@@ -185,7 +184,7 @@ export async function openRemoteProject(store: ProjectStore, provider: StoragePr
       await store.applyPull(id, path, got.text, got.revision, null);
     }
     await store.applyPull(id, MANIFEST, head.text, head.revision, null);
-    await store.reconcileBinder(id, { add: () => false, prune: (sceneId) => !listedPaths.has(manuscriptPath(sceneId)) });
+    await store.reconcileBinder(id, { add: () => false, prune: (sceneId) => !scenePaths(sceneId).some((p) => listedPaths.has(p)) });
     await store.setBinding(id, provider.id, ref);
   } catch (e) {
     await store.deleteProject(id);
@@ -286,11 +285,11 @@ class Pass {
     const files = new Map(snap.files.map((f) => [f.path, f]));
     for (const [path, f] of files) {
       this.localPaths.add(path);
-      if (path.startsWith(TRASH)) this.trashText.set(path, f.text);
+      if (isTrashPath(path)) this.trashText.set(path, f.text);
     }
     const tombstones = new Map(snap.tombstones.map((t) => [t.path, t.remoteRev]));
     const paths = [...new Set([...files.keys(), ...this.remote.keys(), ...tombstones.keys()])].filter((p) => p !== MANIFEST).sort();
-    const ordered = [...paths.filter((p) => p.startsWith(TRASH)), ...paths.filter((p) => !p.startsWith(TRASH))];
+    const ordered = [...paths.filter((p) => isTrashPath(p)), ...paths.filter((p) => !isTrashPath(p))];
     for (const path of ordered) await this.handle(path, files.get(path), tombstones.get(path), this.remote.get(path));
     for (const { path, revision } of this.removals) await this.removeRemote(path, revision);
 
@@ -347,7 +346,8 @@ class Pass {
       await this.push(path, local, got.revision);
       return;
     }
-    if (path.endsWith('.md') && !hasFrontMatter(got.text) && hasFrontMatter(local.text) && got.text !== local.text) {
+    // Every scene, entry and trash file: .md and .fountain alike (preflight F8).
+    if (hasBookExtension(path) && !hasFrontMatter(got.text) && hasFrontMatter(local.text) && got.text !== local.text) {
       // Text with no scene card is not this app's file: never pulled over a scene, the writer chooses.
       if (open?.remoteRev !== got.revision) await this.conflict(path, got);
       return;
@@ -374,7 +374,7 @@ class Pass {
       return;
     }
     if (path === MANIFEST) return this.mergeIntoManifest(local, got);
-    if (path.startsWith('manuscript/') && (await this.mergeMarks(path, local, got))) return;
+    if (isManuscriptPath(path) && (await this.mergeMarks(path, local, got))) return;
     await this.conflict(path, got);
   }
 
@@ -408,8 +408,7 @@ class Pass {
    * a partial or emptied folder) is pushed again.
    */
   private async handleRemotelyAbsent(path: string, local: SyncFile): Promise<void> {
-    const fileId = trashableId(path);
-    const trash = fileId === null ? null : trashPath(fileId);
+    const trash = trashCopyOf(path);
     const trashedElsewhere =
       !local.dirty &&
       local.remoteRev !== null &&
@@ -420,7 +419,7 @@ class Pass {
     if (!trashedElsewhere) return this.push(path, local, null);
     if (this.pushOnly) return;
     // The trash copy that arrived may hold other (older) text: keep this one in the trash too.
-    if (this.trashText.get(trash) !== local.text) await this.store.keepTrashCopy(this.projectId, local.text);
+    if (this.trashText.get(trash) !== local.text) await this.store.keepTrashCopy(this.projectId, local.text, 'this device', parsePath(path)!.ext);
     if (await this.store.applyRemoteDelete(this.projectId, path, local.localRev)) this.result.pulled++;
   }
 
@@ -449,8 +448,7 @@ class Pass {
    * conflict resolved by keeping the deletion, has nothing to wait for.)
    */
   private async removeRemote(path: string, revision: string): Promise<void> {
-    const fileId = trashableId(path);
-    const trash = fileId && trashPath(fileId);
+    const trash = trashCopyOf(path);
     if (trash && this.localPaths.has(trash) && !this.inStep.has(trash)) return; // the next pass tries again
     try {
       await this.provider.remove(this.ref, path, revision);
@@ -477,7 +475,8 @@ class Pass {
     // A row written by an older version may lack the field.
     const base = local.baseText == null ? null : parseManifest(local.baseText);
     const paths = new Set([...(await this.store.filePaths(this.projectId)), ...this.remote.keys()]);
-    const sceneFile = (id: string) => (paths.has(manuscriptPath(id)) ? 'manuscript' : paths.has(trashPath(id)) ? 'trash' : null);
+    const has = (candidates: string[]) => candidates.some((p) => paths.has(p));
+    const sceneFile = (id: string) => (has(scenePaths(id)) ? 'manuscript' : has(trashPaths(id)) ? 'trash' : null);
     const { merged, clashes } = mergeManifest(base, parseManifest(local.text), parseManifest(got.text), { sceneFile });
     const remote = { text: got.text, remoteRev: got.revision };
     if (!(await this.store.saveMergedManifest(this.projectId, merged, local.localRev, remote))) return; // edited meanwhile: merge next pass
@@ -496,7 +495,7 @@ class Pass {
     const paths = new Set([...(await this.store.filePaths(this.projectId)), ...this.remote.keys()]);
     const cells = Object.keys((await this.store.loadManifest(this.projectId)).cells);
     const trashedWithNotes = pruned.some(
-      (id) => paths.has(trashPath(id)) && cells.some((key) => splitCellKey(key)?.sceneId === id),
+      (id) => trashPaths(id).some((p) => paths.has(p)) && cells.some((key) => splitCellKey(key)?.sceneId === id),
     );
     if (trashedWithNotes && !this.result.clashes.includes(TRASHED_NOTE)) this.result.clashes.push(TRASHED_NOTE);
   }
@@ -514,7 +513,7 @@ class Pass {
     const changed = await this.store.reconcileBinder(this.projectId, {
       add: (sceneId) => !this.arrived.has(sceneId),
       prune: (sceneId) => {
-        const prune = canPrune && !this.remote.has(manuscriptPath(sceneId));
+        const prune = canPrune && !scenePaths(sceneId).some((p) => this.remote.has(p));
         if (prune) pruned.push(sceneId);
         return prune;
       },
@@ -568,7 +567,7 @@ class Pass {
   private pulled(path: string, text?: string): void {
     this.result.pulled++;
     this.inStep.add(path);
-    if (text !== undefined && path.startsWith(TRASH)) {
+    if (text !== undefined && isTrashPath(path)) {
       this.trashPulled.add(path);
       this.trashText.set(path, text);
     }

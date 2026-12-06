@@ -5,6 +5,7 @@ import { bibleJournalEntry, journalDrop, journalEntry, journalHas, type DraftKin
 import { useProject } from '../app/useProject';
 import { parseSceneFile } from '../project/sceneFile';
 import { parseBibleFile } from '../project/bibleFile';
+import { parsePath } from '../project/paths';
 import { AuthRequiredError, OfflineError, type StorageProvider } from '../storage/types';
 import { DriveError } from '../storage/gdriveProvider';
 import { GraphError } from '../storage/onedriveProvider';
@@ -66,12 +67,22 @@ let session: Session | null = null;
 /** Every pass of every session, one after another: two passes never overlap. */
 let passChain: Promise<void> = Promise.resolve();
 
-/** The scene (`manuscript/<id>.md`) or story bible entry (`bible/<id>.md`) a path holds, if any. */
-function fileOf(path: string): { kind: DraftKind; id: string } | null {
-  const m = /^(manuscript|bible)\/([^/]+)\.md$/.exec(path);
-  return m ? { kind: m[1] === 'bible' ? 'bible' : 'scene', id: m[2]! } : null;
+/** A file the writer can have open: its kind and id, and its path. */
+interface OpenableFile {
+  kind: DraftKind;
+  id: string;
+  path: string;
 }
-const pathOf = (kind: DraftKind, id: string) => `${kind === 'bible' ? 'bible' : 'manuscript'}/${id}.md`;
+
+/**
+ * The scene (`manuscript/<id>.md`), screenplay scene (`manuscript/<id>.fountain`) or story bible
+ * entry (`bible/<id>.md`) a path holds, if any (preflight F3: every kind is guarded alike).
+ */
+function fileOf(path: string): OpenableFile | null {
+  const p = parsePath(path);
+  if (!p || p.area === 'trash') return null;
+  return { kind: p.area === 'bible' ? 'bible' : p.ext === 'fountain' ? 'script' : 'scene', id: p.id, path };
+}
 
 /**
  * Keeps the open book in step with its storage until the returned function is called
@@ -279,7 +290,7 @@ async function onePass(s: Session): Promise<void> {
   /** The writer has typed in the scene (or entry) since this pass began, or has typed text not yet stored. */
   const typedIn = (id: string) => lastEditSeq(projectId, id) > startCount || hasPendingSave(projectId, id);
   const busy = (id: string) => typedIn(id) || journalHas(projectId, id);
-  const guarded = (file: { kind: DraftKind; id: string }) => file.id === openFileOf(projectId, file.kind) || busy(file.id);
+  const guarded = (file: OpenableFile) => file.id === openFileOf(projectId, file.kind) || busy(file.id);
 
   // The engine sees the store through this view, so the pass can settle what it does to guarded files.
   const watched: ProjectStore = Object.create(store);
@@ -313,7 +324,7 @@ async function onePass(s: Session): Promise<void> {
         const same = labels.length === (m.labels ?? []).length && done === Boolean(m.done);
         return same ? null : { labels, done };
       });
-    } else useProject.getState().showPulledScene(projectId, file.id, { meta: { ...merged.meta, id: file.id }, body: merged.body });
+    } else useProject.getState().showPulledScene(projectId, file.id, { meta: { ...merged.meta, id: file.id }, body: merged.body, ext: extOf(file) });
     return true;
   };
   watched.applyRemoteDelete = async (pid, path, expectedLocalRev) => {
@@ -373,11 +384,11 @@ async function onePass(s: Session): Promise<void> {
 async function settleFile(
   store: ProjectStore,
   projectId: string,
-  { kind, id }: { kind: DraftKind; id: string },
+  file: OpenableFile,
   baseRev: string | null,
   typedIn: (id: string) => boolean,
 ): Promise<void> {
-  const path = pathOf(kind, id);
+  const { kind, id, path } = file;
   const row = await syncRow(store, projectId, path);
   if (!row) return;
   const keepBase = async () => {
@@ -403,20 +414,24 @@ async function settleFile(
     project.showPulledBibleEntry(projectId, id, { meta: { ...pulled.meta, id }, body: pulled.body });
     return;
   }
-  const leftover = journalEntry(projectId, id);
+  const ext = extOf(file);
+  const leftover = journalEntry(projectId, id, kind);
   if (leftover) {
     await keepBase();
     await store.writeScene(projectId, leftover.meta, leftover.body);
     // The writer may have typed during those writes: their text is in the journal and on its way to
     // the store, so neither the journal nor the editor is touched.
     if (typedIn(id)) return;
-    const now = journalEntry(projectId, id);
-    if (now && sameText(now, leftover)) journalDrop(projectId, id);
-    useProject.getState().showPulledScene(projectId, id, leftover);
+    const now = journalEntry(projectId, id, kind);
+    if (now && sameText(now, leftover)) journalDrop(projectId, id, kind);
+    useProject.getState().showPulledScene(projectId, id, { ...leftover, ext });
     return;
   }
-  project.showPulledScene(projectId, id, parseSceneFile(row.text));
+  project.showPulledScene(projectId, id, { ...parseSceneFile(row.text), ext });
 }
+
+/** The extension of a scene's file, for the open scene's state. */
+const extOf = (file: OpenableFile) => (file.kind === 'script' ? 'fountain' : 'md');
 
 const sameText = (a: { meta: object; body: string }, b: { meta: object; body: string }) =>
   a.body === b.body && JSON.stringify(a.meta) === JSON.stringify(b.meta);

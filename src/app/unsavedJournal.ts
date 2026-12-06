@@ -15,9 +15,17 @@ export const JOURNAL_PREFIX = 'inkcomplete:unsaved:';
  * as a scene, and would throw an entry's unsaved text away.
  */
 export const BIBLE_JOURNAL_PREFIX = 'inkcomplete:unsaved-bible:';
+/**
+ * Screenplay scenes (.fountain) have their own prefix too (preflight F5), for the same reason: an
+ * older version looks for the scene's .md file, does not find it, and removes the record.
+ */
+export const SCRIPT_JOURNAL_PREFIX = 'inkcomplete:unsaved-script:';
 
-/** Which kind of file a record holds: a scene (`manuscript/<id>.md`) or a story bible entry (`bible/<id>.md`). */
-export type DraftKind = 'scene' | 'bible';
+/**
+ * Which kind of file a record holds: a scene (`manuscript/<id>.md`), a screenplay scene
+ * (`manuscript/<id>.fountain`) or a story bible entry (`bible/<id>.md`).
+ */
+export type DraftKind = 'scene' | 'script' | 'bible';
 
 interface Entry<M = SceneMeta | BibleMeta> {
   meta: M;
@@ -37,7 +45,7 @@ interface Entry<M = SceneMeta | BibleMeta> {
 
 const TAB = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const tokenOf = (seq: number) => `${TAB}:${seq}`;
-const prefixOf = (kind: DraftKind) => (kind === 'bible' ? BIBLE_JOURNAL_PREFIX : JOURNAL_PREFIX);
+const prefixOf = (kind: DraftKind) => (kind === 'bible' ? BIBLE_JOURNAL_PREFIX : kind === 'script' ? SCRIPT_JOURNAL_PREFIX : JOURNAL_PREFIX);
 const keyOf = (projectId: string, id: string, kind: DraftKind = 'scene') => `${prefixOf(kind)}${projectId}/${id}`;
 
 function storage(): Storage | null {
@@ -61,7 +69,7 @@ function attempt<T>(fn: (s: Storage) => T): T | null {
 
 const isString = (v: unknown): v is string => typeof v === 'string';
 
-function parseEntry(raw: string | null, id: string, kind: 'scene'): Entry<SceneMeta> | null;
+function parseEntry(raw: string | null, id: string, kind: 'scene' | 'script'): Entry<SceneMeta> | null;
 function parseEntry(raw: string | null, id: string, kind: 'bible'): Entry<BibleMeta> | null;
 function parseEntry(raw: string | null, id: string, kind: DraftKind): Entry | null;
 function parseEntry(raw: string | null, id: string, kind: DraftKind): Entry | null {
@@ -159,13 +167,18 @@ export function journalEdit(projectId: string, meta: SceneMeta, body: string, se
   record('scene', projectId, meta, body, seq, duringWrite);
 }
 
+/** As journalEdit, for a screenplay scene (its own prefix, preflight F5). */
+export function journalScriptEdit(projectId: string, meta: SceneMeta, body: string, seq: number, duringWrite = false): void {
+  record('script', projectId, meta, body, seq, duringWrite);
+}
+
 /** As journalEdit, for a story bible entry. */
 export function journalBibleEdit(projectId: string, meta: BibleMeta, body: string, seq: number, duringWrite = false): void {
   record('bible', projectId, meta, body, seq, duringWrite);
 }
 
 function record(kind: DraftKind, projectId: string, meta: SceneMeta | BibleMeta, body: string, seq: number, duringWrite: boolean): void {
-  const entry: Entry = { meta: kind === 'scene' ? mirrorMarks(meta as SceneMeta) : meta, body, at: new Date().toISOString(), token: tokenOf(seq) };
+  const entry: Entry = { meta: kind === 'bible' ? meta : mirrorMarks(meta as SceneMeta), body, at: new Date().toISOString(), token: tokenOf(seq) };
   if (duringWrite) entry.duringWrite = true;
   const key = keyOf(projectId, meta.id, kind);
   if (attempt((s) => s.setItem(key, JSON.stringify(entry))) === null) attempt((s) => s.removeItem(key));
@@ -189,17 +202,14 @@ export function journalSaved(projectId: string, id: string, seq: number, kind: D
   });
 }
 
-/** Whether the scene or story bible entry (ids are unique) has journalled text not yet known to be stored. */
+/** Whether the scene, screenplay scene or story bible entry (ids are unique) has journalled text not yet known to be stored. */
 export function journalHas(projectId: string, id: string): boolean {
-  return (
-    attempt((s) => s.getItem(keyOf(projectId, id, 'scene')) !== null || s.getItem(keyOf(projectId, id, 'bible')) !== null) ??
-    false
-  );
+  return attempt((s) => (['scene', 'script', 'bible'] as const).some((kind) => s.getItem(keyOf(projectId, id, kind)) !== null)) ?? false;
 }
 
-/** The scene's journalled text, if any. */
-export function journalEntry(projectId: string, sceneId: string): { meta: SceneMeta; body: string } | null {
-  const entry = parseEntry(attempt((s) => s.getItem(keyOf(projectId, sceneId))), sceneId, 'scene');
+/** The scene's journalled text, if any (`kind` 'script' for a screenplay scene). */
+export function journalEntry(projectId: string, sceneId: string, kind: 'scene' | 'script' = 'scene'): { meta: SceneMeta; body: string } | null {
+  const entry = parseEntry(attempt((s) => s.getItem(keyOf(projectId, sceneId, kind))), sceneId, kind);
   return entry && { meta: entry.meta, body: entry.body };
 }
 
@@ -260,7 +270,7 @@ function journalKeys(): string[] {
       const found: string[] = [];
       for (let i = 0; i < s.length; i++) {
         const k = s.key(i);
-        if (k?.startsWith(JOURNAL_PREFIX) || k?.startsWith(BIBLE_JOURNAL_PREFIX)) found.push(k);
+        if (k?.startsWith(JOURNAL_PREFIX) || k?.startsWith(BIBLE_JOURNAL_PREFIX) || k?.startsWith(SCRIPT_JOURNAL_PREFIX)) found.push(k);
       }
       return found;
     }) ?? []
@@ -269,7 +279,7 @@ function journalKeys(): string[] {
 
 /** The kind, book and id a journal key names; empty strings where the key is malformed. */
 function splitKey(key: string): { kind: DraftKind; projectId: string; id: string } {
-  const kind: DraftKind = key.startsWith(BIBLE_JOURNAL_PREFIX) ? 'bible' : 'scene';
+  const kind: DraftKind = key.startsWith(BIBLE_JOURNAL_PREFIX) ? 'bible' : key.startsWith(SCRIPT_JOURNAL_PREFIX) ? 'script' : 'scene';
   const [projectId = '', id = ''] = key.slice(prefixOf(kind).length).split('/');
   return { kind, projectId, id };
 }
@@ -300,7 +310,7 @@ async function recoverEntry(store: ProjectStore, key: string): Promise<boolean> 
         }
       }
     } else {
-      const entry = parseEntry(raw, id, 'scene');
+      const entry = parseEntry(raw, id, kind);
       if (entry) {
         const stored = await store.readScene(projectId, id);
         if (wanted(entry, stored, sceneCard(entry.meta) !== sceneCard(stored.meta))) {

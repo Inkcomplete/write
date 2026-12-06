@@ -7,6 +7,7 @@ import { useProject } from './useProject';
 import { parseSceneFile, sceneDone, sceneLabels, scenePage } from '../project/sceneFile';
 import { labelsOf } from '../project/manifest';
 import { isBibleText, parseBibleFile } from '../project/bibleFile';
+import { isBiblePath, isTrashPath, parsePath } from '../project/paths';
 import { countWords } from '../project/wordCount';
 import { dismissClash, requestSync, useSyncStatus } from '../sync/syncScheduler';
 import type { Conflict } from '../store/projectStore';
@@ -109,7 +110,7 @@ export function differingParagraphs(a: string[], b: string[]): { a: Set<number>;
 
 function cardOf(c: Conflict, labelName: LabelNames): Card {
   const entry =
-    c.path.startsWith('bible/') || (c.path.startsWith('trash/') && isBibleText(c.localText !== '' ? c.localText : c.remoteText));
+    isBiblePath(c.path) || (isTrashPath(c.path) && isBibleText(c.localText !== '' ? c.localText : c.remoteText));
   const local = sideOf(c.localText, entry, labelName);
   const remote = sideOf(c.remoteText, entry, labelName);
   const diff = differingParagraphs(local.paragraphs, remote.paragraphs);
@@ -117,7 +118,7 @@ function cardOf(c: Conflict, labelName: LabelNames): Card {
     path: c.path,
     entry,
     title: (c.localText !== '' && local.title) || remote.title || (entry ? 'Untitled entry' : 'Untitled scene'),
-    trashed: c.path.startsWith('trash/'),
+    trashed: isTrashPath(c.path),
     removedHere: c.localText === '',
     local,
     remote,
@@ -253,7 +254,8 @@ export default function ConflictView({ projectId }: { projectId: string }) {
       // Words typed into a scene are stored first; the store refuses the choice if they differ from what was shown.
       await flushPendingSave();
       // A save that failed is still pending: a choice now would be undone by it, or lose it.
-      const fileId = /([^/]+)\.md$/.exec(card.path)?.[1];
+      const file = parsePath(card.path);
+      const fileId = file?.id;
       if (fileId && hasPendingSave(projectId, fileId)) {
         setRefused(`Nothing was changed for “${card.title}”: its last changes could not be saved on this device yet. Try again once they are saved.`);
         return;
@@ -272,12 +274,13 @@ export default function ConflictView({ projectId }: { projectId: string }) {
       const state = useProject.getState();
       await state.refreshBook(projectId);
       // The scene may be open: put the chosen text in the editor so no stale text is written back.
-      const sceneId = /^manuscript\/([^/]+)\.md$/.exec(card.path)?.[1];
+      // A scene of either kind: manuscript/<id>.md or manuscript/<id>.fountain.
+      const sceneId = file?.area === 'manuscript' ? file.id : undefined;
       if (sceneId && choice !== 'local' && state.manifest?.id === projectId && state.openSceneId === sceneId) {
         state.showPulledScene(projectId, sceneId, await store.readScene(projectId, sceneId));
       }
       // The same for an open story bible entry.
-      const entryId = /^bible\/([^/]+)\.md$/.exec(card.path)?.[1];
+      const entryId = file?.area === 'bible' ? file.id : undefined;
       if (entryId && choice !== 'local' && state.manifest?.id === projectId && state.openBibleId === entryId) {
         state.showPulledBibleEntry(projectId, entryId, await store.readBibleEntry(projectId, entryId));
       }

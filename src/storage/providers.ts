@@ -2,6 +2,7 @@
 import { create } from 'zustand';
 import { getStore } from '../app/store';
 import { InvalidProjectError, UnsupportedVersionError } from '../project/manifest';
+import { bookExt } from '../project/paths';
 import type { ProviderId } from '../store/projectStore';
 import { DriveError, GDriveProvider, type DuplicateReport } from './gdriveProvider';
 import { GoogleAuth, GoogleAuthRequiredError } from './googleAuth';
@@ -104,7 +105,8 @@ export function dismissDuplicate(refId: string): void {
  * being opened), so the provider offers the copies again on its next look.
  */
 async function keepDuplicate(report: DuplicateReport): Promise<boolean> {
-  if (report.differingTexts.length > 0 && report.path.endsWith('.md')) {
+  const ext = bookExt(report.path);
+  if (report.differingTexts.length > 0 && ext) {
     const store = getStore();
     let projectId: string | null = null;
     for (const p of await store.listProjects()) {
@@ -112,7 +114,7 @@ async function keepDuplicate(report: DuplicateReport): Promise<boolean> {
       if (binding?.provider === 'gdrive' && (binding.ref as { id?: string }).id === report.project.id) projectId = p.id;
     }
     if (!projectId) return false;
-    for (const text of report.differingTexts) await store.keepTrashCopy(projectId, text, 'duplicate in Google Drive');
+    for (const text of report.differingTexts) await store.keepTrashCopy(projectId, text, 'duplicate in Google Drive', ext);
   }
   reportDuplicate(report.project.id, report.path);
   return true;
