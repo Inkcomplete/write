@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BIBLE_TYPE_LABELS } from './bibleLabels';
 import SceneEditor from '../editor/SceneEditor';
+import type { TextNotes } from './NotesMargin';
 import { BIBLE_TYPES } from '../project/types';
 import type { BibleMeta, BibleType } from '../project/types';
 
@@ -25,6 +26,7 @@ export default function BibleEditor({
   onTrash,
   selectTitle,
   onTitleSelected,
+  notes,
 }: {
   meta: BibleMeta;
   body: string;
@@ -34,6 +36,8 @@ export default function BibleEditor({
   /** Select the title when the editor opens (a new entry), so typing replaces “Untitled …”. */
   selectTitle?: boolean;
   onTitleSelected?(): void;
+  /** The entry's notes (TextNotesHost): their buttons above the text, the margin beside it. */
+  notes?: TextNotes;
 }) {
   const title = useRef<HTMLInputElement>(null);
   // What the writer types in Also called stays as typed (a trailing comma, a space); the saved
@@ -51,7 +55,7 @@ export default function BibleEditor({
   }, [selectTitle]);
 
   return (
-    <article className="bible-entry">
+    <article className={notes?.beside ? 'bible-entry with-margin' : 'bible-entry'}>
       <form className="bible-fields" onSubmit={(e) => e.preventDefault()}>
         <div className="field">
           <label htmlFor="bible-title">Title</label>
@@ -94,7 +98,11 @@ export default function BibleEditor({
           </div>
         </div>
       </form>
-      <SceneEditor body={body} onChange={onBody} label="Entry text" />
+      {notes && <div className="entry-notes-bar">{notes.bar}</div>}
+      <div className="notes-columns">
+        <SceneEditor body={body} onChange={onBody} label="Entry text" noteMarks={notes?.noteMarks} onEditor={notes?.onEditor} />
+        {notes?.margin}
+      </div>
       <div className="bible-actions">
         <button type="button" data-trash-entry onClick={onTrash}>
           Move to trash

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
-import { Extension } from '@tiptap/core';
+import { Extension, type Editor } from '@tiptap/core';
 import Document from '@tiptap/extension-document';
 import Paragraph from '@tiptap/extension-paragraph';
 import Text from '@tiptap/extension-text';
@@ -73,6 +73,7 @@ export default function SceneEditor({
   onChange,
   assistant,
   noteMarks,
+  onEditor,
   label = 'Scene text',
 }: {
   body: string;
@@ -80,6 +81,8 @@ export default function SceneEditor({
   assistant?: EditorAssistant;
   /** The writer's notes on this scene, note page or entry (Task 6a); its functions are read live. */
   noteMarks?: NoteMarksOptions;
+  /** Told the editor once it exists, and null when it goes (the notes margin reads its selection and places). */
+  onEditor?(editor: Editor | null): void;
   /** The text box's name for screen readers. */
   label?: string;
 }) {
@@ -98,6 +101,15 @@ export default function SceneEditor({
     },
     onUpdate: ({ editor: e }) => onChangeRef.current(docToMd(e.getJSON())),
   });
+  const onEditorRef = useRef(onEditor);
+  useEffect(() => {
+    onEditorRef.current = onEditor;
+  }, [onEditor]);
+  useEffect(() => {
+    if (!editor) return;
+    onEditorRef.current?.(editor);
+    return () => onEditorRef.current?.(null);
+  }, [editor]);
 
   return (
     <div className="scene-text" ref={wrap}>

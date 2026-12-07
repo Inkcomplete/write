@@ -232,7 +232,7 @@ test('(6) the same screenplay scene edited on two devices reaches the conflict s
   await expect.poll(savedScene(a.page)).toContain('The boats came in.');
   await a.page.getByRole('link', { name: 'Storage' }).click();
   await a.page.getByRole('button', { name: 'Use Google Drive' }).click();
-  await expect(a.page.getByRole('status')).toHaveText('This book is now saved to Google Drive.');
+  await expect(a.page.getByTestId('storage-status')).toHaveText('This book is now saved to Google Drive.');
   await a.page.goBack();
   await expect(status(a.page)).toHaveText('Saved to Google Drive');
   await b.page.goto('./#/storage');

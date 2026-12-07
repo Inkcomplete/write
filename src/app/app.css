@@ -1198,4 +1198,27 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
   .postit::after { background: linear-gradient(to top left, transparent 50%, CanvasText 50%); }
   .manuscript .postit-mark { background: none; text-decoration: underline 2px; }
 }
+/* The notes beside the text (plan D15, preflight F8): a 240 px column after a 16 px gap, when the
+   editor pane's content is at least 736 px wide; else a panel over the text behind `Notes · <n>`. */
+.notes-bar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.notes-bar button { min-height: 32px; padding: 0 10px; font-size: var(--text-sm); }
+.entry-notes-bar { display: flex; justify-content: flex-end; }
+.notes-columns { position: relative; min-width: 0; }
+.scene.with-margin { max-width: calc(620px + 256px); }
+.bible-entry.with-margin { max-width: calc(720px + 256px); }
+.with-margin .notes-columns { display: grid; grid-template-columns: minmax(0, 1fr) 240px; column-gap: 16px; align-items: start; }
+.scene.with-margin .notes-columns { grid-template-columns: minmax(0, min(620px, calc(100% - 256px))) 240px; }
+.notes-margin { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.notes-margin[hidden] { display: none; }
+.notes-margin-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.notes-margin-list { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.with-margin .notes-margin-list { position: relative; display: block; }
+.with-margin .notes-margin-list > .notes-slot { position: absolute; left: 0; right: 0; }
+.notes-empty { font-size: var(--text-sm); color: var(--muted); }
+.notes-empty:focus { outline: none; }
+.notes-resolved-toggle { align-self: flex-start; min-height: 32px; padding: 0 10px; font-size: var(--text-sm); }
+.notes-adding { padding: 10px 12px; border: 1px solid var(--border); background: var(--surface); }
+/* Narrow: the same post-its as a panel over the text, closed by `Close notes` or Escape. */
+.notes-panel { position: absolute; top: 0; left: 0; right: 0; min-height: 100%; z-index: 5; padding: 12px 0 24px; background: var(--bg); }
+.notes-panel-head { display: flex; justify-content: flex-end; }
 /* ---------- End of post-it notes ---------- */
