@@ -10,11 +10,15 @@
 // 1. every exact occurrence of the quote, scored by how much of `prefix` and `suffix` still matches
 //    around it, then by nearness to `start` (then the earlier one): `exact: true`;
 // 2. the same with every run of white space read as one space (one line break when the run holds
-//    one) and curly and straight quotes read alike: `exact: false`;
-// 3. for a quote of 20 characters or more, the place where `prefix` and `suffix` both still match
-//    (an empty side matches only at a paragraph edge, and at least one side must hold words) with
-//    between half and twice the quote's length between them, holding the same number of paragraph
-//    breaks as the quote, nearest to `start`: `exact: false` (the words have changed);
+//    one), curly and straight quotes read alike and letter case folded: `exact: false`, `match: 'near'`
+//    (the same words: a screenplay line retyped to capitals is still found, D12);
+// 3. for a quote of 20 characters or more, the place where `prefix` and `suffix` both still match,
+//    with between half and twice the quote's length between them, holding the same number of
+//    paragraph breaks as the quote, nearest to `start`: `exact: false`, `match: 'changed'` (the words
+//    have changed). So that removed words are never put on other words (Task 4 review C1), only when
+//    (a) one side holds at least two words, (b) the other side holds at least one word, or is empty
+//    because the quote was at the very start or end of the whole text and the place still is, and
+//    (c) the place shares at least half of the quote's distinct words (one, for a quote of one or two);
 // 4. else null: the note is unplaced. Nothing is ever removed because of it.
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import type { JSONContent } from '@tiptap/core';
@@ -31,8 +35,13 @@ export interface PlainText {
   toOffset(pos: number): number;
 }
 
-/** Plain-text offsets; null = unplaced. */
-export type Placement = { from: number; to: number; exact: boolean } | null;
+/**
+ * Plain-text offsets; null = unplaced. `match` tells the three ways of finding apart: the very words
+ * (`exact`), the same words with other spaces, quote marks or letter case (`near`), or words that have
+ * changed where the context still matches (`changed`, shown as “The words have changed since this note
+ * was made.”). `exact` is `match === 'exact'`.
+ */
+export type Placement = { from: number; to: number; exact: boolean; match: 'exact' | 'near' | 'changed' } | null;
 
 /** How far `prefix` and `suffix` reach either side of the quote (step 11 D2). */
 const CONTEXT = 32;
@@ -183,15 +192,6 @@ function bestOccurrence(text: string, quote: string, prefix: string, suffix: str
 
 const SINGLE_QUOTES = /[‘’‚‛′]/g;
 const DOUBLE_QUOTES = /[“”„‟″]/g;
-const SPACE_RUN = /\s+/g;
-
-/** A string with white space collapsed and quotes made straight, without a map back. */
-function normalise(s: string): string {
-  return s
-    .replace(SINGLE_QUOTES, "'")
-    .replace(DOUBLE_QUOTES, '"')
-    .replace(SPACE_RUN, (run) => (run.includes('\n') ? '\n' : ' '));
-}
 
 interface Normalised {
   text: string;
@@ -200,6 +200,11 @@ interface Normalised {
   to: number[];
 }
 
+/**
+ * The one normalisation of step 2 and 3 (Task 4 review M4): every white-space run read as one space,
+ * or one line break when it holds one; curly quotes made straight; letter case folded (a character
+ * whose lower case is not one code unit is kept, so the map stays one to one).
+ */
 function normaliseWithMap(s: string): Normalised {
   let text = '';
   const from: number[] = [];
@@ -215,7 +220,9 @@ function normaliseWithMap(s: string): Normalised {
       to.push(j);
       i = j;
     } else {
-      text += c.replace(SINGLE_QUOTES, "'").replace(DOUBLE_QUOTES, '"');
+      const q = c.replace(SINGLE_QUOTES, "'").replace(DOUBLE_QUOTES, '"');
+      const low = q.toLowerCase();
+      text += low.length === 1 ? low : q;
       from.push(i);
       to.push(i + 1);
       i++;
@@ -223,6 +230,8 @@ function normaliseWithMap(s: string): Normalised {
   }
   return { text, from, to };
 }
+
+const normalise = (s: string): string => normaliseWithMap(s).text;
 
 // One remembered normalisation: a margin places every note of a scene against the same text.
 let lastPlain: string | null = null;
@@ -244,30 +253,49 @@ function occurrences(hay: string, needle: string): number[] {
   return out;
 }
 
-/** Step 3: prefix and suffix still around a stretch of about the quote's length. */
+const WORD = /[\p{L}\p{N}]+/gu;
+const wordsOf = (s: string): string[] => s.match(WORD) ?? [];
+
+/** Step 3: prefix and suffix still around a stretch of about the quote's length (rules a–c above). */
 function byContext(n: Normalised, a: TextAnchor): Placement {
   const quote = normalise(a.quote);
   const prefix = normalise(a.prefix);
   const suffix = normalise(a.suffix);
-  if (!prefix.trim() && !suffix.trim()) return null;
   const text = n.text;
+  const before = wordsOf(prefix).length;
+  const after = wordsOf(suffix).length;
+  // (a) One side holds at least two words.
+  if (before < 2 && after < 2) return null;
+  // (b) The other side holds a word, or is empty at the very edge of the text. An anchor does not
+  // store the text's length, so an empty suffix counts only where the place ends the text now.
+  const atStart = !prefix && a.start === 0;
+  const atEnd = !suffix;
+  if (before === 0 && !atStart) return null;
+  if (after === 0 && !atEnd) return null;
+  // (c) The place shares at least half of the quote's distinct words.
+  const quoteWords = new Set(wordsOf(quote));
+  const need = quoteWords.size <= 2 ? 1 : Math.ceil(quoteWords.size / 2);
+  if (quoteWords.size === 0) return null;
+  const shares = (stretch: string) => {
+    let k = 0;
+    for (const w of new Set(wordsOf(stretch))) if (quoteWords.has(w)) k++;
+    return k >= need;
+  };
+
   const min = Math.ceil(quote.length / 2);
   const max = quote.length * 2;
   const breaks = count(quote, '\n');
-
-  // Where the changed words could start: after the prefix, or at a paragraph start when it is empty.
-  const starts = prefix
-    ? occurrences(text, prefix).map((i) => i + prefix.length)
-    : [0, ...occurrences(text, '\n').map((i) => i + 1)];
-  // Where they could end: where the suffix starts, or at a paragraph end when it is empty.
-  const ends = suffix ? occurrences(text, suffix) : [...occurrences(text, '\n'), text.length];
+  const starts = prefix ? occurrences(text, prefix).map((i) => i + prefix.length) : [0];
+  const ends = suffix ? occurrences(text, suffix) : [text.length];
 
   let best: { from: number; to: number; d: number; off: number } | null = null;
   for (const s of starts) {
     let k = lastAtOrBefore(ends, s + min - 1, (e) => e) + 1;
     for (; k < ends.length && ends[k]! <= s + max; k++) {
       const e = ends[k]!;
-      if (e <= s || count(text.slice(s, e), '\n') !== breaks) continue;
+      if (e <= s) continue;
+      const stretch = text.slice(s, e);
+      if (count(stretch, '\n') !== breaks || !shares(stretch)) continue;
       const from = n.from[s]!;
       const to = n.to[e - 1]!;
       const d = Math.abs(from - a.start);
@@ -277,7 +305,7 @@ function byContext(n: Normalised, a: TextAnchor): Placement {
       }
     }
   }
-  return best && { from: best.from, to: best.to, exact: false };
+  return best && { from: best.from, to: best.to, exact: false, match: 'changed' };
 }
 
 /** Where the anchor's words are in `plain` now (D4), or null when they cannot be found. */
@@ -287,14 +315,14 @@ export function findAnchor(plain: string, a: TextAnchor): Placement {
 
   // 1. Exact.
   const exact = bestOccurrence(plain, a.quote, a.prefix, a.suffix, near);
-  if (exact >= 0) return { from: exact, to: exact + a.quote.length, exact: true };
+  if (exact >= 0) return { from: exact, to: exact + a.quote.length, exact: true, match: 'exact' };
 
-  // 2. White space collapsed, quotes alike.
+  // 2. White space collapsed, quotes alike, case folded.
   const n = normalisedOf(plain);
   const quote = normalise(a.quote);
   if (quote.trim()) {
     const at = bestOccurrence(n.text, quote, normalise(a.prefix), normalise(a.suffix), (i) => near(n.from[i]!));
-    if (at >= 0) return { from: n.from[at]!, to: n.to[at + quote.length - 1]!, exact: false };
+    if (at >= 0) return { from: n.from[at]!, to: n.to[at + quote.length - 1]!, exact: false, match: 'near' };
   }
 
   // 3. The words changed, the context did not.

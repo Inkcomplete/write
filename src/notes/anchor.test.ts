@@ -167,14 +167,14 @@ describe('findAnchor', () => {
 
   it('unchanged text: exact, same place', () => {
     const from = at(TEXT, 'broken pane');
-    expect(findAnchor(TEXT, anchorOn(TEXT, 'broken pane'))).toEqual({ from, to: from + 11, exact: true });
+    expect(findAnchor(TEXT, anchorOn(TEXT, 'broken pane'))).toEqual({ from, to: from + 11, exact: true, match: 'exact' });
   });
 
   it('text inserted before the quote: found, shifted', () => {
     const a = anchorOn(TEXT, 'broken pane');
     const edited = 'A new opening paragraph.\n' + TEXT.replace('found the', 'found, once more, the');
     const from = at(edited, 'broken pane');
-    expect(findAnchor(edited, a)).toEqual({ from, to: from + 11, exact: true });
+    expect(findAnchor(edited, a)).toEqual({ from, to: from + 11, exact: true, match: 'exact' });
   });
 
   it('the quote three times: the one whose context matches wins', () => {
@@ -182,37 +182,44 @@ describe('findAnchor', () => {
     for (const nth of [0, 1, 2]) {
       const a = anchorOn(text, 'said no', nth);
       const from = at(text, 'said no', nth);
-      expect(findAnchor(text, a)).toEqual({ from, to: from + 7, exact: true });
+      expect(findAnchor(text, a)).toEqual({ from, to: from + 7, exact: true, match: 'exact' });
       // Moved a little, the context still picks the same one.
       const shifted = 'Oh. ' + text;
-      expect(findAnchor(shifted, a)).toEqual({ from: from + 4, to: from + 11, exact: true });
+      expect(findAnchor(shifted, a)).toEqual({ from: from + 4, to: from + 11, exact: true, match: 'exact' });
       // Context beats nearness: a start that now lies by another copy does not pull the note there.
       const far = { ...a, start: at(text, 'said no', 2 - nth) };
-      expect(findAnchor(text, far)).toEqual({ from, to: from + 7, exact: true });
+      expect(findAnchor(text, far)).toEqual({ from, to: from + 7, exact: true, match: 'exact' });
     }
     // A long passage added before the first copy: still the first one, though another is nearer.
     const a0 = anchorOn(text, 'said no', 0);
     const grown = 'x'.repeat(30) + ' ' + text;
-    expect(findAnchor(grown, a0)).toEqual({ from: 34, to: 41, exact: true });
+    expect(findAnchor(grown, a0)).toEqual({ from: 34, to: 41, exact: true, match: 'exact' });
   });
 
   it('the quote three times with no context match: the nearest to start wins', () => {
     const text = 'no. no. no.';
     const a = { quote: 'no', prefix: 'zzz', suffix: 'qqq', start: 5 };
-    expect(findAnchor(text, a)).toEqual({ from: 4, to: 6, exact: true });
-    expect(findAnchor(text, { ...a, start: 0 })).toEqual({ from: 0, to: 2, exact: true });
-    expect(findAnchor(text, { ...a, start: 100 })).toEqual({ from: 8, to: 10, exact: true });
+    expect(findAnchor(text, a)).toEqual({ from: 4, to: 6, exact: true, match: 'exact' });
+    expect(findAnchor(text, { ...a, start: 0 })).toEqual({ from: 0, to: 2, exact: true, match: 'exact' });
+    expect(findAnchor(text, { ...a, start: 100 })).toEqual({ from: 8, to: 10, exact: true, match: 'exact' });
     // Equally near: the earlier one.
-    expect(findAnchor('no..no', { ...a, start: 2 })).toEqual({ from: 0, to: 2, exact: true });
+    expect(findAnchor('no..no', { ...a, start: 2 })).toEqual({ from: 0, to: 2, exact: true, match: 'exact' });
   });
 
   it('curly and straight quotes and doubled spaces: found, not exact', () => {
     const text = 'She said, “Not tonight,” and it’s   over.';
     const a = anchorOn(text, '“Not tonight,” and it’s   over');
     const straight = 'She said, "Not tonight," and it\'s over.';
-    expect(findAnchor(straight, a)).toEqual({ from: 10, to: straight.length - 1, exact: false });
+    expect(findAnchor(straight, a)).toEqual({ from: 10, to: straight.length - 1, exact: false, match: 'near' });
     const curlyBack = makeAnchor(straight, 10, straight.length - 1);
-    expect(findAnchor(text, curlyBack)).toEqual({ from: 10, to: text.length - 1, exact: false });
+    expect(findAnchor(text, curlyBack)).toEqual({ from: 10, to: text.length - 1, exact: false, match: 'near' });
+  });
+
+  it('letter case changed: the same words, found near (Task 4 review I1)', () => {
+    const a = anchorOn(TEXT, 'broken pane again');
+    const edited = TEXT.replace('broken pane again', 'BROKEN Pane AGAIN');
+    const from = at(edited, 'BROKEN');
+    expect(findAnchor(edited, a)).toEqual({ from, to: from + 17, exact: false, match: 'near' });
   });
 
   it('one word changed inside a 40-character quote: found, not exact', () => {
@@ -221,7 +228,7 @@ describe('findAnchor', () => {
     const a = anchorOn(TEXT, quote);
     const edited = TEXT.replace('broken pane', 'shattered pane');
     const from = at(edited, 'the shattered pane');
-    expect(findAnchor(edited, a)).toEqual({ from, to: from + quote.length + 3, exact: false });
+    expect(findAnchor(edited, a)).toEqual({ from, to: from + quote.length + 3, exact: false, match: 'changed' });
   });
 
   it('a short quote with one word changed is not found by context alone', () => {
@@ -248,9 +255,9 @@ describe('findAnchor', () => {
     const quote = 'gallery.\nThe wind';
     const a = anchorOn(TEXT, quote);
     const from = at(TEXT, quote);
-    expect(findAnchor(TEXT, a)).toEqual({ from, to: from + quote.length, exact: true });
+    expect(findAnchor(TEXT, a)).toEqual({ from, to: from + quote.length, exact: true, match: 'exact' });
     const edited = 'Before.\n' + TEXT;
-    expect(findAnchor(edited, a)).toEqual({ from: from + 8, to: from + 8 + quote.length, exact: true });
+    expect(findAnchor(edited, a)).toEqual({ from: from + 8, to: from + 8 + quote.length, exact: true, match: 'exact' });
   });
 
   it('an empty quote is never placed', () => {
@@ -266,6 +273,7 @@ describe('findAnchor', () => {
       from: text.indexOf(quote),
       to: text.indexOf(quote) + quote.length,
       exact: false,
+      match: 'changed',
     });
   });
 });
@@ -314,7 +322,7 @@ describe('properties', () => {
       let b = boundary(text, a + 1 + Math.floor(r() * (text.length - a)));
       if (b <= a) b = Math.min(text.length, a + (text.charCodeAt(a) >= 0xd800 && text.charCodeAt(a) <= 0xdbff ? 2 : 1));
       if (a < 0) a = 0;
-      expect(findAnchor(text, makeAnchor(text, a, b)), `run ${run}`).toEqual({ from: a, to: b, exact: true });
+      expect(findAnchor(text, makeAnchor(text, a, b)), `run ${run}`).toEqual({ from: a, to: b, exact: true, match: 'exact' });
     }
   });
 
@@ -360,7 +368,7 @@ describe('properties', () => {
       expect(edited.slice(from + shift, to + shift)).toBe(quote);
       // Precondition: the edits did not make a second copy of the words.
       if (edited.indexOf(quote) !== edited.lastIndexOf(quote)) continue;
-      expect(findAnchor(edited, anchor), `run ${run}`).toEqual({ from: from + shift, to: to + shift, exact: true });
+      expect(findAnchor(edited, anchor), `run ${run}`).toEqual({ from: from + shift, to: to + shift, exact: true, match: 'exact' });
     }
   });
 
@@ -374,6 +382,93 @@ describe('properties', () => {
       const edited = text.slice(0, a) + text.slice(b);
       expect(findAnchor(edited, anchor), `run ${run}`).toBeNull();
     }
+  });
+
+  /**
+   * Prose of sentences in paragraphs, some of them speech inside curly quote marks, and an anchor
+   * with weak context on one or both sides (Task 4 review C1): a whole sentence without its full
+   * stop, a whole paragraph, the words of a speech inside its marks, the first or last sentence.
+   */
+  function weakScenario(r: () => number) {
+    const sentence = () => {
+      const n = 4 + Math.floor(r() * 9);
+      const ws = Array.from({ length: n }, () => word(r));
+      ws[0] = ws[0]![0]!.toUpperCase() + ws[0]!.slice(1);
+      return ws.join(' ');
+    };
+    const paragraphs: string[][] = Array.from({ length: 3 + Math.floor(r() * 6) }, () =>
+      Array.from({ length: 1 + Math.floor(r() * 3) }, sentence),
+    );
+    const speech = paragraphs.map(() => r() < 0.3);
+    const para = (k: number) =>
+      speech[k] ? `“${paragraphs[k]!.join('. ')}.”` : paragraphs[k]!.map((x) => `${x}.`).join(' ');
+    const text = paragraphs.map((_, k) => para(k)).join('\n');
+    const starts: number[] = [];
+    for (let k = 0, at = 0; k < paragraphs.length; k++) {
+      starts.push(at);
+      at += para(k).length + 1;
+    }
+    const k = Math.floor(r() * paragraphs.length);
+    const kind = Math.floor(r() * 4);
+    let from: number;
+    let to: number;
+    if (kind === 0 && speech[k]) {
+      // The words of a speech, inside its marks.
+      from = starts[k]! + 1;
+      to = starts[k]! + para(k).length - 1;
+    } else if (kind === 1) {
+      // A whole paragraph.
+      from = starts[k]!;
+      to = from + para(k).length;
+    } else {
+      // One sentence without its full stop; kind 3 takes the first or the last of the whole text.
+      const kk = kind === 3 ? (r() < 0.5 ? 0 : paragraphs.length - 1) : k;
+      const j = kind === 3 ? (kk === 0 ? 0 : paragraphs[kk]!.length - 1) : Math.floor(r() * paragraphs[kk]!.length);
+      const p = para(kk);
+      const inP = p.indexOf(paragraphs[kk]![j]!, speech[kk] ? 1 : 0);
+      from = starts[kk]! + inP;
+      to = from + paragraphs[kk]![j]!.length;
+    }
+    return { text, from, to, anchor: makeAnchor(text, from, to) };
+  }
+
+  it('words removed where their context is weak are not found, never other words (C1)', () => {
+    const r = rng(5150);
+    let misplaced = 0;
+    let tried = 0;
+    const examples: string[] = [];
+    for (let run = 0; run < 1000; run++) {
+      const { text, from, to, anchor } = weakScenario(r);
+      // Remove the words, and sometimes the full stop or space after them.
+      const extra = r() < 0.5 ? 0 : /^[.”]? ?/.exec(text.slice(to))![0].length;
+      const edited = text.slice(0, from) + text.slice(to + extra);
+      // Another copy of the same words is not this test's case.
+      if (edited.toLowerCase().includes(anchor.quote.toLowerCase())) continue;
+      tried++;
+      const got = findAnchor(edited, anchor);
+      if (got) {
+        misplaced++;
+        if (examples.length < 3) examples.push(`${JSON.stringify(anchor)} → ${JSON.stringify(edited.slice(got.from, got.to))}`);
+      }
+    }
+    expect(tried).toBeGreaterThan(900);
+    expect(misplaced, `${misplaced} of ${tried} misplaced:\n${examples.join('\n')}`).toBe(0);
+  });
+
+  it('the reviewer’s three removals are not found (C1)', () => {
+    const three =
+      'The lamp at the top was dark when Mara reached the gallery at last.\n' +
+      'She set down the can of oil and looked out at the black water.\n' +
+      'The ferry lights moved where no ferry should be, and she counted them twice.';
+    const q1 = 'She set down the can of oil and looked out at the black water';
+    const f1 = three.indexOf(q1);
+    expect(findAnchor(three.replace(q1 + '.\n', ''), makeAnchor(three, f1, f1 + q1.length))).toBeNull();
+    expect(findAnchor(three.replace(q1, ''), makeAnchor(three, f1, f1 + q1.length))).toBeNull();
+    const talk = '“Not tonight, not ever, not while there is breath in me.”\nHe looked at her.\n“Then who will keep it when you are gone from here?”';
+    const q2 = 'Not tonight, not ever, not while there is breath in me.';
+    const f2 = talk.indexOf(q2);
+    expect(findAnchor(talk.replace(q2, ''), makeAnchor(talk, f2, f2 + q2.length))).toBeNull();
+    expect(findAnchor(talk.replace(`“${q2}”\n`, ''), makeAnchor(talk, f2, f2 + q2.length))).toBeNull();
   });
 
   it('20,000 words with 200 anchors are placed quickly (plan: 100 ms; asserted at 4×, median of 5)', () => {
@@ -427,6 +522,11 @@ describe('screenplay plain text', () => {
       { line: 'Wind howls through a broken pane.', words: 'broken pane', to: 'parenthetical' },
       { line: 'MARA (V.O.)', words: 'MARA (V.O.)', to: 'action' },
       { line: 'Forty years I kept it lit.', words: 'kept it lit', to: 'action' },
+      // Retypes that capitalise the line (Task 4 review I1): found as the same words, not exact.
+      { line: 'Wind howls through a broken pane.', words: 'broken pane', to: 'character' },
+      { line: 'Wind howls through a broken pane.', words: 'broken pane', to: 'scene' },
+      { line: 'Wind howls through a broken pane.', words: 'broken pane', to: 'transition' },
+      { line: 'Forty years I kept it lit.', words: 'kept it lit', to: 'character' },
     ];
     for (const c of cases) {
       const i = script.lines.findIndex((l) => l.text.startsWith(c.line));
@@ -438,9 +538,15 @@ describe('screenplay plain text', () => {
       const body = serialiseFountain({ ...script, lines });
       const after = plainTextOfFountain(body);
       const reread = parseFountain(body).lines;
-      const start = reread.slice(0, i).reduce((n, l) => n + l.text.length + 1, 0) + reread[i]!.text.indexOf(c.words);
-      expect(reread[i]!.text, c.to).toContain(c.words);
-      expect(findAnchor(after, anchor), `${c.line} → ${c.to}`).toEqual({ from: start, to: start + c.words.length, exact: true });
+      const capitals = ['character', 'scene', 'transition'].includes(c.to) && c.words !== c.words.toUpperCase();
+      const words = capitals ? c.words.toUpperCase() : c.words;
+      const start = reread.slice(0, i).reduce((n, l) => n + l.text.length + 1, 0) + reread[i]!.text.indexOf(words);
+      expect(reread[i]!.text, c.to).toContain(words);
+      expect(findAnchor(after, anchor), `${c.line} → ${c.to}`).toEqual(
+        capitals
+          ? { from: start, to: start + words.length, exact: false, match: 'near' }
+          : { from: start, to: start + words.length, exact: true, match: 'exact' },
+      );
     }
     // The character line written as action needs a forcing mark, which is not in the plain text.
     const forced = serialiseFountain({ ...script, lines: script.lines.map((l) => (l.text === 'MARA (V.O.)' ? retype(l, 'action') : l)) });
@@ -463,7 +569,7 @@ describe('screenplay plain text', () => {
       });
       const now = plainTextOfDoc(editor.state.doc);
       const at = now.text.indexOf('kept it lit');
-      expect(findAnchor(now.text, anchor), to).toEqual({ from: at, to: at + 11, exact: true });
+      expect(findAnchor(now.text, anchor), to).toEqual({ from: at, to: at + 11, exact: true, match: 'exact' });
       expect(editor.state.doc.textBetween(now.toPos(at), now.toPos(at + 11))).toBe('kept it lit');
     }
   });
