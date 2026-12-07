@@ -511,3 +511,58 @@ describe('PostIt: boxes', () => {
     expect(screen.queryByRole('textbox', { name: 'Reply' })).toBeNull();
   });
 });
+
+describe('PostIt: a failed write (final review I3)', () => {
+  const FAILED = 'Could not save this note. Try again.';
+  const failing = () => vi.spyOn(store, 'addNoteEvent').mockRejectedValue(new Error('storage full'));
+
+  it('Resolve, Make it a loose note and the colour say so on the post-it and in Note changes; the control works again after', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const note = await addNote();
+    render(<Live id={note.id} context="list" targetLine="On x" place={{ state: 'trashed', sentence: 'The scene this note was on is in the trash.' }} />);
+    const article = () => screen.getByRole('article');
+    const spy = failing();
+    fireEvent.click(screen.getByRole('button', { name: /^Resolve:/ }));
+    await waitFor(() => expect(live()).toHaveTextContent(FAILED));
+    expect(within(article()).getByText(FAILED)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^Make it a loose note:/ }));
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
+
+    // A colour that failed can be chosen again.
+    fireEvent.click(screen.getByRole('button', { name: /^Colour:/ }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Green' }));
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(3));
+    spy.mockRestore();
+    fireEvent.click(screen.getByRole('button', { name: /^Colour:/ }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Green' }));
+    await waitFor(async () => expect(await last()).toMatchObject({ kind: 'colour', colour: 'green' }));
+    await waitFor(() => expect(within(article()).queryByText(FAILED)).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: /^Resolve:/ }));
+    await waitFor(async () => expect(await last()).toMatchObject({ kind: 'resolve' }));
+  });
+
+  it('Move to trash and Restore say so, and focus goes back to the button', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const note = await addNote();
+    render(<Live id={note.id} context="list" targetLine="On x" />);
+    const spy = failing();
+    const trash = screen.getByRole('button', { name: /^Move to trash:/ });
+    fireEvent.click(trash);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Move to trash' }));
+    await waitFor(() => expect(live()).toHaveTextContent(FAILED));
+    expect(screen.getByRole('article')).toHaveTextContent(FAILED);
+    await waitFor(() => expect(trash).toHaveFocus());
+    spy.mockRestore();
+  });
+
+  it('Attach to the selected words: a failed write says so', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const note = await addNote();
+    const onAttachToSelection = vi.fn().mockRejectedValue(new Error('storage full'));
+    render(<Live id={note.id} anchor="unplaced" canAttachToSelection onAttachToSelection={onAttachToSelection} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Attach to the selected words:/ }));
+    await waitFor(() => expect(live()).toHaveTextContent(FAILED));
+    expect(screen.getByRole('article')).toHaveTextContent(FAILED);
+  });
+});

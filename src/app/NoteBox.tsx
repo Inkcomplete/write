@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import ConfirmDialog from './ConfirmDialog';
+import { NOTE_SAVE_FAILED } from './NoteLive';
 import { getNoteDraft, setNoteDraft } from '../notes/drafts';
 import { NOTE_MAX_LENGTH, NoteTooLongError, useNotes } from '../notes/useNotes';
 
@@ -123,7 +124,7 @@ export function NoteBox({
       )}
       {failed && !over && (
         <p className="error" role="alert">
-          Could not save this note. Try again.
+          {NOTE_SAVE_FAILED}
         </p>
       )}
       {children}

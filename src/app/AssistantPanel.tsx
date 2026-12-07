@@ -37,6 +37,7 @@ import { useNotes } from '../notes/useNotes';
 import { clipQuote, onText } from '../notes/place';
 import type { NoteTarget } from '../notes/types';
 import { bookShapeNow } from './bookShape';
+import { announceNote, NOTE_SAVE_FAILED } from './NoteLive';
 
 /** Said on one of Claude's notes once it is kept as one of the writer's notes (and announced). */
 export const KEPT_TEXT = 'Kept as a note in Procrastinote.';
@@ -301,6 +302,7 @@ export function NotesSection({
   onShow,
   onCheckNow,
   onKeep,
+  keepFailed,
 }: {
   notes: NoteItem[];
   notice?: string | null;
@@ -313,6 +315,8 @@ export function NotesSection({
   onCheckNow(): void;
   /** "Keep as a note": makes the note one of the writer's own (post-its); absent = not offered. */
   onKeep?(id: string): void;
+  /** The note whose keep failed, said beside it (final review I3). */
+  keepFailed?: string | null;
 }) {
   const list = useRef<HTMLUListElement>(null);
   const empty = useRef<HTMLParagraphElement>(null);
@@ -391,6 +395,7 @@ export function NotesSection({
                 )}
               </span>
               {n.kept && <p className="note-kept muted">{KEPT_TEXT}</p>}
+              {!n.kept && keepFailed === n.id && <p className="error">{NOTE_SAVE_FAILED}</p>}
             </li>
           ))}
         </ul>
@@ -404,9 +409,9 @@ export function NotesSection({
  * they are no longer marked in the text), from Claude, with author `Claude` whatever name the
  * writer gave their notes. Writes only under notes/.
  */
-async function keepAsNote(projectId: string, sceneId: string, item: NoteItem | undefined): Promise<void> {
+async function keepAsNote(projectId: string, sceneId: string, item: NoteItem | undefined): Promise<boolean | undefined> {
   const notes = useNotes.getState();
-  if (!item || item.kept || keeping.has(item.id) || notes.projectId !== projectId) return;
+  if (!item || item.kept || keeping.has(item.id) || notes.projectId !== projectId) return undefined;
   // Taken before the write, so a second click while it is written keeps nothing more (Task 10 review I1).
   keeping.add(item.id);
   try {
@@ -418,10 +423,12 @@ async function keepAsNote(projectId: string, sceneId: string, item: NoteItem | u
     } catch (e) {
       // Nothing was written (the book closed, or storage failed): the button stays, to try again.
       console.error(e);
-      return;
+      announceNote(NOTE_SAVE_FAILED);
+      return false;
     }
     actions?.markKept(item.id);
     announce(KEPT_TEXT);
+    return true;
   } finally {
     keeping.delete(item.id);
   }
@@ -448,6 +455,7 @@ export default function AssistantPanel({
   /** Before "Show in text": make the text visible (small screens), without moving focus. */
   onShowText?: () => void;
 }) {
+  const [keepFailed, setKeepFailed] = useState<string | null>(null);
   const status = useAssistantStatus();
   const settings = useSettings();
   const keyboard = useHardwareKeyboard();
@@ -530,7 +538,13 @@ export default function AssistantPanel({
           setTimeout(() => getNotesActions(sceneId)?.show(id), 0);
         }}
         onCheckNow={() => sceneId && getNotesActions(sceneId)?.checkNow()}
-        onKeep={(id) => sceneId && void keepAsNote(projectId, sceneId, notes.notes.find((n) => n.id === id))}
+        onKeep={(id) => {
+          if (!sceneId) return;
+          void keepAsNote(projectId, sceneId, notes.notes.find((n) => n.id === id)).then((ok) => {
+            if (ok !== undefined) setKeepFailed(ok ? null : id);
+          });
+        }}
+        keepFailed={keepFailed}
       />
       {/* One conversation per book: a different book starts afresh. */}
       <AskSection key={projectId} projectId={projectId} sceneId={sceneId} />

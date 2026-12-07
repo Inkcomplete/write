@@ -6,6 +6,9 @@ import { create } from 'zustand';
 const useLive = create<{ text: string; n: number }>()(() => ({ text: '', n: 0 }));
 
 /** Says `text` once through the notes' live region. */
+/** What a note write that failed says, on the control and in Note changes (final review I3). */
+export const NOTE_SAVE_FAILED = 'Could not save this note. Try again.';
+
 export function announceNote(text: string): void {
   useLive.setState((s) => ({ text, n: s.n + 1 }));
 }

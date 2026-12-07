@@ -389,9 +389,13 @@ describe('Claude’s notes', () => {
     await user.click(notesRegion().getByRole('button', { name: 'Keep as a note: Slow.' }));
     await waitFor(() => expect(error).toHaveBeenCalled());
     expect(await kept()).toHaveLength(0);
+    // Said beside the note and in Note changes (final review I3).
+    expect(await notesRegion().findByText('Could not save this note. Try again.')).toBeVisible();
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Note changes' })).toHaveTextContent('Could not save this note. Try again.'));
     write.mockRestore();
     await user.click(notesRegion().getByRole('button', { name: 'Keep as a note: Slow.' }));
     await notesRegion().findByText('Kept as a note in Procrastinote.');
+    expect(notesRegion().queryByText('Could not save this note. Try again.')).toBeNull();
     expect(await kept()).toHaveLength(1);
   });
 

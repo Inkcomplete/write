@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import Modal from './Modal';
-import { announceNote } from './NoteLive';
+import { announceNote, NOTE_SAVE_FAILED } from './NoteLive';
 import { BIBLE_GROUP_LABELS } from './bibleLabels';
 import { bookShapeNow } from './bookShape';
 import { targetParam } from './router';
@@ -114,6 +114,7 @@ export function AttachDialog({ note, onClose }: { note: Note; onClose(): void })
     return { article: art, opener: active && art?.contains(active) ? active : (button ?? active) };
   });
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   // Set at once, so a second click before the dialog redraws attaches nothing (Task 10 review I1).
   const sending = useRef(false);
 
@@ -160,9 +161,12 @@ export function AttachDialog({ note, onClose }: { note: Note; onClose(): void })
       await useNotes.getState().attach(note.id, to, onText(to, bookShapeNow()));
       announceNote('Note attached.');
     } catch (e) {
+      // Said in the dialog and in Note changes; Attach can be pressed again (final review I3).
       console.error(e);
       sending.current = false;
       setBusy(false);
+      setFailed(true);
+      announceNote(NOTE_SAVE_FAILED);
       return;
     }
     onClose();
@@ -228,6 +232,7 @@ export function AttachDialog({ note, onClose }: { note: Note; onClose(): void })
           {select('Scene', item, setItem, choices.gridScenes)}
         </>
       )}
+      {failed && <p className="error">{NOTE_SAVE_FAILED}</p>}
       <div className="dialog-actions">
         <button type="button" className="btn-primary" disabled={busy} onClick={() => void attach()}>
           Attach

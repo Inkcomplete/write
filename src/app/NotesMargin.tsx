@@ -414,14 +414,8 @@ export function TextNotesHost({
 
   const target = (anchor?: TextAnchor | null): NoteTarget => (anchor ? { kind: targetKind, id, anchor } : { kind: targetKind, id });
 
-  const attach = async (noteId: string, to: NoteTarget) => {
-    try {
-      await useNotes.getState().attach(noteId, to, onText(to, book));
-      announceNote('Note attached.');
-    } catch (e) {
-      console.error(e);
-    }
-  };
+  /** The post-it says what came of it (final review I3). */
+  const attach = (noteId: string, to: NoteTarget) => useNotes.getState().attach(noteId, to, onText(to, book));
 
   const keys = addNoteKeys();
   const count = open.length;
@@ -440,11 +434,12 @@ export function TextNotesHost({
         anchor={anchor}
         notePage={kind === 'notePage'}
         canAttachToSelection={hasSelection}
-        onAttachToSelection={() => {
+        onAttachToSelection={async () => {
           const a = editorRef.current ? selectionAnchor(editorRef.current) : null;
-          if (a) void attach(note.id, target(a));
+          if (!a) return false;
+          await attach(note.id, target(a));
         }}
-        onMakeWhole={() => void attach(note.id, target(null))}
+        onMakeWhole={() => attach(note.id, target(null))}
         onAttach={() => setAttaching(note)}
       />
     );

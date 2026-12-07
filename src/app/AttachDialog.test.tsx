@@ -1,7 +1,7 @@
 // `Attach to…` (Task 9b): every note in the margin and in Procrastinote can be moved onto a scene or
 // note page, a chapter or section, a story bible entry, a plot line, a plot grid cell, or made loose.
 // Each move is one new `attach` file under notes/; nothing else in the book changes.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addScene, freshStore, openApp } from './testing';
@@ -203,6 +203,25 @@ describe('attaching writes one attach file and nothing else', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(live()).toHaveTextContent('Note attached.'));
     expect((await files()).length).toBe(before + 1);
+  });
+
+  it('a failed write is said inside the dialog and in Note changes; Attach can be pressed again (final review I3)', async () => {
+    await noteOn('n1', null, 'Loose thought');
+    await openNotes();
+    const { user, dialog } = await attachDialog('Loose note');
+    await user.click(within(dialog).getByRole('radio', { name: 'A scene or note page' }));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const spy = vi.spyOn(store, 'addNoteEvent').mockRejectedValueOnce(new Error('storage full'));
+    const button = within(dialog).getByRole('button', { name: 'Attach' });
+    await user.click(button);
+    await waitFor(() => expect(live()).toHaveTextContent('Could not save this note. Try again.'));
+    expect(within(dialog).getByText('Could not save this note. Try again.')).toBeInTheDocument();
+    expect(button).toBeEnabled();
+    await user.click(button);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(live()).toHaveTextContent('Note attached.'));
+    spy.mockRestore();
+    error.mockRestore();
   });
 
   it('a loose note onto a scene', async () => {

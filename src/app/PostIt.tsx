@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import ConfirmDialog from './ConfirmDialog';
 import { NoteBox } from './NoteBox';
 import { NoteThread, OtherWordings, metaLine } from './NoteThread';
-import { announceNote } from './NoteLive';
+import { announceNote, NOTE_SAVE_FAILED } from './NoteLive';
 import { formatNoteDate, plural } from './format';
 import { clipQuote, type Place } from '../notes/place';
 import { useNotes } from '../notes/useNotes';
@@ -127,8 +127,9 @@ export default function PostIt({
   /** Margin: select the words (`Go to text`); list: go to the target (`Go to`). */
   onGoTo?: () => void;
   canAttachToSelection?: boolean;
-  onAttachToSelection?: () => void;
-  onMakeWhole?: () => void;
+  /** The write; it may throw (said on the post-it) or resolve `false` when it did nothing. */
+  onAttachToSelection?: () => Promise<unknown>;
+  onMakeWhole?: () => Promise<unknown>;
   /** `Attach to…` (preflight F6): opens the dialog that moves the note (Task 9b). */
   onAttach?: () => void;
   /** Margin: how the note's words were found (D4); unplaced and changed are said in words. */
@@ -145,6 +146,8 @@ export default function PostIt({
   const [colours, setColours] = useState(false);
   const [pending, setPending] = useState<PostitColour>(note.colour);
   const [asking, setAsking] = useState<Asking | null>(null);
+  /** The last write failed: said on the post-it until one succeeds (final review I3). */
+  const [failed, setFailed] = useState(false);
   /** Where focus goes back to when a box or the colour group closes. */
   const opener = useRef<HTMLButtonElement | null>(null);
   const colourButton = useRef<HTMLButtonElement>(null);
@@ -182,13 +185,17 @@ export default function PostIt({
   }, [note.text, open, showAll]);
 
   const store = () => useNotes.getState();
-  const run = async (action: () => Promise<void>, said: string): Promise<boolean> => {
+  /** Writes, then says `said`; a failure is said on the post-it and in Note changes, and the control stays usable. */
+  const run = async (action: () => Promise<unknown>, said: string): Promise<boolean> => {
     try {
-      await action();
+      if ((await action()) === false) return false;
+      setFailed(false);
       announceNote(said);
       return true;
     } catch (e) {
       console.error(e);
+      setFailed(true);
+      announceNote(NOTE_SAVE_FAILED);
       return false;
     }
   };
@@ -326,6 +333,7 @@ export default function PostIt({
         </>
       )}
       <p className="postit-meta">{metaLine(note)}</p>
+      {failed && <p className="error postit-error">{NOTE_SAVE_FAILED}</p>}
       {open && !editingNote && <OtherWordings message={note} about={about} enabled={actions} onChoose={(text) => choose(note, text)} />}
 
       {open && (
@@ -365,7 +373,7 @@ export default function PostIt({
                 aria-disabled={!canAttachToSelection || undefined}
                 aria-describedby={canAttachToSelection ? undefined : `${id}-select`}
                 onClick={() => {
-                  if (canAttachToSelection) onAttachToSelection();
+                  if (canAttachToSelection) void run(onAttachToSelection, 'Note attached.');
                 }}
               >
                 Attach to the selected words
@@ -378,7 +386,7 @@ export default function PostIt({
             </>
           )}
           {anchor === 'unplaced' && actions && onMakeWhole && note.target && (
-            <button type="button" aria-label={`${wholeLabel(note, notePage)}: ${about}`} onClick={onMakeWhole}>
+            <button type="button" aria-label={`${wholeLabel(note, notePage)}: ${about}`} onClick={() => void run(onMakeWhole, 'Note attached.')}>
               {wholeLabel(note, notePage)}
             </button>
           )}
@@ -487,8 +495,15 @@ export default function PostIt({
       back(colourButton.current);
     }
     if (c === written.current) return;
+    const had = written.current;
     written.current = c;
-    void run(() => store().setColour(note.id, c), 'Colour changed.');
+    void run(() => store().setColour(note.id, c), 'Colour changed.').then((ok) => {
+      // A colour that was not written can be chosen again (final review I3).
+      if (!ok && written.current === c) {
+        written.current = had;
+        setPending(had);
+      }
+    });
   }
 }
 
