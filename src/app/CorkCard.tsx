@@ -1,6 +1,6 @@
 import { useMenu } from './useMenu';
 import { useSortable } from '@dnd-kit/sortable';
-import { bookHref, notesHref } from './router';
+import { bookHref, notesHref, noteTargetHref } from './router';
 import { PostItCount } from './PostItCount';
 import { clipQuote } from '../notes/place';
 import type { Note } from '../notes/fold';
@@ -86,7 +86,7 @@ export default function CorkCard({
         <ul className="cork-postits">
           {notes.slice(0, 2).map((n) => (
             <li key={n.id}>
-              <a className={`cork-postit postit-${n.colour}`} href={`${bookHref(projectId, scene.id)}?${new URLSearchParams({ note: n.id }).toString()}`}>
+              <a className={`cork-postit postit-${n.colour}`} href={noteTargetHref(projectId, n) ?? bookHref(projectId, scene.id)}>
                 {clipQuote(n.text, 60)}
               </a>
             </li>

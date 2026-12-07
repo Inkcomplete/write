@@ -1245,6 +1245,7 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
 @media (forced-colors: active) {
   .postit, .postit-count, .postit-swatch, .cork-postit { border: 1px solid CanvasText; }
   .postit-resolved { border-style: dashed; }
+  .postit { background: Canvas; } /* opaque, so nothing shows through a post-it (final review M15) */
   .postit::after { background: linear-gradient(to top left, transparent 50%, CanvasText 50%); }
   .manuscript .postit-mark { background: none; text-decoration: underline 2px; }
 }
