@@ -40,14 +40,66 @@ beforeEach(() => useHistoryNotice.setState({ notice: null, dismissed: false }));
 afterEach(() => vi.restoreAllMocks());
 
 describe('the history database', () => {
-  it('is its own database at version 1 with the three tables', async () => {
+  it('is its own database at version 1 with the versions, their texts apart, and the two other tables', async () => {
     const { db } = fresh();
     await db.open();
     expect(db.verno).toBe(1);
-    expect(db.tables.map((t) => t.name).sort()).toEqual(['batches', 'trashed', 'versions']);
+    expect(db.tables.map((t) => t.name).sort()).toEqual(['batches', 'texts', 'trashed', 'versions']);
+    expect(db.texts.schema.primKey.name).toBe('id');
     expect(db.versions.schema.indexes.map((i) => i.name)).toEqual(expect.arrayContaining(['[projectId+itemId]', 'projectId']));
     expect(db.trashed.schema.primKey.name).toBe('[projectId+path]');
     expect(db.batches.schema.primKey.name).toBe('id');
+  });
+});
+
+describe('version texts are kept apart from the rows that list them', () => {
+  it('a version row holds no text; its text is under the same id', async () => {
+    const { history, db } = fresh();
+    const v = (await history.keep(P, PATH, scene('one'), 'writing', 'Low water', T0))!;
+    expect(await db.versions.get(v.id)).toEqual(v);
+    expect(await db.texts.get(v.id)).toEqual({ id: v.id, text: scene('one') });
+  });
+
+  it('listing, sizing, thinning and asking for the newest version never read a text', async () => {
+    const { history, db } = fresh();
+    for (let i = 0; i < 5; i++) await history.keep(P, PATH, scene(`version ${i}`), 'writing', 'Low water', at(-3 * DAY + i * MIN));
+    const reads = [
+      vi.spyOn(db.texts, 'get'),
+      vi.spyOn(db.texts, 'bulkGet'),
+      vi.spyOn(db.texts, 'toArray'),
+      vi.spyOn(db.texts, 'each'),
+      vi.spyOn(db.texts, 'where'),
+      vi.spyOn(db.texts, 'toCollection'),
+    ];
+    expect(await history.listVersions(P, ITEM)).toHaveLength(5);
+    expect((await history.historySize(P)).versions).toBe(5);
+    expect((await history.historySize(P, ITEM)).versions).toBe(5);
+    expect((await history.newestVersion(P, ITEM))!.at).toBe(at(-3 * DAY + 4 * MIN).toISOString());
+    expect((await history.thin(P, T0)).removed).toBe(4);
+    for (const read of reads) expect(read).not.toHaveBeenCalled();
+  });
+
+  it('thinning, clearing and deleting a book remove the texts with their versions', async () => {
+    const { history, db } = fresh();
+    for (let i = 0; i < 5; i++) await history.keep(P, PATH, scene(`version ${i}`), 'writing', 'Low water', at(-3 * DAY + i * MIN));
+    await history.keep(P, 'bible/entry0000001.md', 'entry', 'writing', 'Mara', T0);
+    const other = (await history.keep('other0book01', PATH, scene('other'), 'writing', 'Low water', T0))!;
+    await history.thin(P, T0);
+    expect(await db.texts.count()).toBe(3);
+    await history.clearHistory(P, ITEM);
+    expect(await db.texts.count()).toBe(2);
+    await history.keep(P, PATH, scene('again'), 'writing', 'Low water', T0);
+    await history.clearHistory(P);
+    expect((await db.texts.toArray()).map((t) => t.id)).toEqual([other.id]);
+    await history.deleteBook('other0book01');
+    expect(await db.texts.count()).toBe(0);
+  });
+
+  it('a version whose text is gone reads as gone', async () => {
+    const { history, db } = fresh();
+    const v = (await history.keep(P, PATH, scene('one'), 'writing', 'Low water', T0))!;
+    await db.texts.delete(v.id);
+    expect(await history.readVersion(v.id)).toBeNull();
   });
 });
 

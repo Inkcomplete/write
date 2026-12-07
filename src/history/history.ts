@@ -1,5 +1,5 @@
 import Dexie from 'dexie';
-import { HistoryDb, type KeepReason, type Version, type VersionRow } from './historyDb';
+import { HistoryDb, type KeepReason, type Version } from './historyDb';
 import { HISTORY_CAP_BYTES, toThin } from './policy';
 import { raiseHistoryNotice } from './notice';
 import { newId } from '../project/ids';
@@ -19,11 +19,6 @@ const HOUR = 60 * 60_000;
 /** The item a path's text belongs to (F7), or null for a file that has no history (notes, pictures, anything else). */
 function itemIdOf(path: string): string | null {
   return path === MANIFEST ? MANIFEST : (parsePath(path)?.id ?? null);
-}
-
-function withoutText(row: VersionRow): Version {
-  const { text: _text, ...version } = row;
-  return version;
 }
 
 const utf8Length = (text: string) => new TextEncoder().encode(text).length;
@@ -51,7 +46,7 @@ export class History {
   async keep(projectId: string, path: string, text: string, reason: KeepReason, title: string, now: Date = new Date()): Promise<Version | null> {
     const itemId = itemIdOf(path);
     if (itemId === null) return null;
-    const put = () => this.put({ projectId, itemId, path, text, reason, title }, now);
+    const put = () => this.put({ projectId, itemId, path, reason, title }, text, now);
     try {
       const version = await put();
       await this.thinIfDue(projectId, now);
@@ -76,29 +71,38 @@ export class History {
     }
   }
 
-  private async put(v: Pick<VersionRow, 'projectId' | 'itemId' | 'path' | 'text' | 'reason' | 'title'>, now: Date): Promise<Version> {
+  private async put(v: Pick<Version, 'projectId' | 'itemId' | 'path' | 'reason' | 'title'>, text: string, now: Date): Promise<Version> {
     const { db } = this;
-    return db.transaction('rw', db.versions, async () => {
+    return db.transaction('rw', [db.versions, db.texts], async () => {
       const newest = await this.newestRow(v.projectId, v.itemId);
-      if (newest && newest.text === v.text) return withoutText(newest);
+      const bytes = utf8Length(text);
+      // The one text read: the newest version's, and only when its size says it could be this text.
+      if (newest && newest.bytes === bytes && (await db.texts.get(newest.id))?.text === text) return newest;
       // Strictly after the newest, so that the order of an item's versions is the order they were kept.
       let at = now.toISOString();
       if (newest && newest.at >= at) at = new Date(Date.parse(newest.at) + 1).toISOString();
-      const row: VersionRow = {
+      const row: Version = {
         id: newId(),
         ...v,
         at,
-        words: v.itemId === MANIFEST ? 0 : countWords(parseSceneFile(v.text).body),
-        bytes: utf8Length(v.text),
+        words: v.itemId === MANIFEST ? 0 : countWords(parseSceneFile(text).body),
+        bytes,
         marked: false,
       };
       await db.versions.add(row);
-      return withoutText(row);
+      await db.texts.add({ id: row.id, text });
+      return row;
     });
   }
 
-  private newestRow(projectId: string, itemId: string): Promise<VersionRow | undefined> {
+  private newestRow(projectId: string, itemId: string): Promise<Version | undefined> {
     return this.itemVersions(projectId, itemId).last();
+  }
+
+  /** Deletes versions and their texts; call inside a transaction over both tables. */
+  private async remove(ids: string[]): Promise<void> {
+    await this.db.versions.bulkDelete(ids);
+    await this.db.texts.bulkDelete(ids);
   }
 
   private itemVersions(projectId: string, itemId: string) {
@@ -118,19 +122,22 @@ export class History {
 
   /** An item's newest version, or null: what the writing rule (T2) asks before each change of a text. */
   async newestVersion(projectId: string, itemId: string): Promise<Version | null> {
-    const row = await this.newestRow(projectId, itemId);
-    return row ? withoutText(row) : null;
+    return (await this.newestRow(projectId, itemId)) ?? null;
   }
 
   /** An item's versions, newest first, without their texts. */
   async listVersions(projectId: string, itemId: string): Promise<Version[]> {
-    return (await this.itemVersions(projectId, itemId).reverse().toArray()).map(withoutText);
+    return this.itemVersions(projectId, itemId).reverse().toArray();
   }
 
   /** A version with its text, or null when it is gone. */
   async readVersion(id: string): Promise<{ version: Version; text: string } | null> {
-    const row = await this.db.versions.get(id);
-    return row ? { version: withoutText(row), text: row.text } : null;
+    const { db } = this;
+    return db.transaction('r', [db.versions, db.texts], async () => {
+      const version = await db.versions.get(id);
+      const text = await db.texts.get(id);
+      return version && text ? { version, text: text.text } : null;
+    });
   }
 
   /** `Keep this version` / `Stop keeping`. An id that is gone is ignored. */
@@ -146,7 +153,7 @@ export class History {
   async thin(projectId: string, now: Date = new Date(), options: { refused?: boolean } = {}): Promise<{ removed: number }> {
     this.lastThin.set(projectId, now.getTime());
     const { db } = this;
-    const { removed, markedBytes } = await db.transaction('rw', db.versions, async () => {
+    const { removed, markedBytes } = await db.transaction('rw', [db.versions, db.texts], async () => {
       const rows = await db.versions.where('projectId').equals(projectId).toArray();
       let total = 0;
       let markedBytes = 0;
@@ -156,7 +163,7 @@ export class History {
       }
       const cap = options.refused ? Math.min(this.capBytes, Math.floor(total / 2)) : this.capBytes;
       const gone = toThin(rows, now, cap);
-      await db.versions.bulkDelete(gone);
+      await this.remove(gone);
       return { removed: gone.length, markedBytes };
     });
     if (markedBytes > this.capBytes) raiseHistoryNotice('cannot-keep');
@@ -170,11 +177,13 @@ export class History {
   async clearHistory(projectId: string, itemId?: string): Promise<void> {
     const { db } = this;
     if (itemId !== undefined) {
-      await db.versions.where('[projectId+itemId]').equals([projectId, itemId]).delete();
+      await db.transaction('rw', [db.versions, db.texts], async () => {
+        await this.remove(await db.versions.where('[projectId+itemId]').equals([projectId, itemId]).primaryKeys());
+      });
       return;
     }
-    await db.transaction('rw', [db.versions, db.batches], async () => {
-      await db.versions.where('projectId').equals(projectId).delete();
+    await db.transaction('rw', [db.versions, db.texts, db.batches], async () => {
+      await this.remove(await db.versions.where('projectId').equals(projectId).primaryKeys());
       await db.batches.where('projectId').equals(projectId).delete();
     });
   }
@@ -198,20 +207,20 @@ export class History {
    */
   async listRemoved(projectId: string, present: ReadonlySet<string>): Promise<Version[]> {
     const rows = await this.db.versions.where('[projectId+reason]').equals([projectId, 'remote-delete']).toArray();
-    const newest = new Map<string, VersionRow>();
+    const newest = new Map<string, Version>();
     for (const r of rows) {
       if (present.has(r.itemId)) continue;
       const seen = newest.get(r.itemId);
       if (!seen || r.at > seen.at) newest.set(r.itemId, r);
     }
-    return [...newest.values()].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).map(withoutText);
+    return [...newest.values()].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
   }
 
-  /** Every row of a deleted book, in all three tables. */
+  /** Every row of a deleted book, in every table. */
   async deleteBook(projectId: string): Promise<void> {
     const { db } = this;
-    await db.transaction('rw', [db.versions, db.trashed, db.batches], async () => {
-      await db.versions.where('projectId').equals(projectId).delete();
+    await db.transaction('rw', [db.versions, db.texts, db.trashed, db.batches], async () => {
+      await this.remove(await db.versions.where('projectId').equals(projectId).primaryKeys());
       await db.trashed.where('projectId').equals(projectId).delete();
       await db.batches.where('projectId').equals(projectId).delete();
     });

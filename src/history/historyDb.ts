@@ -7,8 +7,9 @@ import Dexie from 'dexie';
 // - the main database is not upgraded, so a tab still running an older build is not closed under
 //   the writer.
 // Nothing here is synced, zipped or sent anywhere: it is this device's alone (constraint 5).
-// All three tables are made at version 1, so the trash (T3, T4) and find and replace (T5) add no
-// version.
+// All the tables are made at version 1, so the trash (T3, T4) and find and replace (T5) add no
+// version. A version's text is in `texts` under the version's id, apart from the row that lists
+// it, so listing, sizing and thinning never read a text (F29).
 
 /** Why a version was kept (constraints, "Reasons"; `import` is for project.json only). */
 export type KeepReason = 'writing' | 'pull' | 'remote-delete' | 'conflict' | 'assistant' | 'restore' | 'replace' | 'import';
@@ -34,8 +35,9 @@ export interface Version {
   title: string;
 }
 
-/** A version with its text: the whole file as it was (front matter included, F14). */
-export interface VersionRow extends Version {
+/** A version's text, under the version's id: the whole file as it was (front matter included, F14). */
+export interface VersionText {
+  id: string;
   text: string;
 }
 
@@ -80,15 +82,17 @@ export interface BatchRow {
 }
 
 export class HistoryDb extends Dexie {
-  versions!: Dexie.Table<VersionRow, string>;
+  versions!: Dexie.Table<Version, string>;
+  texts!: Dexie.Table<VersionText, string>;
   trashed!: Dexie.Table<TrashedRow, [string, string]>;
   batches!: Dexie.Table<BatchRow, string>;
 
   constructor(name: string) {
     super(name);
     this.version(1).stores({
-      // [projectId+itemId+at] finds an item's newest version without reading the others' texts.
+      // [projectId+itemId+at] finds an item's newest version without reading the others.
       versions: 'id, projectId, [projectId+itemId], [projectId+itemId+at], [projectId+reason]',
+      texts: 'id',
       trashed: '[projectId+path], projectId',
       batches: 'id, projectId, [projectId+at]',
     });
