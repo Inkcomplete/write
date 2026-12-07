@@ -1,6 +1,7 @@
 // The scene card in place on the corkboard (owner, step 7): opening a card edits the same fields,
 // with the same component, as the Scene card panel on the Write page. A dialog on a desktop, a
-// full-screen sheet at phone width; `Open in Write` goes to the scene's text. The Book holds the
+// full-screen sheet at phone width; `Open in Write` goes to the scene's text. The heading and Close
+// stay at the top while the fields scroll under them. The Book holds the
 // scene's one draft, so the card is saved, journalled and synced exactly as from the Write page.
 import { useId } from 'react';
 import Modal from './Modal';
@@ -33,22 +34,22 @@ export default function CardDialog({
 }) {
   const titleId = useId();
   return (
-    <Modal labelledBy={titleId} onClose={onClose} className="dialog card-dialog" initialFocus="#card-title, #card-synopsis">
-      <div className="card-dialog-head">
+    <Modal labelledBy={titleId} onClose={onClose} className="dialog card-dialog scroll-dialog" initialFocus="#card-title, #card-synopsis">
+      <div className="dialog-head">
         <h2 id={titleId}>Scene card</h2>
         <a href={bookHref(projectId, sceneId)} onClick={onOpenWrite}>
           Open in Write
         </a>
-      </div>
-      {meta ? (
-        <SceneCard projectId={projectId} meta={meta} labels={labels} onChange={onChange} onManageLabels={onManageLabels} script={script} />
-      ) : (
-        <p className="muted">Opening…</p>
-      )}
-      <div className="dialog-actions">
-        <button type="button" onClick={onClose}>
+        <button type="button" className="dialog-close" onClick={onClose}>
           Close
         </button>
+      </div>
+      <div className="dialog-body">
+        {meta ? (
+          <SceneCard projectId={projectId} meta={meta} labels={labels} onChange={onChange} onManageLabels={onManageLabels} script={script} />
+        ) : (
+          <p className="muted">Opening…</p>
+        )}
       </div>
     </Modal>
   );

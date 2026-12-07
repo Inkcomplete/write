@@ -118,6 +118,34 @@ test('at 390 px the card is a full-screen sheet', async ({ page }) => {
   await expect(page.getByRole('dialog')).toBeHidden();
 });
 
+test('a card taller than the window scrolls inside itself; its heading and Close stay in sight at the top right', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await bookWithChapters(page);
+  await page.getByRole('button', { name: 'Mist', exact: true }).click();
+  const card = page.getByRole('dialog', { name: 'Scene card' });
+  const heading = card.getByRole('heading', { name: 'Scene card' });
+  const close = card.getByRole('button', { name: 'Close' });
+  await expect(close).toHaveCount(1);
+  await expect(close).toBeVisible();
+  const box = (await card.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(420);
+  // Top right: level with the heading, at the dialog's right edge.
+  const c = (await close.boundingBox())!;
+  const h = (await heading.boundingBox())!;
+  expect(c.y).toBeLessThan(h.y + h.height);
+  expect(box.x + box.width - (c.x + c.width)).toBeLessThan(40);
+  // The fields scroll; the heading and Close do not move.
+  await card.getByLabel('Synopsis').hover();
+  await page.mouse.wheel(0, 3000);
+  await expect.poll(() => card.locator('.dialog-body').evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await expect(heading).toBeInViewport({ ratio: 1 });
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await close.click();
+  await expect(card).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Mist', exact: true })).toBeFocused();
+});
+
 test('empty book, add scene, and no sideways scroll at 390 px', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto('./');

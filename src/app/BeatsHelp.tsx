@@ -1,7 +1,7 @@
 // About the beats (owner, step 7): an “i” in a ring beside the Beat template chooser on the plot
 // grid. It opens a dialog that says where each template comes from and what each beat is for: the
 // chosen template first, the others reachable in the same dialog. Escape closes it and focus goes
-// back to the button.
+// back to the button. The heading and Close stay at the top while the beats scroll under them.
 import { useId, useRef, useState } from 'react';
 import Modal from './Modal';
 import { BEAT_TEMPLATES, type BeatTemplate } from '../project/beats';
@@ -48,30 +48,32 @@ function BeatsDialog({ chosen, onClose }: { chosen: TemplateId | null; onClose()
   const template = BEAT_TEMPLATES.find((t) => t.id === shown)!;
   const notes = BEAT_NOTES[shown];
   return (
-    <Modal labelledBy={titleId} onClose={onClose} className="dialog beats-dialog" initialFocus="[aria-pressed='true']">
-      <h2 id={titleId}>About the beats</h2>
-      <div className="beats-choice" role="group" aria-label="Beat templates">
-        {order.map((t) => (
-          <button key={t.id} type="button" aria-pressed={t.id === shown} onClick={() => setShown(t.id)}>
-            {t.title}
-          </button>
-        ))}
-      </div>
-      <section className="beats-template" aria-label={template.title}>
-        <p className="beats-origin">{notes.origin}</p>
-        <dl className="beats-list">
-          {template.beats.map((b) => (
-            <div key={b.id}>
-              <dt>{b.title}</dt>
-              <dd>{notes.beats[b.id]}</dd>
-            </div>
-          ))}
-        </dl>
-      </section>
-      <div className="dialog-actions">
-        <button type="button" onClick={onClose}>
+    <Modal labelledBy={titleId} onClose={onClose} className="dialog beats-dialog scroll-dialog" initialFocus="[aria-pressed='true']">
+      <div className="dialog-head">
+        <h2 id={titleId}>About the beats</h2>
+        <button type="button" className="dialog-close" onClick={onClose}>
           Close
         </button>
+      </div>
+      <div className="dialog-body">
+        <div className="beats-choice" role="group" aria-label="Beat templates">
+          {order.map((t) => (
+            <button key={t.id} type="button" aria-pressed={t.id === shown} onClick={() => setShown(t.id)}>
+              {t.title}
+            </button>
+          ))}
+        </div>
+        <section className="beats-template" aria-label={template.title}>
+          <p className="beats-origin">{notes.origin}</p>
+          <dl className="beats-list">
+            {template.beats.map((b) => (
+              <div key={b.id}>
+                <dt>{b.title}</dt>
+                <dd>{notes.beats[b.id]}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
       </div>
     </Modal>
   );
