@@ -1534,4 +1534,5 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
 /* The home screen: a book with a cover shows it at the start of its row (F10, F34); others are unchanged. */
 .books li.has-cover { display: grid; grid-template-columns: 64px minmax(0, 1fr); grid-template-rows: auto 1fr; column-gap: 14px; row-gap: 12px; }
 .books li.has-cover .book-cover { grid-row: 1 / span 2; width: 64px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 4px; border: 1px solid var(--border); cursor: pointer; }
-.books li.has-cover > a, .books li.has-cover > button { grid-column: 2; }
+.books li.has-cover > a, .books li.has-cover > button { grid-column: 2; justify-self: start; }
+.books li.has-cover > button { align-self: end; }

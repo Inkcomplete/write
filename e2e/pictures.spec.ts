@@ -122,3 +122,39 @@ test('a picture pasted from a web page is never fetched and never becomes a pict
   await expect(page.locator('.manuscript img')).toHaveCount(0);
   expect(elsewhere).toEqual([]);
 });
+
+test('the Pictures page and the cover: from the left column, never the header; the cover reaches the home screen', async ({ page }) => {
+  await newBookWithScene(page, 'Covers');
+  // The header holds only the four tools, the save status and Settings.
+  await expect(page.getByRole('banner').getByRole('link', { name: /Pictures/ })).toHaveCount(0);
+  const binder = page.getByRole('navigation', { name: 'Binder' });
+  await binder.getByRole('link', { name: 'Pictures' }).click();
+  await expect(page).toHaveURL(/#\/p\/[^/]+\/pictures$/);
+  const main = page.locator('main.editor-pane');
+  await expect(main.getByRole('heading', { name: 'Pictures', level: 1 })).toBeVisible();
+  await expect(main.getByText('No pictures yet. Add cover art or pictures for your scenes.')).toBeVisible();
+
+  await main.getByLabel('Add pictures').setInputFiles(FIXTURE);
+  await expect(main.getByText('Needs a description')).toBeVisible();
+  await expect(main.getByText(/^1 picture · \d+ kB$/)).toBeVisible();
+  await expect(binder.getByRole('link', { name: 'Pictures (1)' })).toBeVisible();
+  // A small copy, made in the browser from the stored bytes.
+  const thumb = main.locator('.picture-tile img');
+  await expect(thumb).toHaveAttribute('src', /^blob:/);
+
+  await main.getByRole('button', { name: 'Actions for Picture with no description yet' }).click();
+  await main.getByRole('button', { name: 'Edit description' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit description' });
+  await dialog.getByLabel('Describe the picture').fill('A heron on the weir');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(main.getByRole('img', { name: 'A heron on the weir' })).toBeVisible();
+  await expect(main.getByText('Needs a description')).toHaveCount(0);
+
+  await main.getByRole('button', { name: 'Actions for A heron on the weir' }).click();
+  await main.getByRole('button', { name: 'Use as cover' }).click();
+  await expect(main.getByText('Cover', { exact: true })).toBeVisible();
+  await expect(binder.getByRole('button', { name: 'Cover of Covers. Change the cover' }).locator('img')).toHaveAttribute('src', /^blob:/);
+
+  await page.getByRole('link', { name: 'All books' }).click();
+  await expect(page.getByRole('img', { name: 'Covers' })).toHaveAttribute('src', /^blob:/);
+});
