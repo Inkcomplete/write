@@ -27,6 +27,17 @@ const COPY_IN: Record<ProviderId, string> = {
 const SAVE_FAILED = 'Could not save on this device. Your browser may be out of space or blocking storage.';
 const READ_FAILED = 'Could not read your books from this device.';
 
+/** A question mark in a circle, drawn here (no icon library); the word "Manual" beside it names the link. */
+function HelpIcon() {
+  return (
+    <svg className="help-icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false">
+      <circle cx="10" cy="10" r="8.25" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M7.6 7.7a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <circle cx="10" cy="14.6" r="1" fill="currentColor" />
+    </svg>
+  );
+}
+
 export default function ProjectList() {
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   /** The storage each linked book is kept in. */
@@ -117,13 +128,45 @@ export default function ProjectList() {
 
   return (
     <main className="home">
-      <div className="home-head">
-        <h1>
-          <BrandMark />
-          Inkcomplete
-        </h1>
-        <p>Every book starts unfinished.</p>
+      <div className="home-top">
+        <div className="home-head">
+          <h1>
+            <BrandMark />
+            Inkcomplete
+          </h1>
+          <p>Every book starts unfinished.</p>
+        </div>
+        <ExternalLink href={`${import.meta.env.BASE_URL}manual/`} className="home-manual">
+          <HelpIcon />
+          Manual
+        </ExternalLink>
       </div>
+      {/* The books come first; starting a new one comes after them (step 6b). */}
+      {projects && projects.length === 0 && <p className="muted">No books on this device yet.</p>}
+      {projects && projects.length > 0 && (
+        <ul className="books">
+          {projects.map((p) => (
+            <li key={p.id}>
+              <a href={bookHref(p.id)}>
+                <span className="book-name">{p.title}</span>
+                {p.kind === 'screenplay' && <span className="book-kind">Screenplay</span>}
+                <span className="book-date">Edited {new Date(p.updated).toLocaleDateString()}</span>
+              </a>
+              <button
+                type="button"
+                aria-label={`Delete ${p.title}`}
+                onClick={(e) => {
+                  trigger.current = e.currentTarget;
+                  setPending(p);
+                }}
+              >
+                Delete
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <h2 className="home-section">Start a new book</h2>
       <div className="home-panel">
         <form onSubmit={create} className="new-book" noValidate>
           <div className="field">
@@ -168,30 +211,6 @@ export default function ProjectList() {
           </p>
         )}
       </div>
-      {projects && projects.length === 0 && <p className="muted">No books on this device yet.</p>}
-      {projects && projects.length > 0 && (
-        <ul className="books">
-          {projects.map((p) => (
-            <li key={p.id}>
-              <a href={bookHref(p.id)}>
-                <span className="book-name">{p.title}</span>
-                {p.kind === 'screenplay' && <span className="book-kind">Screenplay</span>}
-                <span className="book-date">Edited {new Date(p.updated).toLocaleDateString()}</span>
-              </a>
-              <button
-                type="button"
-                aria-label={`Delete ${p.title}`}
-                onClick={(e) => {
-                  trigger.current = e.currentTarget;
-                  setPending(p);
-                }}
-              >
-                Delete
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
       {pending && (
         <ConfirmDialog
           text={
@@ -213,7 +232,7 @@ export default function ProjectList() {
           <br />
           Claude built most of this... Claude built himself in too. If you don't write, Claude might.
         </span>
-        <ExternalLink href={`${import.meta.env.BASE_URL}manual/`}>Manual</ExternalLink>
+        <ExternalLink href={`${import.meta.env.BASE_URL}privacy.html`}>Privacy</ExternalLink>
       </footer>
     </main>
   );
