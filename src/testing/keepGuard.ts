@@ -32,8 +32,14 @@ const bodyOf = (text: string) => parseSceneFile(text).body;
 /** The clock the store reads (`new Date()`): a test that moves `Date.now` alone does not move it. */
 const clock = () => new Date().getTime();
 const itemOf = (path: string) => BOOK_FILE.exec(path)?.[2] ?? null;
+/** The device a history database belongs to: the store names it `<book database>-history`. */
+const deviceOfHistory = (db: Dexie) => db.name.replace(/-history$/, '');
 
-/** Bodies held by versions, per `<book>/<item>`, with when each was kept (ms; the newest keep of that body). */
+/**
+ * Bodies held by versions, per `<device>/<book>/<item>`, with when each was kept (ms; the newest
+ * keep of that body). The device is the name of the book database: two stores holding the same
+ * book in one test are two devices, and a version on one says nothing about the other (T2 review I1).
+ */
 const kept = new Map<string, Map<string, number>>();
 /** Which kept body a version's text row holds, so a thinned or cleared version stops counting. */
 const keptById = new Map<string, { key: string; body: string }>();
@@ -69,7 +75,7 @@ function watchBook(db: Dexie): void {
     if (item === null || typeof next.text !== 'string') return;
     const body = bodyOf(row.text);
     if (body === bodyOf(next.text) || body.trim() === '') return;
-    const versions = kept.get(`${row.projectId}/${item}`);
+    const versions = kept.get(`${db.name}/${row.projectId}/${item}`);
     if (versions?.has(body)) return;
     // The writer's own write, within ten minutes of a version of the item (F2).
     // (A version stamped by a clock that was ahead says nothing: only times up to now count.)
@@ -85,7 +91,7 @@ function watchBook(db: Dexie): void {
     const item = itemOf(row.path);
     if (item === null) return;
     const body = bodyOf(row.text);
-    if (body.trim() === '' || kept.get(`${row.projectId}/${item}`)?.has(body)) return;
+    if (body.trim() === '' || kept.get(`${db.name}/${row.projectId}/${item}`)?.has(body)) return;
     // Moved to the trash: trash/<id> holds the file's text (F13).
     if (!row.path.startsWith('trash/') && ['md', 'fountain'].some((ext) => mirror.get(`${row.projectId}/trash/${item}.${ext}`) === row.text)) return;
     found.push({ db, projectId: row.projectId, path: row.path, what: 'deleted', body });
@@ -104,16 +110,17 @@ interface TextRowLike {
 
 function watchHistory(db: Dexie): void {
   const texts = db.table<TextRowLike>('texts');
+  const device = deviceOfHistory(db);
   texts.hook('creating', (_key, row) => {
-    const key = `${row.projectId}/${row.itemId}`;
+    const key = `${device}/${row.projectId}/${row.itemId}`;
     const body = bodyOf(row.text);
     let versions = kept.get(key);
     if (!versions) kept.set(key, (versions = new Map()));
     versions.set(body, clock());
-    keptById.set(row.id, { key, body });
+    keptById.set(`${device}/${row.id}`, { key, body });
   });
   texts.hook('deleting', (key) => {
-    const id = String(key);
+    const id = `${device}/${String(key)}`;
     const was = keptById.get(id);
     if (!was) return;
     keptById.delete(id);

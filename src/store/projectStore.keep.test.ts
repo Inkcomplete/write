@@ -646,6 +646,28 @@ describe('the guard itself', () => {
     expect(takeUnkept()).toHaveLength(1);
   });
 
+  it('a version kept on one device does not stand for a keep on another device holding the same book (T2 review I1)', async () => {
+    const A = await book();
+    const B = new ProjectStore(`keep-${Date.now()}-${n++}`);
+    await B.open();
+    const r = (await A.row())!;
+    // The same book and file on B, as a download would leave it: clean.
+    await B.db.projects.put({ id: A.id, title: 'The Salt Road', kind: 'novel', updated: '' });
+    await B.db.files.put({ ...r, dirty: false, remoteRev: 'r1' });
+    await A.store.history.keep(A.id, A.path, r.text, 'pull', 'Low water');
+    await B.db.files.put({ ...r, text: serializeSceneFile(A.s, 'Pulled over it on B.'), dirty: false, remoteRev: 'r2' });
+    expect(takeUnkept()).toEqual([{ projectId: A.id, path: A.path, what: 'replaced', body: 'The river dropped.' }]);
+    // Nor does A's version open B's ten minutes of writing.
+    const second = (await B.db.files.get([A.id, A.path]))!;
+    await B.db.files.put({ ...second, text: serializeSceneFile(A.s, 'Typed on B.'), dirty: true });
+    expect(takeUnkept()).toHaveLength(1);
+    // B's own version does.
+    await B.history.keep(A.id, A.path, serializeSceneFile(A.s, 'Typed on B.'), 'pull', 'Low water');
+    const third = (await B.db.files.get([A.id, A.path]))!;
+    await B.db.files.put({ ...third, text: serializeSceneFile(A.s, 'Pulled again.'), dirty: false });
+    expect(takeUnkept()).toEqual([]);
+  });
+
   it('allows a card change, a move to the trash, a note file and a deleted book', async () => {
     const { store, id, s, row } = await book();
     const r = (await row())!;

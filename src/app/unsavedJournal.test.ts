@@ -13,6 +13,7 @@ import {
   recoverUnsaved,
 } from './unsavedJournal';
 import { ProjectStore } from '../store/projectStore';
+import { takeUnkept } from '../testing/keepGuard';
 import { setBookLocks } from './bookLock';
 import { memoryLocks } from './testing';
 import type { BibleMeta, SceneMeta } from '../project/types';
@@ -65,6 +66,7 @@ describe('unsaved journal: labels and the complete mark', () => {
     const { id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited, extra } = { ...record.meta };
     const front = { ...extra, id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited };
     await store.writeRawFile(pid, `manuscript/${meta.id}.md`, `---\n${stringify(front)}---\n${record.body}`);
+    takeUnkept(); // the older app's own write, made here by hand: it keeps no version
     const { meta: read, body } = await store.readScene(pid, meta.id);
     expect(body).toBe('Typed in the new version.');
     expect(read.labels).toEqual(['rework']);
@@ -102,6 +104,7 @@ describe('unsaved journal: note pages', () => {
     const { id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited, extra } = { ...record.meta };
     const front = { ...extra, id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited };
     await store.writeRawFile(pid, `manuscript/${meta.id}.md`, `---\n${stringify(front)}---\n${record.body}`);
+    takeUnkept(); // the older app's own write, made here by hand: it keeps no version
     const read = await store.readScene(pid, meta.id);
     expect(read.body).toBe('Typed in the new version.');
     expect(read.meta.page).toBe('note');
