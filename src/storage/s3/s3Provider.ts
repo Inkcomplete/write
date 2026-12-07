@@ -94,7 +94,7 @@ export class OtherBucketError extends S3Error {
         : where.prefix !== undefined
           ? `another folder (${bucket} / ${where.prefix || 'the bucket’s top level'})`
           : `another bucket (${bucket})`;
-    this.message = `This book is kept in ${place}. Connect that storage again, or stop syncing. Your copy on this device is safe.`;
+    this.message = `This book is kept in ${place}. To keep saving there, remove the storage keys in Settings and enter that storage’s keys, or stop syncing. Your copy on this device is safe.`;
   }
 }
 

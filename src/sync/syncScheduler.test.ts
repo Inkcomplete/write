@@ -346,7 +346,7 @@ describe('status', () => {
       [new S3Error(403, 'SignatureDoesNotMatch'), 'The storage refused these keys. Enter them again. Your copy on this device is safe.'],
       [
         new OtherBucketError('my-old-bucket'),
-        'This book is kept in another bucket (my-old-bucket). Connect that storage again, or stop syncing. Your copy on this device is safe.',
+        'This book is kept in another bucket (my-old-bucket). To keep saving there, remove the storage keys in Settings and enter that storage’s keys, or stop syncing. Your copy on this device is safe.',
       ],
     ] as const) {
       provider.failNext(refusal);

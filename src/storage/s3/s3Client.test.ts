@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   S3Error,
+  UnreadableListingError,
   S3_TEXT,
   bareEtag,
   createS3Client,
@@ -650,6 +651,8 @@ describe('what Connect says', () => {
     );
     expect(explainConnectFailure(new OfflineError('x'), false)).toBe('You seem to be offline. Try again when you are back online.');
     expect(explainConnectFailure(new S3Error(200, 'EtagHidden'), true)).toBe(S3_TEXT.etagHidden);
+    // A page that is not a listing (a captive portal, a proxy) is not a CORS problem (5-7 review M3).
+    expect(explainConnectFailure(new UnreadableListingError(), true)).toBe(S3_TEXT.unreadableListing);
     expect(explainConnectFailure(new Error('x'), true)).toBe('The storage refused the request. Try again later.');
   });
 

@@ -376,11 +376,11 @@ describe('S3Provider', () => {
     const { fake, provider, project } = await connected();
     const before = fake.requests.length;
     const cases: [Partial<S3BookRef>, string][] = [
-      [{ bucket: 'old-bucket' }, 'This book is kept in another bucket (old-bucket). Connect that storage again, or stop syncing. Your copy on this device is safe.'],
+      [{ bucket: 'old-bucket' }, 'This book is kept in another bucket (old-bucket). To keep saving there, remove the storage keys in Settings and enter that storage’s keys, or stop syncing. Your copy on this device is safe.'],
       // Same bucket name, so the bucket alone would name the connected one (review M9): the folder, or the address, is named too.
-      [{ prefix: 'books' }, `This book is kept in another folder (${project.bucket} / books). Connect that storage again, or stop syncing. Your copy on this device is safe.`],
-      [{ prefix: '' }, `This book is kept in another folder (${project.bucket} / the bucket’s top level). Connect that storage again, or stop syncing. Your copy on this device is safe.`],
-      [{ endpoint: 'https://s3.example.org' }, `This book is kept in another storage (s3.example.org / ${project.bucket}). Connect that storage again, or stop syncing. Your copy on this device is safe.`],
+      [{ prefix: 'books' }, `This book is kept in another folder (${project.bucket} / books). To keep saving there, remove the storage keys in Settings and enter that storage’s keys, or stop syncing. Your copy on this device is safe.`],
+      [{ prefix: '' }, `This book is kept in another folder (${project.bucket} / the bucket’s top level). To keep saving there, remove the storage keys in Settings and enter that storage’s keys, or stop syncing. Your copy on this device is safe.`],
+      [{ endpoint: 'https://s3.example.org' }, `This book is kept in another storage (s3.example.org / ${project.bucket}). To keep saving there, remove the storage keys in Settings and enter that storage’s keys, or stop syncing. Your copy on this device is safe.`],
     ];
     for (const [other, sentence] of cases) {
       const ref = { ...project, ...other };

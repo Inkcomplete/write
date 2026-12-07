@@ -690,7 +690,7 @@ A note page is kept in the zip export and synced to your storage like a scene. I
 | "This storage does not keep a steady version mark on files, so Inkcomplete cannot sync with it safely." | That storage gives one file different version marks. Use another storage. Nothing was stored. |
 | "The storage refused the request. Try again later." | Your S3 storage said no for another reason. Try again later. If it keeps happening, open an issue (below), without your keys. |
 | "The storage keeps sending a listing that cannot be read." | Something between you and your bucket, such as a Wi-Fi sign-in page or a proxy, answers in its place. Your copy on this device is safe. Sign in to the network, or try another one. |
-| "This book is kept in another bucket (…). Connect that storage again, or stop syncing. Your copy on this device is safe." (or "another folder" or "another storage") | This device is now connected to a different bucket, folder or address than the one the book was saved to. Connect the book's own storage again, or choose **Stop syncing** and link the book to the storage you use now (section 36). |
+| "This book is kept in another bucket (…). To keep saving there, remove the storage keys in Settings and enter that storage’s keys, or stop syncing. Your copy on this device is safe." (or "another folder" or "another storage") | This device is now connected to a different bucket, folder or address than the one the book was saved to. In **Settings**, choose **Remove these keys**, then **Enter the keys** of the book's own storage (section 36); or choose **Stop syncing** and link the book to the storage you use now. |
 | "Your S3 storage did not let Inkcomplete keep settings there, so they stay on this device." in **Settings** | The access key may not write in the folder's `.inkcomplete` part. Check the policy in the setup guide. Your books still sync. |
 | "This book is kept in a storage this version of Inkcomplete does not know. Reload the page to update." | The book was linked by a newer Inkcomplete. Reload the page to get the newest version. Nothing is sent or lost meanwhile (section 31). |
 | "Could not save the keys on this device." | The browser refused to store your storage keys. Check that you are not in a private window and that the device has space, then connect again. |
@@ -964,7 +964,7 @@ When it works, the screen says "Connected to *your bucket*." and saves the book 
 
 Neither button changes anything in your bucket. To withdraw access for good, delete or deactivate the access key at your provider.
 
-**One bucket per device.** A device is connected to one bucket, folder and address at a time. A book saved to another one says "This book is kept in another bucket (…). Connect that storage again, or stop syncing. Your copy on this device is safe."
+**One bucket per device.** A device is connected to one bucket, folder and address at a time. A book saved to another one says "This book is kept in another bucket (…). To keep saving there, remove the storage keys in Settings and enter that storage’s keys, or stop syncing. Your copy on this device is safe."
 
 **What is in your bucket.** Inside your folder, each book has its own folder, named after its title when it was first saved there, holding the same plain files as a zip export (section 7). Your folder also holds `.inkcomplete/settings.json`, your settings, so they follow you to your other devices, and, if you have saved a Claude API key, `.inkcomplete/vault.json`, that key in encrypted form (section 17). Anyone who can read the bucket can read your books and download the encrypted key file; the key cannot be opened without its passphrase. Your storage keys are never in the bucket.
 
@@ -988,7 +988,7 @@ A novel's **Export** menu has three items: **Word document (.docx)**, **Markdown
 
 Your latest typing is saved first, so the file has what is on screen. Exporting changes nothing in the book and sends nothing anywhere: the file is made in your browser. If there is nothing to put in the file, the dialog says "There is nothing to export yet." and makes no file.
 
-**What the file holds.** Your scenes' text in the order of the binder, with bold and italic, and the names of your chapters and sections as headings. A scene with no text is left out.
+**What the file holds.** Your scenes' text in the order of the binder, with bold and italic, and the names of your chapters and sections as headings. A scene with no text is left out. A scene outside any chapter is printed where it stands in the binder: after a chapter, it reads as part of that chapter, and a file imported again puts it there.
 
 **What it never holds.** Note pages, your notes (the post-its), Claude's notes, the story bible, scenes in the trash, the scene card (synopsis, status, labels, POV, place, facts), the plot grid, your settings and any key.
 

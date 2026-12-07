@@ -4,7 +4,7 @@ import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addScene, freshStore, openApp } from './testing';
 import { bookHref } from './router';
-import { checkS3Fields, defaultPathStyle, S3_FORM_TEXT, S3_GUIDE_URL, UNLOCK_TEXT, type S3Fields } from './S3Form';
+import { checkS3Fields, defaultPathStyle, pathStyleForcedBy, S3_FORM_TEXT, S3_GUIDE_URL, UNLOCK_TEXT, type S3Fields } from './S3Form';
 import { STORAGE_KEYS_TEXT } from './StorageKeysSection';
 import { S3_NOT_ANSWERING_TEXT } from './StorageView';
 import { S3_TEXT } from '../storage/s3/s3Client';
@@ -157,6 +157,28 @@ describe('checkS3Fields', () => {
     for (const endpoint of ['https://S3.Example.test/', 'https://s3.example.test:443', 'https://s3.example.test.']) {
       expect(checkS3Fields({ ...base, endpoint }), endpoint).toMatchObject({ config: { endpoint: 'https://s3.example.test' } });
     }
+  });
+
+  it('an address that starts with https:// but cannot be read gets the address sentence, not the https one (5-7 review M2)', () => {
+    for (const endpoint of ['https://s3.example.com:99999', 'https://s3.exa mple.com']) {
+      expect(problem({ endpoint }), endpoint).toBe('That address is not a storage address. It should look like https://s3.example.com.');
+    }
+  });
+
+  it('a space in the secret marks the secret, not the access key ID (5-7 review M5)', () => {
+    const at = (over: Partial<S3Fields>) => {
+      const r = checkS3Fields({ ...base, ...over });
+      return 'field' in r ? r.field : null;
+    };
+    expect(at({ secretAccessKey: 'abc def' })).toBe('secretAccessKey');
+    expect(at({ accessKeyId: 'AKID EXAMPLE' })).toBe('accessKeyId');
+  });
+
+  it('an IP address forces path-style, like a bucket name with a dot (5-7 review M1)', () => {
+    expect(pathStyleForcedBy('https://10.0.0.5', 'my-bucket')).toBe(S3_FORM_TEXT.pathStyleForcedIp);
+    expect(pathStyleForcedBy('http://[::1]:9000', 'my-bucket')).toBe(S3_FORM_TEXT.pathStyleForcedIp);
+    expect(pathStyleForcedBy('https://s3.example.com', 'my.bucket')).toBe(S3_FORM_TEXT.pathStyleForced);
+    expect(pathStyleForcedBy('https://s3.example.com', 'my-bucket')).toBeNull();
   });
 
   it('every field must be filled in', () => {

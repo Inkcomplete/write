@@ -133,6 +133,8 @@ export class UnreadableListingError extends OfflineError {
 /** What Connect tells the writer when connecting failed; `online` is navigator.onLine. */
 export function explainConnectFailure(error: unknown, online: boolean): string {
   if (error instanceof S3Error) return error.message;
+  // An answer that is not a listing (a captive portal, a proxy page) is not a CORS problem.
+  if (error instanceof UnreadableListingError) return S3_TEXT.unreadableListing;
   if (error instanceof OfflineError) return online ? S3_TEXT.notAnswering : S3_TEXT.offline;
   return S3_TEXT.refused;
 }
@@ -288,7 +290,7 @@ export function normaliseEndpoint(typed: string): string {
 }
 
 /** An IP address has no sub-domains, so a bucket can only be reached by path there (review M-P1-d). */
-function isIpHost(hostname: string): boolean {
+export function isIpHost(hostname: string): boolean {
   return hostname.startsWith('[') || /^\d+\.\d+\.\d+\.\d+$/.test(hostname);
 }
 

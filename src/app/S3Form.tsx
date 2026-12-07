@@ -13,7 +13,7 @@ import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import Modal from './Modal';
 import { SecretField } from './UnlockDialog';
 import { passphraseProblem } from './ApiKeySection';
-import { S3Error, S3_TEXT, createS3Client, explainConnectFailure, normaliseEndpoint, probeRefusal, type S3Config } from '../storage/s3/s3Client';
+import { S3Error, S3_TEXT, createS3Client, explainConnectFailure, isIpHost, normaliseEndpoint, probeRefusal, type S3Config } from '../storage/s3/s3Client';
 import {
   NoStorageKeysError,
   StorageKeysChangedError,
@@ -37,6 +37,7 @@ export const S3_FORM_TEXT = {
   regionHelp: 'Use “auto” for Cloudflare R2.',
   pathStyleHelp: 'Needed for MinIO and most self-hosted storage.',
   pathStyleForced: 'A bucket name with a dot needs path-style addresses.',
+  pathStyleForcedIp: 'An address that is an IP address needs path-style addresses.',
   keysNote: 'Your keys are encrypted on this device before they are stored, and are sent only to the storage address above.',
   passphraseNote: 'Use at least 12 characters. If you forget the passphrase, remove the keys in Settings and enter them again.',
   guide: 'How to set up a bucket',
@@ -80,6 +81,19 @@ const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
 const BUCKET_RE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
 
 /** Path-style unless the address is Amazon's own (ruling F41). */
+/**
+ * Why path-style addresses must be used, or null when the writer may choose: a bucket name with a
+ * dot, or an address that is an IP address (the client uses path style for both, review M1).
+ */
+export function pathStyleForcedBy(endpoint: string, bucket: string): string | null {
+  try {
+    if (isIpHost(new URL(endpoint.trim()).hostname)) return S3_FORM_TEXT.pathStyleForcedIp;
+  } catch {
+    // not an address yet
+  }
+  return bucket.includes('.') ? S3_FORM_TEXT.pathStyleForced : null;
+}
+
 export function defaultPathStyle(endpoint: string): boolean {
   try {
     return !new URL(endpoint.trim()).hostname.toLowerCase().endsWith('.amazonaws.com');
@@ -109,7 +123,8 @@ export function checkS3Fields(
   try {
     url = new URL(endpoint);
   } catch {
-    return { problem: S3_TEXT.httpsOnly, field: 'endpoint' };
+    // Text that starts as an https address but cannot be read is not an https problem (review M2).
+    return { problem: /^https:\/\//i.test(endpoint) ? S3_TEXT.badAddress : S3_TEXT.httpsOnly, field: 'endpoint' };
   }
   const local = url.protocol === 'http:' && LOOPBACK.includes(url.hostname);
   if ((url.protocol !== 'https:' && !local) || !/^https?:\/\//i.test(endpoint)) return { problem: S3_TEXT.httpsOnly, field: 'endpoint' };
@@ -129,7 +144,8 @@ export function checkS3Fields(
   if (segments.some((s) => s === '' || s === '.' || s === '..') || /[\u0000-\u001f\u007f\\]/.test(folder)) {
     return { problem: S3_FORM_TEXT.badFolder, field: 'folder' };
   }
-  if (/\s/.test(accessKeyId) || /\s/.test(secretAccessKey)) return { problem: S3_FORM_TEXT.spaceInKeys, field: 'accessKeyId' };
+  if (/\s/.test(accessKeyId)) return { problem: S3_FORM_TEXT.spaceInKeys, field: 'accessKeyId' };
+  if (/\s/.test(secretAccessKey)) return { problem: S3_FORM_TEXT.spaceInKeys, field: 'secretAccessKey' };
   return {
     config: {
       endpoint: normal,
@@ -287,7 +303,8 @@ export function S3ConnectDialog({ onConnected, onCancel }: { onConnected(bucket:
       open.current = false;
     };
   }, []);
-  const dotted = bucket.includes('.');
+  const forcedBy = pathStyleForcedBy(endpoint, bucket);
+  const dotted = forcedBy !== null;
 
   const clearSecrets = () => {
     for (const r of [secretField, passField, againField]) if (r.current) r.current.value = '';
@@ -398,7 +415,7 @@ export function S3ConnectDialog({ onConnected, onCancel }: { onConnected(bucket:
             Use path-style addresses
           </label>
           <p id="s3-path-style-help" className="field-help">
-            {dotted ? S3_FORM_TEXT.pathStyleForced : S3_FORM_TEXT.pathStyleHelp}
+            {forcedBy ?? S3_FORM_TEXT.pathStyleHelp}
           </p>
         </div>
         <TextField id="s3-access-key-id" label="Access key ID" value={accessKeyId} invalid={invalid('accessKeyId')} inputRef={fieldRefs.accessKeyId} onChange={setAccessKeyId} {...common} />

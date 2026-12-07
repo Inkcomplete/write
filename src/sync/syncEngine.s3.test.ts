@@ -122,7 +122,7 @@ describe('the sync engine over S3 storage', () => {
     await A.store.setBinding(id, A.provider.id, { ...ref, bucket: 'my-old-bucket' });
     const before = fake.requests.length;
     await expect(syncOnce(A.store, A.provider, id)).rejects.toThrow(
-      'This book is kept in another bucket (my-old-bucket). Connect that storage again, or stop syncing. Your copy on this device is safe.',
+      'This book is kept in another bucket (my-old-bucket). To keep saving there, remove the storage keys in Settings and enter that storage’s keys, or stop syncing. Your copy on this device is safe.',
     );
     expect(fake.requests.length).toBe(before);
   });
