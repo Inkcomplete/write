@@ -505,7 +505,6 @@ export class GDriveProvider implements StorageProvider {
     });
   }
 
-  /** Moves the file to the Drive trash (recoverable there), after the same check as write. */
   /** Not yet (step 7, Task 2b): refused before any request. */
   async readBytes(_project: ProjectRef, path: string): Promise<{ bytes: Uint8Array; revision: string }> {
     throw new Error(`Google Drive does not carry picture files yet: ${JSON.stringify(path)}`);
@@ -516,6 +515,7 @@ export class GDriveProvider implements StorageProvider {
     throw new Error(`Google Drive does not carry picture files yet: ${JSON.stringify(path)}`);
   }
 
+  /** Moves the file to the Drive trash (recoverable there), after the same check as write. */
   async remove(project: ProjectRef, path: string, ifRevision: string): Promise<void> {
     const { dir, name } = parsePath(path, this.folders);
     return this.retrying(project.id, async (op) => {

@@ -314,7 +314,6 @@ export class OneDriveProvider implements StorageProvider {
     });
   }
 
-  /** Deletes with If-Match (OneDrive keeps it in its recycle bin). A missing path succeeds. */
   /** Not yet (step 7, Task 2b): refused before any request. */
   async readBytes(_project: ProjectRef, path: string): Promise<{ bytes: Uint8Array; revision: string }> {
     throw new Error(`OneDrive does not carry picture files yet: ${JSON.stringify(path)}`);
@@ -325,6 +324,7 @@ export class OneDriveProvider implements StorageProvider {
     throw new Error(`OneDrive does not carry picture files yet: ${JSON.stringify(path)}`);
   }
 
+  /** Deletes with If-Match (OneDrive keeps it in its recycle bin). A missing path succeeds. */
   async remove(project: ProjectRef, path: string, ifRevision: string): Promise<void> {
     parsePath(path, this.bookFolders);
     return this.retrying(async () => {
