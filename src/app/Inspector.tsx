@@ -14,7 +14,7 @@ export const STATUS_LABELS: Record<SceneStatus, string> = {
   final: 'Final',
 };
 
-type CardChange = Partial<
+export type CardChange = Partial<
   Pick<SceneMeta, 'title' | 'synopsis' | 'status' | 'pov' | 'place' | 'wordTarget' | 'facts' | 'factsEdited' | 'labels' | 'done'>
 >;
 type FactsChange = Pick<SceneMeta, 'facts' | 'factsEdited'>;
@@ -263,8 +263,8 @@ function NoteCard({
   );
 }
 
-/** The scene card for the open scene; every change is reported straight away. */
-function SceneCard({
+/** The scene card for the open scene; every change is reported straight away. Also the corkboard's card dialog. */
+export function SceneCard({
   projectId,
   meta,
   labels,

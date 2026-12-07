@@ -393,15 +393,17 @@ export interface FakeDrive {
   issueToken(): string;
   /** A GoogleAuth stand-in that caches one token until invalidate(). */
   auth(): FakeDriveAuth & { interactiveCalls: number; invalidations: number };
-  /** Test setup: put a file straight into the store. */
+  /** Test setup: put a file straight into the store (`content`: its text, or its bytes as they are). */
   addFile(
     file: Partial<FakeDriveFile> & { name: string; parents: string[] },
-    text?: string,
+    content?: string | Uint8Array,
   ): FakeDriveFile;
   /** Test setup: change a file's content as another app would. */
   setContent(id: string, text: string): void;
   isTrashed(file: FakeDriveFile): boolean;
   textOf(id: string): string;
+  /** A file's bytes exactly as stored (a copy). */
+  bytesOf(id: string): Uint8Array;
 }
 
 export function fakeDrive(): FakeDrive {
@@ -459,14 +461,14 @@ export function fakeDrive(): FakeDrive {
 
   function addFile(
     partial: Partial<FakeDriveFile> & { name: string; parents: string[] },
-    text?: string,
+    content?: string | Uint8Array,
   ): FakeDriveFile {
     const time = now();
     const isFolder = partial.mimeType === FOLDER_MIME;
     const file: FakeDriveFile = {
       id: partial.id ?? newId(),
       mimeType: 'text/markdown',
-      content: isFolder ? null : encoder.encode(text ?? ''),
+      content: isFolder ? null : typeof content === 'string' || content === undefined ? encoder.encode(content ?? '') : content.slice(),
       headRevisionId: isFolder ? null : newRev(),
       modifiedTime: time,
       createdTime: time,
@@ -757,8 +759,8 @@ export function fakeDrive(): FakeDrive {
       if (url.searchParams.get('uploadType') !== 'media') bad('uploadType must be media');
       checkContentType(
         request,
-        /^(text\/markdown|text\/plain|application\/json); charset=UTF-8$/i,
-        'text/markdown, text/plain or application/json with charset',
+        /^((text\/markdown|text\/plain|application\/json); charset=UTF-8|image\/jpeg|image\/png)$/i,
+        'text/markdown, text/plain or application/json with charset, or image/jpeg or image/png',
       );
       const file = getFile(uploadId);
       checkAppData(inAppData(file));
@@ -868,6 +870,11 @@ export function fakeDrive(): FakeDrive {
       const content = getFile(id).content;
       if (!content) throw new Error('No content');
       return decoder.decode(content);
+    },
+    bytesOf(id) {
+      const content = getFile(id).content;
+      if (!content) throw new Error('No content');
+      return content.slice();
     },
   };
   return drive;

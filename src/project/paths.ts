@@ -5,6 +5,9 @@
 // the file that exists (preflight F12), so a scene keeps the extension it was made with.
 // A note event (step 5b) is notes/<id>.md: never a scene, entry or trash file (parsePath and
 // splitBookPath return null for it), built and read only by notePath, isNotePath and noteIdOf.
+// A picture (step 7, preflight F7) is images/<id>.<jpg|png>, and in the trash trash/<id>.<jpg|png>:
+// never a text file (parsePath, splitBookPath and isNotePath say no to it), built and read only by
+// picturePath, pictureTrashPath, isPicturePath and pictureExtOf.
 import type { ProjectKind } from './types';
 
 export type SceneExt = 'md' | 'fountain';
@@ -21,12 +24,22 @@ export const BOOK_FOLDERS: readonly BookArea[] = ['manuscript', 'bible', 'trash'
 /** The folder of note event files (step 5b): notes/<id>.md, written once, never changed by the app. */
 export const NOTE_FOLDER = 'notes';
 
-/** The folders a storage provider lists and syncs: the book folders and notes. */
-export const SYNCED_FOLDERS: readonly string[] = [...BOOK_FOLDERS, NOTE_FOLDER];
+/** The folder of picture files (step 7): images/<id>.<jpg|png>, written once, never changed by the app. */
+export const PICTURE_FOLDER = 'images';
+
+/** The two stored picture formats (preflight F9): JPEG and PNG, nothing else. */
+export type PictureExt = 'jpg' | 'png';
+
+/** The folders a storage provider lists and syncs: the book folders, notes and pictures. */
+export const SYNCED_FOLDERS: readonly string[] = [...BOOK_FOLDERS, NOTE_FOLDER, PICTURE_FOLDER];
 
 const PATH_RE = /^(manuscript|bible|trash)\/([^/]+)\.(md|fountain)$/;
 const NOTE_RE = /^notes\/([^/.~#][^/]*)\.md$/;
 const EXT_RE = /\.(md|fountain)$/;
+/** The binding grammar (constraints.md, F7): `<id>` is exactly 12 characters a-z or 0-9; `<ext>` is jpg or png. */
+const PICTURE_RE = /^(images|trash)\/[a-z0-9]{12}\.(jpg|png)$/;
+/** A picture's path in images/ as a regular expression source, capturing its id and extension (for the picture line, src/project/pictures.ts). */
+export const IMAGES_PATH_PATTERN = `${PICTURE_FOLDER}/([a-z0-9]{12})\\.(jpg|png)`;
 
 /** The extension of the scenes a new file of this kind of book gets. */
 export function sceneExt(kind: ProjectKind): SceneExt {
@@ -109,6 +122,43 @@ export function isNotePath(path: string): boolean {
  */
 export function inNoteFolder(path: string): boolean {
   return path.startsWith(`${NOTE_FOLDER}/`);
+}
+
+/** The text file inside a Markdown export's zip (a book with pictures, G8): `book.md` beside images/. */
+export const MARKDOWN_ZIP_TEXT = 'book.md';
+
+/** Where a picture lives. */
+export function picturePath(id: string, ext: PictureExt): string {
+  return `${PICTURE_FOLDER}/${id}.${ext}`;
+}
+
+/** Where a picture goes in the trash: same id, same extension. */
+export function pictureTrashPath(id: string, ext: PictureExt): string {
+  return `trash/${id}.${ext}`;
+}
+
+/** The extension of a picture file (images/ or trash/, a 12-character a-z0-9 id, not in a sub-folder), or null; any other name there (IMG_2041.jpg, a hidden or backup file) is not a picture. */
+export function pictureExtOf(path: string): PictureExt | null {
+  return (PICTURE_RE.exec(path)?.[2] as PictureExt | undefined) ?? null;
+}
+
+/** Whether the path is a picture file's, in images/ or in the trash. */
+export function isPicturePath(path: string): boolean {
+  return pictureExtOf(path) !== null;
+}
+
+/**
+ * What a storage provider takes a path for, given the folders it lists: `project.json` or a book
+ * file name in one of `folders` (but never in images/) is text; a picture path is a picture only
+ * when `folders` holds images/ (an older build's list has none: it sees no picture, not even in
+ * the trash); anything else is null, and the provider neither lists nor touches it.
+ */
+export function syncedFileKind(path: string, folders: readonly string[] = SYNCED_FOLDERS): 'text' | 'picture' | null {
+  if (path === 'project.json') return 'text';
+  if (isPicturePath(path)) return folders.includes(PICTURE_FOLDER) ? 'picture' : null;
+  const segments = path.split('/');
+  if (segments.length !== 2 || segments[0] === PICTURE_FOLDER || !folders.includes(segments[0]!)) return null;
+  return isBookFileName(segments[1]!) ? 'text' : null;
 }
 
 /** A file name the app owns in a synced folder; anything else there (.DS_Store, swap and lock files, text notes) is left alone. */

@@ -4,6 +4,7 @@ import ProjectList from './ProjectList';
 import { getStore } from './store';
 import { recoverUnsaved } from './unsavedJournal';
 import { useRoute } from './router';
+import './fonts.css';
 import './app.css';
 
 // The editor, binder and inspector load only when a book is opened.

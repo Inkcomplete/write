@@ -34,6 +34,7 @@ export default function Binder({
   pages,
   focusRow = null,
   bookFiles = null,
+  pictures = null,
 }: {
   projectId: string;
   binder: BinderNode[];
@@ -50,6 +51,8 @@ export default function Binder({
   focusRow?: string | null;
   /** Export and Import for the Write view, shown under Sideworld (step 6b). */
   bookFiles?: ReactNode;
+  /** The cover and the Pictures link, between Sideworld and Export (step 7, preflight F10). */
+  pictures?: ReactNode;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
@@ -356,6 +359,7 @@ export default function Binder({
         <BinderList nodes={binder} parentId={null} ctx={ctx} />
       </DndContext>
       <BibleSection projectId={projectId} entries={bible} openBibleId={openBibleId} onAdded={onBibleAdded} />
+      {pictures}
       {bookFiles && <div className="binder-files">{bookFiles}</div>}
       <p className="binder-total">{pages === undefined ? formatWords(total) : pages === null ? '' : formatPages(pages)}</p>
       {labelTarget && (

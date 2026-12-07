@@ -26,14 +26,13 @@ import { getAssistant } from '../assistant/claudeProvider';
 import { STATUS_TEXT, statusForReason, useAssistantStatus, type AssistantStatus } from '../assistant/status';
 import { Probe, holdProbe } from '../assistant/probe';
 import { announce } from '../assistant/assistantStore';
-import { estimateWholeBook, sceneNumbers } from '../assistant/context';
+import { countWordsSent, estimateWholeBook, sceneNumbers } from '../assistant/context';
 import { ASK_LIMITS, WHOLE_BOOK_LIMITS } from '../assistant/defaults';
 import { instructionsFor } from '../assistant/prompts';
 import { useProject } from './useProject';
 import { AssistantUnavailable } from '../assistant/types';
 import { estimateTokens } from '../assistant/estimateTokens';
 import { pricesFor } from '../assistant/usage';
-import { countWords } from '../project/wordCount';
 import { useSettings } from '../settings/settings';
 import { useNotes } from '../notes/useNotes';
 import { askNotesFor, askNotesOn, sceneNotesToSend, setAskNotesOn } from '../notes/askNotes';
@@ -309,7 +308,7 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
         return;
       }
       const payload = estimateWholeBook(input);
-      const words = countWords([...payload.stable, payload.volatile].join('\n'));
+      const words = countWordsSent([...payload.stable, payload.volatile].join('\n'));
       const local = estimateTokens([instructionsFor(bookKind(), 'wholeBook'), ...payload.stable, payload.volatile]);
       const tokens = Math.ceil(local * WHOLE_BOOK_LIMITS.estimateFactor);
       if (tokens > WHOLE_BOOK_LIMITS.maxInputTokens) {

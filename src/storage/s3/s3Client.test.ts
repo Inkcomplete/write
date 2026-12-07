@@ -12,7 +12,7 @@ import {
   type S3ClientOptions,
   type S3Config,
 } from './s3Client';
-import { AuthRequiredError, ConflictError, OfflineError } from '../types';
+import { AuthRequiredError, ConflictError, MAX_PICTURE_BYTES, OfflineError, PictureTooLargeError } from '../types';
 import {
   FAKE_S3_BUCKET,
   FAKE_S3_ENDPOINT,
@@ -131,6 +131,116 @@ describe('each call against the fake', () => {
     expect(unsigned.status).toBe(403);
     const { client } = setup({}, { keys: async () => ({ accessKeyId: FAKE_S3_KEYS.accessKeyId, secretAccessKey: 'test-secret-wrong' }) });
     await expect(client.put('k.md', 'x', { ifNoneMatch: true })).rejects.toMatchObject({ status: 403, code: 'SignatureDoesNotMatch' });
+  });
+});
+
+describe('picture bytes (step 7)', () => {
+  const every = () => Uint8Array.from({ length: 512 }, (_, i) => (i * 167 + 13) & 0xff);
+
+  it('putBytes sends the bytes as they are with the content type, signed and conditional; getBytes reads them back', async () => {
+    const { fake, client } = setup();
+    const { etag } = await client.putBytes('inkcomplete/b/images/a.jpg', every(), 'image/jpeg', { ifNoneMatch: true });
+    expect(fake.objects.get('inkcomplete/b/images/a.jpg')!.body).toEqual(every());
+    expect(fake.objects.get('inkcomplete/b/images/a.jpg')!.contentType).toBe('image/jpeg');
+    expect(etag).toBe((await fake.etagOf(every())).slice(1, -1));
+    const put = fake.requests.find((r) => r.method === 'PUT')!;
+    expect(put.headers['content-type']).toBe('image/jpeg');
+    expect(put.headers['if-none-match']).toBe('*');
+    expect(put.headers.authorization).toMatch(/SignedHeaders=[a-z0-9;-]*content-type/);
+    expect(await client.getBytes('inkcomplete/b/images/a.jpg')).toEqual({ bytes: every(), etag });
+    expect(await client.getBytes('inkcomplete/b/images/missing.jpg')).toBeNull();
+  });
+
+  it('putBytes keeps the conditions of put: 412 on a create over a file or a wrong ETag, a replace of a missing key creates nothing', async () => {
+    const { fake, client } = setup();
+    const { etag } = await client.putBytes('k.png', every(), 'image/png', { ifNoneMatch: true });
+    await expect(client.putBytes('k.png', new Uint8Array([1]), 'image/png', { ifNoneMatch: true })).rejects.toBeInstanceOf(ConflictError);
+    await expect(client.putBytes('k.png', new Uint8Array([1]), 'image/png', { ifMatch: `${etag}0` })).rejects.toBeInstanceOf(ConflictError);
+    await expect(client.putBytes('gone.png', new Uint8Array([1]), 'image/png', { ifMatch: etag })).rejects.toBeInstanceOf(ConflictError);
+    expect(fake.objects.has('gone.png')).toBe(false);
+    await client.putBytes('k.png', new Uint8Array([1]), 'image/png', { ifMatch: etag });
+    expect(fake.objects.get('k.png')!.body).toEqual(new Uint8Array([1]));
+    expect(everyPutConditional(fake)).toBe(true);
+  });
+
+  it('a byte transfer has 30 s plus 1 s per 20 kB begun (F4); a read of bytes allows for the largest picture; text keeps its 30 s', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { fake, client } = setup();
+      const outcome = async (run: () => Promise<unknown>, at: number): Promise<string> => {
+        let state = 'pending';
+        const sent = fake.requests.length;
+        run().then(
+          () => (state = 'answered'),
+          (e: unknown) => (state = e instanceof OfflineError ? 'timed out' : 'other'),
+        );
+        // The clock starts once the request is signed and sent.
+        while (fake.requests.length === sent) await new Promise((resolve) => setImmediate(resolve));
+        await vi.advanceTimersByTimeAsync(at - 1);
+        const before = state;
+        await vi.advanceTimersByTimeAsync(1);
+        return `${before} → ${state}`;
+      };
+      fake.failNext('hang');
+      expect(await outcome(() => client.putBytes('a.jpg', new Uint8Array(40_001), 'image/jpeg', { ifNoneMatch: true }), 33_000)).toBe('pending → timed out');
+      fake.failNext('hang');
+      expect(await outcome(() => client.getBytes('a.jpg'), 30_000 + (MAX_PICTURE_BYTES / 20_000) * 1000)).toBe('pending → timed out');
+      fake.failNext('hang');
+      expect(await outcome(() => client.get('a.md'), 30_000)).toBe('pending → timed out');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('getBytes refuses more than the most bytes a picture may have (I-2)', () => {
+  /** A fetch that answers every GET with `size` bytes, streamed in 64 kB chunks, counting what was pulled from the body. */
+  function bigAnswer(size: number, contentLength: boolean) {
+    const fake = createFakeS3();
+    const seen = { pulled: 0, cancelled: false };
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') !== 'GET') return fake.fetch(input, init);
+      let sent = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (sent >= size) return controller.close();
+          const n = Math.min(65_536, size - sent);
+          sent += n;
+          seen.pulled = sent;
+          controller.enqueue(new Uint8Array(n));
+        },
+        cancel() {
+          seen.cancelled = true;
+        },
+      });
+      const headers: Record<string, string> = { etag: '"abc"' };
+      if (contentLength) headers['content-length'] = String(size);
+      return new Response(body, { status: 200, headers });
+    }) as typeof fetch;
+    const client = createS3Client({ keys: async () => FAKE_S3_KEYS, fetch: fetchImpl, sleep: async () => {}, config: CONFIG });
+    return { client, seen };
+  }
+
+  it('by Content-Length, before reading the body', async () => {
+    const { client, seen } = bigAnswer(60_000_000, true);
+    const error = await client.getBytes('inkcomplete/b/images/k3v9q2m8x1ab.jpg').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PictureTooLargeError);
+    expect((error as PictureTooLargeError).size).toBe(60_000_000);
+    expect(seen.pulled).toBeLessThan(1_000_000);
+  });
+
+  it('without Content-Length, as soon as the body passes the limit', async () => {
+    const { client, seen } = bigAnswer(60_000_000, false);
+    const error = await client.getBytes('inkcomplete/b/images/k3v9q2m8x1ab.jpg').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PictureTooLargeError);
+    expect((error as PictureTooLargeError).size).toBeGreaterThan(MAX_PICTURE_BYTES);
+    expect(seen.pulled).toBeLessThan(MAX_PICTURE_BYTES + 200_000);
+    expect(seen.cancelled).toBe(true);
+  });
+
+  it('exactly the most bytes are read whole', async () => {
+    const { client } = bigAnswer(MAX_PICTURE_BYTES, false);
+    expect((await client.getBytes('inkcomplete/b/images/k3v9q2m8x1ab.jpg'))!.bytes.byteLength).toBe(MAX_PICTURE_BYTES);
   });
 });
 

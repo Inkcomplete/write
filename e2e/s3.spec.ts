@@ -16,6 +16,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { readFile } from 'node:fs/promises';
 import { startFakeS3Server, type FakeS3Server } from './helpers/fakeS3Server';
 import { FAKE_S3_BUCKET, FAKE_S3_KEYS, FAKE_S3_REGION, type FakeS3Options } from '../src/storage/testing/fakeS3';
+import { createS3Client } from '../src/storage/s3/s3Client';
 
 const APP_ORIGIN = 'http://localhost:4173';
 const PASS = 'a long storage passphrase';
@@ -456,4 +457,27 @@ test('a book kept in a storage this version does not know says to reload, and no
   await expect(page.getByLabel('Scene text')).toHaveText('Written by a newer version.');
   expect(rig.server.seen).toEqual([]);
   await rig.close();
+});
+
+test('the fake S3 server carries a picture’s bytes over real HTTP exactly as sent, both ways (step 7, F31)', async () => {
+  const server = await startFakeS3Server();
+  try {
+    const client = createS3Client({
+      config: { endpoint: server.endpoint, region: FAKE_S3_REGION, bucket: FAKE_S3_BUCKET, prefix: 'inkcomplete', pathStyle: true },
+      keys: async () => FAKE_S3_KEYS,
+    });
+    // Every byte value, and sequences that are not valid UTF-8 (a lone continuation byte, an overlong form, a cut-off sequence).
+    const bytes = new Uint8Array([...Array.from({ length: 256 }, (_, i) => i), 0x80, 0xc0, 0xaf, 0xe2, 0x82, 0xff, 0xfe, 0xef, 0xbb, 0xbf]);
+    const key = 'inkcomplete/book-abc123/images/k3v9q2m8x1ab.png';
+    const { etag } = await client.putBytes(key, bytes, 'image/png', { ifNoneMatch: true });
+    expect(server.fake.objects.get(key)!.body).toEqual(bytes);
+    const put = server.seen.find((r) => r.method === 'PUT')!;
+    expect(put.bytes).toEqual(bytes);
+    expect(put.headers['content-type']).toBe('image/png');
+    expect(put.status).toBe(200);
+    expect(await client.getBytes(key)).toEqual({ bytes, etag });
+    await expect(client.putBytes(key, bytes, 'image/png', { ifNoneMatch: true })).rejects.toThrow('refused the change (412)');
+  } finally {
+    await server.close();
+  }
 });

@@ -256,3 +256,14 @@ describe('charOps', () => {
     expect(charOps('untill', 'until')).toHaveLength(1);
   });
 });
+
+describe('planFixes: a fix never makes a picture marker or path (step 7 Task 8, F22)', () => {
+  const plan = (text: string, find: string, replace: string) => planFixes(text, [{ find, replace, kind: 'typo' }]);
+  it('a fix whose result reads as a picture path or marker is dropped', () => {
+    expect(plan('in images/k3v9q2m8x1a.jpg now', 'k3v9q2m8x1a.jpg', 'k3v9q2m8x1ab.jpg')).toEqual([]);
+    expect(plan('A picture: here.', 'picture:', '[picture:')).toEqual([]);
+  });
+  it('a fix elsewhere in a paragraph that already holds such words still goes', () => {
+    expect(plan('teh [picture: x] text', 'teh', 'the')).toHaveLength(1);
+  });
+});

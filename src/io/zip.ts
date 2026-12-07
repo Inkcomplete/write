@@ -4,7 +4,9 @@ import { InvalidProjectError, parseManifest } from '../project/manifest';
 import { hasFrontMatter, parseSceneFile, serializeSceneFile } from '../project/sceneFile';
 import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { newId } from '../project/ids';
-import { isBiblePath, isManuscriptPath, noteIdOf, scenePath, scenePaths, splitBookPath, type BookPath } from '../project/paths';
+import { isBiblePath, isManuscriptPath, isPicturePath, noteIdOf, pictureExtOf, scenePath, scenePaths, splitBookPath, type BookPath } from '../project/paths';
+import { pictureExtOfBytes } from '../project/pictures';
+import { MAX_PICTURE_BYTES } from '../storage/types';
 import type { BinderNode, SceneMeta } from '../project/types';
 
 const MANIFEST_PATH = 'project.json';
@@ -40,18 +42,49 @@ function decodeText(data: Uint8Array): string {
 }
 
 /**
+ * A picture file (images/<id>.<ext> or trash/<id>.<ext>, preflight F24) whose bytes are what its
+ * extension says and no more than a picture may hold. Anything else is skipped without a word.
+ */
+function importablePicture(path: string, bytes: Uint8Array): boolean {
+  return bytes.byteLength <= MAX_PICTURE_BYTES && pictureExtOfBytes(bytes) === pictureExtOf(path);
+}
+
+/**
  * Zips every file of a project (project.json first). Only path and text are exported, never store
- * bookkeeping. `settings` (the settings JSON) is added as settings.json, so it travels with the book.
+ * bookkeeping. Picture files (images/ and trash/, step 7) follow the text files as they are, stored
+ * uncompressed; a book without pictures zips exactly as before. `settings` (the settings JSON) is
+ * added as settings.json, so it travels with the book.
  */
 export async function exportZip(store: ProjectStore, projectId: string, settings?: string): Promise<Uint8Array> {
-  await store.loadManifest(projectId); // throws NotFoundError for an unknown project
+  return (await exportZipWithReport(store, projectId, settings)).bytes;
+}
+
+/**
+ * The book zip of `exportZip`, and whether the book's pictures had to be left out. The text never
+ * waits on the picture database (final review I5): when it cannot be read, the zip carries the
+ * text alone, and `picturesLeftOut` is true for a book that has held pictures (one that never did
+ * zips exactly as before, and nothing is said).
+ */
+export async function exportZipWithReport(
+  store: ProjectStore,
+  projectId: string,
+  settings?: string,
+): Promise<{ bytes: Uint8Array; picturesLeftOut: boolean }> {
+  const manifest = await store.loadManifest(projectId); // throws NotFoundError for an unknown project
   const files = (await store.listFiles(projectId)).sort((a, b) =>
     a.path === MANIFEST_PATH ? -1 : b.path === MANIFEST_PATH ? 1 : a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
   );
-  const entries: Record<string, Uint8Array> = {};
+  const entries: Record<string, Uint8Array | [Uint8Array, { level: 0 }]> = {};
   for (const { path, text } of files) entries[path] = strToU8(text);
+  let picturesLeftOut = false;
+  try {
+    for (const { path, bytes } of await store.pictureFiles(projectId)) entries[path] = [bytes, { level: 0 }];
+  } catch (e) {
+    console.error(e); // the picture database is out of reach: the text is zipped without the pictures
+    picturesLeftOut = manifest.pictures !== undefined || manifest.cover !== undefined;
+  }
   if (settings !== undefined) entries[SETTINGS_PATH] = strToU8(settings);
-  return zipSync(entries);
+  return { bytes: zipSync(entries), picturesLeftOut };
 }
 
 function checkBinder(nodes: unknown, seen: Set<string>): asserts nodes is BinderNode[] {
@@ -87,8 +120,14 @@ function wrapperPrefix(names: string[]): string {
   return real.every((n) => n.includes('/') && n.split('/')[0] === first) ? `${first}/` : '';
 }
 
-/** The book's files by path, and settings.json (null when absent) apart from them. */
-function readZip(bytes: Uint8Array): { files: Map<string, string>; settings: string | null } {
+/**
+ * The book's files by path, settings.json (null when absent) apart from them, and (with
+ * `withPictures`) the picture files, as bytes.
+ */
+function readZip(
+  bytes: Uint8Array,
+  withPictures = false,
+): { files: Map<string, string>; settings: string | null; pictures: Map<string, Uint8Array> } {
   // Pass 1: read only the zip directory, enforcing limits on declared sizes before anything is inflated.
   const names: string[] = [];
   let total = 0;
@@ -112,7 +151,9 @@ function readZip(bytes: Uint8Array): { files: Map<string, string>; settings: str
   for (const name of names) {
     if (!name.startsWith(prefix)) continue;
     const path = name.slice(prefix.length);
-    if (path === MANIFEST_PATH || path === SETTINGS_PATH || importable(path) || importableNote(path)) wanted.set(name, path);
+    if (path === MANIFEST_PATH || path === SETTINGS_PATH || importable(path) || importableNote(path) || (withPictures && isPicturePath(path))) {
+      wanted.set(name, path);
+    }
   }
 
   // Pass 2: inflate only the entries we import.
@@ -123,10 +164,13 @@ function readZip(bytes: Uint8Array): { files: Map<string, string>; settings: str
     throw new InvalidProjectError('Zip file is corrupt');
   }
   const files = new Map<string, string>();
+  const pictures = new Map<string, Uint8Array>();
   let settings: string | null = null;
   for (const [name, data] of Object.entries(raw)) {
     const path = wanted.get(name)!;
-    if (path !== SETTINGS_PATH) files.set(path, decodeText(data));
+    if (isPicturePath(path)) {
+      if (importablePicture(path, data)) pictures.set(path, data);
+    } else if (path !== SETTINGS_PATH) files.set(path, decodeText(data));
     else {
       try {
         settings = decodeText(data);
@@ -135,7 +179,7 @@ function readZip(bytes: Uint8Array): { files: Map<string, string>; settings: str
       }
     }
   }
-  return { files, settings };
+  return { files, settings, pictures };
 }
 
 /** The settings.json a zip carries, or null. Throws InvalidProjectError if it is not a readable zip. */
@@ -155,7 +199,7 @@ export function bookIdInZip(bytes: Uint8Array): string | null {
 
 /** Imports a project zip as a new project and returns its new id. Creates nothing if the zip is invalid. */
 export async function importZip(store: ProjectStore, bytes: Uint8Array): Promise<string> {
-  const { files } = readZip(bytes);
+  const { files, pictures } = readZip(bytes, true);
 
   const manifestText = files.get(MANIFEST_PATH);
   if (manifestText === undefined) throw new InvalidProjectError('project.json is missing');
@@ -215,6 +259,8 @@ export async function importZip(store: ProjectStore, bytes: Uint8Array): Promise
 
   const id = newId();
   try {
+    // Picture bytes before the list that names them (constraint 1).
+    for (const [path, data] of pictures) await store.writePictureFile(id, path, data);
     await store.saveManifest(id, { ...manifest, id });
     for (const { path, text } of toWrite) await store.writeRawFile(id, path, text);
   } catch (e) {

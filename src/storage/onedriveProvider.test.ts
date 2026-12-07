@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GraphError, OneDriveProvider } from './onedriveProvider';
-import { providerContract } from './providerContract';
+import { pictureBytes, providerContract } from './providerContract';
+import { picturePath, pictureTrashPath } from '../project/paths';
 import { GRAPH, fakeGraph, type FakeGraph, type FakeGraphItem } from './testing/fakeGraph';
 import {
   AppDataUnavailableError,
@@ -67,6 +68,11 @@ providerContract('onedrive', async () => {
     a: make(),
     b: make(),
     deleteProject: async (ref) => graph.remove(ref.id),
+    putRaw: async (ref, path, bytes) => {
+      const [dir, name] = path.split('/') as [string, string];
+      const folder = graph.children(ref.id).find((i) => i.name === dir) ?? graph.addItem(dir, ref.id);
+      graph.addItem(name, folder.id, bytes);
+    },
   };
 }, { appData: true });
 
@@ -390,6 +396,191 @@ describe('OneDriveProvider', () => {
     const { provider, project } = await connected();
     await expect(provider.write(project, '../x.md', 'x', null)).rejects.toThrow('Invalid path');
     await expect(provider.read(project, 'manuscript/a.txt')).rejects.toThrow('Invalid path');
+  });
+});
+
+describe('OneDriveProvider picture files', () => {
+  const JPG = picturePath('k3v9q2m8x1ab', 'jpg');
+  const PNG = picturePath('p4w8r2n6y0cd', 'png');
+  const TRASHED = pictureTrashPath('t7v3n9q2w4ex', 'jpg');
+  /** The folder list of the build before pictures (SYNCED_FOLDERS before step 7). */
+  const OLD_FOLDERS = ['manuscript', 'bible', 'trash', 'notes'];
+  const puts = (graph: FakeGraph) => graph.requests.filter((r) => r.method === 'PUT');
+
+  it('creates a picture with a simple upload (conflictBehavior=fail, its image type), even at 4,000,000 bytes, and replaces it by id with If-Match', async () => {
+    const { graph, provider, project } = await connected();
+    const big = pictureBytes(4_000_000);
+    const { revision } = await provider.writeBytes(project, PNG, big, 'image/png', null);
+    const item = fileAt(graph, project, PNG)!;
+    expect(graph.bytesOf(item.id)).toEqual(big);
+    expect(revision).toBe(item.eTag);
+    const [create] = puts(graph);
+    expect(new URL(create!.url).pathname).toBe(`/v1.0/me/drive/items/${child(graph, project.id, 'images')!.id}:/p4w8r2n6y0cd.png:/content`);
+    expect(new URL(create!.url).searchParams.get('@microsoft.graph.conflictBehavior')).toBe('fail');
+    expect(create!.contentType).toBe('image/png');
+    expect(create!.authorization).toMatch(/^Bearer /);
+    expect(graph.requests.some((r) => r.url.includes('createUploadSession') || r.url.includes('/__upload/'))).toBe(false);
+
+    const next = pictureBytes(1000, 3);
+    const second = await provider.writeBytes(project, PNG, next, 'image/png', revision);
+    const replace = puts(graph).at(-1)!;
+    expect(new URL(replace.url).pathname).toBe(`/v1.0/me/drive/items/${item.id}/content`);
+    expect(replace.ifMatch).toBe(revision);
+    expect(replace.contentType).toBe('image/png');
+    expect(graph.bytesOf(item.id)).toEqual(next);
+    expect(second.revision).toBe(item.eTag);
+  });
+
+  it('reads a picture through the pre-authenticated download URL, without the token, byte for byte', async () => {
+    const { graph, provider, project } = await connected();
+    // Not valid UTF-8: a lone continuation byte, an overlong form, a cut-off sequence, a BOM.
+    const bytes = new Uint8Array([0x80, 0xc0, 0xaf, 0xe2, 0x82, 0xff, 0xfe, 0xef, 0xbb, 0xbf, 0x00]);
+    await provider.writeBytes(project, JPG, bytes, 'image/jpeg', null);
+    expect((await setup(graph).provider.readBytes(project, JPG)).bytes).toEqual(bytes);
+    const download = graph.requests.filter((r) => r.url.includes('/__download/')).at(-1)!;
+    expect(download.authorization).toBeNull();
+    for (const r of graph.requests.filter((x) => !x.url.includes('/__'))) {
+      expect(new URL(r.url).origin).toBe('https://graph.microsoft.com');
+      expect(r.authorization).toMatch(/^Bearer /);
+    }
+  });
+
+  it('refuses a picture too large, empty, of the wrong type or at a text path before any request', async () => {
+    const { graph, provider, project } = await connected();
+    const before = graph.requests.length;
+    await expect(provider.writeBytes(project, JPG, new Uint8Array(4_000_001), 'image/jpeg', null)).rejects.toThrow('at most 4,000,000 bytes');
+    await expect(provider.writeBytes(project, JPG, new Uint8Array(), 'image/jpeg', null)).rejects.toThrow('cannot be empty');
+    await expect(provider.writeBytes(project, JPG, pictureBytes(10), 'image/png', null)).rejects.toThrow('stored as image/jpeg');
+    await expect(provider.writeBytes(project, 'manuscript/a.md', pictureBytes(10), 'image/jpeg', null)).rejects.toThrow('Not a picture file');
+    await expect(provider.readBytes(project, 'project.json')).rejects.toThrow('Not a picture file');
+    await expect(provider.read(project, JPG)).rejects.toThrow('Not a text file');
+    await expect(provider.write(project, TRASHED, 'text', null)).rejects.toThrow('Not a text file');
+    expect(graph.requests.length).toBe(before);
+  });
+
+  it('lists picture files in images/ and the trash, and nothing else there', async () => {
+    const { graph, provider, project } = await connected();
+    await provider.writeBytes(project, JPG, pictureBytes(10), 'image/jpeg', null);
+    await provider.writeBytes(project, TRASHED, pictureBytes(10), 'image/jpeg', null);
+    await provider.write(project, 'manuscript/a.md', 'a', null);
+    const images = child(graph, project.id, 'images')!;
+    for (const name of ['.hidden.jpg', '~lock.png', 'a.webp', 'a.jpeg', 'a.md', 'IMG_2041.jpg', 'ABCDEFGHIJKL.png']) graph.addItem(name, images.id, pictureBytes(3));
+    graph.addItem('x1x1x1x1x1x1.jpg', graph.addItem('sub', images.id).id, pictureBytes(3));
+    graph.addItem('y1y1y1y1y1y1.jpg', child(graph, project.id, 'manuscript')!.id, pictureBytes(3));
+    graph.addItem('z1z1z1z1z1z1.png', project.id, pictureBytes(3));
+    expect((await setup(graph).provider.list(project)).map((f) => f.path).sort()).toEqual([TRASHED, JPG, 'manuscript/a.md'].sort());
+  });
+
+  it('a create whose answer was lost is adopted when the file holds the bytes sent; other bytes there are a conflict', async () => {
+    const { graph, provider, project } = await connected();
+    loseNextResponse(graph, 'PUT', 'k3v9q2m8x1ab.jpg');
+    await expect(provider.writeBytes(project, JPG, pictureBytes(100), 'image/jpeg', null)).rejects.toBeInstanceOf(OfflineError);
+    const { revision } = await provider.writeBytes(project, JPG, pictureBytes(100), 'image/jpeg', null);
+    expect(revision).toBe(fileAt(graph, project, JPG)!.eTag);
+
+    loseNextResponse(graph, 'PUT', 'p4w8r2n6y0cd.png');
+    await expect(provider.writeBytes(project, PNG, pictureBytes(100), 'image/png', null)).rejects.toBeInstanceOf(OfflineError);
+    graph.setContent(fileAt(graph, project, PNG)!.id, 'changed elsewhere');
+    await expect(provider.writeBytes(project, PNG, pictureBytes(100), 'image/png', null)).rejects.toBeInstanceOf(ConflictError);
+    expect(graph.textOf(fileAt(graph, project, PNG)!.id)).toBe('changed elsewhere');
+  });
+
+  it('a picture file over 4,000,000 bytes is refused by the item’s size, without downloading it, and left there', async () => {
+    const { graph, provider, project } = await connected();
+    await provider.writeBytes(project, JPG, pictureBytes(10), 'image/jpeg', null);
+    const big = graph.addItem('p4w8r2n6y0cd.png', child(graph, project.id, 'images')!.id, new Uint8Array(4_000_001));
+    const downloads = () => graph.requests.filter((r) => r.url.includes('/__download/') || r.url.endsWith('/content')).length;
+    const before = downloads();
+    await expect(provider.readBytes(project, PNG)).rejects.toMatchObject({ name: 'PictureTooLargeError', path: PNG, size: 4_000_001 });
+    expect(downloads()).toBe(before);
+    expect(graph.items.has(big.id)).toBe(true);
+  });
+
+  it('OneDrive giving a picture a new eTag after the upload (F36) never leads to an overwrite: the old revision is a conflict, the bytes stay', async () => {
+    const { graph, provider, project } = await connected();
+    const { revision } = await provider.writeBytes(project, JPG, pictureBytes(200), 'image/jpeg', null);
+    const item = fileAt(graph, project, JPG)!;
+    graph.touchItem(item.id);
+    expect(item.eTag).not.toBe(revision);
+    await expect(provider.writeBytes(project, JPG, pictureBytes(300), 'image/jpeg', revision)).rejects.toBeInstanceOf(ConflictError);
+    await expect(provider.remove(project, JPG, revision)).rejects.toBeInstanceOf(ConflictError);
+    const listed = (await provider.list(project)).find((f) => f.path === JPG)!;
+    expect(listed.revision).toBe(item.eTag);
+    expect(await provider.readBytes(project, JPG)).toEqual({ bytes: pictureBytes(200), revision: item.eTag });
+  });
+
+  describe('the byte timeout (30 s plus 1 s per 20 kB, preflight F4)', () => {
+    /** Answers every request matching `slow` after `ms`; the rest at once. */
+    function slowGraph(slow: (url: URL, method: string) => boolean, ms: number) {
+      const graph = fakeGraph();
+      const provider = new OneDriveProvider(
+        graph.auth(),
+        async (input, init) => {
+          const request = new Request(input, init);
+          if (slow(new URL(request.url), request.method)) await new Promise((r) => setTimeout(r, ms));
+          return graph.fetch(input, init);
+        },
+        { sleep: async () => {}, timeoutMs: 30 },
+      );
+      return { graph, provider };
+    }
+    const isUpload = (url: URL, method: string) => method === 'PUT' && url.pathname.endsWith('/content');
+    const isDownload = (url: URL) => url.pathname.includes('/__download/');
+
+    it('an upload or download of a picture gets its own allowance; text keeps the usual one', async () => {
+      const up = slowGraph(isUpload, 300);
+      await up.provider.connect();
+      const project = await up.provider.createProject('B');
+      await expect(up.provider.write(project, 'manuscript/a.md', 'a', null)).rejects.toBeInstanceOf(OfflineError);
+      await expect(up.provider.writeBytes(project, JPG, pictureBytes(10), 'image/jpeg', null)).resolves.toBeDefined();
+
+      const down = slowGraph(isDownload, 300);
+      const ref = await down.provider.createProject('C');
+      down.graph.addItem('project.json', ref.id, '{}');
+      down.graph.addItem('k3v9q2m8x1ab.jpg', down.graph.addItem('images', ref.id).id, pictureBytes(10));
+      await expect(down.provider.read(ref, 'project.json')).rejects.toBeInstanceOf(OfflineError);
+      expect((await down.provider.readBytes(ref, JPG)).bytes).toEqual(pictureBytes(10));
+    });
+
+    it('a picture upload that takes longer than its allowance is OfflineError', async () => {
+      const { provider } = slowGraph(isUpload, 1300); // 10 bytes: 30 ms + 1 s
+      await provider.connect();
+      const project = await provider.createProject('B');
+      await expect(provider.writeBytes(project, JPG, pictureBytes(10), 'image/jpeg', null)).rejects.toBeInstanceOf(OfflineError);
+    });
+  });
+
+  describe('a device on the build before pictures (its folders without images)', () => {
+    it('neither lists nor touches a picture file; its text goes on as before; every picture is left as it was', async () => {
+      const { graph, provider: today, project } = await connected();
+      await today.write(project, 'project.json', '{}', null);
+      await today.writeBytes(project, JPG, pictureBytes(500), 'image/jpeg', null);
+      await today.writeBytes(project, TRASHED, pictureBytes(600), 'image/jpeg', null);
+      const snapshot = () =>
+        [...graph.items.values()]
+          .filter((i) => /\.(jpg|png)$/.test(i.name))
+          .map((i) => ({ id: i.id, eTag: i.eTag, parent: i.parentId, bytes: [...graph.bytesOf(i.id)] }));
+      const before = snapshot();
+      expect(before).toHaveLength(2);
+
+      const old = new OneDriveProvider(graph.auth(), (i, init) => graph.fetch(i, init), { sleep: async () => {}, folders: OLD_FOLDERS });
+      expect((await old.list(project)).map((f) => f.path)).toEqual(['project.json']);
+      const requests = graph.requests.length;
+      for (const call of [
+        () => old.readBytes(project, JPG),
+        () => old.writeBytes(project, JPG, pictureBytes(1), 'image/jpeg', null),
+        () => old.remove(project, JPG, 'any'),
+        () => old.remove(project, TRASHED, 'any'),
+      ]) {
+        await expect(call()).rejects.toThrow('Invalid path');
+      }
+      expect(graph.requests.length).toBe(requests);
+      const scene = await old.write(project, 'manuscript/s.md', 'scene', null);
+      await old.write(project, 'trash/s.md', 'scene', null);
+      await old.remove(project, 'manuscript/s.md', scene.revision);
+      expect((await old.list(project)).map((f) => f.path).sort()).toEqual(['project.json', 'trash/s.md']);
+      expect(snapshot()).toEqual(before);
+    });
   });
 });
 

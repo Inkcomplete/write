@@ -5,6 +5,7 @@ import { expect, test as base, type Locator, type Page } from '@playwright/test'
 import { openStorage } from './helpers/book';
 import { FakeClaude, TEST_KEY } from './helpers/fakeClaude';
 import { FakeGoogle } from './helpers/fakeGoogle';
+import { fileURLToPath } from 'node:url';
 
 const test = base.extend<{ claude: FakeClaude; google: FakeGoogle }>({
   claude: async ({}, use) => {
@@ -354,4 +355,68 @@ test('the stored vault file and all browser storage contain no plain API key', a
   }
   // And no address the page asked for carries the key.
   for (const url of a.requested) expect(url).not.toContain('FAKE-e2e');
+});
+
+// ---- Pictures (step 7, Task 8; preflight F22) -------------------------------------------------
+
+test('a scene with a picture: every request carries `[picture: <description>]` and nothing else of it', async ({ page, claude }) => {
+  await claude.install(page.context());
+  claude.streamText = ' The heron lifted.';
+  await newBook(page, 'Herons');
+  await addScene(page);
+  await saveKey(page);
+  await backToBook(page);
+  await type(page, 'Mara waited at teh weir while the water ran high and brown over the stones, and the light went.');
+  // A picture with a caption, then text after it.
+  await page.getByRole('button', { name: 'Insert picture' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Insert a picture' });
+  await dialog.getByLabel('Choose a file').setInputFiles(fileURLToPath(new URL('fixtures/pictures/camera-gps.jpg', import.meta.url)));
+  await expect(dialog.locator('img.picture-preview')).toBeVisible();
+  await dialog.getByLabel('Describe the picture').fill('A heron on the weir');
+  await dialog.getByLabel('Caption (optional)').fill('At dawn, by J. Fenn');
+  await dialog.getByRole('button', { name: 'Insert' }).click();
+  await expect(dialog).toBeHidden();
+  // Focus goes back to the text a moment after the dialog closes: a key pressed before that is lost (final review M1).
+  await expect(page.getByLabel('Scene text')).toBeFocused();
+  await page.keyboard.type('Joss watched it go over the far bank and out of sight');
+  await expect.poll(() => claude.of('stream').length, { timeout: 10_000 }).toBeGreaterThan(0); // the continuation
+  await expect.poll(() => claude.of('fix').length, { timeout: 10_000 }).toBeGreaterThan(0);
+
+  await assistantTab(page);
+  const notes = page.getByRole('region', { name: 'Claude’s notes' });
+  await notes.getByRole('button', { name: 'Check this scene' }).click();
+  await expect.poll(() => claude.of('notes').length, { timeout: 10_000 }).toBeGreaterThan(0);
+  const asked = claude.of('stream').length;
+  await page.getByLabel('Your question').fill('What does the heron mean?');
+  await page.getByRole('button', { name: 'Ask', exact: true }).click();
+  await expect.poll(() => claude.of('stream').length, { timeout: 10_000 }).toBeGreaterThan(asked);
+  await page.getByRole('button', { name: 'Check the whole book' }).click();
+  await page.getByRole('button', { name: 'Send the whole book' }).click();
+  await expect.poll(() => claude.of('book').length, { timeout: 10_000 }).toBeGreaterThan(0);
+
+  const id = await page.evaluate(
+    () =>
+      new Promise<string>((resolve, reject) => {
+        const open = indexedDB.open('inkcomplete-pictures');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const req = open.result.transaction('pictures').objectStore('pictures').getAll();
+          req.onsuccess = () => resolve((req.result as { path: string }[])[0]!.path.slice('images/'.length, -'.jpg'.length));
+        };
+      }),
+  );
+  expect(id).toMatch(/^[a-z0-9]{12}$/);
+  const bodies = claude.calls.map((c) => JSON.stringify(c.body));
+  for (const body of bodies) {
+    expect(body).not.toContain('](images/');
+    expect(body).not.toContain('images/');
+    expect(body).not.toContain(id);
+    expect(body).not.toContain('At dawn');
+    expect(body).not.toContain('blob:');
+  }
+  // The scene went with the picture's description where the picture is.
+  // (A fix sends one paragraph and its neighbours' text only: a picture has none.)
+  const withScene = claude.calls.filter((c) => c.kind !== 'fix').map((c) => JSON.stringify(c.body)).filter((b) => b.includes('Mara waited at'));
+  expect(withScene.length).toBeGreaterThanOrEqual(3); // continue, notes, the question, the whole book
+  for (const body of withScene) expect(body).toContain('[picture: A heron on the weir]');
 });

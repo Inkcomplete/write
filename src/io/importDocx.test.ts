@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { strToU8, zipSync } from 'fflate';
 import { docxToBlocks, htmlToBlocks } from './importDocx';
 import { mdToDoc } from '../editor/markdown';
+import { splitManuscript } from './splitManuscript';
 
 function load(): ArrayBuffer {
   const buf = readFileSync('src/io/fixtures/sample.docx');
@@ -81,5 +82,26 @@ describe('non-breaking spaces', () => {
   });
   it('still drops a paragraph of only spaces', () => {
     expect(htmlToBlocks('<p>   </p><p>Text</p>')).toEqual([{ kind: 'p', text: 'Text' }]);
+  });
+});
+
+describe('the importer’s escapes (step 7; preflight F43, step 6b M1)', () => {
+  it('a Word paragraph in the exact shape of a picture line is written with \\! and stays text in the editor', () => {
+    const [block] = htmlToBlocks('<p>![A heron](images/abcdefghijkl.jpg "At dawn")</p>');
+    expect(block).toEqual({ kind: 'p', text: '\\![A heron](images/abcdefghijkl.jpg "At dawn")' });
+    const doc = mdToDoc(block!.text);
+    expect(doc.content!.map((n) => n.type)).toEqual(['paragraph']);
+    expect(doc.content![0]!.content!.map((n) => n.text).join('')).toBe('![A heron](images/abcdefghijkl.jpg "At dawn")');
+  });
+
+  it('a title is plain text: every Markdown escape is undone, a title that really holds \\< keeps it, stars go', () => {
+    const title = (text: string) => splitManuscript([{ kind: 'h1', text }, { kind: 'p', text: 'x' }])[0]!.title;
+    // A heading from another tool, with escapes the editor never writes.
+    expect(title('Notes on \\<b\\> \\[draft\\] \\| \\~ \\` \\& \\{x\\}')).toBe('Notes on <b> [draft] | ~ ` & {x}');
+    // A title that really contains a backslash before <: escaped as \\\\\\<, read back as \\<.
+    expect(title('a \\\\\\< b')).toBe('a \\< b');
+    expect(title('**Bold** and *it*')).toBe('Bold and it');
+    expect(title('\\#\\# hash')).toBe('## hash');
+    expect(title('  ')).toBe('Untitled');
   });
 });

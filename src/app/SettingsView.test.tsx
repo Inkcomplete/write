@@ -673,7 +673,9 @@ describe('Your notes (step 5b, D19)', () => {
     expect(field).toHaveValue('');
     expect(field).toHaveAccessibleDescription('Shown on the notes you write on this device. Leave it empty to show no name.');
     const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
-    expect(headings.indexOf('Your notes')).toBe(headings.indexOf('Models') + 1);
+    // Step 7 put How the page looks straight after Models (F10); Your notes follows it.
+    expect(headings.indexOf('How the page looks')).toBe(headings.indexOf('Models') + 1);
+    expect(headings.indexOf('Your notes')).toBe(headings.indexOf('How the page looks') + 1);
     cleanup();
     await openSettings(`#/p/${pid}/settings`);
     expect(screen.getByRole('textbox', { name: 'Your name on notes' })).toBeInTheDocument();

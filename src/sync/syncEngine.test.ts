@@ -18,7 +18,9 @@ import { AlreadyHereError, clashesOf, linkProject, openRemoteProject, syncOnce }
 import { foldNotes } from '../notes/fold';
 import { parseNoteFile } from '../notes/noteFile';
 import { POSTIT_COLOURS, type NoteEvent, type NoteTarget } from '../notes/types';
-import { isNotePath } from '../project/paths';
+import { isNotePath, isPicturePath, picturePath, pictureTrashPath } from '../project/paths';
+import { picturesOf } from '../project/manifest';
+import { pictureDigest } from '../store/picturesDb';
 import { BOOK_MARKER, S3Provider } from '../storage/s3/s3Provider';
 import { bareEtag } from '../storage/s3/s3Client';
 import { createFakeS3, FAKE_S3_BUCKET, FAKE_S3_ENDPOINT, FAKE_S3_KEYS, FAKE_S3_REGION, type FakeS3 } from '../storage/testing/fakeS3';
@@ -43,6 +45,23 @@ class TestProvider extends MemoryProvider {
   onRead: { path: string; run: () => Promise<void> } | null = null;
   /** Called when a write landed but its answer was lost (failAfterNext fired on it). */
   onLost: ((path: string, text: string) => void) | null = null;
+  /**
+   * Runs before every call on a picture file (readBytes, writeBytes, and remove of a picture path).
+   * These calls are not counted in `calls`, so the text pass's failures land where they always did.
+   */
+  pictureHook: PictureHook | null = null;
+
+  override async readBytes(project: ProjectRef, path: string) {
+    await this.pictureHook?.('readBytes', path);
+    return super.readBytes(project, path);
+  }
+
+  override async writeBytes(project: ProjectRef, path: string, bytes: Uint8Array, contentType: string, ifRevision: string | null) {
+    const lose = await this.pictureHook?.('writeBytes', path);
+    const done = await super.writeBytes(project, path, bytes, contentType, ifRevision);
+    if (lose) throw lose;
+    return done;
+  }
 
   private armed(): boolean {
     return (this as unknown as { afterError: Error | null }).afterError !== null;
@@ -97,6 +116,12 @@ class TestProvider extends MemoryProvider {
   }
 
   override async remove(project: ProjectRef, path: string, ifRevision: string) {
+    if (isPicturePath(path)) {
+      const lose = await this.pictureHook?.('remove', path);
+      await super.remove(project, path, ifRevision);
+      if (lose) throw lose;
+      return;
+    }
     await this.pre('remove', path);
     this.removes++;
     return super.remove(project, path, ifRevision);
@@ -113,8 +138,25 @@ interface Hooked extends StorageProvider {
   calls: number;
   hook: ((op: string, path?: string) => Promise<void> | void) | null;
   onLost: ((path: string, text: string) => void) | null;
+  pictureHook: PictureHook | null;
   failNext(error: Error): void;
   failAfterNext(error: Error): void;
+}
+
+/**
+ * Runs before a call on a picture file. Throwing fails the call before it reaches the storage; an
+ * Error returned lets a write or a removal land and then loses its answer (the call rejects with it).
+ */
+type PictureHook = (op: 'readBytes' | 'writeBytes' | 'remove', path: string) => Promise<Error | void> | Error | void;
+
+/** A book's picture files in the storage, as the convergence run reads them and changes them by hand. */
+interface RemotePictures {
+  paths(): string[];
+  bytes(path: string): Uint8Array | undefined;
+  revision(path: string): string | undefined;
+  /** Puts bytes at the path as someone outside the app would, under a new revision (also for the same bytes). */
+  put(path: string, bytes: Uint8Array): void;
+  delete(path: string): void;
 }
 
 /** A book's files in the storage, as the convergence run reads them and removes one by hand. */
@@ -126,7 +168,7 @@ interface RemoteFiles extends Iterable<[string, { text: string; revision: string
 
 /** A storage for the convergence run: per run, providers over one storage, its files, and a last check of what was sent. */
 interface ConvergeStorage {
-  make(): { provider: () => Hooked; remote: (ref: ProjectRef) => RemoteFiles; check: () => string | null };
+  make(): { provider: () => Hooked; remote: (ref: ProjectRef) => RemoteFiles; pictures: (ref: ProjectRef) => RemotePictures; check: () => string | null };
 }
 
 /**
@@ -138,6 +180,7 @@ class TestS3Provider extends S3Provider implements Hooked {
   calls = 0;
   hook: ((op: string, path?: string) => Promise<void> | void) | null = null;
   onLost: ((path: string, text: string) => void) | null = null;
+  pictureHook: PictureHook | null = null;
   private nextError: Error | null = null;
   private box: { lose: Error | null; lost: Error | null };
 
@@ -224,12 +267,30 @@ class TestS3Provider extends S3Provider implements Hooked {
   }
 
   override async remove(project: ProjectRef, path: string, ifRevision: string) {
-    await this.pre('remove', path);
+    const lose = isPicturePath(path) ? await this.pictureHook?.('remove', path) : await this.pre('remove', path);
     try {
-      return await super.remove(project, path, ifRevision);
+      await super.remove(project, path, ifRevision);
     } catch (e) {
       throw this.takeLost() ?? e;
     }
+    if (lose) throw lose;
+  }
+
+  override async readBytes(project: ProjectRef, path: string) {
+    await this.pictureHook?.('readBytes', path);
+    return super.readBytes(project, path);
+  }
+
+  override async writeBytes(project: ProjectRef, path: string, bytes: Uint8Array, contentType: string, ifRevision: string | null) {
+    const lose = await this.pictureHook?.('writeBytes', path);
+    let done: { revision: string };
+    try {
+      done = await super.writeBytes(project, path, bytes, contentType, ifRevision);
+    } catch (e) {
+      throw this.takeLost() ?? e;
+    }
+    if (lose) throw lose;
+    return done;
   }
 }
 
@@ -240,7 +301,11 @@ function s3Storage(conditionalDelete: boolean): ConvergeStorage {
       const fake = createFakeS3({ conditionalDelete, checkSignatures: false });
       const remote = (ref: ProjectRef): RemoteFiles => {
         const book = `inkcomplete/${ref.id}/`;
-        const paths = () => [...fake.objects.keys()].filter((k) => k.startsWith(book) && k !== `${book}${BOOK_MARKER}`).map((k) => k.slice(book.length));
+        const paths = () =>
+          [...fake.objects.keys()]
+            .filter((k) => k.startsWith(book) && k !== `${book}${BOOK_MARKER}`)
+            .map((k) => k.slice(book.length))
+            .filter((path) => !isPicturePath(path));
         const get = (path: string) => {
           const o = fake.objects.get(`${book}${path}`);
           return o && { text: new TextDecoder('utf-8', { ignoreBOM: true }).decode(o.body), revision: bareEtag(o.etag) };
@@ -252,6 +317,21 @@ function s3Storage(conditionalDelete: boolean): ConvergeStorage {
           *[Symbol.iterator]() {
             for (const path of paths()) yield [path, get(path)!] as [string, { text: string; revision: string }];
           },
+        };
+      };
+      let hand = 0;
+      const pictures = (ref: ProjectRef): RemotePictures => {
+        const book = `inkcomplete/${ref.id}/`;
+        return {
+          paths: () => [...fake.objects.keys()].filter((k) => k.startsWith(book) && isPicturePath(k.slice(book.length))).map((k) => k.slice(book.length)),
+          bytes: (path) => fake.objects.get(`${book}${path}`)?.body,
+          revision: (path) => {
+            const o = fake.objects.get(`${book}${path}`);
+            return o && bareEtag(o.etag);
+          },
+          // An ETag of its own, as an object written by another tool (or encrypted with SSE-KMS) has.
+          put: (path, bytes) => void fake.objects.set(`${book}${path}`, { body: bytes.slice(), etag: `"hand${hand++}"`, modified: new Date().toISOString() }),
+          delete: (path) => void fake.objects.delete(`${book}${path}`),
         };
       };
       const check = () => {
@@ -266,7 +346,7 @@ function s3Storage(conditionalDelete: boolean): ConvergeStorage {
         }
         return null;
       };
-      return { provider: () => new TestS3Provider(fake, conditionalDelete), remote, check };
+      return { provider: () => new TestS3Provider(fake, conditionalDelete), remote, pictures, check };
     },
   };
 }
@@ -1671,6 +1751,27 @@ describe('syncEngine', () => {
 });
 
 /** Every folder id in a binder, at any depth. */
+describe('convergence with pictures (step 7): the same random runs, with pictures added, trashed and changed by hand', () => {
+  // The oracle is in convergeRun: no picture's bytes are ever lost or altered, the text converges as before.
+  const seeds = Number(process.env.SEEDS ?? 300);
+  const from = Number(process.env.FROM ?? 1);
+  const storages: [string, ConvergeStorage | undefined][] = [
+    ['the memory provider', undefined],
+    ['S3 storage (conditional delete)', s3Storage(true)],
+    ['S3 storage (no conditional delete)', s3Storage(false)],
+  ];
+  for (const [name, storage] of storages) {
+    it(`converges over ${name}`, async () => {
+      const failures: string[] = [];
+      for (let seed = from; seed < from + seeds; seed++) {
+        const failure = await convergeRun(seed, 'novel', storage, true);
+        if (failure) failures.push(failure);
+      }
+      expect(failures).toEqual([]);
+    }, Math.max(360_000, seeds * 1600));
+  }
+});
+
 function folderIdsOf(nodes: BinderNode[]): string[] {
   return nodes.flatMap((n) => (n.type === 'folder' ? [n.id, ...folderIdsOf(n.children)] : []));
 }
@@ -1693,13 +1794,42 @@ function prng(seed: number): () => number {
  * the middle of the pass. Then conflicts are resolved by a fixed rule and both devices sync
  * until quiet. Returns a description of the first broken promise, or null.
  */
-async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel', storage?: ConvergeStorage): Promise<string | null> {
+async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel', storage?: ConvergeStorage, withPictures = false): Promise<string | null> {
   // A scene's file in this run's book: manuscript/<id>.md in a novel, manuscript/<id>.fountain in a screenplay.
   const scenePath = (sceneId: string) => `manuscript/${sceneId}.${kind === 'screenplay' ? 'fountain' : 'md'}`;
   const rand = prng(seed);
   const pick = <T,>(list: T[]): T => list[Math.floor(rand() * list.length)]!;
   const over = storage?.make();
-  const { A, B, id, sync, remoteFiles } = over ? await twoDevicesOn(over.provider, over.remote, 3, kind) : await twoDevices(3, kind);
+  const memory: MemoryBacking = new Map();
+  const { A, B, id, ref, sync, remoteFiles: allRemoteFiles } = over
+    ? await twoDevicesOn(over.provider, over.remote, 3, kind)
+    : await twoDevicesOn(() => new TestProvider(memory), (r) => memory.get(r.id)!.files as RemoteFiles, 3, kind);
+  /** The book's text files in the storage (a picture file is never text). */
+  const remoteFiles = (): RemoteFiles => {
+    const all = allRemoteFiles();
+    if (over) return all;
+    const paths = () => [...all.keys()].filter((p) => !isPicturePath(p));
+    return {
+      keys: paths,
+      get: (path) => all.get(path),
+      delete: (path) => all.delete(path),
+      *[Symbol.iterator]() {
+        for (const path of paths()) yield [path, all.get(path)!] as [string, { text: string; revision: string }];
+      },
+    };
+  };
+  const remotePictures: RemotePictures = over
+    ? over.pictures(ref)
+    : (() => {
+        const files = memory.get(ref.id)!.files;
+        return {
+          paths: () => [...files.keys()].filter(isPicturePath),
+          bytes: (path) => files.get(path)?.bytes,
+          revision: (path) => files.get(path)?.revision,
+          put: (path, bytes) => void files.set(path, { text: '', bytes: bytes.slice(), revision: crypto.randomUUID(), modified: new Date().toISOString() }),
+          delete: (path) => void files.delete(path),
+        };
+      })();
   type Device = { store: ProjectStore; provider: Hooked };
   const name = (d: Device) => (d === A ? 'A' : 'B');
   /** Bodies written and not yet superseded on their own device or deliberately discarded. */
@@ -2058,13 +2188,141 @@ async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel',
     log.push(`${name(d)} note ${event.kind} ${event.note} ${event.id}`);
   };
 
+  /**
+   * Pictures (step 7): added, trashed and made the cover on either device, and changed in the
+   * storage by hand, from their own generator, so the book's random run above is drawn as before.
+   * The oracle: no picture's bytes are ever lost or altered. Every picture a device added is, at
+   * every moment, in the storage (images/ or trash/) or on a device, byte for byte, unless someone
+   * replaced its file by hand after both devices had it in step.
+   */
+  const prand = prng(seed + 2_000_003);
+  const ppick = <T,>(list: T[]): T => list[Math.floor(prand() * list.length)]!;
+  /** digest → what it is, for every picture added on a device or put in the storage by hand. */
+  const pictureBytes = new Map<string, string>();
+  /** Digests whose file was replaced by hand while both devices held it in step: no longer owed. */
+  const replacedByHand = new Set<string>();
+  /** Files put in the storage by hand that are no picture (no bytes, or other bytes): path → digest. Left alone. */
+  const junk = new Map<string, string>();
+  let pictureUid = 0;
+  const pictureOf = (ext: 'jpg' | 'png', tag: string): Uint8Array => {
+    const head = ext === 'jpg' ? [0xff, 0xd8, 0xff, 0xe0] : [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    const filler = Array.from({ length: 20 + Math.floor(prand() * 300) }, () => Math.floor(prand() * 256));
+    return Uint8Array.from([...head, ...new TextEncoder().encode(tag), ...filler]);
+  };
+  const freshPictureId = () => `h${seed.toString(36).padStart(4, '0')}${(pictureUid++).toString(36).padStart(7, '0')}`;
+  const pictureRows = async (d: Device) => new Map((await d.store.pictureSyncSnapshot(id)).files.map((f) => [f.path, f]));
+  const pictureOp = async (d: Device, tag = '') => {
+    const listed = (await d.store.listPictures(id)).filter((e) => e.here);
+    const p = prand();
+    if (p < 0.55 || !listed.length) {
+      const ext = prand() < 0.7 ? 'jpg' : 'png';
+      const what = `PIC${seed}_${pictureUid++}_${name(d)}`;
+      const bytes = pictureOf(ext, what);
+      pictureBytes.set(await pictureDigest(bytes), what);
+      const added = await d.store.addPicture(id, { bytes, ext, width: 4, height: 3 }, what);
+      log.push(`${tag}${name(d)} picture add ${added.id}.${ext}`);
+    } else if (p < 0.85) {
+      const { picture } = ppick(listed);
+      await d.store.trashPicture(id, picture.id);
+      log.push(`${tag}${name(d)} picture trash ${picture.id}`);
+    } else {
+      const { picture } = ppick(listed);
+      // A picture here whose entry has not arrived (or was merged away) cannot be the cover yet.
+      const named = picturesOf(await d.store.loadManifest(id)).some((e) => e.id === picture.id);
+      const on = prand() < 0.7 && named;
+      await d.store.setCover(id, on ? picture.id : null);
+      log.push(`${tag}${name(d)} cover ${on ? picture.id : 'none'}`);
+    }
+  };
+  /** Someone changes the storage by hand. */
+  const pictureByHand = async () => {
+    const [rowsA, rowsB] = [await pictureRows(A), await pictureRows(B)];
+    const inStep = (path: string) =>
+      [rowsA, rowsB].every((rows) => {
+        const r = rows.get(path);
+        return !!r && !r.dirty && r.remoteRev === remotePictures.revision(path);
+      });
+    const there = remotePictures.paths().filter((path) => !junk.has(path));
+    const p = prand();
+    if (p < 0.25 && there.length) {
+      // The same bytes under a new revision (OneDrive's new eTag, an S3 object written again): not a change.
+      const path = ppick(there);
+      remotePictures.put(path, remotePictures.bytes(path)!);
+      log.push(`HAND same bytes, new revision ${path}`);
+    } else if (p < 0.45) {
+      // Other bytes over a picture both devices have in step: the new bytes are taken.
+      const both = there.filter((path) => path.startsWith('images/') && inStep(path));
+      if (!both.length) return;
+      const path = ppick(both);
+      replacedByHand.add(await pictureDigest(remotePictures.bytes(path)!));
+      const what = `HANDPIC${seed}_${pictureUid++}`;
+      const bytes = pictureOf(path.endsWith('.png') ? 'png' : 'jpg', what);
+      pictureBytes.set(await pictureDigest(bytes), what);
+      remotePictures.put(path, bytes);
+      log.push(`HAND change ${path}`);
+    } else if (p < 0.6) {
+      // Other bytes at the path of a picture a device has not pushed yet: changed in two places, both kept.
+      const d = prand() < 0.5 ? A : B;
+      const waiting = [...(await pictureRows(d)).values()].filter((r) => r.dirty && r.remoteRev === null && remotePictures.bytes(r.path) === undefined);
+      if (!waiting.length) return;
+      const { path } = ppick(waiting);
+      const what = `HANDTWIN${seed}_${pictureUid++}`;
+      const bytes = pictureOf(path.endsWith('.png') ? 'png' : 'jpg', what);
+      pictureBytes.set(await pictureDigest(bytes), what);
+      remotePictures.put(path, bytes);
+      log.push(`HAND twin of ${name(d)}'s ${path}`);
+    } else if (p < 0.75) {
+      // A file that is no picture: a create cut off (no bytes), or other bytes under a picture's name.
+      const path = prand() < 0.5 ? picturePath(freshPictureId(), 'jpg') : pictureTrashPath(freshPictureId(), 'png');
+      const bytes = prand() < 0.5 ? new Uint8Array(0) : new TextEncoder().encode(`not a picture ${pictureUid++}`);
+      junk.set(path, await pictureDigest(bytes));
+      remotePictures.put(path, bytes);
+      log.push(`HAND junk ${path} (${bytes.length} bytes)`);
+    } else {
+      // A picture file removed by hand: one both devices hold in step. It is pushed again.
+      const both = there.filter(inStep);
+      if (!both.length) return;
+      const path = ppick(both);
+      remotePictures.delete(path);
+      log.push(`HAND remove ${path}`);
+    }
+  };
+  /** The oracle, and that every stored copy is byte for byte what its row says. */
+  const picturesSurvive = async (): Promise<string | null> => {
+    const held = new Set<string>();
+    for (const path of remotePictures.paths()) held.add(await pictureDigest(remotePictures.bytes(path)!));
+    for (const d of [A, B]) {
+      const rows = await pictureRows(d);
+      const stored = await d.store.pictureDb.pictureBytes.where('projectId').equals(id).toArray();
+      if (stored.length !== rows.size) return `${name(d)} holds ${stored.length} pictures' bytes for ${rows.size} rows`;
+      for (const { path, bytes } of stored) {
+        const digest = await pictureDigest(bytes);
+        if (rows.get(path)?.digest !== digest) return `${name(d)} ${path}: the bytes are not the row's`;
+        if (!pictureBytes.has(digest)) return `${name(d)} ${path} holds bytes nobody made`;
+        held.add(digest);
+      }
+      if ((await d.store.filePaths(id)).some(isPicturePath)) return `${name(d)} has a picture in the files table`;
+    }
+    for (const [digest, what] of pictureBytes) if (!held.has(digest) && !replacedByHand.has(digest)) return `picture lost: ${what}`;
+    for (const [path, digest] of junk) {
+      const bytes = remotePictures.bytes(path);
+      if (!bytes || (await pictureDigest(bytes)) !== digest) return `a file that is no picture was changed or removed: ${path}`;
+    }
+    return null;
+  };
+
   for (let round = 0; round < 12; round++) {
     for (const d of [A, B]) {
       const ops = Math.floor(rand() * 3);
       for (let i = 0; i < ops; i++) await randomOp(d);
       const notes = Math.floor(nrand() * 3);
       for (let i = 0; i < notes; i++) await noteOp(d);
+      if (withPictures) {
+        const pictures = Math.floor(prand() * 2.4);
+        for (let i = 0; i < pictures; i++) await pictureOp(d);
+      }
     }
+    if (withPictures && prand() < 0.45) await pictureByHand();
     if (rand() < 0.25) {
       // Both devices mark the same scene before they sync (ruling 10A-1: merged, never a conflict).
       const onBoth = async (d: Device) => {
@@ -2133,9 +2391,29 @@ async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel',
           } else d.provider.failNext(failErr);
         }
       };
+      if (withPictures) {
+        // The picture phase gets failures of its own: before a call, or after it landed (its answer lost).
+        let pictureCalls = 0;
+        const pFailAt = prand() < 0.4 ? 1 + Math.floor(prand() * 6) : -1;
+        const pFailErr = prand() < 0.8 ? new OfflineError('picture') : new AuthRequiredError('picture');
+        const pFailAfter = prand() < 0.5;
+        const pEditAt = prand() < 0.3 ? 1 + Math.floor(prand() * 6) : -1;
+        d.provider.pictureHook = async (op) => {
+          pictureCalls++;
+          if (pictureCalls === pEditAt) await pictureOp(d, 'MID ');
+          if (pictureCalls !== pFailAt) return;
+          if (pFailAfter && op !== 'readBytes') return pFailErr;
+          throw pFailErr;
+        };
+      }
       const result = await sync(d).catch((e: unknown) => String(e));
       if (typeof result !== 'string') clashesSeen.push(...result.clashes);
       d.provider.hook = null;
+      d.provider.pictureHook = null;
+      if (withPictures) {
+        const lost = await picturesSurvive();
+        if (lost) return fail(lost);
+      }
       log.push(`${name(d)} sync ${JSON.stringify(result)}`);
       await noteConflicts(d);
       if (typeof result === 'string') return fail(`sync threw ${result}`);
@@ -2325,6 +2603,31 @@ async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel',
       const usedByOther = [...markOps].some(([key, { by }]) => key.endsWith(`|${l}`) && by.has(other));
       if (removals.every((r) => r.by === remover) && !labelTouched.get(l)?.has(other) && !usedByOther && labelIds.has(l)) {
         return fail(`label ${l} removed on ${remover} came back`);
+      }
+    }
+  }
+  if (withPictures) {
+    const lost = await picturesSurvive();
+    if (lost) return fail(lost);
+    if ([...conflicted].some(isPicturePath)) return fail('a picture went to the conflict screen');
+    // Both devices and the storage hold the same picture files; nothing waits; the list names the files.
+    const there = new Map<string, string>();
+    for (const path of remotePictures.paths()) if (!junk.has(path)) there.set(path, await pictureDigest(remotePictures.bytes(path)!));
+    const same = (rows: Map<string, { digest: string }>) => rows.size === there.size && [...rows].every(([path, r]) => there.get(path) === r.digest);
+    for (const d of [A, B]) {
+      const snap = await d.store.pictureSyncSnapshot(id);
+      if (snap.tombstones.length) return fail(`${name(d)} picture tombstones left: ${JSON.stringify(snap.tombstones)}`);
+      const dirtyPictures = snap.files.filter((f) => f.dirty).map((f) => f.path);
+      if (dirtyPictures.length) return fail(`${name(d)} pictures left waiting: ${dirtyPictures}`);
+      if (!same(new Map(snap.files.map((f) => [f.path, f])))) return fail(`${name(d)} and the storage hold different pictures: ${snap.files.map((f) => f.path)} / ${[...there.keys()]}`);
+      const inImages = snap.files.filter((f) => f.path.startsWith('images/')).map((f) => f.path).sort();
+      const m = await d.store.loadManifest(id);
+      const listedPaths = picturesOf(m).map((e) => picturePath(e.id, e.ext)).sort();
+      if (JSON.stringify(inImages) !== JSON.stringify(listedPaths)) return fail(`${name(d)} picture list ${listedPaths} != files ${inImages}`);
+      if (typeof m.cover === 'string' && !picturesOf(m).some((e) => e.id === m.cover)) return fail(`${name(d)} cover names a picture not in the list`);
+      for (const f of snap.files) {
+        const twin = f.path.startsWith('images/') ? snap.files.find((t) => t.path === f.path.replace('images/', 'trash/')) : undefined;
+        if (twin && twin.digest === f.digest) return fail(`${name(d)} ${f.path} is in images/ and in the trash with the same bytes`);
       }
     }
   }

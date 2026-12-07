@@ -56,11 +56,16 @@ async function addScene(page: Page, title: string, text: string) {
   await page.getByLabel('Scene title').fill(title);
   await page.getByLabel('Scene text').click();
   await page.keyboard.type(text);
-  await expect(binder(page).getByRole('link', { name: title })).toBeVisible();
+  await expect(sceneLink(page, title)).toBeVisible();
+}
+
+/** A scene's link in the left column; a one-letter title must not match the Pictures link there. */
+function sceneLink(page: Page, title: string) {
+  return binder(page).getByRole('link', { name: title }).filter({ hasNotText: /^Pictures$/ });
 }
 
 async function openScene(page: Page, title: string) {
-  await binder(page).getByRole('link', { name: title }).click();
+  await sceneLink(page, title).click();
   await expect(page.getByLabel('Scene title')).toHaveValue(title);
 }
 
@@ -722,4 +727,71 @@ test('after a reload a OneDrive book asks to sign in; the click signs in and sav
 
   await regainFocus(b.page);
   await expect(b.page.getByLabel('Scene text')).toHaveText('Midnight. One o’clock.');
+});
+
+// Step 7, Task 2b (F31): the fakes carry a picture's bytes through the browser exactly as sent,
+// both ways, so a later picture test over Drive or OneDrive cannot be fooled by a text decode.
+// Every byte value, and sequences that are not valid UTF-8 (a lone continuation byte, an overlong
+// form, a cut-off sequence, a byte order mark).
+const PICTURE_BYTES = [...Array.from({ length: 256 }, (_, i) => i), 0x80, 0xc0, 0xaf, 0xe2, 0x82, 0xff, 0xfe, 0xef, 0xbb, 0xbf];
+
+test('the fake Drive carries a picture’s bytes from the browser and back exactly as sent', async ({ google }) => {
+  const a = await google.device('A');
+  await a.page.goto('./');
+  const token = google.drive.issueToken();
+  const back = await a.page.evaluate(
+    async ({ token, bytes }) => {
+      const auth = { Authorization: `Bearer ${token}` };
+      const folder = await (
+        await fetch('https://www.googleapis.com/drive/v3/files?fields=id', {
+          method: 'POST',
+          headers: { ...auth, 'Content-Type': 'application/json; charset=UTF-8' },
+          body: JSON.stringify({ name: 'images', mimeType: 'application/vnd.google-apps.folder' }),
+        })
+      ).json();
+      const enc = new TextEncoder();
+      const head = enc.encode(
+        `--b0\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: 'k3v9q2m8x1ab.png', parents: [folder.id], mimeType: 'image/png' })}\r\n--b0\r\nContent-Type: image/png\r\n\r\n`,
+      );
+      const tail = enc.encode('\r\n--b0--');
+      const body = new Uint8Array([...head, ...bytes, ...tail]);
+      const file = await (
+        await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', {
+          method: 'POST',
+          headers: { ...auth, 'Content-Type': 'multipart/related; boundary=b0' },
+          body,
+        })
+      ).json();
+      const got = await fetch(`https://www.googleapis.com/drive/v3/files/${file.id}?alt=media`, { headers: auth });
+      return { id: file.id as string, bytes: [...new Uint8Array(await got.arrayBuffer())] };
+    },
+    { token, bytes: PICTURE_BYTES },
+  );
+  expect([...google.drive.bytesOf(back.id)]).toEqual(PICTURE_BYTES);
+  expect(back.bytes).toEqual(PICTURE_BYTES);
+});
+
+test('the fake OneDrive carries a picture’s bytes from the browser and back exactly as sent', async ({ microsoft }) => {
+  const a = await microsoft.device('A');
+  await a.page.goto('./');
+  const token = microsoft.graph.issueToken();
+  const root = microsoft.graph.approotId();
+  const back = await a.page.evaluate(
+    async ({ token, root, bytes }) => {
+      const auth = { Authorization: `Bearer ${token}` };
+      const item = await (
+        await fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${root}:/k3v9q2m8x1ab.png:/content?%40microsoft.graph.conflictBehavior=fail`, {
+          method: 'PUT',
+          headers: { ...auth, 'Content-Type': 'image/png' },
+          body: new Uint8Array(bytes),
+        })
+      ).json();
+      // The download link is pre-authenticated: no token goes there.
+      const got = await fetch(item['@microsoft.graph.downloadUrl']);
+      return { id: item.id as string, bytes: [...new Uint8Array(await got.arrayBuffer())] };
+    },
+    { token, root, bytes: PICTURE_BYTES },
+  );
+  expect([...microsoft.graph.bytesOf(back.id)]).toEqual(PICTURE_BYTES);
+  expect(back.bytes).toEqual(PICTURE_BYTES);
 });

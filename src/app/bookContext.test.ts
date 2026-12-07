@@ -122,3 +122,41 @@ describe('the bible in the context', () => {
     expect(names).not.toContain('Thorne');
   });
 });
+
+describe('pictures in what the open book sends (step 7 Task 8, F22)', () => {
+  const ID = 'k3v9q2m8x1ab';
+  const PORTRAIT = 'p4w8r2n6y0cd';
+  const line = `![The quay at low water](images/${ID}.jpg "Photo: J. Fenn")`;
+  const noPicture = (text: string) => {
+    for (const absent of ['](images/', 'images/', ID, PORTRAIT, 'Photo: J. Fenn', 'Her portrait']) expect(text).not.toContain(absent);
+  };
+
+  beforeEach(async () => {
+    const { meta } = await store.readScene(pid, sid);
+    await store.writeScene(pid, meta, `Mirabel met the Grey Quay watchers.\n\n${line}\n\nThe tide turned.`);
+    const mirabel = useProject.getState().bible.find((b) => b.title === 'Mirabel')!;
+    await store.writeBibleEntry(pid, mirabel, `The ferrywoman.\n\n![Mirabel at the tiller](images/${PORTRAIT}.png "Her portrait")`);
+    await useProject.getState().refresh();
+  });
+
+  it('asking: the scene and the named entries carry descriptions only, and the body for the notes is the text as sent', async () => {
+    const ctx = await askContext(pid, sid);
+    expect(ctx.body).toBe('Mirabel met the Grey Quay watchers.\n\n[picture: The quay at low water]\n\nThe tide turned.');
+    expect(ctx.scene.endsWith(`\n${ctx.body}`)).toBe(true);
+    expect(ctx.stable.join('\n')).toContain('The ferrywoman.\n\n[picture: Mirabel at the tiller]');
+    noPicture([...ctx.stable, ctx.scene].join('\n'));
+  });
+
+  it('continue and notes (the editor’s Markdown through bookContext) carry descriptions only', async () => {
+    const ctx = await bookContext(pid, sid)(`Mirabel waited.\n\n${line}\n`);
+    expect(ctx.scene).toContain('[picture: The quay at low water]');
+    noPicture([...ctx.stable, ctx.scene].join('\n'));
+  });
+
+  it('the whole-book check carries descriptions only', async () => {
+    const sent = estimateWholeBook(await wholeBookInput(pid));
+    expect(sent.volatile).toContain('[picture: The quay at low water]');
+    expect(sent.stable.join('\n')).toContain('[picture: Mirabel at the tiller]');
+    noPicture([...sent.stable, sent.volatile].join('\n'));
+  });
+});

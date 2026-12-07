@@ -4,7 +4,7 @@ import { flushPendingSave } from './autosave';
 import { askToKeepStorage, getStore } from './store';
 import { requestSync } from '../sync/syncScheduler';
 import { useProject } from './useProject';
-import { bookIdInZip, exportZip, importZip, settingsInZip } from '../io/zip';
+import { bookIdInZip, exportZipWithReport, importZip, settingsInZip } from '../io/zip';
 import ConfirmDialog from './ConfirmDialog';
 import { useDismissOutside, useMenu } from './useMenu';
 import { loadBookScripts } from './bookScripts';
@@ -41,11 +41,18 @@ export const pdfFileName = (title: string): string => exportFileName(title, 'pdf
 export const fdxFileName = (title: string): string => exportFileName(title, 'fdx');
 export const fountainFileName = (title: string): string => exportFileName(title, 'fountain');
 
-/** The whole book as a zip, with the settings, after the open scene's waiting edit is saved. */
-async function downloadZip(projectId: string, title: string): Promise<void> {
+/** Said when the book zip had to be made without the pictures (final review I5). */
+export const ZIP_WITHOUT_PICTURES = 'The zip holds the book’s text but not its pictures: they could not be read on this device.';
+
+/**
+ * The whole book as a zip, with the settings, after the open scene's waiting edit is saved;
+ * true when its pictures had to be left out (the picture database could not be read).
+ */
+async function downloadZip(projectId: string, title: string): Promise<boolean> {
   await flushPendingSave();
-  const bytes = await exportZip(getStore(), projectId, JSON.stringify(settingsFile(await loadSettings())));
+  const { bytes, picturesLeftOut } = await exportZipWithReport(getStore(), projectId, JSON.stringify(settingsFile(await loadSettings())));
   download(bytes, zipFileName(title), 'application/zip');
+  return picturesLeftOut;
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
@@ -288,7 +295,14 @@ export function ExportMenu({ projectId, title, kind = 'screenplay' }: { projectI
     setDone(null);
     setDialog(format);
   };
-  const zip = { label: 'Book as a zip file', run: () => run('the book', () => downloadZip(projectId, title)) };
+  const zip = {
+    label: 'Book as a zip file',
+    run: () =>
+      run('the book', async () => {
+        // The text is out; that the pictures are not is said as plainly as a failure would be.
+        if (await downloadZip(projectId, title)) setFailed(ZIP_WITHOUT_PICTURES);
+      }),
+  };
   const EXPORTS: { label: string; run: () => Promise<void> }[] =
     kind === 'screenplay'
       ? [

@@ -2,12 +2,58 @@
 // itself (no .test suffix); call it from a provider's own *.test.ts.
 import { describe, expect, it } from 'vitest';
 import {
+  AppDataUnavailableError,
+  AuthRequiredError,
   ConflictError,
   FileMissingError,
+  MAX_PICTURE_BYTES,
+  OfflineError,
+  PictureTooLargeError,
   RemoteGoneError,
   type ProjectRef,
   type StorageProvider,
 } from './types';
+
+/** Every byte value, twice over, in an order that is not sorted. */
+function everyByte(): Uint8Array {
+  const out = new Uint8Array(512);
+  for (let i = 0; i < 512; i++) out[i] = (i * 167 + 13) & 0xff;
+  return out;
+}
+
+/** `length` bytes that look like a compressed picture (no long runs), the same on every run. */
+export function pictureBytes(length: number, seed = 1): Uint8Array {
+  const out = new Uint8Array(length);
+  let x = seed >>> 0 || 1;
+  for (let i = 0; i < length; i++) {
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    out[i] = x & 0xff;
+  }
+  return out;
+}
+
+/** Equal bytes, without asking the matcher to print four million of them when they are not. */
+function expectSameBytes(actual: Uint8Array, expected: Uint8Array): void {
+  expect(actual).toBeInstanceOf(Uint8Array);
+  expect(actual.byteLength).toBe(expected.byteLength);
+  let first = -1;
+  for (let i = 0; i < expected.byteLength && first < 0; i++) if (actual[i] !== expected[i]) first = i;
+  expect(first, 'first differing byte').toBe(-1);
+}
+
+/** Refused with a plain Error (not a conflict, a missing file, a missing book, sign-in or offline). */
+async function expectRefusedPlainly(call: Promise<unknown>): Promise<void> {
+  const error = await call.then(
+    () => null,
+    (e: unknown) => e,
+  );
+  expect(error).toBeInstanceOf(Error);
+  for (const kind of [ConflictError, FileMissingError, RemoteGoneError, AuthRequiredError, OfflineError, AppDataUnavailableError]) {
+    expect(error).not.toBeInstanceOf(kind);
+  }
+}
 
 /** Two providers over the same backing storage, as two devices would see it. */
 export interface ProviderPair {
@@ -15,10 +61,17 @@ export interface ProviderPair {
   b: StorageProvider;
   /** Test-only: make the project vanish from the backing storage. */
   deleteProject(ref: ProjectRef): Promise<void>;
+  /**
+   * Test-only: put a file straight into the backing storage at a book path (folders made as
+   * needed), as another tool or the writer by hand would. Needed by the picture cases.
+   */
+  putRaw?(ref: ProjectRef, path: string, bytes: Uint8Array): Promise<void>;
 }
 
 /**
  * `appData`: whether the provider has app files (AppDataStore); the folder provider has none.
+ * `bytes: false`: the provider does not carry pictures yet (Google Drive and OneDrive until
+ * Task 2b of step 7); it must then refuse every picture path with a plain Error.
  * `contentRevisions`: the revision is a hash of the content (an S3 ETag), so writing the same text
  * again may keep it; other text always changes it. The sync engine tells lost writes by their text
  * (pre-flight ruling F2), so nothing relies on a new revision for the same text.
@@ -26,15 +79,15 @@ export interface ProviderPair {
 export function providerContract(
   name: string,
   make: () => Promise<ProviderPair>,
-  options: { appData: boolean; contentRevisions?: boolean } = { appData: false },
+  options: { appData: boolean; contentRevisions?: boolean; bytes?: boolean } = { appData: false },
 ): void {
   describe(`${name} storage provider contract`, () => {
     async function fresh() {
-      const { a, b, deleteProject } = await make();
+      const { a, b, deleteProject, putRaw } = await make();
       await a.connect();
       await b.connect();
       const project = await a.createProject('My Book');
-      return { a, b, project, deleteProject };
+      return { a, b, project, deleteProject, putRaw };
     }
 
     it('creates and lists projects', async () => {
@@ -229,6 +282,170 @@ export function providerContract(
       await b.write(project, 'project.json', 'from b', revision);
       expect((await a.read(project, 'project.json')).text).toBe('from b');
     });
+
+    if (options.bytes === false) {
+      it('refuses picture files with a plain Error (no picture support here yet)', async () => {
+        const { a, project } = await fresh();
+        await expectRefusedPlainly(a.writeBytes(project, 'images/k3v9q2m8x1ab.jpg', everyByte(), 'image/jpeg', null));
+        await expectRefusedPlainly(a.readBytes(project, 'images/k3v9q2m8x1ab.jpg'));
+        expect(await a.list(project)).toEqual([]);
+      });
+    } else {
+      describe('picture files (bytes)', () => {
+        const JPG = 'images/k3v9q2m8x1ab.jpg';
+        const PNG = 'images/p4w8r2n6y0cd.png';
+
+        it('round-trips every byte value exactly, and agrees on one revision across write, read and list, from either instance', async () => {
+          const { a, b, project } = await fresh();
+          const bytes = everyByte();
+          const { revision } = await a.writeBytes(project, JPG, bytes, 'image/jpeg', null);
+          for (const p of [a, b]) {
+            const got = await p.readBytes(project, JPG);
+            expectSameBytes(got.bytes, bytes);
+            expect(got.revision).toBe(revision);
+            expect((await p.list(project)).find((f) => f.path === JPG)?.revision).toBe(revision);
+          }
+        });
+
+        it(`round-trips ${MAX_PICTURE_BYTES.toLocaleString('en-GB')} bytes (the most a picture may have); refuses an empty picture, writing nothing`, async () => {
+          const { a, b, project } = await fresh();
+          const big = pictureBytes(MAX_PICTURE_BYTES);
+          await a.writeBytes(project, PNG, big, 'image/png', null);
+          expectSameBytes((await b.readBytes(project, PNG)).bytes, big);
+          // No picture is ever empty, so a 0-byte file can only be a create cut off (2a review M-3).
+          await expectRefusedPlainly(a.writeBytes(project, JPG, new Uint8Array(), 'image/jpeg', null));
+          const { revision } = await a.writeBytes(project, JPG, everyByte(), 'image/jpeg', null);
+          await expectRefusedPlainly(a.writeBytes(project, JPG, new Uint8Array(), 'image/jpeg', revision));
+          expectSameBytes((await b.readBytes(project, JPG)).bytes, everyByte());
+        }, 120_000);
+
+        it('refuses more than the most bytes, a wrong content type, and a path that is not a picture’s, writing nothing', async () => {
+          const { a, project } = await fresh();
+          await expectRefusedPlainly(a.writeBytes(project, JPG, new Uint8Array(MAX_PICTURE_BYTES + 1), 'image/jpeg', null));
+          for (const type of ['image/png', 'image/webp', 'text/plain', '']) {
+            await expectRefusedPlainly(a.writeBytes(project, JPG, everyByte(), type, null));
+          }
+          await expectRefusedPlainly(a.writeBytes(project, PNG, everyByte(), 'image/jpeg', null));
+          for (const path of ['project.json', 'manuscript/a.md', 'notes/a.md', 'trash/a.md', 'images/a.md', 'images/a.webp', 'images/a.jpeg', 'manuscript/a.jpg', 'images/.a.jpg', 'images/x/a.jpg', 'a.jpg']) {
+            await expectRefusedPlainly(a.writeBytes(project, path, everyByte(), 'image/jpeg', null));
+            await expectRefusedPlainly(a.readBytes(project, path));
+          }
+          expect(await a.list(project)).toEqual([]);
+        });
+
+        it('text methods refuse a picture path, so no bytes pass through a text decode', async () => {
+          const { a, project } = await fresh();
+          const { revision } = await a.writeBytes(project, JPG, everyByte(), 'image/jpeg', null);
+          await expectRefusedPlainly(a.read(project, JPG));
+          await expectRefusedPlainly(a.write(project, JPG, 'text', revision));
+          await expectRefusedPlainly(a.write(project, 'images/new0new0new0.png', 'text', null));
+          await expectRefusedPlainly(a.write(project, 'trash/new0new0new0.jpg', 'text', null));
+          expectSameBytes((await a.readBytes(project, JPG)).bytes, everyByte());
+          expect((await a.list(project)).map((f) => f.path)).toEqual([JPG]);
+        });
+
+        it('the stored bytes are a copy: changing the buffer written, or the one read, changes nothing stored', async () => {
+          const { a, project } = await fresh();
+          const bytes = everyByte();
+          await a.writeBytes(project, JPG, bytes, 'image/jpeg', null);
+          bytes.fill(0);
+          const first = await a.readBytes(project, JPG);
+          first.bytes.fill(1);
+          expectSameBytes((await a.readBytes(project, JPG)).bytes, everyByte());
+        });
+
+        it('lists pictures in images/ and in the trash beside text files, with the revision written', async () => {
+          const { a, b, project } = await fresh();
+          const t1 = await a.write(project, 'manuscript/one.md', 'one', null);
+          const t2 = await a.write(project, 'trash/two.md', 'two', null);
+          const p1 = await a.writeBytes(project, JPG, everyByte(), 'image/jpeg', null);
+          const p2 = await a.writeBytes(project, 'trash/p4w8r2n6y0cd.png', pictureBytes(1000), 'image/png', null);
+          const listed = Object.fromEntries((await b.list(project)).map((f) => [f.path, f.revision]));
+          expect(listed).toEqual({
+            'manuscript/one.md': t1.revision,
+            'trash/two.md': t2.revision,
+            [JPG]: p1.revision,
+            'trash/p4w8r2n6y0cd.png': p2.revision,
+          });
+          expectSameBytes((await b.readBytes(project, 'trash/p4w8r2n6y0cd.png')).bytes, pictureBytes(1000));
+        });
+
+        it('ifRevision as for text: create refused over a file, a stale or missing revision refused, the bytes left', async () => {
+          const { a, b, project } = await fresh();
+          const first = await a.writeBytes(project, JPG, everyByte(), 'image/jpeg', null);
+          await expect(b.writeBytes(project, JPG, pictureBytes(10), 'image/jpeg', null)).rejects.toBeInstanceOf(ConflictError);
+          const second = await b.writeBytes(project, JPG, pictureBytes(20), 'image/jpeg', first.revision);
+          expect(second.revision).not.toBe(first.revision);
+          await expect(a.writeBytes(project, JPG, pictureBytes(30), 'image/jpeg', first.revision)).rejects.toBeInstanceOf(ConflictError);
+          expectSameBytes((await a.readBytes(project, JPG)).bytes, pictureBytes(20));
+          await expect(a.writeBytes(project, PNG, everyByte(), 'image/png', 'some-rev')).rejects.toBeInstanceOf(ConflictError);
+          expect((await a.list(project)).map((f) => f.path)).toEqual([JPG]);
+        });
+
+        it(options.contentRevisions ? 'changes the revision whenever the bytes change' : 'changes the revision on every write of bytes', async () => {
+          const { a, project } = await fresh();
+          const first = await a.writeBytes(project, JPG, everyByte(), 'image/jpeg', null);
+          const same = await a.writeBytes(project, JPG, everyByte(), 'image/jpeg', first.revision);
+          if (options.contentRevisions) expect((await a.readBytes(project, JPG)).revision).toBe(same.revision);
+          else expect(same.revision).not.toBe(first.revision);
+          const other = everyByte();
+          other[100] ^= 1;
+          const changed = await a.writeBytes(project, JPG, other, 'image/jpeg', same.revision);
+          expect(changed.revision).not.toBe(same.revision);
+          expect((await a.list(project)).find((f) => f.path === JPG)?.revision).toBe(changed.revision);
+        });
+
+        it('removes with the current revision; a stale revision keeps the file; a missing one is a no-op', async () => {
+          const { a, b, project } = await fresh();
+          const first = await a.writeBytes(project, JPG, everyByte(), 'image/jpeg', null);
+          const second = await a.writeBytes(project, JPG, pictureBytes(5), 'image/jpeg', first.revision);
+          await expect(b.remove(project, JPG, first.revision)).rejects.toBeInstanceOf(ConflictError);
+          expectSameBytes((await a.readBytes(project, JPG)).bytes, pictureBytes(5));
+          await b.remove(project, JPG, second.revision);
+          expect(await a.list(project)).toEqual([]);
+          await expect(a.remove(project, PNG, 'anything')).resolves.toBeUndefined();
+        });
+
+        it('a file in images/ or trash/ whose name is off the picture id grammar is neither listed nor read, and stays there', async () => {
+          const { a, b, project, putRaw } = await fresh();
+          expect(putRaw, 'the pair needs putRaw for the picture cases').toBeDefined();
+          const strays = ['images/IMG_2041.jpg', 'images/ABCDEFGHIJKL.jpg', 'images/abcdefghijk.png', 'trash/holiday.png', 'trash/a.b.jpg'];
+          for (const path of strays) await putRaw!(project, path, pictureBytes(64));
+          await a.writeBytes(project, JPG, everyByte(), 'image/jpeg', null);
+          expect((await b.list(project)).map((f) => f.path)).toEqual([JPG]);
+          for (const path of strays) await expectRefusedPlainly(b.readBytes(project, path));
+        });
+
+        it('a picture file larger than the most bytes, put there by hand, is refused with PictureTooLargeError and left there', async () => {
+          const { a, b, project, putRaw } = await fresh();
+          expect(putRaw, 'the pair needs putRaw for the picture cases').toBeDefined();
+          await putRaw!(project, PNG, pictureBytes(MAX_PICTURE_BYTES + 1));
+          await a.writeBytes(project, JPG, everyByte(), 'image/jpeg', null);
+          const error = await b.readBytes(project, PNG).then(
+            () => null,
+            (e: unknown) => e,
+          );
+          expect(error).toBeInstanceOf(PictureTooLargeError);
+          expect((error as PictureTooLargeError).path).toBe(PNG);
+          expect((error as PictureTooLargeError).size).toBeGreaterThan(MAX_PICTURE_BYTES);
+          for (const kind of [ConflictError, FileMissingError, RemoteGoneError, AuthRequiredError, OfflineError]) expect(error).not.toBeInstanceOf(kind);
+          expect((await b.list(project)).map((f) => f.path).sort()).toEqual([JPG, PNG].sort());
+          expectSameBytes((await b.readBytes(project, JPG)).bytes, everyByte());
+        }, 120_000);
+
+        it('a missing picture is FileMissingError; a missing book is RemoteGoneError', async () => {
+          const { a, project, deleteProject } = await fresh();
+          await expect(a.readBytes(project, PNG)).rejects.toBeInstanceOf(FileMissingError);
+          await a.writeBytes(project, JPG, everyByte(), 'image/jpeg', null);
+          const unknown: ProjectRef = { id: 'does-not-exist', title: 'Nope' };
+          for (const ref of [unknown, project]) {
+            if (ref === project) await deleteProject(project);
+            await expect(a.readBytes(ref, JPG)).rejects.toBeInstanceOf(RemoteGoneError);
+            await expect(a.writeBytes(ref, PNG, everyByte(), 'image/png', null)).rejects.toBeInstanceOf(RemoteGoneError);
+          }
+        });
+      });
+    }
 
     it(options.appData ? 'has app files' : 'has no app files', async () => {
       const { a } = await fresh();

@@ -35,7 +35,18 @@ function book(
   };
 }
 
-const kinds = (blocks: Block[]) => blocks.map((b) => (b.kind === 'heading' ? `h${b.depth}:${b.text}` : b.kind === 'sceneTitle' ? `t${b.depth}:${b.text}` : b.kind === 'para' ? `p:${b.runs.map((r) => r.text).join('')}` : b.kind));
+const kinds = (blocks: Block[]) =>
+  blocks.map((b) =>
+    b.kind === 'heading'
+      ? `h${b.depth}:${b.text}`
+      : b.kind === 'sceneTitle'
+        ? `t${b.depth}:${b.text}`
+        : b.kind === 'para'
+          ? `p:${b.runs.map((r) => r.text).join('')}`
+          : b.kind === 'picture'
+            ? `img:${b.id}.${b.ext}`
+            : b.kind,
+  );
 
 describe('buildManuscript', () => {
   it('follows the binder’s order, with the title block first and breaks between scenes', () => {
@@ -207,5 +218,50 @@ describe('chapterChoices', () => {
       { id: 'p1', title: 'Part Two' },
       { id: 'f', title: 'Untitled' },
     ]);
+  });
+});
+
+describe('pictures (step 7, F8, F27)', () => {
+  const X = 'abcdefghijkl';
+  const Y = 'mnopqrstuv01';
+
+  it('a picture line is a picture block, with the description and caption of that line and the scene it is in', () => {
+    const input = book([scene('a')], { a: `Before.\n\n![A heron \\*standing\\*](images/${X}.jpg "At dawn, \\_low\\_ tide")\n\nAfter.` });
+    const blocks = buildManuscript(input, { sceneTitles: false, titleBlock: false });
+    expect(kinds(blocks)).toEqual(['p:Before.', `img:${X}.jpg`, 'p:After.']);
+    expect(blocks[1]).toEqual({ kind: 'picture', id: X, ext: 'jpg', description: 'A heron *standing*', caption: 'At dawn, _low_ tide', scene: 'a' });
+  });
+
+  it('the description is the line’s, never the book’s list; a picture without a caption has none', () => {
+    const input = book([scene('a')], { a: `![The line’s words](images/${X}.png)` });
+    input.manifest.pictures = [{ id: X, ext: 'png', description: 'The list’s words', width: 10, height: 10, bytes: 100 }];
+    const [picture] = buildManuscript(input, { sceneTitles: false, titleBlock: false });
+    expect(picture).toEqual({ kind: 'picture', id: X, ext: 'png', description: 'The line’s words', scene: 'a' });
+  });
+
+  it('a scene that holds only a picture is printed, with the break before it and after it', () => {
+    const input = book([folder('c1', 'One', [scene('a'), scene('pic'), scene('b')], 'chapter')], { a: 'A.', pic: `![](images/${X}.jpg)\n`, b: 'B.' });
+    expect(kinds(buildManuscript(input, { sceneTitles: false, titleBlock: false }))).toEqual(['h1:One', 'p:A.', 'break', `img:${X}.jpg`, 'break', 'p:B.']);
+    const titled = book([scene('pic')], { pic: `![x](images/${Y}.jpg)` }, { titles: { pic: 'The map' } });
+    expect(kinds(buildManuscript(titled, { sceneTitles: true, titleBlock: false }))).toEqual(['t2:The map', `img:${Y}.jpg`]);
+  });
+
+  it('the paragraph after a picture starts without an indent, as after a break', () => {
+    const input = book([scene('a')], { a: `One.\n\nTwo.\n\n![x](images/${X}.jpg)\n\nThree.\n\nFour.` });
+    const firsts = buildManuscript(input, { sceneTitles: false, titleBlock: false }).flatMap((b) => (b.kind === 'para' ? [b.first] : []));
+    expect(firsts).toEqual([true, false, true, false]);
+  });
+
+  it('a typed paragraph in the shape of a picture line (stored with \\!) stays text; other image syntax stays text', () => {
+    const input = book([scene('a')], {
+      a: `\\![A heron](images/${X}.jpg)\n\n![remote](https://example.com/a.jpg)\n\nInline ![x](images/${X}.jpg) here.`,
+    });
+    const blocks = buildManuscript(input, { sceneTitles: false, titleBlock: false });
+    expect(kinds(blocks)).toEqual([`p:![A heron](images/${X}.jpg)`, 'p:![remote](https://example.com/a.jpg)', `p:Inline ![x](images/${X}.jpg) here.`]);
+  });
+
+  it('plainText leaves pictures out', () => {
+    const input = book([scene('a')], { a: `Words.\n\n![A heron](images/${X}.jpg "Caption")` });
+    expect(plainText(buildManuscript(input, { sceneTitles: false, titleBlock: false }))).toEqual(['Words.']);
   });
 });

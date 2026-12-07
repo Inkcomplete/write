@@ -67,6 +67,7 @@ export default function Corkboard({
   index,
   labels = [],
   sceneRows,
+  onOpenCard,
 }: {
   projectId: string;
   binder: BinderNode[];
@@ -75,6 +76,8 @@ export default function Corkboard({
   labels?: readonly Label[];
   /** A screenplay's laid-out rows per scene, for pages in place of words (F36); null until laid out. Absent for a novel. */
   sceneRows?: ReadonlyMap<string, number> | null;
+  /** Opens a scene's card to edit in place (the Book holds the scene's one draft). */
+  onOpenCard(sceneId: string): void;
 }) {
   const groups = useMemo(
     () => corkGroups(binder, index, sceneRows === undefined ? undefined : (id) => sceneRows?.get(id) ?? null),
@@ -196,7 +199,7 @@ export default function Corkboard({
     const parent = last ? last.folderId : null;
     const id = await actions().addScene(parent);
     if (!id) return;
-    pendingFocus.current = { selector: `[data-card-link="${id}"]`, after: null };
+    pendingFocus.current = { selector: `[data-card-open="${id}"]`, after: null };
     setAnnouncement(parent === null ? 'Added a scene at the top level.' : `Added a scene to ${groupLabel(last!)}.`);
   };
 
@@ -249,6 +252,7 @@ export default function Corkboard({
                     choices={choicesFor(g, at)}
                     notes={notesOf.get(s.id)}
                     onAddNote={() => setNoteOn(s.id)}
+                    onOpen={onOpenCard}
                     onToggleMenu={() => setMenu((m) => (m === s.id ? null : s.id))}
                     onDismissMenu={() => setMenu(null)}
                     onCloseMenu={() => {

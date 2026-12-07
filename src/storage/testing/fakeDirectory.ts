@@ -18,7 +18,7 @@ export class FakeFs {
   /** What requestPermission() answers while permission is not granted. */
   requestAnswer: 'granted' | 'denied' = 'granted';
   requestCalls = 0;
-  /** The next createWritable().write() buffers half the text, then throws. */
+  /** The next createWritable().write() buffers half the data, then throws. */
   failMidWrite = false;
   /** The next writable close() throws before swapping the content in. */
   failOnClose = false;
@@ -72,17 +72,25 @@ class FakeFileHandle implements FileHandleLike {
   async createWritable(): Promise<WritableLike> {
     this.node();
     const fs = this.fs;
-    let chunks = '';
+    // Kept as bytes, as the real stream does: a string is written as its UTF-8 encoding, bytes as they are.
+    let chunks = new Uint8Array();
+    const append = (data: Uint8Array) => {
+      const joined = new Uint8Array(chunks.byteLength + data.byteLength);
+      joined.set(chunks);
+      joined.set(data, chunks.byteLength);
+      chunks = joined;
+    };
     let done = false;
     return {
       write: async (data) => {
         if (done) throw domError('InvalidStateError', 'closed');
+        const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data.slice();
         if (fs.failMidWrite) {
           fs.failMidWrite = false;
-          chunks += data.slice(0, Math.floor(data.length / 2));
+          append(bytes.slice(0, Math.floor(bytes.byteLength / 2)));
           throw new Error('disk full');
         }
-        chunks += data;
+        append(bytes);
         const hook = fs.duringWrite;
         fs.duringWrite = null;
         await hook?.();
@@ -96,7 +104,7 @@ class FakeFileHandle implements FileHandleLike {
         }
         done = true;
         const node = this.node();
-        node.bytes = new TextEncoder().encode(chunks);
+        node.bytes = chunks;
         node.lastModified = fs.tick();
       },
       abort: async () => {
@@ -183,14 +191,14 @@ export class FakeDirectory implements DirectoryHandleLike {
     return this.fs.permission;
   }
 
-  /** Test hook: put a file at a slash path, creating folders, as an outside editor would. */
-  async put(path: string, text: string): Promise<void> {
+  /** Test hook: put a file (text, or bytes as they are) at a slash path, creating folders, as an outside editor would. */
+  async put(path: string, content: string | Uint8Array): Promise<void> {
     const parts = path.split('/');
     const name = parts.pop() as string;
     let dir: FakeDirectory = this;
     for (const part of parts) dir = await dir.getDirectoryHandle(part, { create: true });
     dir.entries.set(name, {
-      bytes: new TextEncoder().encode(text),
+      bytes: typeof content === 'string' ? new TextEncoder().encode(content) : content.slice(),
       lastModified: this.fs.tick(),
     });
   }

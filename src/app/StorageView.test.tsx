@@ -738,6 +738,23 @@ describe('privacy page', () => {
     expect(page).toMatch(/pointing at a Google Drive button, or moving the keyboard focus onto it, already loads Google’s sign-in code/);
   });
 
+  it('says what Claude gets for a picture, and what an older version still sends (final review I4)', () => {
+    const para = /<p><strong>Pictures are never sent\.<\/strong>[\s\S]*?<\/p>/.exec(page)?.[0] ?? '';
+    expect(para).toContain('Nothing else of the picture is sent');
+    // Not true across versions: an older version sends the line as written.
+    expect(page).not.toContain('its caption and its file name are never sent');
+    expect(para).toContain(
+      'an older version of Inkcomplete, still open on another device or in another tab, does not know pictures and sends the picture’s line as it is written: its description, its caption and the picture’s file name inside the book, never the picture itself.',
+    );
+    expect(para).toContain('Reload Inkcomplete on every device after an update.');
+  });
+
+  it('points up to the settings item, and names a book zip as another way a picture arrives unchanged (final review M6)', () => {
+    expect(page).toContain('page width is one of your settings (see above)');
+    expect(page).toContain('is taken as it is, with whatever it holds, and so is a picture inside a book zip you open.');
+    expect(page.indexOf('<strong>Your settings and your Claude API key.</strong>')).toBeLessThan(page.indexOf('<strong>How the page looks.</strong>'));
+  });
+
   it('is a static page: no scripts and nothing loaded from elsewhere', () => {
     expect(page).not.toMatch(/<script/i);
     // Links are fine (nothing loads until clicked); nothing may be fetched from another site.

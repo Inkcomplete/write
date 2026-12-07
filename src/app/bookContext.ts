@@ -9,7 +9,6 @@ import { getSettings } from '../settings/settings';
 import type { BibleMeta, Manifest, SceneMeta } from '../project/types';
 import { sceneExt } from '../project/paths';
 import { loadContextScenes } from '../assistant/contextScenes';
-import type { ContextLoader } from '../editor/continuePlugin';
 
 /**
  * The story bible as the assistant gets it: each entry's title, other names and latest text
@@ -78,7 +77,7 @@ function ownScenes(projectId: string, manifest: Pick<Manifest, 'kind'>) {
   };
 }
 
-export function bookContext(projectId: string, sceneId: string): ContextLoader {
+export function bookContext(projectId: string, sceneId: string): (body: string) => Promise<ReturnType<typeof buildContext>> {
   return async (body) => {
     const { manifest, scene } = useProject.getState();
     if (!manifest || manifest.id !== projectId) throw new Error('The book is not open.');
@@ -96,11 +95,13 @@ async function latestScene(projectId: string, sceneId: string): Promise<{ meta: 
 
 /**
  * The context of a question about scene `sceneId`, with its latest text, and its title. `body` is
- * that text exactly as it goes in `scene`, so the writer's notes are placed against what is sent (F18).
+ * that text exactly as it goes in `scene` (each picture as its marker, F22), so the writer's notes
+ * are placed against what is sent (F18).
  */
 export async function askContext(projectId: string, sceneId: string): Promise<{ stable: string[]; scene: string; title: string; body: string }> {
   const latest = await latestScene(projectId, sceneId);
-  return { ...(await bookContext(projectId, sceneId)(latest.body)), title: titleOf(latest.meta), body: latest.body };
+  const { stable, scene, body } = await bookContext(projectId, sceneId)(latest.body);
+  return { stable, scene, title: titleOf(latest.meta), body };
 }
 
 /** Every scene of the open book with its full text (unsaved edits first), for the whole-book check. */

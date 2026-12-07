@@ -16,6 +16,7 @@ import type { NoteTarget } from '../notes/types';
 import { plural } from './format';
 import { useProject } from './useProject';
 import { BEAT_TEMPLATES, beatTemplateOf } from '../project/beats';
+import BeatsHelp from './BeatsHelp';
 import { cellKey, splitCellKey } from '../project/manifest';
 import { gapCellKeys, gapStarts, plotGaps, plotRows } from '../project/plotGrid';
 import { UNTITLED_SCENE } from '../project/corkboard';
@@ -254,6 +255,7 @@ export default function PlotGrid({
               ))}
             </select>
           </label>
+          <BeatsHelp chosen={template?.id ?? null} />
           <button type="button" className="btn-primary" data-add-line="" onClick={() => void addLine()}>
             Add plot line
           </button>

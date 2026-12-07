@@ -788,3 +788,34 @@ describe('Plot grid: typed text never vanishes', () => {
     }
   });
 });
+
+describe('Plot grid: About the beats (owner, step 7)', () => {
+  it('an “i” beside the template chooser opens what the beats are for: the chosen template first, the others in the same dialog', async () => {
+    const user = userEvent.setup();
+    await open();
+    await user.selectOptions(screen.getByLabelText('Beat template'), 'Save the Cat');
+    const button = screen.getByRole('button', { name: 'About the beats' });
+    await user.click(button);
+    const dialog = within(screen.getByRole('dialog', { name: 'About the beats' }));
+    const choices = dialog.getAllByRole('button').filter((b) => b.hasAttribute('aria-pressed'));
+    expect(choices.map((b) => b.textContent)).toEqual(['Save the Cat', 'Three acts', 'Hero’s journey']);
+    expect(choices[0]).toHaveAttribute('aria-pressed', 'true');
+    expect(dialog.getByText(/Blake Snyder/)).toBeVisible();
+    expect(dialog.getAllByRole('term').map((t) => t.textContent)).toEqual(BEAT_TEMPLATES[1]!.beats.map((b) => b.title));
+    await user.click(dialog.getByRole('button', { name: 'Hero’s journey' }));
+    expect(dialog.getByText(/Joseph Campbell/)).toBeVisible();
+    expect(dialog.getAllByRole('term')).toHaveLength(12);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(button).toHaveFocus());
+  });
+
+  it('with no template chosen, it starts at Three acts', async () => {
+    const user = userEvent.setup();
+    await open();
+    await user.click(screen.getByRole('button', { name: 'About the beats' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'About the beats' }));
+    expect(dialog.getByRole('button', { name: 'Three acts' })).toHaveAttribute('aria-pressed', 'true');
+    expect(dialog.getByText(/beginning, a middle and an end/)).toBeVisible();
+  });
+});

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { strFromU8, unzipSync } from 'fflate';
 import { buildDocx, DOCX_PARTS, xmlSafe } from './docx';
-import { buildManuscript, type ManuscriptInput } from './manuscript';
+import { buildManuscript, type Block, type ManuscriptInput } from './manuscript';
 import { docxToBlocks } from '../io/importDocx';
 import { splitManuscript } from '../io/splitManuscript';
 import { mdToDoc, docToMd, escapeInline } from '../editor/markdown';
@@ -345,5 +345,182 @@ describe('language (review M12)', () => {
   it('sets no language: a book has none, so the reader’s own Word default applies (no red squiggles on a book in another language)', () => {
     const bytes = buildDocx([{ kind: 'title', title: 'T' }, { kind: 'para', first: true, runs: [{ text: 'Hej.' }] }], { paper: 'a4', title: 'T' });
     for (const name of Object.keys(unzip(bytes))) expect(part(bytes, name), name).not.toMatch(/w:lang\b|xml:lang|<dc:language/);
+  });
+});
+
+// ---- pictures (step 7, F27) ----
+
+describe('pictures in the Word document (F27)', () => {
+  const X = 'abcdefghijkl';
+  const Y = 'mnopqrstuv01';
+  const C = 'cover0000001';
+  const PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+  const JPG = Uint8Array.from({ length: 64 }, (_, i) => [0xff, 0xd8, 0xff, 0xe0][i] ?? (i * 7) & 0xff);
+  const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+  const WP = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
+  const TEXT_WIDTH_EMU = (11906 - 2880) * 635;
+
+  const picture = (id: string, ext: 'jpg' | 'png', description: string, caption?: string): Block => ({
+    kind: 'picture',
+    id,
+    ext,
+    description,
+    ...(caption ? { caption } : {}),
+    scene: 's',
+  });
+  const blocks: Block[] = [
+    { kind: 'title', title: 'The Salt Road' },
+    { kind: 'heading', depth: 1, text: 'One' },
+    { kind: 'para', first: true, runs: [{ text: 'Before.' }], scene: 's' },
+    picture(Y, 'png', 'A small map', 'The ford & the quay'),
+    { kind: 'para', first: true, runs: [{ text: 'After.' }], scene: 's' },
+    picture(X, 'jpg', 'A heron <standing>'),
+    picture(Y, 'png', 'The map again'),
+  ];
+  const pictures = new Map([
+    [`images/${X}.jpg`, { bytes: JPG, width: 3000, height: 1500 }],
+    [`images/${Y}.png`, { bytes: PNG, width: 100, height: 50 }],
+  ]);
+  const bytes = buildDocx(blocks, { paper: 'a4', title: 'The Salt Road', pictures });
+  const docXml = () => part(bytes, 'word/document.xml');
+  const drawings = (b: Uint8Array) => Array.from(parse(part(b, 'word/document.xml')).getElementsByTagNameNS(WP, 'inline'));
+
+  /** Each zip entry's compression method, from its local header (0 stored, 8 deflated). */
+  function methods(zip: Uint8Array): Record<string, number> {
+    const out: Record<string, number> = {};
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    let at = 0;
+    while (view.getUint32(at, true) === 0x04034b50) {
+      const method = view.getUint16(at + 8, true);
+      const size = view.getUint32(at + 18, true);
+      const nameLength = view.getUint16(at + 26, true);
+      const extra = view.getUint16(at + 28, true);
+      out[strFromU8(zip.subarray(at + 30, at + 30 + nameLength))] = method;
+      at += 30 + nameLength + extra + size;
+    }
+    return out;
+  }
+
+  it('each picture once in word/media/, named image1, image2… in document order (no picture id); every XML part well formed; the bytes exactly as stored, not compressed again', () => {
+    const files = unzip(bytes);
+    expect(Object.keys(files)).toEqual([...DOCX_PARTS, 'word/media/image1.png', 'word/media/image2.jpg']);
+    for (const name of DOCX_PARTS) parse(strFromU8(files[name]!));
+    expect([...files['word/media/image1.png']!]).toEqual([...PNG]);
+    expect([...files['word/media/image2.jpg']!]).toEqual([...JPG]);
+    const m = methods(bytes);
+    expect([m['word/media/image2.jpg'], m['word/media/image1.png'], m['word/document.xml']]).toEqual([0, 0, 8]);
+    for (const name of Object.keys(files)) {
+      expect(name).not.toContain(X);
+      expect(name).not.toContain(Y);
+    }
+    for (const name of ['word/_rels/document.xml.rels', '[Content_Types].xml']) {
+      expect(part(bytes, name)).not.toContain(X);
+      expect(part(bytes, name)).not.toContain(Y);
+    }
+  });
+
+  it('a content type for each extension used, one image relationship per picture, and every drawing names one', () => {
+    const types = part(bytes, '[Content_Types].xml');
+    expect(types).toContain('<Default Extension="jpg" ContentType="image/jpeg"/>');
+    expect(types).toContain('<Default Extension="png" ContentType="image/png"/>');
+    const rels = Array.from(parse(part(bytes, 'word/_rels/document.xml.rels')).getElementsByTagName('Relationship')).map((r) => [r.getAttribute('Id'), r.getAttribute('Type')!.split('/').pop(), r.getAttribute('Target')]);
+    expect(rels).toEqual([
+      ['rId1', 'styles', 'styles.xml'],
+      ['rId2', 'settings', 'settings.xml'],
+      ['rId3', 'header', 'header1.xml'],
+      ['rId4', 'image', 'media/image1.png'],
+      ['rId5', 'image', 'media/image2.jpg'],
+    ]);
+    const embeds = Array.from(parse(docXml()).getElementsByTagNameNS(A, 'blip')).map((b) => b.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed'));
+    expect(embeds).toEqual(['rId4', 'rId5', 'rId4']);
+    const onlyJpg = buildDocx([picture(X, 'jpg', 'x')], { paper: 'a4', title: 'x', pictures });
+    expect(part(onlyJpg, '[Content_Types].xml')).not.toContain('Extension="png"');
+  });
+
+  it('alt text is the line’s description; drawing ids are unique; no picture id or path in the document text', () => {
+    const docPr = drawings(bytes).map((d) => d.getElementsByTagNameNS(WP, 'docPr')[0]!);
+    expect(docPr.map((d) => [d.getAttribute('id'), d.getAttribute('name'), d.getAttribute('descr')])).toEqual([
+      ['1', 'Picture 1', 'A small map'],
+      ['2', 'Picture 2', 'A heron <standing>'],
+      ['3', 'Picture 3', 'The map again'],
+    ]);
+    expect(docXml()).not.toContain(X);
+    expect(docXml()).not.toContain(Y);
+    expect(docXml()).not.toContain('images/');
+  });
+
+  it('scaled to the text width, keeping the shape, never enlarged', () => {
+    const extents = drawings(bytes).map((d) => {
+      const e = d.getElementsByTagNameNS(WP, 'extent')[0]!;
+      return [Number(e.getAttribute('cx')), Number(e.getAttribute('cy'))];
+    });
+    expect(extents).toEqual([
+      [952500, 476250], // 100 × 50 px at 96 dpi
+      [TEXT_WIDTH_EMU, TEXT_WIDTH_EMU / 2],
+      [952500, 476250],
+    ]);
+    const xfrm = Array.from(parse(docXml()).getElementsByTagNameNS(A, 'ext')).map((e) => [Number(e.getAttribute('cx')), Number(e.getAttribute('cy'))]);
+    expect(xfrm).toEqual(extents);
+    // A tall picture fits the page's height too.
+    const tall = buildDocx([picture(X, 'jpg', 'x')], { paper: 'a4', title: 'x', pictures: new Map([[`images/${X}.jpg`, { bytes: JPG, width: 1000, height: 4000 }]]) });
+    const [cx, cy] = ['cx', 'cy'].map((k) => Number(drawings(tall)[0]!.getElementsByTagNameNS(WP, 'extent')[0]!.getAttribute(k)));
+    expect(cy).toBeLessThanOrEqual((16838 - 2880) * 635);
+    expect(cx / cy).toBeCloseTo(0.25, 3);
+  });
+
+  it('a centred picture paragraph, kept with its caption; the caption a centred paragraph after it', () => {
+    const ps = paragraphs(bytes);
+    const at = ps.findIndex((p) => p.text === 'The ford & the quay');
+    expect(ps[at - 1]!.text).toBe('');
+    expect(ps[at - 1]!.pPr).toContain('<w:keepNext/>');
+    expect(ps[at - 1]!.pPr).toContain('<w:jc w:val="center"/>');
+    expect(ps[at]!.pPr).toContain('<w:jc w:val="center"/>');
+    expect(ps.map((p) => p.text)).toEqual(['The Salt Road', 'One', 'Before.', '', 'The ford & the quay', 'After.', '', '']);
+  });
+
+  it('a picture whose bytes are not given is left out: no drawing, no part, no relationship', () => {
+    const some = buildDocx(blocks, { paper: 'a4', title: 'x', pictures: new Map([[`images/${X}.jpg`, pictures.get(`images/${X}.jpg`)!]]) });
+    expect(Object.keys(unzip(some))).toEqual([...DOCX_PARTS, 'word/media/image1.jpg']);
+    expect(drawings(some)).toHaveLength(1);
+    expect(part(some, 'word/_rels/document.xml.rels')).not.toContain(Y);
+    expect(part(some, '[Content_Types].xml')).not.toContain('Extension="png"');
+    // The caption of a picture left out goes with it.
+    expect(paragraphs(some).map((p) => p.text)).toEqual(['The Salt Road', 'One', 'Before.', 'After.', '']);
+  });
+
+  it('the cover: the first page, a section of its own before the title page; page numbers start at the title page', () => {
+    const withCover = buildDocx(blocks, { paper: 'a4', title: 'The Salt Road', pictures, cover: { path: `images/${C}.jpg`, bytes: JPG, width: 1600, height: 2400, description: 'A ship in fog' } });
+    // The cover comes first in the document, so it is image1.
+    expect(Object.keys(unzip(withCover))).toEqual([...DOCX_PARTS, 'word/media/image1.jpg', 'word/media/image2.png', 'word/media/image3.jpg']);
+    expect([...unzip(withCover)['word/media/image1.jpg']!]).toEqual([...JPG]);
+    const ps = paragraphs(withCover);
+    expect(ps[0]!.text).toBe('');
+    expect(ps[0]!.pPr).toMatch(/<w:sectPr[ >].*<w:vAlign w:val="center"\/>.*<\/w:sectPr>/);
+    expect(ps[1]).toMatchObject({ style: 'Title', text: 'The Salt Road' });
+    const first = drawings(withCover)[0]!;
+    expect(first.getElementsByTagNameNS(WP, 'docPr')[0]!.getAttribute('descr')).toBe('A ship in fog');
+    const [cx, cy] = ['cx', 'cy'].map((k) => Number(first.getElementsByTagNameNS(WP, 'extent')[0]!.getAttribute(k)));
+    expect(cy).toBeLessThanOrEqual((16838 - 2880) * 635);
+    expect(cx / cy).toBeCloseTo(1600 / 2400, 3);
+    expect(docXml()).not.toContain('pgNumType');
+    expect(part(withCover, 'word/document.xml')).toMatch(/<w:pgNumType w:start="1"\/><w:titlePg\/><\/w:sectPr><\/w:body>/);
+    expect(new Set(drawings(withCover).map((d) => d.getElementsByTagNameNS(WP, 'docPr')[0]!.getAttribute('id'))).size).toBe(4);
+  });
+
+  it('opens with mammoth: the text and captions are read, and each picture is counted as left out', async () => {
+    const withCover = buildDocx(blocks, { paper: 'a4', title: 'The Salt Road', pictures, cover: { path: `images/${C}.jpg`, bytes: JPG, width: 16, height: 24, description: '' } });
+    const { blocks: back, dropped } = await docxToBlocks(withCover.buffer.slice(withCover.byteOffset, withCover.byteOffset + withCover.byteLength) as ArrayBuffer);
+    expect(dropped.images).toBe(4);
+    expect(back.map((b) => [b.kind, b.text])).toEqual([
+      ['h1', 'The Salt Road'],
+      ['h1', 'One'],
+      ['p', 'Before.'],
+      ['p', 'The ford & the quay'],
+      ['p', 'After.'],
+    ]);
+  });
+
+  it('the same book and pictures give the same bytes', () => {
+    expect(Buffer.from(buildDocx(blocks, { paper: 'a4', title: 'The Salt Road', pictures })).equals(Buffer.from(bytes))).toBe(true);
   });
 });

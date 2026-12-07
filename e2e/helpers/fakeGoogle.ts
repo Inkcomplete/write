@@ -3,7 +3,8 @@
 // asks the test (through an exposed function) what the "sign-in window" does; requests to
 // https://www.googleapis.com are answered by one in-repo fake Drive shared by every device.
 // Any other request that leaves the app is recorded as stray and aborted, so no test can ever
-// reach a real Google host.
+// reach a real Google host. Bodies pass through as bytes both ways, never decoded (a picture
+// arrives in the fake and leaves it exactly as sent).
 import { expect, type Browser, type BrowserContext, type Page, type Route } from '@playwright/test';
 import { APP_DATA_ID, FOLDER_MIME, MY_DRIVE_ID, fakeDrive, type FakeDrive, type FakeDriveFile } from '../../src/storage/testing/fakeDrive';
 
@@ -199,20 +200,38 @@ export class FakeGoogle {
     return roots.flatMap((r) => this.children(r.id)).filter((f) => f.mimeType === FOLDER_MIME && !this.drive.isTrashed(f));
   }
 
-  /** The files of a book folder by path (`project.json`, `manuscript/<id>.md`, …), not trashed. */
-  bookFiles(folder: FakeDriveFile): Map<string, string> {
-    const files = new Map<string, string>();
+  /** Every file of a book folder by path (`project.json`, `manuscript/<id>.md`, `images/<id>.jpg`, …), not trashed. */
+  private bookEntries(folder: FakeDriveFile): Array<[string, FakeDriveFile]> {
+    const entries: Array<[string, FakeDriveFile]> = [];
     for (const f of this.children(folder.id)) {
       if (this.drive.isTrashed(f)) continue;
       if (f.mimeType === FOLDER_MIME) {
         for (const g of this.children(f.id)) {
-          if (!this.drive.isTrashed(g) && g.mimeType !== FOLDER_MIME) files.set(`${f.name}/${g.name}`, this.drive.textOf(g.id));
+          if (!this.drive.isTrashed(g) && g.mimeType !== FOLDER_MIME) entries.push([`${f.name}/${g.name}`, g]);
         }
       } else {
-        files.set(f.name, this.drive.textOf(f.id));
+        entries.push([f.name, f]);
       }
     }
-    return files;
+    return entries;
+  }
+
+  /** The text files of a book folder by path (`project.json`, `manuscript/<id>.md`, …), not trashed; picture files are left out. */
+  bookFiles(folder: FakeDriveFile): Map<string, string> {
+    return new Map(
+      this.bookEntries(folder)
+        .filter(([, f]) => !f.mimeType.startsWith('image/'))
+        .map(([path, f]) => [path, this.drive.textOf(f.id)]),
+    );
+  }
+
+  /** The picture files of a book folder by path (`images/<id>.jpg`, `trash/<id>.png`), with their bytes as stored. */
+  bookPictures(folder: FakeDriveFile): Map<string, Uint8Array> {
+    return new Map(
+      this.bookEntries(folder)
+        .filter(([, f]) => f.mimeType.startsWith('image/'))
+        .map(([path, f]) => [path, this.drive.bytesOf(f.id)]),
+    );
   }
 
   /** The one book folder with this name. */

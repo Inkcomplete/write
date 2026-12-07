@@ -1,8 +1,14 @@
 import type { ProviderId } from '../store/projectStore';
+import { isPicturePath } from '../project/paths';
 import {
   checkAppFileName,
+  checkPicturePath,
+  checkPictureWrite,
+  checkTextPath,
   ConflictError,
   FileMissingError,
+  MAX_PICTURE_BYTES,
+  PictureTooLargeError,
   OfflineError,
   RemoteGoneError,
   type AppDataStore,
@@ -11,8 +17,10 @@ import {
   type StorageProvider,
 } from './types';
 
+/** A text file has its text; a picture file its bytes (and an empty `text`, never read). */
 interface MemoryFile {
   text: string;
+  bytes?: Uint8Array;
   revision: string;
   modified: string;
 }
@@ -135,9 +143,10 @@ export class MemoryProvider implements StorageProvider {
     return { id, title };
   }
 
+  /** Every file but one with bytes at a path that is not a picture's (a stray file put there by hand is not listed, as on real storage). */
   async list(project: ProjectRef): Promise<RemoteFile[]> {
     this.gate();
-    return [...this.project(project).files].map(([path, f]) => ({
+    return [...this.project(project).files].filter(([path, f]) => !f.bytes || isPicturePath(path)).map(([path, f]) => ({
       path,
       revision: f.revision,
       modified: f.modified,
@@ -145,6 +154,7 @@ export class MemoryProvider implements StorageProvider {
   }
 
   async read(project: ProjectRef, path: string): Promise<{ text: string; revision: string }> {
+    checkTextPath(path);
     this.gate();
     const file = this.project(project).files.get(path);
     if (!file) throw new FileMissingError(`No such file: ${path}`);
@@ -157,6 +167,31 @@ export class MemoryProvider implements StorageProvider {
     text: string,
     ifRevision: string | null,
   ): Promise<{ revision: string }> {
+    checkTextPath(path);
+    return this.put(project, path, { text }, ifRevision);
+  }
+
+  async readBytes(project: ProjectRef, path: string): Promise<{ bytes: Uint8Array; revision: string }> {
+    checkPicturePath(path);
+    this.gate();
+    const file = this.project(project).files.get(path);
+    if (!file?.bytes) throw new FileMissingError(`No such file: ${path}`);
+    if (file.bytes.byteLength > MAX_PICTURE_BYTES) throw new PictureTooLargeError(path, file.bytes.byteLength);
+    return { bytes: file.bytes.slice(), revision: file.revision };
+  }
+
+  async writeBytes(
+    project: ProjectRef,
+    path: string,
+    bytes: Uint8Array,
+    contentType: string,
+    ifRevision: string | null,
+  ): Promise<{ revision: string }> {
+    checkPictureWrite(path, bytes, contentType);
+    return this.put(project, path, { text: '', bytes: bytes.slice() }, ifRevision);
+  }
+
+  private put(project: ProjectRef, path: string, content: Pick<MemoryFile, 'text' | 'bytes'>, ifRevision: string | null): { revision: string } {
     this.gate();
     const files = this.project(project).files;
     const current = files.get(path);
@@ -164,7 +199,7 @@ export class MemoryProvider implements StorageProvider {
       throw new ConflictError(`Revision mismatch for ${path}`);
     }
     const revision = crypto.randomUUID();
-    files.set(path, { text, revision, modified: new Date().toISOString() });
+    files.set(path, { ...content, revision, modified: new Date().toISOString() });
     this.finish();
     return { revision };
   }

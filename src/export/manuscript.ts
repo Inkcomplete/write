@@ -11,8 +11,10 @@
 //   prints nothing; an empty folder prints its heading. Depth 1 → heading 1, depth 2 → 2, deeper → 3;
 // - each scene's text, parsed with the editor's own parser (mdToDoc), so bold and italic are what
 //   the writer sees and a literal `*` stays text. Paragraphs that are blank in the editor are left
-//   out. A break goes between two scenes with text, never after a heading or before the next one;
-//   an empty scene gives nothing (no doubled break). With scene titles on, a scene's title (one level
+//   out. A picture line alone in its paragraph is a picture block (step 7, F8): a scene holding only
+//   a picture is printed; a typed line of that shape (stored with `\!`) stays text. A break goes
+//   between two scenes with text or pictures, never after a heading or before the next one; an
+//   empty scene gives nothing (no doubled break). With scene titles on, a scene's title (one level
 //   below its folder; heading 2 at the top of the binder) stands in for the break; an empty title
 //   falls back to the break;
 // - never: note pages, trashed scenes, post-it notes, Claude's notes, the story bible, synopses,
@@ -23,6 +25,8 @@ import { mdToDoc } from '../editor/markdown';
 import { formatFolderNumber, notePageIds } from '../project/binder';
 import type { BinderNode, FolderLevel, Manifest, SceneMeta } from '../project/types';
 import type { SceneIndexEntry } from '../store/projectStore';
+import type { PictureExt } from '../project/paths';
+import type { PictureAttrs } from '../editor/markdown';
 
 /** A run of text; bold and italic as the editor shows them. Later steps may add marks. */
 export type Inline = { text: string; bold?: boolean; italic?: boolean };
@@ -36,7 +40,15 @@ export type Block =
    * `first`: the paragraph follows the title, a heading, a scene title or a break (or starts the export).
    * `scene`: the id of the scene it comes from (the Markdown export prints that scene as stored).
    */
-  | { kind: 'para'; runs: Inline[]; first: boolean; scene?: string };
+  | { kind: 'para'; runs: Inline[]; first: boolean; scene?: string }
+  /**
+   * A picture line alone in its paragraph (F8, F27). Description and caption are the line's own
+   * (F18), never the book's picture list; `scene` as for a paragraph.
+   */
+  | { kind: 'picture'; id: string; ext: PictureExt; description: string; caption?: string; scene: string };
+
+/** What a scene shows, in order: paragraphs' runs, and pictures. */
+type SceneItem = { kind: 'para'; runs: Inline[] } | { kind: 'picture'; id: string; ext: PictureExt; description: string; caption?: string };
 
 export interface ManuscriptInput {
   manifest: Manifest;
@@ -77,10 +89,15 @@ function headingOf(tree: BinderNode[], folder: Folder, notes: ReadonlySet<string
   return number ? `${LEVEL_WORD[folder.level]} ${number}` : LEVEL_WORD[folder.level];
 }
 
-/** The paragraphs of a scene body as the editor shows them; blank ones left out. */
-function paragraphsOf(body: string): Inline[][] {
-  const out: Inline[][] = [];
+/** The paragraphs and pictures of a scene body as the editor shows them; blank paragraphs left out. */
+function itemsOf(body: string): SceneItem[] {
+  const out: SceneItem[] = [];
   for (const p of mdToDoc(body).content ?? []) {
+    if (p.type === 'picture') {
+      const a = p.attrs as PictureAttrs;
+      out.push({ kind: 'picture', id: a.id, ext: a.ext, description: a.description, ...(a.caption ? { caption: a.caption } : {}) });
+      continue;
+    }
     const runs: Inline[] = [];
     for (const node of p.content ?? []) {
       if (node.type !== 'text' || !node.text) continue;
@@ -93,7 +110,7 @@ function paragraphsOf(body: string): Inline[][] {
     // Control characters count as blank: a Word file cannot carry them (xmlSafe drops them), so a
     // paragraph of only those would print empty (review M15).
     if (runs.every((r) => /^[ \t\u0000-\u0008\u000B-\u001F]*$/.test(r.text))) continue;
-    out.push(runs);
+    out.push({ kind: 'para', runs });
   }
   return out;
 }
@@ -128,19 +145,23 @@ export function buildManuscript(input: ManuscriptInput, opts: ManuscriptOptions)
 
   const push = (block: Block) => {
     blocks.push(block);
-    afterText = block.kind === 'para';
+    afterText = block.kind === 'para' || block.kind === 'picture';
   };
 
   const scene = (id: string, titleDepth: 2 | 3) => {
     if (notes.has(id)) return;
     const s = bodies.get(id);
     if (!s) return;
-    const paragraphs = paragraphsOf(s.body);
-    if (paragraphs.length === 0) return;
+    const items = itemsOf(s.body);
+    if (items.length === 0) return;
     const title = opts.sceneTitles ? s.meta.title.trim() : '';
     if (title) push({ kind: 'sceneTitle', depth: titleDepth, text: s.meta.title });
     else if (afterText) push({ kind: 'break' });
-    paragraphs.forEach((runs, i) => push({ kind: 'para', runs, first: i === 0, scene: id }));
+    for (const item of items) {
+      // A paragraph after anything but a paragraph (a heading, a break, a picture) has no indent.
+      if (item.kind === 'para') push({ kind: 'para', runs: item.runs, first: blocks[blocks.length - 1]?.kind !== 'para', scene: id });
+      else push({ ...item, scene: id });
+    }
   };
 
   const walk = (nodes: BinderNode[], depth: number) => {

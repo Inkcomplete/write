@@ -1125,3 +1125,100 @@ describe('author (screenplays)', () => {
     expect(Object.hasOwn(mergeManifest(manifest([]), manifest([]), manifest([])).merged, 'author')).toBe(false);
   });
 });
+
+describe('pictures and cover (step 7, preflight F17)', () => {
+  const A = 'aaaaaaaaaaa1';
+  const B = 'bbbbbbbbbbb2';
+  const C = 'ccccccccccc3';
+  const p = (id: string, description = id, more: Record<string, unknown> = {}) => ({ id, ext: 'jpg', description, width: 10, height: 20, bytes: 30, ...more });
+  const withPics = (pictures?: unknown[], cover?: string): Manifest =>
+    ({ ...manifest([]), ...(pictures === undefined ? {} : { pictures }), ...(cover === undefined ? {} : { cover }) }) as Manifest;
+  const COVER_CLASH = 'The cover differs on the other device. This device’s cover is kept.';
+
+  it('an entry both sides added with no start in common: an entry made from the file alone (no description, no size) gives way to the real one', () => {
+    // The sync engine lists a picture file that arrived without its entry; the device that added the picture has the real entry.
+    const real = { id: A, ext: 'jpg', description: 'A lighthouse', width: 40, height: 30, bytes: 99 };
+    const mended = { id: A, ext: 'jpg', description: '', width: 0, height: 0, bytes: 99 };
+    for (const b of [null, withPics([])]) {
+      expect(mergeManifest(b, withPics([mended]), withPics([real])).merged.pictures).toEqual([real]);
+      expect(mergeManifest(b, withPics([real]), withPics([mended])).merged.pictures).toEqual([real]);
+    }
+    // With a start in common an emptied description is a change like any other.
+    expect(mergeManifest(withPics([real]), withPics([mended]), withPics([real])).merged.pictures).toEqual([mended]);
+    // Two real entries with no start in common: this device's values, as before.
+    const other = { ...real, description: 'A beacon' };
+    expect(mergeManifest(null, withPics([other]), withPics([real])).merged.pictures).toEqual([other]);
+  });
+
+  it('a book without pictures merges without either key', () => {
+    const r = mergeManifest(withPics(), withPics(), withPics());
+    expect('pictures' in r.merged).toBe(false);
+    expect('cover' in r.merged).toBe(false);
+  });
+
+  it('an entry added on either side lands, in order', () => {
+    const base = withPics([p(A)]);
+    const r = mergeManifest(base, withPics([p(A), p(B)]), withPics([p(A), p(C)]));
+    expect(r.merged.pictures).toEqual([p(A), p(B), p(C)]);
+    expect(r.clashes).toEqual([]);
+    // A side without the key (no picture yet, or an older version) has the base's list.
+    expect(mergeManifest(withPics(), withPics(), withPics([p(A)])).merged.pictures).toEqual([p(A)]);
+    expect(mergeManifest(null, withPics(), withPics([p(A)])).merged.pictures).toEqual([p(A)]);
+    expect(mergeManifest(null, withPics([p(B)]), withPics([p(A)])).merged.pictures).toEqual([p(A), p(B)]); // by id, whichever side
+  });
+
+  it('the key is never removed once written: an empty list stays', () => {
+    expect(mergeManifest(withPics([p(A)]), withPics([]), withPics([p(A)])).merged.pictures).toEqual([]);
+    expect(mergeManifest(withPics([]), withPics([]), withPics()).merged.pictures).toEqual([]);
+  });
+
+  it('an entry removed on one side goes, unless its file is still in images/ on either side', () => {
+    const base = withPics([p(A), p(B)]);
+    expect(mergeManifest(base, withPics([p(A)]), base).merged.pictures).toEqual([p(A)]);
+    expect(mergeManifest(base, base, withPics([p(B)])).merged.pictures).toEqual([p(B)]);
+    const kept = mergeManifest(base, withPics([p(A)]), base, { pictureFile: (id) => id === B });
+    expect(kept.merged.pictures).toEqual([p(A), p(B)]);
+    expect(kept.clashes).toEqual([]);
+  });
+
+  it('a description changed on one side lands; on both, this device’s is kept without a sentence', () => {
+    const base = withPics([p(A, 'old')]);
+    expect(mergeManifest(base, base, withPics([p(A, 'theirs')])).merged.pictures).toEqual([p(A, 'theirs')]);
+    const r = mergeManifest(base, withPics([p(A, 'mine')]), withPics([p(A, 'theirs')]));
+    expect(r.merged.pictures).toEqual([p(A, 'mine')]);
+    expect(r.clashes).toEqual([]);
+  });
+
+  it('unknown fields of an entry are kept', () => {
+    const base = withPics([p(A, 'old', { later: 1 })]);
+    expect(mergeManifest(base, base, withPics([p(A, 'new', { later: 1 })])).merged.pictures).toEqual([p(A, 'new', { later: 1 })]);
+  });
+
+  it('a malformed list on one side never loses the other side’s pictures', () => {
+    const bad = { ...manifest([]), pictures: 'x' } as unknown as Manifest;
+    expect(mergeManifest(null, bad, withPics([p(A)])).merged.pictures).toEqual([p(A)]);
+    // Nothing to merge on either side: this device’s value stays as it is.
+    expect((mergeManifest(null, bad, withPics()).merged as unknown as { pictures: unknown }).pictures).toBe('x');
+  });
+
+  it('the cover merges three-way; a clash keeps this device’s with a sentence', () => {
+    const base = withPics([p(A), p(B), p(C)], A);
+    expect(mergeManifest(base, base, withPics([p(A), p(B), p(C)], B)).merged.cover).toBe(B);
+    expect(mergeManifest(base, withPics([p(A), p(B), p(C)], B), base).merged.cover).toBe(B);
+    const cleared = mergeManifest(base, base, withPics([p(A), p(B), p(C)]));
+    expect('cover' in cleared.merged).toBe(false);
+    const r = mergeManifest(base, withPics([p(A), p(B), p(C)], B), withPics([p(A), p(B), p(C)], C));
+    expect(r.merged.cover).toBe(B);
+    expect(r.clashes).toEqual([COVER_CLASH]);
+    const none = mergeManifest(base, withPics([p(A), p(B), p(C)]), withPics([p(A), p(B), p(C)], C));
+    expect('cover' in none.merged).toBe(false);
+    expect(none.clashes).toEqual([COVER_CLASH]);
+    expect(mergeManifest(null, withPics([p(A)], A), withPics([p(A)], B)).clashes).toEqual([COVER_CLASH]);
+    expect(mergeManifest(null, withPics([p(A)]), withPics([p(A)], B)).merged.cover).toBe(B);
+  });
+
+  it('inputs are not mutated', () => {
+    const base = deepFreeze(withPics([p(A)], A));
+    expect(() => mergeManifest(base, deepFreeze(withPics([p(A, 'x'), p(B)], B)), deepFreeze(withPics([p(C)], C)))).not.toThrow();
+  });
+});

@@ -6,6 +6,7 @@ import { unzipSync, strFromU8, zipSync, strToU8 } from 'fflate';
 import { addScene, findEditor, freshStore, openApp, typeAtEnd } from './testing';
 import { bookHref } from './router';
 import { COFFEE_URL } from './ProjectList';
+import { ZIP_WITHOUT_PICTURES } from './ImportExport';
 import { exportZip } from '../io/zip';
 import { SAVE_DELAY_MS } from './autosave';
 import type { ProjectStore } from '../store/projectStore';
@@ -226,6 +227,21 @@ describe('book view export', () => {
     expect(revoked).toEqual(['blob:test/0']);
   });
 
+  it('with the picture database out of reach, the zip carries the text and says the pictures are not in it (final review I5)', async () => {
+    const id = await addScene(store, pid, null, 'One', 'Hello there.');
+    await store.addPicture(pid, { bytes: Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 1]), ext: 'jpg', width: 4, height: 4 }, 'A heron');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const broken = new Proxy({}, { get: () => { throw new Error('The picture database cannot be opened'); } });
+    Object.defineProperty(store, 'pictureDb', { value: broken });
+    openApp(bookHref(pid));
+    await exportZipFromMenu();
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    const files = unzipSync(new Uint8Array(await downloads[0].blob.arrayBuffer()));
+    expect(strFromU8(files[`manuscript/${id}.md`]!)).toContain('Hello there.');
+    expect(await screen.findByRole('alert')).toHaveTextContent(ZIP_WITHOUT_PICTURES);
+    expect(ZIP_WITHOUT_PICTURES).toBe('The zip holds the book’s text but not its pictures: they could not be read on this device.');
+  });
+
   it('replaces unsafe characters in the file name', async () => {
     const p = await store.createProject('A/B: "C"?', 'novel');
     openApp(bookHref(p.id));
@@ -377,7 +393,7 @@ describe('settings travel with the zip', () => {
     await exportZipFromMenu();
     await waitFor(() => expect(downloads).toHaveLength(1));
     const files = unzipSync(new Uint8Array(await downloads[0].blob.arrayBuffer()));
-    expect(JSON.parse(strFromU8(files['settings.json']))).toEqual(settings);
+    expect(JSON.parse(strFromU8(files['settings.json']))).toEqual(settingsFile(settings));
     expect(Object.keys(files).some((k) => k.includes('vault'))).toBe(false);
     const everything = Object.values(files).map((f) => strFromU8(f)).join('\n');
     for (const secret of [TEST_API_KEY, TEST_PASSPHRASE, '"wraps"', '"secret"']) expect(everything).not.toContain(secret);

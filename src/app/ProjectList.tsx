@@ -12,6 +12,7 @@ import type { ProjectKind } from '../project/types';
 import { whenSyncIdle } from '../sync/syncScheduler';
 import ExternalLink from './ExternalLink';
 import { forgetExportChoices } from './exportChoicesKey';
+import { coverThumbnail } from './pictureThumbs';
 
 /** The owner's support link, as in the README. */
 export const COFFEE_URL = 'https://paypal.me/awasen';
@@ -78,6 +79,27 @@ export default function ProjectList() {
       live = false;
     };
   }, [load]);
+
+  // Covers come after the list is shown, one book at a time (preflight F34); a book whose cover
+  // cannot be read keeps its row as it is.
+  const [covers, setCovers] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!projects) return;
+    let live = true;
+    void (async () => {
+      for (const { id } of projects) {
+        const url = await coverThumbnail(id).catch((e: unknown) => {
+          console.error(e);
+          return null;
+        });
+        if (!live) return;
+        if (url) setCovers((was) => (was[id] === url ? was : { ...was, [id]: url }));
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [projects]);
 
   const create = async (e: FormEvent) => {
     e.preventDefault();
@@ -146,7 +168,11 @@ export default function ProjectList() {
       {projects && projects.length > 0 && (
         <ul className="books">
           {projects.map((p) => (
-            <li key={p.id}>
+            <li key={p.id} className={covers[p.id] ? 'has-cover' : undefined}>
+              {covers[p.id] && (
+                // The link beside it opens the book; a click on the cover does too.
+                <img className="book-cover" src={covers[p.id]} alt={p.title} onClick={() => navigate(bookHref(p.id))} />
+              )}
               <a href={bookHref(p.id)}>
                 <span className="book-name">{p.title}</span>
                 {p.kind === 'screenplay' && <span className="book-kind">Screenplay</span>}

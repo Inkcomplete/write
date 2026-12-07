@@ -164,6 +164,30 @@ test('a note longer than 2,000 characters shows whole in a field that can be sho
   await expect(page.getByRole('button', { name: /^Debt, Scene 1-1: A+$/ })).toBeVisible();
 });
 
+test('About the beats: a dialog taller than the window scrolls inside itself; its heading and Close stay in sight at the top right', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 480 });
+  await book(page, false);
+  await page.getByRole('button', { name: 'About the beats' }).click();
+  const dialog = page.getByRole('dialog', { name: 'About the beats' });
+  const heading = dialog.getByRole('heading', { name: 'About the beats' });
+  const close = dialog.getByRole('button', { name: 'Close' });
+  await expect(close).toHaveCount(1);
+  const box = (await dialog.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(480);
+  const c = (await close.boundingBox())!;
+  const h = (await heading.boundingBox())!;
+  expect(c.y).toBeLessThan(h.y + h.height);
+  expect(box.x + box.width - (c.x + c.width)).toBeLessThan(40);
+  await dialog.locator('dl').hover();
+  await page.mouse.wheel(0, 5000);
+  await expect(dialog.locator('dt').last()).toBeInViewport();
+  await expect(heading).toBeInViewport({ ratio: 1 });
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await close.click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('button', { name: 'About the beats' })).toBeFocused();
+});
+
 test('an empty book, and no sideways scroll at 390 px', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await book(page, false);

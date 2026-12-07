@@ -1,7 +1,12 @@
 // Google Drive storage over the Drive REST v3 API, through fetch. Scope drive.file only: the
 // app sees the files it created itself. Layout: My Drive / "Inkcomplete" / <book folder> /
-// project.json and manuscript|bible|trash|notes/<id>.md. A book folder is identified by its Drive id
+// project.json, manuscript|bible|trash|notes/<id>.md and the picture files (step 7) in images/ and
+// trash/, each `<id>.jpg` or `<id>.png`. A book folder is identified by its Drive id
 // (ProjectRef.id), never by its name, so two books with the same title never share a folder.
+//
+// A picture is at most 4,000,000 bytes, so it goes up in the same multipart (create) or simple
+// media (update) upload as a text, never the resumable form (preflight F5), with the same checks,
+// client-chosen ids and lost-answer handling. Its bytes are never decoded as text.
 //
 // App files (settings.json, vault.json) live in the hidden app-data folder (`appDataFolder`,
 // scope drive.appdata), a space of its own: books and the "Inkcomplete" folder never see them.
@@ -9,15 +14,21 @@
 // The API details here were written from memory of Drive v3 (the reference could not be
 // reached); every one is listed in the Task 9 and step 3 Task 4 reports for a human to check.
 import type { GoogleAuth } from './googleAuth';
-import { SYNCED_FOLDERS, bookExt, isBookFileName } from '../project/paths';
+import { SYNCED_FOLDERS, bookExt, syncedFileKind } from '../project/paths';
 import type { ProviderId } from '../store/projectStore';
 import {
   AppDataUnavailableError,
   AuthRequiredError,
+  byteTimeoutMs,
   checkAppFileName,
+  checkPicturePath,
+  checkPictureWrite,
+  checkTextPath,
   ConflictError,
   FileMissingError,
+  MAX_PICTURE_BYTES,
   OfflineError,
+  PictureTooLargeError,
   RemoteGoneError,
   type AppDataStore,
   type ProjectRef,
@@ -75,7 +86,10 @@ export interface GDriveOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Clock for the verified-folder cache; tests replace it. */
   now?: () => number;
-  /** Per-request timeout (default 30 s); a request that takes longer is OfflineError. */
+  /**
+   * Per-request timeout (default 30 s); a request that takes longer is OfflineError. A request
+   * carrying a picture's bytes gets this plus 1 s per 20 kB (byteTimeoutMs).
+   */
   timeoutMs?: number;
   /** The folders listed, read and written (default SYNCED_FOLDERS). Tests give an earlier list to stand in for an older build. */
   folders?: readonly string[];
@@ -151,14 +165,22 @@ function isContentFile(file: DriveFile): boolean {
   return !file.mimeType.startsWith('application/vnd.google-apps.');
 }
 
-/** The book format only: `project.json` or `<folder>/<name>` with one of `folders` and a book file name (.md or .fountain). */
-export function parsePath(path: string, folders: readonly string[] = SYNCED_FOLDERS): { dir: string | null; name: string } {
-  const segments = path.split('/');
-  if (segments.length === 1 && path === 'project.json') return { dir: null, name: path };
-  if (segments.length === 2 && folders.includes(segments[0]!) && isBookFileName(segments[1]!)) {
-    return { dir: segments[0]!, name: segments[1]! };
-  }
-  throw new Error(`Invalid path: ${JSON.stringify(path)}`);
+/**
+ * The book format only: `project.json`, `<folder>/<name>` with one of `folders` and a book file
+ * name (.md or .fountain), or a picture file when `folders` holds images/ (syncedFileKind).
+ * `kind` narrows it: text methods refuse a picture path and byte methods anything else (F7).
+ */
+export function parsePath(
+  path: string,
+  folders: readonly string[] = SYNCED_FOLDERS,
+  kind?: 'text' | 'picture',
+): { dir: string | null; name: string } {
+  if (kind === 'text') checkTextPath(path);
+  if (kind === 'picture') checkPicturePath(path);
+  const found = syncedFileKind(path, folders);
+  if (found === null || (kind !== undefined && found !== kind)) throw new Error(`Invalid path: ${JSON.stringify(path)}`);
+  const slash = path.indexOf('/');
+  return slash < 0 ? { dir: null, name: path } : { dir: path.slice(0, slash), name: path.slice(slash + 1) };
 }
 
 /** A screenplay scene (.fountain) is plain text to Drive; a novel scene stays Markdown. */
@@ -168,6 +190,34 @@ function mediaType(name: string): string {
     : bookExt(name) === 'fountain'
       ? 'text/plain; charset=UTF-8'
       : 'text/markdown; charset=UTF-8';
+}
+
+/** What an upload sends: the bytes and their media type; `timeoutMs` for a picture's (byteTimeoutMs). */
+interface Content {
+  bytes: Uint8Array<ArrayBuffer>;
+  type: string;
+  timeoutMs?: number;
+}
+
+const encoder = new TextEncoder();
+
+function decodeText(bytes: Uint8Array): string {
+  return new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/** Whether `needle` occurs in `haystack`. */
+function containsBytes(haystack: Uint8Array, needle: Uint8Array): boolean {
+  outer: for (let i = 0; i <= haystack.byteLength - needle.byteLength; i++) {
+    for (let j = 0; j < needle.byteLength; j++) if (haystack[i + j] !== needle[j]) continue outer;
+    return true;
+  }
+  return false;
 }
 
 /** The title without characters that trouble other systems when the folder is synced to disk. */
@@ -227,13 +277,15 @@ interface Op {
 /** A create that may have reached Drive without this provider hearing back. */
 interface PendingCreate {
   id: string;
-  /** Every text sent with this id. */
-  texts: string[];
+  /** Every content (a text's UTF-8 bytes, or a picture's) sent with this id. */
+  contents: Uint8Array[];
 }
 
 interface SendInit {
   headers?: Record<string, string>;
-  body?: string;
+  body?: string | Uint8Array<ArrayBuffer>;
+  /** Instead of the provider's timeout (a request carrying or fetching a picture's bytes). */
+  timeoutMs?: number;
 }
 
 export class GDriveProvider implements StorageProvider {
@@ -382,12 +434,11 @@ export class GDriveProvider implements StorageProvider {
           `${inParents([...subFolders.keys()])} and trashed = false`,
         );
         for (const child of children) {
-          if (child.mimeType === FOLDER_MIME || !isContentFile(child) || !isBookFileName(child.name))
-            continue;
+          if (child.mimeType === FOLDER_MIME || !isContentFile(child)) continue;
           const dir = (child.parents ?? [])
             .map((p) => subFolders.get(p))
             .find((n) => n !== undefined);
-          if (dir) add(`${dir}/${child.name}`, child);
+          if (dir && syncedFileKind(`${dir}/${child.name}`, this.folders) !== null) add(`${dir}/${child.name}`, child);
         }
       }
 
@@ -426,17 +477,34 @@ export class GDriveProvider implements StorageProvider {
    * revision returned (at worst newer, which only makes a later conditional write fail safely).
    */
   async read(project: ProjectRef, path: string): Promise<{ text: string; revision: string }> {
-    const { dir, name } = parsePath(path, this.folders);
+    const { revision, bytes } = await this.readFile(project, path, 'text');
+    return { text: decodeText(bytes), revision };
+  }
+
+  /** A picture's bytes as stored, never decoded; the download gets the byte timeout for its size. */
+  async readBytes(project: ProjectRef, path: string): Promise<{ bytes: Uint8Array; revision: string }> {
+    return this.readFile(project, path, 'picture');
+  }
+
+  private async readFile(
+    project: ProjectRef,
+    path: string,
+    kind: 'text' | 'picture',
+  ): Promise<{ bytes: Uint8Array; revision: string }> {
+    const { dir, name } = parsePath(path, this.folders, kind);
     return this.retrying(project.id, async (op) => {
       await this.checkBook(project, op);
       const file = await this.locate(project, path, dir, name, op, false);
       if (!file) throw new FileMissingError(`No such file: ${path}`);
-      const text = await this.download(file);
-      if (text === null) {
+      // A picture larger than any the app writes (put there by hand) is refused by its size, unread.
+      if (kind === 'picture' && Number(file.size) > MAX_PICTURE_BYTES) throw new PictureTooLargeError(path, Number(file.size));
+      const bytes = await this.download(file, false, kind === 'picture');
+      if (bytes === null) {
         this.stale(op);
         throw new FileMissingError(`No such file: ${path}`);
       }
-      return { text, revision: revisionOf(file) };
+      if (kind === 'picture' && bytes.byteLength > MAX_PICTURE_BYTES) throw new PictureTooLargeError(path, bytes.byteLength);
+      return { bytes, revision: revisionOf(file) };
     });
   }
 
@@ -466,7 +534,33 @@ export class GDriveProvider implements StorageProvider {
     text: string,
     ifRevision: string | null,
   ): Promise<{ revision: string }> {
-    const { dir, name } = parsePath(path, this.folders);
+    const { dir, name } = parsePath(path, this.folders, 'text');
+    return this.put(project, path, dir, name, { bytes: encoder.encode(text), type: mediaType(name) }, ifRevision);
+  }
+
+  /** As `write`, for a picture's bytes (`contentType` is the path's), with the byte timeout. */
+  async writeBytes(
+    project: ProjectRef,
+    path: string,
+    bytes: Uint8Array,
+    contentType: string,
+    ifRevision: string | null,
+  ): Promise<{ revision: string }> {
+    checkPictureWrite(path, bytes, contentType);
+    const { dir, name } = parsePath(path, this.folders, 'picture');
+    // A copy: what is sent is what was asked for, whatever the caller does with its buffer meanwhile.
+    const content = { bytes: bytes.slice(), type: contentType, timeoutMs: byteTimeoutMs(bytes.byteLength, this.timeoutMs) };
+    return this.put(project, path, dir, name, content, ifRevision);
+  }
+
+  private async put(
+    project: ProjectRef,
+    path: string,
+    dir: string | null,
+    name: string,
+    content: Content,
+    ifRevision: string | null,
+  ): Promise<{ revision: string }> {
     const key = `${project.id}\n${path}`;
     return this.retrying(project.id, async (op) => {
       await this.checkBook(project, op);
@@ -476,7 +570,7 @@ export class GDriveProvider implements StorageProvider {
         if (!current || revisionOf(current) !== ifRevision) {
           throw new ConflictError(`Revision mismatch for ${path}`);
         }
-        const updated = await this.update(current.id, name, text);
+        const updated = await this.update(current.id, content);
         // Deleted since the check: the revision no longer matches.
         if (!updated) throw new ConflictError(`Revision mismatch for ${path}`);
         written = updated;
@@ -485,10 +579,10 @@ export class GDriveProvider implements StorageProvider {
         if (!pending || current.id !== pending.id) {
           throw new ConflictError(`Revision mismatch for ${path}`);
         }
-        written = await this.adopt(key, path, name, current, text, pending);
+        written = await this.adopt(key, path, current, content, pending);
       } else {
         const parent = dir === null ? project.id : await this.ensureSubFolder(project, dir, op);
-        written = await this.create(op, key, path, name, parent, text);
+        written = await this.create(op, key, path, name, parent, content);
       }
       if (written.trashed) {
         // Created or updated inside a folder that was trashed meanwhile.
@@ -534,7 +628,7 @@ export class GDriveProvider implements StorageProvider {
     return this.retrying(null, async () => {
       const file = await this.locateAppFile(name);
       if (!file) return null;
-      const text = await this.download(file, true);
+      const text = await this.downloadText(file, true);
       if (text === null) {
         this.appFileIds.delete(name);
         throw new RetryableError('app file gone');
@@ -550,17 +644,18 @@ export class GDriveProvider implements StorageProvider {
    */
   private async writeAppFile(name: string, text: string, ifRevision: string | null): Promise<{ revision: string }> {
     checkAppFileName(name);
+    const content: Content = { bytes: encoder.encode(text), type: mediaType(name) };
     return this.retrying(null, async () => {
       const current = await this.locateAppFile(name);
       let written: DriveFile;
       if (ifRevision === null) {
         if (current) throw new ConflictError(`Revision mismatch for ${name}`);
-        const response = await this.upload(name, APP_DATA, text, null, true);
+        const response = await this.upload(name, APP_DATA, content, null, true);
         if (!response.ok) throw await this.failure(response, true);
         written = await jsonOf<DriveFile>(response);
       } else {
         if (!current || revisionOf(current) !== ifRevision) throw new ConflictError(`Revision mismatch for ${name}`);
-        const updated = await this.update(current.id, name, text, true);
+        const updated = await this.update(current.id, content, true);
         if (!updated) throw new ConflictError(`Revision mismatch for ${name}`);
         written = updated;
       }
@@ -596,17 +691,17 @@ export class GDriveProvider implements StorageProvider {
     path: string,
     name: string,
     parent: string,
-    text: string,
+    content: Content,
   ): Promise<DriveFile> {
     for (let attempt = 0; attempt < 2; attempt++) {
       const pending = this.pendingCreates.get(key);
       const id = pending?.id ?? (await this.newId());
       if (id) {
-        const entry = pending ?? { id, texts: [] };
-        if (!entry.texts.includes(text)) entry.texts.push(text);
+        const entry = pending ?? { id, contents: [] };
+        if (!entry.contents.some((c) => sameBytes(c, content.bytes))) entry.contents.push(content.bytes);
         this.pendingCreates.set(key, entry);
       }
-      const response = await this.upload(name, parent, text, id);
+      const response = await this.upload(name, parent, content, id);
       if (response.ok) return (await jsonOf<DriveFile>(response));
       if (response.status === 404) {
         // The folder went away since it was looked up: verify again (RemoteGone if the book went).
@@ -617,7 +712,7 @@ export class GDriveProvider implements StorageProvider {
       if (response.status === 409 && id) {
         const made = await this.metadata(id);
         if (made && !made.trashed && made.parents?.includes(parent) && made.name === name) {
-          return this.adopt(key, path, name, made, text, this.pendingCreates.get(key)!);
+          return this.adopt(key, path, made, content, this.pendingCreates.get(key)!);
         }
         this.pendingCreates.delete(key); // that id is taken by something else: use a new one
         continue;
@@ -629,22 +724,21 @@ export class GDriveProvider implements StorageProvider {
   }
 
   /**
-   * The file made by an earlier create whose response was lost. If it still holds the text being
-   * written, that is the result; if it holds an earlier text this provider sent, it is updated;
-   * otherwise someone else has written to it, which is a ConflictError.
+   * The file made by an earlier create whose response was lost. If it still holds the content
+   * being written (byte for byte), that is the result; if it holds an earlier content this
+   * provider sent, it is updated; otherwise someone else has written to it, which is a ConflictError.
    */
   private async adopt(
     key: string,
     path: string,
-    name: string,
     file: DriveFile,
-    text: string,
+    content: Content,
     pending: PendingCreate,
   ): Promise<DriveFile> {
-    const remote = await this.download(file);
-    if (remote === text) return file;
-    if (remote !== null && pending.texts.includes(remote)) {
-      const updated = await this.update(file.id, name, text);
+    const remote = await this.download(file, false, content.timeoutMs !== undefined);
+    if (remote !== null && sameBytes(remote, content.bytes)) return file;
+    if (remote !== null && pending.contents.some((c) => sameBytes(c, remote))) {
+      const updated = await this.update(file.id, content);
       if (updated) return updated;
     }
     this.pendingCreates.delete(key);
@@ -904,11 +998,13 @@ export class GDriveProvider implements StorageProvider {
     const key = JSON.stringify([project.id, path, kept.id, ignoredIds]);
     if (this.reported.has(key)) return kept;
     const differingTexts: string[] = [];
+    // A picture's copies are never read as text: they stay in Drive, and the report has no texts.
+    const isText = syncedFileKind(path, this.folders) === 'text';
     let keptText: string | null | undefined;
-    for (const file of ignored) {
+    for (const file of isText ? ignored : []) {
       if (file.md5Checksum && file.md5Checksum === kept.md5Checksum && file.size === kept.size) continue;
-      keptText ??= await this.download(kept);
-      const text = await this.download(file);
+      keptText ??= await this.downloadText(kept);
+      const text = await this.downloadText(file);
       if (text !== null && text !== keptText && !differingTexts.includes(text)) differingTexts.push(text);
     }
     const handled = await this.options.onDuplicate?.({ project, path, keptId: kept.id, ignoredIds, differingTexts });
@@ -916,52 +1012,70 @@ export class GDriveProvider implements StorageProvider {
     return kept;
   }
 
-  /** The file's text, or null if it is gone. Zero-byte files are not downloaded. */
-  private async download(file: DriveFile, app = false): Promise<string | null> {
-    if (file.size === '0') return '';
-    const response = await this.send('GET', fileUrl(API, file.id, { alt: 'media' }), {}, [404], app);
+  /**
+   * The file's bytes as stored, or null if it is gone. Zero-byte files are not downloaded.
+   * `picture`: the download gets the byte timeout for the file's size (preflight F4).
+   */
+  private async download(file: DriveFile, app = false, picture = false): Promise<Uint8Array | null> {
+    if (file.size === '0') return new Uint8Array();
+    const size = Number(file.size);
+    const init: SendInit = picture
+      ? { timeoutMs: byteTimeoutMs(Number.isFinite(size) ? size : MAX_PICTURE_BYTES, this.timeoutMs) }
+      : {};
+    const response = await this.send('GET', fileUrl(API, file.id, { alt: 'media' }), init, [404], app);
     if (response.status === 404) return null;
-    return new TextDecoder('utf-8', { ignoreBOM: true }).decode(await response.arrayBuffer());
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
+  /** A text file's text, or null if it is gone. */
+  private async downloadText(file: DriveFile, app = false): Promise<string | null> {
+    const bytes = await this.download(file, app);
+    return bytes === null ? null : decodeText(bytes);
   }
 
   /** files.update with the new content (simple media upload); null if the file is gone. */
-  private async update(id: string, name: string, text: string, app = false): Promise<DriveFile | null> {
+  private async update(id: string, content: Content, app = false): Promise<DriveFile | null> {
     const response = await this.send(
       'PATCH',
       fileUrl(UPLOAD, id, { uploadType: 'media', fields: META_FIELDS }),
-      { headers: { 'Content-Type': mediaType(name) }, body: text },
+      { headers: { 'Content-Type': content.type }, body: content.bytes, timeoutMs: content.timeoutMs },
       [404],
       app,
     );
     return response.status === 404 ? null : ((await jsonOf<DriveFile>(response)));
   }
 
-  /** files.create with media in one multipart/related request. 400/404/409 are returned. */
+  /** files.create with media in one multipart/related request, built as bytes. 400/404/409 are returned. */
   private async upload(
     name: string,
     parent: string,
-    text: string,
+    content: Content,
     id: string | null,
     app = false,
   ): Promise<Response> {
     let boundary = '';
     do {
       boundary = `inkcomplete_${crypto.randomUUID().replace(/-/g, '')}`;
-    } while (text.includes(boundary));
-    const type = mediaType(name);
+    } while (containsBytes(content.bytes, encoder.encode(boundary)));
     const metadata: Record<string, unknown> = {
       name,
       parents: [parent],
-      mimeType: type.split(';')[0],
+      mimeType: content.type.split(';')[0],
     };
     if (id) metadata.id = id;
-    const body =
+    const head = encoder.encode(
       `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n` +
-      `--${boundary}\r\nContent-Type: ${type}\r\n\r\n${text}\r\n--${boundary}--`;
+        `--${boundary}\r\nContent-Type: ${content.type}\r\n\r\n`,
+    );
+    const tail = encoder.encode(`\r\n--${boundary}--`);
+    const body = new Uint8Array(head.byteLength + content.bytes.byteLength + tail.byteLength);
+    body.set(head, 0);
+    body.set(content.bytes, head.byteLength);
+    body.set(tail, head.byteLength + content.bytes.byteLength);
     return this.send(
       'POST',
       `${UPLOAD}?${query({ uploadType: 'multipart', fields: META_FIELDS })}`,
-      { headers: { 'Content-Type': `multipart/related; boundary=${boundary}` }, body },
+      { headers: { 'Content-Type': `multipart/related; boundary=${boundary}` }, body, timeoutMs: content.timeoutMs },
       [400, 404, 409],
       app,
     );
@@ -1059,11 +1173,11 @@ export class GDriveProvider implements StorageProvider {
   ): Promise<Response> {
     for (let attempt = 0; ; attempt++) {
       const token = await this.auth.getToken(false);
-      const response = await this.fetchWithTimeout(url, {
-        method,
-        headers: { ...init.headers, Authorization: `Bearer ${token}` },
-        body: init.body,
-      });
+      const response = await this.fetchWithTimeout(
+        url,
+        { method, headers: { ...init.headers, Authorization: `Bearer ${token}` }, body: init.body },
+        init.timeoutMs ?? this.timeoutMs,
+      );
       if (response.ok || allow.includes(response.status)) return response;
       if (response.status === 401) {
         this.auth.invalidate();
@@ -1074,14 +1188,14 @@ export class GDriveProvider implements StorageProvider {
     }
   }
 
-  private async fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  private async fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timedOut = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         controller.abort();
         reject(new OfflineError('Google Drive did not answer in time.'));
-      }, this.timeoutMs);
+      }, timeoutMs);
     });
     // The whole answer, body included, must arrive within the timeout; callers get it buffered.
     const request = (async (): Promise<Response> => {

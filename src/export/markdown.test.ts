@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { strFromU8, unzipSync } from 'fflate';
-import { buildMarkdown, guardBody } from './markdown';
+import { buildMarkdown, buildMarkdownZip, guardBody } from './markdown';
+import { writePictureLine } from '../project/pictures';
 import { buildManuscript, type ManuscriptInput } from './manuscript';
 import { buildDocx, xmlSafe } from './docx';
 import { markdownToBlocks } from '../io/importMarkdown';
@@ -350,3 +351,98 @@ function trimParagraph(p: JSONContent): JSONContent {
   if (last?.text) last.text = last.text.replace(/[ \t]+$/, '');
   return { ...p, content: content.filter((n) => n.text) };
 }
+
+describe('pictures in the Markdown export (step 7, F8, G8)', () => {
+  const X = 'abcdefghijkl';
+  const Y = 'mnopqrstuv01';
+  const reader = (text: string) => new Marked({ gfm: true }).parse(text, { async: false }) as string;
+
+  it('a picture line is written unguarded, as standard Markdown a reader shows as an image with its alt text and title', () => {
+    const input = book([scene('a')], { a: `Before.\n\n![A heron](images/${X}.jpg "At dawn")\n\nAfter.` });
+    const out = md(input);
+    expect(out).toBe(`Before.\n\n![A heron](images/${X}.jpg "At dawn")\n\nAfter.\n`);
+    expect(reader(out)).toContain(`<img src="images/${X}.jpg" alt="A heron" title="At dawn">`);
+  });
+
+  it('description and caption are escaped for readers; the reader shows the writer’s words and the editor reads the line back unchanged', () => {
+    const description = 'A [heron] \\ *standing* <on> `one` leg & _more_';
+    const caption = 'He said "wait" \\ & *then* [ran]';
+    const line = writePictureLine({ id: X, ext: 'png', description, caption });
+    const out = md(book([scene('a')], { a: line }));
+    expect(out).toBe(
+      `![A \\[heron\\] \\\\ \\*standing\\* \\<on\\> \\\`one\\\` leg \\& \\_more\\_](images/${X}.png "He said \\"wait\\" \\\\ \\& *then* [ran]")\n`,
+    );
+    const img = new DOMParser().parseFromString(reader(out), 'text/html').querySelector('img')!;
+    expect(img.getAttribute('src')).toBe(`images/${X}.png`);
+    expect(img.getAttribute('alt')).toBe(description);
+    expect(img.getAttribute('title')).toBe(caption);
+    // Imported as it is (book.md alone), the line is the same picture with the same words.
+    const back = mdToDoc(out.trimEnd()).content![0]!;
+    expect(back.type).toBe('picture');
+    expect(back.attrs).toMatchObject({ id: X, ext: 'png', description, caption });
+  });
+
+  it('round brackets in a description are escaped too, so a reader keeps the whole alt text; the importer reads it back unchanged (9a review M2)', () => {
+    const description = 'see [map](x) and ![inner](http://evil/x.png) (left)';
+    const line = writePictureLine({ id: X, ext: 'jpg', description });
+    const out = md(book([scene('a')], { a: `Before.\n\n${line}\n\nAfter.` }));
+    expect(out).toContain(`![see \\[map\\]\\(x\\) and !\\[inner\\]\\(http://evil/x.png\\) \\(left\\)](images/${X}.jpg)`);
+    const html = reader(out);
+    const img = new DOMParser().parseFromString(html, 'text/html').querySelectorAll('img');
+    expect(img).toHaveLength(1);
+    expect(img[0]!.getAttribute('src')).toBe(`images/${X}.jpg`);
+    expect(img[0]!.getAttribute('alt')).toBe(description);
+    expect(html).not.toContain('<a ');
+    // The editor's own reading of the line, and the manuscript importer's.
+    const back = mdToDoc(out.split('\n\n')[1]!).content![0]!;
+    expect(back.type).toBe('picture');
+    expect(back.attrs).toMatchObject({ id: X, ext: 'jpg', description });
+    const [chapter] = splitManuscript(markdownToBlocks(out));
+    const body = chapter!.scenes[0]!.body;
+    const picture = mdToDoc(body).content!.find((n) => n.type === 'picture')!;
+    expect(picture.attrs).toMatchObject({ id: X, ext: 'jpg', description });
+  });
+
+  it('a picture without a caption has no title; an empty description gives empty alt text', () => {
+    const out = md(book([scene('a')], { a: `![](images/${X}.jpg)` }));
+    expect(out).toBe(`![](images/${X}.jpg)\n`);
+    expect(reader(out)).toContain(`<img src="images/${X}.jpg" alt="">`);
+  });
+
+  it('a scene that holds only a picture is printed, between its breaks', () => {
+    const input = book([folder('c1', 'One', [scene('a'), scene('pic'), scene('b')])], { a: 'A.', pic: `![Map](images/${Y}.jpg)`, b: 'B.' });
+    expect(md(input)).toBe(`# One\n\nA.\n\n***\n\n![Map](images/${Y}.jpg)\n\n***\n\nB.\n`);
+  });
+
+  it('the writer’s own text in the shape of a picture line (stored with \\!) stays text, and no reader makes it an image', () => {
+    const body = `\\![A heron](images/${X}.jpg)\n\nInline ![x](images/${X}.jpg) here.\n\n![remote](https://example.com/a.jpg)`;
+    const out = md(book([scene('a')], { a: body }));
+    expect(out).toBe(`\\!\\[A heron](images/${X}.jpg)\n\nInline !\\[x](images/${X}.jpg) here.\n\n!\\[remote](https://example.com/a.jpg)\n`);
+    const html = reader(out);
+    expect(html).not.toContain('<img');
+    expect(html).toContain(`<p>![A heron](images/${X}.jpg)</p>`);
+    // And the editor reads it back as the same text, never a picture.
+    expect((mdToDoc(out).content ?? []).map((n) => n.type)).toEqual(['paragraph', 'paragraph', 'paragraph']);
+  });
+
+  it('a picture line inside a paragraph of several lines is text, guarded as today', () => {
+    const out = md(book([scene('a')], { a: `Words.\n![A heron](images/${X}.jpg)` }));
+    expect(out).toBe(`Words.\n!\\[A heron](images/${X}.jpg)\n`);
+  });
+
+  it('the Markdown zip: book.md, then images/ with each picture once, fixed times, the same bytes each time', () => {
+    const jpg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 4, 5]);
+    const text = `![x](images/${Y}.png)\n`;
+    const zip = buildMarkdownZip(text, [
+      { path: `images/${Y}.png`, bytes: png },
+      { path: `images/${X}.jpg`, bytes: jpg },
+    ]);
+    const files = unzipSync(zip);
+    expect(Object.keys(files)).toEqual(['book.md', `images/${X}.jpg`, `images/${Y}.png`]);
+    expect(strFromU8(files['book.md']!)).toBe(text);
+    expect([...files[`images/${X}.jpg`]!]).toEqual([...jpg]);
+    expect([...files[`images/${Y}.png`]!]).toEqual([...png]);
+    expect([...buildMarkdownZip(text, [{ path: `images/${X}.jpg`, bytes: jpg }, { path: `images/${Y}.png`, bytes: png }])]).toEqual([...zip]);
+  });
+});

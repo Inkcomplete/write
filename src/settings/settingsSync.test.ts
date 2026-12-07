@@ -13,6 +13,7 @@ import {
   resetSettingsForTests,
   saveSettings,
   settingsDb,
+  settingsFile,
 } from './settings';
 import { resetVaultForTests } from '../vault/vault';
 import { fakePasskeys } from '../vault/testing';
@@ -114,7 +115,7 @@ describe('syncSettings: settings.json', () => {
 
     const saved = await saveSettings({ assistant: { notes: 'on' } });
     expect(await syncSettings(drive)).toBe('pushed');
-    expect(await remoteJson('settings.json')).toEqual(saved);
+    expect(await remoteJson('settings.json')).toEqual(settingsFile(saved));
     expect(await syncSettings(drive)).toBe('same');
   });
 
@@ -159,7 +160,20 @@ describe('syncSettings: settings.json', () => {
   it('a device with no remote settings pushes its own', async () => {
     const saved = await saveSettings({ assistant: { fix: 'on' } });
     expect(await syncSettings(drive)).toBe('pushed');
-    expect(await remoteJson('settings.json')).toEqual(saved);
+    expect(await remoteJson('settings.json')).toEqual(settingsFile(saved));
+  });
+
+  it('the look travels like the other settings: one device’s change reaches the other, field by field', async () => {
+    await saveSettings({ look: { font: 'eb-garamond', size: 22 } });
+    expect(await syncSettings(drive)).toBe('pushed');
+    expect((await remoteJson<{ look: unknown }>('settings.json'))?.look).toEqual({ font: 'eb-garamond', size: 22 });
+    const first = await switchTo(fresh);
+    await saveSettings({ look: { measure: 'wide' } });
+    await syncSettings(drive);
+    expect((await loadSettings()).look).toEqual({ font: 'eb-garamond', size: 22, measure: 'wide' });
+    await switchTo(first);
+    await syncSettings(drive);
+    expect((await loadSettings()).look).toEqual({ font: 'eb-garamond', size: 22, measure: 'wide' });
   });
 
   it('remote settings from a newer version are neither used nor overwritten', async () => {
@@ -268,7 +282,7 @@ describe('syncSettings: settings.json', () => {
     await putRemote('settings.json', '{not json');
     const saved = await saveSettings({ assistant: { fix: 'on' } });
     expect(await syncSettings(drive)).toBe('pushed');
-    expect(await remoteJson('settings.json')).toEqual(saved);
+    expect(await remoteJson('settings.json')).toEqual(settingsFile(saved));
   });
 });
 

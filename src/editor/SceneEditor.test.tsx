@@ -33,6 +33,20 @@ describe('SceneEditor', () => {
     expect(await screen.findByRole('textbox', { name: 'Entry text' })).toBeVisible();
   });
 
+  it('opens a text with a picture line as a picture, without reporting a change; with no source it is a placeholder', async () => {
+    const body = 'One.\n\n![A heron](images/abcdefghij12.jpg "At dawn")\n\nTwo.';
+    const { box, onChange, editor } = await setup(body);
+    const figure = box.querySelector('figure.picture')!;
+    expect(figure).not.toBeNull();
+    expect(figure.textContent).toContain('A heron');
+    expect(figure.textContent).toContain('Picture not on this device yet.');
+    expect(onChange).not.toHaveBeenCalled();
+    act(() => {
+      editor.chain().focus('end').insertContent(' Three.').run();
+    });
+    expect(onChange).toHaveBeenLastCalledWith('One.\n\n![A heron](images/abcdefghij12.jpg "At dawn")\n\nTwo. Three.');
+  });
+
   it('reports each edit as Markdown', async () => {
     const { editor, onChange } = await setup('One.');
     act(() => {
@@ -41,9 +55,9 @@ describe('SceneEditor', () => {
     expect(onChange).toHaveBeenLastCalledWith('One. Two.');
   });
 
-  it('has only paragraphs, text, bold and italic in its schema', async () => {
+  it('has only paragraphs, pictures, text, bold and italic in its schema', async () => {
     const { editor } = await setup('');
-    expect(Object.keys(editor.schema.nodes).sort()).toEqual(['doc', 'paragraph', 'text']);
+    expect(Object.keys(editor.schema.nodes).sort()).toEqual(['doc', 'paragraph', 'picture', 'text']);
     expect(Object.keys(editor.schema.marks).sort()).toEqual(['bold', 'italic']);
   });
 

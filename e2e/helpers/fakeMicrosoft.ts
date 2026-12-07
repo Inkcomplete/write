@@ -4,11 +4,14 @@
 // redirects straight back to the app's auth.html with a code (or an error), the token endpoint
 // checks PKCE, and Graph serves one fake OneDrive. Any other request that leaves the app is
 // recorded as stray and aborted, so no test can ever reach a real Microsoft (or other) host.
+// Bodies pass through as bytes both ways, never decoded (a picture arrives in the fake and leaves
+// it exactly as sent).
 //
 // The browser's pop-up blocker is imitated: window.open returns null unless the page has a live
 // user gesture (a click or key press), as a real browser does for a sign-in pop-up.
 import { expect, type Browser, type BrowserContext, type Page, type Route } from '@playwright/test';
 import { GRAPH, LOGIN, fakeGraph, type FakeGraph, type FakeGraphItem } from '../../src/storage/testing/fakeGraph';
+import { isPicturePath } from '../../src/project/paths';
 
 const APP_ORIGIN = 'http://localhost:4173';
 const REDIRECT_URI = `${APP_ORIGIN}/write/auth.html`;
@@ -167,15 +170,25 @@ export class FakeMicrosoft {
     return this.graph.children(this.graph.approotId()).filter((i) => i.content === null);
   }
 
-  /** The files of the one book folder with this name, by path. */
-  book(title: string): Map<string, string> {
+  /** Every file of the one book folder with this name, by path. */
+  private bookEntries(title: string): Array<[string, FakeGraphItem]> {
     const folders = this.bookFolders().filter((f) => f.name === title);
     expect(folders.map((f) => f.name), `one OneDrive folder for “${title}”`).toEqual([title]);
-    const files = new Map<string, string>();
+    const entries: Array<[string, FakeGraphItem]> = [];
     for (const item of this.graph.children(folders[0]!.id)) {
-      if (item.content !== null) files.set(item.name, this.graph.textOf(item.id));
-      else for (const f of this.graph.children(item.id)) if (f.content !== null) files.set(`${item.name}/${f.name}`, this.graph.textOf(f.id));
+      if (item.content !== null) entries.push([item.name, item]);
+      else for (const f of this.graph.children(item.id)) if (f.content !== null) entries.push([`${item.name}/${f.name}`, f]);
     }
-    return files;
+    return entries;
+  }
+
+  /** The text files of the one book folder with this name, by path; picture files are left out. */
+  book(title: string): Map<string, string> {
+    return new Map(this.bookEntries(title).filter(([path]) => !isPicturePath(path)).map(([path, item]) => [path, this.graph.textOf(item.id)]));
+  }
+
+  /** The picture files of the one book folder with this name, by path, with their bytes as stored. */
+  bookPictures(title: string): Map<string, Uint8Array> {
+    return new Map(this.bookEntries(title).filter(([path]) => isPicturePath(path)).map(([path, item]) => [path, this.graph.bytesOf(item.id)]));
   }
 }

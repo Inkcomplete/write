@@ -352,8 +352,8 @@ describe('labels on the corkboard and the plot grid', () => {
     const heading = await screen.findByRole('heading', { name: /The ferry/ });
     expect(heading).toHaveTextContent('Chapter 1 · The ferry · 2 scenes · 6 words · 1 of 2 complete');
     expect(within(heading.closest('section')!).getByText('Rework', { selector: '.label-pill' })).toBeVisible();
-    expect(screen.getByRole('link', { name: 'Complete Low water' })).toBeVisible();
-    const card = screen.getByRole('link', { name: 'High tide' }).closest('li')!;
+    expect(screen.getByRole('button', { name: 'Complete Low water' })).toBeVisible();
+    const card = screen.getByRole('button', { name: 'High tide' }).closest('li')!;
     expect(within(card).getByText('Needs review')).toHaveClass('label-pill', 'label-amber');
   });
 

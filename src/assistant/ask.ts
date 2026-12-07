@@ -1,7 +1,7 @@
 // "Ask Claude" and "Check the whole book": what is sent, what an answer may hold, and the words the
 // panel shows. Pure: no React, no store. An answer is only ever shown as text; nothing here can
 // change the manuscript.
-import { countWords } from '../project/wordCount';
+import { countWordsSent } from './context';
 import { ASK_TEXT } from './prompts';
 import { STATUS_TEXT, statusForReason } from './status';
 import { WHOLE_BOOK_LIMITS } from './defaults';
@@ -152,7 +152,7 @@ export function askParts(
   const volatile = notes
     ? `${context.scene}\n\n${notes}\n\n# ${ASK_TEXT.question}\n${question}`
     : `${context.scene}\n\n# ${ASK_TEXT.question}\n${question}`;
-  const words = countWords([...context.stable, ...history.map((h) => h.text), volatile].join('\n'));
+  const words = countWordsSent([...context.stable, ...history.map((h) => h.text), volatile].join('\n'));
   return { history, volatile, words };
 }
 

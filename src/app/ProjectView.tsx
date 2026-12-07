@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import TopBar from './TopBar';
 import { ExportMenu, ImportFountain, ImportManuscript } from './ImportExport';
 import Binder from './Binder';
-import Inspector, { editingFacts, rememberTab, rememberedTab, tabPanelId, type InspectorTab } from './Inspector';
+import PicturesPanel from './PicturesPanel';
+import CardDialog from './CardDialog';
+import { BinderPictures } from './CoverPicker';
+import Inspector, { editingFacts, rememberTab, rememberedTab, tabPanelId, type CardChange, type InspectorTab } from './Inspector';
 import AssistantPanel, { AssistantGate } from './AssistantPanel';
 import Corkboard from './Corkboard';
 import PlotGrid from './PlotGrid';
@@ -13,9 +16,11 @@ import ConflictView from './ConflictView';
 import { BookStorage } from './StorageView';
 import { useBookSync } from './bookSync';
 import BibleEditor from './BibleEditor';
+import { LookButton, usePageColumn } from './LookSettings';
 import ConfirmDialog from './ConfirmDialog';
 import LabelDialogs, { labelUsage } from './LabelPicker';
 import SceneEditor from '../editor/SceneEditor';
+import { PictureHostFor } from './InsertPicture';
 import ScriptEditor, { type ScriptControl } from '../editor/ScriptEditor';
 import { LineTypeSelect } from './LineTypePicker';
 import PageStatus from './PageStatus';
@@ -68,7 +73,7 @@ type BookProps = {
   /** The book's own views (the Write, Corkboard, Plot grid and Procrastinote tabs). */
   view?: BookView;
   /** Which screen of the book: the views above, or its conflicts or storage screen. */
-  screen?: 'book' | 'conflicts' | 'storage';
+  screen?: 'book' | 'conflicts' | 'storage' | 'pictures';
 };
 
 /**
@@ -156,6 +161,12 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   const [freshEntry, setFreshEntry] = useState<string | null>(null);
   const freshRef = useRef<string | null>(null);
   const [confirmTrash, setConfirmTrash] = useState(false);
+  // The scene whose card is open in place on the corkboard (owner, step 7), through the one scene draft.
+  const [cardOf, setCardOf] = useState<string | null>(null);
+  // The card's scene, once asked to open; it is gone when the open scene is no longer it (moved to
+  // the trash by a sync, or not found): the card then says so instead of "Opening…" (final review I3).
+  const cardAsked = useRef<string | null>(null);
+  const [cardGone, setCardGone] = useState(false);
   const [managingLabels, setManagingLabels] = useState(false);
   const bibleMissing = useProject((s) => s.bibleMissing);
   // Said to screen readers when an entry is added or moved to the trash.
@@ -168,6 +179,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   const [panel, setPanel] = useState<Panel | null>(null);
   // The Line type picker (inspector and, on narrow screens, the scene header) and the open script's editor.
   const [lineType, setLineType] = useState<LineType | null>(null);
+  const columnStyle = usePageColumn();
   const scriptControl = useRef<ScriptControl | null>(null);
   const lineTypeActions = {
     onChange: (t: Exclude<LineType, 'raw'>, toText: boolean) => scriptControl.current?.setType(t, toText),
@@ -198,9 +210,11 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
     if (panelNow.current !== 'binder') return;
     setPanel(null);
     // Focus was in the binder, which is now hidden: move it somewhere visible.
-    // A new entry's title takes the focus itself.
-    if (isSmallScreen() && !(routedId && routedId === freshRef.current)) focusAfterFold.current = { id: routedId };
-  }, [routedId]);
+    // A new entry's title takes the focus itself; the Pictures page, its heading.
+    if (!isSmallScreen()) return;
+    if (screen === 'pictures') requestAnimationFrame(() => pane.current?.querySelector<HTMLElement>('.pictures-page h1')?.focus());
+    else if (!(routedId && routedId === freshRef.current)) focusAfterFold.current = { id: routedId };
+  }, [routedId, screen]);
   useEffect(() => {
     const target = focusAfterFold.current;
     if (!target) return;
@@ -284,6 +298,45 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
     requestAnimationFrame(() =>
       (isSmallScreen() ? binderToggle.current : document.querySelector<HTMLElement>('#binder [data-add-bible]'))?.focus(),
     );
+  };
+
+  /** A card change for scene `id` through its draft; the assistant's facts the writer removed are never added back. */
+  const changeCard = (id: string, meta: CardChange) => {
+    const before = metaOf(id);
+    if (before && meta.facts) rememberDeletedFacts(projectId, id, deletedMachineFacts(before, meta.facts));
+    edit(id, { meta });
+  };
+  const openCard = (id: string) => {
+    setCardOf(id);
+    setCardGone(false);
+    cardAsked.current = null;
+    // The scene left open is saved first, as when the Write page opens another scene.
+    void flushPendingSave().then(() => {
+      const opening = useProject.getState().openScene(id);
+      cardAsked.current = id;
+      return opening;
+    });
+  };
+  useEffect(() => {
+    if (cardOf !== null && cardAsked.current === cardOf && openSceneId !== cardOf) setCardGone(true);
+  }, [cardOf, openSceneId]);
+  // Leaving the corkboard (Back, a link, another view) closes the card: it never comes back by itself.
+  useEffect(() => {
+    if (view === 'corkboard') return;
+    cardAsked.current = null;
+    setCardOf(null);
+    setCardGone(false);
+  }, [view]);
+  const closeCard = (back = true) => {
+    const id = cardOf;
+    cardAsked.current = null;
+    setCardOf(null);
+    setCardGone(false);
+    if (!back) return;
+    void flushPendingSave().then(() => {
+      if (useProject.getState().openSceneId === id) void useProject.getState().openScene(null);
+    });
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-card-open="${id}"]`)?.focus());
   };
 
   if (status === 'storage-unavailable') {
@@ -374,9 +427,35 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
             index={index}
             labels={labelsOf(manifest)}
             sceneRows={screenplay ? (scriptPages?.rowsOf ?? null) : undefined}
+            onOpenCard={openCard}
           />
         ) : (
           <PlotGrid projectId={projectId} manifest={manifest} index={index} labels={labelsOf(manifest)} />
+        )}
+        {view === 'corkboard' && cardOf && (
+          <CardDialog
+            projectId={projectId}
+            sceneId={cardOf}
+            meta={anyDraft?.meta.id === cardOf ? anyDraft.meta : null}
+            gone={cardGone}
+            labels={labelsOf(manifest)}
+            script={index.find((e) => e.id === cardOf)?.ext === 'fountain'}
+            onChange={(meta) => changeCard(cardOf, meta)}
+            onManageLabels={() => setManagingLabels(true)}
+            onOpenWrite={() => closeCard(false)}
+            onClose={() => closeCard()}
+          />
+        )}
+        {view === 'corkboard' && managingLabels && (
+          <LabelDialogs
+            target={null}
+            labels={labelsOf(manifest)}
+            usage={(id) => labelUsage(manifest.binder, index, id)}
+            onClose={() => {
+              setManagingLabels(false);
+              document.querySelector<HTMLElement>('[data-card-manage-labels]')?.focus();
+            }}
+          />
         )}
         <NoteLive />
       </div>
@@ -481,6 +560,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           openSceneId={openSceneId}
           pages={screenplay ? (scriptPages?.pages ?? null) : undefined}
           focusRow={focusRow && (panel === 'binder' || !isSmallScreen()) ? focusRow : null}
+          pictures={<BinderPictures projectId={projectId} title={manifest.title} />}
           bookFiles={
             <>
               <ExportMenu projectId={projectId} title={manifest.title} kind={manifest.kind} />
@@ -498,7 +578,9 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           }}
         />
         <main className="editor-pane" ref={pane}>
-          {draft && isScript ? (
+          {screen === 'pictures' ? (
+            <PicturesPanel projectId={projectId} />
+          ) : draft && isScript ? (
             <TextNotesHost key={`scene:${draft.meta.id}`} projectId={projectId} kind={isNote ? 'notePage' : 'scene'} id={draft.meta.id} pane={pane} script>
               {(notes) => (
                 <article className={notes.beside ? 'scene with-margin' : 'scene'}>
@@ -535,27 +617,40 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           ) : draft ? (
             <TextNotesHost key={`scene:${draft.meta.id}`} projectId={projectId} kind={isNote ? 'notePage' : 'scene'} id={draft.meta.id} pane={pane}>
               {(notes) => (
-                <article className={notes.beside ? 'scene with-margin' : 'scene'}>
-                  <header className="scene-header">
-                    {isNote && <span>Note page</span>}
-                    {position && <span>{position}</span>}
-                    <span>{isNote ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
-                    {notes.bar}
-                  </header>
-                  <div className="notes-columns">
-                    <SceneEditor
-                      // A note page has no assistant: the editor is built again when the page changes kind.
-                      key={`${draft.key}:${isNote ? 'note' : 'text'}`}
-                      label={isNote ? 'Note page text' : undefined}
-                      body={draft.body}
-                      onChange={(body) => edit(draft.meta.id, { body })}
-                      assistant={assistant}
-                      noteMarks={notes.noteMarks}
-                      onEditor={notes.onEditor}
-                    />
-                    {notes.margin}
-                  </div>
-                </article>
+                <PictureHostFor projectId={projectId} where={isNote ? 'page' : 'scene'}>
+                  {(pictures) => (
+                    <article className={notes.beside ? 'scene with-margin' : 'scene'} style={columnStyle}>
+                      <header className="scene-header">
+                        {isNote && <span>Note page</span>}
+                        {position && <span>{position}</span>}
+                        <span>{isNote ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
+                        <span className="scene-tools">
+                          <LookButton />
+                          {pictures.button}
+                          {notes.bar}
+                        </span>
+                      </header>
+                      <div className="notes-columns">
+                        <SceneEditor
+                          // A note page has no assistant: the editor is built again when the page changes kind.
+                          key={`${draft.key}:${isNote ? 'note' : 'text'}`}
+                          label={isNote ? 'Note page text' : undefined}
+                          body={draft.body}
+                          onChange={(body) => edit(draft.meta.id, { body })}
+                          assistant={assistant}
+                          noteMarks={notes.noteMarks}
+                          pictures={pictures.editorOptions}
+                          onEditor={(e) => {
+                            notes.onEditor(e);
+                            pictures.onEditor(e);
+                          }}
+                        />
+                        {notes.margin}
+                      </div>
+                      {pictures.ui}
+                    </article>
+                  )}
+                </PictureHostFor>
               )}
             </TextNotesHost>
           ) : entry ? (
@@ -574,6 +669,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                     setFreshEntry(null);
                   }}
                   notes={notes}
+                  projectId={projectId}
                 />
               )}
             </TextNotesHost>
@@ -597,11 +693,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           meta={draft?.meta ?? null}
           entry={bibleId !== null}
           onChange={(meta) => {
-            if (!draft) return;
-            // The assistant's facts the writer removed or reworded are never added back.
-            const before = metaOf(draft.meta.id);
-            if (before && meta.facts) rememberDeletedFacts(projectId, draft.meta.id, deletedMachineFacts(before, meta.facts));
-            edit(draft.meta.id, { meta });
+            if (draft) changeCard(draft.meta.id, meta);
           }}
           tab={tab}
           onTab={setTab}

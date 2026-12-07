@@ -229,10 +229,10 @@ describe('sections and note pages on the corkboard and the plot grid', () => {
     openApp(`#/p/${pid}/corkboard`);
     const heading = await screen.findByRole('heading', { name: /The ferry/ });
     expect(heading).toHaveTextContent('Chapter 1 · The ferry · 2 scenes · 6 words');
-    const card = screen.getByRole('link', { name: 'High tide' }).closest('li')!;
+    const card = screen.getByRole('button', { name: 'High tide' }).closest('li')!;
     expect(within(card).getByText('1.2.1')).toBeVisible();
     expect(within(card).getByText('Section 1.2 · Storm')).toBeVisible();
-    expect(within(screen.getByRole('link', { name: 'Low water' }).closest('li')!).getByText('1.1')).toBeVisible();
+    expect(within(screen.getByRole('button', { name: 'Low water' }).closest('li')!).getByText('1.1')).toBeVisible();
     expect(screen.queryByText('Plot ideas')).toBeNull();
   });
 
