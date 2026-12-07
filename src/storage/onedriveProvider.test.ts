@@ -68,7 +68,7 @@ providerContract('onedrive', async () => {
     b: make(),
     deleteProject: async (ref) => graph.remove(ref.id),
   };
-}, { appData: true });
+}, { appData: true, bytes: false }); // pictures: step 7, Task 2b
 
 describe('OneDriveProvider', () => {
   it('has the onedrive id and is connected only after connect(), which alone signs in interactively', async () => {

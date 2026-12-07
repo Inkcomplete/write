@@ -15,7 +15,7 @@
 // The API details were written from memory of Graph v1.0 (the documentation could not be
 // reached); every one is listed in the Task 12 report (and step 3 Task 4's) for a human to check.
 import { parsePath, safeFolderName } from './gdriveProvider';
-import { SYNCED_FOLDERS, bookExt, isBookFileName } from '../project/paths';
+import { PICTURE_FOLDER, SYNCED_FOLDERS, bookExt, isBookFileName } from '../project/paths';
 import type { MicrosoftAuth } from './microsoftAuth';
 import type { ProviderId } from '../store/projectStore';
 import {
@@ -170,7 +170,8 @@ export class OneDriveProvider implements StorageProvider {
     this.fetchImpl = fetchImpl ?? ((input, init) => fetch(input, init));
     this.sleep = options.sleep ?? defaultSleep;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    this.bookFolders = options.folders ?? SYNCED_FOLDERS;
+    // Pictures (images/) are not carried here until step 7's Task 2b: the folder is neither listed nor written.
+    this.bookFolders = (options.folders ?? SYNCED_FOLDERS).filter((folder) => folder !== PICTURE_FOLDER);
   }
 
   /** The only place that may show Microsoft's sign-in (it needs the writer's click). */
@@ -314,6 +315,16 @@ export class OneDriveProvider implements StorageProvider {
   }
 
   /** Deletes with If-Match (OneDrive keeps it in its recycle bin). A missing path succeeds. */
+  /** Not yet (step 7, Task 2b): refused before any request. */
+  async readBytes(_project: ProjectRef, path: string): Promise<{ bytes: Uint8Array; revision: string }> {
+    throw new Error(`OneDrive does not carry picture files yet: ${JSON.stringify(path)}`);
+  }
+
+  /** Not yet (step 7, Task 2b): refused before any request. */
+  async writeBytes(_project: ProjectRef, path: string): Promise<{ revision: string }> {
+    throw new Error(`OneDrive does not carry picture files yet: ${JSON.stringify(path)}`);
+  }
+
   async remove(project: ProjectRef, path: string, ifRevision: string): Promise<void> {
     parsePath(path, this.bookFolders);
     return this.retrying(async () => {

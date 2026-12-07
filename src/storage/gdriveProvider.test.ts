@@ -80,7 +80,7 @@ providerContract('gdrive', async () => {
       }
     },
   };
-}, { appData: true });
+}, { appData: true, bytes: false }); // pictures: step 7, Task 2b
 
 describe('GDriveProvider', () => {
   it('has the gdrive id and is connected only after connect()', async () => {

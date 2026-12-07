@@ -9,7 +9,7 @@
 // The API details here were written from memory of Drive v3 (the reference could not be
 // reached); every one is listed in the Task 9 and step 3 Task 4 reports for a human to check.
 import type { GoogleAuth } from './googleAuth';
-import { SYNCED_FOLDERS, bookExt, isBookFileName } from '../project/paths';
+import { PICTURE_FOLDER, SYNCED_FOLDERS, bookExt, isBookFileName } from '../project/paths';
 import type { ProviderId } from '../store/projectStore';
 import {
   AppDataUnavailableError,
@@ -273,7 +273,8 @@ export class GDriveProvider implements StorageProvider {
     this.sleep = options.sleep ?? defaultSleep;
     this.now = options.now ?? Date.now;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    this.folders = options.folders ?? SYNCED_FOLDERS;
+    // Pictures (images/) are not carried here until step 7's Task 2b: the folder is neither listed nor written.
+    this.folders = (options.folders ?? SYNCED_FOLDERS).filter((folder) => folder !== PICTURE_FOLDER);
   }
 
   /** The only place that may show Google's sign-in (it needs the writer's click). */
@@ -505,6 +506,16 @@ export class GDriveProvider implements StorageProvider {
   }
 
   /** Moves the file to the Drive trash (recoverable there), after the same check as write. */
+  /** Not yet (step 7, Task 2b): refused before any request. */
+  async readBytes(_project: ProjectRef, path: string): Promise<{ bytes: Uint8Array; revision: string }> {
+    throw new Error(`Google Drive does not carry picture files yet: ${JSON.stringify(path)}`);
+  }
+
+  /** Not yet (step 7, Task 2b): refused before any request. */
+  async writeBytes(_project: ProjectRef, path: string): Promise<{ revision: string }> {
+    throw new Error(`Google Drive does not carry picture files yet: ${JSON.stringify(path)}`);
+  }
+
   async remove(project: ProjectRef, path: string, ifRevision: string): Promise<void> {
     const { dir, name } = parsePath(path, this.folders);
     return this.retrying(project.id, async (op) => {

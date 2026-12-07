@@ -50,3 +50,39 @@ describe('MemoryProvider test hooks', () => {
     await expect(p.listProjects()).resolves.toEqual([]);
   });
 });
+
+describe('MemoryProvider test hooks with picture files', () => {
+  const JPG = 'images/k3v9q2m8x1ab.jpg';
+  const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0x00, 0x80, 0xfe]);
+
+  it('failAfterNext on writeBytes stores the bytes, then rejects once (a lost answer)', async () => {
+    const p = new MemoryProvider(new Map());
+    const project = await p.createProject('B');
+    p.failAfterNext(new OfflineError('response lost'));
+    await expect(p.writeBytes(project, JPG, bytes, 'image/jpeg', null)).rejects.toBeInstanceOf(OfflineError);
+    const got = await p.readBytes(project, JPG);
+    expect(got.bytes).toEqual(bytes);
+    expect((await p.list(project)).map((f) => f.revision)).toEqual([got.revision]);
+  });
+
+  it('setOffline and failNext stop readBytes and writeBytes, storing nothing', async () => {
+    const p = new MemoryProvider(new Map());
+    const project = await p.createProject('B');
+    p.setOffline(true);
+    await expect(p.writeBytes(project, JPG, bytes, 'image/jpeg', null)).rejects.toBeInstanceOf(OfflineError);
+    await expect(p.readBytes(project, JPG)).rejects.toBeInstanceOf(OfflineError);
+    p.setOffline(false);
+    p.failNext(new AuthRequiredError('sign in'));
+    await expect(p.writeBytes(project, JPG, bytes, 'image/jpeg', null)).rejects.toBeInstanceOf(AuthRequiredError);
+    expect(await p.list(project)).toEqual([]);
+  });
+
+  it('a refused path or size does not use up a failNext', async () => {
+    const p = new MemoryProvider(new Map());
+    const project = await p.createProject('B');
+    p.failNext(new AuthRequiredError('sign in'));
+    await expect(p.writeBytes(project, 'project.json', bytes, 'image/jpeg', null)).rejects.toThrow('Not a picture file');
+    await expect(p.read(project, JPG)).rejects.toThrow('Not a text file');
+    await expect(p.listProjects()).rejects.toBeInstanceOf(AuthRequiredError);
+  });
+});

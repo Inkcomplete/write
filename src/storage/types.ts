@@ -1,4 +1,5 @@
 import type { ProviderId } from '../store/projectStore';
+import { isPicturePath, pictureExtOf, type PictureExt } from '../project/paths';
 
 /** `id` is provider-specific (a Drive folder id, a Graph item id, a directory name). */
 export interface ProjectRef {
@@ -45,6 +46,43 @@ export function checkAppFileName(name: string): void {
   if (!(APP_FILE_NAMES as readonly string[]).includes(name)) throw new Error(`Invalid app file: ${JSON.stringify(name)}`);
 }
 
+/** The most bytes a stored picture may have (preflight F5); a provider refuses more before any request. */
+export const MAX_PICTURE_BYTES = 4_000_000;
+
+/** The content type of each stored picture format (preflight F9). */
+export const PICTURE_CONTENT_TYPES: Readonly<Record<PictureExt, string>> = { jpg: 'image/jpeg', png: 'image/png' };
+
+/**
+ * How long a request carrying `bytes` may take (preflight F4): the usual 30 s plus 1 s per 20 kB
+ * begun, so a picture on a slow line is not taken for no answer. `baseMs` replaces the 30 s.
+ */
+export function byteTimeoutMs(bytes: number, baseMs = 30_000): number {
+  return baseMs + Math.ceil(bytes / 20_000) * 1000;
+}
+
+/** Text methods take no picture path, so no picture's bytes pass through a text decode (preflight F7). */
+export function checkTextPath(path: string): void {
+  if (isPicturePath(path)) throw new Error(`Not a text file: ${JSON.stringify(path)}`);
+}
+
+/** Byte methods take only a picture path (preflight F7). */
+export function checkPicturePath(path: string): void {
+  if (!isPicturePath(path)) throw new Error(`Not a picture file: ${JSON.stringify(path)}`);
+}
+
+/** What `writeBytes` refuses before any request: a path that is not a picture's, more than MAX_PICTURE_BYTES, a content type that is not the path's. */
+export function checkPictureWrite(path: string, bytes: Uint8Array, contentType: string): void {
+  checkPicturePath(path);
+  if (bytes.byteLength > MAX_PICTURE_BYTES) throw new Error(`A picture can have at most 4,000,000 bytes; this one has ${bytes.byteLength}.`);
+  const expected = PICTURE_CONTENT_TYPES[pictureExtOf(path)!];
+  if (contentType !== expected) throw new Error(`${path} is stored as ${expected}, not ${JSON.stringify(contentType)}`);
+}
+
+/**
+ * Text files and picture files are apart: `read` and `write` take every synced path but a picture's
+ * (they refuse one with a plain Error); `readBytes` and `writeBytes` take only a picture's
+ * (`images/<id>.<jpg|png>` or `trash/<id>.<jpg|png>`). `list` and `remove` take both.
+ */
 export interface StorageProvider {
   id: ProviderId;
   connect(): Promise<void>;
@@ -66,6 +104,20 @@ export interface StorageProvider {
     project: ProjectRef,
     path: string,
     text: string,
+    ifRevision: string | null,
+  ): Promise<{ revision: string }>;
+  /** A picture's bytes, exactly as stored. Throws FileMissingError for a missing path. */
+  readBytes(project: ProjectRef, path: string): Promise<{ bytes: Uint8Array; revision: string }>;
+  /**
+   * Stores a picture's bytes unchanged, with the same `ifRevision` rules as `write` (never an
+   * unconditional overwrite). `contentType` is the path's (PICTURE_CONTENT_TYPES); a wrong one,
+   * or more than MAX_PICTURE_BYTES, is refused with a plain Error before any request.
+   */
+  writeBytes(
+    project: ProjectRef,
+    path: string,
+    bytes: Uint8Array,
+    contentType: string,
     ifRevision: string | null,
   ): Promise<{ revision: string }>;
   /** Removing a missing path succeeds; a stale `ifRevision` throws ConflictError. */
