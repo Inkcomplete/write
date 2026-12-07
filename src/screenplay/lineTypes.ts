@@ -1,7 +1,7 @@
 // Line-type rules for the script editor (step 5, Task 3): what Tab, Shift+Tab and Enter do, the gap
 // a new line gets (preflight F19), and changing a line's type. Pure functions; `retype` changes only
 // letter case (D4) and a parenthetical's wrapping parentheses, never the words.
-import type { LineType, ScriptLine } from './fountain';
+import { trailingSpaceAt, type LineType, type ScriptLine } from './fountain';
 
 export const TYPE_LABELS: Record<Exclude<LineType, 'raw'>, string> = {
   scene: 'Scene heading',
@@ -83,8 +83,8 @@ function capitals(text: string): string {
 function splitEdges(text: string): [string, string, string] {
   const lead = /^[ \t]*/.exec(text)![0];
   const rest = text.slice(lead.length);
-  const trail = /[ \t]*$/.exec(rest)![0];
-  return [lead, rest.slice(0, rest.length - trail.length), trail];
+  const end = trailingSpaceAt(rest);
+  return [lead, rest.slice(0, end), rest.slice(end)];
 }
 
 const wrapped = (core: string) => core.length >= 2 && core.startsWith('(') && core.endsWith(')');

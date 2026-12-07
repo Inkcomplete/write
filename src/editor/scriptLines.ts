@@ -25,6 +25,7 @@ import {
   parseFountain,
   serialiseFountain,
   settle,
+  trailingSpaceAt,
   type LineType,
   type Script,
   type ScriptLine,
@@ -145,7 +146,7 @@ export function derivedBytes(origin: LineOrigin | null, text: string): string {
   if (!origin.forced) return text;
   if (origin.type === 'centred') {
     const lead = /^[ \t]*/.exec(source)![0];
-    const trail = /[ \t]*$/.exec(source)![0];
+    const trail = source.slice(trailingSpaceAt(source));
     return `${lead}>${text}<${trail}`;
   }
   // One mark character, at index `at` of the text it was read with: source = text[..at] + mark + text[at..].

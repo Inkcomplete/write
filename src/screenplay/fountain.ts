@@ -53,7 +53,21 @@ const MARKS: Partial<Record<LineType, string>> = { action: '!', scene: '.', char
 
 const leadingSpace = (s: string) => /^[ \t]*/.exec(s)![0];
 const trimStart = (s: string) => s.replace(/^[ \t]+/, '');
-const trimEnd = (s: string) => s.replace(/[ \t]+$/, '');
+/**
+ * Where the run of spaces and tabs at the end of `s` starts. A loop: a regular expression anchored
+ * only at the end tries every start position, which is quadratic on a long run (review 2-3 M1).
+ */
+export function trailingSpaceAt(s: string): number {
+  let i = s.length;
+  while (i > 0 && (s[i - 1] === ' ' || s[i - 1] === '\t')) i--;
+  return i;
+}
+const trimEnd = (s: string) => s.slice(0, trailingSpaceAt(s));
+/** The text without a dual-dialogue caret at its end (and the spaces around it), if it has one. */
+const withoutCaret = (s: string) => {
+  const t = trimEnd(s);
+  return t.endsWith('^') ? trimEnd(t.slice(0, -1)) : s;
+};
 /** Empty or only spaces and tabs, but not the two spaces that keep a line inside dialogue or action. */
 const isBlankLine = (s: string) => s !== '  ' && /^[ \t]*$/.test(s);
 const lineEndings = (s: string) => s.match(EOL)?.length ?? 0;
@@ -61,7 +75,7 @@ const capitals = (s: string) => /\p{Lu}/u.test(s) && !/\p{Ll}/u.test(s);
 
 function isCharacterName(visible: string): boolean {
   const open = visible.indexOf('(');
-  const name = (open >= 0 ? visible.slice(0, open) : visible).replace(/[ \t]*\^?[ \t]*$/, '');
+  const name = trimEnd(withoutCaret(open >= 0 ? visible.slice(0, open) : visible));
   return capitals(name);
 }
 
@@ -584,7 +598,7 @@ export function lineRuns(line: ScriptLine): EmphasisRun[] {
   let t = stripInlineNotes(line.text);
   if (line.type !== 'action') t = trimStart(t);
   if (line.type === 'dialogue' && t.startsWith('~')) t = t.slice(1);
-  if (line.type === 'character') t = t.replace(/[ \t]*\^[ \t]*$/, '');
+  if (line.type === 'character') t = withoutCaret(t);
   return emphasisRuns(trimEnd(t));
 }
 

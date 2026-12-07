@@ -77,6 +77,7 @@ import {
 } from './fountain';
 import { generate, rng } from './testing/generate';
 import { retype } from './lineTypes';
+import { printedRuns } from './layout';
 
 const types = (text: string) => parseFountain(text).lines.map((l) => l.type);
 const pairs = (text: string) => parseFountain(text).lines.map((l) => [l.type, l.text]);
@@ -822,5 +823,24 @@ describe('fix round 2: a new line inside a construct', () => {
     expect(serialiseFountain(opened)).toBe('BOB\n/*Hi.\n\n.snow field\n\n@MARY\n');
     const closed = settle({ ...opened, lines: opened.lines.map((l, i) => (i === 1 ? editText(l, 'Hi.') : l)) });
     expect(closed.lines.map((l) => [l.type, l.text])).toEqual([['character', 'BOB'], ['dialogue', 'Hi.'], ['scene', 'snow field'], ['character', 'MARY']]);
+  });
+});
+
+// (review 2-3 M1) a regular expression anchored only at a line's end is quadratic on long runs of spaces
+describe('long runs of spaces and tabs', () => {
+  it.each([
+    ['a' + ' '.repeat(40000) + 'b'],
+    ['\t'.repeat(40000) + 'x'],
+    ['BOB' + ' '.repeat(40000) + 'x\nHi.'],
+    ['BOB' + ' '.repeat(40000) + '^\nHi.'],
+    ['INT. A' + ' '.repeat(40000) + '#1#'],
+  ])('%#: read, written and printed in well under a second', (text) => {
+    const t0 = performance.now();
+    const s = parseFountain(text);
+    expect(serialiseFountain(s)).toBe(text);
+    s.lines.forEach((l) => plainText(l));
+    printedRuns(s.lines[0]!);
+    retype(s.lines[0]!, 'parenthetical');
+    expect(performance.now() - t0).toBeLessThan(500);
   });
 });
