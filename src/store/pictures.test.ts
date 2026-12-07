@@ -232,6 +232,26 @@ describe('pictures in the store', () => {
     expect([...(await store.readPicture(m.id, pic.id)).bytes]).toEqual([...jpeg()]);
   });
 
+  it('addPicture keeps the bytes as they were when it was called, even if the caller reuses its buffer (3a review M5)', async () => {
+    const store = await fresh();
+    const m = await store.createProject('x', 'novel');
+    const bytes = jpeg(64, 7);
+    const pending = store.addPicture(m.id, file(bytes), 'd');
+    bytes.fill(9, 4); // the caller reuses its buffer at once
+    const pic = await pending;
+    const stored = await store.pictureDb.pictureBytes.get([m.id, `images/${pic.id}.jpg`]);
+    const row = await store.pictureDb.pictures.get([m.id, `images/${pic.id}.jpg`]);
+    expect([...stored!.bytes]).toEqual([...jpeg(64, 7)]);
+    expect(row!.digest).toBe(await pictureDigest(jpeg(64, 7)));
+
+    const again = jpeg(64, 5);
+    const zipped = store.writePictureFile(m.id, 'images/zipped000001.jpg', again);
+    again.fill(9, 4);
+    await zipped;
+    expect([...(await store.pictureDb.pictureBytes.get([m.id, 'images/zipped000001.jpg']))!.bytes]).toEqual([...jpeg(64, 5)]);
+    expect((await store.pictureDb.pictures.get([m.id, 'images/zipped000001.jpg']))!.digest).toBe(await pictureDigest(jpeg(64, 5)));
+  });
+
   it('setCover: a picture of the list, or none', async () => {
     const store = await fresh();
     const m = await store.createProject('x', 'novel');

@@ -230,13 +230,6 @@ function sameTrashText(kept: string, text: string): boolean {
 }
 const now = () => new Date().toISOString();
 
-/**
- * The bytes in a buffer of their own: the database stores a view's whole buffer, so a view into a
- * larger one (a file inside a zip) is copied first.
- */
-const ownBytes = (bytes: Uint8Array): Uint8Array =>
-  bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes : bytes.slice();
-
 /** Whether a raw entry of the picture list is picture `id`'s. */
 const isEntryOf = (v: unknown, id: string): boolean => typeof v === 'object' && v !== null && (v as { id?: unknown }).id === id;
 
@@ -908,7 +901,10 @@ export class ProjectStore {
    * line and trimmed. A full browser storage rejects with the database's own error.
    */
   async addPicture(projectId: string, file: NewPicture, description: string): Promise<Picture> {
-    const { bytes, ext } = file;
+    // A copy taken at once: a caller that reuses its buffer cannot change what is checked, hashed
+    // and stored (review M5).
+    const { ext } = file;
+    const bytes = file.bytes.slice();
     if (ext !== 'jpg' && ext !== 'png') throw new Error(`Not a stored picture format: ${String(ext)}`);
     if (bytes.byteLength > MAX_PICTURE_BYTES) throw new PictureTooLargeError(`${PICTURE_FOLDER}/<new>.${ext}`, bytes.byteLength);
     if (pictureExtOfBytes(bytes) !== ext) throw new Error(`The bytes are not a ${ext === 'jpg' ? 'JPEG' : 'PNG'} picture`);
@@ -930,7 +926,7 @@ export class ProjectStore {
       do picture.id = newId();
       while (taken.has(picture.id));
       const at = picturePath(picture.id, ext);
-      await pdb.pictureBytes.put({ projectId, path: at, bytes: ownBytes(bytes) });
+      await pdb.pictureBytes.put({ projectId, path: at, bytes });
       await pdb.pictures.put({ projectId, path: at, digest, size: bytes.byteLength, localRev: 1, remoteRev: null, dirty: true, pushing: null });
       return at;
     }).catch((e: unknown) => {
@@ -1154,14 +1150,15 @@ export class ProjectStore {
    * Stores a picture file as it is (opening a book zip): a new file, to be pushed. Write-once: a
    * picture already at the path is never replaced (Error). Refuses a path that is not a picture's.
    */
-  async writePictureFile(projectId: string, path: string, bytes: Uint8Array): Promise<void> {
+  async writePictureFile(projectId: string, path: string, given: Uint8Array): Promise<void> {
+    const bytes = given.slice(); // copied at once, then checked, hashed and stored (review M5)
     if (!isPicturePath(path)) throw new Error(`Not a picture path: ${JSON.stringify(path)}`);
     if (bytes.byteLength > MAX_PICTURE_BYTES) throw new PictureTooLargeError(path, bytes.byteLength);
     const digest = await pictureDigest(bytes);
     const pdb = this.pictureDb;
     await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes], async () => {
       if (await pdb.pictures.get([projectId, path])) throw new Error(`${path} already exists`);
-      await pdb.pictureBytes.put({ projectId, path, bytes: ownBytes(bytes) });
+      await pdb.pictureBytes.put({ projectId, path, bytes });
       await pdb.pictures.put({ projectId, path, digest, size: bytes.byteLength, localRev: 1, remoteRev: null, dirty: true, pushing: null });
     });
   }
