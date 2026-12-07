@@ -7,6 +7,7 @@
 // (`page.clock.fastForward`, the product timers unchanged); a pull is caused by the window
 // regaining focus (a `focus` event on the window, which is what the app listens for).
 import { expect, test as base, type Page } from '@playwright/test';
+import { openStorage } from './helpers/book';
 import { FakeGoogle } from './helpers/fakeGoogle';
 import { FakeMicrosoft } from './helpers/fakeMicrosoft';
 
@@ -65,7 +66,7 @@ async function openScene(page: Page, title: string) {
 
 /** From the book: Storage → Use Google Drive, then back to the book. */
 async function linkToDrive(page: Page) {
-  await page.getByRole('link', { name: 'Storage' }).click();
+  await openStorage(page);
   await page.getByRole('button', { name: 'Use Google Drive' }).click();
   await expect(page.getByTestId('storage-status')).toHaveText('This book is now saved to Google Drive.');
   await page.goBack();
@@ -143,7 +144,7 @@ test('no request leaves the app before Drive is chosen', async ({ google }) => {
   const page = a.page;
   await newBook(page, 'Quiet Book');
   await addScene(page, 'Alone', 'Nothing goes out.');
-  await page.getByRole('link', { name: 'Storage' }).click();
+  await openStorage(page);
   await expect(page.getByRole('heading', { name: 'Where this book is kept' })).toBeVisible();
   await page.getByRole('link', { name: 'All books' }).click();
   await page.getByRole('link', { name: 'Open a book from storage' }).click();
@@ -360,7 +361,7 @@ test('the storage screen fits 390 px and reads well in dark mode', async ({ goog
   const page = a.page;
   await newBook(page, 'A Long Book Title For A Narrow Phone Screen');
   await addScene(page, 'One', 'Some words.');
-  await page.getByRole('link', { name: 'Storage' }).click();
+  await openStorage(page);
   await expect(page.getByRole('heading', { name: 'Where this book is kept' })).toBeVisible();
 
   const check = async (shot: string | null) => {
@@ -391,7 +392,7 @@ test('"Stop syncing" then linking again to the same Drive loses no text', async 
     ['Source', 'Spring water.'],
     ['Mouth', 'Salt meets fresh.'],
   ]);
-  await a.page.getByRole('link', { name: 'Storage' }).click();
+  await openStorage(a.page);
   await a.page.getByRole('button', { name: 'Stop syncing' }).click();
   await a.page.getByRole('dialog').getByRole('button', { name: 'Stop syncing' }).click();
   await expect(a.page.getByTestId('storage-status')).toContainText('This book is kept on this device only now.');
@@ -405,7 +406,7 @@ test('"Stop syncing" then linking again to the same Drive loses no text', async 
   await typeAtEnd(b.page, ' Tide.');
   await pushNow(b.page);
 
-  await a.page.getByRole('link', { name: 'Storage' }).click();
+  await openStorage(a.page);
   await a.page.getByRole('button', { name: 'Use Google Drive' }).click();
   // A's files are new to the folder again; both scenes differ from Drive, so both become choices.
   await expect(a.page.getByTestId('storage-status')).toHaveText('Linked. Some things need your attention.');
@@ -484,7 +485,7 @@ test('keyboard only: link a book to Google Drive from the storage screen', async
   const page = a.page;
   await newBook(page, 'Keys');
   await addScene(page, 'Typed', 'No mouse needed.');
-  await page.getByRole('link', { name: 'Storage' }).click();
+  await openStorage(page);
   await expect(page.getByRole('heading', { name: 'Where this book is kept' })).toBeFocused();
 
   const target = page.getByRole('button', { name: 'Use Google Drive' });
@@ -590,7 +591,7 @@ const SAVED_OD = 'Saved to OneDrive';
 
 /** From the book: Storage → Use OneDrive (the sign-in window opens inside the click), then back. */
 async function linkToOneDrive(page: Page) {
-  await page.getByRole('link', { name: 'Storage' }).click();
+  await openStorage(page);
   await page.getByRole('button', { name: 'Use OneDrive' }).click();
   await expect(page.getByTestId('storage-status')).toHaveText('This book is now saved to OneDrive.');
   await page.goBack();

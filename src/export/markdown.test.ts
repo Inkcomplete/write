@@ -67,6 +67,20 @@ describe('buildMarkdown (D7)', () => {
     expect(md(input, true)).toBe('## Before\n\nP.\n\n# \\*Stars\\* & #1\n\n## \\#hash\\_tag\n\nA.\n\n***\n\nB.\n\n# Two\n\n## S\n\n### Deep\n\nC.\n');
   });
 
+  it('chapter and scene titles are escaped as scene text is, so a reader shows them and the importer reads them back as written', () => {
+    const input = book([folder('c1', '<Interlude>', [scene('a')]), folder('c2', 'A [note] | `x` ~ &amp; end', [scene('b')])], { a: 'A.', b: 'B.' }, {
+      titles: { a: '<Dawn>', b: 'Ford' },
+    });
+    const out = md(input, true);
+    expect(out).toBe('# \\<Interlude>\n\n## \\<Dawn>\n\nA.\n\n# A \\[note] \\| \\`x\\` \\~ \\&amp; end\n\n## Ford\n\nB.\n');
+    const html = new Marked({ gfm: true }).parse(out, { async: false }) as string;
+    expect(html).toContain('<h1>&lt;Interlude&gt;</h1>');
+    expect(html).toContain('<h2>&lt;Dawn&gt;</h2>');
+    const chapters = splitManuscript(markdownToBlocks(out));
+    expect(chapters.map((c) => c.title)).toEqual(['<Interlude>', 'A [note] | `x` ~ &amp; end']);
+    expect(chapters.map((c) => c.scenes[0]!.title)).toEqual(['<Dawn>', 'Ford']);
+  });
+
   it('the scene text is printed as stored: no re-escaping of what the editor wrote, no re-wrapping or normalising', () => {
     const body = 'She _ran_ and __shouted__,\nthen  stopped.\n\n\n  Two\tspaces, a lone * star, a \\* kept escape, “curly” — and 🇸🇪.';
     const input = book([folder('c', 'One', [scene('a')])], { a: body });

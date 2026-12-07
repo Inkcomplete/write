@@ -20,7 +20,7 @@ const binder = (page: Page) => page.getByRole('navigation', { name: 'Binder' });
 
 test('a section holds scenes (numbered 1.1.2) and a note page stays out of the numbers, counts, corkboard and plot grid', async ({ page }) => {
   await book(page);
-  await expect(binder(page).getByText('9 words')).toBeVisible();
+  await expect(binder(page).getByText('9 words', { exact: true })).toBeVisible();
 
   // Add a section to the River chapter (chosen), then move two scenes into it by keyboard.
   await binder(page).getByRole('button', { name: /^River/ }).click();
@@ -43,7 +43,7 @@ test('a section holds scenes (numbered 1.1.2) and a note page stays out of the n
   await binder(page).getByRole('button', { name: 'Actions for Dawn' }).click();
   await binder(page).getByRole('button', { name: 'Turn into a note page' }).click();
   await expect(binder(page).getByRole('link', { name: 'Note page Dawn' })).toBeVisible();
-  await expect(binder(page).getByText('6 words')).toBeVisible();
+  await expect(binder(page).getByText('6 words', { exact: true })).toBeVisible();
   await binder(page).getByRole('link', { name: 'Note page Dawn' }).click();
   await expect(page.getByText('Not part of the book.')).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Note page text' })).toContainText('A b c.');

@@ -77,9 +77,43 @@ describe('home screen', () => {
     const qanders = within(footer).getByRole('link', { name: /^QAnders/ });
     expect(qanders).toHaveAttribute('href', 'https://github.com/QAnders');
     expect(qanders).toHaveAttribute('target', '_blank');
-    const manual = within(footer).getByRole('link', { name: /^Manual/ });
+    const privacy = within(footer).getByRole('link', { name: /^Privacy ?\(opens in a new tab\)$/ });
+    expect(privacy).toHaveAttribute('href', '/privacy.html');
+    expect(privacy).toHaveAttribute('target', '_blank');
+    // The Manual moved to the top right corner (step 6b).
+    expect(within(footer).queryByRole('link', { name: /^Manual/ })).toBeNull();
+  });
+
+  it('has the Manual in the top right corner: a drawn help icon and the word, opening in a new tab', async () => {
+    openApp('#/');
+    const manual = await screen.findByRole('link', { name: /^Manual ?\(opens in a new tab\)$/ });
+    expect(manual).toHaveAttribute('href', '/manual/');
     expect(manual).toHaveAttribute('target', '_blank');
     expect(manual).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(manual).toHaveClass('home-manual');
+    const icon = manual.querySelector('svg');
+    expect(icon).not.toBeNull();
+    expect(icon).toHaveAttribute('aria-hidden', 'true');
+    expect(icon!.querySelector('circle')).not.toBeNull();
+    // Before the books, the form and the footer: the first thing in the page.
+    const head = document.querySelector('.home-head')!;
+    expect(head.compareDocumentPosition(manual) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(manual.compareDocumentPosition(screen.getByLabelText('Book title')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('lists the books first and the new-book form after them; with no books the form shows', async () => {
+    await store.createProject('Harbour Lights', 'screenplay');
+    openApp('#/');
+    const list = await screen.findByRole('list');
+    await within(list).findByRole('link', { name: /Harbour Lights/ });
+    const form = screen.getByLabelText('Book title');
+    expect(list.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    cleanup();
+    for (const p of await store.listProjects()) await store.deleteProject(p.id);
+    openApp('#/');
+    expect(await screen.findByText('No books on this device yet.')).toBeVisible();
+    expect(screen.getByLabelText('Book title')).toBeVisible();
+    expect(screen.queryByRole('list')).toBeNull();
   });
 
   it('has a quiet coffee link after the author, opening in a new tab', async () => {

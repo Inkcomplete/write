@@ -3,6 +3,7 @@
 // a conflict with both texts on screen, a novel beside a screenplay, Escape then Tab, a phone-wide
 // screen, and no request to any address but the app's own.
 import { expect, test as base, type Page } from '@playwright/test';
+import { openStorage } from './helpers/book';
 import { readFile } from 'node:fs/promises';
 import { strFromU8, unzipSync } from 'fflate';
 import { FakeGoogle } from './helpers/fakeGoogle';
@@ -230,7 +231,7 @@ test('(6) the same screenplay scene edited on two devices reaches the conflict s
   await a.page.keyboard.press('Enter');
   await a.page.keyboard.type('The boats came in.');
   await expect.poll(savedScene(a.page)).toContain('The boats came in.');
-  await a.page.getByRole('link', { name: 'Storage' }).click();
+  await openStorage(a.page);
   await a.page.getByRole('button', { name: 'Use Google Drive' }).click();
   await expect(a.page.getByTestId('storage-status')).toHaveText('This book is now saved to Google Drive.');
   await a.page.goBack();
@@ -445,7 +446,9 @@ test('(9) at 390 px wide no screenplay screen scrolls sideways', async ({ page, 
 
   const here = page.url();
   expect(await noSideScroll(page)).toBe(true); // the script
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  // Export is in the Write view's left column, a drawer at this width (step 6b).
+  await page.getByRole('button', { name: 'Binder' }).click();
+  await page.getByRole('navigation', { name: 'Binder' }).getByRole('button', { name: 'Export', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'PDF' })).toBeVisible();
   expect(await noSideScroll(page)).toBe(true); // the open Export menu
   await page.keyboard.press('Escape');
@@ -455,9 +458,14 @@ test('(9) at 390 px wide no screenplay screen scrolls sideways', async ({ page, 
     expect(await noSideScroll(page), `${view}`).toBe(true);
     await page.goto(here);
   }
-  for (const name of ['Storage', 'Settings']) {
-    await page.getByRole('link', { name }).click();
-    await expect(page).toHaveURL(new RegExp(`/${name.toLowerCase()}$`));
+  // Storage through the header's save status, Settings through its own link (step 6b).
+  const header = page.getByRole('banner');
+  for (const [name, link] of [
+    ['storage', header.locator('a.topbar-status')],
+    ['settings', header.getByRole('link', { name: 'Settings' })],
+  ] as const) {
+    await link.click();
+    await expect(page).toHaveURL(new RegExp(`/${name}$`));
     await expect(page.getByRole('heading', { level: 2 }).first()).toBeVisible();
     expect(await noSideScroll(page), name).toBe(true);
     await page.goto(here);

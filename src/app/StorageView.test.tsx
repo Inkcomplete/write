@@ -112,7 +112,8 @@ describe('book storage screen', () => {
     ).toBeVisible();
     expect(within(card('A folder on this computer')).getByText('Chrome and Edge on a computer only.')).toBeVisible();
     expect(within(card('This device only')).getByText('In use')).toBeVisible();
-    expect((await topBar()).getByRole('link', { name: 'Storage' })).toHaveAttribute('href', `#/p/${pid}/storage`);
+    // The header's save status leads here (step 6b).
+    expect(await (await topBar()).findByRole('link', { name: 'Saved on this device' })).toHaveAttribute('href', `#/p/${pid}/storage`);
   });
 
   it('linking a book to Drive connects, uploads it and shows "Saved to Google Drive"', async () => {
@@ -446,7 +447,7 @@ describe('fix round 1', () => {
     await screen.findByRole('button', { name: 'Stop syncing' });
     await act(() => whenSyncIdle());
     const detail =
-      'OneDrive refused the request (accessDenied). A work or school account may not allow apps to keep files in OneDrive; try a personal Microsoft account, or ask your administrator. If it is a personal account, open onedrive.com once and check your files load.';
+      'OneDrive refused the request (accessDenied). Your copy on this device is safe. A work or school account may not allow apps to keep files in OneDrive; try a personal Microsoft account, or ask your administrator. If it is a personal account, open onedrive.com once and check your files load.';
     act(() => useSyncStatus.setState({ state: 'attention', problem: 'failed', detail }));
     expect(await screen.findByText(detail)).toBeVisible();
     expect(screen.queryByText(/Inkcomplete will try again/)).toBeNull();

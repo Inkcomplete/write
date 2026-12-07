@@ -5,9 +5,13 @@ export interface ImportedChapter {
   scenes: { title: string; body: string }[];
 }
 
-/** Titles are plain text: drop backslash escapes and emphasis stars from the block's Markdown. */
+/**
+ * Titles are plain text: drop emphasis stars and backslash escapes from the block's Markdown. A
+ * backslash before any ASCII punctuation is an escape, as a Markdown reader and the editor read it
+ * (the Markdown export escapes `<`, `[`, `|` and the like in titles too).
+ */
 function plainTitle(text: string, fallback: string): string {
-  const t = text.replace(/\\([\\*_#])|\*+/g, (_m, c: string | undefined) => c ?? '').trim();
+  const t = text.replace(/\\([!-/:-@[-`{-~])|\*+/g, (_m, c: string | undefined) => c ?? '').trim();
   return t || fallback;
 }
 

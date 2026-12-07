@@ -1,6 +1,7 @@
 // A mistake in the S3 form is seen where it is made: the sentence under the field, the field
 // marked, both on screen, on a laptop and on a phone (final review I2). Nothing is sent.
 import { expect, test, type Page } from '@playwright/test';
+import { openStorage } from './helpers/book';
 
 const shots = process.env.SHOTS_DIR;
 
@@ -9,7 +10,7 @@ async function openForm(page: Page) {
   await page.getByLabel('Book title').fill('Weir');
   await page.getByRole('button', { name: 'Create book' }).click();
   await expect(page.getByRole('heading', { name: 'Weir' })).toBeVisible();
-  await page.getByRole('link', { name: 'Storage' }).click();
+  await openStorage(page);
   await page.getByRole('button', { name: 'Use S3 storage' }).click();
   const dialog = page.getByRole('dialog', { name: 'Connect S3-compatible storage' });
   await expect(dialog).toBeVisible();

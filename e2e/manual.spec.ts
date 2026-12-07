@@ -31,11 +31,14 @@ test('the app links to the manual, which is plain pages that load nothing from o
   await expect(side.getByRole('link', { name: 'Start a book' })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('navigation', { name: 'Previous and next page' })).toBeVisible();
 
-  // Back to the app opens the app in another tab too; the manual stays open.
-  const [again] = await Promise.all([context.waitForEvent('page'), page.getByRole('link', { name: 'Back to the app' }).click()]);
-  await expect(again).toHaveURL(/\/write\/$/);
-  await expect(again.getByRole('heading', { name: 'Inkcomplete' })).toBeVisible();
-  await expect(page).toHaveURL(/\/write\/manual\/start-a-book\.html$/);
+  // Back to the app and the brand are not outside links: they open the app in the same tab.
+  await expect(page.getByRole('link', { name: 'Back to the app' })).not.toHaveAttribute('target', /.*/);
+  await expect(page.getByRole('link', { name: 'Inkcomplete', exact: true })).not.toHaveAttribute('target', /.*/);
+  const tabs = context.pages().length;
+  await page.getByRole('link', { name: 'Back to the app' }).click();
+  await expect(page).toHaveURL(/\/write\/$/);
+  await expect(page.getByRole('heading', { name: 'Inkcomplete' })).toBeVisible();
+  expect(context.pages()).toHaveLength(tabs);
   expect(foreign).toEqual([]);
 });
 

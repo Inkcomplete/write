@@ -2,6 +2,7 @@
 // and so is Google (helpers/fakeGoogle.ts); no real key or account is involved. The key used here
 // is made up. Two devices are two browser contexts sharing one fake Google Drive.
 import { expect, test as base, type Locator, type Page } from '@playwright/test';
+import { openStorage } from './helpers/book';
 import { FakeClaude, TEST_KEY } from './helpers/fakeClaude';
 import { FakeGoogle } from './helpers/fakeGoogle';
 
@@ -223,7 +224,7 @@ test('a passkey (virtual authenticator with PRF): add it, forget the key, reload
 // ---- Two devices ---------------------------------------------------------------------------------
 
 async function linkToDrive(page: Page) {
-  await page.getByRole('link', { name: 'Storage' }).click();
+  await openStorage(page);
   await page.getByRole('button', { name: 'Use Google Drive' }).click();
   await expect(page.getByTestId('storage-status')).toHaveText('This book is now saved to Google Drive.');
   await page.goBack();

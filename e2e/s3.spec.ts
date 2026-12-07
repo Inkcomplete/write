@@ -11,6 +11,7 @@
 //
 // No fixed sleeps: saves are pushed with the page clock, pulls with a focus event.
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { openStorage } from './helpers/book';
 import { strFromU8, unzipSync } from 'fflate';
 import { readFile } from 'node:fs/promises';
 import { startFakeS3Server, type FakeS3Server } from './helpers/fakeS3Server';
@@ -133,7 +134,7 @@ async function connect(page: Page, endpoint: string, opts: { passphrase?: string
 
 /** From the book: Storage → Use S3 storage → the form → linked, then back to the book. */
 async function linkToS3(page: Page, endpoint: string) {
-  await page.getByRole('link', { name: 'Storage' }).click();
+  await openStorage(page);
   await page.getByRole('button', { name: 'Use S3 storage' }).click();
   await connect(page, endpoint);
   await expect(page.getByTestId('storage-status')).toHaveText(`Connected to ${FAKE_S3_BUCKET}. This book is now saved to S3 storage.`, { timeout: 15_000 });
@@ -383,7 +384,7 @@ test('storage that cannot be used is refused at Connect and nothing is stored: n
   const unsafe = await Rig.start(browser, { conditionalPut: false });
   const { page } = await unsafe.device('A');
   await newBookWithScene(page, 'Weir', 'One', 'Text.');
-  await page.getByRole('link', { name: 'Storage' }).click();
+  await openStorage(page);
   const use = page.getByRole('button', { name: 'Use S3 storage' });
 
   const tryConnect = async (endpoint: string, sentence: string) => {

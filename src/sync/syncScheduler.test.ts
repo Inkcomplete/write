@@ -332,7 +332,7 @@ describe('status', () => {
     expect(useSyncStatus.getState()).toMatchObject({
       state: 'attention',
       problem: 'failed',
-      detail: expect.stringContaining('OneDrive refused the request (accessDenied). A work or school account'),
+      detail: expect.stringContaining('OneDrive refused the request (accessDenied). Your copy on this device is safe. A work or school account'),
     });
     requestSync('now');
     await whenSyncIdle();

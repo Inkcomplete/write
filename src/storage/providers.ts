@@ -405,11 +405,11 @@ function refusalName(status: number, code: string): string {
 }
 /** OneDrive's 403 (not the full-drive case): most often a work or school account, or a OneDrive never opened. */
 export const onedriveForbiddenText = (status: number, code: string) =>
-  `OneDrive refused the request (${refusalName(status, code)}). A work or school account may not allow apps to keep files in OneDrive; try a personal Microsoft account, or ask your administrator. If it is a personal account, open onedrive.com once and check your files load.`;
+  `OneDrive refused the request (${refusalName(status, code)}). Your copy on this device is safe. A work or school account may not allow apps to keep files in OneDrive; try a personal Microsoft account, or ask your administrator. If it is a personal account, open onedrive.com once and check your files load.`;
 const onedriveRefusedText = (status: number, code: string) =>
   `OneDrive refused the request (${refusalName(status, code)}). Your copy on this device is safe. If it keeps happening, open onedrive.com once and check your files load, then choose OneDrive again.`;
 const gdriveForbiddenText = (status: number, reason: string) =>
-  `Google Drive refused the request (${refusalName(status, reason)}). A Google Workspace account may not allow apps to keep files in Drive; try a personal Google account, or ask your administrator.`;
+  `Google Drive refused the request (${refusalName(status, reason)}). Your copy on this device is safe. A Google Workspace account may not allow apps to keep files in Drive; try a personal Google account, or ask your administrator.`;
 const gdriveRefusedText = (status: number, reason: string) =>
   `Google Drive refused the request (${refusalName(status, reason)}). Your copy on this device is safe. If it keeps happening, stop syncing and choose Google Drive again.`;
 export const REMOTE_GONE_TEXT = 'The book’s folder is no longer in storage. Your copy on this device is safe.';

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import BrandMark from './BrandMark';
 import { getStore } from './store';
-import { bookHref } from './router';
+import { bookHref, storageHref } from './router';
 import { DEFAULT_DEEP_MODEL, DEFAULT_FAST_MODEL } from '../assistant/defaults';
 import { useUsage, useUsageCost } from '../assistant/usage';
 import { saveSettings, useSettings, type DeepPartial, type Settings } from '../settings/settings';
@@ -359,6 +359,15 @@ export default function SettingsView({ projectId }: { projectId: string | null }
       )}
       <SettingsSyncNote projectId={projectId} />
       {projectId && <AuthorField projectId={projectId} onError={setError} />}
+      {projectId && (
+        <section className="storage-card" aria-labelledby="book-storage-title">
+          <h2 id="book-storage-title">Storage</h2>
+          <p className="storage-note">Choose whether this book is saved only on this device or synced to your own storage.</p>
+          <a href={storageHref(projectId)} className="button-link">
+            Where this book is kept
+          </a>
+        </section>
+      )}
       <ApiKeySection />
       <StorageKeysSection />
       <section className="storage-card" aria-labelledby="assistant-title">

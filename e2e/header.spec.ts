@@ -1,0 +1,87 @@
+// The book header (step 6b): the four tools are its main controls; on the right only the save status
+// (a link to Storage) and Settings. Export and Import are in the Write view's left column.
+import { expect, test, type Page } from '@playwright/test';
+
+const shots = process.env.SHOTS_DIR;
+test.use({ deviceScaleFactor: 2, colorScheme: 'dark' });
+
+async function newBook(page: Page, title: string) {
+  await page.goto('./');
+  await page.getByLabel('Book title').fill(title);
+  await page.getByRole('button', { name: 'Create book' }).click();
+  await expect(page.getByRole('heading', { name: title })).toBeVisible();
+}
+
+/** The page scrolls sideways when its content is wider than the window. */
+const sideScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+
+/** How far apart, top to bottom, the middles of the header's parts are: small when they share one row. */
+async function spread(page: Page): Promise<number> {
+  const middles = await page.locator('.topbar > *').evaluateAll((els) =>
+    els.map((e) => {
+      const r = e.getBoundingClientRect();
+      return r.top + r.height / 2;
+    }),
+  );
+  return Math.max(...middles) - Math.min(...middles);
+}
+
+test('the header: four tools, then the save status and Settings; one row on a desktop, no sideways scroll on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await newBook(page, 'The Salt Road');
+  const header = page.getByRole('banner');
+  const views = header.getByRole('navigation', { name: 'Views' });
+  await expect(views.getByRole('link')).toHaveText(['Write', 'Make a Scene · corkboard', 'Plotris · plot grid', 'Procrastinote · notes']);
+  await expect(views.getByRole('link', { name: 'Write' })).toHaveAttribute('aria-current', 'page');
+  await expect(header.getByRole('button', { name: 'Export' })).toHaveCount(0);
+  await expect(header.getByLabel('Import a manuscript')).toHaveCount(0);
+  await expect(header.getByRole('link', { name: 'Storage', exact: true })).toHaveCount(0);
+  await expect(header.locator('.topbar-actions > *')).toHaveText(['Saved on this device', 'Settings']);
+  expect(await spread(page)).toBeLessThan(8); // one row
+
+  // The tools are reached with the keyboard, in order, and keep their routes.
+  await views.getByRole('link', { name: 'Write' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(views.getByRole('link', { name: /Make a Scene/ })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/corkboard$/);
+  await expect(views.getByRole('link', { name: /Make a Scene/ })).toHaveAttribute('aria-current', 'page');
+  if (shots) await page.screenshot({ path: `${shots}/header-1280-corkboard.png`, clip: { x: 0, y: 0, width: 1280, height: 120 } });
+  await views.getByRole('link', { name: 'Write' }).click();
+
+  // Export and Import: in the left column, under Sideworld.
+  const binder = page.getByRole('navigation', { name: 'Binder' });
+  await expect(binder.getByRole('button', { name: 'Export', exact: true })).toBeVisible();
+  await expect(binder.getByText('Import a manuscript')).toBeVisible();
+  if (shots) {
+    await page.screenshot({ path: `${shots}/header-1280.png`, clip: { x: 0, y: 0, width: 1280, height: 120 } });
+    await page.screenshot({ path: `${shots}/write-1280.png` });
+  }
+
+  for (const width of [768, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(await sideScroll(page), `${width}`).toBe(false);
+    for (const part of [views.getByRole('link', { name: 'Write' }), views.getByRole('link', { name: /Procrastinote/ }), header.locator('a.topbar-status'), header.getByRole('link', { name: 'Settings' })]) {
+      await expect(part, `${width}`).toBeInViewport({ ratio: 1 });
+    }
+    if (shots) await page.screenshot({ path: `${shots}/header-${width}.png`, clip: { x: 0, y: 0, width, height: 200 } });
+  }
+});
+
+test('Storage is reached from the save status and from Settings; both lead back to the book', async ({ page }) => {
+  await newBook(page, 'Weir');
+  const header = page.getByRole('banner');
+  await header.getByRole('link', { name: 'Saved on this device' }).click();
+  await expect(page).toHaveURL(/\/storage$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Where this book is kept' })).toBeVisible();
+  await page.getByRole('link', { name: 'Back to the book' }).click();
+  await expect(page.getByRole('navigation', { name: 'Binder' })).toBeVisible();
+
+  await header.getByRole('link', { name: 'Settings' }).click();
+  const storage = page.getByRole('region', { name: 'Storage', exact: true });
+  await storage.getByRole('link', { name: 'Where this book is kept' }).click();
+  await expect(page).toHaveURL(/\/storage$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Where this book is kept' })).toBeVisible();
+  await page.getByRole('link', { name: 'Back to the book' }).click();
+  await expect(page.getByRole('navigation', { name: 'Binder' })).toBeVisible();
+});

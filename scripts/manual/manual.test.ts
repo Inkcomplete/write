@@ -129,10 +129,10 @@ describe('renderDocument', () => {
     expect(doc).toContain('href="../"');
   });
 
-  it('opens the app, the brand and GitHub in a new tab, and the pages and pager in the same tab', () => {
+  it('opens GitHub in a new tab, and the app, the brand, the pages and pager in the same tab (they are not outside links)', () => {
     const NT = ' target="_blank" rel="noopener noreferrer"';
-    expect(doc).toContain(`<a class="to-app" href="../"${NT}>Back to the app<span class="sr-only"> (opens in a new tab)</span></a>`);
-    expect(doc).toMatch(new RegExp(`<a class="brand" href="\\.\\./"${NT}>`));
+    expect(doc).toContain('<a class="to-app" href="../">Back to the app</a>');
+    expect(doc).toContain('<a class="brand" href="../"><img src="../icon.svg" alt="" width="24" height="24"> Inkcomplete</a>');
     expect(doc).toContain(`href="https://github.com/Inkcomplete/write/blob/main/docs/MANUAL.md"${NT}>`);
     expect(doc).toContain('<a class="skip" href="#main">');
     expect(doc).toContain('<a href="start.html" aria-current="page">1. Start</a>');

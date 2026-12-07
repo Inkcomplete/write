@@ -240,7 +240,7 @@ export function ExportMenu({ projectId, title, kind = 'screenplay' }: { projectI
   const [done, setDone] = useState<string | null>(null);
   const [unprintable, setUnprintable] = useState<{ bytes: Uint8Array; list: Unprintable[] } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
-  // "Exported … words to …" has been read out by then; it does not stay in the top bar (review M2).
+  // "Exported … words to …" has been read out by then; it does not stay beside the menu (review M2).
   useEffect(() => {
     if (!done) return;
     const timer = setTimeout(() => setDone(null), EXPORTED_LINE_MS);
@@ -414,7 +414,7 @@ export function ImportManuscript({ projectId }: { projectId: string }) {
           : 'Something went wrong. Nothing was imported.',
   );
   return (
-    <span className="topbar-tools">
+    <span className="import-tools">
       <input
         id="import-manuscript"
         className="file-input"
@@ -457,7 +457,7 @@ export function ImportFountain({ projectId }: { projectId: string }) {
           : 'Something went wrong. Nothing was imported.',
   );
   return (
-    <span className="topbar-tools">
+    <span className="import-tools">
       <input
         id="import-fountain"
         className="file-input"

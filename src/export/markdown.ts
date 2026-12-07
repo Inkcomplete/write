@@ -2,7 +2,8 @@
 // export (manuscript.ts), so both hold the same scenes in the same order.
 //
 // - Folders: `#`, `##`, `###` by depth; scene titles (option) one level below their folder. Heading
-//   text is escaped as the editor escapes text (escapeInline), so it reads back as written.
+//   text is escaped as the editor escapes text (escapeInline) and, like scene text, where a reader
+//   would read it as something else (guardInline), so it shows in a reader and reads back as written.
 // - `***` between scenes, a blank line between blocks, `\n` between them, one final newline, no BOM,
 //   no title line, no author and no front matter.
 // - A scene's text is printed as it is stored (scene bodies already are Markdown: not re-wrapped or
@@ -79,9 +80,13 @@ export function guardBody(body: string): string {
     .join('');
 }
 
-/** Heading text on one line, escaped; a closing run of `#` (which Markdown would drop) is kept as text. */
+/**
+ * Heading text on one line, escaped as the editor escapes text (escapeInline) and then as scene text is
+ * (guardInline: `<`, a backtick, `[`, `~`, `|`, a character reference), so a title like `<Interlude>`
+ * shows in a reader and reads back as written; a closing run of `#` (which Markdown would drop) is kept as text.
+ */
 function headingText(text: string): string {
-  return escapeInline(text.replace(/[\r\n]+/g, ' ').trim()).replace(/([ \t])#(#*)$/, '$1\\#$2');
+  return guardInline(escapeInline(text.replace(/[\r\n]+/g, ' ').trim())).replace(/([ \t])#(#*)$/, '$1\\#$2');
 }
 
 /** Ends `text` with a blank line, counting the line ends it already has. */

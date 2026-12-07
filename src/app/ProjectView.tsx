@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import TopBar from './TopBar';
+import { ExportMenu, ImportFountain, ImportManuscript } from './ImportExport';
 import Binder from './Binder';
 import Inspector, { editingFacts, rememberTab, rememberedTab, tabPanelId, type InspectorTab } from './Inspector';
 import AssistantPanel, { AssistantGate } from './AssistantPanel';
@@ -480,6 +481,13 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           openSceneId={openSceneId}
           pages={screenplay ? (scriptPages?.pages ?? null) : undefined}
           focusRow={focusRow && (panel === 'binder' || !isSmallScreen()) ? focusRow : null}
+          bookFiles={
+            <>
+              <ExportMenu projectId={projectId} title={manifest.title} kind={manifest.kind} />
+              {/* Markdown and Word files are prose: they are not imported into a screenplay (D10). */}
+              {screenplay ? <ImportFountain projectId={projectId} /> : <ImportManuscript projectId={projectId} />}
+            </>
+          }
           bible={bible}
           labels={labels}
           openBibleId={openBibleId}

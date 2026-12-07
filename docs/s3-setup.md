@@ -89,7 +89,7 @@ Keep the secret like a password. Type it only into Inkcomplete's form (below), n
 
 ## 4. The form, field by field
 
-In a book, choose **Storage**, then **Use S3 storage** under **S3-compatible storage**. (To open a book already in your bucket on another device, choose **Open a book from storage** on the home screen, then **Look in S3 storage**.) The form is called **Connect S3-compatible storage**.
+In a book, click the save status in the top bar (for example **Saved on this device**), then **Use S3 storage** under **S3-compatible storage**. (To open a book already in your bucket on another device, choose **Open a book from storage** on the home screen, then **Look in S3 storage**.) The form is called **Connect S3-compatible storage**.
 
 | Field | What to type |
 |---|---|

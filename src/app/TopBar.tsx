@@ -1,10 +1,14 @@
-import { ExportMenu, ImportFountain, ImportManuscript } from './ImportExport';
 import BrandMark from './BrandMark';
 import SyncStatus from './SyncStatus';
 import ViewTabs from './ViewTabs';
-import { bookHref, settingsHref, storageHref, type BookView } from './router';
+import { bookHref, settingsHref, type BookView } from './router';
 import type { ProjectKind } from '../project/types';
 
+/**
+ * A book's header: All books, the title, the four tools as its main controls, and on the right only
+ * the save status (a link to the book's storage screen) and Settings. Export and Import live in the
+ * Write view's left column; Storage is reached from Settings and from the save status (step 6b).
+ */
 export default function TopBar({
   title,
   projectId,
@@ -28,16 +32,10 @@ export default function TopBar({
       </h1>
       {view && <ViewTabs projectId={projectId} view={view} kind={kind} />}
       <div className="topbar-actions">
-        <ExportMenu projectId={projectId} title={title} kind={kind} />
-        {/* Markdown and Word files are prose: they are not imported into a screenplay (D10). */}
-        {kind === 'novel' ? <ImportManuscript projectId={projectId} /> : <ImportFountain projectId={projectId} />}
-        <a href={storageHref(projectId)} className="button-link">
-          Storage
-        </a>
-        <a href={settingsHref(projectId)} className="button-link">
+        <SyncStatus projectId={projectId} />
+        <a href={settingsHref(projectId)} className="topbar-quiet">
           Settings
         </a>
-        <SyncStatus projectId={projectId} />
       </div>
     </header>
   );
