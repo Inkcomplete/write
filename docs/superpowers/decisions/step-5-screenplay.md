@@ -97,7 +97,7 @@ This note was written at commit ac5381b and brought up to date by the step's fin
 
 - Reviewed by themselves, with the fixes re-checked: Task 1A (storage and sync, one re-review), Tasks 2 and 3 (parser and line types: one Critical and three Important, two re-reviews), Task 4A (the editor: one Critical, several Important, three fix rounds and three re-reviews, ending clean), Task 6 (PDF and author, one Important), Task 7A (Final Draft and Fountain export, one Important, fixed in 7B), Task 7B (Fountain import, one Important, fixed in Task 8) and Task 8 (the assistant, approved).
 - Not reviewed by themselves, covered only by the whole-step review at the end: Task 4B (the picker, help text and titles), Task 5 (layout and page counts; its `===` handling was changed and reviewed in Task 6), Task 9 (shared screens), Task 10A (the end-to-end tests) and this documentation task. Task 0 (a flaky end-to-end test, which turned out to be a race in the test) changed no application code and had no review.
-- At the time of writing: 2,639 unit tests and 76 end-to-end tests pass. The editor and parser are also tested with random sessions: at least 20,000 sessions of editing, pasting, undo and assistant edits, checked after every step against an independent record of every character typed.
+- After the final fix wave: 2,698 unit tests and 77 end-to-end tests pass. The editor and parser are also tested with random sessions: at least 20,000 sessions of editing, pasting, undo and assistant edits, checked after every step against an independent record of every character typed.
 
 ## What was not verified
 
