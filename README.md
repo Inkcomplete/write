@@ -30,6 +30,10 @@ I'm sure the writing will get done as soon as the tool is perfected.
 
 ![Plotris, the plot grid: scenes down the side, plot lines across the top, a beat for each scene, shaded cells where a thread goes quiet, and the "Noticed" notes under the grid](docs/screenshots/plot-grid.png)
 
+![Notes beside the text: two words of a scene highlighted, each with its post-it note in a column beside the text, one yellow and one green with its Reply, Resolve, Edit, Colour, Attach to… and Move to trash buttons](docs/screenshots/notes.png)
+
+![Procrastinote, the notes page: a loose note, then the notes on a scene, each post-it saying what it is on, with the Show, On, Label and Search notes filters above them](docs/screenshots/procrastinote.png)
+
 ![The Inkcomplete home screen: a form to start a book, with the choice between a novel and a screenplay, and a list of three books](docs/screenshots/books.png)
 
 ![Importing a Markdown manuscript into a book, with the import result shown in the top bar](docs/screenshots/import-export.png)
@@ -38,7 +42,7 @@ I'm sure the writing will get done as soon as the tool is perfected.
 
 Inkcomplete is a free, open-source writing studio that runs in your browser. Every book is kept in the browser's own storage on your device, so it works offline once it has loaded once. You can also keep a book in your own storage: a folder on your computer, your Google Drive or your OneDrive. Inkcomplete then keeps that copy up to date as you write, so you can open the book on another device and carry on. If the same scene was changed on two devices, Inkcomplete shows you both versions and lets you choose, and the version you do not choose is kept in the book's trash rather than thrown away (also when you keep a scene removed: the other device's version is kept in the trash, titled "… (other device)").
 
-Inkcomplete also helps you plan. Sideworld (the story bible) keeps your characters, places, notes and research beside the book. Make a Scene (the corkboard) shows a card for every scene, chapter by chapter, and moving a card moves the scene. Plotris (the plot grid) lines your scenes up against the threads of your story and points out where a thread goes quiet. Labels such as "Needs review", a complete mark, sections inside chapters and note pages that are not part of the book keep the rest in order.
+Inkcomplete also helps you plan. Sideworld (the story bible) keeps your characters, places, notes and research beside the book. Make a Scene (the corkboard) shows a card for every scene, chapter by chapter, and moving a card moves the scene. Plotris (the plot grid) lines your scenes up against the threads of your story and points out where a thread goes quiet. Labels such as "Needs review", a complete mark, sections inside chapters and note pages that are not part of the book keep the rest in order. Procrastinote (notes) lets you stick a post-it note on almost anything, and lists them all on one page.
 
 A book can also be a screenplay. Its script editor changes the line type with Tab and starts the line that usually follows with Enter, counts pages as you write, and exports to PDF, Final Draft and Fountain.
 
@@ -53,6 +57,8 @@ Your books are stored in your own storage and nowhere else. Every book is kept i
 Inkcomplete has no server and no accounts of its own, so nobody but you has access to your books through Inkcomplete. We cannot read them, because they never reach us. If you keep a book in Google Drive or OneDrive, it sits in your account there, under that company's terms, like any other file of yours.
 
 If you add a Claude API key and switch the assistant on, the text it works on is sent from your browser straight to Anthropic, under Anthropic's terms. That is the only time text from your book leaves your own storage for anyone else, and it never passes through anything of ours. What is sent, and when, is in the [privacy page](public/privacy.html) and in the [manual](docs/MANUAL.md).
+
+Your notes are saved in the book, in your own storage, like the rest of it. They are sent to Claude only if you tick “Include the notes on this scene” when you ask a question; the box is remembered for each book on the device where you ticked it.
 
 How your books and your Claude key are protected, and what Inkcomplete does not protect against, is in [the security notes](SECURITY.md).
 
@@ -73,6 +79,7 @@ If something does not work, or you are missing something, please [open an issue]
 - **Sideworld (story bible).** Under the chapters in the binder, choose Add to story bible and pick Character, Place, Note or Research. Give the entry a title, other names it goes by, and as much text as you like. It saves as you type, like a scene.
 - **Make a Scene (corkboard).** Choose Make a Scene · corkboard at the top of a book to see a card for every scene, grouped by chapter. Drag a card, or use its Move… button, to move the scene; the binder follows.
 - **Plotris (plot grid).** Choose Plotris · plot grid to see your scenes as rows. Add a plot line for each thread you follow, such as a debt or a romance, and write a short note where it touches a scene. Pick a beat template to give each scene a beat. Under the grid, Noticed points out where a thread is missing for three scenes or more.
+- **Procrastinote (notes).** Stick a post-it note on words, a scene, a chapter, a story bible entry, a plot grid cell or a plot line, or keep loose notes. Select words and choose Add a note, or use Add a note… in a menu. A scene's notes show beside its text; reply, resolve, recolour, attach them to something else, or move them to the trash. See them all on the Procrastinote · notes page, with filters and search.
 
 ### Write a screenplay
 
@@ -124,7 +131,7 @@ Planned, not available yet, roughly in this order:
 - Earlier versions of scenes, and restoring from the trash
 - E-book and print-ready PDF
 - Writing goals, statistics and a distraction-free mode
-- Comments, review and sharing a chapter or a book
+- Sharing a chapter or a book
 
 ## Develop
 
