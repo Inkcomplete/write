@@ -13,6 +13,7 @@
 // - a file moved to the trash: deleted while trash/<id> holds its text; a trash copy written over
 //   while another trash file holds its words;
 // - the files of a book that is deleted in the same test;
+// - a blank body (nothing but white space): never kept, there is nothing to go back to;
 // - notes/, images/ and project.json: not a body.
 import Dexie from 'dexie';
 import { parseSceneFile } from '../project/sceneFile';
@@ -67,7 +68,7 @@ function watchBook(db: Dexie): void {
     mirror.set(`${row.projectId}/${row.path}`, next.text);
     if (item === null || typeof next.text !== 'string') return;
     const body = bodyOf(row.text);
-    if (body === bodyOf(next.text)) return;
+    if (body === bodyOf(next.text) || body.trim() === '') return;
     const versions = kept.get(`${row.projectId}/${item}`);
     if (versions?.has(body)) return;
     // The writer's own write, within ten minutes of a version of the item (F2).
@@ -84,7 +85,7 @@ function watchBook(db: Dexie): void {
     const item = itemOf(row.path);
     if (item === null) return;
     const body = bodyOf(row.text);
-    if (kept.get(`${row.projectId}/${item}`)?.has(body)) return;
+    if (body.trim() === '' || kept.get(`${row.projectId}/${item}`)?.has(body)) return;
     // Moved to the trash: trash/<id> holds the file's text (F13).
     if (!row.path.startsWith('trash/') && ['md', 'fountain'].some((ext) => mirror.get(`${row.projectId}/trash/${item}.${ext}`) === row.text)) return;
     found.push({ db, projectId: row.projectId, path: row.path, what: 'deleted', body });

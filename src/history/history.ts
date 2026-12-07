@@ -21,6 +21,11 @@ function itemIdOf(path: string): string | null {
   return path === MANIFEST ? MANIFEST : (parsePath(path)?.id ?? null);
 }
 
+/** Whether a scene's, note page's or entry's file holds no text: its body is empty or white space (the card is not text). */
+function isBlankBody(text: string): boolean {
+  return parseSceneFile(text).body.trim() === '';
+}
+
 const utf8Length = (text: string) => new TextEncoder().encode(text).length;
 
 /** Whether `e` is the browser saying it is out of space, bare or as Dexie wraps it (an abort whose cause it is). */
@@ -54,10 +59,14 @@ export class History {
    * throws: when the browser refuses the write, the book's history is thinned once (to half when
    * the browser is out of space, by the bands otherwise) and the write tried once more; then the space notice is raised and the caller's write goes ahead (F1).
    * After a kept version, the book is thinned at most once an hour.
+   * A blank text (a body of nothing but white space) is never kept: there is nothing to go back
+   * to. The one exception is a text removed on another device (`remote-delete`), whose version is
+   * what lists the item as removed (F6).
    */
   async keep(projectId: string, path: string, text: string, reason: KeepReason, title: string, now: Date = new Date()): Promise<Version | null> {
     const itemId = itemIdOf(path);
     if (itemId === null) return null;
+    if (reason !== 'remote-delete' && itemId !== MANIFEST && isBlankBody(text)) return null;
     const put = async () => {
       const version = await this.put({ projectId, itemId, path, reason, title }, text, now);
       this.keptHere.set(`${projectId}/${itemId}`, now.getTime());

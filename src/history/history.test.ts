@@ -466,3 +466,37 @@ describe('the notice', () => {
     expect(useHistoryNotice.getState().notice).toBeNull();
   });
 });
+
+describe('a blank text is never kept as a version (controller ruling on T2 ruling 1)', () => {
+  it('keeps nothing for a body with no words, whatever the card says, on every reason but one', async () => {
+    const { history, db } = fresh();
+    for (const reason of ['writing', 'pull', 'conflict', 'assistant', 'restore', 'replace'] as const) {
+      for (const body of ['', '   ', '\n\n \t\n']) {
+        expect(await history.keep(P, PATH, scene(body, 'A title is not text'), reason, 'A title is not text', T0), `${reason} ${JSON.stringify(body)}`).toBeNull();
+      }
+    }
+    expect(await db.versions.count()).toBe(0);
+    expect(await db.texts.count()).toBe(0);
+    expect(useHistoryNotice.getState().notice).toBeNull(); // nothing was refused: there was nothing to keep
+  });
+
+  it('still keeps a blank text removed on another device, so the item is listed as removed', async () => {
+    const { history } = fresh();
+    const v = await history.keep(P, 'trash/scene0000001.md', scene(''), 'remote-delete', 'Low water', T0);
+    expect(v).toMatchObject({ reason: 'remote-delete', words: 0 });
+    expect((await history.listRemoved(P, new Set())).map((r) => r.itemId)).toEqual([ITEM]);
+  });
+
+  it('a picture line alone is text to keep, and project.json is kept as ever', async () => {
+    const { history } = fresh();
+    expect(await history.keep(P, PATH, scene('![A harbour](images/abcdefghijkl.jpg)'), 'writing', 'Low water', T0)).not.toBeNull();
+    expect(await history.keep(P, 'project.json', '{}', 'pull', 'Book', T0)).not.toBeNull();
+  });
+
+  it('a blank text does not stand in the way of the next keep: the first words typed are the first version', async () => {
+    const { history } = fresh();
+    expect(await history.keep(P, PATH, scene(''), 'writing', 'Low water', T0)).toBeNull();
+    expect(await history.lastKept(P, ITEM, at(1000))).toBeNull();
+    expect(await history.keep(P, PATH, scene('The tide'), 'writing', 'Low water', at(1000))).toMatchObject({ words: 2 });
+  });
+});

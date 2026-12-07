@@ -72,6 +72,25 @@ describe('the writing rule (F2): a version before a change, at most one every te
     expect((await store.readScene(id, s.id)).body).toBe('The river rose.');
   });
 
+  it('a new scene’s blank text is never a version: the first words written are the first one, and a pull over a blank scene keeps nothing', async () => {
+    const { store, id, kept } = await book();
+    const blank = await store.createScene(id, null, 'Ebb');
+    await store.writeScene(id, blank, 'T');
+    expect(await kept(blank.id)).toEqual([]);
+    await store.writeScene(id, blank, 'The tide');
+    expect(await kept(blank.id)).toEqual([['writing', 'T']]);
+    await store.writeScene(id, blank, 'The tide went out.');
+    expect(await kept(blank.id)).toHaveLength(1); // within the ten minutes of the first
+
+    const other = await store.createScene(id, null, 'Flood');
+    const path = scenePath('novel', other.id);
+    const row = (await store.db.files.get([id, path]))!;
+    await store.markPushed(id, path, row.localRev, 'r1', row.text);
+    const pulled = serializeSceneFile(other, 'Written on the other device.');
+    expect(await store.applyPull(id, path, pulled, 'r2', row.localRev)).toBe(true);
+    expect(await kept(other.id)).toEqual([]);
+  });
+
   it('the version holds the whole file as it was, under the title it had', async () => {
     const { store, id, s, path, versions, row } = await book();
     const before = (await row())!.text;
@@ -110,8 +129,9 @@ describe('the writing rule (F2): a version before a change, at most one every te
     at(10 * MIN);
     await store.writeBibleEntry(id, { ...entry, aliases: ['M'] }, 'A ferry pilot, retired.');
     await store.writeBibleEntry(id, entry, 'A lighthouse keeper.');
+    // The entry's blank first text is never a version: the first words written are the first one.
     expect(await kept(entry.id)).toEqual([
-      ['writing', ''],
+      ['writing', 'A ferry pilot.'],
       ['writing', 'A ferry pilot, retired.'],
     ]);
     expect((await store.history.listVersions(id, entry.id))[0]).toMatchObject({ path: biblePath(entry.id), title: 'Mara' });
@@ -164,10 +184,7 @@ describe('Claude’s change (F11): kept whatever the ten minutes say, at most on
     const entry = await store.createBibleEntry(id, 'place', 'The ferry');
     await store.writeBibleEntry(id, entry, 'It is old.');
     await store.writeBibleEntry(id, entry, 'It is very old.', { keep: 'assistant' });
-    expect(await kept(entry.id)).toEqual([
-      ['writing', ''],
-      ['assistant', 'It is old.'],
-    ]);
+    expect(await kept(entry.id)).toEqual([['assistant', 'It is old.']]);
     await store.writeScene(id, s, 'The river dropped.', { keep: 'assistant' });
     expect(await kept()).toEqual([]);
   });
