@@ -320,6 +320,8 @@ export function NotesSection({
 }) {
   const list = useRef<HTMLUListElement>(null);
   const empty = useRef<HTMLParagraphElement>(null);
+  /** The note whose Keep as a note was pressed here, so its kept line takes focus. */
+  const keptFocus = useRef<string | null>(null);
   const after = (index: number, act: () => void) => {
     act();
     setTimeout(() => {
@@ -389,12 +391,33 @@ export function NotesSection({
                   Dismiss
                 </button>
                 {onKeep && !n.kept && (
-                  <button type="button" aria-label={`Keep as a note: ${clipQuote(n.note, 40)}`} onClick={() => onKeep(n.id)}>
+                  <button
+                    type="button"
+                    aria-label={`Keep as a note: ${clipQuote(n.note, 40)}`}
+                    onClick={() => {
+                      keptFocus.current = n.id;
+                      onKeep(n.id);
+                    }}
+                  >
                     Keep as a note
                   </button>
                 )}
               </span>
-              {n.kept && <p className="note-kept muted">{KEPT_TEXT}</p>}
+              {n.kept && (
+                <p
+                  className="note-kept muted"
+                  tabIndex={-1}
+                  ref={(el) => {
+                    // The button is gone once kept: focus goes to the line that says so (Task 10 M3).
+                    if (el && keptFocus.current === n.id) {
+                      keptFocus.current = null;
+                      el.focus();
+                    }
+                  }}
+                >
+                  {KEPT_TEXT}
+                </p>
+              )}
               {!n.kept && keepFailed === n.id && <p className="error">{NOTE_SAVE_FAILED}</p>}
             </li>
           ))}

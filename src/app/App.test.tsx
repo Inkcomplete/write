@@ -173,6 +173,24 @@ describe('App', () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
+  it('deleting a book also forgets its note drafts and its Include the notes tick on this device; other books keep theirs (Task 10 M6, final review M17)', async () => {
+    const gone = await store.createProject('The Salt Road', 'novel');
+    const other = await store.createProject('Other', 'novel');
+    localStorage.setItem(`inkcomplete:note-draft:${gone.id}:reply:abc`, 'half a reply');
+    localStorage.setItem(`inkcomplete:ask-notes:${gone.id}`, 'on');
+    localStorage.setItem(`inkcomplete:note-draft:${other.id}:reply:abc`, 'kept');
+    localStorage.setItem(`inkcomplete:ask-notes:${other.id}`, 'on');
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete book' }));
+    await waitFor(() => expect(screen.queryByRole('link', { name: /The Salt Road/ })).toBeNull());
+    expect(localStorage.getItem(`inkcomplete:note-draft:${gone.id}:reply:abc`)).toBeNull();
+    expect(localStorage.getItem(`inkcomplete:ask-notes:${gone.id}`)).toBeNull();
+    expect(localStorage.getItem(`inkcomplete:note-draft:${other.id}:reply:abc`)).toBe('kept');
+    expect(localStorage.getItem(`inkcomplete:ask-notes:${other.id}`)).toBe('on');
+  });
+
   it('the delete dialog of a linked book says the copy in storage stays, and unsaved changes go', async () => {
     const m = await store.createProject('The Salt Road', 'novel');
     await linkProject(store, new MemoryProvider(new Map(), 'gdrive'), m.id);

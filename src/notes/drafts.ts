@@ -25,3 +25,18 @@ export function setNoteDraft(projectId: string, key: string, text: string): void
     // Not kept: the box still holds the text while it is open.
   }
 }
+
+/** Forgets every unsaved note box of the book (it was deleted from this device). Quietly does nothing when local storage refuses. */
+export function forgetNoteDrafts(projectId: string): void {
+  try {
+    const prefix = `${NOTE_DRAFT_PREFIX}${projectId}:`;
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k?.startsWith(prefix)) keys.push(k);
+    }
+    for (const k of keys) localStorage.removeItem(k);
+  } catch {
+    // Nothing more to do.
+  }
+}

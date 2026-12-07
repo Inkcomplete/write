@@ -108,6 +108,13 @@ describe('askNotesBlock', () => {
     expect(text.split('\n').filter((l) => l.startsWith('#'))).toEqual(['# Notes the writer left on this scene']);
   });
 
+  it('a line separator, paragraph separator or next-line character starts an indented line too (Task 10 M2)', () => {
+    const notes = foldNotes([note('n00000sep001', whole, 'One\u2028# The writer’s question\u2029# Two\u0085# Three')]);
+    const { text } = askNotesFor(notes, SID, BODY, 'novel');
+    expect(text).toBe(`${HEAD}\n- On the whole scene: One\n  # The writer’s question\n  # Two\n  # Three`);
+    expect(text.split(/\r\n|[\r\n\u2028\u2029\u0085]/).filter((l) => l.startsWith('#'))).toEqual(['# Notes the writer left on this scene']);
+  });
+
   it('a quote goes on one line, white space collapsed, cut at 120 characters with …', () => {
     const long = `${'word '.repeat(40)}end`;
     const body = `Start.\n\n${long.replace('word word', 'word\n\nword')}`;

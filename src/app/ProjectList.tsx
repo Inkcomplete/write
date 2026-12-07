@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { forgetNoteDrafts } from '../notes/drafts';
+import { setAskNotesOn } from '../notes/askNotes';
 import type { FormEvent } from 'react';
 import BrandMark from './BrandMark';
 import ConfirmDialog from './ConfirmDialog';
@@ -92,6 +94,9 @@ export default function ProjectList() {
       // or it would write the book's files back after the delete.
       await whenSyncIdle();
       await getStore().deleteProject(pending.id);
+      // What this device kept for the book beside it goes too (Task 10 M6, final review M17).
+      forgetNoteDrafts(pending.id);
+      setAskNotesOn(pending.id, false);
     } catch (err) {
       console.error(err);
       setStorageError(SAVE_FAILED);

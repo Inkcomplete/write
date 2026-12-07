@@ -357,7 +357,12 @@ describe('Claude’s notes', () => {
     const { user } = await claudeNotes([
       { quote: 'the lighthouse was dark', kind: 'continuity', note, suggestion: { find: 'dark', replace: 'unlit' } },
     ]);
-    const files = (await getStore().listFiles(pid)).filter((f) => !f.path.startsWith('notes/')).map((f) => [f.path, f.text]);
+    // Whole rows (localRev, remoteRev, dirty and all) and the scene index (Task 10 M7).
+    const rows = async () => ({
+      files: (await getStore().db.files.where('projectId').equals(pid).toArray()).filter((f) => !f.path.startsWith('notes/')),
+      index: await getStore().db.sceneIndex.where('projectId').equals(pid).toArray(),
+    });
+    const files = await rows();
     await user.click(notesRegion().getByRole('button', { name: `Keep as a note: ${note.slice(0, 40).trimEnd()}…` }));
     expect(await notesRegion().findByText('Kept as a note in Procrastinote.')).toBeVisible();
     expect(notesRegion().queryByRole('button', { name: /^Keep as a note/ })).toBeNull();
@@ -372,7 +377,7 @@ describe('Claude’s notes', () => {
       on: '2 High tide',
     });
     // Nothing else in the book changed.
-    expect((await getStore().listFiles(pid)).filter((f) => !f.path.startsWith('notes/')).map((f) => [f.path, f.text])).toEqual(files);
+    expect(await rows()).toEqual(files);
   });
 
   it('a double click on “Keep as a note” keeps one note (Task 10 review I1)', async () => {
@@ -380,6 +385,13 @@ describe('Claude’s notes', () => {
     await user.dblClick(notesRegion().getByRole('button', { name: 'Keep as a note: Slow.' }));
     await notesRegion().findByText('Kept as a note in Procrastinote.');
     expect(await kept()).toHaveLength(1);
+  });
+
+  it('after Keep as a note, focus goes to the line that says it was kept (Task 10 M3)', async () => {
+    const { user } = await claudeNotes([{ quote: 'the lighthouse was dark', kind: 'pacing', note: 'Slow.' }]);
+    await user.click(notesRegion().getByRole('button', { name: 'Keep as a note: Slow.' }));
+    const line = await notesRegion().findByText('Kept as a note in Procrastinote.');
+    await waitFor(() => expect(line).toHaveFocus());
   });
 
   it('a keep that fails can be tried again', async () => {

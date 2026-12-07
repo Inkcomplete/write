@@ -31,8 +31,8 @@ export function placeAskNotes(notes: readonly Note[], plain: string): Map<string
   return placements;
 }
 
-/** Every line after the first indented two spaces, so no line of a note can pass for a heading. */
-const indented = (text: string): string => text.replace(/\r\n?/g, '\n').split('\n').join('\n  ');
+/** Every line after the first indented two spaces, so no line of a note can pass for a heading (any line break, U+2028, U+2029 and U+0085 too). */
+const indented = (text: string): string => text.replace(/\r\n?|[\u2028\u2029\u0085]/g, '\n').split('\n').join('\n  ');
 
 /**
  * The block for the notes given, placed by `placements` in `plain` (the plain text of the scene as

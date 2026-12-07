@@ -129,7 +129,6 @@ export const ASK_LIMITS = {
   maxInputTokens: 100_000,
 } as const;
 
-/** Bounds of "Check the whole book". */
 /**
  * The writer's own notes (post-its) sent with a question when "Include the notes on this scene" is
  * ticked (step 5b Task 10): at most about this many tokens of them; notes past it are left out from
@@ -137,6 +136,7 @@ export const ASK_LIMITS = {
  */
 export const ASK_NOTES_LIMITS = { maxTokens: 2000 } as const;
 
+/** Bounds of "Check the whole book". */
 export const WHOLE_BOOK_LIMITS = {
   /**
    * A book counted above this many tokens is not sent. The default deep model reads up to
