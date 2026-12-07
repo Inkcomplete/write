@@ -161,6 +161,24 @@ describe('the Line type picker', () => {
     expect(said()).toBe('This line cannot be Dialogue here');
   });
 
+  it('says the same thing again when it happens again (review M5)', async () => {
+    const { pid, id } = await screenplay('INT. DOCK - NIGHT\n\nRain on the boards.\n');
+    openApp(bookHref(pid, id));
+    const { editor } = await findEditor();
+    act(() => {
+      editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, editor.state.doc.content.size - 2)));
+    });
+    const user = userEvent.setup();
+    const region = document.querySelector('.script-text [role="status"]')!;
+    await user.click(inspector().getByRole('radio', { name: 'Dialogue' }));
+    const first = region.firstElementChild;
+    expect(first?.textContent).toBe('This line cannot be Dialogue here');
+    await user.click(inspector().getByRole('radio', { name: 'Dialogue' }));
+    // a new node in the live region, so a screen reader reads it again
+    expect(region.firstElementChild?.textContent).toBe('This line cannot be Dialogue here');
+    expect(region.firstElementChild).not.toBe(first);
+  });
+
   it('shows the help text and the footer, and no Scene title or Word target', async () => {
     const { pid, id } = await screenplay('INT. DOCK - NIGHT\n');
     openApp(bookHref(pid, id));

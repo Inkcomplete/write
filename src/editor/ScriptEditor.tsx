@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { Extension, Node, type AnyExtension } from '@tiptap/core';
 import Text from '@tiptap/extension-text';
@@ -280,7 +280,10 @@ export default function ScriptEditor({
     onLineTypeRef.current = onLineType;
   }, [onLineType]);
   const last = useRef(body);
-  const [announcement, setAnnouncement] = useState('');
+  // Each announcement is a new node in the live region, so the same words said twice are read twice
+  // (final review M5).
+  const [announcement, setSaid] = useState({ text: '', n: 0 });
+  const setAnnouncement = useCallback((text: string) => setSaid((a) => ({ text, n: a.n + 1 })), []);
   const seen = useRef<{ types: LineType[]; caret: number; reported: LineType | null } | null>(null);
   const [content] = useState(() => scriptContent(body, emptyType));
   const [extensions] = useState(() => [
@@ -349,7 +352,7 @@ export default function ScriptEditor({
       <EditorContent editor={editor} />
       {assistant && <ContinueButtons editor={editor} sceneId={assistant.sceneId} wrap={wrap} />}
       <div role="status" aria-live="polite" className="sr-only">
-        {announcement}
+        {announcement.text && <span key={announcement.n}>{announcement.text}</span>}
       </div>
     </div>
   );
