@@ -5,7 +5,8 @@
 // Rules (pre-flight rulings F3, F6, F16-F21, F44):
 // - every PUT carries `If-None-Match: *` or `If-Match`; there is no unconditional PUT here;
 // - every request: `cache: 'no-store'`, `credentials: 'omit'`, `redirect: 'manual'`,
-//   `referrerPolicy: 'no-referrer'`, a 30 s timeout; it goes only to the endpoint entered (or the
+//   `referrerPolicy: 'no-referrer'`, a 30 s timeout (a picture's bytes: 30 s plus 1 s per 20 kB,
+//   pre-flight F4 of step 7); it goes only to the endpoint entered (or the
 //   bucket's name in front of it, for virtual-hosted addresses);
 // - an ETag is stored bare (one pair of surrounding quotes removed; a weak `W/…` ETag is kept
 //   whole) and sent back quoted;
@@ -19,7 +20,7 @@
 // - errors carry no body, URL, header, key id or signature: S3Error has a plain sentence, the
 //   status and the storage's error code only. Nothing is logged here.
 import { signRequest, uriEncode } from './sigv4';
-import { AuthRequiredError, ConflictError, OfflineError } from '../types';
+import { AuthRequiredError, ConflictError, MAX_PICTURE_BYTES, OfflineError, byteTimeoutMs } from '../types';
 import type { S3Connection, StorageKeys } from '../../vault/storageKeys';
 
 export type S3Config = Omit<S3Connection, 'conditionalDelete'>;
@@ -48,6 +49,10 @@ export interface S3Client {
   get(key: string): Promise<{ text: string; etag: string } | null>;
   /** ConflictError on 412, on 409, and on a missing key with `ifMatch` (nothing is created). */
   put(key: string, text: string, cond: { ifNoneMatch: true } | { ifMatch: string }): Promise<{ etag: string }>;
+  /** A picture's bytes as they are, never decoded. */
+  getBytes(key: string): Promise<{ bytes: Uint8Array; etag: string } | null>;
+  /** As `put`, with the bytes sent as they are under `contentType` (a signed header). */
+  putBytes(key: string, bytes: Uint8Array, contentType: string, cond: { ifNoneMatch: true } | { ifMatch: string }): Promise<{ etag: string }>;
   /** A missing key counts as deleted; ConflictError on 412. */
   del(key: string, ifMatch: string): Promise<void>;
   list(prefix: string, delimiter?: '/'): Promise<{ objects: S3Object[]; folders: string[] }>;
@@ -319,7 +324,7 @@ export function createS3Client(options: S3ClientOptions): S3Client {
     return url;
   }
 
-  async function once(method: string, url: URL, headers: Record<string, string>, body: Uint8Array): Promise<Answer> {
+  async function once(method: string, url: URL, headers: Record<string, string>, body: Uint8Array, waitMs: number): Promise<Answer> {
     const keys = await options.keys();
     if (!keys) throw new AuthRequiredError('The storage keys are locked or not saved on this device.');
     const signed = await signRequest({ method, url, headers, body, region: config.region, ...keys, now: now() });
@@ -330,7 +335,7 @@ export function createS3Client(options: S3ClientOptions): S3Client {
       timer = setTimeout(() => {
         controller.abort();
         reject(new OfflineError('The storage did not answer in time.'));
-      }, timeoutMs);
+      }, waitMs);
     });
     const request = (async (): Promise<Answer> => {
       const response = await fetchImpl(url.href, {
@@ -362,14 +367,17 @@ export function createS3Client(options: S3ClientOptions): S3Client {
     }
   }
 
-  /** A request, retried on 5xx (not 501) and 429; answers with a status in `allow` or 2xx are returned. */
+  /**
+   * A request, retried on 5xx (not 501) and 429; answers with a status in `allow` or 2xx are
+   * returned. `waitMs`: how long each attempt may take (default: the timeout).
+   */
   async function send(
     method: string,
     url: URL,
-    opts: { headers?: Record<string, string>; body?: Uint8Array; allow?: number[] } = {},
+    opts: { headers?: Record<string, string>; body?: Uint8Array; allow?: number[]; waitMs?: number } = {},
   ): Promise<Answer> {
     for (let attempt = 0; ; attempt++) {
-      const answer = await once(method, url, opts.headers ?? {}, opts.body ?? new Uint8Array());
+      const answer = await once(method, url, opts.headers ?? {}, opts.body ?? new Uint8Array(), opts.waitMs ?? timeoutMs);
       const { status } = answer;
       if ((status >= 200 && status < 300) || opts.allow?.includes(status)) return answer;
       const code = codeOf(new TextDecoder().decode(answer.body));
@@ -395,22 +403,41 @@ export function createS3Client(options: S3ClientOptions): S3Client {
     return { etag: etagFrom(answer), modified: isoOf(answer.headers.get('last-modified')) };
   }
 
-  async function get(key: string) {
-    const answer = await send('GET', urlOf(key), { allow: [404] });
+  /** The body of `key` as it came, or null when there is none. */
+  async function getBody(key: string, waitMs: number): Promise<{ body: Uint8Array; etag: string } | null> {
+    const answer = await send('GET', urlOf(key), { allow: [404], waitMs });
     if (answer.status === 404) {
       const code = codeOf(new TextDecoder().decode(answer.body));
       if (code === 'NoSuchBucket') throw new S3Error(404, code);
       return null;
     }
-    const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(answer.body);
-    return { text, etag: etagFrom(answer) };
+    return { body: answer.body, etag: etagFrom(answer) };
+  }
+
+  async function get(key: string) {
+    const got = await getBody(key, timeoutMs);
+    return got && { text: new TextDecoder('utf-8', { ignoreBOM: true }).decode(got.body), etag: got.etag };
+  }
+
+  /** The size is not known before the answer: the time a picture of the largest size may take. */
+  async function getBytes(key: string) {
+    const got = await getBody(key, byteTimeoutMs(MAX_PICTURE_BYTES, timeoutMs));
+    return got && { bytes: got.body, etag: got.etag };
   }
 
   async function put(key: string, text: string, cond: { ifNoneMatch: true } | { ifMatch: string }) {
-    const headers: Record<string, string> = { 'content-type': 'text/plain; charset=utf-8' };
+    return putBody(key, utf8.encode(text), 'text/plain; charset=utf-8', cond, timeoutMs);
+  }
+
+  async function putBytes(key: string, bytes: Uint8Array, contentType: string, cond: { ifNoneMatch: true } | { ifMatch: string }) {
+    return putBody(key, bytes, contentType, cond, byteTimeoutMs(bytes.byteLength, timeoutMs));
+  }
+
+  async function putBody(key: string, body: Uint8Array, contentType: string, cond: { ifNoneMatch: true } | { ifMatch: string }, waitMs: number) {
+    const headers: Record<string, string> = { 'content-type': contentType };
     if ('ifMatch' in cond) headers['if-match'] = quoted(cond.ifMatch);
     else headers['if-none-match'] = '*';
-    const answer = await send('PUT', urlOf(key), { headers, body: utf8.encode(text), allow: [404] });
+    const answer = await send('PUT', urlOf(key), { headers, body, allow: [404], waitMs });
     if (answer.status === 404) {
       const code = codeOf(new TextDecoder().decode(answer.body));
       // The file is gone: a replace of a missing file is a conflict, and nothing was created.
@@ -541,5 +568,5 @@ export function createS3Client(options: S3ClientOptions): S3Client {
     }
   }
 
-  return { head, get, put, del, list, probe };
+  return { head, get, put, getBytes, putBytes, del, list, probe };
 }

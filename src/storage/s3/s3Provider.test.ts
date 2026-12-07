@@ -338,6 +338,82 @@ describe('S3Provider', () => {
     });
   });
 
+  describe('picture files (step 7)', () => {
+    const JPG = 'images/k3v9q2m8x1ab.jpg';
+    const bytes = () => Uint8Array.from({ length: 512 }, (_, i) => (i * 167 + 13) & 0xff);
+
+    it('are stored as sent, with their content type, by a conditional PUT; the revision is the ETag', async () => {
+      const { fake, provider, project } = await connected();
+      const { revision } = await provider.writeBytes(project, JPG, bytes(), 'image/jpeg', null);
+      const stored = fake.objects.get(keyOf(project, JPG))!;
+      expect(stored.body).toEqual(bytes());
+      expect(stored.contentType).toBe('image/jpeg');
+      expect(`"${revision}"`).toBe(stored.etag);
+      await provider.writeBytes(project, 'trash/p4w8r2n6y0cd.png', bytes(), 'image/png', null);
+      expect(fake.objects.get(keyOf(project, 'trash/p4w8r2n6y0cd.png'))!.contentType).toBe('image/png');
+      everyPutConditional(fake);
+    });
+
+    it('a refused picture (too big, wrong type, not a picture path) sends nothing', async () => {
+      const { fake, provider, project } = await connected();
+      const before = fake.requests.length;
+      await expect(provider.writeBytes(project, JPG, new Uint8Array(4_000_001), 'image/jpeg', null)).rejects.toThrow('at most 4,000,000 bytes');
+      await expect(provider.writeBytes(project, JPG, bytes(), 'image/png', null)).rejects.toThrow('image/jpeg');
+      await expect(provider.writeBytes(project, 'images/a.md', bytes(), 'image/jpeg', null)).rejects.toThrow('Not a picture file');
+      await expect(provider.readBytes(project, 'manuscript/a.md')).rejects.toThrow('Not a picture file');
+      await expect(provider.read(project, JPG)).rejects.toThrow('Not a text file');
+      await expect(provider.write(project, JPG, 'x', null)).rejects.toThrow('Not a text file');
+      await expect(provider.write(project, 'images/a.md', 'x', null)).rejects.toThrow('Invalid path');
+      expect(fake.requests.length).toBe(before);
+    });
+
+    it('a lost answer after the bytes landed: a retry of the create is a conflict, never an overwrite; offline sends nothing stored', async () => {
+      const { fake, provider, project } = await connected();
+      fake.failAfterNext('network');
+      await expect(provider.writeBytes(project, JPG, bytes(), 'image/jpeg', null)).rejects.toBeInstanceOf(OfflineError);
+      expect(fake.objects.get(keyOf(project, JPG))!.body).toEqual(bytes());
+      // The written path is known: the next listing shows it even if the storage lists late.
+      expect((await provider.list(project)).map((f) => f.path)).toEqual([JPG]);
+      await expect(provider.writeBytes(project, JPG, new Uint8Array([1]), 'image/jpeg', null)).rejects.toBeInstanceOf(ConflictError);
+      expect((await provider.readBytes(project, JPG)).bytes).toEqual(bytes());
+      fake.setOffline(true);
+      await expect(provider.writeBytes(project, 'images/p4w8r2n6y0cd.png', bytes(), 'image/png', null)).rejects.toBeInstanceOf(OfflineError);
+      await expect(provider.readBytes(project, JPG)).rejects.toBeInstanceOf(OfflineError);
+      fake.setOffline(false);
+      expect(fake.objects.has(keyOf(project, 'images/p4w8r2n6y0cd.png'))).toBe(false);
+    });
+
+    it('a replace of a picture deleted meanwhile is a conflict and creates nothing', async () => {
+      const { fake, provider, project } = await connected();
+      const { revision } = await provider.writeBytes(project, JPG, bytes(), 'image/jpeg', null);
+      fake.objects.delete(keyOf(project, JPG));
+      await expect(provider.writeBytes(project, JPG, new Uint8Array([1]), 'image/jpeg', revision)).rejects.toBeInstanceOf(ConflictError);
+      expect(fake.objects.has(keyOf(project, JPG))).toBe(false);
+    });
+
+    it('an older build (no images/ in its folder list) neither lists nor touches picture files, and its text keeps working', async () => {
+      const { fake, project, make } = await connected();
+      const now = make();
+      await now.write(project, 'manuscript/a.md', 'a', null);
+      await now.writeBytes(project, JPG, bytes(), 'image/jpeg', null);
+      await now.writeBytes(project, 'trash/p4w8r2n6y0cd.png', bytes(), 'image/png', null);
+      const pictures = () => [...fake.objects].filter(([k]) => /\.(jpg|png)$/.test(k)).map(([k, o]) => [k, o.etag, [...o.body].join()]);
+      const before = pictures();
+      const old = make({ folders: ['manuscript', 'bible', 'trash', 'notes'] });
+      expect((await old.list(project)).map((f) => f.path)).toEqual(['manuscript/a.md']);
+      const sent = fake.requests.length;
+      await expect(old.readBytes(project, JPG)).rejects.toThrow('Invalid path');
+      await expect(old.writeBytes(project, 'images/new0new0new0.jpg', bytes(), 'image/jpeg', null)).rejects.toThrow('Invalid path');
+      await expect(old.remove(project, JPG, 'r')).rejects.toThrow('Invalid path');
+      expect(fake.requests.length).toBe(sent);
+      const { revision } = await old.read(project, 'manuscript/a.md');
+      await old.write(project, 'manuscript/a.md', 'a2', revision);
+      await old.write(project, 'trash/b.md', 'b', null);
+      expect(pictures()).toEqual(before);
+      expect((await now.list(project)).map((f) => f.path).sort()).toEqual(['manuscript/a.md', 'trash/b.md', 'trash/p4w8r2n6y0cd.png', JPG].sort());
+    });
+  });
+
   describe('the book folder gone (the marker deleted)', () => {
     it('every call throws RemoteGoneError; the marker seen in the last 60 s is trusted, then asked again', async () => {
       const { fake, provider, project, state } = await connected();

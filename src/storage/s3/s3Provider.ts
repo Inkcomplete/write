@@ -18,20 +18,23 @@
 //   engine deletes only a file whose trash copy is in step);
 // - listing is complete (every page, a failed page fails it all) and filtered as the other
 //   providers filter (F11): `project.json` and `<folder>/<name>` for the synced folders and book
-//   file names only. Keys this provider wrote or saw this session that a listing leaves out are
+//   file names only, and picture files in images/ and trash/ (step 7, F7). Keys this provider wrote or saw this session that a listing leaves out are
 //   asked about with a HEAD before they count as gone (F45: some self-hosted storages may list
 //   late; Amazon S3 is said to be strongly consistent — unverified);
 // - the marker: `list` sees it for free; `read`, `write` and `remove` trust it for 60 s after it was
 //   seen, else ask with a HEAD; a missing file, or a replace refused, looks again at once (F22). A
 //   book removed between a listing and a create can get a stray file without a marker, which no
 //   listing shows: nothing of the writer's is lost, and the next pass finds the book gone;
+// - a picture's bytes go up and come back as they are (never through a text encoding), with the
+//   content type of their extension, under the same conditional PUT and ETag revision as text;
+//   more than MAX_PICTURE_BYTES, a wrong type or a path of the other kind is refused before any request;
 // - one key, one object: there are no duplicates to report (no onDuplicate);
 // - a ref remembers its bucket, endpoint and folder; a book linked to another bucket throws
 //   OtherBucketError and makes no request (F7, G7);
 // - no request is made while the keys are locked or not saved: AuthRequiredError (F6). Errors
 //   carry no key material (the client's S3Error holds a sentence, the status and the code only).
 import type { ProviderId } from '../../store/projectStore';
-import { SYNCED_FOLDERS, isBookFileName } from '../../project/paths';
+import { SYNCED_FOLDERS, syncedFileKind } from '../../project/paths';
 import type { S3Connection, StorageKeys } from '../../vault/storageKeys';
 import {
   AuthRequiredError,
@@ -39,6 +42,9 @@ import {
   FileMissingError,
   RemoteGoneError,
   checkAppFileName,
+  checkPicturePath,
+  checkPictureWrite,
+  checkTextPath,
   type AppDataStore,
   type ProjectRef,
   type RemoteFile,
@@ -261,7 +267,7 @@ export class S3Provider implements StorageProvider {
   }
 
   async read(project: ProjectRef, path: string): Promise<{ text: string; revision: string }> {
-    this.checkPath(path);
+    this.checkPath(path, 'text');
     return this.run(async (s) => {
       const book = this.bookKey(s, project);
       await this.checkMarker(s, project);
@@ -276,14 +282,46 @@ export class S3Provider implements StorageProvider {
   }
 
   async write(project: ProjectRef, path: string, text: string, ifRevision: string | null): Promise<{ revision: string }> {
-    this.checkPath(path);
+    this.checkPath(path, 'text');
+    return this.putFile(project, path, ifRevision, (client, key, cond) => client.put(key, text, cond));
+  }
+
+  async readBytes(project: ProjectRef, path: string): Promise<{ bytes: Uint8Array; revision: string }> {
+    this.checkPath(path, 'picture');
+    return this.run(async (s) => {
+      const book = this.bookKey(s, project);
+      await this.checkMarker(s, project);
+      const got = await s.client.getBytes(`${book}${path}`);
+      if (!got) {
+        await this.checkMarker(s, project, true);
+        throw new FileMissingError(`No such file: ${path}`);
+      }
+      this.knownOf(project.id).add(path);
+      return { bytes: got.bytes, revision: got.etag };
+    });
+  }
+
+  async writeBytes(project: ProjectRef, path: string, bytes: Uint8Array, contentType: string, ifRevision: string | null): Promise<{ revision: string }> {
+    checkPictureWrite(path, bytes, contentType);
+    this.checkPath(path, 'picture');
+    const copy = bytes.slice(); // what is signed is what is sent, whatever the caller does with its buffer meanwhile
+    return this.putFile(project, path, ifRevision, (client, key, cond) => client.putBytes(key, copy, contentType, cond));
+  }
+
+  /** A conditional PUT of a book file: a create when `ifRevision` is null, else a replace of that ETag. */
+  private async putFile(
+    project: ProjectRef,
+    path: string,
+    ifRevision: string | null,
+    put: (client: S3Client, key: string, cond: { ifNoneMatch: true } | { ifMatch: string }) => Promise<{ etag: string }>,
+  ): Promise<{ revision: string }> {
     return this.run(async (s) => {
       const book = this.bookKey(s, project);
       await this.checkMarker(s, project);
       // Known before the answer: if the answer is lost, the file may be there.
       this.knownOf(project.id).add(path);
       try {
-        const { etag } = await s.client.put(`${book}${path}`, text, ifRevision === null ? { ifNoneMatch: true } : { ifMatch: ifRevision });
+        const { etag } = await put(s.client, `${book}${path}`, ifRevision === null ? { ifNoneMatch: true } : { ifMatch: ifRevision });
         return { revision: etag };
       } catch (e) {
         // A replace refused: the file may be gone because the whole book is.
@@ -425,15 +463,17 @@ export class S3Provider implements StorageProvider {
     return paths;
   }
 
-  /** `project.json`, or `<folder>/<name>` with a synced folder and a book file name. */
+  /** `project.json`, `<folder>/<name>` with a synced folder and a book file name, or a picture file (when this provider's folders hold images/). */
   private isBookPath(path: string): boolean {
-    if (path === 'project.json') return true;
-    const segments = path.split('/');
-    return segments.length === 2 && this.folders.includes(segments[0]!) && isBookFileName(segments[1]!);
+    return syncedFileKind(path, this.folders) !== null;
   }
 
-  private checkPath(path: string): void {
-    if (!this.isBookPath(path)) throw new Error(`Invalid path: ${JSON.stringify(path)}`);
+  /** Refuses, before any request, a path that is not a book file, or not of `kind`. */
+  private checkPath(path: string, kind?: 'text' | 'picture'): void {
+    if (kind === 'text') checkTextPath(path);
+    if (kind === 'picture') checkPicturePath(path);
+    const found = syncedFileKind(path, this.folders);
+    if (found === null || (kind && found !== kind)) throw new Error(`Invalid path: ${JSON.stringify(path)}`);
   }
 }
 

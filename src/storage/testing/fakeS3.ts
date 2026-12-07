@@ -36,7 +36,10 @@ export const FAKE_S3_ORIGIN = 'http://localhost:4173';
 const MAX_SKEW_MS = 15 * 60_000;
 
 export interface FakeS3Object {
+  /** Kept as sent: bytes, never decoded. */
   body: Uint8Array;
+  /** The Content-Type the PUT carried (absent: S3's default, `binary/octet-stream`). */
+  contentType?: string;
   /** Quoted, as sent in the ETag header. */
   etag: string;
   /** ISO 8601 */
@@ -296,7 +299,7 @@ export function createFakeS3(opts: FakeS3Options = {}): FakeS3 {
         const headers = {
           etag: current.etag,
           'last-modified': new Date(current.modified).toUTCString(),
-          'content-type': 'text/plain; charset=utf-8',
+          'content-type': current.contentType ?? 'binary/octet-stream',
         };
         return new Response(method === 'HEAD' ? null : (current.body as Uint8Array<ArrayBuffer>), { status: 200, headers });
       }
@@ -307,7 +310,7 @@ export function createFakeS3(opts: FakeS3Options = {}): FakeS3 {
           if (ifMatch !== null && current && ifMatch !== current.etag) return reply(412, 'PreconditionFailed');
         }
         const etag = opts.etagPerUpload ? await etagOf(`${uploads++}:${await etagOf(body)}`) : await etagOf(body);
-        objects.set(key, { body, etag, modified: now().toISOString() });
+        objects.set(key, { body, etag, modified: now().toISOString(), contentType: request.headers.get('content-type') ?? undefined });
         return new Response(null, { status: 200, headers: { etag } });
       }
       case 'DELETE': {

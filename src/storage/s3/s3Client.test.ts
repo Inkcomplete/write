@@ -12,7 +12,7 @@ import {
   type S3ClientOptions,
   type S3Config,
 } from './s3Client';
-import { AuthRequiredError, ConflictError, OfflineError } from '../types';
+import { AuthRequiredError, ConflictError, MAX_PICTURE_BYTES, OfflineError } from '../types';
 import {
   FAKE_S3_BUCKET,
   FAKE_S3_ENDPOINT,
@@ -131,6 +131,65 @@ describe('each call against the fake', () => {
     expect(unsigned.status).toBe(403);
     const { client } = setup({}, { keys: async () => ({ accessKeyId: FAKE_S3_KEYS.accessKeyId, secretAccessKey: 'test-secret-wrong' }) });
     await expect(client.put('k.md', 'x', { ifNoneMatch: true })).rejects.toMatchObject({ status: 403, code: 'SignatureDoesNotMatch' });
+  });
+});
+
+describe('picture bytes (step 7)', () => {
+  const every = () => Uint8Array.from({ length: 512 }, (_, i) => (i * 167 + 13) & 0xff);
+
+  it('putBytes sends the bytes as they are with the content type, signed and conditional; getBytes reads them back', async () => {
+    const { fake, client } = setup();
+    const { etag } = await client.putBytes('inkcomplete/b/images/a.jpg', every(), 'image/jpeg', { ifNoneMatch: true });
+    expect(fake.objects.get('inkcomplete/b/images/a.jpg')!.body).toEqual(every());
+    expect(fake.objects.get('inkcomplete/b/images/a.jpg')!.contentType).toBe('image/jpeg');
+    expect(etag).toBe((await fake.etagOf(every())).slice(1, -1));
+    const put = fake.requests.find((r) => r.method === 'PUT')!;
+    expect(put.headers['content-type']).toBe('image/jpeg');
+    expect(put.headers['if-none-match']).toBe('*');
+    expect(put.headers.authorization).toMatch(/SignedHeaders=[a-z0-9;-]*content-type/);
+    expect(await client.getBytes('inkcomplete/b/images/a.jpg')).toEqual({ bytes: every(), etag });
+    expect(await client.getBytes('inkcomplete/b/images/missing.jpg')).toBeNull();
+  });
+
+  it('putBytes keeps the conditions of put: 412 on a create over a file or a wrong ETag, a replace of a missing key creates nothing', async () => {
+    const { fake, client } = setup();
+    const { etag } = await client.putBytes('k.png', every(), 'image/png', { ifNoneMatch: true });
+    await expect(client.putBytes('k.png', new Uint8Array([1]), 'image/png', { ifNoneMatch: true })).rejects.toBeInstanceOf(ConflictError);
+    await expect(client.putBytes('k.png', new Uint8Array([1]), 'image/png', { ifMatch: `${etag}0` })).rejects.toBeInstanceOf(ConflictError);
+    await expect(client.putBytes('gone.png', new Uint8Array([1]), 'image/png', { ifMatch: etag })).rejects.toBeInstanceOf(ConflictError);
+    expect(fake.objects.has('gone.png')).toBe(false);
+    await client.putBytes('k.png', new Uint8Array([1]), 'image/png', { ifMatch: etag });
+    expect(fake.objects.get('k.png')!.body).toEqual(new Uint8Array([1]));
+    expect(everyPutConditional(fake)).toBe(true);
+  });
+
+  it('a byte transfer has 30 s plus 1 s per 20 kB begun (F4); a read of bytes allows for the largest picture; text keeps its 30 s', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { fake, client } = setup();
+      const outcome = async (run: () => Promise<unknown>, at: number): Promise<string> => {
+        let state = 'pending';
+        const sent = fake.requests.length;
+        run().then(
+          () => (state = 'answered'),
+          (e: unknown) => (state = e instanceof OfflineError ? 'timed out' : 'other'),
+        );
+        // The clock starts once the request is signed and sent.
+        while (fake.requests.length === sent) await new Promise((resolve) => setImmediate(resolve));
+        await vi.advanceTimersByTimeAsync(at - 1);
+        const before = state;
+        await vi.advanceTimersByTimeAsync(1);
+        return `${before} → ${state}`;
+      };
+      fake.failNext('hang');
+      expect(await outcome(() => client.putBytes('a.jpg', new Uint8Array(40_001), 'image/jpeg', { ifNoneMatch: true }), 33_000)).toBe('pending → timed out');
+      fake.failNext('hang');
+      expect(await outcome(() => client.getBytes('a.jpg'), 30_000 + (MAX_PICTURE_BYTES / 20_000) * 1000)).toBe('pending → timed out');
+      fake.failNext('hang');
+      expect(await outcome(() => client.get('a.md'), 30_000)).toBe('pending → timed out');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

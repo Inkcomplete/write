@@ -4,6 +4,8 @@
 // fails in the browser exactly as it would for real. Signature checks stay on.
 //
 // Every request the server receives is recorded with its headers and body, for the secret search.
+// Bodies pass through as bytes, never decoded (a picture arrives and leaves exactly as sent);
+// `body` is only the recorded UTF-8 reading of them, for searching.
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createFakeS3, type FakeS3, type FakeS3Options } from '../../src/storage/testing/fakeS3';
@@ -12,7 +14,10 @@ export interface SeenRequest {
   method: string;
   url: string;
   headers: Record<string, string>;
+  /** The body as text, for searching (a picture's bytes read as UTF-8: lossy, never sent on). */
   body: string;
+  /** The body exactly as received. */
+  bytes: Uint8Array;
   status: number;
 }
 
@@ -47,7 +52,7 @@ export async function startFakeS3Server(options: Omit<FakeS3Options, 'endpoint'>
           if (!DROPPED.has(name)) headers.set(name, v);
         }
         const method = req.method ?? 'GET';
-        const entry: SeenRequest = { method, url: `${endpoint}${req.url ?? '/'}`, headers: record, body: body.toString('utf8'), status: 0 };
+        const entry: SeenRequest = { method, url: `${endpoint}${req.url ?? '/'}`, headers: record, body: body.toString('utf8'), bytes: new Uint8Array(body), status: 0 };
         seen.push(entry);
         try {
           const request = new Request(entry.url, { method, headers, body: method === 'PUT' || method === 'POST' ? new Uint8Array(body) : undefined });
