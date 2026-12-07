@@ -16,6 +16,7 @@ import {
 } from './look';
 import { saveSettings, useSettings } from '../settings/settings';
 import { useDismissOutside } from './useMenu';
+import { THEME_CHOICES, chosenTheme, setTheme, type ThemeChoice } from './theme';
 
 const SAVE_FAILED = 'Could not save on this device.';
 const SAMPLE = 'The river dropped in the night, and by morning the salt barges sat in the mud like sleeping cattle.';
@@ -125,6 +126,38 @@ function LookControls({ autoFocus = false }: { autoFocus?: boolean }) {
   );
 }
 
+/** Light or dark for the whole app, kept on this device only (src/app/theme.ts). */
+function ThemeChoices() {
+  const id = useId();
+  const [theme, setChoice] = useState<ThemeChoice>(chosenTheme);
+  return (
+    <div className="theme-choice" role="radiogroup" aria-labelledby={`${id}-t`} aria-describedby={`${id}-h`}>
+      <span id={`${id}-t`} className="field-label">
+        Light or dark
+      </span>
+      <div className="theme-options">
+        {THEME_CHOICES.map((c) => (
+          <label key={c.id}>
+            <input
+              type="radio"
+              name={`${id}-theme`}
+              checked={theme === c.id}
+              onChange={() => {
+                setTheme(c.id);
+                setChoice(c.id);
+              }}
+            />
+            {c.label}
+          </label>
+        ))}
+      </div>
+      <p id={`${id}-h`} className="muted help">
+        Kept on this device only.
+      </p>
+    </div>
+  );
+}
+
 /** The Settings section: the controls and a sample paragraph in the chosen look. */
 export default function LookSettings() {
   const look = useLook();
@@ -135,6 +168,7 @@ export default function LookSettings() {
       <div className="look-sample" style={sampleStyle(look)}>
         <p>{SAMPLE}</p>
       </div>
+      <ThemeChoices />
     </section>
   );
 }

@@ -99,7 +99,7 @@
 
 /* Dark theme: the same teal family on a deep blue-green grey. All text is at least AA; field outlines 3:1. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
     --bg: #111719;
     --surface: #182023;
     --surface-sunk: #141b1d;
@@ -156,6 +156,66 @@
     --postit-mark-active-bg: #6b5c14;
   }
 }
+
+/* Dark chosen on this device (Settings, src/app/theme.ts): the same colours; theme.test.ts keeps the two blocks equal. */
+:root[data-theme='dark'] {
+  --bg: #111719;
+  --surface: #182023;
+  --surface-sunk: #141b1d;
+  --border: #2a3538;
+  --border-strong: #3a474a;
+  --field-border: #6e7d81;
+  --fg: #e4eae9;
+  --fg-row: #d3dbda;
+  --fg-soft: #b4c0bf;
+  --muted: #96a3a5;
+  --hover: #222c2f;
+  --accent: #5ec4bb;
+  --accent-strong: #8fdad3;
+  --accent-soft: #17393a;
+  --danger: #ff9a90;
+  --danger-strong: #ffc2ba;
+  --danger-bg: #3b1d1b;
+  --warn-bg: #3a2e12;
+  --warn-fg: #f3d58a;
+  --primary-fill: #5ec4bb;
+  --primary-hover: #8fdad3;
+  --on-primary: #0b1f1f;
+  --danger-fill: #f08378;
+  --danger-hover: #f5a39a;
+  --on-danger: #210b09;
+  --scrim: rgb(0 0 0 / 0.6);
+  --shadow-pop: 0 6px 24px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
+  --label-teal-bg: #143b39;
+  --label-teal-fg: #9de0d8;
+  --label-amber-bg: #3d3010;
+  --label-amber-fg: #f3d58a;
+  --label-red-bg: #44201d;
+  --label-red-fg: #ffb8af;
+  --label-blue-bg: #1b2e4a;
+  --label-blue-fg: #a9c8f5;
+  --label-violet-bg: #33244a;
+  --label-violet-fg: #d4bff5;
+  --label-grey-bg: #2a3336;
+  --label-grey-fg: #c9d2d4;
+  --postit-yellow-bg: #3d3714;
+  --postit-yellow-fg: #f6e8a6;
+  --postit-yellow-edge: #6b6024;
+  --postit-green-bg: #1e3a1c;
+  --postit-green-fg: #cdeec2;
+  --postit-green-edge: #3c6a37;
+  --postit-blue-bg: #1c2c4a;
+  --postit-blue-fg: #cfe0fb;
+  --postit-blue-edge: #3b5487;
+  --postit-pink-bg: #3f1d2c;
+  --postit-pink-fg: #f8cfe0;
+  --postit-pink-edge: #74405a;
+  --postit-mark-bg: #4a4116;
+  --postit-mark-underline: #e8cf5a;
+  --postit-mark-active-bg: #6b5c14;
+}
+:root[data-theme='dark'] { color-scheme: dark; }
+:root[data-theme='light'] { color-scheme: light; }
 
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); }
@@ -1536,3 +1596,11 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
 .books li.has-cover .book-cover { grid-row: 1 / span 2; width: 64px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 4px; border: 1px solid var(--border); cursor: pointer; }
 .books li.has-cover > a, .books li.has-cover > button { grid-column: 2; justify-self: start; }
 .books li.has-cover > button { align-self: end; }
+
+/* Light or dark, in How the page looks (kept on this device only). */
+.theme-choice { margin-top: 16px; display: flex; flex-direction: column; gap: 6px; }
+.theme-choice .field-label { font-weight: 600; color: var(--fg); font-size: var(--text-xs); letter-spacing: 0.06em; text-transform: uppercase; }
+.theme-options { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.theme-options label { display: inline-flex; flex: none; align-items: center; gap: 6px; min-height: 36px; white-space: nowrap; cursor: pointer; }
+.theme-options input { flex: none; width: auto; min-height: 0; margin: 0; accent-color: var(--accent); }
+.theme-choice .help { margin: 0; font-size: var(--text-sm); }

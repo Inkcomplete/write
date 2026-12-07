@@ -214,3 +214,28 @@ describe('the stylesheet', () => {
     for (const rule of rules) expect(rule).not.toMatch(/transition|animation/);
   });
 });
+
+describe('Light or dark, in How the page looks (owner, step 7)', () => {
+  afterEach(() => {
+    localStorage.removeItem('inkcomplete.theme');
+    delete document.documentElement.dataset.theme;
+  });
+
+  it('offers Same as this device (chosen at first), Light and Dark; a choice applies at once and stays on this device only', async () => {
+    const user = userEvent.setup();
+    openApp(settingsHref());
+    const section = (await screen.findByRole('heading', { name: 'How the page looks' })).closest('section')!;
+    const group = within(within(section).getByRole('radiogroup', { name: 'Light or dark' }));
+    expect(group.getAllByRole('radio').map((r) => (r as HTMLInputElement).labels![0]!.textContent)).toEqual(['Same as this device', 'Light', 'Dark']);
+    expect(group.getByRole('radio', { name: 'Same as this device' })).toBeChecked();
+    expect(within(section).getByText('Kept on this device only.')).toBeVisible();
+    await user.click(group.getByRole('radio', { name: 'Dark' }));
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(localStorage.getItem('inkcomplete.theme')).toBe('dark');
+    // Not in the synced settings.
+    expect(JSON.stringify(await loadSettings())).not.toMatch(/theme|dark/i);
+    await user.click(group.getByRole('radio', { name: 'Same as this device' }));
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    expect(localStorage.getItem('inkcomplete.theme')).toBeNull();
+  });
+});
