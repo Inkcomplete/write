@@ -1,0 +1,328 @@
+// The novel's Export menu and the Word / Markdown export dialog (step 6, Task 8; G5, G6, F30, F36, F37, F51).
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { strFromU8, unzipSync } from 'fflate';
+import { addScene, findEditor, freshStore, openApp, typeAtEnd } from './testing';
+import { bookHref } from './router';
+import { SAVE_DELAY_MS } from './autosave';
+import type { ProjectStore } from '../store/projectStore';
+import { resetSettingsForTests, loadSettings } from '../settings/settings';
+import { resetVaultForTests } from '../vault/vault';
+import { requestSync } from '../sync/syncScheduler';
+import { EXPORT_CHOICES_KEY_PREFIX } from './ExportDialog';
+
+vi.mock('../sync/syncScheduler', async (original) => ({ ...(await original<typeof import('../sync/syncScheduler')>()), requestSync: vi.fn() }));
+
+let store: ProjectStore;
+let pid: string;
+let downloads: { name: string; blob: Blob }[];
+
+beforeEach(async () => {
+  localStorage.clear();
+  await resetSettingsForTests();
+  await resetVaultForTests();
+  store = await freshStore();
+  pid = (await store.createProject('The Salt Road', 'novel')).id;
+  downloads = [];
+  const blobs = new Map<string, Blob>();
+  let n = 0;
+  URL.createObjectURL = vi.fn((b: Blob | MediaSource) => {
+    const url = `blob:test/${n++}`;
+    blobs.set(url, b as Blob);
+    return url;
+  });
+  URL.revokeObjectURL = vi.fn();
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    downloads.push({ name: this.download, blob: blobs.get(this.href)! });
+  });
+  vi.mocked(requestSync).mockClear();
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const text = async (blob: Blob) => new TextDecoder().decode(new Uint8Array(await blob.arrayBuffer()));
+const documentXml = async (blob: Blob) => strFromU8(unzipSync(new Uint8Array(await blob.arrayBuffer()))['word/document.xml']!);
+
+/** A chapter with two scenes, a note page, an untitled chapter, a trashed scene and a post-it note. */
+async function salt() {
+  const ch = await store.createFolder(pid, null, 'The Crossing', 'chapter');
+  const a = await addScene(store, pid, ch, 'Dawn', 'The river *dropped* overnight.');
+  await addScene(store, pid, ch, 'Ford', 'Nobody spoke.');
+  const note = await store.createScene(pid, ch, 'Research', 'note');
+  await store.writeScene(pid, note, 'A note page.');
+  const ch2 = await store.createFolder(pid, null, 'Untitled chapter', 'chapter');
+  await addScene(store, pid, ch2, 'Bank', 'Mara climbed out.');
+  const gone = await addScene(store, pid, null, 'Cut', 'In the trash.');
+  await store.trash(pid, gone);
+  await store.addNoteEvent(pid, {
+    id: 'postit000001',
+    kind: 'note',
+    note: 'postit000001',
+    target: { kind: 'scene', id: a },
+    on: 'Dawn',
+    text: 'A post-it note.',
+    source: 'writer',
+    at: '2026-12-07T10:00:00.000Z',
+  } as never);
+  return { ch, ch2, a };
+}
+
+async function openMenu() {
+  const user = userEvent.setup();
+  openApp(bookHref(pid));
+  const button = await screen.findByRole('button', { name: 'Export' });
+  await user.click(button);
+  return { user, button };
+}
+
+async function openDialog(item: 'Word document (.docx)' | 'Markdown (.md)') {
+  const { user, button } = await openMenu();
+  await user.click(screen.getByRole('menuitem', { name: item }));
+  const dialog = await screen.findByRole('dialog', { name: item === 'Markdown (.md)' ? 'Export as Markdown' : 'Export as a Word document' });
+  return { user, button, dialog };
+}
+
+describe('the novel’s Export menu (G6)', () => {
+  it('is a menu button with exactly Word document, Markdown and Book as a zip file; there is no Export book', async () => {
+    const { button } = await openMenu();
+    expect(screen.queryByRole('button', { name: 'Export book' })).toBeNull();
+    expect(button).toHaveAttribute('aria-haspopup', 'menu');
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('menu', { name: 'Export' })).toBeInTheDocument();
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Word document (.docx)', 'Markdown (.md)', 'Book as a zip file']);
+  });
+
+  it('works from the keyboard: Enter opens on the first item, arrows move, Escape closes and returns focus', async () => {
+    const user = userEvent.setup();
+    openApp(bookHref(pid));
+    const button = await screen.findByRole('button', { name: 'Export' });
+    button.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('menuitem', { name: 'Word document (.docx)' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('menuitem', { name: 'Markdown (.md)' })).toHaveFocus();
+    await user.keyboard('{End}');
+    expect(screen.getByRole('menuitem', { name: 'Book as a zip file' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('menuitem', { name: 'Word document (.docx)' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(button).toHaveFocus();
+  });
+
+  it('Book as a zip file downloads the zip at once, as Export book did', async () => {
+    await addScene(store, pid, null, 'One', 'Hello there.');
+    const { user } = await openMenu();
+    await user.click(screen.getByRole('menuitem', { name: 'Book as a zip file' }));
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    expect(downloads[0]!.name).toBe('The Salt Road.zip');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('the export dialog', () => {
+  it('Word: every string, in order; the whole book and each top-level folder; A4 and scene titles off by default', async () => {
+    await salt();
+    const { dialog } = await openDialog('Word document (.docx)');
+    const what = within(dialog).getByRole('combobox', { name: 'What to export' });
+    expect(within(what).getAllByRole('option').map((o) => o.textContent)).toEqual(['The whole book', 'The Crossing', 'Chapter 2']);
+    expect(what).toHaveValue('book');
+    expect(within(dialog).getByRole('checkbox', { name: 'Include scene titles' })).not.toBeChecked();
+    const paper = within(dialog).getByRole('group', { name: 'Paper size' });
+    expect(within(paper).getAllByRole('radio').map((r) => r.closest('label')!.textContent)).toEqual(['A4', 'US Letter']);
+    expect(within(paper).getByRole('radio', { name: 'A4' })).toBeChecked();
+    expect(within(dialog).getByRole('textbox', { name: 'Author' })).toHaveValue('');
+    expect(dialog).toHaveTextContent('For sending to someone to read. Note pages, notes, the story bible and the trash are left out.');
+    expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(['Export', 'Cancel']);
+    expect(what).toHaveFocus();
+  });
+
+  it('Markdown: no paper size and no author', async () => {
+    await salt();
+    const { dialog } = await openDialog('Markdown (.md)');
+    expect(within(dialog).getByRole('combobox', { name: 'What to export' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('checkbox', { name: 'Include scene titles' })).toBeInTheDocument();
+    expect(within(dialog).queryByRole('group', { name: 'Paper size' })).toBeNull();
+    expect(within(dialog).queryByRole('textbox', { name: 'Author' })).toBeNull();
+  });
+
+  it('keeps focus inside, and Cancel or Escape close it with focus back on Export; nothing is downloaded', async () => {
+    await salt();
+    const { user, button, dialog } = await openDialog('Markdown (.md)');
+    const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+    cancel.focus();
+    await user.tab();
+    expect(within(dialog).getByRole('combobox', { name: 'What to export' })).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(cancel).toHaveFocus();
+    await user.click(cancel);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(button).toHaveFocus();
+    await user.click(button);
+    await user.click(screen.getByRole('menuitem', { name: 'Word document (.docx)' }));
+    await screen.findByRole('dialog');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(button).toHaveFocus();
+    expect(downloads).toHaveLength(0);
+  });
+
+  it('Word export: <title>.docx with the book’s text in binder order; never the note page, the trash or the post-it note', async () => {
+    await salt();
+    const { user, button, dialog } = await openDialog('Word document (.docx)');
+    await user.type(within(dialog).getByRole('textbox', { name: 'Author' }), 'A. Writer');
+    await user.click(within(dialog).getByRole('button', { name: 'Export' }));
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    expect(downloads[0]!.name).toBe('The Salt Road.docx');
+    expect(downloads[0]!.blob.type).toBe('application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    const xml = await documentXml(downloads[0]!.blob);
+    const at = ['The Salt Road', 'A. Writer', 'The Crossing', 'The river ', 'dropped', 'Nobody spoke.', 'Chapter 2', 'Mara climbed out.'].map((t) => xml.indexOf(`>${t}<`));
+    expect(at.every((i) => i > 0)).toBe(true);
+    expect([...at].sort((x, y) => x - y)).toEqual(at);
+    for (const absent of ['A note page.', 'In the trash.', 'A post-it note.', 'Research']) expect(xml).not.toContain(absent);
+    expect(screen.getByText('Exported 9 words to The Salt Road.docx.')).toHaveAttribute('role', 'status');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(button).toHaveFocus();
+  });
+
+  it('Markdown export: <title>.md, exactly the stored scene text, headings and breaks', async () => {
+    await salt();
+    const { user, dialog } = await openDialog('Markdown (.md)');
+    await user.click(within(dialog).getByRole('button', { name: 'Export' }));
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    expect(downloads[0]!.name).toBe('The Salt Road.md');
+    expect(downloads[0]!.blob.type).toBe('text/markdown;charset=utf-8');
+    expect(await text(downloads[0]!.blob)).toBe('# The Crossing\n\nThe river *dropped* overnight.\n\n***\n\nNobody spoke.\n\n# Chapter 2\n\nMara climbed out.\n');
+    expect(await screen.findByText('Exported 9 words to The Salt Road.md.')).toBeVisible();
+  });
+
+  it('one chapter, with scene titles: "<title> - <chapter>" and only that chapter', async () => {
+    const { ch } = await salt();
+    const { user, dialog } = await openDialog('Markdown (.md)');
+    await user.selectOptions(within(dialog).getByRole('combobox', { name: 'What to export' }), ch);
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Include scene titles' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Export' }));
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    expect(downloads[0]!.name).toBe('The Salt Road - The Crossing.md');
+    expect(await text(downloads[0]!.blob)).toBe('# The Crossing\n\n## Dawn\n\nThe river *dropped* overnight.\n\n## Ford\n\nNobody spoke.\n');
+    expect(await screen.findByText('Exported 6 words to The Salt Road - The Crossing.md.')).toBeVisible();
+  });
+
+  it('1 word is singular', async () => {
+    await addScene(store, pid, null, 'One', 'Hello.');
+    const { user, dialog } = await openDialog('Markdown (.md)');
+    await user.click(within(dialog).getByRole('button', { name: 'Export' }));
+    expect(await screen.findByText('Exported 1 word to The Salt Road.md.')).toBeVisible();
+  });
+
+  it('remembers the choices per book on this device only: not in settings, not in the book', async () => {
+    const { ch } = await salt();
+    const settingsBefore = JSON.stringify(await loadSettings());
+    const manifestBefore = JSON.stringify(await store.loadManifest(pid));
+    const { user, dialog } = await openDialog('Word document (.docx)');
+    await user.selectOptions(within(dialog).getByRole('combobox', { name: 'What to export' }), ch);
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Include scene titles' }));
+    await user.click(within(dialog).getByRole('radio', { name: 'US Letter' }));
+    await user.type(within(dialog).getByRole('textbox', { name: 'Author' }), 'A. Writer');
+    await user.click(within(dialog).getByRole('button', { name: 'Export' }));
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    expect(JSON.parse(localStorage.getItem(`${EXPORT_CHOICES_KEY_PREFIX}${pid}`)!)).toEqual({ what: ch, sceneTitles: true, paper: 'letter', author: 'A. Writer' });
+    expect(JSON.stringify(await loadSettings())).toBe(settingsBefore);
+    expect(JSON.stringify(await store.loadManifest(pid))).toBe(manifestBefore);
+
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Word document (.docx)' }));
+    const again = await screen.findByRole('dialog');
+    expect(within(again).getByRole('combobox', { name: 'What to export' })).toHaveValue(ch);
+    expect(within(again).getByRole('checkbox', { name: 'Include scene titles' })).toBeChecked();
+    expect(within(again).getByRole('radio', { name: 'US Letter' })).toBeChecked();
+    expect(within(again).getByRole('textbox', { name: 'Author' })).toHaveValue('A. Writer');
+    cleanup();
+
+    pid = (await store.createProject('Another Book', 'novel')).id;
+    const other = await openDialog('Word document (.docx)');
+    expect(within(other.dialog).getByRole('checkbox', { name: 'Include scene titles' })).not.toBeChecked();
+    expect(within(other.dialog).getByRole('textbox', { name: 'Author' })).toHaveValue('');
+  });
+
+  it('a remembered chapter that is gone falls back to the whole book', async () => {
+    await salt();
+    localStorage.setItem(`${EXPORT_CHOICES_KEY_PREFIX}${pid}`, JSON.stringify({ what: 'gone', sceneTitles: false, paper: 'a4', author: '' }));
+    const { dialog } = await openDialog('Markdown (.md)');
+    expect(within(dialog).getByRole('combobox', { name: 'What to export' })).toHaveValue('book');
+  });
+
+  it('text typed less than 500 ms before exporting is in the file', async () => {
+    const id = await addScene(store, pid, null, 'One', 'Start.');
+    const user = userEvent.setup();
+    openApp(bookHref(pid, id));
+    const { editor } = await findEditor();
+    await user.click(await screen.findByRole('button', { name: 'Export' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Markdown (.md)' }));
+    const dialog = await screen.findByRole('dialog');
+    typeAtEnd(editor, ' Fresh words.');
+    expect(SAVE_DELAY_MS).toBe(500);
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Export' }));
+    });
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    expect(await text(downloads[0]!.blob)).toBe('Start. Fresh words.\n');
+  });
+
+  it('exporting changes nothing in the book: every stored row is identical afterwards, and no sync is asked for', async () => {
+    await salt();
+    const { user, dialog } = await openDialog('Word document (.docx)');
+    const dump = async () => {
+      const out: Record<string, unknown> = {};
+      for (const table of store.db.tables) out[table.name] = await table.toArray();
+      return JSON.stringify(out, (_k, v: unknown) => (v instanceof Uint8Array ? Array.from(v) : v));
+    };
+    const before = await dump();
+    await user.click(within(dialog).getByRole('button', { name: 'Export' }));
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Markdown (.md)' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Export' }));
+    await waitFor(() => expect(downloads).toHaveLength(2));
+    expect(await dump()).toBe(before);
+    expect(requestSync).not.toHaveBeenCalled();
+  });
+
+  it('an empty book, or one with only empty scenes: "There is nothing to export yet." and no file', async () => {
+    const { user, dialog } = await openDialog('Word document (.docx)');
+    await user.click(within(dialog).getByRole('button', { name: 'Export' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('There is nothing to export yet.');
+    expect(downloads).toHaveLength(0);
+    cleanup();
+    await store.createFolder(pid, null, 'Empty chapter', 'chapter');
+    await addScene(store, pid, null, 'Blank', '  \n\n');
+    openApp(bookHref(pid));
+    await screen.findByRole('link', { name: 'Blank' }); // the book has loaded
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Markdown (.md)' }));
+    const second = await screen.findByRole('dialog', { name: 'Export as Markdown' });
+    await user.click(within(second).getByRole('button', { name: 'Export' }));
+    expect(await within(second).findByRole('alert')).toHaveTextContent('There is nothing to export yet.');
+    expect(downloads).toHaveLength(0);
+  });
+
+  it('a failure says so plainly and keeps the dialog open; nothing is downloaded', async () => {
+    const { a } = await salt();
+    const read = store.readScene.bind(store);
+    vi.spyOn(store, 'readScene').mockImplementation((p, id) => (id === a ? Promise.reject(new Error('IndexedDB broke')) : read(p, id)));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { user, dialog } = await openDialog('Word document (.docx)');
+    await user.click(within(dialog).getByRole('button', { name: 'Export' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Could not export the Word document.');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Markdown (.md)' }));
+    const md = await screen.findByRole('dialog');
+    await user.click(within(md).getByRole('button', { name: 'Export' }));
+    expect(await within(md).findByRole('alert')).toHaveTextContent('Could not export the Markdown file.');
+    expect(downloads).toHaveLength(0);
+  });
+});

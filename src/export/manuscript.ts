@@ -32,8 +32,11 @@ export type Block =
   | { kind: 'heading'; depth: 1 | 2 | 3; text: string }
   | { kind: 'sceneTitle'; depth: 2 | 3; text: string }
   | { kind: 'break' }
-  /** `first`: the paragraph follows the title, a heading, a scene title or a break (or starts the export). */
-  | { kind: 'para'; runs: Inline[]; first: boolean };
+  /**
+   * `first`: the paragraph follows the title, a heading, a scene title or a break (or starts the export).
+   * `scene`: the id of the scene it comes from (the Markdown export prints that scene as stored).
+   */
+  | { kind: 'para'; runs: Inline[]; first: boolean; scene?: string };
 
 export interface ManuscriptInput {
   manifest: Manifest;
@@ -135,7 +138,7 @@ export function buildManuscript(input: ManuscriptInput, opts: ManuscriptOptions)
     const title = opts.sceneTitles ? s.meta.title.trim() : '';
     if (title) push({ kind: 'sceneTitle', depth: titleDepth, text: s.meta.title });
     else if (afterText) push({ kind: 'break' });
-    paragraphs.forEach((runs, i) => push({ kind: 'para', runs, first: i === 0 }));
+    paragraphs.forEach((runs, i) => push({ kind: 'para', runs, first: i === 0, scene: id }));
   };
 
   const walk = (nodes: BinderNode[], depth: number) => {
@@ -169,4 +172,16 @@ export function buildManuscript(input: ManuscriptInput, opts: ManuscriptOptions)
 /** The scene texts a manuscript holds, as plain text (for word counts and tests). */
 export function plainText(blocks: readonly Block[]): string[] {
   return blocks.flatMap((b) => (b.kind === 'para' ? [b.runs.map((r) => r.text).join('')] : []));
+}
+
+/**
+ * The parts of the book that can be exported on their own: the top-level folders (chapters, or acts
+ * and parts), by the heading the export gives them; folders of note pages only are left out.
+ */
+export function chapterChoices(input: Pick<ManuscriptInput, 'manifest' | 'index'>): { id: string; title: string }[] {
+  const notes = notePageIds(input.index as SceneIndexEntry[]);
+  const tree = input.manifest.binder;
+  return tree.flatMap((n) =>
+    n.type === 'folder' && !noteOnly(n, notes) ? [{ id: n.id, title: headingOf(tree, n, notes) ?? 'Untitled' }] : [],
+  );
 }

@@ -1127,10 +1127,18 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
   .line-type-group { display: none; }
 }
 
-/* A screenplay's Export menu */
+/* A book's Export menu (a screenplay's formats, or a novel's) */
 .export-menu { position: relative; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .export-menu-list { position: absolute; z-index: 6; left: 0; top: calc(100% + 4px); display: flex; flex-direction: column; gap: 4px; min-width: 190px; padding: 6px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-pop); font-weight: 500; }
 .export-menu-list button { justify-content: flex-start; white-space: normal; text-align: left; }
+
+/* A novel's Word and Markdown export dialog */
+.export-dialog { max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; }
+.export-paper { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.export-paper legend { flex: 1 1 100%; padding: 0; margin-bottom: 2px; font-size: var(--text-xs); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.export-paper label { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; font-weight: 500; cursor: pointer; }
+.export-paper input { flex: none; width: 18px; height: 18px; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); }
+.export-dialog .field-help:empty { display: none; }
 
 /* ---------- Post-it notes ---------- */
 /*

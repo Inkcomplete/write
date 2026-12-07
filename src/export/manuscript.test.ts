@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildManuscript, NotANovelError, plainText, type Block, type ManuscriptInput } from './manuscript';
+import { buildManuscript, chapterChoices, NotANovelError, plainText, type Block, type ManuscriptInput } from './manuscript';
 import { createManifest } from '../project/manifest';
 import type { BinderNode, FolderLevel, PageKind, SceneMeta } from '../project/types';
 
@@ -173,5 +173,34 @@ describe('buildManuscript', () => {
   it('refuses a screenplay (F8)', () => {
     const input = book([scene('a')], { a: 'INT. ROOM - DAY' });
     expect(() => buildManuscript({ ...input, manifest: { ...input.manifest, kind: 'screenplay' } }, { sceneTitles: false })).toThrow(NotANovelError);
+  });
+
+  it('each paragraph names the scene it comes from, so the Markdown export can print that scene as stored', () => {
+    const input = book([scene('top'), folder('c1', 'One', [scene('a'), scene('b')], 'chapter')], { top: 'T1.\n\nT2.', a: 'A1.', b: '' });
+    const paras = buildManuscript(input, { sceneTitles: true }).filter((b) => b.kind === 'para');
+    expect(paras.map((p) => p.scene)).toEqual(['top', 'top', 'a']);
+  });
+});
+
+describe('chapterChoices', () => {
+  it('lists the top-level folders by their heading, leaving out folders of note pages only', () => {
+    const input = book(
+      [
+        scene('top'),
+        folder('c1', 'The Crossing', [scene('a')], 'chapter'),
+        folder('n', 'Research', [scene('n1')], 'chapter'),
+        folder('c2', 'Untitled chapter', [folder('s', 'Inside', [scene('b')], 'section')], 'chapter'),
+        folder('p1', 'Part Two', [], 'part'),
+        folder('f', '', [scene('c')]),
+      ],
+      { top: 'x', a: 'a', n1: 'note', b: 'b', c: 'c' },
+      { pages: { n1: 'note' } },
+    );
+    expect(chapterChoices(input)).toEqual([
+      { id: 'c1', title: 'The Crossing' },
+      { id: 'c2', title: 'Chapter 2' },
+      { id: 'p1', title: 'Part Two' },
+      { id: 'f', title: 'Untitled' },
+    ]);
   });
 });

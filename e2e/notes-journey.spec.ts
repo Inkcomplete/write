@@ -101,7 +101,8 @@ test('a zip carries the notes: export, open the zip as a new book, the note, its
   await savedHere(page);
 
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Export book' }).click();
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Book as a zip file' }).click();
   const file = test.info().outputPath('book.zip');
   await (await download).saveAs(file);
   expect((await readFile(file)).length).toBeGreaterThan(0);

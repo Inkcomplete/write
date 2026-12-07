@@ -1,4 +1,4 @@
-// A screenplay's Export menu (Task 6, preflight F25): PDF and Book as a zip file; novels keep Export book.
+// A screenplay's Export menu (Task 6, preflight F25): PDF and Book as a zip file. A novel's menu offers its own formats (step 6, G6).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -56,7 +56,7 @@ async function screenplay(title = 'Harbour Lights') {
 }
 
 describe('Export in a screenplay', () => {
-  it('is a menu button with exactly PDF, Final Draft, Fountain and Book as a zip file; a novel keeps Export book', async () => {
+  it('is a menu button with exactly PDF, Final Draft, Fountain and Book as a zip file; a novel’s menu offers none of the screenplay formats', async () => {
     const user = userEvent.setup();
     const { pid } = await screenplay();
     openApp(bookHref(pid));
@@ -71,8 +71,8 @@ describe('Export in a screenplay', () => {
     cleanup();
     const novel = (await store.createProject('The Salt Road', 'novel')).id;
     openApp(bookHref(novel));
-    expect(await screen.findByRole('button', { name: 'Export book' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Export' })).toBeNull();
+    await user.click(await screen.findByRole('button', { name: 'Export' }));
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Word document (.docx)', 'Markdown (.md)', 'Book as a zip file']);
   });
 
   it('works from the keyboard: Enter opens with focus on PDF, arrows move, Escape closes and returns focus', async () => {
