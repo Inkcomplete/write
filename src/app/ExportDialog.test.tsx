@@ -413,8 +413,10 @@ describe('pictures in the Word and Markdown exports (step 7, F8, F27, G8)', () =
     await waitFor(() => expect(downloads).toHaveLength(1));
     expect(downloads[0]!.name).toBe('The Salt Road.docx');
     const zip = await files(downloads[0]!.blob);
-    expect(Object.keys(zip).filter((n) => n.startsWith('word/media/')).sort()).toEqual([`word/media/${cover.id}.jpg`, `word/media/${heron.id}.jpg`, `word/media/${map.id}.png`].sort());
-    expect([...zip[`word/media/${map.id}.png`]!]).toEqual([...PNG]);
+    // In document order: the cover, the heron, the map; no picture id in a part name.
+    expect(Object.keys(zip).filter((n) => n.startsWith('word/media/'))).toEqual(['word/media/image1.jpg', 'word/media/image2.jpg', 'word/media/image3.png']);
+    expect([...zip['word/media/image3.png']!]).toEqual([...PNG]);
+    for (const id of [cover.id, heron.id, map.id]) expect(Object.keys(zip).join(' ')).not.toContain(id);
     const xml = strFromU8(zip['word/document.xml']!);
     expect([...xml.matchAll(/descr="([^"]*)"/g)].map((m) => m[1])).toEqual(['A ship in fog', 'A ship in fog', 'A heron', 'A heron', 'The ford', 'The ford']);
     expect(xml).not.toContain('The list’s heron');
@@ -424,12 +426,13 @@ describe('pictures in the Word and Markdown exports (step 7, F8, F27, G8)', () =
   });
 
   it('"Include the cover" unticked: no cover; the choice is remembered on this device; it is not offered for one chapter or Markdown', async () => {
-    const { cover, ch } = await pictured();
+    const { ch } = await pictured();
     const { user, dialog } = await openDialog('Word document (.docx)');
     await user.click(within(dialog).getByRole('checkbox', { name: 'Include the cover' }));
     await user.click(within(dialog).getByRole('button', { name: 'Export' }));
     await waitFor(() => expect(downloads).toHaveLength(1));
-    expect(Object.keys(await files(downloads[0]!.blob))).not.toContain(`word/media/${cover.id}.jpg`);
+    expect(Object.keys(await files(downloads[0]!.blob)).filter((n) => n.startsWith('word/media/'))).toEqual(['word/media/image1.jpg', 'word/media/image2.png']);
+    expect(strFromU8((await files(downloads[0]!.blob))['word/document.xml']!)).not.toContain('A ship in fog');
     expect(JSON.parse(localStorage.getItem(`${EXPORT_CHOICES_KEY_PREFIX}${pid}`)!)).toMatchObject({ cover: false });
     await user.click(screen.getByRole('button', { name: 'Export' }));
     await user.click(screen.getByRole('menuitem', { name: 'Word document (.docx)' }));
@@ -480,7 +483,7 @@ describe('pictures in the Word and Markdown exports (step 7, F8, F27, G8)', () =
     const { user, dialog } = await openDialog('Word document (.docx)');
     await user.click(within(dialog).getByRole('button', { name: 'Export' }));
     await waitFor(() => expect(downloads).toHaveLength(1));
-    expect(Object.keys(await files(downloads[0]!.blob)).filter((n) => n.startsWith('word/media/'))).toEqual([`word/media/${here.id}.jpg`]);
+    expect(Object.keys(await files(downloads[0]!.blob)).filter((n) => n.startsWith('word/media/'))).toEqual(['word/media/image1.jpg']);
     expect(
       await screen.findByText('Exported 2 words to The Salt Road.docx. 2 pictures not on this device yet were left out. 1 picture not in the book was left out.'),
     ).toHaveAttribute('role', 'status');

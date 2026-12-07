@@ -45,7 +45,7 @@ describe('pictures in every time zone (step 7)', () => {
       const files = ZONES.map((zone) => {
         process.env.TZ = zone;
         const bytes = build();
-        expect([...unzipSync(bytes)[path.replace('images/', name === 'word' ? 'word/media/' : 'images/')]!]).toEqual([...JPG]);
+        expect([...unzipSync(bytes)[name === 'word' ? 'word/media/image1.jpg' : path]!]).toEqual([...JPG]);
         return Array.from(bytes).join(',');
       });
       for (const f of files) expect(f).toBe(files[0]);

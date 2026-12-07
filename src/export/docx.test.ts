@@ -401,14 +401,22 @@ describe('pictures in the Word document (F27)', () => {
     return out;
   }
 
-  it('each picture once in word/media/, by id; every XML part well formed; the bytes exactly as stored, not compressed again', () => {
+  it('each picture once in word/media/, named image1, image2… in document order (no picture id); every XML part well formed; the bytes exactly as stored, not compressed again', () => {
     const files = unzip(bytes);
-    expect(Object.keys(files)).toEqual([...DOCX_PARTS, `word/media/${X}.jpg`, `word/media/${Y}.png`]);
+    expect(Object.keys(files)).toEqual([...DOCX_PARTS, 'word/media/image1.png', 'word/media/image2.jpg']);
     for (const name of DOCX_PARTS) parse(strFromU8(files[name]!));
-    expect([...files[`word/media/${X}.jpg`]!]).toEqual([...JPG]);
-    expect([...files[`word/media/${Y}.png`]!]).toEqual([...PNG]);
+    expect([...files['word/media/image1.png']!]).toEqual([...PNG]);
+    expect([...files['word/media/image2.jpg']!]).toEqual([...JPG]);
     const m = methods(bytes);
-    expect([m[`word/media/${X}.jpg`], m[`word/media/${Y}.png`], m['word/document.xml']]).toEqual([0, 0, 8]);
+    expect([m['word/media/image2.jpg'], m['word/media/image1.png'], m['word/document.xml']]).toEqual([0, 0, 8]);
+    for (const name of Object.keys(files)) {
+      expect(name).not.toContain(X);
+      expect(name).not.toContain(Y);
+    }
+    for (const name of ['word/_rels/document.xml.rels', '[Content_Types].xml']) {
+      expect(part(bytes, name)).not.toContain(X);
+      expect(part(bytes, name)).not.toContain(Y);
+    }
   });
 
   it('a content type for each extension used, one image relationship per picture, and every drawing names one', () => {
@@ -420,11 +428,11 @@ describe('pictures in the Word document (F27)', () => {
       ['rId1', 'styles', 'styles.xml'],
       ['rId2', 'settings', 'settings.xml'],
       ['rId3', 'header', 'header1.xml'],
-      ['rId4', 'image', `media/${X}.jpg`],
-      ['rId5', 'image', `media/${Y}.png`],
+      ['rId4', 'image', 'media/image1.png'],
+      ['rId5', 'image', 'media/image2.jpg'],
     ]);
     const embeds = Array.from(parse(docXml()).getElementsByTagNameNS(A, 'blip')).map((b) => b.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed'));
-    expect(embeds).toEqual(['rId5', 'rId4', 'rId5']);
+    expect(embeds).toEqual(['rId4', 'rId5', 'rId4']);
     const onlyJpg = buildDocx([picture(X, 'jpg', 'x')], { paper: 'a4', title: 'x', pictures });
     expect(part(onlyJpg, '[Content_Types].xml')).not.toContain('Extension="png"');
   });
@@ -472,7 +480,7 @@ describe('pictures in the Word document (F27)', () => {
 
   it('a picture whose bytes are not given is left out: no drawing, no part, no relationship', () => {
     const some = buildDocx(blocks, { paper: 'a4', title: 'x', pictures: new Map([[`images/${X}.jpg`, pictures.get(`images/${X}.jpg`)!]]) });
-    expect(Object.keys(unzip(some))).toEqual([...DOCX_PARTS, `word/media/${X}.jpg`]);
+    expect(Object.keys(unzip(some))).toEqual([...DOCX_PARTS, 'word/media/image1.jpg']);
     expect(drawings(some)).toHaveLength(1);
     expect(part(some, 'word/_rels/document.xml.rels')).not.toContain(Y);
     expect(part(some, '[Content_Types].xml')).not.toContain('Extension="png"');
@@ -482,7 +490,9 @@ describe('pictures in the Word document (F27)', () => {
 
   it('the cover: the first page, a section of its own before the title page; page numbers start at the title page', () => {
     const withCover = buildDocx(blocks, { paper: 'a4', title: 'The Salt Road', pictures, cover: { path: `images/${C}.jpg`, bytes: JPG, width: 1600, height: 2400, description: 'A ship in fog' } });
-    expect(Object.keys(unzip(withCover))).toEqual([...DOCX_PARTS, `word/media/${X}.jpg`, `word/media/${C}.jpg`, `word/media/${Y}.png`]);
+    // The cover comes first in the document, so it is image1.
+    expect(Object.keys(unzip(withCover))).toEqual([...DOCX_PARTS, 'word/media/image1.jpg', 'word/media/image2.png', 'word/media/image3.jpg']);
+    expect([...unzip(withCover)['word/media/image1.jpg']!]).toEqual([...JPG]);
     const ps = paragraphs(withCover);
     expect(ps[0]!.text).toBe('');
     expect(ps[0]!.pPr).toMatch(/<w:sectPr[ >].*<w:vAlign w:val="center"\/>.*<\/w:sectPr>/);

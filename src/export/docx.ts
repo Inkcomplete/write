@@ -9,10 +9,11 @@
 // first paragraph after a heading or a break; page numbers in the header from page 2. A4 or US
 // Letter.
 //
-// Pictures (step 7, F27): each picture used is one part, `word/media/<id>.<ext>`, in id order, with
-// one image relationship and a content type for its extension (only those used); each use is an
-// inline drawing in a centred paragraph, scaled down to the text width and height (never
-// enlarged), with the line's description as alt text and its caption as a centred paragraph below.
+// Pictures (step 7, F27): each picture used is one part, `word/media/image<n>.<ext>`, numbered in
+// document order (no picture id in the file), with one image relationship and a content type for
+// its extension (only those used); each use is an inline drawing in a centred paragraph, scaled
+// down to the text width and height (never enlarged), with the line's description as alt text and
+// its caption as a centred paragraph below.
 // The optional cover is the first page, a section of its own, before the title page; page numbers
 // then start at the title page. Picture bytes go in as stored, not compressed again. A book without
 // pictures and without a cover gives exactly the bytes it gave before step 7.
@@ -118,7 +119,10 @@ interface Media {
   rel: Map<string, { rId: string; part: string; ext: 'jpg' | 'png'; picture: DocxPicture }>;
 }
 
-/** The pictures used (blocks and cover) whose bytes are given, in path order, numbered from rId4. */
+/**
+ * The pictures used (blocks and cover) whose bytes are given, in document order (the cover first),
+ * numbered from rId4 and named `word/media/image<n>.<ext>`: no picture id reaches the file.
+ */
 function mediaOf(blocks: readonly Block[], opts: DocxOptions): Media {
   const used = new Map<string, DocxPicture>();
   if (opts.cover) used.set(opts.cover.path, opts.cover);
@@ -126,12 +130,12 @@ function mediaOf(blocks: readonly Block[], opts: DocxOptions): Media {
     if (b.kind !== 'picture') continue;
     const path = picturePath(b.id, b.ext);
     const picture = opts.pictures?.get(path);
-    if (picture) used.set(path, picture);
+    if (picture && !used.has(path)) used.set(path, picture);
   }
   const rel: Media['rel'] = new Map();
-  [...used.keys()].sort().forEach((path, i) => {
+  [...used].forEach(([path, picture], i) => {
     const ext = path.endsWith('.png') ? 'png' : 'jpg';
-    rel.set(path, { rId: `rId${4 + i}`, part: `word/media/${path.slice(path.indexOf('/') + 1)}`, ext, picture: used.get(path)! });
+    rel.set(path, { rId: `rId${4 + i}`, part: `word/media/image${i + 1}.${ext}`, ext, picture });
   });
   return { rel };
 }
