@@ -237,12 +237,12 @@ describe('importScenes', () => {
   it('a failed write puts the scenes made so far in the trash; if that fails too, it says some may be left (review 7B-M6)', async () => {
     const store = await freshStore();
     const pid = (await store.createProject('Film', 'screenplay')).id;
-    const write = store.writeScene.bind(store);
+    const create = store.createScene.bind(store);
     let n = 0;
-    store.writeScene = (async (...args: Parameters<typeof store.writeScene>) => {
+    store.createScene = (async (...args: Parameters<typeof store.createScene>) => {
       if (++n === 2) throw new Error('disk full');
-      return write(...args);
-    }) as typeof store.writeScene;
+      return create(...args);
+    }) as typeof store.createScene;
     await expect(importScenes(store, pid, { scenes: ['INT. A - DAY\n', 'INT. B - DAY\n'], author: null })).rejects.toThrow('disk full');
     expect((await store.loadManifest(pid)).binder).toHaveLength(0);
     n = 0;

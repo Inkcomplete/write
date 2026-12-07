@@ -2,8 +2,10 @@ import type { Table } from 'dexie';
 import { InkDb } from './db';
 import type { FileRow, ProviderId, SceneIndexRow } from './db';
 import { pictureDigest, PicturesDb, type PictureRow } from './picturesDb';
-import { History } from '../history/history';
-import { HistoryDb } from '../history/historyDb';
+import { History, isQuotaError } from '../history/history';
+import { HistoryDb, type KeepReason } from '../history/historyDb';
+import { raiseHistoryNotice } from '../history/notice';
+import { ASSISTANT_GAP_MS, MANIFEST_GAP_MS, shouldKeepWhileWriting } from '../history/policy';
 import { MAX_PICTURE_BYTES, PictureTooLargeError } from '../storage/types';
 import { pictureExtOfBytes, pictureText, usesPicture } from '../project/pictures';
 import {
@@ -220,6 +222,18 @@ const sceneIdOf = (path: string): string | null => {
 const kindOf = (path: string | null, text: string): 'scene' | 'bible' =>
   path && isBiblePath(path) ? 'bible' : path && isManuscriptPath(path) ? 'scene' : isBibleText(text) ? 'bible' : 'scene';
 
+/** The title a file's version is listed under: the scene's or entry's own, the book's for project.json. */
+function titleOfFile(path: string, text: string): string {
+  try {
+    if (path === MANIFEST_PATH) return parseManifest(text).title;
+    if (kindOf(path, text) === 'bible') return parseBibleFile(text).meta.title;
+    const { meta, body } = parseSceneFile(text);
+    return parsePath(path)?.ext === 'fountain' && scenePage(meta) !== 'note' ? scriptSceneTitle(body, meta.title) : meta.title;
+  } catch {
+    return '';
+  }
+}
+
 /** Whether trash file text `kept` already holds `text`: the same words, and for an entry its fields too. */
 function sameTrashText(kept: string, text: string): boolean {
   if (!isBibleText(text)) return parseSceneFile(kept).body === parseSceneFile(text).body;
@@ -266,6 +280,25 @@ function withoutLabel(f: FolderNode, id: string): FolderNode {
   }
   return next;
 }
+
+/**
+ * How a write of the writer's text keeps the stored text first (step 8, constraint 1). With no
+ * `keep`, the writing rule: a version when the body changes and none of the item was kept in the
+ * last ten minutes (F2). `assistant` (Claude's change): whatever the ten minutes say, but at most
+ * one such version of the item a minute (F11). `restore` and `replace`: always.
+ */
+export interface WriteOptions {
+  keep?: Extract<KeepReason, 'assistant' | 'restore' | 'replace'>;
+}
+
+/**
+ * How often a write looks again when the row moved on between keeping and writing (F1). After
+ * that it writes all the same: history never stands between the writer and the save.
+ */
+const KEEP_TRIES = 4;
+
+/** The words of a scene, note page or entry file: what "keep before you replace" is about. */
+const bodyOf = (text: string): string => parseSceneFile(text).body;
 
 export class ProjectStore {
   readonly db: InkDb;
@@ -726,7 +759,8 @@ export class ProjectStore {
     });
   }
 
-  async createScene(projectId: string, parentId: string | null, title: string, page: PageKind = 'text'): Promise<SceneMeta> {
+  /** A new scene at the end of `parentId`; `body` is its text from the start (an import: nothing is replaced, so nothing is kept). */
+  async createScene(projectId: string, parentId: string | null, title: string, page: PageKind = 'text', body = ''): Promise<SceneMeta> {
     const meta: SceneMeta = {
       id: newId(),
       title,
@@ -742,7 +776,7 @@ export class ProjectStore {
     };
     await this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
       const m = await this.loadManifest(projectId);
-      await this.putFile(projectId, scenePath(m.kind, meta.id), serializeSceneFile(meta, ''));
+      await this.putFile(projectId, scenePath(m.kind, meta.id), serializeSceneFile(meta, body));
       await this.putManifest(projectId, this.appendNode(m, parentId, { id: meta.id, type: 'scene' }));
     });
     return meta;
@@ -779,16 +813,146 @@ export class ProjectStore {
     return { ...parsed, ext: parsePath(row.path)!.ext };
   }
 
-  async writeScene(projectId: string, meta: SceneMeta, body: string): Promise<void> {
+  /**
+   * Writes the scene's card and text. Refuses (NotFoundError) to resurrect a trashed scene or to
+   * write into a deleted project. When the text changes, the stored text is kept as a version
+   * first, by the rule `options.keep` names (WriteOptions).
+   */
+  async writeScene(projectId: string, meta: SceneMeta, body: string, options: WriteOptions = {}): Promise<void> {
     const stamped = { ...meta, updated: now() };
-    await this.tx('rw', [this.db.projects, this.db.files, this.db.sceneIndex], async () => {
-      // Refuse to resurrect a trashed scene or write into a deleted project.
-      if (!(await this.db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
-      const row = await this.sceneRow(projectId, meta.id);
-      if (!row) throw new NotFoundError(`Scene ${meta.id} not found`);
-      await this.putFile(projectId, row.path, serializeSceneFile(stamped, body));
-      await this.db.projects.update(projectId, { updated: stamped.updated });
-    });
+    const text = serializeSceneFile(stamped, body);
+    await this.writeKept(projectId, () => this.sceneRow(projectId, meta.id), () => ({ text, body, updated: stamped.updated }), options.keep, `Scene ${meta.id} not found`);
+  }
+
+  /**
+   * The one way the writer's text is written over a stored text (step 8, constraint 1, F1): the
+   * stored text is kept first when the rule asks for it, and the write then goes ahead only if the
+   * row is still the one that was looked at; otherwise it looks, keeps and tries again.
+   * `find` reads the files table only; `next` gives the file to write over the row found.
+   * NotFoundError (`missing`) when the file or the book is gone. When the browser refuses the
+   * write for lack of space, the book's history gives up half once and the write is tried once more
+   * (F23: current text wins over old versions).
+   */
+  private async writeKept(
+    projectId: string,
+    find: () => Promise<FileRow | undefined>,
+    next: (row: FileRow) => { text: string; body: string; updated: string },
+    keep: WriteOptions['keep'],
+    missing: string,
+  ): Promise<void> {
+    const { db } = this;
+    const write = async (): Promise<void> => {
+      for (let tries = 1; ; tries++) {
+        const seen = await find();
+        if (seen) await this.keepBeforeWrite(projectId, seen, next(seen).body, keep);
+        const written = await this.tx('rw', [db.projects, db.files, db.sceneIndex], async () => {
+          if (!(await db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
+          const row = await find();
+          if (!row) throw new NotFoundError(missing);
+          if (tries < KEEP_TRIES && (row.path !== seen?.path || row.localRev !== seen.localRev)) return false;
+          const file = next(row);
+          await this.putFile(projectId, row.path, file.text);
+          await db.projects.update(projectId, { updated: file.updated });
+          return true;
+        });
+        if (written) return;
+      }
+    };
+    try {
+      await write();
+    } catch (e) {
+      if (!isQuotaError(e)) throw e;
+      console.error(e);
+      let removed = 0;
+      try {
+        removed = (await this.history.thin(projectId, new Date(), { refused: true })).removed;
+      } catch (thinning) {
+        console.error(thinning);
+      }
+      if (removed > 0) raiseHistoryNotice('thinned');
+      await write();
+    }
+  }
+
+  /** Keeps `row`'s text before the writer's write replaces its body with `nextBody`, when the rule asks for it. Never throws. */
+  private async keepBeforeWrite(projectId: string, row: FileRow, nextBody: string, reason: WriteOptions['keep']): Promise<void> {
+    if (bodyOf(row.text) === nextBody) return; // a card change: nothing is replaced
+    const itemId = parsePath(row.path)?.id;
+    if (!itemId) return;
+    const at = new Date();
+    try {
+      if (reason === undefined) {
+        const last = await this.history.lastKept(projectId, itemId, at);
+        if (last && !shouldKeepWhileWriting(last.keptAt, at)) return;
+      } else if (reason === 'assistant') {
+        const last = await this.history.lastKept(projectId, itemId, at);
+        if (last?.version.reason === 'assistant' && !shouldKeepWhileWriting(last.keptAt, at, ASSISTANT_GAP_MS)) return;
+      }
+    } catch (e) {
+      console.error(e); // the history database is out of reach: `keep` says so, and the write goes ahead
+    }
+    await this.keepText(projectId, row, reason ?? 'writing', at);
+  }
+
+  /** Keeps a file's text as a version. Never throws; a file with no history (notes, pictures) keeps nothing. */
+  private async keepText(projectId: string, row: { path: string; text: string }, reason: KeepReason, at: Date = new Date()): Promise<void> {
+    try {
+      await this.history.keep(projectId, row.path, row.text, reason, titleOfFile(row.path, row.text), at);
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  /**
+   * Keeps project.json as a version before a pull, a merge or an import changes it, at most once
+   * an hour (F24). Never throws.
+   */
+  async keepManifest(projectId: string, reason: Extract<KeepReason, 'pull' | 'import'>): Promise<void> {
+    try {
+      const row = await this.db.files.get([projectId, MANIFEST_PATH]);
+      if (!row) return;
+      const at = new Date();
+      const last = await this.history.lastKept(projectId, MANIFEST_PATH, at);
+      if (last && !shouldKeepWhileWriting(last.keptAt, at, MANIFEST_GAP_MS)) return;
+      await this.keepText(projectId, row, reason, at);
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  /**
+   * Brings back the text of an earlier version of a scene, note page or entry that is in the book
+   * (F14): the version's text under the card as it is now (title, synopsis, labels, status stay).
+   * The current text is kept as a version first (`restore`), whatever the ten minutes say.
+   * Resolves which file it was and whether its text changed; null, changing nothing, when the
+   * version is gone, is another book's or project.json's, or its item is not in the book (it is in
+   * the trash, or gone). The caller flushes unsaved edits first and reloads the editor (F16).
+   */
+  async restoreVersion(projectId: string, versionId: string): Promise<{ kind: 'scene' | 'bible'; id: string; changed: boolean } | null> {
+    const got = await this.history.readVersion(versionId);
+    if (!got || got.version.projectId !== projectId) return null;
+    const id = got.version.itemId;
+    const body = bodyOf(got.text);
+    const scene = await this.sceneRow(projectId, id);
+    const entry = scene ? undefined : parsePath(biblePath(id))?.id === id ? await this.db.files.get([projectId, biblePath(id)]) : undefined;
+    const row = scene ?? entry;
+    if (!row) return null;
+    const kind = scene ? 'scene' : 'bible';
+    if (bodyOf(row.text) === body) return { kind, id, changed: false };
+    const updated = now();
+    const next = (current: FileRow) => {
+      if (kind === 'bible') return { text: serializeBibleFile({ ...parseBibleFile(current.text).meta, id, updated }, body), body, updated };
+      const { meta } = parseSceneFile(current.text);
+      return { text: serializeSceneFile({ ...meta, id: meta.id || id, updated }, body), body, updated };
+    };
+    const find = kind === 'scene' ? () => this.sceneRow(projectId, id) : () => this.db.files.get([projectId, biblePath(id)]);
+    try {
+      await this.writeKept(projectId, find, next, 'restore', `${id} not found`);
+    } catch (e) {
+      if (e instanceof NotFoundError) return null;
+      throw e;
+    }
+    return { kind, id, changed: true };
   }
 
   /**
@@ -863,16 +1027,11 @@ export class ProjectStore {
   }
 
   /** Refuses a missing entry (trashed, or removed by sync), so a late autosave cannot bring it back. */
-  async writeBibleEntry(projectId: string, meta: BibleMeta, body: string): Promise<void> {
+  async writeBibleEntry(projectId: string, meta: BibleMeta, body: string, options: WriteOptions = {}): Promise<void> {
     const stamped = { ...meta, updated: now() };
-    await this.tx('rw', [this.db.projects, this.db.files], async () => {
-      if (!(await this.db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
-      if (!(await this.db.files.get([projectId, biblePath(meta.id)]))) {
-        throw new NotFoundError(`Bible entry ${meta.id} not found`);
-      }
-      await this.putFile(projectId, biblePath(meta.id), serializeBibleFile(stamped, body));
-      await this.db.projects.update(projectId, { updated: stamped.updated });
-    });
+    const text = serializeBibleFile(stamped, body);
+    const find = () => this.db.files.get([projectId, biblePath(meta.id)]);
+    await this.writeKept(projectId, find, () => ({ text, body, updated: stamped.updated }), options.keep, `Bible entry ${meta.id} not found`);
   }
 
   /** Every entry, computed from the files: grouped by type in BIBLE_TYPES order, then by title. */
@@ -1499,6 +1658,8 @@ export class ProjectStore {
     expectedLocalRev: number,
     remote: { text: string; remoteRev: string },
   ): Promise<boolean> {
+    // The list as it is before the merge is kept first, at most once an hour (F24).
+    if ((await this.db.files.get([projectId, MANIFEST_PATH]))?.localRev === expectedLocalRev) await this.keepManifest(projectId, 'pull');
     return this.tx('rw', [this.db.projects, this.db.files], async () => {
       const row = await this.db.files.get([projectId, MANIFEST_PATH]);
       if (row?.localRev !== expectedLocalRev) return false;
@@ -1632,6 +1793,14 @@ export class ProjectStore {
    */
   async applyPull(projectId: string, path: string, text: string, remoteRev: string, expectedLocalRev: number | null): Promise<boolean> {
     const { db } = this;
+    // Keep before you replace (constraint 1): the clean text the pull writes over is kept first.
+    // The write below goes ahead only over the row that was kept (`expectedLocalRev`).
+    const seen = expectedLocalRev === null ? undefined : await db.files.get([projectId, path]);
+    if (seen && !seen.dirty && seen.localRev === expectedLocalRev) {
+      if (path === MANIFEST_PATH) {
+        if (seen.text !== text) await this.keepManifest(projectId, 'pull');
+      } else if (bodyOf(seen.text) !== bodyOf(text)) await this.keepText(projectId, seen, 'pull');
+    }
     return this.tx('rw', [db.projects, db.files, db.sceneIndex], async () => {
       const row = await db.files.get([projectId, path]);
       if (row?.dirty || (row?.localRev ?? null) !== expectedLocalRev) return false;
@@ -1643,6 +1812,9 @@ export class ProjectStore {
   /** Removes a file deleted remotely, unless it is dirty or changed since the snapshot. Returns whether it is gone. */
   async applyRemoteDelete(projectId: string, path: string, expectedLocalRev: number): Promise<boolean> {
     const { db } = this;
+    // Kept first; the delete below goes ahead only for the row that was kept (`expectedLocalRev`).
+    const seen = await db.files.get([projectId, path]);
+    if (seen && !seen.dirty && seen.localRev === expectedLocalRev) await this.keepText(projectId, seen, 'remote-delete');
     return this.tx('rw', [db.files, db.sceneIndex], async () => {
       const row = await db.files.get([projectId, path]);
       if (!row) return true;
@@ -1705,6 +1877,14 @@ export class ProjectStore {
     const { db } = this;
     const note = inNoteFolder(path);
     if (note && choice === 'both') throw new Error('A note has only “Keep this device” and “Keep other device”');
+    if (choice === 'remote' && !note) {
+      // “Keep other device” replaces this device's text: kept first (F13; the trash entry is made
+      // as before). The choice below goes ahead only while the text is still the one kept.
+      const [conflict, seen] = await Promise.all([db.conflicts.get([projectId, path]), db.files.get([projectId, path])]);
+      if (conflict && seen && seen.text === expected.localText && conflict.remoteRev === expected.remoteRev && bodyOf(seen.text) !== bodyOf(conflict.remoteText)) {
+        await this.keepText(projectId, seen, 'conflict');
+      }
+    }
     return this.tx('rw', [db.projects, db.files, db.sceneIndex, db.conflicts, db.tombstones], async () => {
       const conflict = await db.conflicts.get([projectId, path]);
       if (!conflict) return 'changed';

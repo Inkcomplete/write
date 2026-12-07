@@ -18,8 +18,7 @@ async function fresh(): Promise<{ store: ProjectStore; name: string }> {
 
 async function bookWithVersion(store: ProjectStore, words: string) {
   const m = await store.createProject('The Salt Road', 'novel');
-  const s = await store.createScene(m.id, null, 'Low water');
-  await store.writeScene(m.id, s, 'The river dropped.');
+  const s = await store.createScene(m.id, null, 'Low water', 'text', 'The river dropped.');
   const path = scenePath('novel', s.id);
   const v = await store.history.keep(m.id, path, `---\ntitle: Low water\n---\n${words}`, 'writing', 'Low water');
   await store.history.db.trashed.put({ projectId: m.id, path: 'trash/abcdefabcdef.md', at: new Date().toISOString(), parentId: null, afterId: null });

@@ -14,13 +14,15 @@ export async function importChapters(
   const created: string[] = [];
   let scenes = 0;
   let words = 0;
+  // The book's list as it was before the import, at most once an hour (F24).
+  await store.keepManifest(projectId, 'import');
   try {
     for (const chapter of chapters) {
       const folderId = await store.createFolder(projectId, null, chapter.title, 'chapter');
       created.push(folderId);
       for (const s of chapter.scenes) {
-        const meta = await store.createScene(projectId, folderId, s.title);
-        await store.writeScene(projectId, meta, s.body);
+        // Made with its text: an import replaces nothing (preflight F12).
+        await store.createScene(projectId, folderId, s.title, 'text', s.body);
         scenes++;
         words += countWords(s.body);
       }

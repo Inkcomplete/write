@@ -45,9 +45,9 @@ describe('importChapters', () => {
     const store = await fresh();
     const m = await store.createProject('P', 'novel');
     const keep = await store.createScene(m.id, null, 'Keep');
-    const real = store.writeScene.bind(store);
+    const real = store.createScene.bind(store);
     let calls = 0;
-    vi.spyOn(store, 'writeScene').mockImplementation(async (...args) => {
+    vi.spyOn(store, 'createScene').mockImplementation(async (...args) => {
       if (++calls === 3) throw new Error('disk full');
       return real(...args);
     });

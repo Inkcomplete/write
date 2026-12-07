@@ -115,11 +115,13 @@ export class PartlyImported extends Error {
  */
 export async function importScenes(store: ProjectStore, projectId: string, result: FountainImport): Promise<number> {
   const created: string[] = [];
+  // The book's list as it was before the import, at most once an hour (F24).
+  await store.keepManifest(projectId, 'import');
   try {
     for (const body of result.scenes) {
-      const meta = await store.createScene(projectId, null, headingTitle(body) ?? '');
+      // Made with its text: an import replaces nothing (preflight F12).
+      const meta = await store.createScene(projectId, null, headingTitle(body) ?? '', 'text', body);
       created.push(meta.id);
-      await store.writeScene(projectId, meta, body);
     }
     if (result.author && !authorOf(await store.loadManifest(projectId))) await store.setAuthor(projectId, result.author);
   } catch (err) {
