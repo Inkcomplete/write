@@ -85,11 +85,11 @@ const BLANK = /^[ \t]*$/;
 
 /**
  * A picture as standard Markdown. The alt text escapes what a reader would read as markup in it
- * (`\`, `[`, `]`, emphasis, `<`, `>`, a backtick, `&`, `~`, `|`); the title escapes `\`, `"` and `&`.
+ * (`\`, `[`, `]`, `(`, `)`, emphasis, `<`, `>`, a backtick, `&`, `~`, `|`); the title escapes `\`, `"` and `&`.
  * Each escape is a backslash before ASCII punctuation, which the editor's picture line reads back.
  */
 function exportPictureLine(p: PictureLine): string {
-  const alt = p.description.replace(/[\\[\]*_<>`&~|]/g, '\\$&');
+  const alt = p.description.replace(/[\\[\]()*_<>`&~|]/g, '\\$&');
   const title = p.caption ? ` "${p.caption.replace(/[\\"&]/g, '\\$&')}"` : '';
   return `![${alt}](${picturePath(p.id, p.ext)}${title})`;
 }

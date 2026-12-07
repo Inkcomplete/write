@@ -382,6 +382,27 @@ describe('pictures in the Markdown export (step 7, F8, G8)', () => {
     expect(back.attrs).toMatchObject({ id: X, ext: 'png', description, caption });
   });
 
+  it('round brackets in a description are escaped too, so a reader keeps the whole alt text; the importer reads it back unchanged (9a review M2)', () => {
+    const description = 'see [map](x) and ![inner](http://evil/x.png) (left)';
+    const line = writePictureLine({ id: X, ext: 'jpg', description });
+    const out = md(book([scene('a')], { a: `Before.\n\n${line}\n\nAfter.` }));
+    expect(out).toContain(`![see \\[map\\]\\(x\\) and !\\[inner\\]\\(http://evil/x.png\\) \\(left\\)](images/${X}.jpg)`);
+    const html = reader(out);
+    const img = new DOMParser().parseFromString(html, 'text/html').querySelectorAll('img');
+    expect(img).toHaveLength(1);
+    expect(img[0]!.getAttribute('src')).toBe(`images/${X}.jpg`);
+    expect(img[0]!.getAttribute('alt')).toBe(description);
+    expect(html).not.toContain('<a ');
+    // The editor's own reading of the line, and the manuscript importer's.
+    const back = mdToDoc(out.split('\n\n')[1]!).content![0]!;
+    expect(back.type).toBe('picture');
+    expect(back.attrs).toMatchObject({ id: X, ext: 'jpg', description });
+    const [chapter] = splitManuscript(markdownToBlocks(out));
+    const body = chapter!.scenes[0]!.body;
+    const picture = mdToDoc(body).content!.find((n) => n.type === 'picture')!;
+    expect(picture.attrs).toMatchObject({ id: X, ext: 'jpg', description });
+  });
+
   it('a picture without a caption has no title; an empty description gives empty alt text', () => {
     const out = md(book([scene('a')], { a: `![](images/${X}.jpg)` }));
     expect(out).toBe(`![](images/${X}.jpg)\n`);
