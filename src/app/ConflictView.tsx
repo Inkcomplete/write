@@ -9,6 +9,7 @@ import { labelsOf } from '../project/manifest';
 import { isBibleText, parseBibleFile } from '../project/bibleFile';
 import { isBiblePath, isTrashPath, parsePath } from '../project/paths';
 import { countWords } from '../project/wordCount';
+import { scriptSceneTitle } from '../project/sceneTitle';
 import { dismissClash, requestSync, useSyncStatus } from '../sync/syncScheduler';
 import type { Conflict } from '../store/projectStore';
 import type { BibleMeta, BibleType, SceneMeta } from '../project/types';
@@ -66,26 +67,32 @@ const FIELDS: { name: string; get: (m: SceneMeta, labelName: LabelNames) => stri
   { name: 'Page', get: (m) => (scenePage(m) === 'note' ? 'Note page' : 'Scene') },
 ];
 
-const paragraphsOf = (body: string): string[] =>
+/**
+ * The body's paragraphs. A script keeps each line's leading spaces, which are part of what it says
+ * (an indented action line, the spaces in centred text): only line ends are trimmed (final review M6).
+ */
+const paragraphsOf = (body: string, script: boolean): string[] =>
   body
     .split(/\r?\n(?:[ \t]*\r?\n)+/)
-    .map((p) => p.trim())
-    .filter((p) => p !== '');
+    .map((p) => (script ? p.replace(/^(?:[ \t]*\r?\n)+/, '').replace(/[ \t]+$/gm, '').replace(/\r?\n$/, '') : p.trim()))
+    .filter((p) => p.trim() !== '');
 
 function formatDate(iso: string): string | null {
   const d = new Date(iso);
   return iso && !Number.isNaN(d.getTime()) ? d.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : null;
 }
 
-function sideOf(text: string, entry: boolean, labelName: LabelNames): Side & { title: string; fields: Map<string, string> } {
+function sideOf(text: string, entry: boolean, script: boolean, labelName: LabelNames): Side & { title: string; fields: Map<string, string> } {
   const { meta, body } = entry ? parseBibleFile(text) : parseSceneFile(text);
+  // a screenplay scene is named by its heading, as the binder names it (final review M3)
+  const title = script && !entry && scenePage(meta as SceneMeta) !== 'note' ? scriptSceneTitle(body, meta.title) : meta.title;
   const fields = new Map(
     entry
       ? ENTRY_FIELDS.map((f) => [f.name, f.get(meta as BibleMeta)])
       : FIELDS.map((f) => [f.name, f.get(meta as SceneMeta, labelName)]),
   );
-  const paragraphs = paragraphsOf(body);
-  return { text, paragraphs, words: countWords(body), changed: formatDate(meta.updated), title: meta.title, fields };
+  const paragraphs = paragraphsOf(body, script && !entry);
+  return { text, paragraphs, words: countWords(body), changed: formatDate(meta.updated), title, fields };
 }
 
 /** Indexes of the paragraphs in `a` and in `b` that are not in their longest common subsequence. */
@@ -113,13 +120,14 @@ export function differingParagraphs(a: string[], b: string[]): { a: Set<number>;
 function cardOf(c: Conflict, labelName: LabelNames): Card {
   const entry =
     isBiblePath(c.path) || (isTrashPath(c.path) && isBibleText(c.localText !== '' ? c.localText : c.remoteText));
-  const local = sideOf(c.localText, entry, labelName);
-  const remote = sideOf(c.remoteText, entry, labelName);
+  const script = parsePath(c.path)?.ext === 'fountain';
+  const local = sideOf(c.localText, entry, script, labelName);
+  const remote = sideOf(c.remoteText, entry, script, labelName);
   const diff = differingParagraphs(local.paragraphs, remote.paragraphs);
   return {
     path: c.path,
     entry,
-    script: parsePath(c.path)?.ext === 'fountain',
+    script,
     title: (c.localText !== '' && local.title) || remote.title || (entry ? 'Untitled entry' : 'Untitled scene'),
     trashed: isTrashPath(c.path),
     removedHere: c.localText === '',
@@ -157,6 +165,12 @@ function Version({ label, side, changed, script }: { label: string; side: Side; 
   );
 }
 
+/** A screenplay's "Keep both" copy as the binder names it: the other device's heading, or its title, then "(other device)". */
+function copyTitle(remoteText: string): string {
+  const { meta, body } = parseSceneFile(remoteText);
+  return scriptSceneTitle(body, `${meta.title} (other device)`);
+}
+
 function message(card: Card, choice: Choice): string {
   const t = `“${card.title}”`;
   const differ = card.local.text !== card.remote.text;
@@ -170,7 +184,7 @@ function message(card: Card, choice: Choice): string {
     const inTrash = choice === 'remote' ? 'This device’s' : 'The other device’s';
     return `Kept ${kept} version of ${t}.${differ ? ` ${inTrash} version is also kept in the trash.` : ''}`;
   }
-  if (choice === 'both') return `Added “${card.title} (other device)” after the scene.`;
+  if (choice === 'both') return `Added “${card.script ? copyTitle(card.remote.text) : `${card.title} (other device)`}” after the scene.`;
   if (choice === 'local') {
     return `Kept this device’s version of ${t}.${differ ? ' The other device’s version is kept in the trash.' : ''}`;
   }

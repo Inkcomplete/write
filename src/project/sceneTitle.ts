@@ -12,5 +12,12 @@ export function headingTitle(body: string): string | null {
  * their own titles, and an empty result is shown as "Untitled scene" by the screens.
  */
 export function scriptSceneTitle(body: string, frontMatterTitle: string): string {
-  return headingTitle(body) ?? frontMatterTitle;
+  const heading = headingTitle(body);
+  if (heading === null) return frontMatterTitle;
+  // A copy kept by a conflict choice ("<title> (other device)") keeps its mark after the heading, so
+  // the two scenes can be told apart, as a novel's copy can (final review M2).
+  const copy = COPY_MARK.exec(frontMatterTitle)?.[0];
+  return copy && !heading.endsWith(copy) ? `${heading}${copy}` : heading;
 }
+
+const COPY_MARK = / \((?:this|other) device\)$/;

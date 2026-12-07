@@ -38,7 +38,7 @@ describe('conflict screen: a screenplay scene', () => {
   it('lists the .fountain scene; keeping the other device’s text puts it in the open scene', async () => {
     await conflict('EXT. PIER - DAY\n');
     openApp(`#/p/${pid}/conflicts`);
-    const card = await screen.findByRole('article', { name: 'Dock' });
+    const card = await screen.findByRole('article', { name: 'INT. DOCK - NIGHT' });
     expect(within(card).getByText('EXT. PIER - DAY')).toBeVisible();
     // The scene is open in the book's state (as the settle step checks); the screen shows it the chosen text.
     await useProject.getState().openScene(sceneId);
@@ -60,16 +60,16 @@ describe('conflict screen: a screenplay scene', () => {
     scheduleSave({ kind: 'script', projectId: pid, meta, body: 'Not saved yet.\n' });
     await flushPendingSave();
     openApp(`#/p/${pid}/conflicts`);
-    const card = await screen.findByRole('article', { name: 'Dock' });
+    const card = await screen.findByRole('article', { name: 'INT. DOCK - NIGHT' });
     await userEvent.click(within(card).getByRole('button', { name: 'Keep other device' }));
-    expect(await screen.findByText(/Nothing was changed for “Dock”: its last changes could not be saved on this device yet\./)).toBeVisible();
+    expect(await screen.findByText(/Nothing was changed for “INT. DOCK - NIGHT”: its last changes could not be saved on this device yet\./)).toBeVisible();
     expect(await store.listConflicts(pid)).toHaveLength(1);
   });
 
   it('shows both versions as plain monospace text, without the front matter; “Keep both” adds a second .fountain scene', async () => {
     await conflict('EXT. PIER - DAY\n\nMARA\nGone.\n');
     openApp(`#/p/${pid}/conflicts`);
-    const card = await screen.findByRole('article', { name: 'Dock' });
+    const card = await screen.findByRole('article', { name: 'INT. DOCK - NIGHT' });
     const texts = [...card.querySelectorAll<HTMLElement>('.conflict-text')];
     expect(texts).toHaveLength(2);
     for (const t of texts) {
@@ -83,6 +83,36 @@ describe('conflict screen: a screenplay scene', () => {
     const scenes = (await store.filePaths(pid)).filter((p) => p.startsWith('manuscript/'));
     expect(scenes).toHaveLength(2);
     expect(scenes.every((p) => p.endsWith('.fountain'))).toBe(true);
+  });
+});
+
+describe('conflict screen: a screenplay scene’s names (review M2, M3, M6)', () => {
+  it('the card is named by this device’s scene heading, as the binder names it', async () => {
+    await conflict('EXT. PIER - DAY\n');
+    // the heading changed here without the title rule writing it (as when it was synced from elsewhere)
+    const { meta } = await store.readScene(pid, sceneId);
+    await store.writeScene(pid, { ...meta, title: 'Dock' }, 'INT. BOATHOUSE - NIGHT\n');
+    openApp(`#/p/${pid}/conflicts`);
+    expect(await screen.findByRole('article', { name: 'INT. BOATHOUSE - NIGHT' })).toBeVisible();
+  });
+
+  it('“Keep both” gives the copy its heading and “(other device)” in the binder, as a novel’s copy has', async () => {
+    await conflict('EXT. PIER - DAY\n');
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'INT. DOCK - NIGHT' });
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep both' }));
+    await screen.findByText('Nothing needs your attention.');
+    const titles = (await store.sceneIndex(pid)).map((s) => s.title).sort();
+    expect(titles).toEqual(['EXT. PIER - DAY (other device)', 'INT. DOCK - NIGHT']);
+    expect(screen.getByText('Added “EXT. PIER - DAY (other device)” after the scene.')).toBeVisible();
+  });
+
+  it('shows an action line’s leading spaces and centred text as saved', async () => {
+    await conflict('EXT. PIER - DAY\n\n    She waits.\n\n> THE END <\n');
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'INT. DOCK - NIGHT' });
+    const other = card.querySelectorAll<HTMLElement>('.conflict-text')[1]!;
+    expect([...other.querySelectorAll('p')].map((p) => p.textContent?.replace(/^Changed/, ''))).toContain('    She waits.');
   });
 });
 

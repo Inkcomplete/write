@@ -16,4 +16,11 @@ describe('headingTitle', () => {
     expect(headingTitle('Rain.')).toBeNull();
     expect(scriptSceneTitle('Rain.', 'Dock')).toBe('Dock');
   });
+
+  it('keeps a copy’s "(other device)" or "(this device)" after the heading, as a novel copy’s title has it (review M2)', () => {
+    expect(scriptSceneTitle('EXT. PIER - DAY\n', 'Dock (other device)')).toBe('EXT. PIER - DAY (other device)');
+    expect(scriptSceneTitle('EXT. PIER - DAY\n', 'EXT. PIER - DAY (this device)')).toBe('EXT. PIER - DAY (this device)');
+    expect(scriptSceneTitle('EXT. PIER - DAY (other device)\n', 'EXT. PIER - DAY (other device)')).toBe('EXT. PIER - DAY (other device)');
+    expect(scriptSceneTitle('EXT. PIER - DAY\n', 'Dock')).toBe('EXT. PIER - DAY');
+  });
 });

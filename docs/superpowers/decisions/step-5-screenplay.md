@@ -85,7 +85,7 @@ This note describes the code as it stood at commit ac5381b, before the step's fi
 - Ruling: the home screen asks "What are you writing?" with "A novel" (chosen at first) and "A screenplay"; the list of books shows "Screenplay" under a screenplay's title. A book cannot be converted from one kind to the other in this step. (D10)
 - Ruling: the script's help sentence reads "Tab changes the line type. Enter starts the line that usually follows. On a new line, use Tab or the Line type picker for a scene heading or a character name: typing one does not change the type. Press Escape, then Tab, to leave the script." The middle sentence was added after the review of the editor found that typing a heading does not change the type of a line that already has one. (P4)
 - Ruling: the tagline everywhere is "Every book starts unfinished." (owner, 6 December).
-- Ruling: the conflict screen shows a screenplay scene's two versions as plain monospaced text, with no front matter. Cost: none. (Task 9)
+- Ruling: the conflict screen shows a screenplay scene's two versions as plain monospaced text, with no front matter, each line's leading spaces kept. The card is named by this device's first scene heading, as the binder names the scene. A copy that a conflict choice keeps ("Keep both", or a trash copy) shows its heading followed by " (other device)" or " (this device)" in the binder, as a novel's copy is named, until the copy's text is changed. Cost: none. (Task 9, final review M2, M3, M6)
 
 ## Left as built, and known
 

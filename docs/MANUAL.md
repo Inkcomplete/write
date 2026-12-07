@@ -724,7 +724,7 @@ Pages are laid out as they will print. A scene heading or a character name is ne
 
 **Copy and paste.** Text pasted from another program keeps every character, including a leading `!`, `@` or `.`. When you paste several lines, the first and last pieces join the text where your cursor is, and the lines between are read as Fountain would read them: a pasted line that begins with INT. is a scene heading. Copy whole lines in Inkcomplete and paste them back, in this script or another, and they keep their types. Copy only part of a line and you get just the words you selected.
 
-**Two devices.** A screenplay syncs and keeps both versions of a scene changed on two devices exactly as a novel does (section 12). The screen shows each version as plain script text, and **Keep both** makes a second scene.
+**Two devices.** A screenplay syncs and keeps both versions of a scene changed on two devices exactly as a novel does (section 12). The screen names the scene by its scene heading and shows each version as plain script text, with each line's leading spaces. **Keep both** makes a second scene, named in the binder by its heading followed by "(other device)".
 
 ## 33. Export and import a screenplay
 
