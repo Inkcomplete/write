@@ -1,0 +1,334 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { History } from './history';
+import { HistoryDb } from './historyDb';
+import { HISTORY_CANNOT_KEEP, HISTORY_THINNED, historyNoticeText, useHistoryNotice } from './notice';
+import { serializeSceneFile } from '../project/sceneFile';
+import type { SceneMeta } from '../project/types';
+
+let n = 0;
+function fresh(): { history: History; db: HistoryDb } {
+  const db = new HistoryDb(`history-test-${Date.now()}-${n++}`);
+  return { history: new History(db), db };
+}
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+const T0 = new Date('2027-03-10T12:00:00.000Z');
+const at = (ms: number) => new Date(T0.getTime() + ms);
+
+const meta = (title: string): SceneMeta => ({
+  id: 'scene0000001',
+  title,
+  synopsis: '',
+  status: 'to-write',
+  pov: '',
+  place: '',
+  wordTarget: null,
+  updated: '',
+  facts: [],
+  factsEdited: [],
+});
+const scene = (body: string, title = 'Low water') => serializeSceneFile(meta(title), body);
+const P = 'book00000001';
+const PATH = 'manuscript/scene0000001.md';
+const ITEM = 'scene0000001';
+
+const quota = () => new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+
+beforeEach(() => useHistoryNotice.setState({ notice: null, dismissed: false }));
+afterEach(() => vi.restoreAllMocks());
+
+describe('the history database', () => {
+  it('is its own database at version 1 with the three tables', async () => {
+    const { db } = fresh();
+    await db.open();
+    expect(db.verno).toBe(1);
+    expect(db.tables.map((t) => t.name).sort()).toEqual(['batches', 'trashed', 'versions']);
+    expect(db.versions.schema.indexes.map((i) => i.name)).toEqual(expect.arrayContaining(['[projectId+itemId]', 'projectId']));
+    expect(db.trashed.schema.primKey.name).toBe('[projectId+path]');
+    expect(db.batches.schema.primKey.name).toBe('id');
+  });
+});
+
+describe('keep', () => {
+  it('stores the whole file text with its item, path, reason, title, words and bytes', async () => {
+    const { history } = fresh();
+    const text = scene('The river dropped. Mara waited — café.\n\n![A heron](images/abcdefabcdef.jpg)');
+    const v = await history.keep(P, PATH, text, 'writing', 'Low water', T0);
+    expect(v).toMatchObject({ projectId: P, itemId: ITEM, path: PATH, at: T0.toISOString(), reason: 'writing', title: 'Low water', marked: false, words: 6 });
+    expect(v!.bytes).toBe(new TextEncoder().encode(text).length);
+    expect(await history.readVersion(v!.id)).toEqual({ version: v, text });
+    expect(await history.listVersions(P, ITEM)).toEqual([v]);
+  });
+
+  it('does not store a text equal to the newest version of the item, and gives that version back', async () => {
+    const { history } = fresh();
+    const a = await history.keep(P, PATH, scene('one'), 'writing', 'Low water', T0);
+    const again = await history.keep(P, PATH, scene('one'), 'pull', 'Low water', at(MIN));
+    expect(again).toEqual(a);
+    expect(await history.listVersions(P, ITEM)).toHaveLength(1);
+  });
+
+  it('compares with the newest version only', async () => {
+    const { history } = fresh();
+    await history.keep(P, PATH, scene('one'), 'writing', 'Low water', T0);
+    await history.keep(P, PATH, scene('two'), 'writing', 'Low water', at(MIN));
+    await history.keep(P, PATH, scene('one'), 'writing', 'Low water', at(2 * MIN));
+    const list = await history.listVersions(P, ITEM);
+    expect(list).toHaveLength(3);
+    expect((await history.readVersion(list[0]!.id))!.text).toBe(scene('one'));
+  });
+
+  it('lists by item, not path: the versions follow a scene into the trash and back, newest first', async () => {
+    const { history } = fresh();
+    await history.keep(P, PATH, scene('one'), 'writing', 'Low water', T0);
+    await history.keep(P, 'trash/scene0000001.md', scene('two'), 'remote-delete', 'Low water', at(MIN));
+    await history.keep(P, 'manuscript/scene0000002.md', scene('other'), 'writing', 'Other', at(2 * MIN));
+    const list = await history.listVersions(P, ITEM);
+    expect(list.map((v) => v.path)).toEqual(['trash/scene0000001.md', PATH]);
+    expect(await history.listVersions('another0book', ITEM)).toEqual([]);
+  });
+
+  it('keeps project.json under the item id project.json, with no words', async () => {
+    const { history } = fresh();
+    const v = await history.keep(P, 'project.json', '{"formatVersion":1,"title":"The Salt Road"}', 'pull', 'The Salt Road', T0);
+    expect(v).toMatchObject({ itemId: 'project.json', words: 0 });
+    expect(await history.listVersions(P, 'project.json')).toHaveLength(1);
+  });
+
+  it('keeps nothing for a note event or a picture (notes are write-once; pictures have no history)', async () => {
+    const { history } = fresh();
+    expect(await history.keep(P, 'notes/abcdefabcdef.md', 'note', 'writing', '', T0)).toBeNull();
+    expect(await history.keep(P, 'images/abcdefabcdef.jpg', 'x', 'writing', '', T0)).toBeNull();
+    expect(await history.keep(P, 'trash/abcdefabcdef.png', 'x', 'writing', '', T0)).toBeNull();
+    expect((await history.historySize(P)).versions).toBe(0);
+  });
+
+  it('two versions kept in the same millisecond keep their order', async () => {
+    const { history } = fresh();
+    await history.keep(P, PATH, scene('one'), 'writing', 'Low water', T0);
+    await history.keep(P, PATH, scene('two'), 'assistant', 'Low water', T0);
+    const list = await history.listVersions(P, ITEM);
+    expect(list.map((v) => v.reason)).toEqual(['assistant', 'writing']);
+    expect(list[0]!.at > list[1]!.at).toBe(true);
+  });
+});
+
+describe('markVersion', () => {
+  it('marks and unmarks a version; an unknown id is ignored', async () => {
+    const { history } = fresh();
+    const v = (await history.keep(P, PATH, scene('one'), 'writing', 'Low water', T0))!;
+    await history.markVersion(v.id, true);
+    expect((await history.listVersions(P, ITEM))[0]!.marked).toBe(true);
+    await history.markVersion(v.id, false);
+    expect((await history.listVersions(P, ITEM))[0]!.marked).toBe(false);
+    await expect(history.markVersion('no-such-id', true)).resolves.toBeUndefined();
+    expect(await history.readVersion('no-such-id')).toBeNull();
+  });
+});
+
+describe('thin', () => {
+  it('removes by the bands, never a kept version, never the newest of an item, and says how many', async () => {
+    const { history } = fresh();
+    const lone = (await history.keep(P, 'bible/entry0000001.md', 'old entry', 'writing', 'Mara', at(-90 * DAY)))!;
+    // Three versions in one hour two days ago, the oldest marked.
+    const a = (await history.keep(P, PATH, scene('a'), 'writing', 'Low water', at(-2 * DAY - 50 * MIN)))!;
+    await history.markVersion(a.id, true);
+    await history.keep(P, PATH, scene('b'), 'writing', 'Low water', at(-2 * DAY - 40 * MIN));
+    const c = (await history.keep(P, PATH, scene('c'), 'writing', 'Low water', at(-2 * DAY - 30 * MIN)))!;
+    expect(await history.thin(P, T0)).toEqual({ removed: 1 });
+    expect((await history.listVersions(P, ITEM)).map((v) => v.id)).toEqual([c.id, a.id]);
+    expect((await history.listVersions(P, 'entry0000001')).map((v) => v.id)).toEqual([lone.id]);
+  });
+
+  it('keeps the book under its cap, oldest unmarked first', async () => {
+    const { history, db } = fresh();
+    for (let i = 0; i < 5; i++) await history.keep(P, PATH, scene(`version ${i}`), 'writing', 'Low water', at(i * MIN));
+    const cap = Math.floor(new TextEncoder().encode(scene('version 0')).length * 2.5);
+    const capped = new History(db, { capBytes: cap });
+    const { removed } = await capped.thin(P, at(10 * MIN));
+    expect(removed).toBe(3);
+    expect((await history.historySize(P)).bytes).toBeLessThanOrEqual(cap);
+    const left = await history.listVersions(P, ITEM);
+    expect((await history.readVersion(left[0]!.id))!.text).toBe(scene('version 4'));
+    expect((await history.readVersion(left[1]!.id))!.text).toBe(scene('version 3'));
+    expect(useHistoryNotice.getState().notice).toBeNull();
+  });
+
+  it('when kept versions alone pass the cap, says once that earlier versions can no longer be kept', async () => {
+    const { history, db } = fresh();
+    const big = (await history.keep(P, PATH, scene('x'.repeat(200)), 'writing', 'Low water', T0))!;
+    await history.markVersion(big.id, true);
+    await history.keep(P, PATH, scene('newer'), 'writing', 'Low water', at(MIN));
+    await new History(db, { capBytes: 100 }).thin(P, at(2 * MIN));
+    expect((await history.listVersions(P, ITEM)).map((v) => v.id)).toEqual([big.id]);
+    expect(useHistoryNotice.getState().notice).toBe('cannot-keep');
+  });
+
+  it('only touches the book it is asked about', async () => {
+    const { history, db } = fresh();
+    await history.keep('other0book01', PATH, scene('x'.repeat(100)), 'writing', 'Low water', T0);
+    await history.keep('other0book01', PATH, scene('y'.repeat(100)), 'writing', 'Low water', at(MIN));
+    await new History(db, { capBytes: 50 }).thin(P, at(2 * MIN));
+    expect(await history.listVersions('other0book01', ITEM)).toHaveLength(2);
+  });
+
+  it('runs after keep at most once an hour per book', async () => {
+    const { history } = fresh();
+    const thin = vi.spyOn(history, 'thin');
+    await history.keep(P, PATH, scene('1'), 'writing', 'Low water', T0);
+    expect(thin).toHaveBeenCalledTimes(1);
+    await history.keep(P, PATH, scene('2'), 'writing', 'Low water', at(30 * MIN));
+    expect(thin).toHaveBeenCalledTimes(1);
+    await history.keep('other0book01', PATH, scene('2'), 'writing', 'Low water', at(31 * MIN));
+    expect(thin).toHaveBeenCalledTimes(2);
+    await history.keep(P, PATH, scene('3'), 'writing', 'Low water', at(61 * MIN));
+    expect(thin).toHaveBeenCalledTimes(3);
+  });
+
+  it('a thinning that fails does not fail the keep', async () => {
+    const { history } = fresh();
+    vi.spyOn(history, 'thin').mockRejectedValue(new Error('broken'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const v = await history.keep(P, PATH, scene('1'), 'writing', 'Low water', T0);
+    expect(v).not.toBeNull();
+  });
+});
+
+describe('when the browser refuses a history write (constraint 3)', () => {
+  it('thins, retries once, keeps the version and says the oldest were removed', async () => {
+    const { history, db } = fresh();
+    for (let i = 0; i < 6; i++) await history.keep(P, PATH, scene(`old ${i}`), 'writing', 'Low water', at(i * MIN));
+    const add = db.versions.add.bind(db.versions);
+    const spy = vi.spyOn(db.versions, 'add').mockRejectedValueOnce(quota()).mockImplementation(add);
+    const thin = vi.spyOn(history, 'thin');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const v = await history.keep(P, PATH, scene('new'), 'writing', 'Low water', at(10 * MIN));
+    expect(v).not.toBeNull();
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(thin).toHaveBeenCalledTimes(1);
+    const list = await history.listVersions(P, ITEM);
+    expect(list.length).toBeLessThan(7);
+    expect((await history.readVersion(list[0]!.id))!.text).toBe(scene('new'));
+    expect(useHistoryNotice.getState().notice).toBe('thinned');
+  });
+
+  it('when the retry is refused too, resolves without throwing and says versions can no longer be kept', async () => {
+    const { history, db } = fresh();
+    await history.keep(P, PATH, scene('old'), 'writing', 'Low water', T0);
+    const spy = vi.spyOn(db.versions, 'add').mockRejectedValue(quota());
+    const thin = vi.spyOn(history, 'thin');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(history.keep(P, PATH, scene('new'), 'writing', 'Low water', at(MIN))).resolves.toBeNull();
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(thin).toHaveBeenCalledTimes(1);
+    expect(useHistoryNotice.getState().notice).toBe('cannot-keep');
+  });
+
+  it('when the database is out of reach, resolves without throwing and says so', async () => {
+    const broken = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error('The history database cannot be opened');
+        },
+      },
+    ) as HistoryDb;
+    const history = new History(broken);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(history.keep(P, PATH, scene('new'), 'writing', 'Low water', T0)).resolves.toBeNull();
+    expect(useHistoryNotice.getState().notice).toBe('cannot-keep');
+  });
+});
+
+describe('clearHistory, historySize, deleteBook', () => {
+  async function twoBooks(history: History) {
+    await history.keep(P, PATH, scene('a'), 'writing', 'Low water', T0);
+    await history.keep(P, PATH, scene('b'), 'writing', 'Low water', at(MIN));
+    await history.keep(P, 'bible/entry0000001.md', 'entry', 'writing', 'Mara', at(2 * MIN));
+    await history.keep('other0book01', PATH, scene('c'), 'writing', 'Low water', at(3 * MIN));
+  }
+
+  it('historySize counts the versions and their bytes, for the book or one item', async () => {
+    const { history } = fresh();
+    await twoBooks(history);
+    const enc = (s: string) => new TextEncoder().encode(s).length;
+    expect(await history.historySize(P)).toEqual({ versions: 3, bytes: enc(scene('a')) + enc(scene('b')) + enc('entry') });
+    expect(await history.historySize(P, ITEM)).toEqual({ versions: 2, bytes: enc(scene('a')) + enc(scene('b')) });
+  });
+
+  it('clears one item, marked versions too, and nothing else', async () => {
+    const { history } = fresh();
+    await twoBooks(history);
+    await history.markVersion((await history.listVersions(P, ITEM))[0]!.id, true);
+    await history.clearHistory(P, ITEM);
+    expect(await history.listVersions(P, ITEM)).toEqual([]);
+    expect(await history.listVersions(P, 'entry0000001')).toHaveLength(1);
+    expect(await history.listVersions('other0book01', ITEM)).toHaveLength(1);
+  });
+
+  it('clears a book: its versions and its replaces, not where its trash came from, not another book', async () => {
+    const { history, db } = fresh();
+    await twoBooks(history);
+    await db.trashed.put({ projectId: P, path: 'trash/scene0000009.md', at: T0.toISOString(), parentId: null, afterId: null });
+    await db.batches.put({ id: 'batch1', projectId: P, at: T0.toISOString(), find: 'a', replace: 'b', matchCase: false, wholeWords: false, items: [] });
+    await db.batches.put({ id: 'batch2', projectId: 'other0book01', at: T0.toISOString(), find: 'a', replace: 'b', matchCase: false, wholeWords: false, items: [] });
+    await history.clearHistory(P);
+    expect((await history.historySize(P)).versions).toBe(0);
+    expect(await db.batches.toArray()).toEqual([expect.objectContaining({ id: 'batch2' })]);
+    expect(await db.trashed.count()).toBe(1);
+    expect((await history.historySize('other0book01')).versions).toBe(1);
+  });
+
+  it('deleteBook removes every row of the book in all three tables, and only that book', async () => {
+    const { history, db } = fresh();
+    await twoBooks(history);
+    await db.trashed.put({ projectId: P, path: 'trash/scene0000009.md', at: T0.toISOString(), parentId: null, afterId: null });
+    await db.trashed.put({ projectId: 'other0book01', path: 'trash/scene0000009.md', at: T0.toISOString(), parentId: null, afterId: null });
+    await db.batches.put({ id: 'batch1', projectId: P, at: T0.toISOString(), find: 'a', replace: 'b', matchCase: false, wholeWords: false, items: [] });
+    await history.deleteBook(P);
+    expect((await history.historySize(P)).versions).toBe(0);
+    expect(await db.trashed.where('projectId').equals(P).count()).toBe(0);
+    expect(await db.batches.where('projectId').equals(P).count()).toBe(0);
+    expect(await db.trashed.where('projectId').equals('other0book01').count()).toBe(1);
+    expect((await history.historySize('other0book01')).versions).toBe(1);
+  });
+});
+
+describe('listRemoved', () => {
+  it('lists items with a version kept as removed on another device and no file here, newest version first', async () => {
+    const { history } = fresh();
+    await history.keep(P, 'trash/gone00000001.md', scene('gone, older'), 'writing', 'Gone', T0);
+    const gone = (await history.keep(P, 'trash/gone00000001.md', scene('gone'), 'remote-delete', 'Gone', at(MIN)))!;
+    await history.keep(P, 'trash/back00000001.md', scene('back'), 'remote-delete', 'Back', at(2 * MIN));
+    const entry = (await history.keep(P, 'trash/entry0000002.md', 'entry text', 'remote-delete', 'Mara', at(3 * MIN)))!;
+    await history.keep(P, PATH, scene('live'), 'writing', 'Low water', at(4 * MIN));
+    await history.keep('other0book01', 'trash/gone00000002.md', scene('x'), 'remote-delete', 'X', at(MIN));
+    const removed = await history.listRemoved(P, new Set(['back00000001', ITEM]));
+    expect(removed).toEqual([entry, gone]);
+  });
+});
+
+describe('the notice', () => {
+  it('has the exact sentences', () => {
+    expect(HISTORY_THINNED).toBe('This browser is short of space, so the oldest earlier versions were removed. Your current text is safe.');
+    expect(HISTORY_CANNOT_KEEP).toBe('This browser is short of space, and earlier versions can no longer be kept. Your current text is safe.');
+    expect(historyNoticeText('thinned')).toBe(HISTORY_THINNED);
+    expect(historyNoticeText('cannot-keep')).toBe(HISTORY_CANNOT_KEEP);
+  });
+
+  it('is raised once per session: dismissed, it does not come back; the graver one replaces the milder', async () => {
+    const { raiseHistoryNotice, dismissHistoryNotice } = await import('./notice');
+    raiseHistoryNotice('thinned');
+    expect(useHistoryNotice.getState().notice).toBe('thinned');
+    raiseHistoryNotice('cannot-keep');
+    expect(useHistoryNotice.getState().notice).toBe('cannot-keep');
+    raiseHistoryNotice('thinned');
+    expect(useHistoryNotice.getState().notice).toBe('cannot-keep');
+    dismissHistoryNotice();
+    expect(useHistoryNotice.getState().notice).toBeNull();
+    raiseHistoryNotice('cannot-keep');
+    expect(useHistoryNotice.getState().notice).toBeNull();
+  });
+});
