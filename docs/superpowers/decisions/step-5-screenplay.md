@@ -2,7 +2,7 @@
 
 The owner was away while this step was built, so the controller made these decisions on their behalf. Each line says what was decided, why, what it costs if it is wrong, and how to change it. Rework any you disagree with. The reference at the end of each line (for example F1, P4, 5-a) points to the build notes in `.superpowers/sdd/2026-12-05-inkcomplete-screenplay/`: `preflight.md` for the F numbers, `progress.md` for the other rulings, `task-2-3-rulings.md` and `task-4a-rulings.md` for the editor.
 
-This note describes the code as it stood at commit ac5381b, before the step's final fix wave. Anything the wave changes is a change to this list.
+This note was written at commit ac5381b and brought up to date by the step's final fix wave; its report, `final-fix-report.md`, lists every finding the wave fixed or left.
 
 ## Notes for the owner (read these first)
 
@@ -11,7 +11,7 @@ This note describes the code as it stood at commit ac5381b, before the step's fi
 - **(c) The PDF uses the standard Courier and embeds no font.** No font is bundled for the screen either (the editor asks for Courier Prime, then Courier New, Courier, any monospaced font). A character outside Western European alphabets prints as `?` in the PDF; the export lists them first and the Fountain export keeps them. Why: an embedded font adds a large file to the app, and a font for other alphabets is a larger decision, which step 7 (look and pictures, with the choice of typeface) takes. Cost if wrong: a writer in another alphabet gets a PDF full of question marks until then (they can use the Fountain file). To change: embed a font in `src/screenplay/pdf.ts`. (D5, 4A-b)
 - **(d) The inspector footer does not name the Fountain export.** It reads "Stored as a Fountain text file. Exports to PDF and Final Draft." although the Export menu also has Fountain. A note page, which is never exported, shows only the first sentence. The pre-flight suggested adding it and left the wording to you. To change: `SCRIPT_FOOTER_EXPORTS` in `src/app/ScriptHelp.tsx` (for example " Exports to PDF, Final Draft and Fountain."), and the test that pins it. (F39)
 - **(e) Search and replace moved to step 8** (history and trash). A replace across many files can silently change a screenplay's line types, and needs earlier versions to undo it. FEATURES now lists it under step 8. (PF-search)
-- **(f) The step's final fix wave has not run yet.** Two things in it must be fixed before this step is merged: the editor's random-session test fails at two seeds (4242 at session 1482, 90817 at session 1776) on two old editor bugs found late (the editor's own copy not accepted back on paste, and a line holding only a byte-order mark gaining a hidden `!`). The wave also holds the Minor review findings listed in the task findings files.
+- **(f) The editor's random-session test failed at two seeds until the final fix wave.** Before the wave it failed at 5,000 sessions at seeds 4242 (session 1482) and 90817 (session 1776), on two old editor bugs found late: the editor's own copy was not accepted back on paste, and a line holding only a byte-order mark gained a hidden `!`. The wave fixed both, and seeds 4242, 90817, 77, 2 and three fresh seeds now pass at 5,000 sessions each. The wave's report lists the Minor findings it fixed and those it left.
 
 ## Rulings
 
@@ -89,9 +89,8 @@ This note describes the code as it stood at commit ac5381b, before the step's fi
 
 ## Left as built, and known
 
-- The conflict card says "N words" for a screenplay scene, and Make a Scene's introduction says "…in the manuscript." in a screenplay. Wording only; final wave.
-- Arrow keys in the Line type radio group move one step and then give the focus back to the text. Final wave.
-- The two old editor bugs in note (f), and a continuation cut at its first full stop that can leave a line holding only "INT.", are on the final wave's list.
+- The conflict card says "N words" for a screenplay scene. Wording only.
+- Arrow keys in the Line type radio group change the line's type at each step, as a radio group does, so stepping through the types with the arrows applies each one in turn. Stepping past Scene heading, Character or Transition leaves the line in capitals (D4); undo gives each step back, the old case included.
 - Search and replace: see note (e).
 
 ## How the step was reviewed
