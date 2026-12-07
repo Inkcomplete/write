@@ -412,9 +412,9 @@ function UsesDialog({ projectId, uses, onClose }: { projectId: string; uses: Pic
         <ul className="picture-uses">
           {uses.map((u) => {
             const at = parsePath(u.path);
-            const href = at?.area === 'bible' ? bookHref(projectId, { bibleId: at.id }) : at ? bookHref(projectId, at.id) : null;
+            const target = at?.area === 'bible' ? { bibleId: at.id } : at ? { sceneId: at.id } : null;
             const title = u.title || (at?.area === 'bible' ? 'Untitled entry' : 'Untitled scene');
-            return <li key={u.path}>{href ? <a href={href}>{title}</a> : title}</li>;
+            return <li key={u.path}>{target ? <a href={bookHref(projectId, target)}>{title}</a> : title}</li>;
           })}
         </ul>
       )}
