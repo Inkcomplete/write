@@ -20,7 +20,8 @@ export function fountainText(manifest: Pick<Manifest, 'title' | 'author'>, scrip
   const author = oneLine(authorOf(manifest) ?? '');
   const parts = scripts
     .map((script) => {
-      const text = serialiseFountain(script);
+      // a scene's leading U+FEFF is its byte order mark, as the app reads it: mid-file it would be text (7A review M2)
+      const text = serialiseFountain(script).replace(/^\uFEFF/, '');
       const eol = LAST_ENDING.exec(text)?.[1] ?? lineEnding(script);
       return { body: text.replace(TRAILING, ''), eol, script };
     })

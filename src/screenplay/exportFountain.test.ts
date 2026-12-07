@@ -92,6 +92,13 @@ describe('fountainText', () => {
     expect(fountainText({ title: '' }, scripts(b, c))).toBe(`Notes: rewrite\n/* old version\n\n${c}\n`);
   });
 
+  // (Task 7A review M2) the app reads a scene's leading U+FEFF as a byte order mark, not as text
+  it('drops a byte order mark at the start of a scene, which would make its heading text mid-file', () => {
+    const text = fountainText({ title: 'T' }, scripts('\uFEFFINT. A - DAY\n\nOne.\n', '\uFEFFINT. B - DAY\n'));
+    expect(text).toBe('Title: T\n\nINT. A - DAY\n\nOne.\n\nINT. B - DAY\n');
+    expect(types(text).filter(([t]) => t === 'scene')).toHaveLength(2);
+  });
+
   it('encodes UTF-8 bytes', () => {
     const bytes = exportFountain({ title: 'T' }, scripts('Café 😀'));
     expect(new TextDecoder('utf-8', { fatal: true }).decode(bytes)).toBe('Title: T\n\nCafé 😀\n');
