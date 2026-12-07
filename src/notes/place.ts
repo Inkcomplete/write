@@ -2,8 +2,8 @@
 // preflight F12, F13, F21, F34). Pure: nothing is ever written because a target moved or went;
 // this is worked out again each time from the binder, the scene index, the story bible and the
 // plot lines.
-import { findNode, formatFolderNumber, formatSceneNumber, notePageIds, UNTITLED_NOTE } from '../project/binder';
-import { UNTITLED_SCENE } from '../project/corkboard';
+import { findNode, formatSceneNumber, notePageIds, UNTITLED_NOTE } from '../project/binder';
+import { folderLevelLabel, UNTITLED_SCENE } from '../project/corkboard';
 import type { BibleMeta, BinderNode, PlotLine } from '../project/types';
 import type { SceneIndexEntry } from '../store/projectStore';
 import type { Note } from './fold';
@@ -89,9 +89,7 @@ function sceneName(id: string, book: BookShape): SceneName {
 /** “Chapter 2”, “Section 2.1”; '' for a folder with no level or number. */
 function folderLabel(id: string, book: BookShape): string {
   const node = findNode(book.binder, id)?.node;
-  if (node?.type !== 'folder' || !node.level) return '';
-  const num = formatFolderNumber(book.binder, id, notePageIds(book.index));
-  return num === null ? '' : `${node.level[0]!.toUpperCase()}${node.level.slice(1)} ${num}`;
+  return node?.type === 'folder' ? folderLevelLabel(book.binder, node, notePageIds(book.index)) : '';
 }
 
 const folderTitle = (id: string, book: BookShape): string => {

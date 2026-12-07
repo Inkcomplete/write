@@ -444,7 +444,10 @@ describe('nothing that exports a book reads notes', () => {
   });
 
   it('no file under src/screenplay/ and no export module imports from src/notes/', () => {
-    const hits = files.filter(isExport).filter((f) => /from\s+['"][^'"]*\/notes\//.test(readFileSync(f, 'utf8')) || /import\(\s*['"][^'"]*\/notes\//.test(readFileSync(f, 'utf8')));
+    // `../notes/x` and a bare `../notes` (an index file) both count (Task 2 M6).
+    const reads = (t: string) => /from\s+['"][^'"]*\/notes(?:\/|['"])/.test(t) || /import\(\s*['"][^'"]*\/notes(?:\/|['"])/.test(t);
+    expect([reads("import { x } from '../notes';"), reads("import('../notes/fold')"), reads("from '../notesView'")]).toEqual([true, true, false]);
+    const hits = files.filter(isExport).filter((f) => reads(readFileSync(f, 'utf8')));
     expect(hits.map((f) => relative(root, f))).toEqual([]);
   });
 });

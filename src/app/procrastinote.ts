@@ -1,8 +1,8 @@
 // The Procrastinote page's list (plan D13, preflight F13, F33): every note in the book, loose notes
 // and note pages, grouped in book order and filtered as the route's query says. Pure: the view reads
 // the book, the notes and the note pages' text, and draws what this returns.
-import { findNode, formatFolderNumber, notePageIds, UNTITLED_NOTE } from '../project/binder';
-import { NO_CHAPTER, groupLabel } from '../project/corkboard';
+import { findNode, notePageIds, UNTITLED_NOTE } from '../project/binder';
+import { NO_CHAPTER, folderLevelLabel } from '../project/corkboard';
 import type { BinderNode } from '../project/types';
 import type { Note } from '../notes/fold';
 import { describeTarget, placeOf, type BookShape, type Place } from '../notes/place';
@@ -78,9 +78,7 @@ type Category = Exclude<NotesFilters['on'], 'any'>;
 
 /** The folder label as the corkboard writes it: `Chapter 2 · The storm`, `Section 2.1 · Rain`. */
 function folderHeading(binder: BinderNode[], folder: Extract<BinderNode, { type: 'folder' }>, notes: ReadonlySet<string>): string {
-  const num = formatFolderNumber(binder, folder.id, notes);
-  const label = folder.level && num !== null ? `${folder.level[0]!.toUpperCase()}${folder.level.slice(1)} ${num}` : '';
-  return groupLabel({ label, title: folder.title } as Parameters<typeof groupLabel>[0]) || UNTITLED_FOLDER;
+  return [folderLevelLabel(binder, folder, notes), folder.title].filter(Boolean).join(' · ') || UNTITLED_FOLDER;
 }
 
 /** The ids a label filter reaches from a binder node: the node's own labels and every folder above it. */
