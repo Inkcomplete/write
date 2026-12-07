@@ -38,6 +38,9 @@ export interface Version {
 /** A version's text, under the version's id: the whole file as it was (front matter included, F14). */
 export interface VersionText {
   id: string;
+  /** The book and item of the version, so a book's or an item's texts can be deleted without reading the versions. */
+  projectId: string;
+  itemId: string;
   text: string;
 }
 
@@ -92,7 +95,7 @@ export class HistoryDb extends Dexie {
     this.version(1).stores({
       // [projectId+itemId+at] finds an item's newest version without reading the others.
       versions: 'id, projectId, [projectId+itemId], [projectId+itemId+at], [projectId+reason]',
-      texts: 'id',
+      texts: 'id, projectId, [projectId+itemId]',
       trashed: '[projectId+path], projectId',
       batches: 'id, projectId, [projectId+at]',
     });

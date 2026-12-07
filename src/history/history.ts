@@ -90,7 +90,7 @@ export class History {
         marked: false,
       };
       await db.versions.add(row);
-      await db.texts.add({ id: row.id, text });
+      await db.texts.add({ id: row.id, projectId: v.projectId, itemId: v.itemId, text });
       return row;
     });
   }
@@ -178,12 +178,14 @@ export class History {
     const { db } = this;
     if (itemId !== undefined) {
       await db.transaction('rw', [db.versions, db.texts], async () => {
-        await this.remove(await db.versions.where('[projectId+itemId]').equals([projectId, itemId]).primaryKeys());
+        await db.versions.where('[projectId+itemId]').equals([projectId, itemId]).delete();
+        await db.texts.where('[projectId+itemId]').equals([projectId, itemId]).delete();
       });
       return;
     }
     await db.transaction('rw', [db.versions, db.texts, db.batches], async () => {
-      await this.remove(await db.versions.where('projectId').equals(projectId).primaryKeys());
+      await db.versions.where('projectId').equals(projectId).delete();
+      await db.texts.where('projectId').equals(projectId).delete();
       await db.batches.where('projectId').equals(projectId).delete();
     });
   }
@@ -220,7 +222,8 @@ export class History {
   async deleteBook(projectId: string): Promise<void> {
     const { db } = this;
     await db.transaction('rw', [db.versions, db.texts, db.trashed, db.batches], async () => {
-      await this.remove(await db.versions.where('projectId').equals(projectId).primaryKeys());
+      await db.versions.where('projectId').equals(projectId).delete();
+      await db.texts.where('projectId').equals(projectId).delete();
       await db.trashed.where('projectId').equals(projectId).delete();
       await db.batches.where('projectId').equals(projectId).delete();
     });

@@ -46,6 +46,7 @@ describe('the history database', () => {
     expect(db.verno).toBe(1);
     expect(db.tables.map((t) => t.name).sort()).toEqual(['batches', 'texts', 'trashed', 'versions']);
     expect(db.texts.schema.primKey.name).toBe('id');
+    expect(db.texts.schema.indexes.map((i) => i.name)).toEqual(expect.arrayContaining(['projectId', '[projectId+itemId]']));
     expect(db.versions.schema.indexes.map((i) => i.name)).toEqual(expect.arrayContaining(['[projectId+itemId]', 'projectId']));
     expect(db.trashed.schema.primKey.name).toBe('[projectId+path]');
     expect(db.batches.schema.primKey.name).toBe('id');
@@ -57,7 +58,7 @@ describe('version texts are kept apart from the rows that list them', () => {
     const { history, db } = fresh();
     const v = (await history.keep(P, PATH, scene('one'), 'writing', 'Low water', T0))!;
     expect(await db.versions.get(v.id)).toEqual(v);
-    expect(await db.texts.get(v.id)).toEqual({ id: v.id, text: scene('one') });
+    expect(await db.texts.get(v.id)).toEqual({ id: v.id, projectId: P, itemId: ITEM, text: scene('one') });
   });
 
   it('listing, sizing, thinning and asking for the newest version never read a text', async () => {
@@ -92,6 +93,16 @@ describe('version texts are kept apart from the rows that list them', () => {
     await history.clearHistory(P);
     expect((await db.texts.toArray()).map((t) => t.id)).toEqual([other.id]);
     await history.deleteBook('other0book01');
+    expect(await db.texts.count()).toBe(0);
+  });
+
+  it('a text left with no version (should one ever be) goes when its item or book is cleared', async () => {
+    const { history, db } = fresh();
+    await db.texts.add({ id: 'orphan000001', projectId: P, itemId: ITEM, text: 'left behind' });
+    await db.texts.add({ id: 'orphan000002', projectId: P, itemId: 'entry0000001', text: 'left behind' });
+    await history.clearHistory(P, ITEM);
+    expect((await db.texts.toArray()).map((t) => t.id)).toEqual(['orphan000002']);
+    await history.deleteBook(P);
     expect(await db.texts.count()).toBe(0);
   });
 
