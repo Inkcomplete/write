@@ -305,3 +305,48 @@ describe('useNotes', () => {
     for (const f of await store.listNoteFiles(pid)) expect(f.path).toMatch(/^notes\/[a-z0-9]{12}\.md$/);
   });
 });
+
+describe('an action in flight never switches the open book (Task 2 review I1)', () => {
+  /** Holds addNoteEvent until `release` is called, so another book can open meanwhile. */
+  function holdWrites() {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const real = store.addNoteEvent.bind(store);
+    vi.spyOn(store, 'addNoteEvent').mockImplementation(async (projectId, event) => {
+      await gate;
+      return real(projectId, event);
+    });
+    return () => {
+      release();
+    };
+  }
+
+  it('an add on book A still writing while book B opens leaves B open, with B’s notes, and the next note goes into B', async () => {
+    await s().load(pid);
+    const other = (await store.createProject('Q', 'novel')).id;
+    const release = holdWrites();
+    const inFlight = s().add({ target: null, on: '', text: 'Written in A' });
+    await s().load(other);
+    release();
+    await inFlight;
+    expect(s().projectId).toBe(other);
+    expect(s().notes).toEqual([]);
+    vi.mocked(store.addNoteEvent).mockRestore();
+    await s().add({ target: null, on: '', text: 'Written in B' });
+    expect((await events(pid)).map((e) => e.text)).toEqual(['Written in A']);
+    expect((await events(other)).map((e) => e.text)).toEqual(['Written in B']);
+    expect(s().notes.map((x) => x.text)).toEqual(['Written in B']);
+  });
+
+  it('an action still writing when the book is closed (resetNotes) does not bring its notes back', async () => {
+    await s().load(pid);
+    const release = holdWrites();
+    const inFlight = s().add({ target: null, on: '', text: 'Late' });
+    resetNotes();
+    release();
+    await inFlight;
+    expect(s().projectId).toBeNull();
+    expect(s().notes).toEqual([]);
+    expect((await events(pid)).map((e) => e.text)).toEqual(['Late']);
+  });
+});

@@ -55,7 +55,13 @@ let loadToken = 0;
 const tooLong = (text: string) => Array.from(text).length > NOTE_MAX_LENGTH;
 
 export const useNotes: UseBoundStore<StoreApi<NotesState>> = create<NotesState>()((set, get) => {
-  const load = async (projectId: string): Promise<void> => {
+  /**
+   * `reload`: an action folding again after its write. It never changes which book is open: when
+   * another book opened, or the book was closed, while the action wrote, it does nothing
+   * (Task 2 review I1).
+   */
+  const load = async (projectId: string, reload = false): Promise<void> => {
+    if (reload && get().projectId !== projectId) return;
     const token = ++loadToken;
     if (get().projectId !== projectId) {
       parsed = new Map();
@@ -120,7 +126,7 @@ export const useNotes: UseBoundStore<StoreApi<NotesState>> = create<NotesState>(
     if (events.length === 0) return;
     for (const event of events) await getStore().addNoteEvent(projectId, event);
     requestSync('edit');
-    await load(projectId);
+    await load(projectId, true);
   };
 
   /** A new event: a fresh id, the time now, and the name on notes when one is set. */
@@ -133,7 +139,7 @@ export const useNotes: UseBoundStore<StoreApi<NotesState>> = create<NotesState>(
     projectId: null,
     notes: [],
     unreadable: 0,
-    load,
+    load: (projectId) => load(projectId),
 
     async add({ target, on, text, colour, source, author }) {
       const projectId = book();
