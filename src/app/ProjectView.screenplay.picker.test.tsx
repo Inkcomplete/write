@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { TextSelection } from '@tiptap/pm/state';
-import { undo } from '@tiptap/pm/history';
+import { redo, undo } from '@tiptap/pm/history';
 import { docText } from '../editor/scriptLines';
 import { flushPendingSave } from './ProjectView';
 import { addScene, findEditor, freshStore, openApp } from './testing';
@@ -247,6 +247,82 @@ describe('the Line type picker', () => {
       expect((await store.readScene(pid, id)).body).toBe(START);
     });
 
+    // (step-5 leftovers, final recheck R2-M1: redo after a refused last step brings back a step passed)
+    it('redo after a run that ended on a refused type brings back nothing the writer passed (R2-M1)', async () => {
+      const { pid, id, box, editor } = await onSecondLine(START);
+      inspector().getByRole('radio', { name: 'Action' }).focus();
+      const user = userEvent.setup();
+      await user.keyboard('{ArrowDown}{ArrowDown}');
+      expect(said()).toBe('This line cannot be Parenthetical here');
+      expect(lines(box)[1]).toEqual(['action', 'Rain on the boards.']);
+      act(() => {
+        redo(editor.state, editor.view.dispatch);
+      });
+      expect(lines(box)[1]).toEqual(['action', 'Rain on the boards.']);
+      await act(() => flushPendingSave());
+      expect((await store.readScene(pid, id)).body).toBe(START);
+    });
+
+    it('a redo waiting before the run is still there after a run that changed nothing, as after a refused click (R2-M1)', async () => {
+      const { box, editor } = await onSecondLine(START);
+      act(() => {
+        editor.view.dispatch(editor.state.tr.insertText(' Wet.', editor.state.doc.content.size - 1));
+      });
+      act(() => {
+        undo(editor.state, editor.view.dispatch);
+      });
+      inspector().getByRole('radio', { name: 'Action' }).focus();
+      const user = userEvent.setup();
+      await user.keyboard('{ArrowDown}{ArrowDown}');
+      expect(lines(box)[1]).toEqual(['action', 'Rain on the boards.']);
+      act(() => {
+        redo(editor.state, editor.view.dispatch);
+      });
+      expect(lines(box)[1]).toEqual(['action', 'Rain on the boards. Wet.']);
+    });
+
+    // (R2-M2: arrowing back onto the starting type right after a refused step)
+    it('arrowing back to the type the line shows right after a refused step makes it chosen, as a click does (R2-M2)', async () => {
+      const body = 'INT. DOCK - NIGHT\n\nMARA\nRain on the boards.\n';
+      const direct = await chosenDirectly(body, 'Character');
+      expect(direct.chosen).toBe('character');
+      const { editor } = await onSecondLine(body);
+      expect(editor.state.doc.child(1).attrs.chosen).toBeNull();
+      inspector().getByRole('radio', { name: 'Character' }).focus();
+      const user = userEvent.setup();
+      await user.keyboard('{ArrowDown}');
+      expect(said()).toBe('This line cannot be Parenthetical here');
+      expect(checked()).toEqual(['character']);
+      await user.keyboard('{ArrowUp}');
+      expect(editor.state.doc.child(1).attrs.chosen).toBe('character');
+      expect(document.activeElement).toBe(inspector().getByRole('radio', { name: 'Character' }));
+    });
+
+    // (R2-M3: the narrow-screen select stepped past a refused type with the arrow keys alone)
+    it('the select steps past a refused type with the arrow keys, and ends as a direct choice (R2-M3)', async () => {
+      const direct = await chosenDirectly(START, 'Centred');
+      const { pid, id, box } = await onSecondLine(START);
+      const select = screen.getByRole('combobox', { name: 'Line type' }) as HTMLSelectElement;
+      select.focus();
+      fireEvent.keyDown(select, { key: 'ArrowDown' });
+      expect(lines(box)[1]).toEqual(['character', 'RAIN ON THE BOARDS.']);
+      fireEvent.keyDown(select, { key: 'ArrowDown' });
+      expect(said()).toBe('This line cannot be Parenthetical here');
+      expect(select.value).toBe('action');
+      for (let i = 0; i < 3; i++) fireEvent.keyDown(select, { key: 'ArrowDown' });
+      expect(lines(box)[1]).toEqual(direct.line);
+      expect(select.value).toBe('centred');
+      expect(document.activeElement).toBe(select);
+      // the last option: no further
+      fireEvent.keyDown(select, { key: 'ArrowDown' });
+      expect(lines(box)[1]).toEqual(direct.line);
+      await act(() => flushPendingSave());
+      expect((await store.readScene(pid, id)).body).toBe(direct.bytes);
+      for (let i = 0; i < 5; i++) fireEvent.keyDown(select, { key: 'ArrowUp' });
+      await act(() => flushPendingSave());
+      expect((await store.readScene(pid, id)).body).toBe(START);
+    });
+
     it('after focus leaves the picker, a new run starts from the line as it then is', async () => {
       const { box } = await onSecondLine(START);
       const select = screen.getByRole('combobox', { name: 'Line type' }) as HTMLSelectElement;
@@ -273,6 +349,23 @@ describe('the Line type picker', () => {
     await userEvent.setup().click(inspector().getByRole('radio', { name: 'Action' }));
     expect(editor.state.doc.child(1).attrs.chosen).toBe('action');
     expect(document.activeElement).toBe(box);
+  });
+
+  // (R2-M4: MANUAL §32 says a click, Enter or Space puts the cursor back in the text)
+  it('Space on the radio that is already checked returns focus to the text (R2-M4)', async () => {
+    const { pid, id } = await screenplay('INT. DOCK - NIGHT\n\nRain on the boards.\n');
+    openApp(bookHref(pid, id));
+    const { box, editor } = await findEditor();
+    act(() => {
+      editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, editor.state.doc.content.size - 2)));
+    });
+    inspector().getByRole('radio', { name: 'Action' }).focus();
+    const user = userEvent.setup();
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(inspector().getByRole('radio', { name: 'Character' }));
+    fireEvent.keyDown(document.activeElement!, { key: ' ' });
+    expect(document.activeElement).toBe(box);
+    expect(lines(box)[1]).toEqual(['character', 'RAIN ON THE BOARDS.']);
   });
 
   it('the select changed by the keyboard keeps focus', async () => {

@@ -28,8 +28,8 @@ import type { EditorView } from '@tiptap/pm/view';
 import { AllSelection, TextSelection } from '@tiptap/pm/state';
 import type { Slice } from '@tiptap/pm/model';
 import ScriptEditor, { type ScriptControl } from '../ScriptEditor';
-import { closeHistory } from '@tiptap/pm/history';
-import { docText, readCopied, savedLines, settleTransaction } from '../scriptLines';
+import { closeHistory, redoDepth } from '@tiptap/pm/history';
+import { caretLineType, docText, readCopied, savedLines, setTypeTransaction, settleTransaction } from '../scriptLines';
 import { charOps } from '../fixGuard';
 import { continuationTransaction, fixTransaction, suggestionTransaction, type ScriptPiece } from '../scriptAssist';
 import { parseFountain, type LineType } from '../../screenplay/fountain';
@@ -348,7 +348,7 @@ export async function runSessions(sessions: number, seed: number, replay?: Repla
       const beforeTypes = fileTypes();
       const kind = pick([
         'type', 'type', 'type', 'selectType', 'enter', 'shiftEnter', 'backspaceStart', 'deleteEnd', 'backspaceMid', 'tab', 'shiftTab',
-        'picker', 'selectDelete', 'cut', 'paste', 'paste', 'pasteOver', 'drop', 'selectAllDelete', 'undo', 'redo',
+        'picker', 'pickerRun', 'selectDelete', 'cut', 'paste', 'paste', 'pasteOver', 'drop', 'selectAllDelete', 'undo', 'redo',
         'pairType', 'pairChange', 'pairConstruct', 'copyBack', 'cutBack', 'assistFix', 'assistNote', 'assistContinue',
       ]);
       let step: Step = { kind, want: null };
@@ -424,6 +424,35 @@ export async function runSessions(sessions: number, seed: number, replay?: Repla
           press(box, 'Tab', { shiftKey: kind === 'shiftTab' });
           log.push([kind, at]);
         }
+        step = { kind, want: before, loose: true };
+      } else if (kind === 'pickerRun') {
+        // A run of arrow keys in the Line type picker (step-5 R-I1, R2-M1): 1 to 7 steps up or down
+        // the list (wrapping, as a radio group does), ended by focus leaving, a click or Enter on the
+        // last type, or nothing. It must end exactly as choosing the last type directly from the line
+        // as it was, and a run that ends on a refused type leaves the redo history as it was.
+        const at = somewhere(editor);
+        select(editor, at);
+        const start = editor.state;
+        const redoBefore = redoDepth(start);
+        let k = Math.max(0, PICKS.indexOf(caretLineType(start) as (typeof PICKS)[number]));
+        const down = r() < 0.5;
+        const count = 1 + Math.floor(r() * 7);
+        const path: LineType[] = [];
+        for (let i = 0; i < count; i++) {
+          k = (k + (down ? 1 : PICKS.length - 1)) % PICKS.length;
+          const to = PICKS[k]!;
+          path.push(to);
+          act(() => control.current!.setType(to, false));
+        }
+        const last = PICKS[k]!;
+        const end = pick(['leave', 'choose', 'none'] as const);
+        if (end === 'choose') act(() => control.current!.setType(last, true));
+        else if (end === 'leave') act(() => control.current!.endRun());
+        log.push([kind, at, path, end]);
+        const direct = setTypeTransaction(start, last);
+        const want = docText((direct ? start.apply(direct) : start).doc);
+        if (docText(editor.state.doc) !== want) extra.push(`a run of picker steps to ${last} differs from choosing it directly (R-I1)`);
+        if (!direct && redoDepth(editor.state) !== redoBefore) extra.push('a run ending on a refused type changed what redo brings back (R2-M1)');
         step = { kind, want: before, loose: true };
       } else if (kind === 'paste' || kind === 'drop') {
         const at = somewhere(editor);

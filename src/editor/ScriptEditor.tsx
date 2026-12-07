@@ -4,7 +4,7 @@ import { Extension, Node, type AnyExtension } from '@tiptap/core';
 import Text from '@tiptap/extension-text';
 import History from '@tiptap/extension-history';
 import Placeholder from '@tiptap/extension-placeholder';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state';
 import { closeHistory, undo } from '@tiptap/pm/history';
 import type { EditorView } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
@@ -50,6 +50,13 @@ export interface ScriptControl {
   /** Focus has left the picker: the next arrow key starts a new run from the line as it then is. */
   endRun(): void;
 }
+
+/**
+ * The undo history's plugin key name: a transaction carrying it sets the history outright (as undo
+ * and redo themselves do). Used to put the history back as it was before a run that changed nothing.
+ */
+const HISTORY_META = 'history$';
+const historyOf = (state: EditorState): unknown => state.plugins.find((p) => (p as unknown as { key: string }).key === HISTORY_META)?.getState(state);
 
 const typeName = (type: LineType): string => (type === 'raw' ? KEPT_AS_WRITTEN : TYPE_LABELS[type]);
 
@@ -352,10 +359,12 @@ export default function ScriptEditor({
     // before it, so the run ends exactly as if its last type had been chosen from the line as it was
     // when the run began (the capitals of a type passed on the way do not stay), and is one undo step.
     // The run lasts while the document and the selection are the ones its last step left.
-    let run: { doc: PMNode; from: number; to: number; stepped: boolean } | null = null;
+    // `history` is the undo history as it was before the run's first step.
+    let run: { doc: PMNode; from: number; to: number; stepped: boolean; history: unknown } | null = null;
+    /** Takes back the run's last step, if the run goes on; returns the run, or null when a new one starts. */
     const takeBack = () => {
       const state = editor.state;
-      if (!run || run.doc !== state.doc || run.from !== state.selection.from || run.to !== state.selection.to) return void (run = null);
+      if (!run || run.doc !== state.doc || run.from !== state.selection.from || run.to !== state.selection.to) return (run = null);
       if (run.stepped) {
         quiet.current = true;
         try {
@@ -364,19 +373,25 @@ export default function ScriptEditor({
           quiet.current = false;
         }
       }
+      return run;
     };
     control.current = {
       setType(to, toText = true) {
-        takeBack();
+        const before = historyOf(editor.state);
+        const going = takeBack();
+        const history = going ? going.history : before;
         let tr = setTypeTransaction(editor.state, to);
         // a step is its own undo step, apart from any typing just before the run
         if (tr && !toText) tr = closeHistory(tr);
         if (tr) editor.view.dispatch(tr);
         else if (caretLineType(editor.state) !== to && caretLineType(editor.state) !== 'raw') setAnnouncement(`This line cannot be ${typeName(to)} here`);
+        // A refused step after a take-back: the history goes back to what it was before the run, so a
+        // redo cannot bring back a step the writer passed (step-5 recheck R2-M1); as a refused click.
+        if (!tr && going?.stepped) editor.view.dispatch(editor.state.tr.setMeta(HISTORY_META, { redo: false, historyState: history }));
         // after a step taken back and none given, the next edit is compared with the line as it now is
         if (!tr && seen.current) seen.current = { ...seen.current, types: lineTypes(editor.state.doc) };
         const { selection } = editor.state;
-        run = toText ? null : { doc: editor.state.doc, from: selection.from, to: selection.to, stepped: !!tr };
+        run = toText ? null : { doc: editor.state.doc, from: selection.from, to: selection.to, stepped: !!tr, history };
         if (toText) editor.view.focus();
       },
       endRun() {

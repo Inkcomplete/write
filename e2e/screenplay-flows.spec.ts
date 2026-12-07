@@ -370,6 +370,55 @@ test('(8c) stepping with the arrow keys to Centred keeps the line as typed, as a
   await expect.poll(() => lines(page)).toEqual([['scene', 'INT. DOCK - NIGHT'], ['action', 'Rain on the boards.']]);
 });
 
+test('(8d) the Line type picker after a refused type: redo brings back nothing passed, arrowing back makes it chosen, Space returns to the text, the narrow select steps past it (step-5 R2-M1..M4)', async ({ page, requests }) => {
+  void requests;
+  await newBook(page, 'Harbour Lights', 'A screenplay');
+  await newScene(page);
+  await page.keyboard.type('INT. DOCK - NIGHT');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Rain on the boards.');
+  const start = [['scene', 'INT. DOCK - NIGHT'], ['action', 'Rain on the boards.']];
+  const group = page.getByRole('group', { name: 'Line type' });
+
+  // R2-M1: Action, ArrowDown twice (Parenthetical is refused), then redo in the text: nothing comes back.
+  await group.getByRole('radio', { name: 'Action' }).focus();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(() => lines(page)).toEqual(start);
+  await page.getByLabel('Scene text').click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.press('Control+Shift+Z');
+  await expect.poll(() => lines(page)).toEqual(start);
+
+  // R2-M2: an arrow key onto the radio already checked fires no change event; Chromium reports it as
+  // a click, which the picker takes as a step to that type (the unit test checks it becomes chosen).
+  const chosen = () =>
+    page.evaluate(() => (document.querySelector('[aria-label="Scene text"]') as unknown as { editor: { state: { doc: { child(i: number): { attrs: { chosen: string | null } } } } } }).editor.state.doc.child(1).attrs.chosen);
+  await page.evaluate(() => {
+    const action = document.querySelector<HTMLInputElement>('input[name="line-type"][value="action"]')!;
+    action.addEventListener('click', () => ((window as unknown as { clicks: number }).clicks = ((window as unknown as { clicks?: number }).clicks ?? 0) + 1));
+  });
+  await group.getByRole('radio', { name: 'Scene heading' }).focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(group.getByRole('radio', { name: 'Action' })).toBeFocused();
+  expect(await page.evaluate(() => (window as unknown as { clicks?: number }).clicks)).toBe(1);
+  await expect.poll(chosen).toBe('action');
+  await expect.poll(() => lines(page)).toEqual(start);
+
+  // R2-M4: Space on the radio that is already checked puts the cursor back in the text.
+  await page.keyboard.press('Space');
+  await expect(page.getByLabel('Scene text')).toBeFocused();
+
+  // R2-M3: at 390 px the select steps past the refused type with ArrowDown alone.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const select = page.getByRole('combobox', { name: 'Line type' });
+  await select.focus();
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown');
+  await expect.poll(() => lines(page)).toEqual([start[0], ['centred', 'Rain on the boards.']]);
+  await expect(select).toHaveValue('centred');
+  await expect(select).toBeFocused();
+});
+
 test('(9) at 390 px wide no screenplay screen scrolls sideways', async ({ page, requests }) => {
   void requests;
   await page.setViewportSize({ width: 390, height: 844 });
