@@ -115,6 +115,8 @@ export function AttachDialog({ note, onClose }: { note: Note; onClose(): void })
   });
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  // A note on highlighted words leaves them when it goes anywhere else (ruling 5).
+  const onWords = (note.target?.kind === 'scene' || note.target?.kind === 'entry') && note.target.anchor !== undefined;
   // Set at once, so a second click before the dialog redraws attaches nothing (Task 10 review I1).
   const sending = useRef(false);
 
@@ -232,6 +234,7 @@ export function AttachDialog({ note, onClose }: { note: Note; onClose(): void })
           {select('Scene', item, setItem, choices.gridScenes)}
         </>
       )}
+      {onWords && !sameTarget(target(), note.target) && <p>The note will leave the words it is on.</p>}
       {failed && <p className="error">{NOTE_SAVE_FAILED}</p>}
       <div className="dialog-actions">
         <button type="button" className="btn-primary" disabled={busy} onClick={() => void attach()}>

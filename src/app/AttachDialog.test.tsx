@@ -232,6 +232,26 @@ describe('attaching writes one attach file and nothing else', () => {
     expect(await screen.findByRole('article', { name: /^Note on scene 1\.1\.1 Landfall|^Note on/ })).toHaveTextContent('Loose thought');
   });
 
+  it('a note on words: the dialog says it will leave its words once another place is chosen (ruling 5)', async () => {
+    await noteOn('n1', onWords('lamp was dark'), 'Why dark?');
+    await openNotes();
+    const { user, dialog } = await attachDialog(/^Note on /);
+    const LINE = 'The note will leave the words it is on.';
+    expect(within(dialog).queryByText(LINE)).toBeNull();
+    await user.click(within(dialog).getByRole('radio', { name: 'A chapter or section' }));
+    expect(within(dialog).getByText(LINE)).toBeVisible();
+    await user.click(within(dialog).getByRole('radio', { name: 'A scene or note page' }));
+    expect(within(dialog).queryByText(LINE)).toBeNull();
+  });
+
+  it('a loose note never says it will leave words', async () => {
+    await noteOn('n1', null, 'Loose thought');
+    await openNotes();
+    const { user, dialog } = await attachDialog('Loose note');
+    await user.click(within(dialog).getByRole('radio', { name: 'A chapter or section' }));
+    expect(within(dialog).queryByText('The note will leave the words it is on.')).toBeNull();
+  });
+
   it('a note on words onto a chapter: its words are left behind', async () => {
     await noteOn('n1', onWords('lamp was dark'), 'Why dark?');
     await openNotes();
