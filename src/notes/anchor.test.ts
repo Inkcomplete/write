@@ -73,7 +73,7 @@ describe('plain text of a document', () => {
       doc.descendants((node, pos) => {
         if (!node.isTextblock) return true;
         for (let p = pos + 1; p <= pos + 1 + node.content.size; p++) {
-          expect(plainTextOfDoc(doc).toPos(plain.toOffset(p))).toBe(p);
+          expect(plain.toPos(plain.toOffset(p))).toBe(p);
           checked++;
         }
         return false;
