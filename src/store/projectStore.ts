@@ -206,6 +206,13 @@ function sameTrashText(kept: string, text: string): boolean {
 }
 const now = () => new Date().toISOString();
 
+/**
+ * The bytes in a buffer of their own: the database stores a view's whole buffer, so a view into a
+ * larger one (a file inside a zip) is copied first.
+ */
+const ownBytes = (bytes: Uint8Array): Uint8Array =>
+  bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes : bytes.slice();
+
 /** Whether a raw entry of the picture list is picture `id`'s. */
 const isEntryOf = (v: unknown, id: string): boolean => typeof v === 'object' && v !== null && (v as { id?: unknown }).id === id;
 
@@ -896,7 +903,7 @@ export class ProjectStore {
       do picture.id = newId();
       while (taken.has(picture.id));
       const at = picturePath(picture.id, ext);
-      await pdb.pictureBytes.put({ projectId, path: at, bytes });
+      await pdb.pictureBytes.put({ projectId, path: at, bytes: ownBytes(bytes) });
       await pdb.pictures.put({ projectId, path: at, digest, size: bytes.byteLength, localRev: 1, remoteRev: null, dirty: true, pushing: null });
       return at;
     }).catch((e: unknown) => {
@@ -1065,7 +1072,7 @@ export class ProjectStore {
     const pdb = this.pictureDb;
     await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes], async () => {
       if (await pdb.pictures.get([projectId, path])) throw new Error(`${path} already exists`);
-      await pdb.pictureBytes.put({ projectId, path, bytes });
+      await pdb.pictureBytes.put({ projectId, path, bytes: ownBytes(bytes) });
       await pdb.pictures.put({ projectId, path, digest, size: bytes.byteLength, localRev: 1, remoteRev: null, dirty: true, pushing: null });
     });
   }

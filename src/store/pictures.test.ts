@@ -288,3 +288,30 @@ describe('pictures in the store', () => {
     expect(await store.pictureDb.tombstones.count()).toBe(0);
   });
 });
+
+describe('stored bytes', () => {
+  it('a view into a larger buffer is stored as its own bytes, never the whole buffer', async () => {
+    const store = await fresh();
+    const m = await store.createProject('x', 'novel');
+    const big = new Uint8Array(10_000);
+    const view = big.subarray(100, 164);
+    view.set(JPEG_HEAD);
+    const pic = await store.addPicture(m.id, file(view), 'd');
+    await store.writePictureFile(m.id, 'trash/viewviewview.jpg', view);
+    for (const path of [`images/${pic.id}.jpg`, 'trash/viewviewview.jpg']) {
+      const stored = (await store.pictureDb.pictureBytes.get([m.id, path]))!.bytes;
+      expect(stored.buffer.byteLength).toBe(64);
+      expect([...stored]).toEqual([...view]);
+    }
+  });
+
+  it('writePictureFile never replaces a picture and takes only picture paths', async () => {
+    const store = await fresh();
+    const m = await store.createProject('x', 'novel');
+    await store.writePictureFile(m.id, 'images/aaaaaaaaaaaa.jpg', jpeg());
+    await expect(store.writePictureFile(m.id, 'images/aaaaaaaaaaaa.jpg', jpeg(64, 9))).rejects.toThrow();
+    expect([...(await store.readPicture(m.id, 'aaaaaaaaaaaa')).bytes]).toEqual([...jpeg()]);
+    await expect(store.writePictureFile(m.id, 'manuscript/aaaaaaaaaaaa.md', jpeg())).rejects.toThrow();
+    await expect(store.writePictureFile(m.id, 'images/IMG_2041.jpg', jpeg())).rejects.toThrow();
+  });
+});

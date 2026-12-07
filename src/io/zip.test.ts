@@ -5,7 +5,7 @@ import { InvalidProjectError, UnsupportedVersionError, createManifest, serialize
 import { serializeSceneFile } from '../project/sceneFile';
 import { parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { exportZip, importZip, settingsInZip } from './zip';
-import { isNotePath, notePath } from '../project/paths';
+import { isNotePath, isPicturePath, noteIdOf, notePath, splitBookPath } from '../project/paths';
 import { serializeNoteFile } from '../notes/noteFile';
 
 afterEach(() => vi.restoreAllMocks());
@@ -391,5 +391,149 @@ describe('note files in the zip (step 5b)', () => {
     expect(Object.keys(unzipSync(bytes)).some(isNotePath)).toBe(false);
     const id2 = await importZip(store, bytes);
     expect((await store.listFiles(id2)).map((f) => f.path).sort()).toEqual((await store.listFiles(id)).map((f) => f.path).sort());
+  });
+});
+
+describe('pictures in the zip (step 7, preflight F24)', () => {
+  const JPEG_HEAD = [0xff, 0xd8, 0xff, 0xe0];
+  const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  /** Bytes that do not compress away, so the zip shows whether they were stored as they are. */
+  function picture(head: number[], size: number, seed: number): Uint8Array {
+    const b = new Uint8Array(size);
+    let x = seed;
+    for (let i = 0; i < size; i++) b[i] = (x = (x * 1103515245 + 12345) % 2147483648) >> 16;
+    b.set(head);
+    return b;
+  }
+  const contains = (hay: Uint8Array, needle: Uint8Array) => Buffer.from(hay).indexOf(Buffer.from(needle)) >= 0;
+
+  it('export holds images/ and trashed pictures byte for byte, stored uncompressed; import brings them back', async () => {
+    const store = await fresh();
+    const { id } = await build(store);
+    const a = picture(JPEG_HEAD, 3000, 1);
+    const b = picture(PNG_HEAD, 2000, 2);
+    const pa = await store.addPicture(id, { bytes: a, ext: 'jpg', width: 3, height: 2 }, 'A heron');
+    const pb = await store.addPicture(id, { bytes: b, ext: 'png', width: 1, height: 1 }, 'Gone');
+    await store.trashPicture(id, pb.id);
+    await store.setCover(id, pa.id);
+
+    const zip = await exportZip(store, id, '{"s":1}');
+    const files = unzipSync(zip);
+    expect(Object.keys(files).filter((p) => p.startsWith('images/') || /\.(jpg|png)$/.test(p))).toEqual([`images/${pa.id}.jpg`, `trash/${pb.id}.png`]);
+    expect([...files[`images/${pa.id}.jpg`]!]).toEqual([...a]);
+    expect([...files[`trash/${pb.id}.png`]!]).toEqual([...b]);
+    expect(contains(zip, a)).toBe(true);
+    expect(contains(zip, b)).toBe(true);
+
+    const id2 = await importZip(store, zip);
+    const back = await store.readPicture(id2, pa.id);
+    expect(back.picture).toEqual(pa);
+    expect([...back.bytes]).toEqual([...a]);
+    expect((await store.loadManifest(id2)).cover).toBe(pa.id);
+    expect((await store.pictureFiles(id2)).map((f) => [f.path, [...f.bytes]])).toEqual([
+      [`images/${pa.id}.jpg`, [...a]],
+      [`trash/${pb.id}.png`, [...b]],
+    ]);
+    // Opened from a zip, the pictures are new to whatever storage the book is linked to.
+    expect(await store.pictureDb.pictures.where('projectId').equals(id2).toArray()).toEqual([
+      expect.objectContaining({ path: `images/${pa.id}.jpg`, dirty: true, remoteRev: null, size: 3000 }),
+      expect.objectContaining({ path: `trash/${pb.id}.png`, dirty: true, remoteRev: null, size: 2000 }),
+    ]);
+  });
+
+  it('a book without pictures zips to the same bytes as before pictures', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-07T10:00:00Z'), toFake: ['Date'] });
+    try {
+      const store = await fresh();
+      const { id } = await build(store);
+      // The export as the build before pictures made it (zip.ts at 7884cae).
+      const before = async () => {
+        const files = (await store.listFiles(id)).sort((x, y) =>
+          x.path === 'project.json' ? -1 : y.path === 'project.json' ? 1 : x.path < y.path ? -1 : x.path > y.path ? 1 : 0,
+        );
+        const entries: Record<string, Uint8Array> = {};
+        for (const { path, text } of files) entries[path] = strToU8(text);
+        entries['settings.json'] = strToU8('{}');
+        return zipSync(entries);
+      };
+      expect([...(await exportZip(store, id, '{}'))]).toEqual([...(await before())]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('import takes only picture files the app could have made; anything else is skipped without a word', async () => {
+    const store = await fresh();
+    const good = picture(JPEG_HEAD, 100, 3);
+    const goodTrash = picture(PNG_HEAD, 100, 4);
+    const listed = { id: 'notinzip0000', ext: 'jpg', description: 'Away', width: 1, height: 1, bytes: 9 };
+    const bytes = zipSync({
+      'project.json': strToU8(manifestText({ pictures: [listed] })),
+      [`images/${ID_A}.jpg`]: good,
+      [`trash/${ID_F}.png`]: goodTrash,
+      'images/IMG_2041.jpg': good,
+      [`images/${ID_B}.webp`]: good,
+      [`images/${ID_B}.png`]: good, // JPEG bytes named .png
+      [`images/${ID_F}.jpg`]: picture(PNG_HEAD, 100, 5), // PNG bytes named .jpg
+      [`images/sub/${ID_B}.jpg`]: good,
+      [`images/${ID_B}.JPG`]: good,
+      [`trash/${ID_B}.gif`]: good,
+      [`manuscript/${ID_B}.jpg`]: good,
+      [`images/.${ID_B}.jpg`]: good,
+      [`images/bigbigbigbig.jpg`]: picture(JPEG_HEAD, 4_000_001, 6),
+    });
+    const id = await importZip(store, bytes);
+    expect((await store.pictureFiles(id)).map((f) => f.path)).toEqual([`images/${ID_A}.jpg`, `trash/${ID_F}.png`]);
+    expect(await store.filePaths(id)).toEqual(['project.json']);
+    // A list entry whose file is not in the zip stays (it shows a placeholder).
+    expect(await store.listPictures(id)).toEqual([
+      { picture: listed, here: false },
+      { picture: { id: ID_A, ext: 'jpg', description: '', width: 0, height: 0, bytes: 100 }, here: true },
+    ]);
+  });
+
+  it('pictures inside a wrapping folder are taken too', async () => {
+    const store = await fresh();
+    const good = picture(JPEG_HEAD, 100, 7);
+    const id = await importZip(store, zipSync({ 'Book/project.json': strToU8(manifestText()), [`Book/images/${ID_A}.jpg`]: good }));
+    expect((await store.pictureFiles(id)).map((f) => f.path)).toEqual([`images/${ID_A}.jpg`]);
+  });
+
+  it('a zip from before pictures opens as before: no picture, no pictures key', async () => {
+    const store = await fresh();
+    const id = await importZip(store, zipSync({ 'project.json': strToU8(manifestText()), [`manuscript/${ID_A}.md`]: strToU8(sceneText(ID_A)) }));
+    expect(await store.pictureFiles(id)).toEqual([]);
+    expect('pictures' in (await store.loadManifest(id))).toBe(false);
+  });
+
+  it('a build from before pictures takes no picture file from the zip: none is a book file or a note to it', async () => {
+    // That build imports exactly project.json, settings.json, splitBookPath files and notes/<id>.md
+    // (zip.ts at 7884cae); project.json's pictures and cover keys it keeps as they are.
+    const store = await fresh();
+    const { id } = await build(store);
+    const pa = await store.addPicture(id, { bytes: picture(JPEG_HEAD, 100, 8), ext: 'jpg', width: 1, height: 1 }, 'd');
+    await store.trashPicture(id, (await store.addPicture(id, { bytes: picture(PNG_HEAD, 100, 9), ext: 'png', width: 1, height: 1 }, 'e')).id);
+    const names = Object.keys(unzipSync(await exportZip(store, id)));
+    const pictures = names.filter((p) => isPicturePath(p));
+    expect(pictures).toHaveLength(2);
+    for (const p of pictures) {
+      expect(splitBookPath(p)).toBeNull();
+      expect(noteIdOf(p)).toBeNull();
+    }
+    expect(pa.id).toMatch(/^[a-z0-9]{12}$/);
+  });
+
+  it('rolls back the pictures too when a write fails midway', async () => {
+    const store = await fresh();
+    const bytes = zipSync({
+      'project.json': strToU8(manifestText()),
+      [`images/${ID_A}.jpg`]: picture(JPEG_HEAD, 100, 10),
+      [`manuscript/${ID_B}.md`]: strToU8(sceneText(ID_B)),
+    });
+    vi.spyOn(store, 'writeRawFile').mockRejectedValue(new Error('disk full'));
+    await expect(importZip(store, bytes)).rejects.toThrow('disk full');
+    expect(await store.listProjects()).toHaveLength(0);
+    expect(await store.pictureDb.pictures.count()).toBe(0);
+    expect(await store.pictureDb.pictureBytes.count()).toBe(0);
   });
 });
