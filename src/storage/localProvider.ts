@@ -1,7 +1,10 @@
 import type { ProviderId } from '../store/projectStore';
-import { SYNCED_FOLDERS, isBookFileName } from '../project/paths';
+import { SYNCED_FOLDERS, syncedFileKind } from '../project/paths';
 import {
   AuthRequiredError,
+  checkPictureWrite,
+  checkPicturePath,
+  checkTextPath,
   ConflictError,
   FileMissingError,
   RemoteGoneError,
@@ -19,7 +22,8 @@ export interface FileLike {
 }
 
 export interface WritableLike {
-  write(data: string): Promise<void>;
+  /** A string is written as UTF-8; bytes as they are. */
+  write(data: string | Uint8Array): Promise<void>;
   close(): Promise<void>;
   abort(): Promise<void>;
 }
@@ -56,7 +60,7 @@ export interface LocalProviderOptions {
   /** Opens the folder picker. Defaults to `window.showDirectoryPicker`. */
   pick?: () => Promise<DirectoryHandleLike>;
   handles?: HandleStore;
-  /** The folders listed (default SYNCED_FOLDERS). Tests give an earlier list to stand in for an older build. */
+  /** The folders listed, and whether pictures are (default SYNCED_FOLDERS). Tests give an earlier list to stand in for an older build. */
   folders?: readonly string[];
 }
 
@@ -208,8 +212,8 @@ export class LocalProvider implements StorageProvider {
           await add(entry.name, entry);
         } else if (entry.kind === 'directory' && folders.includes(entry.name)) {
           for await (const child of entry.values()) {
-            // Files the app owns (.md and .fountain). Anything else in the folder (.DS_Store, swap files, a notes.txt) is left alone.
-            if (child.kind === 'file' && isBookFileName(child.name)) {
+            // Files the app owns (.md and .fountain; .jpg and .png in images/ and trash/). Anything else in the folder (.DS_Store, swap files, a notes.txt) is left alone.
+            if (child.kind === 'file' && syncedFileKind(`${entry.name}/${child.name}`, folders) !== null) {
               await add(`${entry.name}/${child.name}`, child);
             }
           }
@@ -220,6 +224,7 @@ export class LocalProvider implements StorageProvider {
   }
 
   async read(project: ProjectRef, path: string): Promise<{ text: string; revision: string }> {
+    checkTextPath(path);
     return this.guard(async () => {
       const segments = parsePath(path);
       const book = await this.book(project);
@@ -242,6 +247,48 @@ export class LocalProvider implements StorageProvider {
     project: ProjectRef,
     path: string,
     text: string,
+    ifRevision: string | null,
+  ): Promise<{ revision: string }> {
+    checkTextPath(path);
+    return this.put(project, path, text, ifRevision);
+  }
+
+  async readBytes(project: ProjectRef, path: string): Promise<{ bytes: Uint8Array; revision: string }> {
+    this.checkPicture(path);
+    return this.guard(async () => {
+      const book = await this.book(project);
+      const handle = await this.findFile(book, parsePath(path));
+      if (!handle) throw new FileMissingError(`No such file: ${path}`);
+      const file = await this.fileOrMissing(handle, path);
+      return { bytes: new Uint8Array(await file.arrayBuffer()), revision: revisionOf(file) };
+    });
+  }
+
+  /** As `write`, with the bytes written as they are. The folder keeps no content type: the extension says it. */
+  async writeBytes(
+    project: ProjectRef,
+    path: string,
+    bytes: Uint8Array,
+    contentType: string,
+    ifRevision: string | null,
+  ): Promise<{ revision: string }> {
+    checkPictureWrite(path, bytes, contentType);
+    this.checkPicture(path);
+    return this.put(project, path, bytes.slice(), ifRevision);
+  }
+
+  /** A picture path, and one this provider's folder list carries (an older build's does not). */
+  private checkPicture(path: string): void {
+    checkPicturePath(path);
+    if (syncedFileKind(path, this.options.folders ?? SYNCED_FOLDERS) !== 'picture') {
+      throw new Error(`Invalid path: ${JSON.stringify(path)}`);
+    }
+  }
+
+  private async put(
+    project: ProjectRef,
+    path: string,
+    data: string | Uint8Array,
     ifRevision: string | null,
   ): Promise<{ revision: string }> {
     return this.guard(async () => {
@@ -274,7 +321,7 @@ export class LocalProvider implements StorageProvider {
       let writable: WritableLike | null = null;
       try {
         writable = await handle.createWritable();
-        await writable.write(text);
+        await writable.write(data);
         if (revisionOf(await this.fileOrConflict(handle, path)) !== expected) {
           throw new ConflictError(`Revision mismatch for ${path}`);
         }

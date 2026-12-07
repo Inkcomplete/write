@@ -379,6 +379,72 @@ describe('LocalProvider', () => {
     });
   });
 
+  describe('picture files', () => {
+    const JPG = 'images/k3v9q2m8x1ab.jpg';
+    const bytes = () => Uint8Array.from({ length: 300 }, (_, i) => (i * 7) & 0xff);
+
+    it('are written to the folder byte for byte, never through a text encoding', async () => {
+      const { provider, project, root } = await connected();
+      const { revision } = await provider.writeBytes(project, JPG, bytes(), 'image/jpeg', null);
+      const book = await root.getDirectoryHandle(project.id);
+      const file = await (await (await book.getDirectoryHandle('images')).getFileHandle('k3v9q2m8x1ab.jpg')).getFile();
+      expect(new Uint8Array(await file.arrayBuffer())).toEqual(bytes());
+      expect(revision).toBe(`${file.lastModified}-300`);
+    });
+
+    it('a failure mid-write or on close keeps the previous bytes; a failed create leaves nothing', async () => {
+      const { provider, project, root, fs } = await connected();
+      const { revision } = await provider.writeBytes(project, JPG, bytes(), 'image/jpeg', null);
+      fs.failMidWrite = true;
+      await expect(provider.writeBytes(project, JPG, new Uint8Array(1000), 'image/jpeg', revision)).rejects.toThrow('disk full');
+      fs.failOnClose = true;
+      await expect(provider.writeBytes(project, JPG, new Uint8Array(1000), 'image/jpeg', revision)).rejects.toThrow('close failed');
+      expect(await provider.readBytes(project, JPG)).toEqual({ bytes: bytes(), revision });
+      fs.failMidWrite = true;
+      await expect(provider.writeBytes(project, 'images/new0new0new0.png', bytes(), 'image/png', null)).rejects.toThrow('disk full');
+      expect((await root.getDirectoryHandle(project.id)).paths()).toEqual([JPG]);
+    });
+
+    it('a picture changed outside the app after the last read is a conflict, and kept', async () => {
+      const { provider, project, root } = await connected();
+      const { revision } = await provider.writeBytes(project, JPG, bytes(), 'image/jpeg', null);
+      await (await root.getDirectoryHandle(project.id)).put(JPG, new Uint8Array([1, 2, 3]));
+      await expect(provider.writeBytes(project, JPG, bytes(), 'image/jpeg', revision)).rejects.toBeInstanceOf(ConflictError);
+      await expect(provider.remove(project, JPG, revision)).rejects.toBeInstanceOf(ConflictError);
+      expect((await provider.readBytes(project, JPG)).bytes).toEqual(new Uint8Array([1, 2, 3]));
+    });
+
+    it('lists only picture files in images/ and the trash: nothing else there, and no picture elsewhere', async () => {
+      const { provider, project, root } = await connected();
+      await provider.writeBytes(project, JPG, bytes(), 'image/jpeg', null);
+      const book = await root.getDirectoryHandle(project.id);
+      for (const junk of ['images/a.md', 'images/a.webp', 'images/a.jpeg', 'images/.DS_Store', 'images/.a.jpg', 'images/~a.png', 'images/Thumbs.db', 'images/sub/a.jpg', 'manuscript/a.jpg', 'notes/a.png', 'bible/a.jpg', 'a.jpg']) {
+        await book.put(junk, 'junk');
+      }
+      await book.put('trash/p4w8r2n6y0cd.png', new Uint8Array([9]));
+      expect((await provider.list(project)).map((f) => f.path).sort()).toEqual([JPG, 'trash/p4w8r2n6y0cd.png']);
+    });
+
+    it('an older build (no images/ in its folder list) neither lists nor touches picture files, and its text keeps working', async () => {
+      const { root, project, provider } = await connected();
+      await provider.write(project, 'manuscript/a.md', 'a', null);
+      const p1 = await provider.writeBytes(project, JPG, bytes(), 'image/jpeg', null);
+      const p2 = await provider.writeBytes(project, 'trash/p4w8r2n6y0cd.png', bytes(), 'image/png', null);
+      const old = new LocalProvider({ pick: async () => root, handles: memoryHandles(root), folders: ['manuscript', 'bible', 'trash', 'notes'] });
+      await old.connect();
+      expect((await old.list(project)).map((f) => f.path)).toEqual(['manuscript/a.md']);
+      await expect(old.readBytes(project, JPG)).rejects.toThrow('Invalid path');
+      await expect(old.writeBytes(project, 'images/new0new0new0.jpg', bytes(), 'image/jpeg', null)).rejects.toThrow('Invalid path');
+      const { revision } = await old.read(project, 'manuscript/a.md');
+      await old.write(project, 'manuscript/a.md', 'a2', revision);
+      await old.write(project, 'trash/b.md', 'b', null);
+      const listed = Object.fromEntries((await provider.list(project)).map((f) => [f.path, f.revision]));
+      expect(listed[JPG]).toBe(p1.revision);
+      expect(listed['trash/p4w8r2n6y0cd.png']).toBe(p2.revision);
+      expect((await provider.readBytes(project, JPG)).bytes).toEqual(bytes());
+    });
+  });
+
   describe('path validation', () => {
     it.each([
       ['an absolute path', '/manuscript/a.md'],
