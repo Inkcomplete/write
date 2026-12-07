@@ -78,6 +78,21 @@ export const ASK_TEXT = {
   askedIn: 'Asked while the writer was on the scene',
 } as const;
 
+/**
+ * The writer's own notes (post-its), sent with a question only when "Include the notes on this
+ * scene" is ticked (step 5b Task 10): after the scene, before the question. Kept apart from
+ * ASK_TEXT so every request without notes, and the instructions, stay the same bytes.
+ */
+export const ASK_NOTES_TEXT = {
+  heading: 'Notes the writer left on this scene',
+  explained: 'These are the writer’s own notes to themself: questions and reminders, not part of the story.',
+  /** Before the words a note is on. */
+  on: 'On',
+  /** A note on the whole scene, or one whose words are not in the text sent. */
+  wholeScene: 'On the whole scene',
+  reply: 'Reply',
+} as const;
+
 /** What the whole-book check says. The story bible comes first, then every scene in manuscript order. */
 export const WHOLE_BOOK_TEXT = {
   instructions: [

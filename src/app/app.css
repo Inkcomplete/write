@@ -728,6 +728,8 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .ask-notice, .ask-reason { margin: 0; overflow-wrap: anywhere; }
 .ask-form { display: flex; flex-direction: column; gap: 6px; }
 .ask-label { font-weight: 600; }
+.ask-notes { display: flex; flex-direction: column; gap: 2px; }
+.ask-notes-row { display: flex; align-items: center; gap: 8px; }
 .ask-field { resize: vertical; min-height: calc(3lh + 22px); }
 .ask-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .ask-book { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--border); }

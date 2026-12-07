@@ -97,6 +97,15 @@ describe('useNotes', () => {
     expect(s().notes.map((x) => x.source)).toEqual(['writer', 'claude']);
   });
 
+  it('a note from Claude never gets the writer’s name, even when added without an author', async () => {
+    setNoteName('Ann');
+    await s().load(pid);
+    await s().add({ target: scene, on: 'x', text: 'theirs', source: 'claude' });
+    const e = await last();
+    expect(e).toMatchObject({ source: 'claude' });
+    expect(e.author).toBeUndefined();
+  });
+
   it('add, reply and edit refuse text over 10,000 characters and write nothing', async () => {
     expect(NOTE_MAX_LENGTH).toBe(10_000);
     await s().load(pid);

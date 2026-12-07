@@ -129,9 +129,12 @@ export const useNotes: UseBoundStore<StoreApi<NotesState>> = create<NotesState>(
     await load(projectId, true);
   };
 
-  /** A new event: a fresh id, the time now, and the name on notes when one is set. */
+  /**
+   * A new event: a fresh id, the time now, and the name on notes when one is set. An event from
+   * Claude never gets the writer's name: only an author given with it.
+   */
   const event = (fields: Omit<NoteEvent, 'id' | 'at' | 'source' | 'text'> & Partial<Pick<NoteEvent, 'id' | 'source' | 'text'>>): NoteEvent => {
-    const author = getNoteName();
+    const author = fields.source === 'claude' ? '' : getNoteName();
     return { id: newId(), source: 'writer', at: new Date().toISOString(), text: '', ...(author ? { author } : {}), ...fields };
   };
 

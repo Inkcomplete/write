@@ -3,6 +3,7 @@
 // while its scene is open in an editor.
 import { create } from 'zustand';
 import type { NoteKind } from './notes';
+import type { TextAnchor } from '../notes/types';
 
 export type FixKind = 'spelling' | 'typo' | 'punctuation';
 
@@ -65,6 +66,8 @@ export interface NoteItem {
   anchored: boolean;
   /** The passage is no longer exactly the quote: the button does nothing, and the row says so. */
   changed: boolean;
+  /** Kept as one of the writer's notes ("Keep as a note") this session; absent until then. */
+  kept?: boolean;
 }
 
 export interface SceneNotes {
@@ -84,6 +87,13 @@ export interface NotesActions {
   show(id: string): void;
   /** "Check this scene": asks for notes now. */
   checkNow(): void;
+  /**
+   * Where the note's passage is now, as an anchor in the plain text of the editor's document
+   * (preflight F39); null when the passage is not marked in the text (its words are gone).
+   */
+  anchorOf(id: string): TextAnchor | null;
+  /** The note was kept as one of the writer's notes: the panel says so instead of offering it again. */
+  markKept(id: string): void;
 }
 
 const NO_NOTES: SceneNotes = { notes: [], notice: null, running: false };

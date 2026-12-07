@@ -241,7 +241,7 @@ describe('notes in a screenplay', () => {
     const long = SCENE + '\nThe ferry horn sounds across the water, long and low, and the lights of the harbour go out one by one.\n';
     await store.writeScene(pid, (await store.readScene(pid, sceneId)).meta, long);
     const { user, box } = await open();
-    const notes = within(panel().getByRole('region', { name: 'Notes' }));
+    const notes = within(panel().getByRole('region', { name: 'Claude’s notes' }));
     await user.click(notes.getByRole('button', { name: 'Check this scene' }));
     expect(await notes.findByText('“waits on teh dock” tells us a thought. Show it with an action?')).toBeVisible();
     expect(notes.getByText('Unfilmable')).toBeVisible();
@@ -277,7 +277,7 @@ describe('notes in a screenplay: what is not offered', () => {
     const long = SCENE + '\nThe ferry horn sounds across the water, long and low, and the lights of the harbour go out one by one.\n';
     await store.writeScene(pid, (await store.readScene(pid, sceneId)).meta, long);
     const { user } = await open();
-    const notes = within(panel().getByRole('region', { name: 'Notes' }));
+    const notes = within(panel().getByRole('region', { name: 'Claude’s notes' }));
     await user.click(notes.getByRole('button', { name: 'Check this scene' }));
     expect(await notes.findByText('Where?')).toBeVisible();
     expect(notes.getByText('Slow.')).toBeVisible();
