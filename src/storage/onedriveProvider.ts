@@ -1,7 +1,7 @@
 // OneDrive storage over Microsoft Graph v1.0, through fetch. Scope Files.ReadWrite.AppFolder:
 // the app sees only its own folder, `Apps / Inkcomplete` in the writer's OneDrive
 // (`/me/drive/special/approot`). Layout inside it: <book folder> / project.json and
-// manuscript|bible|trash/<id>.md. A book folder is identified by its Graph item id
+// manuscript|bible|trash|notes/<id>.md. A book folder is identified by its Graph item id
 // (ProjectRef.id), never by its name, so two books with the same title never share a folder.
 //
 // Files are found by path under the book's item id (`/me/drive/items/{book}:/manuscript/x.md`),
@@ -15,7 +15,7 @@
 // The API details were written from memory of Graph v1.0 (the documentation could not be
 // reached); every one is listed in the Task 12 report (and step 3 Task 4's) for a human to check.
 import { parsePath, safeFolderName } from './gdriveProvider';
-import { BOOK_FOLDERS as PATH_FOLDERS, bookExt, isBookFileName } from '../project/paths';
+import { SYNCED_FOLDERS, bookExt, isBookFileName } from '../project/paths';
 import type { MicrosoftAuth } from './microsoftAuth';
 import type { ProviderId } from '../store/projectStore';
 import {
@@ -34,7 +34,6 @@ import {
 
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const APPROOT = `${GRAPH}/me/drive/special/approot`;
-const BOOK_FOLDERS: readonly string[] = PATH_FOLDERS;
 /** Larger files go through an upload session. */
 const SIMPLE_UPLOAD_LIMIT = 4 * 1024 * 1024;
 /** Upload-session chunks must be multiples of 320 KiB. */
@@ -53,6 +52,8 @@ export interface OneDriveOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Per-request timeout, body included (default 30 s); a request that takes longer is OfflineError. */
   timeoutMs?: number;
+  /** The folders listed, read and written (default SYNCED_FOLDERS). Tests give an earlier list to stand in for an older build. */
+  folders?: readonly string[];
 }
 
 interface GraphItem {
@@ -152,6 +153,7 @@ export class OneDriveProvider implements StorageProvider {
   private readonly fetchImpl: typeof fetch;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly timeoutMs: number;
+  private readonly bookFolders: readonly string[];
 
   readonly appData: AppDataStore = {
     readAppFile: (name) => this.readAppFile(name),
@@ -166,6 +168,7 @@ export class OneDriveProvider implements StorageProvider {
     this.fetchImpl = fetchImpl ?? ((input, init) => fetch(input, init));
     this.sleep = options.sleep ?? defaultSleep;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.bookFolders = options.folders ?? SYNCED_FOLDERS;
   }
 
   /** The only place that may show Microsoft's sign-in (it needs the writer's click). */
@@ -234,7 +237,7 @@ export class OneDriveProvider implements StorageProvider {
       const top = await this.children(`${itemUrl(project.id)}/children`);
       if (!top) this.gone(project);
       for (const item of top) {
-        if (item.folder && BOOK_FOLDERS.includes(item.name)) {
+        if (item.folder && this.bookFolders.includes(item.name)) {
           this.folders.set(`${project.id}/${item.name}`, item.id);
           for (const file of (await this.children(`${itemUrl(item.id)}/children`)) ?? []) {
             if (file.file && isBookFileName(file.name)) found.set(`${item.name}/${file.name}`, file);
@@ -262,7 +265,7 @@ export class OneDriveProvider implements StorageProvider {
 
   /** The metadata is read before the content, so the text is never older than the revision. */
   async read(project: ProjectRef, path: string): Promise<{ text: string; revision: string }> {
-    parsePath(path);
+    parsePath(path, this.bookFolders);
     return this.retrying(async () => {
       const item = await this.locate(project, path);
       if (!item) {
@@ -287,7 +290,7 @@ export class OneDriveProvider implements StorageProvider {
     text: string,
     ifRevision: string | null,
   ): Promise<{ revision: string }> {
-    const { dir, name } = parsePath(path);
+    const { dir, name } = parsePath(path, this.bookFolders);
     const bytes = encoder.encode(text);
     const key = `${project.id}\n${path}`;
     return this.retrying(async () => {
@@ -313,7 +316,7 @@ export class OneDriveProvider implements StorageProvider {
 
   /** Deletes with If-Match (OneDrive keeps it in its recycle bin). A missing path succeeds. */
   async remove(project: ProjectRef, path: string, ifRevision: string): Promise<void> {
-    parsePath(path);
+    parsePath(path, this.bookFolders);
     return this.retrying(async () => {
       const current = await this.locate(project, path);
       if (!current) {

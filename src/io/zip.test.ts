@@ -5,6 +5,8 @@ import { InvalidProjectError, UnsupportedVersionError, createManifest, serialize
 import { serializeSceneFile } from '../project/sceneFile';
 import { parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { exportZip, importZip, settingsInZip } from './zip';
+import { isNotePath, notePath } from '../project/paths';
+import { serializeNoteFile } from '../notes/noteFile';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -334,5 +336,60 @@ describe('settings in the zip', () => {
 
   it('settingsInZip refuses what is not a zip', () => {
     expect(() => settingsInZip(strToU8('not a zip'))).toThrow(InvalidProjectError);
+  });
+});
+
+describe('note files in the zip (step 5b)', () => {
+  const N1 = 'n1aaaaaaaaaa';
+  const N2 = 'n2aaaaaaaaaa';
+  const note = (id: string, text: string) =>
+    serializeNoteFile({ id, kind: 'note', note: id, target: null, on: '', source: 'writer', at: '2026-12-06T14:32:00.000Z', text });
+
+  it('export holds notes/<id>.md; import brings each back byte for byte, without touching the scene index', async () => {
+    const store = await fresh();
+    const { id } = await build(store);
+    const texts = { [N1]: note(N1, 'Is this the same night? “é” 😀\r\nCRLF'), [N2]: '---\nnot: a note\n---\nunreadable, kept as it is\n' };
+    for (const [nid, text] of Object.entries(texts)) await store.writeRawFile(id, notePath(nid), text);
+    const files = unzipSync(await exportZip(store, id));
+    for (const [nid, text] of Object.entries(texts)) expect(strFromU8(files[notePath(nid)]!)).toBe(text);
+    const id2 = await importZip(store, await exportZip(store, id));
+    const imported = new Map((await store.listFiles(id2)).map((f) => [f.path, f.text]));
+    for (const [nid, text] of Object.entries(texts)) expect(imported.get(notePath(nid))).toBe(text);
+    expect((await store.sceneIndex(id2)).map((s) => s.id).sort()).toEqual((await store.sceneIndex(id)).map((s) => s.id).sort());
+  });
+
+  it('skips a notes/ entry with a bad id, another extension or a sub-folder', async () => {
+    const store = await fresh();
+    const bytes = zipSync({
+      'project.json': strToU8(manifestText()),
+      'notes/BAD.md': strToU8(note('BAD', 'x')),
+      'notes/short.md': strToU8(note('short', 'x')),
+      [`notes/${N1}.txt`]: strToU8('x'),
+      [`notes/${N1}.fountain`]: strToU8('x'),
+      [`notes/a/${N1}.md`]: strToU8(note(N1, 'x')),
+      [`notes/.${N1}.md`]: strToU8('x'),
+      [`notes/${N2}.md`]: strToU8(note(N2, 'kept')),
+    });
+    const id = await importZip(store, bytes);
+    expect((await store.listFiles(id)).map((f) => f.path).sort()).toEqual([notePath(N2), 'project.json']);
+  });
+
+  it('a zip holding only notes and project.json imports, also inside a wrapping folder', async () => {
+    const store = await fresh();
+    for (const prefix of ['', 'The Salt Road/']) {
+      const bytes = zipSync({ [`${prefix}project.json`]: strToU8(manifestText()), [`${prefix}${notePath(N1)}`]: strToU8(note(N1, 'Loose')) });
+      const id = await importZip(store, bytes);
+      expect(await store.listFiles(id)).toEqual(expect.arrayContaining([{ path: notePath(N1), text: note(N1, 'Loose') }]));
+      expect((await store.listFiles(id)).map((f) => f.path).sort()).toEqual([notePath(N1), 'project.json']);
+    }
+  });
+
+  it('a zip from before this step (no notes/) imports unchanged, with no note file', async () => {
+    const store = await fresh();
+    const { id } = await build(store);
+    const bytes = await exportZip(store, id);
+    expect(Object.keys(unzipSync(bytes)).some(isNotePath)).toBe(false);
+    const id2 = await importZip(store, bytes);
+    expect((await store.listFiles(id2)).map((f) => f.path).sort()).toEqual((await store.listFiles(id)).map((f) => f.path).sort());
   });
 });

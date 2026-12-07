@@ -4,7 +4,7 @@ import { InvalidProjectError, parseManifest } from '../project/manifest';
 import { hasFrontMatter, parseSceneFile, serializeSceneFile } from '../project/sceneFile';
 import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { newId } from '../project/ids';
-import { isBiblePath, isManuscriptPath, scenePath, scenePaths, splitBookPath, type BookPath } from '../project/paths';
+import { isBiblePath, isManuscriptPath, noteIdOf, scenePath, scenePaths, splitBookPath, type BookPath } from '../project/paths';
 import type { BinderNode, SceneMeta } from '../project/types';
 
 const MANIFEST_PATH = 'project.json';
@@ -18,6 +18,12 @@ const MAX_ENTRIES = 20_000;
 function importable(path: string): BookPath | null {
   const p = splitBookPath(path);
   return p && ID_RE.test(p.id) ? p : null;
+}
+
+/** A note event file (notes/<id>.md) with an id the app could have made (preflight F19). */
+function importableNote(path: string): boolean {
+  const id = noteIdOf(path);
+  return id !== null && ID_RE.test(id);
 }
 
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -106,7 +112,7 @@ function readZip(bytes: Uint8Array): { files: Map<string, string>; settings: str
   for (const name of names) {
     if (!name.startsWith(prefix)) continue;
     const path = name.slice(prefix.length);
-    if (path === MANIFEST_PATH || path === SETTINGS_PATH || importable(path)) wanted.set(name, path);
+    if (path === MANIFEST_PATH || path === SETTINGS_PATH || importable(path) || importableNote(path)) wanted.set(name, path);
   }
 
   // Pass 2: inflate only the entries we import.
@@ -161,6 +167,11 @@ export async function importZip(store: ProjectStore, bytes: Uint8Array): Promise
   const binderScenes = new Set(collectSceneIds(manifest.binder));
   for (const [path, text] of files) {
     if (path === MANIFEST_PATH) continue;
+    // A note file is kept exactly as it is: the app never rewrites one, readable or not.
+    if (importableNote(path)) {
+      toWrite.push({ path, text });
+      continue;
+    }
     const { area, id: fileId, ext } = importable(path)!;
     // A Fountain file in bible/ is not one the app writes: it is kept as it is. So is a stray one in
     // a novel (not in its binder) with no front matter: the novel never shows it (1A review M6).
