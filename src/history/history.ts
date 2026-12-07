@@ -116,6 +116,12 @@ export class History {
     }
   }
 
+  /** An item's newest version, or null: what the writing rule (T2) asks before each change of a text. */
+  async newestVersion(projectId: string, itemId: string): Promise<Version | null> {
+    const row = await this.newestRow(projectId, itemId);
+    return row ? withoutText(row) : null;
+  }
+
   /** An item's versions, newest first, without their texts. */
   async listVersions(projectId: string, itemId: string): Promise<Version[]> {
     return (await this.itemVersions(projectId, itemId).reverse().toArray()).map(withoutText);

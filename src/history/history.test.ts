@@ -105,6 +105,15 @@ describe('keep', () => {
     expect((await history.historySize(P)).versions).toBe(0);
   });
 
+  it('newestVersion gives the item’s newest version, or null', async () => {
+    const { history } = fresh();
+    expect(await history.newestVersion(P, ITEM)).toBeNull();
+    await history.keep(P, PATH, scene('one'), 'writing', 'Low water', T0);
+    const two = await history.keep(P, 'trash/scene0000001.md', scene('two'), 'pull', 'Low water', at(MIN));
+    await history.keep(P, 'manuscript/scene0000002.md', scene('other'), 'writing', 'Other', at(2 * MIN));
+    expect(await history.newestVersion(P, ITEM)).toEqual(two);
+  });
+
   it('two versions kept in the same millisecond keep their order', async () => {
     const { history } = fresh();
     await history.keep(P, PATH, scene('one'), 'writing', 'Low water', T0);
