@@ -374,6 +374,9 @@ export function fakeGraph(): FakeGraph {
     const special = /^\/me\/drive\/special\/approot(.*)$/.exec(path);
     const byId = /^\/me\/drive\/items\/([^/:]+)(.*)$/.exec(path);
     if (special) {
+      // The owner's personal OneDrive answered 400 invalidRequest to a POST under the special path:
+      // the app looks the folder up once (a plain GET, which also makes it) and then uses its id.
+      if (method !== 'GET' || special[1] !== '') throw new HttpError(400, 'invalidRequest', 'Invalid request');
       startId = approotId();
       rest = special[1]!;
     } else if (byId) {
@@ -516,13 +519,13 @@ export function fakeGraph(): FakeGraph {
       if (failures && failures.times > 0 && request.url.startsWith(GRAPH)) {
         failures.times--;
         const headers: Record<string, string> = failures.retryAfter !== undefined ? { 'Retry-After': String(failures.retryAfter) } : {};
-        response = json({ error: { code: failures.code ?? 'serviceNotAvailable', message: 'Fake failure' } }, failures.status, headers);
+        response = json({ error: { code: failures.code ?? 'serviceNotAvailable', message: 'Fake failure', innerError: { 'request-id': 'fake-request-0001' } } }, failures.status, headers);
       } else {
         try {
           response = await handle(request);
         } catch (error) {
           if (!(error instanceof HttpError)) throw error;
-          response = json({ error: { code: error.code, message: error.message } }, error.status);
+          response = json({ error: { code: error.code, message: error.message, innerError: { 'request-id': 'fake-request-0000', date: '2026-12-07T00:00:00' } } }, error.status);
         }
       }
       const index = hooks.findIndex((h) => h.method === request.method && request.url.includes(h.urlPart));

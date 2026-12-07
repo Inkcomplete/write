@@ -1,6 +1,6 @@
 // OneDrive storage over Microsoft Graph v1.0, through fetch. Scope Files.ReadWrite.AppFolder:
 // the app sees only its own folder, `Apps / Inkcomplete` in the writer's OneDrive
-// (`/me/drive/special/approot`). Layout inside it: <book folder> / project.json and
+// (`/me/drive/special/approot`, looked up once and then addressed by its item id). Layout inside it: <book folder> / project.json and
 // manuscript|bible|trash|notes/<id>.md. A book folder is identified by its Graph item id
 // (ProjectRef.id), never by its name, so two books with the same title never share a folder.
 //
@@ -150,6 +150,8 @@ export class OneDriveProvider implements StorageProvider {
   private readonly pendingCreates = new Map<string, string[]>();
   /** Folder names of createProject calls whose outcome is unknown. */
   private readonly pendingProjects = new Set<string>();
+  /** The app folder's item id, once looked up (see appFolderUrl). */
+  private appFolderId: string | null = null;
   private readonly fetchImpl: typeof fetch;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly timeoutMs: number;
@@ -189,7 +191,7 @@ export class OneDriveProvider implements StorageProvider {
   /** Every folder in the app folder is a book (the app folder is Inkcomplete's alone). */
   async listProjects(): Promise<ProjectRef[]> {
     return this.retrying(async () => {
-      const items = (await this.children(`${APPROOT}/children`)) ?? [];
+      const items = (await this.inAppFolder((root) => this.children(`${root}/children`), (r) => r === null)) ?? [];
       return items.filter((i) => i.folder).map((i) => ({ id: i.id, title: i.name }));
     });
   }
@@ -206,11 +208,8 @@ export class OneDriveProvider implements StorageProvider {
         const name = n === 1 ? base : `${base} (${n})`;
         const wasPending = this.pendingProjects.has(name);
         this.pendingProjects.add(name);
-        const reply = await this.send(
-          'POST',
-          `${APPROOT}/children`,
-          jsonInit({ name, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' }),
-          [409],
+        const reply = await this.inAppFolder((root) =>
+          this.send('POST', `${root}/children`, jsonInit({ name, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' }), [409]),
         );
         if (reply.status !== 409) {
           this.pendingProjects.delete(name);
@@ -218,7 +217,7 @@ export class OneDriveProvider implements StorageProvider {
           return { id: folder.id, title: folder.name };
         }
         if (wasPending) {
-          const made = await this.item(`${APPROOT}:/${encodeURIComponent(name)}`);
+          const made = await this.inAppFolder((root) => this.item(`${root}:/${encodeURIComponent(name)}`));
           if (made?.folder && (made.folder.childCount ?? 0) === 0) {
             this.pendingProjects.delete(name);
             return { id: made.id, title: made.name };
@@ -337,7 +336,7 @@ export class OneDriveProvider implements StorageProvider {
     checkAppFileName(name);
     return this.retrying(() =>
       this.appFile(async () => {
-        const item = await this.item(`${APPROOT}:/${encodeURIComponent(name)}`);
+        const item = await this.inAppFolder((root) => this.item(`${root}:/${encodeURIComponent(name)}`), (r) => r === null);
         if (!item?.file) return null;
         return { text: await this.download(item), revision: this.revisionOf(item) };
       }),
@@ -352,15 +351,17 @@ export class OneDriveProvider implements StorageProvider {
       this.appFile(async () => {
         let written: GraphItem | null;
         if (ifRevision === null) {
-          const reply = await this.send(
-            'PUT',
-            `${APPROOT}:/${encodeURIComponent(name)}:/content?${encodeURIComponent('@microsoft.graph.conflictBehavior')}=fail`,
-            { headers: { 'Content-Type': mediaType(name) }, body: chunk(bytes, 0, bytes.length) },
-            [409],
+          const reply = await this.inAppFolder((root) =>
+            this.send(
+              'PUT',
+              `${root}:/${encodeURIComponent(name)}:/content?${encodeURIComponent('@microsoft.graph.conflictBehavior')}=fail`,
+              { headers: { 'Content-Type': mediaType(name) }, body: chunk(bytes, 0, bytes.length) },
+              [409],
+            ),
           );
           written = reply.status === 409 ? null : this.parse<GraphItem>(reply);
         } else {
-          const current = await this.item(`${APPROOT}:/${encodeURIComponent(name)}`);
+          const current = await this.inAppFolder((root) => this.item(`${root}:/${encodeURIComponent(name)}`), (r) => r === null);
           written =
             current?.file && this.revisionOf(current) === ifRevision
               ? await this.replace(current.id, name, bytes, ifRevision)
@@ -533,6 +534,44 @@ export class OneDriveProvider implements StorageProvider {
   private async locate(project: ProjectRef, path: string): Promise<GraphItem | null> {
     const item = await this.item(pathUrl(project.id, path));
     return item?.file ? item : null;
+  }
+
+  /**
+   * The app folder's address by item id. It is looked up once with a plain GET of
+   * special/approot, which also makes the folder on an account that has none yet; writes are then
+   * addressed by id (a personal OneDrive answered 400 invalidRequest to a POST under the special
+   * path).
+   */
+  private async appFolderUrl(fresh = false): Promise<string> {
+    if (fresh || !this.appFolderId) {
+      const folder = await this.item(APPROOT);
+      if (!folder) throw new GraphError(404, 'itemNotFound');
+      this.appFolderId = folder.id;
+    }
+    return itemUrl(this.appFolderId);
+  }
+
+  /**
+   * Runs `op` in the app folder. When the id was remembered from before and `op` finds nothing
+   * there (`missed`, or a 404), the folder may have been made again: it is looked up once more,
+   * and `op` runs again only if its id changed.
+   */
+  private async inAppFolder<T>(op: (root: string) => Promise<T>, missed: (result: T) => boolean = () => false): Promise<T> {
+    const remembered = this.appFolderId !== null;
+    let first: { result: T } | { error: unknown };
+    try {
+      first = { result: await op(await this.appFolderUrl()) };
+    } catch (error) {
+      first = { error };
+    }
+    const miss = 'result' in first ? missed(first.result) : first.error instanceof GraphError && first.error.status === 404;
+    if (remembered && miss) {
+      const before = this.appFolderId;
+      await this.appFolderUrl(true);
+      if (this.appFolderId !== before) return op(await this.appFolderUrl());
+    }
+    if ('error' in first) throw first.error;
+    return first.result;
   }
 
   private async item(url: string): Promise<GraphItem | null> {
