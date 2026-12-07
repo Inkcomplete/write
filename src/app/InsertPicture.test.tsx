@@ -8,6 +8,7 @@ import type { Editor } from '@tiptap/core';
 import { flushPendingSave } from './ProjectView';
 import { addScene, findEditor, freshStore, openApp } from './testing';
 import { bookHref } from './router';
+import { mdToDoc } from '../editor/markdown';
 import { PictureError } from '../project/imageIntake';
 import type { ProjectStore } from '../store/projectStore';
 
@@ -225,6 +226,38 @@ describe('a selected picture', () => {
     await user.click(box.getByRole('button', { name: 'Save' }));
     expect(await savedBody()).toBe(`The lamp was dark.\n\n![A grey heron](images/${p.id}.jpg)\n\nAfter.`);
     expect((await store.listPictures(pid))[0]!.picture.description).toBe('The list’s own description');
+  });
+
+  it('Edit description changes the picture it was opened on, even when the text was rebuilt meanwhile (4+5 M4)', async () => {
+    const user = userEvent.setup();
+    const { p, line, editor } = await withPicture();
+    const other = '![A boat](images/zzzzzzzzzzz9.png "Moored")';
+    await user.click(bar().getByRole('button', { name: 'Edit description' }));
+    const box = within(screen.getByRole('dialog', { name: 'Edit description' }));
+    await user.clear(box.getByLabelText('Describe the picture'));
+    await user.type(box.getByLabelText('Describe the picture'), 'A grey heron');
+    // A pull from another device rebuilds the scene: another picture now stands where this one was.
+    act(() => {
+      editor.commands.setContent(mdToDoc(`The lamp was dark.\n\n${other}\n\nAfter.\n\n${line}`), { emitUpdate: true });
+    });
+    await user.click(box.getByRole('button', { name: 'Save' }));
+    expect(await savedBody()).toBe(`The lamp was dark.\n\n${other}\n\nAfter.\n\n![A grey heron](images/${p.id}.jpg "At dawn")`);
+  });
+
+  it('Edit description on a picture taken out of the text meanwhile changes nothing, and says so (4+5 M4)', async () => {
+    const user = userEvent.setup();
+    const { editor } = await withPicture();
+    const other = '![A boat](images/zzzzzzzzzzz9.png "Moored")';
+    await user.click(bar().getByRole('button', { name: 'Edit description' }));
+    const box = within(screen.getByRole('dialog', { name: 'Edit description' }));
+    await user.clear(box.getByLabelText('Describe the picture'));
+    await user.type(box.getByLabelText('Describe the picture'), 'A grey heron');
+    act(() => {
+      editor.commands.setContent(mdToDoc(`The lamp was dark.\n\n${other}\n\nAfter.`), { emitUpdate: true });
+    });
+    await user.click(box.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('This picture is no longer in the text, so nothing was changed.');
+    expect(await savedBody()).toBe(`The lamp was dark.\n\n${other}\n\nAfter.`);
   });
 
   it('Edit description refuses a description of only invisible characters (review M3)', async () => {

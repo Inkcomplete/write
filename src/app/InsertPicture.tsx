@@ -22,7 +22,7 @@ import { intake, LOCATION_REMOVED, PictureError, PICTURE_ERROR_SENTENCES, type I
 import { parsePictureLine, pictureText, writePictureLine } from '../project/pictures';
 import { parsePath, type PictureExt } from '../project/paths';
 import { BookPicturesFullError } from '../store/projectStore';
-import type { PictureOptions } from '../editor/pictureNode';
+import { pictureAt, type PictureAt, type PictureOptions } from '../editor/pictureNode';
 import type { PictureAttrs } from '../editor/markdown';
 import type { Picture } from '../project/types';
 
@@ -38,6 +38,8 @@ export const NEEDS_DESCRIPTION = 'Describe the picture, or tick “This picture 
 export const NOTHING_CHOSEN = 'Choose a file or a picture in this book.';
 const NOT_ADDED = 'Could not add the picture. Try again.';
 export const NOT_TRASHED = 'Could not move this picture to the trash.';
+/** Edit description saved for a picture taken out of the text while the dialog was open (4+5 M4). */
+export const NOT_CHANGED = 'This picture is no longer in the text, so nothing was changed.';
 export const PICTURE_HELP = 'Read aloud by screen readers and shown if the picture cannot load.';
 
 /** `1 place`, `3 places`. */
@@ -72,7 +74,7 @@ export interface PictureHost {
 
 type Open =
   | { kind: 'insert'; file: File | null; at: number | null }
-  | { kind: 'edit'; pos: number; attrs: PictureAttrs }
+  | { kind: 'edit'; at: PictureAt; attrs: PictureAttrs }
   | { kind: 'trash'; id: string; uses: number };
 
 /** Text typed and not saved yet, by file path, for `pictureUses`: it counts instead of the stored text. */
@@ -125,7 +127,12 @@ export function PictureHostFor({ projectId, where, children }: { projectId: stri
             editor={editor}
             removeLabel={REMOVE_LABEL[where]}
             problem={problem}
-            onEdit={(pos, attrs) => setOpen({ kind: 'edit', pos, attrs })}
+            onEdit={(pos, attrs) => {
+              // The picture is found again by its id when saved, never by this position (4+5 M4).
+              const at = pictureAt(editor.state.doc, pos);
+              setProblem(null);
+              if (at) setOpen({ kind: 'edit', at, attrs });
+            }}
             onTrash={(attrs) => void askTrash(attrs.id, attrs.ext)}
           />
         )}
@@ -146,7 +153,8 @@ export function PictureHostFor({ projectId, where, children }: { projectId: stri
             onCancel={back}
             onSave={(change) => {
               setOpen(null);
-              editor.chain().focus().updatePicture(open.pos, change).run();
+              const changed = !editor.isDestroyed && editor.chain().focus().updatePicture(open.at, change).run();
+              if (!changed) setProblem(NOT_CHANGED);
             }}
           />
         )}

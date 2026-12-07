@@ -51,10 +51,47 @@ declare module '@tiptap/core' {
     picture: {
       /** Inserts a picture at the caret, after the selected words' block, or after the block at `at`; with a paragraph after it if it would end the text. */
       insertPicture: (attrs: Omit<PictureAttrs, 'line'>, at?: number | null) => ReturnType;
-      /** Changes the description and caption of the picture at `pos` (that use only, F18). */
-      updatePicture: (pos: number, change: Pick<PictureAttrs, 'description' | 'caption'>) => ReturnType;
+      /**
+       * Changes the description and caption of one use of a picture (that use only, F18), found by
+       * the picture's id and which of its uses it is, never by a position kept from before: a text
+       * rebuilt meanwhile could have another picture there (4+5 M4). Changes nothing, and fails,
+       * when that use is not in the text any more.
+       */
+      updatePicture: (at: PictureAt, change: Pick<PictureAttrs, 'description' | 'caption'>) => ReturnType;
     };
   }
+}
+
+/** One use of a picture in a text: its id, and how many uses of the same picture come before it. */
+export interface PictureAt {
+  id: string;
+  nth: number;
+}
+
+/** The use of a picture at `pos` in `doc`, or null when no picture is there. */
+export function pictureAt(doc: PMNode, pos: number): PictureAt | null {
+  const node = doc.nodeAt(pos);
+  if (!node || node.type.name !== 'picture') return null;
+  const id = (node.attrs as PictureAttrs).id;
+  let nth = 0;
+  doc.descendants((n, p) => {
+    if (p >= pos) return false;
+    if (n.type.name === 'picture' && (n.attrs as PictureAttrs).id === id) nth++;
+    return true;
+  });
+  return { id, nth };
+}
+
+/** Where the use `at` of a picture is in `doc` now, or null when it is not there any more. */
+function positionOf(doc: PMNode, at: PictureAt): number | null {
+  let seen = 0;
+  let found: number | null = null;
+  doc.descendants((n, p) => {
+    if (found !== null) return false;
+    if (n.type.name === 'picture' && (n.attrs as PictureAttrs).id === at.id && seen++ === at.nth) found = p;
+    return true;
+  });
+  return found;
 }
 
 const ext = (v: unknown): PictureExt | null => (v === 'jpg' || v === 'png' ? v : null);
@@ -147,10 +184,11 @@ export const Picture = Node.create<PictureOptions>({
           return true;
         },
       updatePicture:
-        (pos, change) =>
+        (at, change) =>
         ({ tr, state }: CommandProps) => {
-          const node = state.doc.nodeAt(pos);
-          if (!node || node.type.name !== 'picture') return false;
+          const pos = positionOf(state.doc, at);
+          const node = pos === null ? null : state.doc.nodeAt(pos);
+          if (pos === null || !node) return false;
           tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...change, line: null });
           return true;
         },

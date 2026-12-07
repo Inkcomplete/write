@@ -12,7 +12,7 @@ import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { undo } from '@tiptap/pm/history';
 import { Node as PMNode } from '@tiptap/pm/model';
 import { docToMd, mdToDoc } from './markdown';
-import { NOT_HERE, NOT_IN_BOOK, Picture, type PictureSource, type PictureState } from './pictureNode';
+import { NOT_HERE, NOT_IN_BOOK, Picture, pictureAt, type PictureSource, type PictureState } from './pictureNode';
 import { NoteMarks, type NoteMarksOptions } from './noteMarksPlugin';
 import { FocusedUndo } from './focusedUndo';
 import { findAnchor, makeAnchor, plainTextOfDoc, plainTextOfMarkdown } from '../notes/anchor';
@@ -148,8 +148,46 @@ describe('the picture node in the editor', () => {
 
   it('changing a description or caption changes that line only', () => {
     const m = mount(BODY);
-    m.editor.commands.updatePicture(picturePos(m.editor), { description: 'A grey heron', caption: null });
+    m.editor.commands.updatePicture(pictureAt(m.editor.state.doc, picturePos(m.editor))!, { description: 'A grey heron', caption: null });
     expect(m.updates.at(-1)).toBe(BODY.replace(LINE, `![A grey heron](images/${ID}.jpg)`));
+  });
+
+  describe('the picture changed is found by its id when the text changed meanwhile (4+5 M4)', () => {
+    const B = `![A boat](images/${ID2}.png)`;
+    const nth = (editor: Editor, n: number) => {
+      const at: number[] = [];
+      editor.state.doc.forEach((node, pos) => void (node.type.name === 'picture' && at.push(pos)));
+      return at[n]!;
+    };
+
+    it('another picture now at the old position is never changed', () => {
+      const m = mount(`Start.\n\n${LINE}\n\n${B}`);
+      const target = pictureAt(m.editor.state.doc, nth(m.editor, 0))!;
+      const oldPos = nth(m.editor, 0);
+      // Rebuilt from another device: the boat now stands where the heron was.
+      m.editor.commands.setContent(mdToDoc(`Start.\n\n${B}\n\n${LINE}`));
+      expect(m.editor.state.doc.nodeAt(oldPos)!.attrs.id).toBe(ID2);
+      expect(m.editor.commands.updatePicture(target, { description: 'A grey heron', caption: null })).toBe(true);
+      expect(m.updates.at(-1)).toBe(`Start.\n\n${B}\n\n![A grey heron](images/${ID}.jpg)`);
+    });
+
+    it('the same picture used twice: the use chosen is the one changed', () => {
+      const m = mount(`${LINE}\n\nMiddle.\n\n${LINE}`);
+      const target = pictureAt(m.editor.state.doc, nth(m.editor, 1))!;
+      m.editor.commands.setContent(mdToDoc(`New first line.\n\n${LINE}\n\nMiddle.\n\n${LINE}`));
+      m.editor.commands.updatePicture(target, { description: 'Second', caption: null });
+      expect(m.updates.at(-1)).toBe(`New first line.\n\n${LINE}\n\nMiddle.\n\n![Second](images/${ID}.jpg)`);
+    });
+
+    it('a picture no longer in the text: nothing is changed, and the command says so', () => {
+      const m = mount(`Start.\n\n${LINE}\n\n${B}`);
+      const target = pictureAt(m.editor.state.doc, nth(m.editor, 0))!;
+      m.editor.commands.setContent(mdToDoc(`Start.\n\n${B}`));
+      const before = m.updates.length;
+      expect(m.editor.commands.updatePicture(target, { description: 'A grey heron', caption: null })).toBe(false);
+      expect(m.updates).toHaveLength(before);
+      expect(docToMd(m.editor.getJSON())).toBe(`Start.\n\n${B}`);
+    });
   });
 
   it('FocusedUndo still keeps the browser’s undo out while the text has no focus', () => {
