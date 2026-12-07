@@ -9,6 +9,14 @@
 // first paragraph after a heading or a break; page numbers in the header from page 2. A4 or US
 // Letter.
 //
+// Pictures (step 7, F27): each picture used is one part, `word/media/<id>.<ext>`, in id order, with
+// one image relationship and a content type for its extension (only those used); each use is an
+// inline drawing in a centred paragraph, scaled down to the text width and height (never
+// enlarged), with the line's description as alt text and its caption as a centred paragraph below.
+// The optional cover is the first page, a section of its own, before the title page; page numbers
+// then start at the title page. Picture bytes go in as stored, not compressed again. A book without
+// pictures and without a cover gives exactly the bytes it gave before step 7.
+//
 // Every character of the writer's text goes in: escaped for XML, kept with xml:space="preserve",
 // tabs as <w:tab/>; only characters XML 1.0 cannot carry (most control characters, lone surrogates,
 // U+FFFE/U+FFFF) are removed. Right-to-left paragraphs are not marked as such (w:bidi): a known
@@ -16,11 +24,26 @@
 // zip times and part order, and no dates in the document properties.
 import { strToU8, zipSync } from 'fflate';
 import type { Block, Inline } from './manuscript';
+import { picturePath } from '../project/paths';
+
+/** A picture's bytes as stored (JPEG or PNG) and its size in pixels. */
+export interface DocxPicture {
+  bytes: Uint8Array;
+  width: number;
+  height: number;
+}
 
 export interface DocxOptions {
   paper: 'a4' | 'letter';
   title: string;
   author?: string;
+  /**
+   * The pictures that are on this device, by path (`images/<id>.<ext>`). A picture block whose
+   * path is not here is left out, with its caption (the caller says so in its result line).
+   */
+  pictures?: ReadonlyMap<string, DocxPicture>;
+  /** The cover: the first page, in a section of its own before the title page. Alt text: its description. */
+  cover?: DocxPicture & { path: string; description: string };
 }
 
 /** The parts of the package, in the order they are zipped. */
@@ -40,7 +63,7 @@ export const DOCX_PARTS = [
  * before 1980, so this is 1 January 1980, 00:00 on the writer's own clock: valid in every time
  * zone, and the same bytes in every zone. Made at each export, so it follows the clock's zone then.
  */
-const zipTime = () => new Date(1980, 0, 1, 0, 0, 0);
+export const zipTime = (): Date => new Date(1980, 0, 1, 0, 0, 0);
 
 const PAPER = {
   a4: { w: 11906, h: 16838 },
@@ -76,8 +99,88 @@ function paragraph(style: string, runs: Inline[], extra = ''): string {
   return `<w:p><w:pPr><w:pStyle w:val="${style}"/>${extra}</w:pPr>${runs.map(runXml).join('')}</w:p>`;
 }
 
-function documentXml(blocks: readonly Block[], paper: DocxOptions['paper']): string {
+/** EMU (English Metric Units) per pixel at 96 dpi, and per twip. */
+const EMU_PER_PX = 9525;
+const EMU_PER_TWIP = 635;
+/** The page margins, in twips (1 inch). */
+const MARGIN = 1440;
+/** A picture is kept one double-spaced line short of the text height, so that it fits on a page. */
+const LINE = 480;
+
+const WP = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
+const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+const PIC = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
+const IMAGE_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image';
+const CONTENT_TYPE = { jpg: 'image/jpeg', png: 'image/png' } as const;
+
+/** The media parts of a document: path in the book → relationship id and part name. */
+interface Media {
+  rel: Map<string, { rId: string; part: string; ext: 'jpg' | 'png'; picture: DocxPicture }>;
+}
+
+/** The pictures used (blocks and cover) whose bytes are given, in path order, numbered from rId4. */
+function mediaOf(blocks: readonly Block[], opts: DocxOptions): Media {
+  const used = new Map<string, DocxPicture>();
+  if (opts.cover) used.set(opts.cover.path, opts.cover);
+  for (const b of blocks) {
+    if (b.kind !== 'picture') continue;
+    const path = picturePath(b.id, b.ext);
+    const picture = opts.pictures?.get(path);
+    if (picture) used.set(path, picture);
+  }
+  const rel: Media['rel'] = new Map();
+  [...used.keys()].sort().forEach((path, i) => {
+    const ext = path.endsWith('.png') ? 'png' : 'jpg';
+    rel.set(path, { rId: `rId${4 + i}`, part: `word/media/${path.slice(path.indexOf('/') + 1)}`, ext, picture: used.get(path)! });
+  });
+  return { rel };
+}
+
+/** The size in EMU: the picture's own at 96 dpi, scaled down (never up) to fit `maxW` × `maxH`. */
+function extent(p: DocxPicture, maxW: number, maxH: number): { cx: number; cy: number } {
+  const w = Math.max(1, p.width) * EMU_PER_PX;
+  const h = Math.max(1, p.height) * EMU_PER_PX;
+  const scale = Math.min(1, maxW / w, maxH / h);
+  return { cx: Math.max(1, Math.round(w * scale)), cy: Math.max(1, Math.round(h * scale)) };
+}
+
+/** An inline drawing; `n` is its drawing id, unique in the document. */
+function drawingXml(n: number, rId: string, size: { cx: number; cy: number }, description: string): string {
+  const descr = description ? ` descr="${xmlEscape(description)}"` : '';
+  const name = `Picture ${n}`;
+  return (
+    `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">` +
+    `<wp:extent cx="${size.cx}" cy="${size.cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>` +
+    `<wp:docPr id="${n}" name="${name}"${descr}/>` +
+    `<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>` +
+    `<a:graphic><a:graphicData uri="${PIC}"><pic:pic>` +
+    `<pic:nvPicPr><pic:cNvPr id="0" name="${name}"${descr}/><pic:cNvPicPr/></pic:nvPicPr>` +
+    `<pic:blipFill><a:blip r:embed="${rId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+    `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${size.cx}" cy="${size.cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
+    `</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`
+  );
+}
+
+/** Centred, with no first-line indent: a picture's paragraph and its caption. */
+const CENTRED = '<w:ind w:firstLine="0"/><w:jc w:val="center"/>';
+
+function documentXml(blocks: readonly Block[], opts: DocxOptions, media: Media): string {
+  const { paper } = opts;
+  const { w, h } = PAPER[paper];
+  const maxW = (w - 2 * MARGIN) * EMU_PER_TWIP;
+  const maxH = (h - 2 * MARGIN - LINE) * EMU_PER_TWIP;
+  const pgSz = `<w:pgSz w:w="${w}" w:h="${h}"/>`;
+  const pgMar = `<w:pgMar w:top="${MARGIN}" w:right="${MARGIN}" w:bottom="${MARGIN}" w:left="${MARGIN}" w:header="720" w:footer="720" w:gutter="0"/>`;
+  let drawings = 0;
   const out: string[] = [];
+  const cover = opts.cover && media.rel.get(opts.cover.path);
+  if (opts.cover && cover) {
+    // A section of its own: no header, the picture in the middle of the page.
+    const sect = `<w:sectPr>${pgSz}${pgMar}<w:vAlign w:val="center"/></w:sectPr>`;
+    const size = extent(opts.cover, maxW, maxH);
+    out.push(`<w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/>${CENTRED}${sect}</w:pPr>${drawingXml(++drawings, cover.rId, size, opts.cover.description)}</w:p>`);
+  }
+  const body = out.length;
   blocks.forEach((b, i) => {
     const prev = blocks[i - 1];
     // After the title page, the next paragraph starts a page unless it is a Heading 1 (which does).
@@ -90,7 +193,7 @@ function documentXml(blocks: readonly Block[], paper: DocxOptions['paper']): str
         break;
       case 'heading':
         // A Heading 1 that opens the document (no title page) must not leave an empty first page (F50).
-        out.push(paragraph(`Heading${b.depth}`, [{ text: b.text }], b.depth === 1 && out.length === 0 ? '<w:pageBreakBefore w:val="0"/>' : breakBefore));
+        out.push(paragraph(`Heading${b.depth}`, [{ text: b.text }], b.depth === 1 && out.length === body ? '<w:pageBreakBefore w:val="0"/>' : breakBefore));
         break;
       case 'sceneTitle':
         out.push(paragraph(`Heading${b.depth}`, [{ text: b.text }], breakBefore));
@@ -101,15 +204,25 @@ function documentXml(blocks: readonly Block[], paper: DocxOptions['paper']): str
       case 'para':
         out.push(paragraph(b.first ? 'FirstParagraph' : 'Normal', b.runs, breakBefore));
         break;
+      case 'picture': {
+        const m = media.rel.get(picturePath(b.id, b.ext));
+        if (!m) break; // not on this device: left out, with its caption
+        const keep = b.caption ? '<w:keepNext/>' : '';
+        const space = `<w:spacing w:before="240" w:after="${b.caption ? 0 : 240}" w:line="240" w:lineRule="auto"/>`;
+        out.push(`<w:p><w:pPr>${keep}${breakBefore}${space}${CENTRED}</w:pPr>${drawingXml(++drawings, m.rId, extent(m.picture, maxW, maxH), b.description)}</w:p>`);
+        if (b.caption) out.push(`<w:p><w:pPr><w:spacing w:after="240"/>${CENTRED}</w:pPr>${runXml({ text: b.caption })}</w:p>`);
+        break;
+      }
     }
   });
-  const { w, h } = PAPER[paper];
   const sect =
     `<w:sectPr><w:headerReference w:type="default" r:id="rId3"/>` +
-    `<w:pgSz w:w="${w}" w:h="${h}"/>` +
-    `<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>` +
+    pgSz +
+    pgMar +
+    (cover ? '<w:pgNumType w:start="1"/>' : '') +
     `<w:titlePg/></w:sectPr>`;
-  return `${XML_HEAD}<w:document xmlns:w="${W}" xmlns:r="${R}"><w:body>${out.join('')}${sect}</w:body></w:document>`;
+  const ns = drawings ? ` xmlns:wp="${WP}" xmlns:a="${A}" xmlns:pic="${PIC}"` : '';
+  return `${XML_HEAD}<w:document xmlns:w="${W}" xmlns:r="${R}"${ns}><w:body>${out.join('')}${sect}</w:body></w:document>`;
 }
 
 const STYLES =
@@ -185,19 +298,42 @@ function coreXml(title: string, author?: string): string {
   );
 }
 
+/** The content types: a default for each picture extension used, after the two there always are. */
+function contentTypes(media: Media): string {
+  const exts = new Set([...media.rel.values()].map((m) => m.ext));
+  const defaults = (['jpg', 'png'] as const)
+    .filter((e) => exts.has(e))
+    .map((e) => `<Default Extension="${e}" ContentType="${CONTENT_TYPE[e]}"/>`)
+    .join('');
+  const at = CONTENT_TYPES.indexOf('<Override ');
+  return CONTENT_TYPES.slice(0, at) + defaults + CONTENT_TYPES.slice(at);
+}
+
+/** The document's relationships: styles, settings, header, then one image relationship per media part. */
+function documentRels(media: Media): string {
+  const images = [...media.rel.values()]
+    .map((m) => `<Relationship Id="${m.rId}" Type="${IMAGE_REL}" Target="${m.part.slice('word/'.length)}"/>`)
+    .join('');
+  const at = DOCUMENT_RELS.indexOf('</Relationships>');
+  return DOCUMENT_RELS.slice(0, at) + images + DOCUMENT_RELS.slice(at);
+}
+
 export function buildDocx(blocks: readonly Block[], opts: DocxOptions): Uint8Array {
+  const media = mediaOf(blocks, opts);
   const parts: Record<(typeof DOCX_PARTS)[number], string> = {
-    '[Content_Types].xml': CONTENT_TYPES,
+    '[Content_Types].xml': contentTypes(media),
     '_rels/.rels': PACKAGE_RELS,
-    'word/document.xml': documentXml(blocks, opts.paper),
+    'word/document.xml': documentXml(blocks, opts, media),
     'word/styles.xml': STYLES,
     'word/settings.xml': SETTINGS,
     'word/header1.xml': HEADER,
-    'word/_rels/document.xml.rels': DOCUMENT_RELS,
+    'word/_rels/document.xml.rels': documentRels(media),
     'docProps/core.xml': coreXml(opts.title, opts.author?.trim() || undefined),
   };
   const mtime = zipTime();
-  const entries: Record<string, [Uint8Array, { mtime: Date }]> = {};
+  const entries: Record<string, [Uint8Array, { mtime: Date; level?: 0 }]> = {};
   for (const name of DOCX_PARTS) entries[name] = [strToU8(parts[name]), { mtime }];
+  // Pictures are JPEG or PNG, already compressed: stored as they are.
+  for (const m of media.rel.values()) entries[m.part] = [m.picture.bytes, { mtime, level: 0 }];
   return zipSync(entries, { level: 6, mtime });
 }
