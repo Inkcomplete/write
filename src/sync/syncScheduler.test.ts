@@ -330,7 +330,7 @@ describe('status', () => {
     expect(useSyncStatus.getState()).toMatchObject({
       state: 'attention',
       problem: 'failed',
-      detail: expect.stringContaining('OneDrive did not let Inkcomplete use its folder there.'),
+      detail: expect.stringContaining('OneDrive refused the request (accessDenied). A work or school account'),
     });
     requestSync('now');
     await whenSyncIdle();

@@ -391,8 +391,22 @@ export function chooseAnotherFolder(projectId: string | null): Promise<void> {
 
 export const REMOTE_FORMAT_TEXT = 'This book was saved by a newer version of Inkcomplete. Update the app on this device.';
 export const REMOTE_CORRUPT_TEXT = 'The book’s file in storage could not be read. Your copy on this device is safe.';
-export const ONEDRIVE_FORBIDDEN_TEXT =
-  'OneDrive did not let Inkcomplete use its folder there. Work and school accounts may not allow it; a personal Microsoft account does. Your copy on this device is safe.';
+/**
+ * What a cloud storage's refusal is called in its sentence: the storage's own short code (letters,
+ * digits, `_` and `-`, at most 40), or the HTTP status. Never the response's free text.
+ */
+function refusalName(status: number, code: string): string {
+  return /^[A-Za-z0-9_-]{1,40}$/.test(code) ? code : String(status);
+}
+/** OneDrive's 403 (not the full-drive case): most often a work or school account, or a OneDrive never opened. */
+export const onedriveForbiddenText = (status: number, code: string) =>
+  `OneDrive refused the request (${refusalName(status, code)}). A work or school account may not allow apps to keep files in OneDrive; try a personal Microsoft account, or ask your administrator. If it is a personal account, open onedrive.com once and check your files load.`;
+const onedriveRefusedText = (status: number, code: string) =>
+  `OneDrive refused the request (${refusalName(status, code)}). Your copy on this device is safe. If it keeps happening, open onedrive.com once and check your files load, then choose OneDrive again.`;
+const gdriveForbiddenText = (status: number, reason: string) =>
+  `Google Drive refused the request (${refusalName(status, reason)}). A Google Workspace account may not allow apps to keep files in Drive; try a personal Google account, or ask your administrator.`;
+const gdriveRefusedText = (status: number, reason: string) =>
+  `Google Drive refused the request (${refusalName(status, reason)}). Your copy on this device is safe. If it keeps happening, stop syncing and choose Google Drive again.`;
 export const REMOTE_GONE_TEXT = 'The book’s folder is no longer in storage. Your copy on this device is safe.';
 export const UNKNOWN_STORAGE_TEXT = 'This book is kept in a storage this version of Inkcomplete does not know. Reload the page to update.';
 
@@ -404,7 +418,7 @@ export const S3_AUTH_TEXT = {
   again: { locked: 'Unlock your storage keys to keep saving there.', none: 'Enter your storage keys again to keep saving there.' },
 } as const;
 
-/** A plain sentence for a failed storage action. Never shows a raw Google or Microsoft reason code. */
+/** A plain sentence for a failed storage action. Shows at most a refusal's short code, never its free text. */
 export function explainError(error: unknown, provider: ProviderId): string {
   if (error instanceof MicrosoftAuthRequiredError) {
     if (error.reason === 'popup_blocked') {
@@ -439,16 +453,14 @@ export function explainError(error: unknown, provider: ProviderId): string {
   if (error instanceof UnsupportedVersionError) return REMOTE_FORMAT_TEXT;
   if (error instanceof InvalidProjectError) return REMOTE_CORRUPT_TEXT;
   if (error instanceof DifferentBookError) return 'That folder holds a different book.';
+  // A refusal is not a wait: say which one it was (the storage's short code) and what may help.
   if (error instanceof GraphError) {
-    if (error.status === 403) return ONEDRIVE_FORBIDDEN_TEXT;
-    return error.status === 507 || error.code === 'quotaLimitReached'
-      ? 'Your OneDrive is full.'
-      : 'OneDrive refused the request. Try again later.';
+    if (error.status === 507 || error.code === 'quotaLimitReached') return 'Your OneDrive is full.';
+    return error.status === 403 ? onedriveForbiddenText(error.status, error.code) : onedriveRefusedText(error.status, error.code);
   }
   if (error instanceof DriveError) {
-    return error.status === 403 && error.reason === 'storageQuotaExceeded'
-      ? 'Your Google Drive is full.'
-      : 'Google Drive refused the request. Try again later.';
+    if (error.status === 403 && error.reason === 'storageQuotaExceeded') return 'Your Google Drive is full.';
+    return error.status === 403 ? gdriveForbiddenText(error.status, error.reason) : gdriveRefusedText(error.status, error.reason);
   }
   return 'Something went wrong. Try again.';
 }

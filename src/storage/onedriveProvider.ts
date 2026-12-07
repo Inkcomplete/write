@@ -672,7 +672,7 @@ export class OneDriveProvider implements StorageProvider {
 function codeOf(body: ArrayBuffer): string {
   try {
     const code = (JSON.parse(decode(body)) as { error?: { code?: unknown } }).error?.code;
-    return typeof code === 'string' && /^[A-Za-z]{1,64}$/.test(code) ? code : '';
+    return typeof code === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(code) ? code : '';
   } catch {
     return '';
   }

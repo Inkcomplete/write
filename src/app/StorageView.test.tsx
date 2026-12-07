@@ -433,7 +433,7 @@ describe('fix round 1', () => {
     await screen.findByRole('button', { name: 'Stop syncing' });
     await act(() => whenSyncIdle());
     const detail =
-      'OneDrive did not let Inkcomplete use its folder there. Work and school accounts may not allow it; a personal Microsoft account does. Your copy on this device is safe.';
+      'OneDrive refused the request (accessDenied). A work or school account may not allow apps to keep files in OneDrive; try a personal Microsoft account, or ask your administrator. If it is a personal account, open onedrive.com once and check your files load.';
     act(() => useSyncStatus.setState({ state: 'attention', problem: 'failed', detail }));
     expect(await screen.findByText(detail)).toBeVisible();
     expect(screen.queryByText(/Inkcomplete will try again/)).toBeNull();

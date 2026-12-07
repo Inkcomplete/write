@@ -199,10 +199,40 @@ describe('explainError', () => {
   it('words OneDrive failures plainly', () => {
     expect(explainError(new AuthRequiredError('x'), 'onedrive')).toBe('Microsoft sign-in did not finish. Try again.');
     expect(explainError(new GraphError(507, 'quotaLimitReached'), 'onedrive')).toBe('Your OneDrive is full.');
-    expect(explainError(new GraphError(403, 'accessDenied'), 'onedrive')).toBe(
-      'OneDrive did not let Inkcomplete use its folder there. Work and school accounts may not allow it; a personal Microsoft account does. Your copy on this device is safe.',
+    const refused403 = (code: string) =>
+      `OneDrive refused the request (${code}). A work or school account may not allow apps to keep files in OneDrive; try a personal Microsoft account, or ask your administrator. If it is a personal account, open onedrive.com once and check your files load.`;
+    expect(explainError(new GraphError(403, 'accessDenied'), 'onedrive')).toBe(refused403('accessDenied'));
+    expect(explainError(new GraphError(403, ''), 'onedrive')).toBe(refused403('403'));
+    expect(explainError(new GraphError(403, 'quotaLimitReached'), 'onedrive')).toBe('Your OneDrive is full.');
+    // A refusal is not a wait: no "try again later", and the code says which refusal it was.
+    expect(explainError(new GraphError(400, 'invalidRequest'), 'onedrive')).toBe(
+      'OneDrive refused the request (invalidRequest). Your copy on this device is safe. If it keeps happening, open onedrive.com once and check your files load, then choose OneDrive again.',
     );
-    expect(explainError(new GraphError(400, 'invalidRequest'), 'onedrive')).toBe('OneDrive refused the request. Try again later.');
+    expect(explainError(new GraphError(404, ''), 'onedrive')).toContain('(404)');
+    for (const e of [new GraphError(403, 'accessDenied'), new GraphError(400, 'x'), new DriveError(403, 'forbidden'), new DriveError(400, 'badRequest')]) {
+      expect(explainError(e, e instanceof GraphError ? 'onedrive' : 'gdrive')).not.toMatch(/try again later/i);
+    }
+  });
+
+  it('shows only a short code from the response, never free text, a URL or a token', () => {
+    for (const code of ['https://graph.microsoft.com/x', 'Bearer EwB-secret', 'a b', 'x'.repeat(41), '<b>', 'déjà']) {
+      const said = explainError(new GraphError(403, code), 'onedrive');
+      expect(said).not.toContain(code);
+      expect(said).toContain('(403)');
+      expect(explainError(new DriveError(403, code), 'gdrive')).not.toContain(code);
+    }
+    expect(explainError(new GraphError(403, 'access_denied-2'), 'onedrive')).toContain('(access_denied-2)');
+  });
+
+  it('words Google Drive refusals with Google’s reason and advice that fits', () => {
+    expect(explainError(new DriveError(403, 'storageQuotaExceeded'), 'gdrive')).toBe('Your Google Drive is full.');
+    expect(explainError(new DriveError(403, 'domainPolicy'), 'gdrive')).toBe(
+      'Google Drive refused the request (domainPolicy). A Google Workspace account may not allow apps to keep files in Drive; try a personal Google account, or ask your administrator.',
+    );
+    expect(explainError(new DriveError(403, ''), 'gdrive')).toContain('Google Drive refused the request (403).');
+    expect(explainError(new DriveError(404, 'notFound'), 'gdrive')).toBe(
+      'Google Drive refused the request (notFound). Your copy on this device is safe. If it keeps happening, stop syncing and choose Google Drive again.',
+    );
   });
 
   it('words the other failures plainly', () => {
@@ -221,7 +251,7 @@ describe('explainError', () => {
     expect(explainError(new Error('socket hang up at 0x1f'), 'gdrive')).toBe('Something went wrong. Try again.');
     expect(explainError(new DriveError(403, 'storageQuotaExceeded'), 'gdrive')).toBe('Your Google Drive is full.');
     expect(explainError(new DriveError(400, 'badRequest'), 'gdrive')).toBe(
-      'Google Drive refused the request. Try again later.',
+      'Google Drive refused the request (badRequest). Your copy on this device is safe. If it keeps happening, stop syncing and choose Google Drive again.',
     );
   });
 });

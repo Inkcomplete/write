@@ -102,8 +102,22 @@ If you serve your own copy of Inkcomplete from another address:
 
 ## If OneDrive refuses
 
+When OneDrive refuses, the app says so with Microsoft's own short name for the refusal in
+brackets, for example "OneDrive refused the request (accessDenied)." Nothing else from Microsoft's
+answer is shown.
+
 - If you have more than one Microsoft account, pick the one whose OneDrive you want when the
   sign-in window asks.
+- A work or school account belongs to an organisation's directory, and the organisation may not
+  allow apps to keep files in OneDrive, or may want an administrator to approve the app first
+  (Microsoft then shows a "Need admin approval" page). Ask the administrator, or use a personal
+  Microsoft account.
+- With a personal account that has never used OneDrive, open onedrive.com once and check your
+  files load, then choose OneDrive again.
+- For your own registration: the redirect URI must be exactly `<origin><base>auth.html`, for
+  example `http://localhost:5173/write/auth.html`, under **Single-page application**. A URI without
+  `auth.html` (such as `http://localhost:5173/write/`) does not work. Remove `User.Read` from the
+  API permissions; only `Files.ReadWrite.AppFolder` and `offline_access` belong there.
 
 ## How the sign-in works, and what Microsoft sees
 
