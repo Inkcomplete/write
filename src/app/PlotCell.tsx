@@ -75,12 +75,14 @@ const PlotCell = memo(function PlotCell({
   notes?: number;
   onStart(sceneId: string, plotLineId: string): void;
 }) {
-  const noteWords = notes > 0 ? `. ${plural(notes, 'note')}` : '';
+  const said = text ? text.replace(/\s+/g, ' ') : 'empty';
+  // After text that already ends a sentence, no second full stop (“Owes Kell. 1 note”; ruling 9).
+  const noteWords = notes > 0 ? `${/[.!?…]\s*$/.test(said) ? ' ' : '. '}${plural(notes, 'note')}` : '';
   return (
     <button
       type="button"
       className={text ? 'plot-cell-btn' : 'plot-cell-btn empty'}
-      aria-label={`${label}: ${text ? text.replace(/\s+/g, ' ') : 'empty'}${noteWords}${quiet ? `. ${quiet}` : ''}`}
+      aria-label={`${label}: ${said}${noteWords}${quiet ? `. ${quiet}` : ''}`}
       data-cell=""
       data-row={row}
       data-col={col}

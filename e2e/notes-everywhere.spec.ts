@@ -117,7 +117,7 @@ test('notes on a Plotris cell and a plot line: counted, the cell text untouched,
   await page.keyboard.type('Owes Kell.');
   await page.getByRole('button', { name: 'Add a note on this cell' }).click();
   await addInDialog(page, 'On the plot grid: Debt, scene 1.2 Landfall', 'Too early?');
-  const cell = page.getByRole('button', { name: 'Debt, Landfall: Owes Kell.. 1 note' });
+  const cell = page.getByRole('button', { name: 'Debt, Landfall: Owes Kell. 1 note' });
   await expect(cell).toBeFocused();
   await expect(cell.locator('.postit-count > [aria-hidden="true"]')).toHaveText('1');
 
@@ -130,16 +130,16 @@ test('notes on a Plotris cell and a plot line: counted, the cell text untouched,
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Debt, Landfall: Owes Kell.. 1 note' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Debt, Landfall: Owes Kell. 1 note' })).toBeVisible();
   await expect(page.locator('thead .postit-count > [aria-hidden="true"]')).toHaveText('1');
-  await page.getByRole('button', { name: 'Debt, Landfall: Owes Kell.. 1 note' }).click();
+  await page.getByRole('button', { name: 'Debt, Landfall: Owes Kell. 1 note' }).click();
   await page.getByRole('button', { name: 'See its notes (1)' }).click();
   await expect(page.getByText('Only the notes on the plot grid: Debt, scene 1.2 Landfall.')).toBeVisible();
   const postIt = page.getByRole('article', { name: /^Note on the plot grid/ });
   await expect(postIt).toContainText('Too early?');
   await postIt.click();
   await postIt.getByRole('button', { name: /^Go to: / }).click();
-  await expect(page.getByRole('button', { name: 'Debt, Landfall: Owes Kell.. 1 note' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Debt, Landfall: Owes Kell. 1 note' })).toBeFocused();
 });
 
 test('a note on a Make a Scene card shows on the card, after a reload; at 390 px nothing scrolls sideways', async ({ page }) => {

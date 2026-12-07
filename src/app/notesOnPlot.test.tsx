@@ -77,11 +77,11 @@ describe('Plotris: notes on a cell', () => {
   it('shows the number in the cell and in its name, before a quiet stretch; live as notes change', async () => {
     await noteOn('n1', { kind: 'cell', scene: low, line: debt });
     await openPlot();
-    const owes = await screen.findByRole('button', { name: 'Debt, Low water: Owes Kell.. 1 note' });
+    const owes = await screen.findByRole('button', { name: 'Debt, Low water: Owes Kell. 1 note' });
     expect(owes.querySelector('.postit-count')).toHaveTextContent('1');
     expect(await screen.findByRole('button', { name: 'Romance, Low water: empty' })).toBeVisible();
     await noteOn('n3', { kind: 'cell', scene: low, line: debt });
-    expect(await screen.findByRole('button', { name: 'Debt, Low water: Owes Kell.. 2 notes' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Debt, Low water: Owes Kell. 2 notes' })).toBeVisible();
     await put({ id: 'r1', kind: 'resolve', note: 'n1' });
     await put({ id: 't1', kind: 'trash', note: 'n3' });
     expect(await screen.findByRole('button', { name: 'Debt, Low water: Owes Kell.' })).toBeVisible();
@@ -116,7 +116,7 @@ describe('Plotris: notes on a cell', () => {
     expect(e).toMatchObject({ kind: 'note', target: { kind: 'cell', scene: mud, line: romance }, on: 'Romance, 1.2 Mud', text: 'Too soon?' });
     expect(await others()).toEqual(before);
     expect(await projectJson()).toBe(json);
-    const cellBtn = await screen.findByRole('button', { name: 'Romance, Mud: A look.. 1 note' });
+    const cellBtn = await screen.findByRole('button', { name: 'Romance, Mud: A look. 1 note' });
     await waitFor(() => expect(cellBtn).toHaveFocus());
   });
 
@@ -124,7 +124,7 @@ describe('Plotris: notes on a cell', () => {
     await noteOn('n1', { kind: 'cell', scene: low, line: debt });
     await openPlot();
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: 'Debt, Low water: Owes Kell.. 1 note' }));
+    await user.click(await screen.findByRole('button', { name: 'Debt, Low water: Owes Kell. 1 note' }));
     const box = screen.getByRole('textbox', { name: 'Debt, Low water' });
     await user.type(box, ' Pays.');
     await user.tab();
@@ -142,7 +142,7 @@ describe('Plotris: notes on a cell', () => {
     await noteOn('n2', { kind: 'plotline', id: debt }, 'On the line');
     await openPlot();
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: /^Debt, Low water: Owes Kell\.\. 1 note/ }));
+    await user.click(await screen.findByRole('button', { name: /^Debt, Low water: Owes Kell\. 1 note/ }));
     await user.click(screen.getByRole('button', { name: 'See its notes (1)' }));
     expect(location.hash).toBe(notesHref(pid, { target: `cell:${low}:${debt}` }));
     expect(await screen.findByText('On the cell')).toBeVisible();
