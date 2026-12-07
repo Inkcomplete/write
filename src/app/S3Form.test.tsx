@@ -190,7 +190,7 @@ describe('the S3 card on the book’s storage screen', () => {
     openApp(`#/p/${pid}/storage`);
     await screen.findByRole('heading', { level: 2, name: 'S3-compatible storage' });
     expect(within(s3Card()).getByText('Amazon S3, Cloudflare R2, MinIO and others. For people who already have a bucket.')).toBeVisible();
-    expect(within(s3Card()).getByRole('link', { name: 'How to set up a bucket' })).toHaveAttribute('href', S3_GUIDE_URL);
+    expect(within(s3Card()).getByRole('link', { name: /^How to set up a bucket ?\(opens in a new tab\)$/ })).toHaveAttribute('href', S3_GUIDE_URL);
     expect(
       screen.getByText(
         'Your books are stored in your own storage and nowhere else: in your browser on this device, in a folder on your computer, or in your own Google Drive, OneDrive or S3-compatible storage. Inkcomplete has no server, so nobody but you has access to them.',
@@ -217,7 +217,7 @@ describe('the S3 card on the book’s storage screen', () => {
     }
     expect(d.getByLabelText('Folder in the bucket')).toHaveValue('inkcomplete');
     expect(d.getByLabelText('Endpoint')).toHaveFocus();
-    expect(d.getByRole('link', { name: 'How to set up a bucket' })).toHaveAttribute('href', S3_GUIDE_URL);
+    expect(d.getByRole('link', { name: /^How to set up a bucket ?\(opens in a new tab\)$/ })).toHaveAttribute('href', S3_GUIDE_URL);
     // The secret is a password field the browser should not fill or keep; the passphrases are new passwords.
     expect(d.getByLabelText('Secret access key')).toHaveAttribute('type', 'password');
     expect(d.getByLabelText('Secret access key')).toHaveAttribute('autocomplete', 'off');
@@ -336,7 +336,7 @@ describe('the S3 card on the book’s storage screen', () => {
       expect(await within(dialog).findByRole('alert')).toHaveTextContent(
         'The storage did not answer the browser. The address may be wrong, or the bucket’s CORS settings do not allow this site. See the setup guide.',
       );
-      expect(within(dialog).getByRole('link', { name: 'How to set up a bucket' })).toBeVisible();
+      expect(within(dialog).getByRole('link', { name: /^How to set up a bucket ?\(opens in a new tab\)$/ })).toBeVisible();
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
       // The fields keep what was typed after a failed attempt, so trying again needs no retyping.
       await userEvent.click(within(dialog).getByRole('button', { name: 'Connect' }));

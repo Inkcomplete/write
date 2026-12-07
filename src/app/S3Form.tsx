@@ -26,6 +26,7 @@ import {
   type StorageKeysView,
 } from '../vault/storageKeys';
 import { WrongPassphraseError } from '../vault/crypto';
+import ExternalLink from './ExternalLink';
 
 /** The setup guide for writers (written in step 6 Task 9b). */
 export const S3_GUIDE_URL = 'https://github.com/Inkcomplete/write/blob/main/docs/s3-setup.md#top';
@@ -173,9 +174,7 @@ export async function connectS3(
 
 function GuideLink() {
   return (
-    <a href={S3_GUIDE_URL} target="_blank" rel="noopener noreferrer">
-      {S3_FORM_TEXT.guide}
-    </a>
+    <ExternalLink href={S3_GUIDE_URL}>{S3_FORM_TEXT.guide}</ExternalLink>
   );
 }
 

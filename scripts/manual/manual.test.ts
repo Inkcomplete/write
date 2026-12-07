@@ -85,6 +85,27 @@ describe('buildManual', () => {
     expect(html).toContain('href="https://example.org/x"');
   });
 
+  it('opens links that leave the manual in a new tab, and keeps links inside it in the same tab', () => {
+    const outward = [
+      'https://github.com/Inkcomplete/write/blob/main/docs/FEATURES.md',
+      '../privacy.html',
+      'https://example.org/x',
+    ];
+    const all = manual.pages.map((p) => p.html).join('\n');
+    for (const href of outward) {
+      expect(all).toContain(`href="${href}" target="_blank" rel="noopener noreferrer">`);
+    }
+    const external = [...all.matchAll(/<a href="([^"]+)" target="_blank" rel="noopener noreferrer">[\s\S]*?<\/a>/g)];
+    for (const [a] of external) expect(a).toContain('<span class="sr-only"> (opens in a new tab)</span></a>');
+    // Page to page, the contents and anchors: no target, no note.
+    for (const [a, href] of all.matchAll(/<a href="([^"]+)"[^>]*>/g)) {
+      if (/^(#|[a-z0-9-]+\.html)/.test(href!)) expect(a).not.toContain('target=');
+    }
+    expect(page('index.html').html).toContain('<a href="start.html">Start</a>');
+    expect(page('start.html').html).toMatch(/<a href="#google-drive">/);
+    expect(page('start.html').html).toMatch(/<a href="notes-and-facts.html">/);
+  });
+
   it('lists the images to copy and points the page at the copy', () => {
     expect(manual.assets).toEqual([{ from: 'docs/screenshots/books.png', to: 'screenshots/books.png' }]);
     expect(page('start.html').html).toContain('<img src="screenshots/books.png" alt="The books list"');
@@ -106,6 +127,17 @@ describe('renderDocument', () => {
     expect(doc).toContain('rel="prev"');
     expect(doc).toContain('href="notes-and-facts.html" rel="next"');
     expect(doc).toContain('href="../"');
+  });
+
+  it('opens the app, the brand and GitHub in a new tab, and the pages and pager in the same tab', () => {
+    const NT = ' target="_blank" rel="noopener noreferrer"';
+    expect(doc).toContain(`<a class="to-app" href="../"${NT}>Back to the app<span class="sr-only"> (opens in a new tab)</span></a>`);
+    expect(doc).toMatch(new RegExp(`<a class="brand" href="\\.\\./"${NT}>`));
+    expect(doc).toContain(`href="https://github.com/Inkcomplete/write/blob/main/docs/MANUAL.md"${NT}>`);
+    expect(doc).toContain('<a class="skip" href="#main">');
+    expect(doc).toContain('<a href="start.html" aria-current="page">1. Start</a>');
+    expect(doc).toContain('<a class="next" href="notes-and-facts.html" rel="next">');
+    expect(doc).not.toContain('rel="noopener"');
   });
 
   it('loads nothing from other sites', () => {

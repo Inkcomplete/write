@@ -101,6 +101,14 @@ function normalizePath(path: string): string {
   return out.join('/');
 }
 
+/**
+ * A link that leaves the manual (another site, GitHub, the app or its privacy page) opens in a
+ * new tab, so the manual stays open; links between manual pages and to anchors stay in the tab.
+ */
+export const leavesManual = (href: string): boolean => /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('../') || href.startsWith('/');
+export const NEW_TAB = ' target="_blank" rel="noopener noreferrer"';
+export const NEW_TAB_NOTE = '<span class="sr-only"> (opens in a new tab)</span>';
+
 /** Repository path of a link or image target written relative to the Markdown file. */
 function repoPath(target: string, sourceDir: string): string {
   return normalizePath(target.startsWith('/') ? target : `${sourceDir}/${target}`);
@@ -188,8 +196,8 @@ export function buildManual(markdown: string, options: ManualOptions): Manual {
         link({ href, title, tokens }) {
           const out = rewrite(href);
           const t = title ? ` title="${title.replace(/"/g, '&quot;')}"` : '';
-          const external = out.startsWith('http') ? ' rel="noopener"' : '';
-          return `<a href="${out.replace(/"/g, '&quot;')}"${t}${external}>${this.parser.parseInline(tokens)}</a>`;
+          const outward = leavesManual(out);
+          return `<a href="${out.replace(/"/g, '&quot;')}"${t}${outward ? NEW_TAB : ''}>${this.parser.parseInline(tokens)}${outward ? NEW_TAB_NOTE : ''}</a>`;
         },
         image({ href, title, text }) {
           let src = href;
@@ -269,9 +277,9 @@ export function renderDocument(manual: Manual, index: number): string {
 <body>
 <a class="skip" href="#main">Skip to the page</a>
 <header class="bar">
-<a class="brand" href="../"><img src="../icon.svg" alt="" width="24" height="24"> Inkcomplete</a>
+<a class="brand" href="../"${NEW_TAB}><img src="../icon.svg" alt="" width="24" height="24"> Inkcomplete${NEW_TAB_NOTE}</a>
 <span class="bar-title">User manual</span>
-<a class="to-app" href="../">Back to the app</a>
+<a class="to-app" href="../"${NEW_TAB}>Back to the app${NEW_TAB_NOTE}</a>
 </header>
 <div class="layout">
 <nav class="side" aria-label="Manual pages">
@@ -292,7 +300,7 @@ ${pager}
 </main>
 </div>
 <footer class="foot">
-<p>Every book starts unfinished. This manual is written in <a href="${REPO_BLOB}/docs/MANUAL.md" rel="noopener">docs/MANUAL.md</a>. It loads nothing from other sites.</p>
+<p>Every book starts unfinished. This manual is written in <a href="${REPO_BLOB}/docs/MANUAL.md"${NEW_TAB}>docs/MANUAL.md${NEW_TAB_NOTE}</a>. It loads nothing from other sites.</p>
 </footer>
 </body>
 </html>
@@ -348,6 +356,7 @@ a { color: var(--accent); }
 a:hover { color: var(--accent-strong); }
 a:focus-visible, summary:focus-visible, main:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 main:focus-visible { outline: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .skip { position: absolute; left: 8px; top: -60px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--accent); border-radius: 6px; z-index: 10; }
 .skip:focus { top: 8px; }
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 12px 24px; background: var(--surface); border-bottom: 1px solid var(--border); }

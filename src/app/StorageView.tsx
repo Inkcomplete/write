@@ -37,6 +37,7 @@ import { AlreadyHereError, linkProject, openRemoteProject, type SyncResult } fro
 import { requestSync, signIn, useSyncStatus, type SyncProblem } from '../sync/syncScheduler';
 import { useStorageKeys, type StorageKeysView } from '../vault/storageKeys';
 import { S3_FORM_TEXT, S3_GUIDE_URL, storageKeysLine, useS3Access } from './S3Form';
+import ExternalLink from './ExternalLink';
 
 /** What the screen says about each option, besides its name and note. */
 const WORDS: Record<
@@ -189,9 +190,7 @@ function S3CardLines({ keys }: { keys: StorageKeysView }) {
     <>
       {line && <p className="storage-keys-line">{line}</p>}
       <p className="storage-more">
-        <a href={S3_GUIDE_URL} target="_blank" rel="noopener noreferrer">
-          {S3_FORM_TEXT.guide}
-        </a>
+        <ExternalLink href={S3_GUIDE_URL}>{S3_FORM_TEXT.guide}</ExternalLink>
       </p>
     </>
   );
@@ -534,8 +533,8 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
         </ul>
       )}
       <p className="storage-more">
-        <a href={`${import.meta.env.BASE_URL}privacy.html`}>Privacy</a>
-        <a href={`${import.meta.env.BASE_URL}manual/`}>Manual</a>
+        <ExternalLink href={`${import.meta.env.BASE_URL}privacy.html`}>Privacy</ExternalLink>
+        <ExternalLink href={`${import.meta.env.BASE_URL}manual/`}>Manual</ExternalLink>
       </p>
       {s3.dialog}
       {confirmMove && linked && (
@@ -756,8 +755,8 @@ export function OpenFromStorage() {
         </section>
       )}
       <p className="storage-more">
-        <a href={`${import.meta.env.BASE_URL}privacy.html`}>Privacy</a>
-        <a href={`${import.meta.env.BASE_URL}manual/`}>Manual</a>
+        <ExternalLink href={`${import.meta.env.BASE_URL}privacy.html`}>Privacy</ExternalLink>
+        <ExternalLink href={`${import.meta.env.BASE_URL}manual/`}>Manual</ExternalLink>
       </p>
       {s3.dialog}
     </main>

@@ -10,6 +10,10 @@ import { OPEN_FROM_STORAGE_HREF, bookHref, navigate, settingsHref } from './rout
 import type { ProjectSummary, ProviderId } from '../store/projectStore';
 import type { ProjectKind } from '../project/types';
 import { whenSyncIdle } from '../sync/syncScheduler';
+import ExternalLink from './ExternalLink';
+
+/** The owner's support link, as in the README. */
+export const COFFEE_URL = 'https://paypal.me/awasen';
 
 /** Where a linked book's copy is, as the delete dialog names it. */
 const COPY_IN: Record<ProviderId, string> = {
@@ -201,11 +205,13 @@ export default function ProjectList() {
       )}
       <footer className="home-footer">
         <span>
-          By <a href="https://github.com/QAnders">QAnders</a>
+          By <ExternalLink href="https://github.com/QAnders">QAnders</ExternalLink>
+          <span aria-hidden="true"> · </span>
+          <ExternalLink href={COFFEE_URL}>Buy me a coffee</ExternalLink>
           <br />
           Claude built most of this... Claude built himself in too. If you don't write, Claude might.
         </span>
-        <a href={`${import.meta.env.BASE_URL}manual/`}>Manual</a>
+        <ExternalLink href={`${import.meta.env.BASE_URL}manual/`}>Manual</ExternalLink>
       </footer>
     </main>
   );
