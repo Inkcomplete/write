@@ -9,7 +9,9 @@ A happy camper in the middle of his life (I'd expect and HOPE!). Father of twin 
 
 Love reading books which are like 99% Fantasy and Sci-Fi.
 
-The "_father of two_" you'll probably notice in Inkcomplete, as I, according to me, have a great sense of humor too; dad-humor! Which is the best kind, if you ask me! Asking my daughters... I'm not entirely sure they agree...
+The "_father of two_" you'll probably notice in Inkcomplete, as I, according to me, have a great sense of humor too; dad-humor! Which is the best kind!
+
+Asking my daughters... I'm not entirely sure they agree...
 
 ## Writing
 
