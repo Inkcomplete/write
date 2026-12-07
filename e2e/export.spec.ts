@@ -131,3 +131,24 @@ test('a screenplay still offers exactly its own exports, not the Word and Markdo
   await page.getByRole('button', { name: 'Export', exact: true }).click();
   await expect(page.getByRole('menuitem')).toHaveText(['PDF', 'Final Draft (.fdx)', 'Fountain (.fountain)', 'Book as a zip file']);
 });
+
+for (const timezoneId of ['America/New_York', 'Pacific/Kiritimati']) {
+  test.describe(`with the clock in ${timezoneId}`, () => {
+    test.use({ timezoneId });
+
+    test('a novel still exports as a Word document', async ({ page }) => {
+      expect(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)).toBe(timezoneId);
+      await newBook(page, 'West of Greenwich');
+      await page.getByLabel('Import a manuscript').setInputFiles({
+        name: 'draft.md',
+        mimeType: 'text/markdown',
+        buffer: Buffer.from('# The Crossing\n\n## Dawn\n\nThe river dropped overnight.\n'),
+      });
+      await expect(page.getByRole('status').filter({ hasText: 'Imported' })).toHaveText(/^Imported 1 chapter, 1 scene/);
+      const { name, bytes } = await exportAs(page, 'Word document (.docx)');
+      expect(name).toBe('West of Greenwich.docx');
+      expect(wordParagraphs(bytes)).toContain('The river dropped overnight.');
+      await expect(page.getByText('Could not export the Word document.')).toHaveCount(0);
+    });
+  });
+}

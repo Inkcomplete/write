@@ -35,8 +35,12 @@ export const DOCX_PARTS = [
   'docProps/core.xml',
 ] as const;
 
-/** Fixed zip time (ruling F35): a date at or after 1980, which zip can store. */
-const ZIP_TIME = new Date('1980-01-01T00:00:00Z');
+/**
+ * Fixed zip time (ruling F35). Zip stores local calendar fields, and fflate refuses a local year
+ * before 1980, so this is 1 January 1980, 00:00 on the writer's own clock: valid in every time
+ * zone, and the same bytes in every zone. Made at each export, so it follows the clock's zone then.
+ */
+const zipTime = () => new Date(1980, 0, 1, 0, 0, 0);
 
 const PAPER = {
   a4: { w: 11906, h: 16838 },
@@ -192,7 +196,8 @@ export function buildDocx(blocks: readonly Block[], opts: DocxOptions): Uint8Arr
     'word/_rels/document.xml.rels': DOCUMENT_RELS,
     'docProps/core.xml': coreXml(opts.title, opts.author?.trim() || undefined),
   };
+  const mtime = zipTime();
   const entries: Record<string, [Uint8Array, { mtime: Date }]> = {};
-  for (const name of DOCX_PARTS) entries[name] = [strToU8(parts[name]), { mtime: ZIP_TIME }];
-  return zipSync(entries, { level: 6, mtime: ZIP_TIME });
+  for (const name of DOCX_PARTS) entries[name] = [strToU8(parts[name]), { mtime }];
+  return zipSync(entries, { level: 6, mtime });
 }
