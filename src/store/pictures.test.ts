@@ -164,7 +164,7 @@ describe('pictures in the store', () => {
     expect(await store.pictureDb.pictureBytes.get([m.id, `images/${pic.id}.jpg`])).toBeUndefined();
     expect(await store.pictureDb.pictures.get([m.id, `trash/${pic.id}.jpg`])).toMatchObject({ digest: await pictureDigest(bytes), size: 80, dirty: true, remoteRev: null });
     expect([...(await store.pictureDb.pictureBytes.get([m.id, `trash/${pic.id}.jpg`]))!.bytes]).toEqual([...bytes]);
-    expect(await store.pictureDb.tombstones.toArray()).toEqual([{ projectId: m.id, path: `images/${pic.id}.jpg`, remoteRev: 'r1' }]);
+    expect(await store.pictureDb.tombstones.toArray()).toEqual([{ projectId: m.id, path: `images/${pic.id}.jpg`, remoteRev: 'r1', digest: await pictureDigest(bytes) }]);
 
     // Never pushed: no tombstone. The cover stays when another picture goes.
     await store.setCover(m.id, other.id);

@@ -44,7 +44,7 @@ describe('the picture rows a sync pass works on', () => {
     const q = await store.addPicture(id, file(jpeg(2)), 'd');
     await store.trashPicture(id, q.id); // never pushed as far as the store knows: no tombstone yet
     await store.markPicturePushed(id, picturePath(q.id, 'jpg'), 1, 'r2', await pictureDigest(jpeg(2)));
-    expect((await store.pictureSyncSnapshot(id)).tombstones).toEqual([{ path: picturePath(q.id, 'jpg'), remoteRev: 'r2' }]);
+    expect((await store.pictureSyncSnapshot(id)).tombstones).toEqual([{ path: picturePath(q.id, 'jpg'), remoteRev: 'r2', digest: await pictureDigest(jpeg(2)) }]);
     await store.clearPictureTombstone(id, picturePath(q.id, 'jpg'));
     expect((await store.pictureSyncSnapshot(id)).tombstones).toEqual([]);
   });
@@ -120,6 +120,23 @@ describe('the picture rows a sync pass works on', () => {
     const kept = await store.keepBothPictures(id, at, jpeg(2), 'r2', 1);
     expect(kept!.startsWith('trash/')).toBe(true);
     expect(JSON.stringify(await store.loadManifest(id))).toBe(before);
+  });
+
+  it('a trashed picture’s tombstone carries its digest; trashed again with other bytes, the earlier trash copy is kept and this one gets a new name', async () => {
+    const { store, id } = await fresh();
+    const p = await store.addPicture(id, file(jpeg(1)), 'd');
+    const [at, trash] = [picturePath(p.id, 'jpg'), pictureTrashPath(p.id, 'jpg')];
+    await store.markPicturePushed(id, at, 1, 'r1', await pictureDigest(jpeg(1)));
+    await store.trashPicture(id, p.id);
+    expect((await store.pictureSyncSnapshot(id)).tombstones).toEqual([{ path: at, remoteRev: 'r1', digest: await pictureDigest(jpeg(1)) }]);
+    // It comes back with other bytes (changed outside the app) and is trashed again.
+    await store.applyPicturePull(id, at, jpeg(2), 'r2', null);
+    await store.trashPicture(id, p.id);
+    const rows = (await store.pictureSyncSnapshot(id)).files;
+    expect(rows.map((r) => r.path.startsWith('trash/'))).toEqual([true, true]);
+    expect(rows.find((r) => r.path === trash)!.digest).toBe(await pictureDigest(jpeg(1)));
+    expect(rows.find((r) => r.path !== trash)!.digest).toBe(await pictureDigest(jpeg(2)));
+    expect((await store.pictureSyncSnapshot(id)).tombstones).toEqual([{ path: at, remoteRev: 'r2', digest: await pictureDigest(jpeg(2)) }]);
   });
 
   it('pictures left over under a book id are cleared before that book is downloaded again', async () => {

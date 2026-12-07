@@ -116,6 +116,13 @@ export interface PictureSyncFile {
   dirty: boolean;
 }
 
+/** A picture deleted here whose remote file is still to be removed; `digest` is the picture's, when its bytes were here. */
+export interface PictureSyncTombstone {
+  path: string;
+  remoteRev: string;
+  digest?: string;
+}
+
 /**
  * The remote revision of a tombstone left for a listed picture whose bytes never reached this
  * device (trashed here before its file arrived): no revision is known, so the pass reads the file.
@@ -982,7 +989,9 @@ export class ProjectStore {
   /**
    * Moves a picture to the trash (preflight F19): first its list entry goes (and the cover, if it was
    * the cover), then its bytes move to trash/<id>.<ext>, leaving a tombstone for images/<id>.<ext> if
-   * it was ever pushed. If the bytes cannot be moved, the entry and the cover are put back. Text that
+   * it was ever pushed. A trash copy with the same bytes already there is kept; one with other bytes
+   * is left alone and this copy goes in under a new name. If the bytes cannot be moved, the entry and
+   * the cover are put back. Text that
    * uses the picture is not changed (it shows an empty frame). A listed picture whose bytes are not
    * here yet loses its entry and, in a linked book, is marked to go to the trash when a pass sees
    * its file. NotFoundError for a picture neither listed nor here.
@@ -1014,16 +1023,21 @@ export class ProjectStore {
     try {
       await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes, pdb.tombstones], async () => {
         const stored = await pdb.pictureBytes.get([projectId, row.path]);
-        const trash = pictureTrashPath(id, pictureExtOf(row.path)!);
-        const earlier = await pdb.pictures.get([projectId, trash]);
-        // Write-once: a trash copy already there is kept, and must hold the same bytes.
-        if (earlier && earlier.digest !== row.digest) throw new Error(`${trash} already holds other bytes`);
+        const ext = pictureExtOf(row.path)!;
+        let trash = pictureTrashPath(id, ext);
+        let earlier = await pdb.pictures.get([projectId, trash]);
+        // Write-once: a trash copy already there is kept. If it holds other bytes (the picture was
+        // trashed before and came back changed), this copy goes into the trash under a new name.
+        while (earlier && earlier.digest !== row.digest) {
+          trash = pictureTrashPath(newId(), ext);
+          earlier = await pdb.pictures.get([projectId, trash]);
+        }
         if (!earlier) {
           if (!stored) throw new Error(`The bytes of ${row.path} are missing`);
           await pdb.pictureBytes.put({ projectId, path: trash, bytes: stored.bytes });
           await pdb.pictures.put({ ...row, path: trash, localRev: 1, remoteRev: null, dirty: true, pushing: null });
         }
-        if (row.remoteRev != null) await pdb.tombstones.put({ projectId, path: row.path, remoteRev: row.remoteRev });
+        if (row.remoteRev != null) await pdb.tombstones.put({ projectId, path: row.path, remoteRev: row.remoteRev, digest: row.digest });
         await pdb.pictures.delete([projectId, row.path]);
         await pdb.pictureBytes.delete([projectId, row.path]);
       });
@@ -1136,14 +1150,14 @@ export class ProjectStore {
   // ---- Picture sync support (step 7): the picture phase of a pass. Rows only, bytes one at a time. ----
 
   /** Every picture row (no bytes) and picture tombstone of the book. */
-  async pictureSyncSnapshot(projectId: string): Promise<{ files: PictureSyncFile[]; tombstones: { path: string; remoteRev: string }[] }> {
+  async pictureSyncSnapshot(projectId: string): Promise<{ files: PictureSyncFile[]; tombstones: PictureSyncTombstone[] }> {
     const pdb = this.pictureDb;
     return pdb.transaction('r', [pdb.pictures, pdb.tombstones], async () => {
       const rows = await pdb.pictures.where('projectId').equals(projectId).toArray();
       const tombstones = await pdb.tombstones.where('projectId').equals(projectId).toArray();
       return {
         files: rows.map(({ path, digest, size, localRev, remoteRev, dirty }) => ({ path, digest, size, localRev, remoteRev, dirty })),
-        tombstones: tombstones.map(({ path, remoteRev }) => ({ path, remoteRev })),
+        tombstones: tombstones.map(({ path, remoteRev, digest }) => ({ path, remoteRev, ...(digest === undefined ? {} : { digest }) })),
       };
     });
   }
@@ -1165,7 +1179,7 @@ export class ProjectStore {
     await pdb.transaction('rw', [pdb.pictures, pdb.tombstones], async () => {
       const row = await pdb.pictures.get([projectId, path]);
       if (!row) {
-        if (exists) await pdb.tombstones.put({ projectId, path, remoteRev });
+        if (exists) await pdb.tombstones.put({ projectId, path, remoteRev, digest });
         return;
       }
       if (row.digest !== digest) return;

@@ -9,7 +9,7 @@
 // - a picture is removed from images/ in the storage only once its trash copy is there;
 // - one picture's failure (offline, sign-in, too large, not an image, no room here) is recorded
 //   for that picture and the phase goes on to the next.
-import type { PictureSyncFile, ProjectStore } from '../store/projectStore';
+import type { PictureSyncFile, PictureSyncTombstone, ProjectStore } from '../store/projectStore';
 import { UNSEEN_PICTURE_REV } from '../store/projectStore';
 import { pictureDigest } from '../store/picturesDb';
 import {
@@ -98,7 +98,7 @@ export class PicturePass {
   /** Pictures that arrived from the storage in this phase: their list entry may still be on its way. */
   private arrived = new Set<string>();
   /** Removals from the storage, run after every push. */
-  private removals: { path: string; revision: string }[] = [];
+  private removals: { path: string; revision: string; digest: string | undefined }[] = [];
   /** Pictures in a row that failed as offline or for a sign-in. */
   private unreachable = 0;
   private stopped = false;
@@ -136,7 +136,7 @@ export class PicturePass {
       this.digests.set(f.path, f.digest);
       if (!f.dirty && f.remoteRev !== null) this.cleanAtStart.add(f.path);
     }
-    const tombstones = new Map(snap.tombstones.map((t) => [t.path, t.remoteRev]));
+    const tombstones = new Map(snap.tombstones.map((t) => [t.path, t]));
     const paths = [...new Set([...files.keys(), ...this.remote.keys(), ...tombstones.keys()])].sort();
     // The trash first: a picture leaves images/ only after its trash copy is in step.
     const ordered = [...paths.filter(isTrashPath), ...paths.filter((p) => !isTrashPath(p))];
@@ -144,9 +144,9 @@ export class PicturePass {
       if (this.over()) return;
       await this.one(path, () => this.handle(path, files.get(path), tombstones.get(path), this.remote.get(path)));
     }
-    for (const { path, revision } of this.removals) {
+    for (const { path, revision, digest } of this.removals) {
       if (this.over()) return;
-      await this.one(path, () => this.removeRemote(path, revision));
+      await this.one(path, () => this.removeRemote(path, revision, digest));
     }
     if (!this.over()) await this.one('project.json', () => this.mendList());
   }
@@ -178,11 +178,10 @@ export class PicturePass {
     this.result.failures.push({ path, reason });
   }
 
-  private async handle(path: string, local: PictureSyncFile | undefined, tomb: string | undefined, remote: RemoteFile | undefined): Promise<void> {
+  private async handle(path: string, local: PictureSyncFile | undefined, tomb: PictureSyncTombstone | undefined, remote: RemoteFile | undefined): Promise<void> {
     if (local && tomb !== undefined) {
       // The path holds a picture again after a deletion: the file wins.
       await this.store.clearPictureTombstone(this.projectId, path);
-      if (local.remoteRev === null && tomb !== UNSEEN_PICTURE_REV) local = { ...local, remoteRev: tomb };
       tomb = undefined;
     }
     if (!local) {
@@ -236,7 +235,7 @@ export class PicturePass {
       // The same bytes as its trash copy here: the picture was trashed and this file is left over
       // (a removal whose answer was lost, a second file of the same name on Google Drive, a push
       // that landed after the picture was trashed). It is removed again, never taken as new.
-      this.removals.push({ path, revision: got.revision });
+      this.removals.push({ path, revision: got.revision, digest: this.digests.get(trash) });
       return;
     }
     if (!isPictureOf(path, got.bytes)) throw new PictureProblem('not-a-picture');
@@ -266,46 +265,60 @@ export class PicturePass {
     }
   }
 
-  /** A picture deleted here (moved to the trash) that the storage still had at `tomb`. */
-  private async handleTombstone(path: string, tomb: string, remote: RemoteFile | undefined): Promise<void> {
+  /**
+   * A picture deleted here (moved to the trash) that the storage still had when it was. The
+   * tombstone carries the picture's digest: the remote file goes only while it holds those bytes.
+   */
+  private async handleTombstone(path: string, tomb: PictureSyncTombstone, remote: RemoteFile | undefined): Promise<void> {
     if (!remote) return this.store.clearPictureTombstone(this.projectId, path);
-    if (remote.revision === tomb) {
-      this.removals.push({ path, revision: tomb });
+    if (remote.revision === tomb.remoteRev) {
+      this.removals.push({ path, revision: remote.revision, digest: tomb.digest });
       return;
     }
     // Another revision: only the bytes say whether the picture was changed after it was trashed here.
     const got = await this.read(path);
     if (!got) return this.store.clearPictureTombstone(this.projectId, path);
     if (got.bytes.byteLength === 0) {
-      this.removals.push({ path, revision: got.revision }); // an empty leftover: nothing to bring back
+      this.removals.push({ path, revision: got.revision, digest: undefined }); // an empty leftover: nothing to bring back
       return;
     }
-    const trash = trashCopyOf(path);
-    if (tomb === UNSEEN_PICTURE_REV && trash && isPictureOf(path, got.bytes)) {
+    const digest = await pictureDigest(got.bytes);
+    let trashed = tomb.digest;
+    if (tomb.remoteRev === UNSEEN_PICTURE_REV && isPictureOf(path, got.bytes)) {
       // Trashed here before its bytes had arrived: they become this device's trash copy now.
       const kept = await this.stored(() => this.store.keepPictureInTrash(this.projectId, path, got.bytes));
-      if (kept && !this.digests.has(kept)) {
-        const digest = await pictureDigest(got.bytes);
-        this.digests.set(kept, digest);
-        await this.push(kept, { path: kept, digest, size: got.bytes.byteLength, localRev: 1, remoteRev: null, dirty: true }, null);
+      if (kept) {
+        trashed = digest;
+        if (!this.digests.has(kept)) {
+          this.digests.set(kept, digest);
+          await this.push(kept, { path: kept, digest, size: got.bytes.byteLength, localRev: 1, remoteRev: null, dirty: true }, null);
+        }
       }
     }
-    if (trash && this.digests.has(trash) && this.digests.get(trash) === (await pictureDigest(got.bytes))) {
+    if (trashed === digest) {
       // Still the picture that was trashed, under a new revision: the removal goes ahead.
-      this.removals.push({ path, revision: got.revision });
+      this.removals.push({ path, revision: got.revision, digest });
       return;
     }
     // Changed outside the app after this device trashed it: the changed picture comes back.
     if (!isPictureOf(path, got.bytes)) throw new PictureProblem('not-a-picture');
     if (!(await this.stored(() => this.store.applyPicturePull(this.projectId, path, got.bytes, got.revision, null)))) return;
-    this.pulled(path, await pictureDigest(got.bytes));
+    this.pulled(path, digest);
     this.arrived.add(path);
   }
 
-  /** Runs after every push: a picture leaves images/ in the storage only once its trash copy here is in step. */
-  private async removeRemote(path: string, revision: string): Promise<void> {
-    const trash = trashCopyOf(path);
-    if (trash && this.digests.has(trash) && !this.inStep.has(trash)) return; // the next pass tries again
+  /**
+   * Runs after every push. A picture leaves images/ in the storage only once a trash copy with its
+   * bytes is in step: this device's and the storage's agree. (An empty leftover has no bytes to keep.)
+   */
+  private async removeRemote(path: string, revision: string, digest: string | undefined): Promise<void> {
+    if (digest !== undefined) {
+      const copies = [...this.digests].filter(([p, d]) => isTrashPath(p) && d === digest).map(([p]) => p);
+      if (!copies.some((p) => this.inStep.has(p))) return; // the next pass tries again
+    } else {
+      const trash = trashCopyOf(path);
+      if (trash && this.digests.has(trash) && !this.inStep.has(trash)) return;
+    }
     try {
       await this.provider.remove(this.ref, path, revision);
     } catch (e) {
@@ -354,7 +367,11 @@ export class PicturePass {
 
   private async push(path: string, local: PictureSyncFile, ifRevision: string | null): Promise<void> {
     const bytes = await this.store.pictureBytesAt(this.projectId, path);
-    if (!bytes) throw new Error(`The bytes of ${path} are not on this device`);
+    if (!bytes) {
+      // Moved to the trash since the snapshot: nothing to push from this path any more.
+      if (!(await this.store.pictureSyncSnapshot(this.projectId)).files.some((f) => f.path === path)) return;
+      throw new Error(`The bytes of ${path} are not on this device`);
+    }
     let revision: string;
     try {
       ({ revision } = await this.provider.writeBytes(this.ref, path, bytes, PICTURE_CONTENT_TYPES[pictureExtOf(path)!], ifRevision));

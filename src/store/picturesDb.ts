@@ -38,6 +38,12 @@ export interface PictureTombstoneRow {
   projectId: string;
   path: string;
   remoteRev: string;
+  /**
+   * The digest of the picture that was at the path (step 7, Task 3b): the sync pass removes the
+   * remote file only while it still holds these bytes, and only once a trash copy with them is in
+   * the storage. Absent when the bytes never reached this device.
+   */
+  digest?: string;
 }
 
 export class PicturesDb extends Dexie {
