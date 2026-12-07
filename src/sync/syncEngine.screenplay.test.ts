@@ -8,7 +8,7 @@ import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
 import { OfflineError, type ProjectRef, type StorageProvider } from '../storage/types';
 import { serializeSceneFile } from '../project/sceneFile';
 import { sceneIds } from '../project/binder';
-import { UnsupportedVersionError } from '../project/manifest';
+import { UnsupportedVersionError, createManifest, serializeManifest } from '../project/manifest';
 import type { ProjectKind, SceneMeta } from '../project/types';
 import { GDriveProvider } from '../storage/gdriveProvider';
 import { LocalProvider, type DirectoryHandleLike } from '../storage/localProvider';
@@ -697,6 +697,27 @@ describe('a file of the other kind’s extension is never added to the binder (r
       }
       expect(remoteFiles().get('project.json')).toEqual(remoteManifest);
       expect(remoteFiles().get(stray)!.text).toBe(text);
+    });
+  }
+
+  for (const [kind, other] of [['novel', 'fountain'], ['screenplay', 'md']] as const) {
+    it(`a ${kind}'s binder entry whose only file is .${other} stays in the binder, its file untouched, over passes on two devices (review 1A-rereview 4)`, async () => {
+      const backing: MemoryBacking = new Map();
+      const A = await device(backing);
+      const B = await device(backing);
+      const sid = 'onlyother001';
+      const path = `manuscript/${sid}.${other}`;
+      const text = serializeSceneFile(strayMeta(sid), 'Words in the other kind’s file.\n');
+      const manifest = serializeManifest({ ...createManifest('Twin', kind), binder: [{ id: sid, type: 'scene' }] });
+      const pid = await importZip(A.store, zipSync({ 'project.json': strToU8(manifest), [path]: strToU8(text) }));
+      const ref = (await linkProject(A.store, A.provider, pid)).ref;
+      await openRemoteProject(B.store, B.provider, ref);
+      for (const d of [A, B, A, B]) await syncOnce(d.store, d.provider, pid);
+      for (const d of [A, B]) {
+        expect(await binderScenes(d, pid)).toEqual([sid]);
+        expect((await row(d, pid, path))!.text).toBe(text);
+      }
+      expect(backing.get(ref.id)!.files.get(path)!.text).toBe(text);
     });
   }
 

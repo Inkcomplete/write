@@ -493,14 +493,14 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                   assistant={assistant}
                 />
               ) : (
-              <SceneEditor
-                // A note page has no assistant: the editor is built again when the page changes kind.
-                key={`${draft.key}:${isNote ? 'note' : 'text'}`}
-                label={isNote ? 'Note page text' : undefined}
-                body={draft.body}
-                onChange={(body) => edit(draft.meta.id, { body })}
-                assistant={assistant}
-              />
+                <SceneEditor
+                  // A note page has no assistant: the editor is built again when the page changes kind.
+                  key={`${draft.key}:${isNote ? 'note' : 'text'}`}
+                  label={isNote ? 'Note page text' : undefined}
+                  body={draft.body}
+                  onChange={(body) => edit(draft.meta.id, { body })}
+                  assistant={assistant}
+                />
               )}
             </article>
           ) : entry ? (
