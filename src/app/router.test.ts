@@ -172,9 +172,14 @@ describe('noteTargetHref', () => {
     expect(r).toEqual(book('write'));
     expect(r.name === 'book' && r.query.get('row')).toBe('f1');
   });
-  it('has no place for other targets yet, nor for a loose note', () => {
+  it('goes to a plot grid cell or a plot line (Task 9)', () => {
+    expect(noteTargetHref('x', note({ kind: 'cell', scene: 's1', line: 'p1' }))).toBe('#/p/x/plot?cell=s1%3Ap1');
+    expect(noteTargetHref('x', note({ kind: 'plotline', id: 'p1' }))).toBe('#/p/x/plot?line=p1');
+    const r = parseHash('#/p/x/plot?cell=s1%3Ap1');
+    expect(r).toEqual(book('plot'));
+    expect(r.name === 'book' && r.query.get('cell')).toBe('s1:p1');
+  });
+  it('has no place for a loose note', () => {
     expect(noteTargetHref('x', note(null))).toBeNull();
-    expect(noteTargetHref('x', note({ kind: 'plotline', id: 'p1' }))).toBeNull();
-    expect(noteTargetHref('x', note({ kind: 'cell', scene: 's1', line: 'p1' }))).toBeNull();
   });
 });

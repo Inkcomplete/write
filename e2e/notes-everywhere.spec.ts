@@ -97,3 +97,64 @@ test('a note on a Sideworld entry, after a reload', async ({ page }) => {
   await page.reload();
   await expect(binder(page).getByRole('link', { name: named('Mara', 1) })).toBeVisible();
 });
+
+async function plotLine(page: Page, name: string) {
+  await page.getByRole('button', { name: 'Add plot line' }).click();
+  const input = page.getByRole('textbox', { name: 'Plot line name' });
+  await expect(input).toBeFocused();
+  await input.fill(name);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('thead .plot-line-title', { hasText: name })).toBeVisible();
+}
+
+test('notes on a Plotris cell and a plot line: counted, the cell text untouched, Go to lands back, after a reload', async ({ page }) => {
+  await book(page);
+  await page.getByRole('link', { name: /plot grid/i }).click();
+  await plotLine(page, 'Debt');
+
+  // A cell: type its text, then add a post-it note from the open cell.
+  await page.getByRole('button', { name: 'Debt, Landfall: empty' }).click();
+  await page.keyboard.type('Owes Kell.');
+  await page.getByRole('button', { name: 'Add a note on this cell' }).click();
+  await addInDialog(page, 'On the plot grid: Debt, scene 1.2 Landfall', 'Too early?');
+  const cell = page.getByRole('button', { name: 'Debt, Landfall: Owes Kell.. 1 note' });
+  await expect(cell).toBeFocused();
+  await expect(cell.locator('.postit-count > [aria-hidden="true"]')).toHaveText('1');
+
+  // A plot line, from its menu.
+  await page.getByRole('button', { name: 'Options for plot line “Debt”' }).click();
+  await page.getByRole('button', { name: 'Add a note…' }).click();
+  await addInDialog(page, 'On the plot line “Debt”', 'Does it pay off?');
+  await expect(page.getByRole('button', { name: 'Options for plot line “Debt”' })).toBeFocused();
+  await expect(page.locator('thead .postit-count > [aria-hidden="true"]')).toHaveText('1');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Debt, Landfall: Owes Kell.. 1 note' })).toBeVisible();
+  await expect(page.locator('thead .postit-count > [aria-hidden="true"]')).toHaveText('1');
+  await page.getByRole('button', { name: 'Debt, Landfall: Owes Kell.. 1 note' }).click();
+  await page.getByRole('button', { name: 'See its notes (1)' }).click();
+  await expect(page.getByText('Only the notes on the plot grid: Debt, scene 1.2 Landfall.')).toBeVisible();
+  const postIt = page.getByRole('article', { name: /^Note on the plot grid/ });
+  await expect(postIt).toContainText('Too early?');
+  await postIt.click();
+  await postIt.getByRole('button', { name: /^Go to: / }).click();
+  await expect(page.getByRole('button', { name: 'Debt, Landfall: Owes Kell.. 1 note' })).toBeFocused();
+});
+
+test('a note on a Make a Scene card shows on the card, after a reload; at 390 px nothing scrolls sideways', async ({ page }) => {
+  await book(page);
+  await page.getByRole('link', { name: /corkboard/i }).click();
+  await page.getByRole('button', { name: 'Add a note on “Night ferry”' }).click();
+  await addInDialog(page, 'On scene 1.1 Night ferry', 'Darker, and colder.');
+  await expect(page.getByRole('button', { name: 'Add a note on “Night ferry”' })).toBeFocused();
+  const card = page.locator('.cork-card', { hasText: 'Night ferry' });
+  await expect(card.locator('.postit-count > [aria-hidden="true"]')).toHaveText('1');
+  await expect(card.getByRole('link', { name: 'Darker, and colder.' })).toBeVisible();
+  await page.reload();
+  await expect(card.getByRole('link', { name: 'Darker, and colder.' })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await card.getByRole('link', { name: 'Darker, and colder.' }).click();
+  await expect(page.getByRole('article', { name: 'Note on the whole scene' })).toBeVisible();
+});

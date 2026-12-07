@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMenu } from './useMenu';
+import { PostItCount } from './PostItCount';
 import type { PlotLine } from '../project/types';
 
 /** A plot line's column header: its name (renamed in place) and the menu of what can be done to it. */
@@ -16,6 +17,9 @@ export default function PlotLineHeader({
   onFinishRename,
   onMove,
   onDelete,
+  notes = 0,
+  onAddNote,
+  onSeeNotes,
 }: {
   line: PlotLine;
   position: number;
@@ -30,6 +34,10 @@ export default function PlotLineHeader({
   onFinishRename(text: string | null, focusMenu: boolean): void;
   onMove(by: -1 | 1): void;
   onDelete(): void;
+  /** The open post-it notes on the plot line (Task 9). */
+  notes?: number;
+  onAddNote?: () => void;
+  onSeeNotes?: () => void;
 }) {
   const { rootProps, menuProps } = useMenu({ open: menuOpen, onClose: onCloseMenu, onDismiss: onDismissMenu });
   const input = useRef<HTMLInputElement>(null);
@@ -72,6 +80,7 @@ export default function PlotLineHeader({
         ) : (
           <span className="plot-line-title">{line.title}</span>
         )}
+        <PostItCount count={notes} before=", " />
         <button
           type="button"
           className="plot-line-menu"
@@ -95,6 +104,16 @@ export default function PlotLineHeader({
           <button type="button" disabled={position === count - 1} onClick={() => onMove(1)}>
             Move right
           </button>
+          {onAddNote && (
+            <button type="button" onClick={onAddNote}>
+              Add a note…
+            </button>
+          )}
+          {notes > 0 && onSeeNotes && (
+            <button type="button" onClick={onSeeNotes}>
+              See its notes
+            </button>
+          )}
           <button type="button" onClick={onDelete}>
             Delete plot line
           </button>

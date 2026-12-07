@@ -122,8 +122,8 @@ export function rowHref(projectId: string, rowId: string): string {
 
 /**
  * Where a note's `Go to` leads: its scene or entry, with `?note=<id>` so the editor opens on it; a
- * chapter or section's row in the binder (`?row=`). Other targets have no place yet (Task 9 adds
- * cells and plot lines); a loose note has none.
+ * chapter or section's row in the binder (`?row=`); a plot grid cell (`?cell=<scene>:<line>`) or a
+ * plot line's header (`?line=<id>`) on the plot grid. A loose note has none.
  */
 export function noteTargetHref(projectId: string, note: Pick<Note, 'id' | 'target'>): string | null {
   const t = note.target;
@@ -131,6 +131,8 @@ export function noteTargetHref(projectId: string, note: Pick<Note, 'id' | 'targe
   if (t?.kind === 'scene') return `${bookHref(projectId, { sceneId: t.id })}${q}`;
   if (t?.kind === 'entry') return `${bookHref(projectId, { bibleId: t.id })}${q}`;
   if (t?.kind === 'folder') return rowHref(projectId, t.id);
+  if (t?.kind === 'cell') return `${bookHref(projectId, { view: 'plot' })}?${new URLSearchParams({ cell: `${t.scene}:${t.line}` }).toString()}`;
+  if (t?.kind === 'plotline') return `${bookHref(projectId, { view: 'plot' })}?${new URLSearchParams({ line: t.id }).toString()}`;
   return null;
 }
 

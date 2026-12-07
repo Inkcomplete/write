@@ -16,6 +16,9 @@ import { CompleteMark, LabelPills } from './LabelPills';
 import ModuleName from './ModuleName';
 import type { MoveChoice } from './CorkCard';
 import { useProject } from './useProject';
+import { NoteDialogOn } from './NoteDialog';
+import { isShownOpen, useBookNotes } from './noteCounts';
+import type { Note } from '../notes/fold';
 import { useDismissOutside } from './useMenu';
 import { corkGroups, dropFromOver, dropTarget, groupHeading, groupKey, groupLabel, notePageIds, positionInGroup } from '../project/corkboard';
 import type { CorkGroup } from '../project/corkboard';
@@ -78,7 +81,21 @@ export default function Corkboard({
     [binder, index, sceneRows],
   );
   const [menu, setMenu] = useState<string | null>(null);
+  const [noteOn, setNoteOn] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState('');
+  // Each scene's open post-it notes, newest first (Task 9): whole-scene notes and notes on its words.
+  const bookNotes = useBookNotes(projectId);
+  const notesOf = useMemo(() => {
+    const by = new Map<string, Note[]>();
+    for (const n of bookNotes) {
+      if (!isShownOpen(n) || n.target?.kind !== 'scene') continue;
+      const list = by.get(n.target.id) ?? [];
+      list.push(n);
+      by.set(n.target.id, list);
+    }
+    for (const list of by.values()) list.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+    return by;
+  }, [bookNotes]);
   const root = useRef<HTMLElement>(null);
   const actions = useProject.getState;
   const sensors = useSensors(
@@ -230,6 +247,8 @@ export default function Corkboard({
                     labels={labels}
                     menuOpen={menu === s.id}
                     choices={choicesFor(g, at)}
+                    notes={notesOf.get(s.id)}
+                    onAddNote={() => setNoteOn(s.id)}
                     onToggleMenu={() => setMenu((m) => (m === s.id ? null : s.id))}
                     onDismissMenu={() => setMenu(null)}
                     onCloseMenu={() => {
@@ -243,6 +262,7 @@ export default function Corkboard({
           </Group>
         ))}
       </DndContext>
+      {noteOn && <NoteDialogOn target={{ kind: 'scene', id: noteOn }} onClose={() => setNoteOn(null)} />}
     </main>
   );
 }
