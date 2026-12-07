@@ -290,6 +290,30 @@ describe('pictures in the store', () => {
   });
 });
 
+describe('taking back a picture just added (review M2: Cancel while it was being stored)', () => {
+  it('a picture never sent goes as if it had never been added: no entry, no bytes, no trash copy, no tombstone', async () => {
+    const store = await fresh();
+    const m = await store.createProject('The Salt Road', 'novel');
+    const keep = await store.addPicture(m.id, file(jpeg(64, 3)), 'Kept');
+    const pic = await store.addPicture(m.id, file(jpeg()), 'A heron');
+    await store.withdrawPicture(m.id, pic.id);
+    expect((await store.listPictures(m.id)).map((p) => p.picture.id)).toEqual([keep.id]);
+    expect((await store.pictureFiles(m.id)).map((f) => f.path)).toEqual([`images/${keep.id}.jpg`]);
+    expect((await store.pictureSyncSnapshot(m.id)).tombstones).toEqual([]);
+  });
+
+  it('a picture already in the storage is moved to the trash instead', async () => {
+    const store = await fresh();
+    const m = await store.createProject('The Salt Road', 'novel');
+    const pic = await store.addPicture(m.id, file(jpeg()), 'A heron');
+    const snap = await store.pictureSyncSnapshot(m.id);
+    await store.markPicturePushed(m.id, `images/${pic.id}.jpg`, snap.files[0]!.localRev, 'rev-1', snap.files[0]!.digest);
+    await store.withdrawPicture(m.id, pic.id);
+    expect(await store.listPictures(m.id)).toEqual([]);
+    expect((await store.pictureFiles(m.id)).map((f) => f.path)).toEqual([`trash/${pic.id}.jpg`]);
+  });
+});
+
 describe('stored bytes', () => {
   it('a view into a larger buffer is stored as its own bytes, never the whole buffer', async () => {
     const store = await fresh();

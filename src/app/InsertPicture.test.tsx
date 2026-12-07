@@ -87,6 +87,29 @@ describe('Insert picture', () => {
     expect(figure.querySelector('img')!.alt).toBe('A heron on the weir');
   });
 
+  it('Cancel while the picture is being stored: nothing is inserted and nothing is left in the book (review M2)', async () => {
+    const user = userEvent.setup();
+    await openScene();
+    await chooseFile(user);
+    await user.type(dialog().getByLabelText('Describe the picture'), 'A heron');
+    const real = store.addPicture.bind(store);
+    let go!: () => void;
+    const gate = new Promise<void>((r) => (go = r));
+    const added = vi.spyOn(store, 'addPicture').mockImplementation(async (...args) => {
+      await gate;
+      return real(...args);
+    });
+    await user.click(dialog().getByRole('button', { name: 'Insert' }));
+    await user.click(dialog().getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    go();
+    await waitFor(() => expect(added).toHaveBeenCalled());
+    await waitFor(async () => expect(await store.listPictures(pid)).toEqual([]));
+    expect(await store.pictureFiles(pid)).toEqual([]);
+    expect(await savedBody()).toBe('The lamp was dark.');
+    expect(document.querySelector('figure.picture')).toBeNull();
+  });
+
   it('a picture that is decoration only has an empty description', async () => {
     const user = userEvent.setup();
     await openScene();

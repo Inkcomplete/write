@@ -1063,6 +1063,34 @@ export class ProjectStore {
     }
   }
 
+  /**
+   * Takes back a picture this device has just added, before any text uses it (the writer cancelled
+   * while it was being stored, review M2). One never sent to the storage goes as if it had never
+   * been added: its list entry first (and the cover, if it was), then its bytes (constraint 1's
+   * order). One already sent, or sent meanwhile, is moved to the trash instead (trashPicture).
+   */
+  async withdrawPicture(projectId: string, id: string): Promise<void> {
+    const row = await this.pictureRow(projectId, id);
+    if (!row || row.remoteRev !== null) return this.trashPicture(projectId, id);
+    await this.updateManifest(projectId, (m) => {
+      const list: unknown[] = Array.isArray(m.pictures) ? m.pictures : [];
+      if (!list.some((v) => isEntryOf(v, id)) && m.cover !== id) return m;
+      const next: Manifest = { ...m, pictures: list.filter((v) => !isEntryOf(v, id)) };
+      if (next.cover === id) delete next.cover;
+      return next;
+    });
+    const pdb = this.pictureDb;
+    const sent = await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes], async () => {
+      const now = await pdb.pictures.get([projectId, row.path]);
+      if (!now) return false;
+      if (now.remoteRev !== null) return true;
+      await pdb.pictures.delete([projectId, row.path]);
+      await pdb.pictureBytes.delete([projectId, row.path]);
+      return false;
+    });
+    if (sent) await this.trashPicture(projectId, id);
+  }
+
   /** Makes a listed picture the cover, or (null) leaves the book without one. NotFoundError for a picture not in the list. */
   async setCover(projectId: string, id: string | null): Promise<void> {
     await this.updateManifest(projectId, (m) => {

@@ -322,6 +322,14 @@ function InsertPictureDialog({
   const [book, setBook] = useState<{ picture: Picture; url: string }[]>([]);
   const urls = useRef<string[]>([]);
   const turn = useRef(0);
+  /** False once the dialog has gone (Cancel, Escape): a picture still being stored is then not inserted. */
+  const stillOpen = useRef(true);
+  useEffect(() => {
+    stillOpen.current = true;
+    return () => {
+      stillOpen.current = false;
+    };
+  }, []);
   const url = (bytes: Uint8Array, ext: PictureExt) => {
     const u = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: ext === 'png' ? 'image/png' : 'image/jpeg' }));
     urls.current.push(u);
@@ -376,6 +384,12 @@ function InsertPictureDialog({
     try {
       // The intake's bytes go to the store as they are and are never used again (their digest is the picture's identity).
       const picture = await getStore().addPicture(projectId, chosen.result, description);
+      if (!stillOpen.current) {
+        // Cancelled while it was being stored: not inserted, and taken out of the book again (review M2).
+        await getStore().withdrawPicture(projectId, picture.id).catch((e: unknown) => console.error(e));
+        picturesChanged();
+        return;
+      }
       picturesChanged();
       requestSync('edit');
       onInsert({ id: picture.id, ext: picture.ext, ...stored(description, fields.caption, picture.id, picture.ext) });
