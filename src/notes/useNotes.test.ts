@@ -241,6 +241,30 @@ describe('useNotes', () => {
     expect(requestSync).toHaveBeenCalledTimes(1);
   });
 
+  it('events written in the same millisecond keep the order they were written in (never by chance)', async () => {
+    await s().load(pid);
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-06T09:00:00.000Z') });
+    try {
+      const made: string[] = [];
+      for (let i = 0; i < 8; i++) made.push((await s().add({ target: scene, on: '', text: `n${i}` })).id);
+      expect(s().notes.map((x) => x.id)).toEqual(made);
+      // A refresh in the same millisecond as the note it refreshes still applies.
+      const moved: NoteTarget = { kind: 'scene', id: 'scene1', anchor: { quote: 'the lighthouse', prefix: '', suffix: '', start: 7 } };
+      for (const id of made) await s().refreshAnchors([{ noteId: id, target: moved }]);
+      expect(s().notes.map((x) => x.target)).toEqual(made.map(() => moved));
+      // Resolve then reopen in the same millisecond: the later one wins.
+      for (const id of made) {
+        await s().setResolved(id, true);
+        await s().setResolved(id, false);
+      }
+      expect(s().notes.map((x) => x.status)).toEqual(made.map(() => 'open'));
+      const times = (await events()).map((e) => e.at);
+      expect(new Set(times).size).toBe(times.length);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('an edit or trash of a reply whose note is missing names that note, so it applies when the note arrives', async () => {
     await store.addNoteEvent(pid, { id: 'reply0000000', kind: 'reply', note: 'missing00000', source: 'writer', at: '2026-12-06T09:00:00Z', text: 'A' });
     await s().load(pid);

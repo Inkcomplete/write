@@ -54,6 +54,21 @@ let loadToken = 0;
 
 const tooLong = (text: string) => Array.from(text).length > NOTE_MAX_LENGTH;
 
+/** The time of the last event this tab wrote (ms). */
+let lastAt = -Infinity;
+
+/**
+ * The time for a new event: now, but always later than the last event this tab wrote. Events
+ * are ordered by time and then by their random id (fold.ts), so two written in the same
+ * millisecond would otherwise take an order by chance: a refresh could be ignored as older than
+ * the note it refreshes, or a reopen lose to the resolve just before it.
+ */
+function nextAt(): string {
+  const t = Math.max(Date.now(), lastAt + 1);
+  lastAt = t;
+  return new Date(t).toISOString();
+}
+
 export const useNotes: UseBoundStore<StoreApi<NotesState>> = create<NotesState>()((set, get) => {
   /**
    * `reload`: an action folding again after its write. It never changes which book is open: when
@@ -135,7 +150,7 @@ export const useNotes: UseBoundStore<StoreApi<NotesState>> = create<NotesState>(
    */
   const event = (fields: Omit<NoteEvent, 'id' | 'at' | 'source' | 'text'> & Partial<Pick<NoteEvent, 'id' | 'source' | 'text'>>): NoteEvent => {
     const author = fields.source === 'claude' ? '' : getNoteName();
-    return { id: newId(), source: 'writer', at: new Date().toISOString(), text: '', ...(author ? { author } : {}), ...fields };
+    return { id: newId(), source: 'writer', at: nextAt(), text: '', ...(author ? { author } : {}), ...fields };
   };
 
   return {

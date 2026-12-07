@@ -101,7 +101,8 @@ describe('the page', () => {
     ]);
     const card = screen.getByRole('article', { name: 'Note page: Ideas' });
     expect(card).toHaveTextContent('Note page');
-    expect(card.querySelector('.note-page-excerpt')!.textContent).toHaveLength(141);
+    // The page's text is read after the list is shown, so its excerpt arrives a moment later.
+    await waitFor(() => expect(card.querySelector('.note-page-excerpt')?.textContent).toHaveLength(141));
     expect(within(card).getByRole('link', { name: 'Open: Ideas' })).toHaveAttribute('href', `#/p/${pid}/s/${page}`);
     // The page's notes sit under its card.
     expect(card.parentElement!.querySelector('[data-note-id="b"]')).not.toBeNull();
