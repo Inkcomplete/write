@@ -277,9 +277,10 @@ export function renderDocument(manual: Manual, index: number): string {
 <body>
 <a class="skip" href="#main">Skip to the page</a>
 <header class="bar">
-<a class="brand" href="../"${NEW_TAB}><img src="../icon.svg" alt="" width="24" height="24"> Inkcomplete${NEW_TAB_NOTE}</a>
+<!-- The brand and Back to the app lead to the app on this site: the same tab. -->
+<a class="brand" href="../"><img src="../icon.svg" alt="" width="24" height="24"> Inkcomplete</a>
 <span class="bar-title">User manual</span>
-<a class="to-app" href="../"${NEW_TAB}>Back to the app${NEW_TAB_NOTE}</a>
+<a class="to-app" href="../">Back to the app</a>
 </header>
 <div class="layout">
 <nav class="side" aria-label="Manual pages">
