@@ -12,6 +12,7 @@ import {
   settingsDb,
   mergeSettings,
   normaliseSettings,
+  settingsFile,
   subscribeSettings,
   subscribeSettingsSaves,
   useSettings,
@@ -80,7 +81,8 @@ describe('per-field stamps', () => {
     expect(s.assistant).toEqual(OLD_FORMAT.assistant);
     expect(s.models).toEqual(OLD_FORMAT.models);
     expect(s.perBook).toEqual({ b: { assistantOff: true, updated: T1 } });
-    expect(Object.values(s.stamps)).toEqual([T1, T1, T1, T1, T1]);
+    const stampsBefore = ['assistant.fix', 'assistant.continue', 'assistant.notes', 'models.fast', 'models.deep'] as const;
+    expect(stampsBefore.map((f) => s.stamps[f])).toEqual([T1, T1, T1, T1, T1]);
     expect(s.updated).toBe(T1);
   });
 
@@ -273,5 +275,106 @@ describe('two tabs', () => {
     await b.saveSettings({ assistant: { continue: 'on' } });
     document.dispatchEvent(new Event('visibilitychange'));
     await waitFor(() => expect(a.getSettings().assistant.continue).toBe('on'));
+  });
+});
+
+describe('look settings', () => {
+  const NOW = () => new Date().toISOString();
+
+  it('nothing is written for the look until it is changed: the file is as before', async () => {
+    const file = settingsFile(await loadSettings());
+    expect(file).toEqual({
+      version: 1,
+      assistant: { fix: 'off', continue: 'off', notes: 'off' },
+      models: { fast: DEFAULT_FAST_MODEL, deep: DEFAULT_DEEP_MODEL },
+      perBook: {},
+      stamps: {
+        'assistant.fix': new Date(0).toISOString(),
+        'assistant.continue': new Date(0).toISOString(),
+        'assistant.notes': new Date(0).toISOString(),
+        'models.fast': new Date(0).toISOString(),
+        'models.deep': new Date(0).toISOString(),
+      },
+      updated: new Date(0).toISOString(),
+    });
+    const saved = await saveSettings({ assistant: { fix: 'on' } });
+    expect(settingsFile(saved)).not.toHaveProperty('look');
+    expect(Object.keys(settingsFile(saved).stamps as object)).not.toContain('look.font');
+    const old = normaliseSettings(OLD_FORMAT);
+    expect(JSON.stringify(settingsFile(old))).not.toContain('look');
+  });
+
+  it('each look setting is its own field with its own stamp, kept in a look group', async () => {
+    const saved = await saveSettings({ look: { size: 22 } });
+    expect(saved.look).toEqual({ size: 22 });
+    expect(Date.parse(saved.stamps['look.size'])).toBeGreaterThan(Date.now() - 5000);
+    expect(saved.stamps['look.font']).toBe(new Date(0).toISOString());
+    const file = settingsFile(saved) as { look: unknown; stamps: Record<string, string> };
+    expect(file.look).toEqual({ size: 22 });
+    expect(Object.keys(file.stamps).filter((k) => k.startsWith('look.'))).toEqual(['look.size']);
+    expect(await loadSettings()).toEqual(saved);
+    const all = await saveSettings({ look: { font: 'eb-garamond', leading: 'double', measure: 'narrow' } });
+    expect(all.look).toEqual({ font: 'eb-garamond', size: 22, leading: 'double', measure: 'narrow' });
+    expect(all.stamps['look.size']).toBe(saved.stamps['look.size']);
+  });
+
+  it('going back to the usual look is a change like any other: written, stamped, and it travels', async () => {
+    await saveSettings({ look: { font: 'eb-garamond', size: 24 } });
+    const back = await saveSettings({ look: { font: 'literata', size: 18, leading: 'normal', measure: 'normal' } });
+    expect(back.look).toEqual({ font: 'literata', size: 18, leading: 'normal', measure: 'normal' });
+    const file = settingsFile(back) as { look: unknown };
+    expect(file.look).toEqual({ font: 'literata', size: 18, leading: 'normal', measure: 'normal' });
+  });
+
+  it('a value this version does not know reads as nothing chosen, but is kept in the file', async () => {
+    const stamp = '2026-12-01T10:00:00.000Z';
+    await settingsDb.rows.put({
+      id: 'settings',
+      value: {
+        ...OLD_FORMAT,
+        look: { font: 'future-face', size: 40, leading: 'loose', tracking: 'wide' },
+        stamps: { 'look.font': stamp, 'look.size': stamp, 'look.leading': stamp },
+      },
+    });
+    const s = await loadSettings();
+    expect(s.look).toEqual({ leading: 'loose' });
+    expect(settingsFile(s).look).toEqual({ font: 'future-face', size: 40, leading: 'loose', tracking: 'wide' });
+    // A change here replaces the unknown value; the others stay.
+    const saved = await saveSettings({ look: { size: 20 } });
+    expect(settingsFile(saved).look).toEqual({ font: 'future-face', size: 20, leading: 'loose', tracking: 'wide' });
+    expect(saved.look).toEqual({ size: 20, leading: 'loose' });
+  });
+
+  it('a patch with a value out of range changes nothing', async () => {
+    await saveSettings({ look: { size: 20 } });
+    const after = await saveSettings({ look: { size: 99, font: 'nope' as never } });
+    expect(after.look).toEqual({ size: 20 });
+  });
+
+  it('merges field by field with the other device: the newer stamp wins each look setting', () => {
+    const base = normaliseSettings(OLD_FORMAT);
+    const mine: Settings = { ...base, look: { size: 20 }, stamps: { ...base.stamps, 'look.size': T3 }, updated: T3 };
+    const theirs: Settings = {
+      ...base,
+      look: { size: 24, font: 'eb-garamond' },
+      stamps: { ...base.stamps, 'look.size': T2, 'look.font': T2 },
+      updated: T2,
+    };
+    for (const merged of [mergeSettings(mine, theirs), mergeSettings(theirs, mine)]) {
+      expect(merged.look).toEqual({ size: 20, font: 'eb-garamond' });
+      expect(merged.stamps['look.font']).toBe(T2);
+      expect(merged.stamps['look.size']).toBe(T3);
+    }
+  });
+
+  it('a look changed on another device applies here at once, without a reload', async () => {
+    const { result } = renderHook(() => useSettings());
+    await act(() => loadSettings());
+    const stamp = NOW();
+    await act(() =>
+      applyRemoteSettings({ ...OLD_FORMAT, look: { measure: 'wide' }, stamps: { 'look.measure': stamp }, updated: stamp }),
+    );
+    expect(result.current.look).toEqual({ measure: 'wide' });
+    expect(result.current.stamps['look.measure']).toBe(stamp);
   });
 });

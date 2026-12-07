@@ -377,7 +377,7 @@ describe('settings travel with the zip', () => {
     await exportZipFromMenu();
     await waitFor(() => expect(downloads).toHaveLength(1));
     const files = unzipSync(new Uint8Array(await downloads[0].blob.arrayBuffer()));
-    expect(JSON.parse(strFromU8(files['settings.json']))).toEqual(settings);
+    expect(JSON.parse(strFromU8(files['settings.json']))).toEqual(settingsFile(settings));
     expect(Object.keys(files).some((k) => k.includes('vault'))).toBe(false);
     const everything = Object.values(files).map((f) => strFromU8(f)).join('\n');
     for (const secret of [TEST_API_KEY, TEST_PASSPHRASE, '"wraps"', '"secret"']) expect(everything).not.toContain(secret);

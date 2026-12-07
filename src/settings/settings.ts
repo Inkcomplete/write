@@ -6,10 +6,22 @@ import Dexie from 'dexie';
 import { create } from 'zustand';
 import { useEffect } from 'react';
 import { DEFAULT_DEEP_MODEL, DEFAULT_FAST_MODEL } from '../assistant/defaults';
+import { LOOK_FIELDS, isLookValue, readLook, type Look } from '../app/look';
 
 /** The settings that are the same for every book, by name: each has its own `stamps` entry. */
-export const GLOBAL_FIELDS = ['assistant.fix', 'assistant.continue', 'assistant.notes', 'models.fast', 'models.deep'] as const;
+export const GLOBAL_FIELDS = [
+  'assistant.fix',
+  'assistant.continue',
+  'assistant.notes',
+  'models.fast',
+  'models.deep',
+  'look.font',
+  'look.size',
+  'look.leading',
+  'look.measure',
+] as const;
 export type GlobalField = (typeof GLOBAL_FIELDS)[number];
+const isLookField = (f: string) => f.startsWith('look.');
 
 /**
  * Settings merge field by field (src/settings/settingsSync.ts): each global setting has its own
@@ -20,6 +32,12 @@ export interface Settings {
   version: 1;
   assistant: { fix: 'on' | 'ask' | 'off'; continue: 'on' | 'off'; notes: 'on' | 'off' };
   models: { fast: string; deep: string };
+  /**
+   * How the writing page looks (src/app/look.ts): only what was chosen, each a value this version
+   * can show. Nothing is written for a field until it is changed (F15), so a file without a look
+   * is the file as it was.
+   */
+  look: Partial<Look>;
   perBook: Record<string, { assistantOff: boolean; updated: string }>;
   /** ISO time each global setting last changed. */
   stamps: Record<GlobalField, string>;
@@ -36,6 +54,8 @@ export interface UnknownFields {
   top?: Record<string, unknown>;
   assistant?: Record<string, unknown>;
   models?: Record<string, unknown>;
+  /** Also a known field's value this version cannot show (a newer typeface, a size out of range). */
+  look?: Record<string, unknown>;
   stamps?: Record<string, unknown>;
   books?: Record<string, Record<string, unknown>>;
 }
@@ -50,6 +70,7 @@ export function defaultSettings(): Settings {
     version: 1,
     assistant: { fix: 'off', continue: 'off', notes: 'off' },
     models: { fast: DEFAULT_FAST_MODEL, deep: DEFAULT_DEEP_MODEL },
+    look: {},
     perBook: {},
     stamps: stampsAt(EPOCH),
     updated: EPOCH,
@@ -103,7 +124,7 @@ function believed(s: Settings, now = Date.now()): Settings {
 }
 
 const KNOWN = {
-  top: ['version', 'assistant', 'models', 'perBook', 'stamps', 'updated'],
+  top: ['version', 'assistant', 'models', 'look', 'perBook', 'stamps', 'updated'],
   assistant: ['fix', 'continue', 'notes'],
   models: ['fast', 'deep'],
   stamps: [...GLOBAL_FIELDS] as string[],
@@ -123,9 +144,16 @@ function unknownFields(raw: Record<string, unknown>, books: string[]): UnknownFi
   const assistant = unknownIn(raw.assistant, KNOWN.assistant);
   const models = unknownIn(raw.models, KNOWN.models);
   const stamps = unknownIn(raw.stamps, KNOWN.stamps);
+  // In the look group, a known field whose value this version cannot show is kept too (F15).
+  const look = isObject(raw.look)
+    ? Object.fromEntries(
+        Object.entries(raw.look).filter(([k, v]) => !(LOOK_FIELDS as readonly string[]).includes(k) || !isLookValue(k as keyof Look, v)),
+      )
+    : {};
   if (top) out.top = top;
   if (assistant) out.assistant = assistant;
   if (models) out.models = models;
+  if (Object.keys(look).length) out.look = look;
   if (stamps) out.stamps = stamps;
   const perBook = isObject(raw.perBook) ? raw.perBook : {};
   for (const id of books) {
@@ -148,7 +176,7 @@ function joinUnknown(a?: UnknownFields, b?: UnknownFields): UnknownFields | unde
     return out;
   };
   const out: UnknownFields = {};
-  for (const group of ['top', 'assistant', 'models', 'stamps'] as const) {
+  for (const group of ['top', 'assistant', 'models', 'look', 'stamps'] as const) {
     const joined = join(a[group], b[group]);
     if (joined) out[group] = joined;
   }
@@ -160,30 +188,44 @@ function joinUnknown(a?: UnknownFields, b?: UnknownFields): UnknownFields | unde
   return out;
 }
 
-/** The settings as the file stores them: the known fields with the unknown ones back in place. */
+/**
+ * The settings as the file stores them: the known fields with the unknown ones back in place. The
+ * look group and its stamps appear only once a look setting has been changed somewhere (F15).
+ */
 export function settingsFile(s: Settings): Record<string, unknown> {
   const u = s.unknown ?? {};
   const perBook: Record<string, unknown> = {};
   for (const [id, b] of Object.entries(s.perBook)) perBook[id] = { ...u.books?.[id], ...b };
+  const look = { ...u.look, ...s.look };
+  const stamps = Object.fromEntries(
+    Object.entries({ ...u.stamps, ...s.stamps }).filter(([f, stamp]) => !isLookField(f) || stamp !== EPOCH),
+  );
   return {
     ...u.top,
     version: 1,
     assistant: { ...u.assistant, ...s.assistant },
     models: { ...u.models, ...s.models },
+    ...(Object.keys(look).length ? { look } : {}),
     perBook,
-    stamps: { ...u.stamps, ...s.stamps },
+    stamps,
     updated: s.updated,
   };
 }
 const latest = (stamps: string[]) => stamps.reduce((a, b) => (time(b) > time(a) ? b : a), EPOCH);
 
-function getField(s: Pick<Settings, 'assistant' | 'models'>, field: GlobalField): string {
-  const [group, name] = field.split('.') as ['assistant' | 'models', string];
-  return (s[group] as Record<string, string>)[name]!;
+type FieldValue = string | number | undefined;
+type Group = 'assistant' | 'models' | 'look';
+
+/** A global setting's value; a look setting not chosen is undefined. */
+function getField(s: Pick<Settings, Group>, field: GlobalField): FieldValue {
+  const [group, name] = field.split('.') as [Group, string];
+  return (s[group] as Record<string, FieldValue>)[name];
 }
-function setField(s: Settings, field: GlobalField, value: string): void {
-  const [group, name] = field.split('.') as ['assistant' | 'models', string];
-  (s[group] as Record<string, string>)[name] = value;
+function setField(s: Settings, field: GlobalField, value: FieldValue): void {
+  const [group, name] = field.split('.') as [Group, string];
+  const fields = s[group] as Record<string, FieldValue>;
+  if (value === undefined) delete fields[name];
+  else fields[name] = value;
 }
 
 /**
@@ -197,8 +239,9 @@ export function normaliseSettings(raw: unknown): Settings {
   const m = isObject(raw.models) ? raw.models : {};
   const fileStamp = isStamp(raw.updated) ? raw.updated : d.updated;
   const rawStamps = isObject(raw.stamps) ? raw.stamps : {};
+  // The look came after stamps: a look field without its own stamp was never changed.
   const stamps = Object.fromEntries(
-    GLOBAL_FIELDS.map((f) => [f, isStamp(rawStamps[f]) ? rawStamps[f] : fileStamp]),
+    GLOBAL_FIELDS.map((f) => [f, isStamp(rawStamps[f]) ? rawStamps[f] : isLookField(f) ? EPOCH : fileStamp]),
   ) as Record<GlobalField, string>;
   const perBook: Settings['perBook'] = {};
   if (isObject(raw.perBook)) {
@@ -218,6 +261,7 @@ export function normaliseSettings(raw: unknown): Settings {
       notes: pick(a.notes, ['on', 'off'], d.assistant.notes),
     },
     models: { fast: text(m.fast, d.models.fast), deep: text(m.deep, d.models.deep) },
+    look: readLook(raw.look),
     perBook,
     stamps,
     updated: latest([fileStamp, ...Object.values(stamps), ...Object.values(perBook).map((b) => b.updated)]),
@@ -242,7 +286,7 @@ export function mergeSettings(first: Settings, second: Settings): Settings {
   for (const f of GLOBAL_FIELDS) {
     const ta = time(a.stamps[f]);
     const tb = time(b.stamps[f]);
-    const takeB = tb > ta || (tb === ta && getField(b, f) > getField(a, f));
+    const takeB = tb > ta || (tb === ta && String(getField(b, f)) > String(getField(a, f)));
     if (takeB) {
       setField(out, f, getField(b, f));
       out.stamps[f] = b.stamps[f];
@@ -289,6 +333,8 @@ function merge(stored: Settings, patch: DeepPartial<Settings>): Settings {
     version: 1,
     assistant: { ...base.assistant, ...patch.assistant },
     models: { ...base.models, ...patch.models },
+    // A look value this version cannot show changes nothing (rather than clearing the field).
+    look: { ...base.look, ...readLook(patch.look) },
     perBook: rawBooks,
     stamps: base.stamps,
     updated: base.updated,

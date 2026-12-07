@@ -14,9 +14,10 @@ export default defineConfig({
       includeAssets: ['icon.svg'],
       workbox: {
         // Precache every build asset, including lazily loaded chunks (the Claude SDK has its own,
-        // loaded on the first assistant request). There is deliberately no runtimeCaching: calls
-        // to api.anthropic.com always go to the network and are never stored.
-        globPatterns: ['**/*.{js,css,html,svg,webmanifest}'],
+        // loaded on the first assistant request) and every typeface (public/fonts, about 1.5 MB),
+        // so each face works offline from the first visit. There is deliberately no runtimeCaching:
+        // calls to api.anthropic.com always go to the network and are never stored.
+        globPatterns: ['**/*.{js,css,html,svg,webmanifest,woff2}'],
         navigateFallback: 'index.html',
         // Microsoft's sign-in redirect (auth.html?code=…) must reach the real page, not the app.
         navigateFallbackDenylist: [/\/auth\.html/, /\/manual(\/|$)/],

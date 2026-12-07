@@ -2,8 +2,9 @@
  * Inkcomplete visual design. Tokens follow the approved mockups in
  * .design-ref (Main, Storage, Corkboard, Plot grid, Screenplay): a cool grey
  * page, white panels, teal accent, IBM Plex Sans for the interface and a
- * Literata-like serif for the manuscript. No web fonts are loaded: the stacks
- * use the reference faces when installed and close system faces otherwise.
+ * Literata-like serif for the manuscript. The faces are files of the app
+ * (fonts.css, public/fonts/), never fetched from another site; the stacks fall
+ * back to close system faces while they load.
  * The reference is light only; the dark theme below keeps its teal family.
  */
 :root {
