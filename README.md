@@ -116,6 +116,11 @@ Cost: fixes and continuations use a small, cheap model and cost very little. Not
 
 Choose Export book to download the book as a zip file. On the other device, choose Open a book from a zip file on the home screen. For a book kept only in the browser, the zip is the only backup: clearing your browser's data deletes it, and a browser may also clear it by itself if you have not visited for a while or the device runs low on space (Inkcomplete asks the browser to keep your books, but the browser decides). Export the ones you care about, or keep them in your own storage. A book can be open for editing in one tab at a time.
 
+### Developer and want to contribute?
+
+PRs are welcome, but please first [open an issue](https://github.com/Inkcomplete/write/issues) so we can discuss the details. Thank you!
+If you don't agree with me you can always run your own copy 👇
+
 ### Run your own copy
 
 Fork this repository, enable GitHub Pages with the source set to "GitHub Actions", and push to main. The deploy workflow tests, builds and publishes the site. If your repository is not named `write`, change `base` in `vite.config.ts` (and `start_url` and `scope` in the manifest there) to match.
