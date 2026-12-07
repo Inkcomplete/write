@@ -98,12 +98,12 @@ function select(editor: Editor, quote: string) {
 }
 
 describe('a screenplay scene', () => {
-  it('has Add a note and Notes · 0 in its header, beside the Line type select, and no margin without notes', async () => {
+  it('has Add a note in its header, beside the Line type select, and no Notes · 0 and no margin without notes (ruling 1)', async () => {
     openApp(bookHref(pid, sceneId));
     await findEditor();
     const header = document.querySelector<HTMLElement>('.scene-header')!;
     expect(within(header).getByRole('button', { name: 'Add a note (Ctrl+Alt+M)' })).toHaveTextContent('Add a note');
-    expect(within(header).getByRole('button', { name: 'Notes, none open' })).toHaveTextContent('Notes · 0');
+    expect(within(header).queryByRole('button', { name: /^Notes, / })).toBeNull();
     expect(margin()).not.toBeVisible();
     paneWidth(1000);
     expect(margin()).not.toBeVisible();

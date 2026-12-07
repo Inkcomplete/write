@@ -116,12 +116,11 @@ describe('the layout rule (F8)', () => {
 });
 
 describe('the scene header and the margin', () => {
-  it('a scene without notes shows the two buttons, and no margin', async () => {
+  it('a scene without notes shows only Add a note: no Notes · 0, and no margin (ruling 1)', async () => {
     await openScene();
     expect(screen.getByRole('button', { name: 'Add a note (Ctrl+Alt+M)' })).toHaveTextContent('Add a note');
-    expect(notesButton()).toHaveAccessibleName('Notes, none open');
-    expect(notesButton()).toHaveTextContent('Notes · 0');
-    expect(notesButton()).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: /^Notes, / })).toBeNull();
+    expect(screen.queryByText(/Notes · /)).toBeNull();
     expect(margin()).not.toBeVisible();
     expect(screen.queryByRole('complementary', { name: 'Notes on this scene' })).toBeNull();
     // Wide, still nothing beside the text: the column only comes with notes.
@@ -134,8 +133,7 @@ describe('the scene header and the margin', () => {
     vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
     await openScene();
     expect(screen.getByRole('button', { name: 'Add a note (Cmd+Option+M)' })).toBeInTheDocument();
-    act(() => notesButton().click());
-    expect(within(margin()).getByText('No notes on this scene. Select some words and choose Add a note, or press Cmd+Option+M.')).toBeInTheDocument();
+    expect(within(margin()).getByText('No notes on this scene. Select some words and choose Add a note, or press Cmd+Option+M.', { ignore: false })).toBeInTheDocument();
   });
 
   it('wide, a scene with open notes opens with the margin beside the text, and the count says how many', async () => {
@@ -384,10 +382,9 @@ describe('note pages and story bible entries', () => {
     await store.setPageKind(pid, sceneId, 'note');
     width = 900;
     const { box } = await openScene(bookHref(pid, sceneId), 'Note page text');
-    act(() => notesButton().click());
-    expect(margin('note page')).toBeVisible();
     expect(within(margin('note page')).getByText(/^No notes on this note page\. /)).toBeInTheDocument();
     chord(box, 'KeyM');
+    expect(margin('note page')).toBeVisible();
     expect(within(margin('note page')).getByLabelText('Note on the whole note page')).toBeInTheDocument();
   });
 
@@ -400,7 +397,6 @@ describe('note pages and story bible entries', () => {
     const bar = document.querySelector('.entry-notes-bar')!;
     expect(bar.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByLabelText('Also called').compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    act(() => notesButton().click());
     expect(within(margin('entry')).getByText(/^No notes on this entry\. /)).toBeInTheDocument();
     chord(box, 'KeyM');
     fireEvent.change(within(margin('entry')).getByLabelText('Note on the whole entry'), { target: { value: 'Older?' } });

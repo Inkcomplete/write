@@ -85,7 +85,8 @@ test('a note on selected words: highlight, post-it, reply, colour, resolve, tras
   await page.getByRole('button', { name: `Move to trash: ${about}` }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Move to trash' }).click();
   await expect(postIt(page)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Notes, none open' })).toBeVisible();
+  // No notes left on the scene: only Add a note, no Notes · 0 (ruling 1).
+  await expect(page.getByRole('button', { name: /^Notes, / })).toHaveCount(0);
 
   await page.reload();
   expect(await page.getByLabel('Scene text').innerText()).toBe(before);

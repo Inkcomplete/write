@@ -404,7 +404,7 @@ export function TextNotesHost({
 
   const closePanel = () => {
     setPanelOpen(false);
-    setTimeout(() => notesButton.current?.focus());
+    setTimeout(() => (notesButton.current ?? addButton.current)?.focus());
   };
 
   const addFromButton = (button: HTMLElement) => {
@@ -452,22 +452,26 @@ export function TextNotesHost({
       <button
         ref={addButton}
         type="button"
+        data-postit-fallback
         aria-label={`Add a note (${keys})`}
         onMouseDown={(e) => e.preventDefault()}
         onClick={(e) => addFromButton(e.currentTarget)}
       >
         Add a note
       </button>
-      <button
-        ref={notesButton}
-        type="button"
-        aria-expanded={visible}
-        aria-controls={asideId}
-        aria-label={count ? `Notes, ${count} open` : 'Notes, none open'}
-        onClick={toggle}
-      >
-        Notes · {count}
-      </button>
+      {/* A scene without notes shows only Add a note: no `Notes · 0` (ruling 1). Kept while the notes are shown, so they can be closed. */}
+      {(mine.length > 0 || visible) && (
+        <button
+          ref={notesButton}
+          type="button"
+          aria-expanded={visible}
+          aria-controls={asideId}
+          aria-label={count ? `Notes, ${count} open` : 'Notes, none open'}
+          onClick={toggle}
+        >
+          Notes · {count}
+        </button>
+      )}
     </span>
   );
 

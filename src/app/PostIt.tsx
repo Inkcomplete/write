@@ -240,13 +240,16 @@ export default function PostIt({
         if (tries++ < 10) setTimeout(settle, 20);
         return;
       }
-      const find = (id: string) => scope.querySelector<HTMLElement>(`article.postit[data-note-id="${id}"]`);
+      // Only what is shown: a hidden margin's empty line cannot take focus.
+      const shown = (el: HTMLElement | null | undefined) => (el && el.isConnected && !el.closest('[hidden]') ? el : null);
+      const find = (id: string) => shown(scope.querySelector<HTMLElement>(`article.postit[data-note-id="${id}"]`));
       const target =
         find(note.id) ??
         others.map(find).find((a): a is HTMLElement => !!a) ??
-        (list?.isConnected ? list.querySelector<HTMLElement>('[data-postit-empty]') : null) ??
-        scope.querySelector<HTMLElement>('[data-postit-empty]') ??
-        scope.querySelector<HTMLElement>('[data-postit-fallback]');
+        shown(list?.querySelector<HTMLElement>('[data-postit-empty]')) ??
+        shown(scope.querySelector<HTMLElement>('[data-postit-empty]')) ??
+        shown(scope.querySelector<HTMLElement>('[data-postit-fallback]')) ??
+        shown(document.querySelector<HTMLElement>('[data-postit-fallback]'));
       if (!target && tries++ < 10) return void setTimeout(settle, 20);
       target?.focus();
     };
