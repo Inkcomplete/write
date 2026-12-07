@@ -102,11 +102,24 @@ The owner's request: "I'd like notes to be able to be added pretty much everywhe
 
 - Ruling: four leftovers were fixed first: redo after a refused step, arrowing back onto the shown type, Space on the checked type, and the narrow Line type select, which now steps past a type the file cannot keep. Cost: on a Mac, the arrow keys on that select step through the types instead of opening the list (Space or Alt+Down arrow opens it). (F22, 11a)
 
+## Final fix wave
+
+- A scene or entry without notes shows only **Add a note**; **Notes · n** appears once it has a note (open or resolved), or while its notes are shown. Cost: the empty-margin line is reached only after the last note goes. (ruling 1)
+- A corkboard card's **Add a note** is a small **+** button named "Add a note", so the card's buttons stay on one line at 1280 px. Cost: the visible word is gone; the name is the same on every card. (ruling 2)
+- Note dates use fixed English month names ("6 Sep 2026"), whatever the browser. (ruling 3)
+- Only files in `notes/` named as the app names note files (twelve lower-case letters and digits) count as unreadable; a writer's own file there is not mentioned. (ruling 4)
+- A new note event is stamped after the newest event the book already holds, as well as after this tab's last one, so another device's fast clock (or this device's clock set back) cannot make **Reopen**, **Restore**, **Attach to…** or the anchor refresh do nothing. Cost: after one device with a clock far ahead, every later change in the book carries that later time. The fold and the files are unchanged. (final review I2)
+- A note conflict card and the loose note it leaves show the note's text when the unkept version is still a note file, else the whole text; each card is named by the note's first words. Cost: a note file's other details (what it was on, its colour) are not copied into the loose note, and its replies, still in their own files, show on their own as replies whose note is missing. (ruling 8)
+- A deleted book's note drafts and its Ask tick are removed from this device. (Task 10 M6, final review M17)
+
 ## Left as built, and known
 
 - The Home key oddity: in the automated browser, after going to Storage or Settings and back, the first Home press in the text did nothing. Not checked in a real browser; it is in the manual checks.
 - The notes conflict card can still show on a second device after the first settled it; any choice there is safe.
-- The review findings parked for the final fix wave are listed in the task reviews in the build notes.
+- An older tab of an earlier version shows only a failed-save message (ruling 11).
+- A scene added right after **Add chapter** goes to the top level (older behaviour; in the manual checks).
+- The story bible rows keep their **⋯** button in a book without notes.
+- What the final fix wave left unfixed, with reasons, is in `task-final-fix-report.md` in the build notes.
 
 ## What was not verified
 
