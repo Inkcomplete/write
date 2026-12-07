@@ -3,6 +3,8 @@
 // bible/<id>.md in every book; the trash keeps a file's extension (trash/<id>.md or .fountain).
 // `scenePath` is used only to create a scene: every other operation on an existing scene goes by
 // the file that exists (preflight F12), so a scene keeps the extension it was made with.
+// A note event (step 5b) is notes/<id>.md: never a scene, entry or trash file (parsePath and
+// splitBookPath return null for it), built and read only by notePath, isNotePath and noteIdOf.
 import type { ProjectKind } from './types';
 
 export type SceneExt = 'md' | 'fountain';
@@ -16,7 +18,14 @@ export interface BookPath {
 /** The folders of a book, besides project.json at its top. */
 export const BOOK_FOLDERS: readonly BookArea[] = ['manuscript', 'bible', 'trash'];
 
+/** The folder of note event files (step 5b): notes/<id>.md, written once, never changed by the app. */
+export const NOTE_FOLDER = 'notes';
+
+/** The folders a storage provider lists and syncs: the book folders and notes. */
+export const SYNCED_FOLDERS: readonly string[] = [...BOOK_FOLDERS, NOTE_FOLDER];
+
 const PATH_RE = /^(manuscript|bible|trash)\/([^/]+)\.(md|fountain)$/;
+const NOTE_RE = /^notes\/([^/.~#][^/]*)\.md$/;
 const EXT_RE = /\.(md|fountain)$/;
 
 /** The extension of the scenes a new file of this kind of book gets. */
@@ -78,7 +87,22 @@ export function pathWithId(path: string, id: string): string {
   return `${p.area}/${id}.${p.ext}`;
 }
 
-/** A file name the app owns in a book folder; anything else there (.DS_Store, swap and lock files, notes) is left alone. */
+/** Where a note event file lives. */
+export function notePath(id: string): string {
+  return `${NOTE_FOLDER}/${id}.md`;
+}
+
+/** The id of a note event file (notes/<id>.md, not a hidden, backup or lock file, not in a sub-folder), or null. */
+export function noteIdOf(path: string): string | null {
+  return NOTE_RE.exec(path)?.[1] ?? null;
+}
+
+/** Whether the path is a note event file's. */
+export function isNotePath(path: string): boolean {
+  return noteIdOf(path) !== null;
+}
+
+/** A file name the app owns in a synced folder; anything else there (.DS_Store, swap and lock files, text notes) is left alone. */
 export function isBookFileName(name: string): boolean {
   return EXT_RE.test(name) && !/^[.~#]/.test(name);
 }

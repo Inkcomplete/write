@@ -3,12 +3,17 @@ import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   BOOK_FOLDERS,
+  NOTE_FOLDER,
+  SYNCED_FOLDERS,
   biblePath,
   hasBookExtension,
   isBiblePath,
   isBookFileName,
   isManuscriptPath,
+  isNotePath,
   isTrashPath,
+  noteIdOf,
+  notePath,
   parsePath,
   pathWithId,
   sceneExt,
@@ -88,6 +93,51 @@ describe('paths', () => {
       expect(isBookFileName(name), name).toBe(false);
   });
 
+  it('notePath, isNotePath and noteIdOf', () => {
+    expect(NOTE_FOLDER).toBe('notes');
+    expect(notePath('abc')).toBe('notes/abc.md');
+    expect(isNotePath('notes/abc.md')).toBe(true);
+    expect(noteIdOf('notes/abc.md')).toBe('abc');
+    expect(noteIdOf(notePath('k3v9q2m8x1ab'))).toBe('k3v9q2m8x1ab');
+    for (const junk of [
+      '',
+      'notes/',
+      'notes/.md',
+      'notes/x.txt',
+      'notes/x.fountain',
+      'notes/x.MD',
+      'notes/x.md~',
+      'notes/a/b.md',
+      'notes/.~x.md',
+      'notes/.x.md',
+      'notes/~x.md',
+      'notes/#x.md',
+      '/notes/x.md',
+      'notesx/x.md',
+      'manuscript/x.md',
+      'trash/x.md',
+      'x.md',
+      'project.json',
+    ]) {
+      expect(isNotePath(junk), junk).toBe(false);
+      expect(noteIdOf(junk), junk).toBeNull();
+    }
+  });
+
+  it('constraint 4: no notes/ path is a scene, entry or trash file', () => {
+    for (const path of ['notes/x.md', notePath('k3v9q2m8x1ab'), 'notes/x.fountain', 'notes/a/b.md']) {
+      expect(parsePath(path), path).toBeNull();
+      expect(splitBookPath(path), path).toBeNull();
+      expect(() => trashPathFor(path), path).toThrow();
+      expect(() => pathWithId(path, 'y'), path).toThrow();
+    }
+  });
+
+  it('SYNCED_FOLDERS is the book folders and notes; BOOK_FOLDERS is unchanged', () => {
+    expect(SYNCED_FOLDERS).toEqual(['manuscript', 'bible', 'trash', 'notes']);
+    expect(BOOK_FOLDERS).toEqual(['manuscript', 'bible', 'trash']);
+  });
+
   it('folder tests', () => {
     expect(BOOK_FOLDERS).toEqual(['manuscript', 'bible', 'trash']);
     expect(isManuscriptPath('manuscript/x.fountain')).toBe(true);
@@ -130,6 +180,7 @@ describe('one module builds book paths', () => {
     ['a manuscript/ literal', /['"`]manuscript\//],
     ['a trash/ literal', /['"`]trash\//],
     ['a bible/ literal', /['"`]bible\//],
+    ['a notes/ literal', /['"`]notes\//],
     ['a template or string ending .md', /\.md['"`]/],
     ['a template or string ending .fountain', /\.fountain['"`]/],
     ['a regex holding \\.md', /\\\.md/],
