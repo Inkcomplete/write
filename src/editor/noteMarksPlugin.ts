@@ -25,7 +25,7 @@ import { Extension, type Editor } from '@tiptap/core';
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import type { Node as PmNode } from '@tiptap/pm/model';
-import { findAnchor, makeAnchor, plainTextOfDoc, type PlainText, type Placement } from '../notes/anchor';
+import { findAnchor, makeAnchor, matchOf, plainTextOfDoc, type PlainText, type Placement } from '../notes/anchor';
 import type { Note } from '../notes/fold';
 import type { TextAnchor } from '../notes/types';
 import { useNotes } from '../notes/useNotes';
@@ -109,7 +109,7 @@ function placementsOf(doc: PmNode, tracked: Tracked[]): Map<string, Placement> {
     const from = plain.toOffset(t.range.from);
     const to = plain.toOffset(t.range.to);
     const words = plain.text.slice(from, to);
-    const match = words === t.anchor.quote ? 'exact' : words.toLowerCase() === t.anchor.quote.toLowerCase() ? 'near' : 'changed';
+    const match = matchOf(words, t.anchor.quote);
     out.set(t.id, { from, to, exact: match === 'exact', match });
   }
   return out;

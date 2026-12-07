@@ -471,6 +471,125 @@ describe('properties', () => {
     expect(findAnchor(talk.replace(`“${q2}”\n`, ''), makeAnchor(talk, f2, f2 + q2.length))).toBeNull();
   });
 
+  it('the last sentence of a paragraph deleted with its line break, so the next paragraph joins, is not found (6a review, seed 2)', () => {
+    const text =
+      'They went on again stairs there the held. Kept they always his and house for went came mara.\n' +
+      'Saw mara saw came held for her that. Face face they came that kept the was island.\n' +
+      'Then the lamp went out.';
+    const q = 'Kept they always his and house for went came mara';
+    const f = text.indexOf(q);
+    const anchor = makeAnchor(text, f, f + q.length);
+    expect(findAnchor(text.replace(q + '.\n', ''), anchor)).toBeNull();
+    expect(findAnchor(text.replace(' ' + q + '.\n', ''), anchor)).toBeNull();
+    expect(findAnchor(text.replace(q + '.', ''), anchor)).toBeNull();
+  });
+
+  it('words removed with what follows them, line breaks included, are never placed on other words (6a review)', () => {
+    let misplaced = 0;
+    let tried = 0;
+    const examples: string[] = [];
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const r = rng(seed * 7919);
+      for (let run = 0; run < 800; run++) {
+        const { text, from, to, anchor } = weakScenario(r);
+        // Remove the words alone, with what follows up to and including a line break (the next
+        // paragraph joins), with the space before them, or with their whole paragraph.
+        const mode = Math.floor(r() * 4);
+        let a = from;
+        let b = to;
+        if (mode === 1) b += /^[.”]?\n?/.exec(text.slice(to))![0].length;
+        if (mode === 2) {
+          b += /^[.”]?\n?/.exec(text.slice(to))![0].length;
+          if (text[a - 1] === ' ') a--;
+        }
+        if (mode === 3) {
+          a = text.lastIndexOf('\n', from - 1) + 1;
+          const end = text.indexOf('\n', to);
+          b = end < 0 ? text.length : end + 1;
+        }
+        const edited = text.slice(0, a) + text.slice(b);
+        if (edited.toLowerCase().includes(anchor.quote.toLowerCase())) continue;
+        tried++;
+        const got = findAnchor(edited, anchor);
+        if (got) {
+          misplaced++;
+          if (examples.length < 3) examples.push(`${JSON.stringify(anchor)} → ${JSON.stringify(edited.slice(got.from, got.to))}`);
+        }
+      }
+    }
+    expect(tried).toBeGreaterThan(4000);
+    expect(misplaced, `${misplaced} of ${tried} misplaced:\n${examples.join('\n')}`).toBe(0);
+  });
+
+  /** One word inside the quote changed in place: [found where expected, found elsewhere, tried]. */
+  function oneWordEdits(seeds: number[], runs: number) {
+    let found = 0;
+    let elsewhere = 0;
+    let tried = 0;
+    for (const seed of seeds) {
+      const r = rng(seed);
+      for (let run = 0; run < runs; run++) {
+        const { text, from, to, anchor } = weakScenario(r);
+        const words = [...text.slice(from, to).matchAll(/\p{L}+/gu)];
+        if (words.length < 3) continue;
+        const w = words[Math.floor(r() * words.length)]!;
+        // Another word that neither holds the old one nor is held by it.
+        let other = word(r);
+        while (other.includes(w[0].toLowerCase()) || w[0].toLowerCase().includes(other)) other = word(r);
+        if (/\p{Lu}/u.test(w[0][0]!)) other = other[0]!.toUpperCase() + other.slice(1);
+        const at = from + w.index!;
+        const edited = text.slice(0, at) + other + text.slice(at + w[0].length);
+        tried++;
+        const got = findAnchor(edited, anchor);
+        if (!got) continue;
+        if (got.from === from && got.to === to + other.length - w[0].length) found++;
+        else elsewhere++;
+      }
+    }
+    return { found, elsewhere, tried };
+  }
+
+  it('one word changed in place: found where it was in at least 90 of 100 cases, never elsewhere (6a review, paragraph edges)', () => {
+    const { found, elsewhere, tried } = oneWordEdits([11, 12, 13, 14, 15], 1000);
+    expect(tried).toBeGreaterThan(3000);
+    expect(elsewhere).toBe(0);
+    expect(found / tried, `${found} of ${tried}`).toBeGreaterThanOrEqual(0.9);
+  });
+
+  it('a word changed in a paragraph’s last sentence, a whole paragraph, or a speech is still found', () => {
+    const text =
+      'The lamp was dark. She set down the can of oil and looked out.\n' +
+      '“Not tonight, not ever, not while there is breath.”\n' +
+      'The ferry lights moved where no ferry should be.\n' +
+      'She counted them twice.';
+    const cases: [string, string, string][] = [
+      // A paragraph’s last sentence without its full stop (the suffix is “.” then a line break).
+      ['She set down the can of oil and looked out', 'can', 'tin'],
+      // The words of a speech (prefix “, suffix ”).
+      ['Not tonight, not ever, not while there is breath.', 'ever', 'once'],
+      // A whole paragraph in the middle (both sides empty at paragraph edges).
+      ['The ferry lights moved where no ferry should be.', 'lights', 'lamps'],
+    ];
+    for (const [q, was, now] of cases) {
+      const f = text.indexOf(q);
+      const anchor = makeAnchor(text, f, f + q.length);
+      const changed = q.replace(was, now);
+      const got = findAnchor(text.replace(q, changed), anchor);
+      expect(got, q).toEqual({ from: f, to: f + changed.length, exact: false, match: 'changed' });
+    }
+  });
+
+  it('a deleted word is never found again in another letter case without context on either side (6a review R13)', () => {
+    const text = 'Hope was all he had.\nHe did not hope for much.';
+    const anchor = makeAnchor(text, 0, 4);
+    expect(findAnchor('He did not hope for much.', anchor)).toBeNull();
+    expect(findAnchor('\nHe did not hope for much.', anchor)).toBeNull();
+    // The same words retyped in capitals, with their context, are still found.
+    const line = 'He said hope was gone.';
+    const a2 = makeAnchor(line, 8, 12);
+    expect(findAnchor('He said HOPE was gone.', a2)).toEqual({ from: 8, to: 12, exact: false, match: 'near' });
+  });
+
   it('20,000 words with 200 anchors are placed quickly (plan: 100 ms; asserted at 4×, median of 5)', () => {
     const r = rng(77);
     const body = prose(r, 20_000);

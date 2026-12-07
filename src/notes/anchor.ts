@@ -11,14 +11,21 @@
 //    around it, then by nearness to `start` (then the earlier one): `exact: true`;
 // 2. the same with every run of white space read as one space (one line break when the run holds
 //    one), curly and straight quotes read alike and letter case folded: `exact: false`, `match: 'near'`
-//    (the same words: a screenplay line retyped to capitals is still found, D12);
+//    (the same words: a screenplay line retyped to capitals is still found, D12). A place that
+//    differs from the quote in letter case also needs the stored context to match on at least one
+//    side with at least one whole word (6a review: a deleted `Hope was all he had.` is never put on
+//    `hope` in another sentence);
 // 3. for a quote of 20 characters or more, the place where `prefix` and `suffix` both still match,
 //    with between half and twice the quote's length between them, holding the same number of
 //    paragraph breaks as the quote, nearest to `start`: `exact: false`, `match: 'changed'` (the words
 //    have changed). So that removed words are never put on other words (Task 4 review C1), only when
-//    (a) one side holds at least two words, (b) the other side holds at least one word, or is empty
-//    because the quote was at the very start or end of the whole text and the place still is, and
-//    (c) the place shares at least half of the quote's distinct words (one, for a quote of one or two);
+//    (a) one side holds at least two words, or neither side holds any word and the place rests on
+//    edges alone (a whole paragraph, or the words of a speech), (b) the other side holds at least one word, or holds
+//    none (empty, or only punctuation such as `.` or `“`) where it touches the edge of the whole
+//    text or of a paragraph (6a review); a place that relies on a paragraph edge rather than the
+//    edge of the whole text, or that rests on edges alone, must also keep all but one of the quote's distinct words and hold the
+//    quote's number of words give or take one; and (c) the place shares at least half of the
+//    quote's distinct words (one, for a quote of one or two);
 // 4. else null: the note is unplaced. Nothing is ever removed because of it.
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import type { JSONContent } from '@tiptap/core';
@@ -174,11 +181,19 @@ function contextScore(text: string, from: number, to: number, prefix: string, su
 }
 
 /** The best occurrence of `quote` in `text`: most context matched, then the smallest `distance`, then the earliest. */
-function bestOccurrence(text: string, quote: string, prefix: string, suffix: string, distance: (i: number) => number): number {
+function bestOccurrence(
+  text: string,
+  quote: string,
+  prefix: string,
+  suffix: string,
+  distance: (i: number) => number,
+  fits: (i: number) => boolean = () => true,
+): number {
   let best = -1;
   let bestScore = -1;
   let bestDistance = Infinity;
   for (let i = text.indexOf(quote); i >= 0; i = text.indexOf(quote, i + 1)) {
+    if (!fits(i)) continue;
     const score = contextScore(text, i, i + quote.length, prefix, suffix);
     const d = distance(i);
     if (score > bestScore || (score === bestScore && d < bestDistance)) {
@@ -256,6 +271,13 @@ function occurrences(hay: string, needle: string): number[] {
 const WORD = /[\p{L}\p{N}]+/gu;
 const wordsOf = (s: string): string[] => s.match(WORD) ?? [];
 
+/** Where a stretch may start or end, and whether that relies on a paragraph edge (the strict test). */
+interface Edge {
+  at: number;
+  /** Where the place rests on a paragraph edge rather than on words: the strict test applies. */
+  strict: boolean;
+}
+
 /** Step 3: prefix and suffix still around a stretch of about the quote's length (rules a–c above). */
 function byContext(n: Normalised, a: TextAnchor): Placement {
   const quote = normalise(a.quote);
@@ -264,48 +286,101 @@ function byContext(n: Normalised, a: TextAnchor): Placement {
   const text = n.text;
   const before = wordsOf(prefix).length;
   const after = wordsOf(suffix).length;
-  // (a) One side holds at least two words.
-  if (before < 2 && after < 2) return null;
-  // (b) The other side holds a word, or is empty at the very edge of the text. An anchor does not
-  // store the text's length, so an empty suffix counts only where the place ends the text now.
-  const atStart = !prefix && a.start === 0;
-  const atEnd = !suffix;
-  if (before === 0 && !atStart) return null;
-  if (after === 0 && !atEnd) return null;
+  // (a) One side holds at least two words; or neither does, and the place rests on edges alone
+  // (both sides empty or punctuation at paragraph edges), under the strict test.
+  const edgesOnly = before < 2 && after < 2;
+  if (edgesOnly && (before > 0 || after > 0)) return null;
   // (c) The place shares at least half of the quote's distinct words.
   const quoteWords = new Set(wordsOf(quote));
-  const need = quoteWords.size <= 2 ? 1 : Math.ceil(quoteWords.size / 2);
   if (quoteWords.size === 0) return null;
-  const shares = (stretch: string) => {
+  const need = quoteWords.size <= 2 ? 1 : Math.ceil(quoteWords.size / 2);
+  const quoteCount = wordsOf(quote).length;
+  const shared = (stretch: string) => {
     let k = 0;
     for (const w of new Set(wordsOf(stretch))) if (quoteWords.has(w)) k++;
-    return k >= need;
+    return k;
   };
+
+  // (b) Where the place may start: after the prefix where it holds words; else at the edge of the
+  // text (an empty prefix of a quote that started the text) or where the (word-less) prefix touches
+  // a paragraph start, under the strict test.
+  const paraStart = (i: number) => i === 0 || text[i - 1] === '\n';
+  const paraEnd = (i: number) => i === text.length || text[i] === '\n';
+  let starts: Edge[];
+  if (before > 0) starts = occurrences(text, prefix).map((i) => ({ at: i + prefix.length, strict: false }));
+  else if (!prefix) {
+    starts = [];
+    for (let i = 0; i <= text.length; i++) if (paraStart(i)) starts.push({ at: i, strict: !(i === 0 && a.start === 0) });
+  } else starts = occurrences(text, prefix).filter(paraStart).map((i) => ({ at: i + prefix.length, strict: true }));
+  let ends: Edge[];
+  if (after > 0) ends = occurrences(text, suffix).map((i) => ({ at: i, strict: false }));
+  else if (!suffix) {
+    ends = [];
+    for (let i = 0; i <= text.length; i++) if (paraEnd(i)) ends.push({ at: i, strict: i !== text.length });
+  } else ends = occurrences(text, suffix).filter((i) => paraEnd(i + suffix.length)).map((i) => ({ at: i, strict: true }));
 
   const min = Math.ceil(quote.length / 2);
   const max = quote.length * 2;
   const breaks = count(quote, '\n');
-  const starts = prefix ? occurrences(text, prefix).map((i) => i + prefix.length) : [0];
-  const ends = suffix ? occurrences(text, suffix) : [text.length];
 
   let best: { from: number; to: number; d: number; off: number } | null = null;
   for (const s of starts) {
-    let k = lastAtOrBefore(ends, s + min - 1, (e) => e) + 1;
-    for (; k < ends.length && ends[k]! <= s + max; k++) {
+    let k = lastAtOrBefore(ends, s.at + min - 1, (e) => e.at) + 1;
+    for (; k < ends.length && ends[k]!.at <= s.at + max; k++) {
       const e = ends[k]!;
-      if (e <= s) continue;
-      const stretch = text.slice(s, e);
-      if (count(stretch, '\n') !== breaks || !shares(stretch)) continue;
-      const from = n.from[s]!;
-      const to = n.to[e - 1]!;
+      if (e.at <= s.at) continue;
+      const stretch = text.slice(s.at, e.at);
+      if (count(stretch, '\n') !== breaks) continue;
+      const k2 = shared(stretch);
+      if (k2 < need) continue;
+      // A place resting on a paragraph edge: nearly all the same words, nearly as many (6a review).
+      if ((s.strict || e.strict || edgesOnly) && (k2 < quoteWords.size - 1 || Math.abs(wordsOf(stretch).length - quoteCount) > 1)) continue;
+      const from = n.from[s.at]!;
+      const to = n.to[e.at - 1]!;
       const d = Math.abs(from - a.start);
-      const off = Math.abs(e - s - quote.length);
+      const off = Math.abs(e.at - s.at - quote.length);
       if (!best || d < best.d || (d === best.d && (off < best.off || (off === best.off && from < best.from)))) {
         best = { from, to, d, off };
       }
     }
   }
   return best && { from: best.from, to: best.to, exact: false, match: 'changed' };
+}
+
+/** White space and quote marks as step 2 reads them, letter case kept. */
+const sameButCase = (s: string): string =>
+  s.replace(/\s+/g, (m) => (m.includes('\n') ? '\n' : ' ')).replace(SINGLE_QUOTES, "'").replace(DOUBLE_QUOTES, '"');
+
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+
+/** Whether `matched` (the end of `side` that matched, or its start for a suffix) holds a whole word. */
+function holdsWord(side: string, k: number, atEnd: boolean): boolean {
+  if (k === 0) return false;
+  let matched = atEnd ? side.slice(side.length - k) : side.slice(0, k);
+  // A word cut by where the match stopped is not a whole word.
+  if (k < side.length) {
+    const outside = atEnd ? side[side.length - k - 1]! : side[k]!;
+    if (WORD_CHAR.test(outside)) matched = atEnd ? matched.replace(/^[\p{L}\p{N}]+/u, '') : matched.replace(/[\p{L}\p{N}]+$/u, '');
+  }
+  return wordsOf(matched).length > 0;
+}
+
+/** Step 2's context test for a place in another letter case: one side matches with a whole word. */
+function contextHoldsWord(text: string, from: number, to: number, prefix: string, suffix: string): boolean {
+  let k = 0;
+  while (k < prefix.length && from - k - 1 >= 0 && text[from - k - 1] === prefix[prefix.length - k - 1]) k++;
+  let m = 0;
+  while (m < suffix.length && to + m < text.length && text[to + m] === suffix[m]) m++;
+  return holdsWord(prefix, k, true) || holdsWord(suffix, m, false);
+}
+
+/**
+ * How words in the text compare with a note's stored quote, as `findAnchor` would say: the same
+ * (`exact`), the same but for white space, quote marks or letter case (`near`), or other (`changed`).
+ */
+export function matchOf(words: string, quote: string): 'exact' | 'near' | 'changed' {
+  if (words === quote) return 'exact';
+  return normalise(words) === normalise(quote) ? 'near' : 'changed';
 }
 
 /** Where the anchor's words are in `plain` now (D4), or null when they cannot be found. */
@@ -321,7 +396,14 @@ export function findAnchor(plain: string, a: TextAnchor): Placement {
   const n = normalisedOf(plain);
   const quote = normalise(a.quote);
   if (quote.trim()) {
-    const at = bestOccurrence(n.text, quote, normalise(a.prefix), normalise(a.suffix), (i) => near(n.from[i]!));
+    const prefix = normalise(a.prefix);
+    const suffix = normalise(a.suffix);
+    const wanted = sameButCase(a.quote);
+    // Another letter case counts only with a whole word of context around it.
+    const fits = (i: number) =>
+      sameButCase(plain.slice(n.from[i]!, n.to[i + quote.length - 1]!)) === wanted ||
+      contextHoldsWord(n.text, i, i + quote.length, prefix, suffix);
+    const at = bestOccurrence(n.text, quote, prefix, suffix, (i) => near(n.from[i]!), fits);
     if (at >= 0) return { from: n.from[at]!, to: n.to[at + quote.length - 1]!, exact: false, match: 'near' };
   }
 

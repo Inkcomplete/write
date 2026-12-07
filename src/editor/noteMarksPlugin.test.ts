@@ -200,6 +200,19 @@ describe('following the words as the writer types', () => {
     expect(lastPlacement(m, 'n1')).toMatchObject({ exact: false, match: 'changed' });
   });
 
+  it('words found with other quote marks or spacing stay “near” after typing elsewhere (6a review M2)', async () => {
+    const body = 'She said “stay here” twice.\n\nThen rain.';
+    const note = noteOn('n1', body, '“stay here”');
+    // The note was made when the words had straight quote marks and a doubled space.
+    const target = note.target as { kind: 'scene'; id: string; anchor: NonNullable<ReturnType<typeof makeAnchor>> };
+    note.target = { ...target, anchor: { ...target.anchor, quote: '"stay  here"' } };
+    const m = mount(body, [note]);
+    await settle();
+    expect(lastPlacement(m, 'n1')).toMatchObject({ exact: false, match: 'near' });
+    insert(m.editor, m.editor.state.doc.content.size - 1, ' Then more.');
+    expect(lastPlacement(m, 'n1')).toMatchObject({ exact: false, match: 'near' });
+  });
+
   it('deleting all its words reports null; undo brings the highlight back', () => {
     const m = mount(BODY, [noteOn('n1', BODY, 'broken pane')]);
     const from = posOf(m.editor, 'broken pane');
