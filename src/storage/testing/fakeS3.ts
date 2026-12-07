@@ -70,6 +70,8 @@ export interface FakeS3Options {
   weakEtags?: boolean;
   /** A new ETag for every upload, even of the same bytes (as Amazon may give objects encrypted with SSE-KMS). */
   etagPerUpload?: boolean;
+  /** A PUT with If-Match on a missing key creates it, instead of answering 404 (review M3-g). */
+  ifMatchMissingCreates?: boolean;
   cors?: 'ok' | 'none' | 'no-expose-etag';
 }
 
@@ -301,7 +303,7 @@ export function createFakeS3(opts: FakeS3Options = {}): FakeS3 {
       case 'PUT': {
         if (conditionalPut) {
           if (ifNoneMatch === '*' && current) return reply(412, 'PreconditionFailed');
-          if (ifMatch !== null && !current) return reply(404, 'NoSuchKey');
+          if (ifMatch !== null && !current && !opts.ifMatchMissingCreates) return reply(404, 'NoSuchKey');
           if (ifMatch !== null && current && ifMatch !== current.etag) return reply(412, 'PreconditionFailed');
         }
         const etag = opts.etagPerUpload ? await etagOf(`${uploads++}:${await etagOf(body)}`) : await etagOf(body);

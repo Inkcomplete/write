@@ -113,7 +113,7 @@ Before anything is saved, Inkcomplete checks that the storage keeps your text sa
 - the storage **refuses a save when the file has changed** (a conditional write): it must refuse to create a file that already exists, and refuse to replace a file whose version mark has changed;
 - the version mark of a file is the same in every answer about it.
 
-Then it deletes the test file. If a check fails, nothing is stored on your device and nothing is left in the bucket, and the form shows one of these sentences:
+Then it deletes the test file, and checks that the storage refuses to replace the file now that it is gone (so a file deleted on another device cannot come back). If a check fails, nothing is stored on your device and nothing is left in the bucket, and the form shows one of these sentences:
 
 | The form says | What to do |
 |---|---|

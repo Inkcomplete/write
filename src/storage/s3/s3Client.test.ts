@@ -528,7 +528,7 @@ describe('probe', () => {
     expect(everyPutConditional(fake)).toBe(true);
   });
 
-  it('the steps, in order: list, create, create again, right If-Match, wrong If-Match, head, get, list, wrong delete, delete', async () => {
+  it('the steps, in order: list, create, create again, right If-Match, wrong If-Match, head, get, list, wrong delete, delete, replace of the gone file', async () => {
     const { fake, client } = setup();
     await client.probe();
     const steps = fake.requests.map((r) => {
@@ -537,7 +537,7 @@ describe('probe', () => {
       if (r.method === 'DELETE') return `DELETE ${r.status}`;
       return r.method;
     });
-    expect(steps).toEqual(['list', 'PUT create', 'PUT create', 'PUT if-match 200', 'PUT if-match 412', 'HEAD', 'GET', 'list', 'DELETE 412', 'DELETE 204']);
+    expect(steps).toEqual(['list', 'PUT create', 'PUT create', 'PUT if-match 200', 'PUT if-match 412', 'HEAD', 'GET', 'list', 'DELETE 412', 'DELETE 204', 'PUT if-match 404']);
     expect(fake.requests[2].status).toBe(412);
   });
 
@@ -568,6 +568,14 @@ describe('probe', () => {
 
   it('no conditional PUT: conditionalPut false, and nothing left behind', async () => {
     const { fake, client } = setup({ conditionalPut: false });
+    const result = await client.probe();
+    expect(result.conditionalPut).toBe(false);
+    expect(probeRefusal(result)).toBe(S3_TEXT.noConditionalPut);
+    expect(fake.objects.size).toBe(0);
+  });
+
+  it('a replace of a missing file that creates it: conditionalPut false, and nothing left behind (review M3-g)', async () => {
+    const { fake, client } = setup({ ifMatchMissingCreates: true });
     const result = await client.probe();
     expect(result.conditionalPut).toBe(false);
     expect(probeRefusal(result)).toBe(S3_TEXT.noConditionalPut);

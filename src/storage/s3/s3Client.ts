@@ -471,8 +471,9 @@ export function createS3Client(options: S3ClientOptions): S3Client {
    * list (1 key) → create → read the ETag → create again (412 expected) → replace with the same
    * bytes and the right ETag (200 and the same ETag expected) → replace with a wrong ETag (412)
    * → HEAD, GET and the listing agree → delete with a wrong ETag (412: conditional delete) →
-   * delete. Leaves nothing behind, also when a step fails (best effort). Failures to reach the
-   * storage at all are thrown (S3Error, OfflineError, AuthRequiredError).
+   * delete → replace the deleted file (refused: creates nothing). Leaves nothing behind, also
+   * when a step fails (best effort). Failures to reach the storage at all are thrown (S3Error,
+   * OfflineError, AuthRequiredError).
    */
   async function probe(): Promise<ProbeResult> {
     const folder = config.prefix ? `${config.prefix}/` : '';
@@ -527,6 +528,12 @@ export function createS3Client(options: S3ClientOptions): S3Client {
       if (!gone) {
         await del(key, etag);
         gone = true;
+      }
+      // A replace of a file that is gone must create nothing, or a file deleted on another device
+      // could come back (review M3-g).
+      if (!(await refusedWith412(() => put(key, body, { ifMatch: etag })))) {
+        result.conditionalPut = false;
+        gone = false; // it may be there again: removed below
       }
       return result;
     } finally {
