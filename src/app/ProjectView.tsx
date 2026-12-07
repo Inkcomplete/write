@@ -5,6 +5,9 @@ import Inspector, { editingFacts, rememberTab, rememberedTab, tabPanelId, type I
 import AssistantPanel, { AssistantGate } from './AssistantPanel';
 import Corkboard from './Corkboard';
 import PlotGrid from './PlotGrid';
+import ProcrastinoteView from './ProcrastinoteView';
+import { NoteLive } from './NoteLive';
+import { TextNotesHost } from './NotesMargin';
 import ConflictView from './ConflictView';
 import { BookStorage } from './StorageView';
 import { useBookSync } from './bookSync';
@@ -34,7 +37,7 @@ import { getStore } from './store';
 import { currentBibleNames, bookContext } from './bookContext';
 import { deletedMachineFacts, mergeFacts } from '../assistant/notes';
 import { deletedFacts, rememberDeletedFacts } from '../editor/notesPlugin';
-import { bookHref, navigate, rememberBookTarget, type BookView } from './router';
+import { bookHref, navigate, rememberBookTarget, useRoute, type BookView } from './router';
 import { scenePositionLabel } from '../project/binder';
 import { notePageIds } from '../project/corkboard';
 import { labelsOf } from '../project/manifest';
@@ -61,7 +64,7 @@ type BookProps = {
   projectId: string;
   sceneId: string | null;
   bibleId?: string | null;
-  /** The book's own views (the Write, Corkboard and Plot grid tabs). */
+  /** The book's own views (the Write, Corkboard, Plot grid and Procrastinote tabs). */
   view?: BookView;
   /** Which screen of the book: the views above, or its conflicts or storage screen. */
   screen?: 'book' | 'conflicts' | 'storage';
@@ -214,6 +217,13 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
 
   useFlushOnLeave();
 
+  // `?row=<id>` (a chapter or section note's Go to): the binder shows that row, opened as a panel on a small screen.
+  const route = useRoute();
+  const focusRow = route.name === 'book' && view === 'write' && screen === 'book' ? route.query.get('row') : null;
+  useEffect(() => {
+    if (focusRow && isSmallScreen()) setPanel('binder');
+  }, [focusRow]);
+
   useEffect(() => setTrashFailed(false), [bibleId]);
   // An entry that is gone is not where the Write tab returns to.
   useEffect(() => {
@@ -323,6 +333,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
       <div className="book">
         <TopBar title={manifest.title} projectId={projectId} kind={manifest.kind} />
         <ConflictView projectId={projectId} />
+        <NoteLive />
       </div>
     );
   }
@@ -331,6 +342,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
       <div className="book">
         <TopBar title={manifest.title} projectId={projectId} kind={manifest.kind} />
         <BookStorage projectId={projectId} title={manifest.title} />
+        <NoteLive />
       </div>
     );
   }
@@ -352,7 +364,9 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
             {notice}
           </p>
         )}
-        {view === 'corkboard' ? (
+        {view === 'notes' ? (
+          <ProcrastinoteView />
+        ) : view === 'corkboard' ? (
           <Corkboard
             projectId={projectId}
             binder={manifest.binder}
@@ -363,6 +377,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
         ) : (
           <PlotGrid projectId={projectId} manifest={manifest} index={index} labels={labelsOf(manifest)} />
         )}
+        <NoteLive />
       </div>
     );
   }
@@ -426,6 +441,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
       <p role="status" className="sr-only">
         {announcement}
       </p>
+      {/* The notes' live region: one per book screen, named “Note changes”. */}
+      <NoteLive />
       <div className="panel-toggles">
         <button
           ref={binderToggle}
@@ -462,6 +479,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           index={index}
           openSceneId={openSceneId}
           pages={screenplay ? (scriptPages?.pages ?? null) : undefined}
+          focusRow={focusRow && (panel === 'binder' || !isSmallScreen()) ? focusRow : null}
           bible={bible}
           labels={labels}
           openBibleId={openBibleId}
@@ -472,55 +490,85 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           }}
         />
         <main className="editor-pane" ref={pane}>
-          {draft ? (
-            <article className="scene">
-              <header className="scene-header">
-                {isNote && <span>Note page</span>}
-                {position && <span>{position}</span>}
-                {isScript && !isNote ? (
-                  // A screenplay scene: where it starts and how long the script is, in place of words (F24).
-                  <PageStatus pages={scriptPages} sceneId={draft.meta.id} />
-                ) : (
-                  <span>{isNote || isScript ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
-                )}
-                {isScript && <LineTypeSelect type={lineType} {...lineTypeActions} />}
-              </header>
-              {isScript ? (
-                <ScriptEditor
-                  key={`${draft.key}:${isNote ? 'note' : 'text'}`}
-                  label={isNote ? 'Note page text' : undefined}
-                  emptyType={isNote ? 'action' : 'scene'}
-                  body={draft.body}
-                  onChange={(body) => edit(draft.meta.id, { body })}
-                  onLineType={setLineType}
-                  control={scriptControl}
-                  assistant={assistant}
-                />
-              ) : (
-                <SceneEditor
-                  // A note page has no assistant: the editor is built again when the page changes kind.
-                  key={`${draft.key}:${isNote ? 'note' : 'text'}`}
-                  label={isNote ? 'Note page text' : undefined}
-                  body={draft.body}
-                  onChange={(body) => edit(draft.meta.id, { body })}
-                  assistant={assistant}
+          {draft && isScript ? (
+            <TextNotesHost key={`scene:${draft.meta.id}`} projectId={projectId} kind={isNote ? 'notePage' : 'scene'} id={draft.meta.id} pane={pane} script>
+              {(notes) => (
+                <article className={notes.beside ? 'scene with-margin' : 'scene'}>
+                  <header className="scene-header">
+                    {isNote && <span>Note page</span>}
+                    {position && <span>{position}</span>}
+                    {!isNote ? (
+                      // A screenplay scene: where it starts and how long the script is, in place of words (F24).
+                      <PageStatus pages={scriptPages} sceneId={draft.meta.id} />
+                    ) : (
+                      <span>{formatWords(countWords(draft.body))}</span>
+                    )}
+                    <LineTypeSelect type={lineType} {...lineTypeActions} />
+                    {notes.bar}
+                  </header>
+                  <div className="notes-columns">
+                    <ScriptEditor
+                      key={`${draft.key}:${isNote ? 'note' : 'text'}`}
+                      label={isNote ? 'Note page text' : undefined}
+                      emptyType={isNote ? 'action' : 'scene'}
+                      body={draft.body}
+                      onChange={(body) => edit(draft.meta.id, { body })}
+                      onLineType={setLineType}
+                      control={scriptControl}
+                      assistant={assistant}
+                      noteMarks={notes.noteMarks}
+                      onEditor={notes.onEditor}
+                    />
+                    {notes.margin}
+                  </div>
+                </article>
+              )}
+            </TextNotesHost>
+          ) : draft ? (
+            <TextNotesHost key={`scene:${draft.meta.id}`} projectId={projectId} kind={isNote ? 'notePage' : 'scene'} id={draft.meta.id} pane={pane}>
+              {(notes) => (
+                <article className={notes.beside ? 'scene with-margin' : 'scene'}>
+                  <header className="scene-header">
+                    {isNote && <span>Note page</span>}
+                    {position && <span>{position}</span>}
+                    <span>{isNote ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
+                    {notes.bar}
+                  </header>
+                  <div className="notes-columns">
+                    <SceneEditor
+                      // A note page has no assistant: the editor is built again when the page changes kind.
+                      key={`${draft.key}:${isNote ? 'note' : 'text'}`}
+                      label={isNote ? 'Note page text' : undefined}
+                      body={draft.body}
+                      onChange={(body) => edit(draft.meta.id, { body })}
+                      assistant={assistant}
+                      noteMarks={notes.noteMarks}
+                      onEditor={notes.onEditor}
+                    />
+                    {notes.margin}
+                  </div>
+                </article>
+              )}
+            </TextNotesHost>
+          ) : entry ? (
+            <TextNotesHost key={`entry:${entry.meta.id}`} projectId={projectId} kind="entry" id={entry.meta.id} pane={pane}>
+              {(notes) => (
+                <BibleEditor
+                  key={entry.key}
+                  meta={entry.meta}
+                  body={entry.body}
+                  onMeta={(meta) => editEntry(entry.meta.id, { meta })}
+                  onBody={(body) => editEntry(entry.meta.id, { body })}
+                  onTrash={() => setConfirmTrash(true)}
+                  selectTitle={freshEntry === entry.meta.id}
+                  onTitleSelected={() => {
+                    freshRef.current = null;
+                    setFreshEntry(null);
+                  }}
+                  notes={notes}
                 />
               )}
-            </article>
-          ) : entry ? (
-            <BibleEditor
-              key={entry.key}
-              meta={entry.meta}
-              body={entry.body}
-              onMeta={(meta) => editEntry(entry.meta.id, { meta })}
-              onBody={(body) => editEntry(entry.meta.id, { body })}
-              onTrash={() => setConfirmTrash(true)}
-              selectTitle={freshEntry === entry.meta.id}
-              onTitleSelected={() => {
-                freshRef.current = null;
-                setFreshEntry(null);
-              }}
-            />
+            </TextNotesHost>
           ) : (
             !openSceneId &&
             !openBibleId &&
@@ -537,6 +585,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           )}
         </main>
         <Inspector
+          projectId={projectId}
           meta={draft?.meta ?? null}
           entry={bibleId !== null}
           onChange={(meta) => {

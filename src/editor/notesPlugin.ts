@@ -54,6 +54,8 @@ import { announce, clearSceneNotes, registerNotesActions, setSceneNotes, type No
 import { getSettings, subscribeSettings } from '../settings/settings';
 import { onPassDone, syncPassRunning } from '../sync/syncScheduler';
 import { ownKey } from './fixItems';
+import { makeAnchor, plainTextOfDoc } from '../notes/anchor';
+import type { TextAnchor } from '../notes/types';
 import type { SceneMeta } from '../project/types';
 
 export interface NotesOptions {
@@ -89,6 +91,8 @@ interface Kept extends NoteAnswer {
   id: string;
   /** The quote was found exactly once when the note came (or when the scene was opened again). */
   anchored: boolean;
+  /** Kept as one of the writer's notes this session. */
+  kept?: boolean;
 }
 
 interface Memory {
@@ -294,6 +298,8 @@ export class NotesController {
         dismiss: (id) => this.dismiss(id),
         show: (id) => this.show(id),
         checkNow: () => this.checkNow(),
+        anchorOf: (id) => this.anchorOf(id),
+        markKept: (id) => this.markKept(id),
       }),
       subscribeAssistantStatus((status) => {
         if (status === 'off') this.cancel();
@@ -555,7 +561,7 @@ export class NotesController {
       .filter((n) => !this.mem.dismissed.has(noteKey(n)) && !this.misplaced(n))
       .map((n) => {
         const same = before.find((o) => noteKey(o) === noteKey(n) && o.note === n.note);
-        return { ...n, id: same?.id ?? `note-${++nextId}`, anchored: false };
+        return { ...n, id: same?.id ?? `note-${++nextId}`, anchored: false, ...(same?.kept ? { kept: true } : {}) };
       });
     const added = this.mem.notes.filter((n) => !before.some((o) => o.id === n.id)).length;
     this.mark();
@@ -670,6 +676,7 @@ export class NotesController {
         changed: n.anchored && !mark?.live,
       };
       if (n.suggestion) item.suggestion = n.suggestion;
+      if (n.kept) item.kept = true;
       return item;
     });
     const key = JSON.stringify(notes);
@@ -729,6 +736,21 @@ export class NotesController {
   private suggestionAt(from: number, quote: string, suggestion: { find: string; replace: string }) {
     const at = from + quote.indexOf(suggestion.find);
     return suggestionTransaction(this.view.state, at, suggestion.find, suggestion.replace);
+  }
+
+  /** The note's passage as it is marked in the text now, as an anchor in the document's plain text (F39). */
+  anchorOf(id: string): TextAnchor | null {
+    const mark = this.markOf(id);
+    if (this.destroyed || !mark?.live) return null;
+    const plain = plainTextOfDoc(this.view.state.doc);
+    return makeAnchor(plain.text, plain.toOffset(mark.from), plain.toOffset(mark.to));
+  }
+
+  markKept(id: string): void {
+    const note = this.mem.notes.find((n) => n.id === id);
+    if (this.destroyed || !note) return;
+    note.kept = true;
+    this.publish();
   }
 
   /** Moves the caret to the start of the note's passage and shows it (the writer asked). */

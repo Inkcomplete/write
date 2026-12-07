@@ -1,11 +1,14 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import Dexie from 'dexie';
-import { ProjectStore, StorageUnavailableError, NotFoundError, PlotLineNotFoundError, SceneNotFoundError, CellTooLongError } from './projectStore';
+import { ProjectStore, StorageUnavailableError, NotFoundError, PlotLineNotFoundError, SceneNotFoundError, CellTooLongError, NoteExistsError } from './projectStore';
 import { createManifest, labelsOf, MAX_CELL_LENGTH, serializeManifest } from '../project/manifest';
 import type { BinderNode } from '../project/types';
 import { parseSceneFile, readFrontMatter, serializeSceneFile } from '../project/sceneFile';
 import { parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { moveNode, sceneIds } from '../project/binder';
+import { notePath } from '../project/paths';
+import { serializeNoteFile } from '../notes/noteFile';
+import type { NoteEvent } from '../notes/types';
 
 /** Settles a conflict as the writer would, after being shown its current versions. */
 async function resolve(store: ProjectStore, projectId: string, path: string, choice: 'local' | 'remote' | 'both') {
@@ -1559,3 +1562,103 @@ describe('ProjectStore sections and note pages', () => {
     expect((await store.db.sceneIndex.get([id, s1]))!.page).toBe('note');
   });
 });
+
+describe('ProjectStore notes (step 5b)', () => {
+  const event = (id: string, more: Partial<NoteEvent> = {}): NoteEvent => ({
+    id,
+    kind: 'note',
+    note: id,
+    target: null,
+    on: '',
+    source: 'writer',
+    at: '2026-12-06T09:00:00.000Z',
+    text: 'Is the light on?',
+    ...more,
+  });
+
+  it('addNoteEvent writes only notes/<id>.md, dirty at localRev 1, as the note file format writes it', async () => {
+    const { store } = await fresh();
+    const m = await store.createProject('P', 'novel');
+    const before = await store.db.files.where('projectId').equals(m.id).toArray();
+    const e = event('k3v9q2m8x1ab');
+    await store.addNoteEvent(m.id, e);
+    const after = await store.db.files.where('projectId').equals(m.id).toArray();
+    expect(after.filter((r) => r.path !== notePath(e.id))).toEqual(before);
+    expect(await store.db.files.get([m.id, notePath(e.id)])).toEqual({
+      projectId: m.id,
+      path: 'notes/k3v9q2m8x1ab.md',
+      text: serializeNoteFile(e),
+      localRev: 1,
+      remoteRev: null,
+      dirty: true,
+      baseText: null,
+      pushing: null,
+    });
+    expect(await store.db.sceneIndex.where('projectId').equals(m.id).count()).toBe(0);
+  });
+
+  it('writing a note path that exists throws NoteExistsError and leaves the file as it was', async () => {
+    const { store } = await fresh();
+    const m = await store.createProject('P', 'novel');
+    await store.addNoteEvent(m.id, event('k3v9q2m8x1ab'));
+    await store.markPushed(m.id, notePath('k3v9q2m8x1ab'), 1, 'rev-1', serializeNoteFile(event('k3v9q2m8x1ab')));
+    const row = await store.db.files.get([m.id, notePath('k3v9q2m8x1ab')]);
+    await expect(store.addNoteEvent(m.id, event('k3v9q2m8x1ab', { text: 'other words' }))).rejects.toBeInstanceOf(NoteExistsError);
+    expect(await store.db.files.get([m.id, notePath('k3v9q2m8x1ab')])).toEqual(row);
+  });
+
+  it('addNoteEvent refuses a malformed event and writes nothing (Task 2 M1)', async () => {
+    const { store } = await fresh();
+    const m = await store.createProject('P', 'novel');
+    const before = await store.db.files.count();
+    for (const bad of [
+      event('k3v9q2m8x1ab', { at: 'yesterday' }),
+      event('k3v9q2m8x1ab', { at: '2026-02-30T09:00:00.000Z' }),
+      event('sub/k3v9q2m8x1ab'),
+      event('k3v9q2m8x1ab', { note: 'aaaaaaaaaaaa' }),
+    ]) {
+      await expect(store.addNoteEvent(m.id, bad)).rejects.toThrow();
+    }
+    expect(await store.db.files.count()).toBe(before);
+  });
+
+  it('addNoteEvent refuses a book that does not exist', async () => {
+    const { store } = await fresh();
+    await expect(store.addNoteEvent('nobook', event('k3v9q2m8x1ab'))).rejects.toBeInstanceOf(NotFoundError);
+    expect(await store.db.files.count()).toBe(0);
+  });
+
+  it('listNoteFiles returns only that book’s notes/ rows, read or not', async () => {
+    const { store } = await fresh();
+    const a = await store.createProject('A', 'novel');
+    const b = await store.createProject('B', 'novel');
+    await createSceneWith(store, a.id, 'S', 'text');
+    await store.addNoteEvent(a.id, event('aaaaaaaaaaaa'));
+    await store.addNoteEvent(a.id, event('bbbbbbbbbbbb'));
+    await store.addNoteEvent(b.id, event('cccccccccccc'));
+    await store.writeRawFile(a.id, notePath('broken000000'), 'no front matter');
+    const listed = await store.listNoteFiles(a.id);
+    expect(listed.map((f) => f.path).sort()).toEqual([notePath('aaaaaaaaaaaa'), notePath('bbbbbbbbbbbb'), notePath('broken000000')]);
+    expect(listed.find((f) => f.path === notePath('aaaaaaaaaaaa'))!.text).toBe(serializeNoteFile(event('aaaaaaaaaaaa')));
+    expect(await store.listNoteFiles(b.id)).toEqual([{ path: notePath('cccccccccccc'), text: serializeNoteFile(event('cccccccccccc')) }]);
+    expect(await store.listNoteFiles('nobook')).toEqual([]);
+  });
+
+  it('deleting a book removes its note rows, and no other book’s', async () => {
+    const { store } = await fresh();
+    const a = await store.createProject('A', 'novel');
+    const b = await store.createProject('B', 'novel');
+    await store.addNoteEvent(a.id, event('aaaaaaaaaaaa'));
+    await store.addNoteEvent(b.id, event('cccccccccccc'));
+    await store.deleteProject(a.id);
+    expect(await store.listNoteFiles(a.id)).toEqual([]);
+    expect(await store.db.files.where('projectId').equals(a.id).count()).toBe(0);
+    expect(await store.listNoteFiles(b.id)).toHaveLength(1);
+  });
+});
+
+async function createSceneWith(store: ProjectStore, projectId: string, title: string, body: string) {
+  const meta = await store.createScene(projectId, null, title);
+  await store.writeScene(projectId, meta, body);
+  return meta;
+}

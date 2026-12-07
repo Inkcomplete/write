@@ -62,6 +62,17 @@ describe('App', () => {
     await user.click(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', { name: /plot grid/i }));
     expect(await screen.findByRole('heading', { name: 'Plotris plot grid' })).toBeVisible();
     expect(location.hash).toBe(`#/p/${id}/plot`);
+    await user.click(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', { name: 'Procrastinote notes' }));
+    const notes = await screen.findByRole('heading', { level: 2, name: 'Procrastinote notes' });
+    expect(notes).toHaveTextContent('Procrastinote · notes');
+    expect(notes.nextElementSibling).toHaveTextContent('Feels like work. Isn’t writing.');
+    expect(location.hash).toBe(`#/p/${id}/notes`);
+    expect(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', { name: 'Procrastinote notes' })).toHaveAttribute('aria-current', 'page');
+    // Filters in the query keep the page, and the tab, current (D13).
+    location.hash = `#/p/${id}/notes?show=trash&q=a%26b`;
+    await waitFor(() => expect(location.hash).toBe(`#/p/${id}/notes?show=trash&q=a%26b`));
+    expect(await screen.findByRole('heading', { level: 2, name: 'Procrastinote notes' })).toBeVisible();
+    expect(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', { name: 'Procrastinote notes' })).toHaveAttribute('aria-current', 'page');
     location.hash = `#/p/${id}/storage`;
     await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Views' })).toBeNull());
     expect(screen.getByRole('link', { name: 'Settings' })).toBeVisible();
@@ -160,6 +171,24 @@ describe('App', () => {
     expect(screen.getByRole('link', { name: /Other/ })).toBeVisible();
     expect((await store.listProjects()).map((p) => p.title)).toEqual(['Other']);
     expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('deleting a book also forgets its note drafts and its Include the notes tick on this device; other books keep theirs (Task 10 M6, final review M17)', async () => {
+    const gone = await store.createProject('The Salt Road', 'novel');
+    const other = await store.createProject('Other', 'novel');
+    localStorage.setItem(`inkcomplete:note-draft:${gone.id}:reply:abc`, 'half a reply');
+    localStorage.setItem(`inkcomplete:ask-notes:${gone.id}`, 'on');
+    localStorage.setItem(`inkcomplete:note-draft:${other.id}:reply:abc`, 'kept');
+    localStorage.setItem(`inkcomplete:ask-notes:${other.id}`, 'on');
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete book' }));
+    await waitFor(() => expect(screen.queryByRole('link', { name: /The Salt Road/ })).toBeNull());
+    expect(localStorage.getItem(`inkcomplete:note-draft:${gone.id}:reply:abc`)).toBeNull();
+    expect(localStorage.getItem(`inkcomplete:ask-notes:${gone.id}`)).toBeNull();
+    expect(localStorage.getItem(`inkcomplete:note-draft:${other.id}:reply:abc`)).toBe('kept');
+    expect(localStorage.getItem(`inkcomplete:ask-notes:${other.id}`)).toBe('on');
   });
 
   it('the delete dialog of a linked book says the copy in storage stays, and unsaved changes go', async () => {

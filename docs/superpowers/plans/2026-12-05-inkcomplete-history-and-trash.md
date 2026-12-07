@@ -4,6 +4,8 @@
 
 **Goal:** A writer can undo a mistake without a zip backup: see earlier versions of a scene and bring one back, restore things from the trash, and empty the trash. As a side effect, the app keeps a copy of any text *before* sync, a conflict choice, an import or Claude replaces it — which closes the remaining cases where sync could leave a text nowhere.
 
+**Step 5b note (notes):** Notes have their own trash (a trash event, step 5b D7); “Delete for good” for notes is designed here and must never let another device push a deleted note back.
+
 **Not in the spec.** Chosen by the user as step 8. This plan is its design; the rulings below stand in for a spec section and the user can overturn them. Steps 9–11, also chosen, get their own plans: 9 e-book and print export, 10 writing goals and focus, 11 comments and review.
 
 **Architecture:** One new local table, `history`, holding past texts of a file keyed by book and path. One small module decides *when* to keep a version and *which* old ones to thin out. Everything that overwrites or deletes text — the autosave path, `applyPull`, `applyRemoteDelete`, conflict resolution, import, the assistant's apply, restore itself — calls one function first: `keep(projectId, path, text, reason)`. History stays on the device; it is not synced and not in the zip. The trash already exists as `trash/` files that sync; this step adds the screen for it and the sync rules for restoring and deleting for good.

@@ -10,6 +10,11 @@
 // shown first is estimated here. Then Claude counts it exactly; if that is well above what the
 // writer agreed to, they are asked again.
 //
+// The writer's notes (post-its) on the scene go with a question only while "Include the notes on
+// this scene" is ticked (step 5b Task 10, constraint 5): remembered for the book on this device only
+// (F2), disabled when the scene has no open notes, and never in history, fixes, continue, Claude's
+// notes or the whole-book check. With it off the request is the same bytes as without notes.
+//
 // Requests go only when the status allows: always when it is `ok`; while Claude is busy or at its
 // limit, only once the shared probe's wait has passed and nothing else of the scene is out (the
 // question is then the probe). Typing in the manuscript cancels nothing here (these requests never
@@ -30,6 +35,8 @@ import { estimateTokens } from '../assistant/estimateTokens';
 import { pricesFor } from '../assistant/usage';
 import { countWords } from '../project/wordCount';
 import { useSettings } from '../settings/settings';
+import { useNotes } from '../notes/useNotes';
+import { askNotesFor, askNotesOn, sceneNotesToSend, setAskNotesOn } from '../notes/askNotes';
 import {
   ASK_ANSWERED_TEXT,
   ASK_BUSY_TEXT,
@@ -48,6 +55,7 @@ import {
   bookRecountText,
   bookTooLargeText,
   groupFindings,
+  notesFittedText,
   pausedText,
   wordsSentText,
   type FindingGroup,
@@ -58,6 +66,10 @@ const DEGRADED: ReadonlySet<AssistantStatus> = new Set(['overloaded', 'rate-limi
 
 /** The open book's kind, read when a request is made: a screenplay's instructions say so (F30). */
 const bookKind = (): 'novel' | 'screenplay' => (useProject.getState().manifest?.kind === 'screenplay' ? 'screenplay' : 'novel');
+
+const ASK_NOTES_LABEL = 'Include the notes on this scene';
+const ASK_NOTES_HELP = 'Sends the open notes on this scene, with their replies, along with your question. Remembered for this book on this device.';
+const ASK_NOTES_NONE = 'This scene has no open notes.';
 
 /** The probe of the whole book when no scene is open. */
 const BOOK_PROBE = '\u0000book';
@@ -125,6 +137,8 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
     busy: useId(),
     confirm: useId(),
     book: useId(),
+    notes: useId(),
+    notesHelp: useId(),
   };
   const settings = useSettings();
   const { probe, mayAsk, status } = useMayAsk(projectId, sceneId);
@@ -140,6 +154,15 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
     draftRef.current = text;
     setDraftNow(text);
   };
+  // The component is keyed by the book, so this is read once per book.
+  const [includeNotes, setIncludeNotesNow] = useState(() => askNotesOn(projectId));
+  const includeNotesRef = useRef(includeNotes);
+  const setIncludeNotes = (on: boolean) => {
+    includeNotesRef.current = on;
+    setAskNotesOn(projectId, on);
+    setIncludeNotesNow(on);
+  };
+  const openNotes = useNotes((s) => (sceneId && s.projectId === projectId ? sceneNotesToSend(s.notes, sceneId).length : 0));
   const [notice, setNotice] = useState<string | null>(null);
   const [running, setRunning] = useState<AbortController | null>(null);
   const [book, setBook] = useState<Book>({ step: 'idle' });
@@ -206,8 +229,13 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
     };
     try {
       const context = await askContext(projectId, sceneId);
-      const parts = askParts(context, earlier, question);
-      updateTurn(id, { words: parts.words, sceneTitle: context.title });
+      // The notes as they are now, placed in the scene text as sent (F18); only while the box is ticked.
+      const notesNow = useNotes.getState();
+      const notes =
+        includeNotesRef.current && notesNow.projectId === projectId ? askNotesFor(notesNow.notes, sceneId, context.body, bookKind()) : null;
+      const sendsNotes = notes !== null && notes.total > 0;
+      const parts = askParts(context, earlier, question, sendsNotes && notes.text ? notes.text : undefined);
+      updateTurn(id, { words: parts.words, sceneTitle: context.title, ...(sendsNotes ? { notes: { sent: notes.sent, total: notes.total } } : {}) });
       const instructions = instructionsFor(bookKind(), 'ask');
       const texts = [instructions, ...context.stable, ...(parts.history ?? []).map((h) => h.text), parts.volatile];
       if (estimateTokens(texts) > ASK_LIMITS.maxInputTokens) throw new AssistantUnavailable('too-long');
@@ -398,7 +426,10 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
               )}
               {t.state === 'streaming' && t.answer === '' && <p className="muted">Claude is thinking…</p>}
               {t.notice && <p className="ask-notice muted">{t.notice}</p>}
-              {t.state === 'done' && t.words > 0 && <p className="ask-meta muted">{wordsSentText(t.words)}</p>}
+              {t.state === 'done' && t.words > 0 && <p className="ask-meta muted">{wordsSentText(t.words, t.notes?.sent)}</p>}
+              {t.state === 'done' && t.notes && t.notes.sent < t.notes.total && (
+                <p className="ask-meta muted">{notesFittedText(t.notes.sent, t.notes.total)}</p>
+              )}
             </li>
           ))}
         </ol>
@@ -421,6 +452,24 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
         <p id={ids.hint} className="ask-hint muted">
           Enter sends; Shift+Enter starts a new line.
         </p>
+        {sceneId && (
+          <div className="ask-notes">
+            <div className="ask-notes-row">
+              <input
+                id={ids.notes}
+                type="checkbox"
+                checked={includeNotes}
+                disabled={openNotes === 0}
+                aria-describedby={ids.notesHelp}
+                onChange={(e) => setIncludeNotes(e.target.checked)}
+              />
+              <label htmlFor={ids.notes}>{ASK_NOTES_LABEL}</label>
+            </div>
+            <p id={ids.notesHelp} className="ask-hint muted">
+              {openNotes === 0 ? ASK_NOTES_NONE : ASK_NOTES_HELP}
+            </p>
+          </div>
+        )}
         {running && (
           <p id={ids.busy} className="ask-reason muted">
             {ASK_BUSY_TEXT}

@@ -4,7 +4,8 @@ const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disa
 
 /**
  * An in-page modal dialog: focus starts on the first control (or `initialFocus`) and stays inside;
- * Escape calls `onClose`. The caller puts focus back where it belongs once the dialog is gone.
+ * Escape calls `onClose`. A click on the dialog's own text focuses the dialog, so Escape and Tab
+ * still work (final review M4). The caller puts focus back where it belongs once the dialog is gone.
  */
 export default function Modal({
   labelledBy,
@@ -35,7 +36,11 @@ export default function Modal({
       if (!items.length) return;
       const first = items[0]!;
       const last = items[items.length - 1]!;
-      if (e.shiftKey && document.activeElement === first) {
+      // Focus on the dialog itself (a click on its text): Tab goes to its first or last control.
+      if (document.activeElement === ref.current) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      } else if (e.shiftKey && document.activeElement === first) {
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && document.activeElement === last) {
@@ -46,7 +51,7 @@ export default function Modal({
   };
   return (
     <div className="dialog-backdrop">
-      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={labelledBy} className={className} onKeyDown={onKeyDown}>
+      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={labelledBy} className={className} onKeyDown={onKeyDown} tabIndex={-1}>
         {children}
       </div>
     </div>

@@ -62,7 +62,7 @@ afterEach(() => {
 });
 
 const panel = () => within(screen.getByRole('tabpanel', { name: 'Assistant' }));
-const notesRegion = () => within(panel().getByRole('region', { name: 'Notes' }));
+const notesRegion = () => within(panel().getByRole('region', { name: 'Claude’s notes' }));
 const live = () => screen.getByTestId('assistant-live');
 const eyes = { quote: 'her green eyes', kind: 'continuity', note: 'Her eyes were grey in Low water.', suggestion: { find: 'green', replace: 'grey' } };
 const answer = (notes: object[], facts: string[] = []): FakeStep => ({ value: { notes, facts } });

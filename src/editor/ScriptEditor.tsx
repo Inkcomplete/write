@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
-import { Extension, Node, type AnyExtension } from '@tiptap/core';
+import { Extension, Node, type AnyExtension, type Editor } from '@tiptap/core';
 import Text from '@tiptap/extension-text';
 import History from '@tiptap/extension-history';
 import Placeholder from '@tiptap/extension-placeholder';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state';
 import { closeHistory, undo } from '@tiptap/pm/history';
 import type { EditorView } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
@@ -14,6 +14,7 @@ import { ContinueButtons, type EditorAssistant } from './SceneEditor';
 import { FixAsYouType } from './fixPlugin';
 import { Continue, continueShown } from './continuePlugin';
 import { Notes } from './notesPlugin';
+import { NoteMarks, WORDS_KEPT_META, type NoteMarksOptions } from './noteMarksPlugin';
 import {
   blankLineTransaction,
   caretLineType,
@@ -50,6 +51,13 @@ export interface ScriptControl {
   /** Focus has left the picker: the next arrow key starts a new run from the line as it then is. */
   endRun(): void;
 }
+
+/**
+ * The undo history's plugin key name: a transaction carrying it sets the history outright (as undo
+ * and redo themselves do). Used to put the history back as it was before a run that changed nothing.
+ */
+const HISTORY_META = 'history$';
+const historyOf = (state: EditorState): unknown => state.plugins.find((p) => (p as unknown as { key: string }).key === HISTORY_META)?.getState(state);
 
 const typeName = (type: LineType): string => (type === 'raw' ? KEPT_AS_WRITTEN : TYPE_LABELS[type]);
 
@@ -166,8 +174,10 @@ const ScriptKeys = Extension.create<{ emptyType: LineType }>({
           // TipTap's clearDocument resets a script that shows no text after an edit over the whole
           // document to default attributes, which would drop the bytes of a line that is only a
           // forcing mark (`@`); the editor clears the whole text itself (clearSelection).
-          const tr = settleTransaction(state) ?? (state.doc.textContent === '' ? state.tr : null);
-          return tr?.setMeta('preventClearDocument', true) ?? null;
+          const settled = settleTransaction(state);
+          // (settling changes no word of the writer's: a note whose line it rewrites is looked for there again)
+          if (settled) return settled.setMeta('preventClearDocument', true).setMeta(WORDS_KEPT_META, true);
+          return state.doc.textContent === '' ? state.tr.setMeta('preventClearDocument', true) : null;
         },
         props: {
           handleKeyDown(view, event) {
@@ -186,7 +196,7 @@ const ScriptKeys = Extension.create<{ emptyType: LineType }>({
               if (tr) view.dispatch(tr);
               return true;
             };
-            if (event.key === 'Tab') return leave ? false : run(tabTransaction(view.state, event.shiftKey));
+            if (event.key === 'Tab') return leave ? false : run(tabTransaction(view.state, event.shiftKey)?.setMeta(WORDS_KEPT_META, true) ?? null);
             if (event.key === 'Enter') return run(event.shiftKey ? shiftEnterTransaction(view.state) : enterTransaction(view.state));
             if (event.key === 'Backspace' || event.key === 'Delete') {
               const tr = deleteTransaction(view.state, emptyType) ?? blankLineTransaction(view.state, event.key === 'Delete');
@@ -255,7 +265,9 @@ function assistantExtensions(assistant: EditorAssistant | undefined): AnyExtensi
  * Fountain text after each edit that changes it, the same contract as SceneEditor, so the journal,
  * autosave and sync are the prose editor's. Opening and leaving without typing calls nothing, so
  * the file is not written. `assistant` (read once, like `body`) switches the assistant on, as in
- * SceneEditor; a note page gets none.
+ * SceneEditor; a note page gets none. `noteMarks` (read once; its functions are read live) shows the
+ * writer's notes on words, as in SceneEditor (step 5b, Task 11b): decorations only, never part of
+ * the text, the undo history or what is saved.
  */
 export default function ScriptEditor({
   body,
@@ -265,6 +277,8 @@ export default function ScriptEditor({
   onLineType,
   control,
   assistant,
+  noteMarks,
+  onEditor,
 }: {
   body: string;
   onChange(body: string): void;
@@ -278,6 +292,10 @@ export default function ScriptEditor({
   control?: MutableRefObject<ScriptControl | null>;
   /** Which scene of which book this is, for the assistant; without it the editor has no assistant features. */
   assistant?: EditorAssistant;
+  /** The writer's notes on this scene or note page (step 5b); without it the editor shows no notes. */
+  noteMarks?: NoteMarksOptions;
+  /** Told the editor once it exists, and null when it goes (the notes margin reads its selection and places). */
+  onEditor?(editor: Editor | null): void;
 }) {
   const onChangeRef = useRef(onChange);
   useEffect(() => {
@@ -304,6 +322,7 @@ export default function ScriptEditor({
     Placeholder.configure({ placeholder: 'Start writing…' }),
     ScriptKeys.configure({ emptyType }),
     ...assistantExtensions(assistant),
+    ...(noteMarks ? [NoteMarks.configure(noteMarks)] : []),
   ]);
   const wrap = useRef<HTMLDivElement>(null);
 
@@ -342,6 +361,16 @@ export default function ScriptEditor({
     },
   });
 
+  const onEditorRef = useRef(onEditor);
+  useEffect(() => {
+    onEditorRef.current = onEditor;
+  }, [onEditor]);
+  useEffect(() => {
+    if (!editor) return;
+    onEditorRef.current?.(editor);
+    return () => onEditorRef.current?.(null);
+  }, [editor]);
+
   useEffect(() => {
     if (!editor) return;
     const type = caretLineType(editor.state);
@@ -352,10 +381,12 @@ export default function ScriptEditor({
     // before it, so the run ends exactly as if its last type had been chosen from the line as it was
     // when the run began (the capitals of a type passed on the way do not stay), and is one undo step.
     // The run lasts while the document and the selection are the ones its last step left.
-    let run: { doc: PMNode; from: number; to: number; stepped: boolean } | null = null;
+    // `history` is the undo history as it was before the run's first step.
+    let run: { doc: PMNode; from: number; to: number; stepped: boolean; history: unknown } | null = null;
+    /** Takes back the run's last step, if the run goes on; returns the run, or null when a new one starts. */
     const takeBack = () => {
       const state = editor.state;
-      if (!run || run.doc !== state.doc || run.from !== state.selection.from || run.to !== state.selection.to) return void (run = null);
+      if (!run || run.doc !== state.doc || run.from !== state.selection.from || run.to !== state.selection.to) return (run = null);
       if (run.stepped) {
         quiet.current = true;
         try {
@@ -364,19 +395,25 @@ export default function ScriptEditor({
           quiet.current = false;
         }
       }
+      return run;
     };
     control.current = {
       setType(to, toText = true) {
-        takeBack();
-        let tr = setTypeTransaction(editor.state, to);
+        const before = historyOf(editor.state);
+        const going = takeBack();
+        const history = going ? going.history : before;
+        let tr = setTypeTransaction(editor.state, to)?.setMeta(WORDS_KEPT_META, true) ?? null;
         // a step is its own undo step, apart from any typing just before the run
         if (tr && !toText) tr = closeHistory(tr);
         if (tr) editor.view.dispatch(tr);
         else if (caretLineType(editor.state) !== to && caretLineType(editor.state) !== 'raw') setAnnouncement(`This line cannot be ${typeName(to)} here`);
+        // A refused step after a take-back: the history goes back to what it was before the run, so a
+        // redo cannot bring back a step the writer passed (step-5 recheck R2-M1); as a refused click.
+        if (!tr && going?.stepped) editor.view.dispatch(editor.state.tr.setMeta(HISTORY_META, { redo: false, historyState: history }));
         // after a step taken back and none given, the next edit is compared with the line as it now is
         if (!tr && seen.current) seen.current = { ...seen.current, types: lineTypes(editor.state.doc) };
         const { selection } = editor.state;
-        run = toText ? null : { doc: editor.state.doc, from: selection.from, to: selection.to, stepped: !!tr };
+        run = toText ? null : { doc: editor.state.doc, from: selection.from, to: selection.to, stepped: !!tr, history };
         if (toText) editor.view.focus();
       },
       endRun() {

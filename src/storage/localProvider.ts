@@ -1,5 +1,5 @@
 import type { ProviderId } from '../store/projectStore';
-import { BOOK_FOLDERS as PATH_FOLDERS, isBookFileName } from '../project/paths';
+import { SYNCED_FOLDERS, isBookFileName } from '../project/paths';
 import {
   AuthRequiredError,
   ConflictError,
@@ -56,6 +56,8 @@ export interface LocalProviderOptions {
   /** Opens the folder picker. Defaults to `window.showDirectoryPicker`. */
   pick?: () => Promise<DirectoryHandleLike>;
   handles?: HandleStore;
+  /** The folders listed (default SYNCED_FOLDERS). Tests give an earlier list to stand in for an older build. */
+  folders?: readonly string[];
 }
 
 /** Only Chromium browsers have the File System Access API. */
@@ -64,7 +66,6 @@ export function isFolderStorageSupported(): boolean {
 }
 
 const MODE = { mode: 'readwrite' } as const;
-const BOOK_FOLDERS: readonly string[] = PATH_FOLDERS;
 const RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 
 function errorName(error: unknown): string {
@@ -189,6 +190,7 @@ export class LocalProvider implements StorageProvider {
   }
 
   async list(project: ProjectRef): Promise<RemoteFile[]> {
+    const folders = this.options.folders ?? SYNCED_FOLDERS;
     return this.guard(async () => {
       const book = await this.book(project);
       const files: RemoteFile[] = [];
@@ -204,9 +206,9 @@ export class LocalProvider implements StorageProvider {
       for await (const entry of book.values()) {
         if (entry.kind === 'file' && entry.name === 'project.json') {
           await add(entry.name, entry);
-        } else if (entry.kind === 'directory' && BOOK_FOLDERS.includes(entry.name)) {
+        } else if (entry.kind === 'directory' && folders.includes(entry.name)) {
           for await (const child of entry.values()) {
-            // Files the app owns (.md and .fountain). Anything else in the folder (.DS_Store, swap files, notes) is left alone.
+            // Files the app owns (.md and .fountain). Anything else in the folder (.DS_Store, swap files, a notes.txt) is left alone.
             if (child.kind === 'file' && isBookFileName(child.name)) {
               await add(`${entry.name}/${child.name}`, child);
             }

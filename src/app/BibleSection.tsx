@@ -1,10 +1,92 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import ModuleName from './ModuleName';
+import { NoteDialogOn } from './NoteDialog';
+import { PostItCount } from './PostItCount';
 import { BIBLE_GROUP_LABELS, BIBLE_TYPE_LABELS, UNTITLED_ENTRY, defaultEntryTitle } from './bibleLabels';
-import { bookHref } from './router';
+import { useNoteCounts } from './noteCounts';
+import { bookHref, navigate, notesHref } from './router';
+import { useDismissOutside, useMenu } from './useMenu';
 import { useProject } from './useProject';
 import { BIBLE_TYPES } from '../project/types';
 import type { BibleMeta, BibleType } from '../project/types';
+
+/**
+ * One story bible entry in the binder: its link (with the number of open notes on it), and a `⋯`
+ * button named `Actions for <title>` with `Add a note…` and, when it has notes, `See its notes`
+ * (preflight F27: the binder's pattern, with the corkboard's arrow-key menu).
+ */
+function BibleRow({
+  projectId,
+  entry,
+  current,
+  notes,
+  menuOpen,
+  onToggleMenu,
+  onCloseMenu,
+  onDismissMenu,
+  onAddNote,
+}: {
+  projectId: string;
+  entry: BibleMeta;
+  current: boolean;
+  notes: number;
+  menuOpen: boolean;
+  onToggleMenu(): void;
+  onCloseMenu(): void;
+  onDismissMenu(): void;
+  onAddNote(): void;
+}) {
+  const title = entry.title || UNTITLED_ENTRY;
+  const menuId = `bible-menu-${entry.id}`;
+  const { rootProps, menuProps } = useMenu({ open: menuOpen, onClose: onCloseMenu, onDismiss: onDismissMenu });
+  return (
+    <li>
+      <div className="binder-item" data-menu-root={`bible:${entry.id}`} {...rootProps}>
+        <div className="binder-row">
+          <a href={bookHref(projectId, { bibleId: entry.id })} title={title} aria-current={current ? 'page' : undefined}>
+            {notes > 0 ? (
+              <>
+                <span className="row-title">{title}</span>
+                <PostItCount count={notes} before=", " />
+              </>
+            ) : (
+              title
+            )}
+          </a>
+          <button
+            type="button"
+            className="row-actions"
+            data-entry-actions={entry.id}
+            aria-label={`Actions for ${title}`}
+            aria-expanded={menuOpen}
+            aria-controls={menuOpen ? menuId : undefined}
+            onClick={onToggleMenu}
+          >
+            ⋯
+          </button>
+        </div>
+        {menuOpen && (
+          <div id={menuId} className="row-menu" role="group" aria-label={`Actions for ${title}`} {...menuProps}>
+            <button type="button" onClick={onAddNote}>
+              Add a note…
+            </button>
+            {notes > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  onDismissMenu();
+                  navigate(notesHref(projectId, { target: `entry:${entry.id}` }));
+                }}
+              >
+                See its notes
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </li>
+  );
+}
 
 /**
  * The binder's story bible, headed “Sideworld · story bible” with its tagline: entries grouped by
@@ -28,6 +110,12 @@ export default function BibleSection({
   const button = useRef<HTMLButtonElement>(null);
   const menuId = useId();
   const headingId = useId();
+  const counts = useNoteCounts(projectId);
+  const [menu, setMenu] = useState<string | null>(null);
+  const [noteOn, setNoteOn] = useState<string | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  useDismissOutside(menu === null ? null : `bible:${menu}`, closeMenu);
+  const focusActions = (id: string) => root.current?.closest('.bible')?.querySelector<HTMLElement>(`[data-entry-actions="${id}"]`)?.focus();
 
   // Close the menu on a click outside it.
   useEffect(() => {
@@ -107,22 +195,32 @@ export default function BibleSection({
             <h3>{BIBLE_GROUP_LABELS[type]}</h3>
             <ul className="binder-tree">
               {group.map((e) => (
-                <li key={e.id}>
-                  <div className="binder-row">
-                    <a
-                      href={bookHref(projectId, { bibleId: e.id })}
-                      title={e.title || UNTITLED_ENTRY}
-                      aria-current={openBibleId === e.id ? 'page' : undefined}
-                    >
-                      {e.title || UNTITLED_ENTRY}
-                    </a>
-                  </div>
-                </li>
+                <BibleRow
+                  key={e.id}
+                  projectId={projectId}
+                  entry={e}
+                  current={openBibleId === e.id}
+                  notes={counts.get(`entry:${e.id}`) ?? 0}
+                  menuOpen={menu === e.id}
+                  onToggleMenu={() => setMenu((m) => (m === e.id ? null : e.id))}
+                  onCloseMenu={() => {
+                    setMenu(null);
+                    focusActions(e.id);
+                  }}
+                  onDismissMenu={closeMenu}
+                  onAddNote={() => {
+                    // The menu goes: the dialog gives focus back to the entry's ⋯ button when it closes.
+                    focusActions(e.id);
+                    setMenu(null);
+                    setNoteOn(e.id);
+                  }}
+                />
               ))}
             </ul>
           </div>
         );
       })}
+      {noteOn && <NoteDialogOn target={{ kind: 'entry', id: noteOn }} onClose={() => setNoteOn(null)} />}
     </section>
   );
 }

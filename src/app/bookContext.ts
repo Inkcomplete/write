@@ -94,10 +94,13 @@ async function latestScene(projectId: string, sceneId: string): Promise<{ meta: 
   return pendingSaveFor(projectId, sceneId) ?? (await getStore().readScene(projectId, sceneId));
 }
 
-/** The context of a question about scene `sceneId`, with its latest text, and its title. */
-export async function askContext(projectId: string, sceneId: string): Promise<{ stable: string[]; scene: string; title: string }> {
+/**
+ * The context of a question about scene `sceneId`, with its latest text, and its title. `body` is
+ * that text exactly as it goes in `scene`, so the writer's notes are placed against what is sent (F18).
+ */
+export async function askContext(projectId: string, sceneId: string): Promise<{ stable: string[]; scene: string; title: string; body: string }> {
   const latest = await latestScene(projectId, sceneId);
-  return { ...(await bookContext(projectId, sceneId)(latest.body)), title: titleOf(latest.meta) };
+  return { ...(await bookContext(projectId, sceneId)(latest.body)), title: titleOf(latest.meta), body: latest.body };
 }
 
 /** Every scene of the open book with its full text (unsaved edits first), for the whole-book check. */

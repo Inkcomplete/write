@@ -21,9 +21,13 @@ import { countWords } from '../project/wordCount';
 import { scriptSceneTitle } from '../project/sceneTitle';
 import {
   biblePath,
+  inNoteFolder,
   isBiblePath,
   isManuscriptPath,
   isTrashPath,
+  NOTE_FOLDER,
+  noteIdOf,
+  notePath,
   parsePath,
   pathWithId,
   sceneExt,
@@ -35,6 +39,8 @@ import {
   type SceneExt,
 } from '../project/paths';
 import { newId } from '../project/ids';
+import { parseNoteFile, serializeNoteFile } from '../notes/noteFile';
+import type { NoteEvent } from '../notes/types';
 import { BIBLE_TYPES, LABEL_COLOURS } from '../project/types';
 import type {
   BibleMeta,
@@ -134,6 +140,14 @@ export class CellTooLongError extends Error {
   }
 }
 
+/** A note event's file already exists: note files are written once and never changed (plan constraint 1). */
+export class NoteExistsError extends Error {
+  constructor(message = 'A note file with this id already exists') {
+    super(message);
+    this.name = 'NoteExistsError';
+  }
+}
+
 const MANIFEST_PATH = 'project.json';
 /** The id of a scene file (manuscript/<id>.md or .fountain), else null. */
 const sceneIdOf = (path: string): string | null => {
@@ -193,7 +207,7 @@ export class ProjectStore {
       return await this.db.transaction(mode, tables, fn);
     } catch (e) {
       const inner = (e as { inner?: unknown }).inner;
-      throw inner instanceof NotFoundError || inner instanceof CellTooLongError ? inner : e;
+      throw inner instanceof NotFoundError || inner instanceof CellTooLongError || inner instanceof NoteExistsError ? inner : e;
     }
   }
 
@@ -584,6 +598,32 @@ export class ProjectStore {
     return rows.map(({ path, text }) => ({ path, text }));
   }
 
+  /** Every file under notes/ of the book, readable as a note event or not (preflight F29: a key range, no path literal). */
+  async listNoteFiles(projectId: string): Promise<{ path: string; text: string }[]> {
+    const rows = await this.db.files
+      .where('[projectId+path]')
+      .between([projectId, `${NOTE_FOLDER}/`], [projectId, `${NOTE_FOLDER}/\uffff`])
+      .toArray();
+    return rows.map(({ path, text }) => ({ path, text }));
+  }
+
+  /**
+   * Writes a new note event file, notes/<id>.md, and nothing else (plan constraint 2). Throws
+   * NoteExistsError, changing nothing, when that file exists; NotFoundError when the book does not.
+   * An event that would not read back as itself (a bad id, an impossible time) is refused before
+   * anything is written (Task 2 M1).
+   */
+  async addNoteEvent(projectId: string, event: NoteEvent): Promise<void> {
+    const { db } = this;
+    const path = notePath(event.id);
+    if (noteIdOf(path) !== event.id || !parseNoteFile(path, serializeNoteFile(event))) throw new Error(`Not a note event that can be written: ${event.id}`);
+    await this.tx('rw', [db.files, db.sceneIndex], async () => {
+      if (!(await db.files.get([projectId, MANIFEST_PATH]))) throw new NotFoundError(`Project ${projectId} not found`);
+      if (await db.files.get([projectId, path])) throw new NoteExistsError();
+      await this.putFile(projectId, path, serializeNoteFile(event));
+    });
+  }
+
   async writeRawFile(projectId: string, path: string, text: string): Promise<void> {
     await this.tx('rw', [this.db.files, this.db.sceneIndex], async () => {
       await this.putFile(projectId, path, text);
@@ -971,6 +1011,34 @@ export class ProjectStore {
     });
   }
 
+  /**
+   * Keeps `text`, from the notes/ file at `path`, as a new loose note (preflight F5: a Drive
+   * duplicate of a note file). Writes nothing outside notes/; never changes an existing file.
+   */
+  async keepAsLooseNote(projectId: string, text: string, path: string): Promise<void> {
+    const { db } = this;
+    await this.tx('rw', [db.files, db.sceneIndex], () => this.addLooseNote(projectId, text, path));
+  }
+
+  /**
+   * Adds `whole` (or the note's text, when it reads as a note file) as a new loose note written by the writer (no author), unless it holds no words or a
+   * note event in another file than `except` already has exactly that text (two devices keeping the
+   * same version make one loose note). Runs inside the caller's transaction.
+   */
+  private async addLooseNote(projectId: string, whole: string, except: string): Promise<void> {
+    // A version that reads as a note file at that path keeps the note's text, not its front matter; anything else is kept whole (Task 3 M4).
+    const text = parseNoteFile(except, whole)?.text ?? whole;
+    if (text.trim() === '') return;
+    const files = await this.listNoteFiles(projectId);
+    const held = (f: { path: string; text: string }) => {
+      const e = f.path !== except ? parseNoteFile(f.path, f.text) : null;
+      return e?.kind === 'note' && e.text === text;
+    };
+    if (files.some(held)) return;
+    const id = newId();
+    await this.addNoteEvent(projectId, { id, kind: 'note', note: id, target: null, on: '', source: 'writer', at: now(), text });
+  }
+
   async clearConflict(projectId: string, path: string): Promise<void> {
     await this.db.conflicts.delete([projectId, path]);
   }
@@ -1042,6 +1110,8 @@ export class ProjectStore {
    * tombstone targets the conflict's remote revision, and the remote text of a scene, entry or
    * trash copy is kept as a trash entry ("<title> (other device)"); remote and both restore the
    * remote text at its path (appended to the binder root if a scene not in the binder).
+   * A notes/ path (preflight F4) has local and remote only ('both' throws): the side not kept is
+   * added as a new loose note (unless a note already holds exactly that text); no tombstone, no trash.
    */
   async resolveConflict(
     projectId: string,
@@ -1050,11 +1120,21 @@ export class ProjectStore {
     expected: { localText: string; remoteRev: string },
   ): Promise<'resolved' | 'changed'> {
     const { db } = this;
+    const note = inNoteFolder(path);
+    if (note && choice === 'both') throw new Error('A note has only “Keep this device” and “Keep other device”');
     return this.tx('rw', [db.projects, db.files, db.sceneIndex, db.conflicts, db.tombstones], async () => {
       const conflict = await db.conflicts.get([projectId, path]);
       if (!conflict) return 'changed';
       const row = await db.files.get([projectId, path]);
       if (conflict.remoteRev !== expected.remoteRev || (row?.text ?? '') !== expected.localText) return 'changed';
+      if (note) {
+        // Preflight F4: the side not kept becomes a new loose note first; never a tombstone, never a trash file.
+        await this.addLooseNote(projectId, choice === 'remote' ? (row?.text ?? '') : conflict.remoteText, path);
+        if (choice === 'remote') await this.putSynced(projectId, path, conflict.remoteText, conflict.remoteRev, row);
+        else if (row) await db.files.put({ ...row, localRev: row.localRev + 1, remoteRev: conflict.remoteRev, dirty: true });
+        await db.conflicts.delete([projectId, path]);
+        return 'resolved';
+      }
       const trashed = isTrashPath(path);
       const sceneId = sceneIdOf(path);
       // A scene or story bible entry: the side a choice replaces is kept in the trash.

@@ -82,3 +82,69 @@ describe('SceneEditor', () => {
     expect(editor.state.selection.from).toBe(editor.state.doc.content.size - 1);
   });
 });
+
+describe('SceneEditor with the writer’s notes (Task 6a)', () => {
+  it('draws the notes it is given, and saves exactly what it saves without them', async () => {
+    const { makeAnchor, plainTextOfMarkdown } = await import('../notes/anchor');
+    const body = 'The river *dropped*.\n\nLow water at dawn.';
+    const plain = plainTextOfMarkdown(body);
+    const at = plain.indexOf('Low water');
+    const note = { id: 'n1', target: { kind: 'scene', id: 's1', anchor: makeAnchor(plain, at, at + 9) } } as never;
+    const onChange = vi.fn();
+    const noteMarks = {
+      notes: () => [note],
+      onPlacements: vi.fn(),
+      activeId: () => null,
+      onActivate: vi.fn(),
+      onAdd: vi.fn(),
+      onJump: vi.fn(),
+    };
+    render(<SceneEditor body={body} onChange={onChange} noteMarks={noteMarks} />);
+    const box = await screen.findByRole('textbox');
+    expect(box.querySelector('.postit-mark')?.textContent).toBe('Low water');
+    expect(onChange).not.toHaveBeenCalled();
+    act(() => {
+      editorOf(box).chain().focus('end').insertContent(' Then rain.').run();
+    });
+    expect(onChange).toHaveBeenLastCalledWith('The river *dropped*.\n\nLow water at dawn. Then rain.');
+    expect(noteMarks.onPlacements).toHaveBeenCalled();
+  });
+});
+
+describe('SceneEditor: the notes refresh when the writer leaves (6a review I2)', () => {
+  it('one scene switch with one changed note writes one refresh; plugins registered again mid-visit write none', async () => {
+    const { makeAnchor, plainTextOfMarkdown } = await import('../notes/anchor');
+    const { useNotes } = await import('../notes/useNotes');
+    const { Plugin, PluginKey } = await import('@tiptap/pm/state');
+    const real = useNotes.getState().refreshAnchors;
+    const refresh = vi.fn().mockResolvedValue(undefined);
+    useNotes.setState({ refreshAnchors: refresh as never });
+    try {
+      const body = 'The broken pane again.\n\nLow water at dawn.';
+      const plain = plainTextOfMarkdown(body);
+      const at = plain.indexOf('broken pane');
+      const note = { id: 'n1', target: { kind: 'scene', id: 's1', anchor: makeAnchor(plain, at, at + 11) } } as never;
+      const noteMarks = { notes: () => [note], onPlacements: vi.fn(), activeId: () => null, onActivate: vi.fn(), onAdd: vi.fn(), onJump: vi.fn() };
+      const view = render(<SceneEditor key="s1" body={body} onChange={() => {}} noteMarks={noteMarks} />);
+      const box = await screen.findByRole('textbox');
+      const editor = editorOf(box);
+      act(() => {
+        editor.commands.setTextSelection(12);
+        editor.commands.insertContent('old ');
+      });
+      // A plugin registered and removed mid-visit rebuilds every plugin view: nothing is written.
+      act(() => {
+        const key = new PluginKey('probe');
+        editor.registerPlugin(new Plugin({ key }));
+        editor.unregisterPlugin(key);
+      });
+      expect(refresh).not.toHaveBeenCalled();
+      view.rerender(<SceneEditor key="s2" body="Another scene." onChange={() => {}} />);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(refresh.mock.calls[0]![0]).toEqual([{ noteId: 'n1', target: { kind: 'scene', id: 's1', anchor: expect.objectContaining({ quote: 'broken old pane' }) } }]);
+    } finally {
+      useNotes.setState({ refreshAnchors: real });
+    }
+  });
+});

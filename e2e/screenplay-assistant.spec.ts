@@ -91,7 +91,7 @@ test('in a screenplay: accept a fix, a continuation and a note’s suggestion; a
 
   // the note: an unfilmable one, whose suggestion is applied from the panel
   await page.getByRole('tab', { name: 'Assistant' }).click();
-  const notes = page.getByRole('region', { name: 'Notes' });
+  const notes = page.getByRole('region', { name: 'Claude’s notes' });
   await notes.getByRole('button', { name: 'Check this scene' }).click();
   await expect(notes.getByText('“Mara waits” tells us a thought. Show it with an action?')).toBeVisible({ timeout: 10_000 });
   await expect(notes.getByText('Unfilmable')).toBeVisible();

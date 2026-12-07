@@ -4,6 +4,9 @@ import { resetProject, useProject } from './useProject';
 import { ProjectStore } from '../store/projectStore';
 import type { SceneIndexEntry } from '../store/projectStore';
 import { requestSync } from '../sync/syncScheduler';
+import { useNotes } from '../notes/useNotes';
+import { serializeNoteFile } from '../notes/noteFile';
+import { notePath } from '../project/paths';
 
 vi.mock('../sync/syncScheduler', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../sync/syncScheduler')>()),
@@ -477,5 +480,41 @@ describe('useProject sections and note pages', () => {
     expect(after.body).toBe('Words typed just now.');
     expect(after.meta.page).toBe('note');
     resetAutosave();
+  });
+});
+
+describe('useProject and the notes of the open book', () => {
+  const noteText = (id: string, text: string) =>
+    serializeNoteFile({ id, kind: 'note', note: id, target: null, on: '', source: 'writer', at: '2026-12-06T09:00:00Z', text });
+
+  it('opening the book loads its notes', async () => {
+    await store.writeRawFile(pid, notePath('aaaaaaaaaaaa'), noteText('aaaaaaaaaaaa', 'Hello'));
+    await s().load(pid);
+    expect(useNotes.getState()).toMatchObject({ projectId: pid, notes: [{ id: 'aaaaaaaaaaaa', text: 'Hello' }] });
+  });
+
+  it('refreshBook after a pulled note file shows it', async () => {
+    await s().load(pid);
+    expect(useNotes.getState().notes).toEqual([]);
+    expect(await store.applyPull(pid, notePath('bbbbbbbbbbbb'), noteText('bbbbbbbbbbbb', 'From the other device'), 'rev-1', null)).toBe(true);
+    await s().refreshBook(pid);
+    expect(useNotes.getState().notes.map((x) => x.text)).toEqual(['From the other device']);
+  });
+
+  it('a refresh of the book reads its notes again', async () => {
+    await s().load(pid);
+    await store.writeRawFile(pid, notePath('cccccccccccc'), noteText('cccccccccccc', 'Later'));
+    await s().refresh();
+    expect(useNotes.getState().notes.map((x) => x.text)).toEqual(['Later']);
+  });
+
+  it('opening another book shows only its notes; closing the book clears them', async () => {
+    await store.writeRawFile(pid, notePath('aaaaaaaaaaaa'), noteText('aaaaaaaaaaaa', 'Hello'));
+    await s().load(pid);
+    const other = (await store.createProject('Q', 'novel')).id;
+    await s().load(other);
+    expect(useNotes.getState()).toMatchObject({ projectId: other, notes: [] });
+    resetProject();
+    expect(useNotes.getState()).toMatchObject({ projectId: null, notes: [], unreadable: 0 });
   });
 });

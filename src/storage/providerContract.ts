@@ -91,6 +91,20 @@ export function providerContract(
       expect(w3.revision).not.toBe(w1.revision);
     });
 
+    it('writes, lists, reads and overwrites a note file (notes/<id>.md) beside the book files', async () => {
+      const { a, b, project } = await fresh();
+      const note = '---\nid: k3v9q2m8x1ab\nkind: note\n---\nIs this the same night? 😀\r\n';
+      const w1 = await a.write(project, 'notes/k3v9q2m8x1ab.md', note, null);
+      await a.write(project, 'manuscript/s1.md', 'scene', null);
+      expect((await b.list(project)).map((f) => f.path).sort()).toEqual(['manuscript/s1.md', 'notes/k3v9q2m8x1ab.md']);
+      expect(await b.read(project, 'notes/k3v9q2m8x1ab.md')).toEqual({ text: note, revision: w1.revision });
+      await expect(b.write(project, 'notes/k3v9q2m8x1ab.md', 'again', null)).rejects.toBeInstanceOf(ConflictError);
+      const w2 = await b.write(project, 'notes/k3v9q2m8x1ab.md', note + 'more', w1.revision);
+      expect(w2.revision).not.toBe(w1.revision);
+      expect(await a.read(project, 'notes/k3v9q2m8x1ab.md')).toEqual({ text: note + 'more', revision: w2.revision });
+      expect((await a.list(project)).find((f) => f.path === 'notes/k3v9q2m8x1ab.md')?.revision).toBe(w2.revision);
+    });
+
     it('changes the revision on every write', async () => {
       const { a, project } = await fresh();
       const first = await a.write(project, 'project.json', 'same', null);

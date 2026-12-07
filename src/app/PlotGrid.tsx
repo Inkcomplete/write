@@ -9,7 +9,10 @@ import PlotLineHeader from './PlotLineHeader';
 import { dropNote, keptNoteFor, saveNote, useKeptNotes } from './keptNotes';
 import type { KeptNote } from './keptNotes';
 import { useDismissOutside } from './useMenu';
-import { bookHref } from './router';
+import { bookHref, navigate, notesHref, targetParam, useRoute } from './router';
+import { NoteDialogOn } from './NoteDialog';
+import { useNoteCounts } from './noteCounts';
+import type { NoteTarget } from '../notes/types';
 import { plural } from './format';
 import { useProject } from './useProject';
 import { BEAT_TEMPLATES, beatTemplateOf } from '../project/beats';
@@ -60,6 +63,11 @@ export default function PlotGrid({
   const root = useRef<HTMLElement>(null);
   const table = useRef<HTMLTableElement>(null);
   const draft = useRef<CellDraft | null>(null);
+  // Post-it notes on cells and plot lines (Task 9); the cell's own text above is a different thing.
+  const counts = useNoteCounts(projectId);
+  const countOf = (t: NoteTarget) => counts.get(targetParam(t)) ?? 0;
+  const [noteOn, setNoteOn] = useState<{ target: NoteTarget; back: string } | null>(null);
+  const cellSelector = (sceneId: string, plotLineId: string) => `button[data-cell][data-scene="${sceneId}"][data-line="${plotLineId}"]`;
 
   // Focus to restore once the grid has redrawn.
   const pendingFocus = useRef<string | null>(null);
@@ -157,7 +165,16 @@ export default function PlotGrid({
   // Arrow keys, Home and End move between the notes when none is being edited.
   const onTableKeyDown = (e: React.KeyboardEvent) => {
     const el = e.target as HTMLElement;
-    if (!el.matches('button[data-cell]') || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (!el.matches('button[data-cell]')) return;
+    // Ctrl+Alt+M (Cmd+Alt+M on a Mac), as in the editor: a post-it note on the focused cell. Never with AltGr, which types (final review M5).
+    if ((e.ctrlKey || e.metaKey) && e.altKey && !e.getModifierState?.('AltGraph') && (e.code === 'KeyM' || e.key.toLowerCase() === 'm')) {
+      e.preventDefault();
+      const sceneId = el.dataset.scene!;
+      const plotLineId = el.dataset.line!;
+      setNoteOn({ target: { kind: 'cell', scene: sceneId, line: plotLineId }, back: cellSelector(sceneId, plotLineId) });
+      return;
+    }
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
     let r = Number(el.dataset.row);
     let c = Number(el.dataset.col);
     if (e.key === 'ArrowRight') c++;
@@ -170,6 +187,26 @@ export default function PlotGrid({
     e.preventDefault();
     table.current?.querySelector<HTMLElement>(`button[data-cell][data-row="${r}"][data-col="${c}"]`)?.focus();
   };
+
+  // `?cell=<scene>:<line>` and `?line=<id>` (a note's Go to): focus that cell, or that plot line's menu button, once.
+  const route = useRoute();
+  const wantCell = route.name === 'book' ? route.query.get('cell') : null;
+  const wantLine = route.name === 'book' ? route.query.get('line') : null;
+  const focusedFor = useRef<string | null>(null);
+  useEffect(() => {
+    const want = wantCell ? `cell:${wantCell}` : wantLine ? `line:${wantLine}` : null;
+    if (!want || focusedFor.current === want) return;
+    let el: HTMLElement | null | undefined = null;
+    if (wantCell) {
+      const at = wantCell.indexOf(':');
+      if (at > 0) el = table.current?.querySelector<HTMLElement>(cellSelector(wantCell.slice(0, at), wantCell.slice(at + 1)));
+    } else if (wantLine) el = root.current?.querySelector<HTMLElement>(`[data-line-menu="${wantLine}"]`);
+    if (!el) return;
+    focusedFor.current = want;
+    el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    el.focus();
+    // Again only when the address or the grid's rows and lines change, not on every render (ruling 9).
+  }, [wantCell, wantLine, rows, lines]);
 
   const cursorHere =
     cursor && rows.some((r) => r.sceneId === cursor.sceneId) && lines.some((p) => p.id === cursor.plotLineId) ? cursor : null;
@@ -281,6 +318,17 @@ export default function PlotGrid({
                     onFinishRename={(text, focusMenu) => void finishRename(p, text, focusMenu)}
                     onMove={(by) => void moveLine(p, by)}
                     onDelete={() => askDelete(p)}
+                    notes={countOf({ kind: 'plotline', id: p.id })}
+                    onAddNote={() => {
+                      const back = `[data-line-menu="${p.id}"]`;
+                      root.current?.querySelector<HTMLElement>(back)?.focus();
+                      setMenu(null);
+                      setNoteOn({ target: { kind: 'plotline', id: p.id }, back });
+                    }}
+                    onSeeNotes={() => {
+                      setMenu(null);
+                      navigate(notesHref(projectId, { target: targetParam({ kind: 'plotline', id: p.id }) }));
+                    }}
                   />
                 ))}
               </tr>
@@ -322,6 +370,8 @@ export default function PlotGrid({
                       const gapLength = starts.get(key);
                       const quietWords = gapLength === undefined ? undefined : `Quiet stretch, ${plural(gapLength, 'scene')}`;
                       const keptHere = keptNoteFor(kept, projectId, r.sceneId, p.id);
+                      const cellTarget: NoteTarget = { kind: 'cell', scene: r.sceneId, line: p.id };
+                      const cellNotes = countOf(cellTarget);
                       return (
                         <td key={p.id} className={quiet.has(key) ? 'plot-cell plot-gap' : 'plot-cell'}>
                           {here || keptHere ? (
@@ -339,6 +389,9 @@ export default function PlotGrid({
                                 draft={draft}
                                 onDiscard={keptHere ? () => setDiscarding(keptHere) : undefined}
                                 onClose={closeEditor(r.sceneId, p.id)}
+                                notes={cellNotes}
+                                onAddNote={() => setNoteOn({ target: cellTarget, back: cellSelector(r.sceneId, p.id) })}
+                                onSeeNotes={() => navigate(notesHref(projectId, { target: targetParam(cellTarget) }))}
                               />
                             </>
                           ) : (
@@ -351,6 +404,7 @@ export default function PlotGrid({
                               line={p.id}
                               tabIndex={tabStop(r.sceneId, p.id, ri === 0 && ci === 0)}
                               quiet={quietWords}
+                              notes={cellNotes}
                               onStart={startEdit}
                             />
                           )}
@@ -386,6 +440,15 @@ export default function PlotGrid({
           onCancel={() => {
             focusAfter(`[data-line-menu="${confirming.id}"]`);
             setConfirming(null);
+          }}
+        />
+      )}
+      {noteOn && (
+        <NoteDialogOn
+          target={noteOn.target}
+          onClose={() => {
+            focusAfter(noteOn.back);
+            setNoteOn(null);
           }}
         />
       )}

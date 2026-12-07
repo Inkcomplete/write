@@ -5,6 +5,7 @@ import { countWords } from '../project/wordCount';
 import { ASK_TEXT } from './prompts';
 import { STATUS_TEXT, statusForReason } from './status';
 import { WHOLE_BOOK_LIMITS } from './defaults';
+import { plural } from '../app/format';
 import type { AssistantRequest, UnavailableReason } from './types';
 
 export const ASK_EMPTY_TEXT = 'Your questions and Claude’s answers will appear here.';
@@ -102,8 +103,16 @@ export function bookFoundText(count: number): string {
   return count === 0 ? BOOK_NOTHING_FOUND_TEXT : `Claude found ${count} ${count === 1 ? 'thing' : 'things'} to look at in the book.`;
 }
 
-export function wordsSentText(words: number): string {
-  return `About ${n(words)} words sent with this question.`;
+/** Under an answered question; `notes`: how many of the writer's notes went with it. */
+export function wordsSentText(words: number, notes = 0): string {
+  return notes > 0
+    ? `About ${n(words)} words sent with this question, with ${plural(notes, 'note')}.`
+    : `About ${n(words)} words sent with this question.`;
+}
+
+/** Under an answered question when some of the writer's notes did not fit. */
+export function notesFittedText(sent: number, total: number): string {
+  return `${sent} of ${plural(total, 'note')} fitted; the rest were not sent.`;
 }
 
 /** One question and its answer, as far as it came. */
@@ -118,16 +127,21 @@ export interface Turn {
   words: number;
   /** The scene open when it was asked. */
   sceneTitle: string;
+  /** The writer's notes on the scene, when the box was ticked and the scene had open notes: how many went, of how many. */
+  notes?: { sent: number; total: number };
 }
 
 /**
  * The parts of a question's request after the stable context: earlier finished turns as history
- * (stopped or failed ones are left out), then the scene and the question.
+ * (stopped or failed ones are left out: only their question and answer, never notes), then the
+ * scene, the writer's notes block when given (see src/notes/askNotes.ts) and the question. Without
+ * notes the parts are the same bytes as before notes existed.
  */
 export function askParts(
   context: { stable: string[]; scene: string },
   turns: readonly Turn[],
   question: string,
+  notes?: string,
 ): Pick<AssistantRequest, 'history' | 'volatile'> & { words: number } {
   const history = turns
     .filter((t) => t.state === 'done')
@@ -135,7 +149,9 @@ export function askParts(
       { role: 'user' as const, text: `${ASK_TEXT.askedIn} “${t.sceneTitle}”:\n${t.question}` },
       { role: 'assistant' as const, text: t.answer },
     ]);
-  const volatile = `${context.scene}\n\n# ${ASK_TEXT.question}\n${question}`;
+  const volatile = notes
+    ? `${context.scene}\n\n${notes}\n\n# ${ASK_TEXT.question}\n${question}`
+    : `${context.scene}\n\n# ${ASK_TEXT.question}\n${question}`;
   const words = countWords([...context.stable, ...history.map((h) => h.text), volatile].join('\n'));
   return { history, volatile, words };
 }

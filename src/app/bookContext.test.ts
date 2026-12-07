@@ -54,6 +54,13 @@ describe('the bible in the context', () => {
     expect(ctx.stable.join('\n')).not.toContain('Never named');
   });
 
+  it('asking returns the scene text exactly as it is sent, for placing the writer’s notes (F18)', async () => {
+    const ctx = await askContext(pid, sid);
+    expect(ctx.body).toBe((await store.readScene(pid, sid)).body);
+    expect(ctx.body).not.toBe('');
+    expect(ctx.scene.endsWith(`\n${ctx.body}`)).toBe(true);
+  });
+
   it('sends the latest text: an edit still waiting to be saved, then a saved one', async () => {
     const meta = useProject.getState().bible.find((b) => b.title === 'Mirabel')!;
     scheduleSave({ kind: 'bible', projectId: pid, meta, body: 'Now the harbourmaster.' });

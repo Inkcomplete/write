@@ -6,3 +6,6 @@ export function newId(): string {
   for (const b of bytes) id += ALPHABET[b % ALPHABET.length];
   return id;
 }
+
+/** Whether `s` has the shape of an id this app makes: twelve lower-case letters and digits. */
+export const isAppId = (s: string): boolean => /^[a-z0-9]{12}$/.test(s);

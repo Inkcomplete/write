@@ -1,6 +1,6 @@
 // Google Drive storage over the Drive REST v3 API, through fetch. Scope drive.file only: the
 // app sees the files it created itself. Layout: My Drive / "Inkcomplete" / <book folder> /
-// project.json and manuscript|bible|trash/<id>.md. A book folder is identified by its Drive id
+// project.json and manuscript|bible|trash|notes/<id>.md. A book folder is identified by its Drive id
 // (ProjectRef.id), never by its name, so two books with the same title never share a folder.
 //
 // App files (settings.json, vault.json) live in the hidden app-data folder (`appDataFolder`,
@@ -9,7 +9,7 @@
 // The API details here were written from memory of Drive v3 (the reference could not be
 // reached); every one is listed in the Task 9 and step 3 Task 4 reports for a human to check.
 import type { GoogleAuth } from './googleAuth';
-import { BOOK_FOLDERS as PATH_FOLDERS, bookExt, isBookFileName } from '../project/paths';
+import { SYNCED_FOLDERS, bookExt, isBookFileName } from '../project/paths';
 import type { ProviderId } from '../store/projectStore';
 import {
   AppDataUnavailableError,
@@ -32,7 +32,6 @@ const ROOT_NAME = 'Inkcomplete';
 /** Alias of the hidden app-data folder, in `parents` and in `q`. */
 const APP_DATA = 'appDataFolder';
 const BOOK_PROPERTY = 'inkcompleteBook';
-const BOOK_FOLDERS: readonly string[] = PATH_FOLDERS;
 const META_FIELDS = 'id,name,mimeType,parents,headRevisionId,modifiedTime,trashed,size,md5Checksum';
 const LIST_FIELDS = `nextPageToken,files(${META_FIELDS})`;
 const MAX_RETRIES = 4;
@@ -78,6 +77,8 @@ export interface GDriveOptions {
   now?: () => number;
   /** Per-request timeout (default 30 s); a request that takes longer is OfflineError. */
   timeoutMs?: number;
+  /** The folders listed, read and written (default SYNCED_FOLDERS). Tests give an earlier list to stand in for an older build. */
+  folders?: readonly string[];
 }
 
 interface DriveFile {
@@ -150,11 +151,11 @@ function isContentFile(file: DriveFile): boolean {
   return !file.mimeType.startsWith('application/vnd.google-apps.');
 }
 
-/** The book format only: `project.json` or `manuscript|bible|trash/<name>` with a book file name (.md or .fountain). */
-export function parsePath(path: string): { dir: string | null; name: string } {
+/** The book format only: `project.json` or `<folder>/<name>` with one of `folders` and a book file name (.md or .fountain). */
+export function parsePath(path: string, folders: readonly string[] = SYNCED_FOLDERS): { dir: string | null; name: string } {
   const segments = path.split('/');
   if (segments.length === 1 && path === 'project.json') return { dir: null, name: path };
-  if (segments.length === 2 && BOOK_FOLDERS.includes(segments[0]!) && isBookFileName(segments[1]!)) {
+  if (segments.length === 2 && folders.includes(segments[0]!) && isBookFileName(segments[1]!)) {
     return { dir: segments[0]!, name: segments[1]! };
   }
   throw new Error(`Invalid path: ${JSON.stringify(path)}`);
@@ -254,6 +255,7 @@ export class GDriveProvider implements StorageProvider {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => number;
   private readonly timeoutMs: number;
+  private readonly folders: readonly string[];
   /** App file name → Drive id, as last found or written (confirmed with files.get before use). */
   private readonly appFileIds = new Map<string, string>();
 
@@ -271,6 +273,7 @@ export class GDriveProvider implements StorageProvider {
     this.sleep = options.sleep ?? defaultSleep;
     this.now = options.now ?? Date.now;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.folders = options.folders ?? SYNCED_FOLDERS;
   }
 
   /** The only place that may show Google's sign-in (it needs the writer's click). */
@@ -358,7 +361,7 @@ export class GDriveProvider implements StorageProvider {
         `${quote(project.id)} in parents and trashed = false`,
       )) {
         if (child.mimeType === FOLDER_MIME) {
-          if (BOOK_FOLDERS.includes(child.name)) {
+          if (this.folders.includes(child.name)) {
             subFolders.set(child.id, child.name);
             cache.folders.set(child.name, [...(cache.folders.get(child.name) ?? []), child.id]);
           }
@@ -391,7 +394,7 @@ export class GDriveProvider implements StorageProvider {
       // Files this provider made or saw that the search missed: confirm each by id.
       for (const [path, id] of memory.files) {
         if (found.get(path)?.some((f) => f.id === id)) continue;
-        const { dir, name } = parsePath(path);
+        const { dir, name } = parsePath(path, this.folders);
         const file = await this.metadata(id);
         const parentOk = (p: string) => (dir === null ? p === project.id : subFolders.get(p) === dir);
         if (file && !file.trashed && file.name === name && isContentFile(file) && file.parents?.some(parentOk)) {
@@ -423,7 +426,7 @@ export class GDriveProvider implements StorageProvider {
    * revision returned (at worst newer, which only makes a later conditional write fail safely).
    */
   async read(project: ProjectRef, path: string): Promise<{ text: string; revision: string }> {
-    const { dir, name } = parsePath(path);
+    const { dir, name } = parsePath(path, this.folders);
     return this.retrying(project.id, async (op) => {
       await this.checkBook(project, op);
       const file = await this.locate(project, path, dir, name, op, false);
@@ -463,7 +466,7 @@ export class GDriveProvider implements StorageProvider {
     text: string,
     ifRevision: string | null,
   ): Promise<{ revision: string }> {
-    const { dir, name } = parsePath(path);
+    const { dir, name } = parsePath(path, this.folders);
     const key = `${project.id}\n${path}`;
     return this.retrying(project.id, async (op) => {
       await this.checkBook(project, op);
@@ -503,7 +506,7 @@ export class GDriveProvider implements StorageProvider {
 
   /** Moves the file to the Drive trash (recoverable there), after the same check as write. */
   async remove(project: ProjectRef, path: string, ifRevision: string): Promise<void> {
-    const { dir, name } = parsePath(path);
+    const { dir, name } = parsePath(path, this.folders);
     return this.retrying(project.id, async (op) => {
       await this.checkBook(project, op);
       const current = await this.locate(project, path, dir, name, op, false);

@@ -45,7 +45,7 @@ test('a section holds scenes (numbered 1.1.2) and a note page stays out of the n
   await expect(binder(page).getByRole('link', { name: 'Note page Dawn' })).toBeVisible();
   await expect(binder(page).getByText('6 words')).toBeVisible();
   await binder(page).getByRole('link', { name: 'Note page Dawn' }).click();
-  await expect(page.getByText('Note page · not part of the book.')).toBeVisible();
+  await expect(page.getByText('Not part of the book.')).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Note page text' })).toContainText('A b c.');
 
   // A new note page at the top level opens in the same editor.

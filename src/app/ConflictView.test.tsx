@@ -7,6 +7,7 @@ import { useProject } from './useProject';
 import { scheduleSave } from './autosave';
 import { serializeSceneFile, parseSceneFile } from '../project/sceneFile';
 import { parseBibleFile, serializeBibleFile } from '../project/bibleFile';
+import { parseNoteFile, serializeNoteFile } from '../notes/noteFile';
 import { linkProject } from '../sync/syncEngine';
 import { requestSync, startSync, useSyncStatus, whenSyncIdle } from '../sync/syncScheduler';
 import { setProviders } from '../storage/providers';
@@ -523,5 +524,71 @@ describe('conflict screen for story bible entries', () => {
       await screen.findByText('These scenes and story bible entries were changed on this device and on another. Nothing has been lost: choose which text to keep.'),
     ).toBeVisible();
     expect(within(screen.getByRole('article', { name: 'Low water' })).getByRole('button', { name: 'Keep both' })).toBeVisible();
+  });
+});
+
+describe('conflict screen for a note (Procrastinote)', () => {
+  const NOTE_ID = 'notenoteaaaa';
+  const notePathOf = (id: string) => `notes/${id}.md`;
+  const noteFile = serializeNoteFile({ id: NOTE_ID, kind: 'note', note: NOTE_ID, target: null, on: '', source: 'writer', at: '2026-12-06T14:32:00.000Z', text: 'Is this the same night?' });
+  const junk = 'Is this the same night?\nTyped in another app.';
+
+  async function noteConflict(): Promise<void> {
+    await store.writeRawFile(pid, notePathOf(NOTE_ID), noteFile);
+    await store.recordConflict(pid, notePathOf(NOTE_ID), junk, 'rev-n');
+  }
+  const looseTexts = async () =>
+    (await store.listNoteFiles(pid)).filter((f) => f.path !== notePathOf(NOTE_ID)).map((f) => parseNoteFile(f.path, f.text));
+
+  it('shows the title with the note’s first words, help and both texts as plain text, with only two choices and no fields', async () => {
+    await noteConflict();
+    openApp(`#/p/${pid}/conflicts`);
+    // Each note card is named by its note's first words (Task 3 M5).
+    const card = await screen.findByRole('article', { name: 'A note in Procrastinote: “Is this the same night?”' });
+    expect(within(card).getByRole('heading', { level: 2, name: 'A note in Procrastinote: “Is this the same night?”' })).toBeVisible();
+    expect(within(card).getByText('The version you do not keep is saved as a loose note, so nothing is lost.')).toBeVisible();
+    const here = within(card).getByRole('region', { name: 'This device' });
+    const there = within(card).getByRole('region', { name: 'Other device' });
+    // A version that reads as a note file shows the note's text, not its front matter (Task 3 M4).
+    expect(within(here).getByText((_, el) => el?.tagName === 'P' && el.textContent === 'Is this the same night?')).toBeVisible();
+    expect(within(here).queryByText(/kind: note/)).toBeNull();
+    expect(within(there).getByText((_, el) => el?.tagName === 'P' && el.textContent === junk)).toBeVisible();
+    expect(within(card).getAllByRole('button').map((b) => b.textContent)).toEqual(['Keep this device', 'Keep other device']);
+    expect(within(card).queryByRole('button', { name: 'Keep both' })).toBeNull();
+    expect(within(card).queryByRole('list', { name: 'Details that differ' })).toBeNull();
+    expect(screen.getByText('These notes were changed on this device and on another. Nothing has been lost: choose which text to keep.')).toBeVisible();
+  });
+
+  it('“Keep this device” keeps the note and saves the other version as a loose note, nothing in the trash', async () => {
+    await noteConflict();
+    openApp(`#/p/${pid}/conflicts`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Keep this device' }));
+    expect(await screen.findByText('Kept the version from this device. The other version is now a loose note in Procrastinote.')).toBeVisible();
+    expect(await store.listConflicts(pid)).toEqual([]);
+    expect((await store.listFiles(pid)).find((f) => f.path === notePathOf(NOTE_ID))!.text).toBe(noteFile);
+    expect((await looseTexts()).map((e) => [e?.kind, e?.target, e?.text])).toEqual([['note', null, junk]]);
+    expect((await store.listFiles(pid)).filter((f) => f.path.startsWith('trash/'))).toEqual([]);
+  });
+
+  it('“Keep other device” keeps that text and saves this device’s version as a loose note', async () => {
+    await noteConflict();
+    openApp(`#/p/${pid}/conflicts`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Keep other device' }));
+    expect(
+      await screen.findByText('Kept the version from the other device. The other version is now a loose note in Procrastinote.'),
+    ).toBeVisible();
+    expect((await store.listFiles(pid)).find((f) => f.path === notePathOf(NOTE_ID))!.text).toBe(junk);
+    // The loose note holds the note's text, not the file's front matter (Task 3 M4).
+    expect((await looseTexts()).map((e) => [e?.target, e?.text])).toEqual([[null, 'Is this the same night?']]);
+    expect((await store.listFiles(pid)).filter((f) => f.path.startsWith('trash/'))).toEqual([]);
+  });
+
+  it('with a scene and a note, the lead names both, and the scene still offers “Keep both”', async () => {
+    await noteConflict();
+    await conflict('Other words.');
+    openApp(`#/p/${pid}/conflicts`);
+    expect(await screen.findByText('These scenes and notes were changed on this device and on another. Nothing has been lost: choose which text to keep.')).toBeVisible();
+    expect(within(screen.getByRole('article', { name: 'Low water' })).getByRole('button', { name: 'Keep both' })).toBeVisible();
+    expect(within(screen.getByRole('article', { name: /^A note in Procrastinote/ })).queryByRole('button', { name: 'Keep both' })).toBeNull();
   });
 });

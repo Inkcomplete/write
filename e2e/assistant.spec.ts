@@ -225,7 +225,7 @@ test('a passkey (virtual authenticator with PRF): add it, forget the key, reload
 async function linkToDrive(page: Page) {
   await page.getByRole('link', { name: 'Storage' }).click();
   await page.getByRole('button', { name: 'Use Google Drive' }).click();
-  await expect(page.getByRole('status')).toHaveText('This book is now saved to Google Drive.');
+  await expect(page.getByTestId('storage-status')).toHaveText('This book is now saved to Google Drive.');
   await page.goBack();
   await expect(page.getByRole('navigation', { name: 'Binder' })).toBeVisible();
 }

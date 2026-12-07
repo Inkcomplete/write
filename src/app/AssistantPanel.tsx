@@ -22,6 +22,7 @@ import { TIMINGS } from '../assistant/defaults';
 import { useHardwareKeyboard } from '../editor/keyboard';
 import {
   CHANGED_TEXT,
+  announce,
   getContinueActions,
   getFixActions,
   getNotesActions,
@@ -32,6 +33,19 @@ import {
   type NoteItem,
 } from '../assistant/assistantStore';
 import { NOTE_CHANGED_TEXT, NOTE_KIND_LABEL } from '../assistant/notes';
+import { useNotes } from '../notes/useNotes';
+import { clipQuote, onText } from '../notes/place';
+import type { NoteTarget } from '../notes/types';
+import { bookShapeNow } from './bookShape';
+import { announceNote, NOTE_SAVE_FAILED } from './NoteLive';
+
+/** Said on one of Claude's notes once it is kept as one of the writer's notes (and announced). */
+export const KEPT_TEXT = 'Kept as a note in Procrastinote.';
+
+/** The text of the writer's note made from one of Claude's notes (plan D20). */
+export function keptNoteText(n: Pick<NoteItem, 'note' | 'suggestion'>): string {
+  return n.suggestion ? `${n.note}\nSuggested change: replace “${n.suggestion.find}” with “${n.suggestion.replace}”.` : n.note;
+}
 
 /** Announced when the assistant can work again after being idle. */
 const BACK_ON = 'The assistant is back on.';
@@ -287,6 +301,8 @@ export function NotesSection({
   onDismiss,
   onShow,
   onCheckNow,
+  onKeep,
+  keepFailed,
 }: {
   notes: NoteItem[];
   notice?: string | null;
@@ -297,9 +313,15 @@ export function NotesSection({
   onDismiss(id: string): void;
   onShow(id: string): void;
   onCheckNow(): void;
+  /** "Keep as a note": makes the note one of the writer's own (post-its); absent = not offered. */
+  onKeep?(id: string): void;
+  /** The note whose keep failed, said beside it (final review I3). */
+  keepFailed?: string | null;
 }) {
   const list = useRef<HTMLUListElement>(null);
   const empty = useRef<HTMLParagraphElement>(null);
+  /** The note whose Keep as a note was pressed here, so its kept line takes focus. */
+  const keptFocus = useRef<string | null>(null);
   const after = (index: number, act: () => void) => {
     act();
     setTimeout(() => {
@@ -309,7 +331,7 @@ export function NotesSection({
     }, 0);
   };
   return (
-    <Section title="Notes" empty="No notes on this scene yet.">
+    <Section title="Claude’s notes" empty="No notes on this scene yet.">
       {canCheck && (
         <div className="notes-check">
           <button type="button" aria-disabled={running || undefined} onClick={() => !running && onCheckNow()}>
@@ -368,7 +390,35 @@ export function NotesSection({
                 <button type="button" aria-label={`Dismiss note ${n.number}`} onClick={() => after(i, () => onDismiss(n.id))}>
                   Dismiss
                 </button>
+                {onKeep && !n.kept && (
+                  <button
+                    type="button"
+                    aria-label={`Keep as a note: ${clipQuote(n.note, 40)}`}
+                    onClick={() => {
+                      keptFocus.current = n.id;
+                      onKeep(n.id);
+                    }}
+                  >
+                    Keep as a note
+                  </button>
+                )}
               </span>
+              {n.kept && (
+                <p
+                  className="note-kept muted"
+                  tabIndex={-1}
+                  ref={(el) => {
+                    // The button is gone once kept: focus goes to the line that says so (Task 10 M3).
+                    if (el && keptFocus.current === n.id) {
+                      keptFocus.current = null;
+                      el.focus();
+                    }
+                  }}
+                >
+                  {KEPT_TEXT}
+                </p>
+              )}
+              {!n.kept && keepFailed === n.id && <p className="error">{NOTE_SAVE_FAILED}</p>}
             </li>
           ))}
         </ul>
@@ -376,6 +426,39 @@ export function NotesSection({
     </Section>
   );
 }
+
+/**
+ * "Keep as a note" (plan D20, F39): one new note event on the same words (the whole scene when
+ * they are no longer marked in the text), from Claude, with author `Claude` whatever name the
+ * writer gave their notes. Writes only under notes/.
+ */
+async function keepAsNote(projectId: string, sceneId: string, item: NoteItem | undefined): Promise<boolean | undefined> {
+  const notes = useNotes.getState();
+  if (!item || item.kept || keeping.has(item.id) || notes.projectId !== projectId) return undefined;
+  // Taken before the write, so a second click while it is written keeps nothing more (Task 10 review I1).
+  keeping.add(item.id);
+  try {
+    const actions = getNotesActions(sceneId);
+    const anchor = actions?.anchorOf(item.id) ?? null;
+    const target: NoteTarget = anchor ? { kind: 'scene', id: sceneId, anchor } : { kind: 'scene', id: sceneId };
+    try {
+      await notes.add({ target, on: onText(target, bookShapeNow()), text: keptNoteText(item), source: 'claude', author: 'Claude' });
+    } catch (e) {
+      // Nothing was written (the book closed, or storage failed): the button stays, to try again.
+      console.error(e);
+      announceNote(NOTE_SAVE_FAILED);
+      return false;
+    }
+    actions?.markKept(item.id);
+    announce(KEPT_TEXT);
+    return true;
+  } finally {
+    keeping.delete(item.id);
+  }
+}
+
+/** Claude's notes being kept right now. */
+const keeping = new Set<string>();
 
 const MAY_SUGGEST: ReadonlySet<AssistantStatus> = new Set(['ok', 'overloaded', 'rate-limit']);
 
@@ -395,6 +478,7 @@ export default function AssistantPanel({
   /** Before "Show in text": make the text visible (small screens), without moving focus. */
   onShowText?: () => void;
 }) {
+  const [keepFailed, setKeepFailed] = useState<string | null>(null);
   const status = useAssistantStatus();
   const settings = useSettings();
   const keyboard = useHardwareKeyboard();
@@ -477,6 +561,13 @@ export default function AssistantPanel({
           setTimeout(() => getNotesActions(sceneId)?.show(id), 0);
         }}
         onCheckNow={() => sceneId && getNotesActions(sceneId)?.checkNow()}
+        onKeep={(id) => {
+          if (!sceneId) return;
+          void keepAsNote(projectId, sceneId, notes.notes.find((n) => n.id === id)).then((ok) => {
+            if (ok !== undefined) setKeepFailed(ok ? null : id);
+          });
+        }}
+        keepFailed={keepFailed}
       />
       {/* One conversation per book: a different book starts afresh. */}
       <AskSection key={projectId} projectId={projectId} sceneId={sceneId} />

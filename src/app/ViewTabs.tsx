@@ -8,9 +8,13 @@ const tabs = (kind: ProjectKind): { view: BookView; label: ReactNode }[] => [
   { view: 'write', label: kind === 'screenplay' ? 'Script' : 'Write' },
   { view: 'corkboard', label: <ModuleName module="corkboard" /> },
   { view: 'plot', label: <ModuleName module="plot" /> },
+  { view: 'notes', label: <ModuleName module="notes" /> },
 ];
 
-/** Write (Script in a screenplay), Make a Scene (corkboard) and Plotris (plot grid): the views of one open book. */
+/**
+ * Write (Script in a screenplay), Make a Scene (corkboard), Plotris (plot grid) and Procrastinote (notes):
+ * the views of one open book.
+ */
 export default function ViewTabs({ projectId, view, kind = 'novel' }: { projectId: string; view: BookView; kind?: ProjectKind }) {
   return (
     <nav aria-label="Views" className="view-tabs">

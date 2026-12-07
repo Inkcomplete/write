@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { bookHref, parseHash, rememberBookTarget, writeHref } from './router';
+import {
+  bookHref,
+  notesFilters,
+  notesHref,
+  noteTargetHref,
+  parseHash,
+  parseTargetParam,
+  rememberBookTarget,
+  targetParam,
+  writeHref,
+  type NotesFilters,
+} from './router';
+import type { Note } from '../notes/fold';
 
 const book = (view: string, sceneId: string | null = null, bibleId: string | null = null) => ({
   name: 'book',
@@ -7,7 +19,12 @@ const book = (view: string, sceneId: string | null = null, bibleId: string | nul
   view,
   sceneId,
   bibleId,
+  query: expect.any(URLSearchParams),
 });
+const queryOf = (hash: string) => {
+  const r = parseHash(hash);
+  return r.name === 'book' ? r.query.toString() : null;
+};
 
 describe('parseHash', () => {
   it('reads the five book shapes', () => {
@@ -16,10 +33,28 @@ describe('parseHash', () => {
     expect(parseHash('#/p/x/b/e1')).toEqual(book('write', null, 'e1'));
     expect(parseHash('#/p/x/corkboard')).toEqual(book('corkboard'));
     expect(parseHash('#/p/x/plot/')).toEqual(book('plot'));
+    expect(parseHash('#/p/x/notes')).toEqual(book('notes'));
+    expect(parseHash('#/p/x/notes/')).toEqual(book('notes'));
+    // With no query, the query is empty.
+    for (const h of ['#/p/x', '#/p/x/s/a1', '#/p/x/b/e1', '#/p/x/corkboard', '#/p/x/plot', '#/p/x/notes']) expect(queryOf(h)).toBe('');
+  });
+  it('splits the query off before reading the path (F11)', () => {
+    expect(parseHash('#/p/x/s/abc?note=y')).toEqual(book('write', 'abc'));
+    expect(queryOf('#/p/x/s/abc?note=y')).toBe('note=y');
+    expect(parseHash('#/p/x/b/e1?note=n1')).toEqual(book('write', null, 'e1'));
+    expect(parseHash('#/p/x/notes?show=trash')).toEqual(book('notes'));
+    expect(parseHash('#/p/x?a=1')).toEqual(book('write'));
+    expect(parseHash('#/p/x/corkboard?')).toEqual(book('corkboard'));
+    // Other screens ignore a query.
+    expect(parseHash('#/p/x/conflicts?x=1')).toEqual({ name: 'conflicts', projectId: 'x' });
+    expect(parseHash('#/settings?x=1')).toEqual({ name: 'settings', projectId: null });
+    expect(parseHash('#/?x=1')).toEqual({ name: 'list' });
   });
   it('sends junk to the list', () => {
     expect(parseHash('#/p/x/unknown')).toEqual({ name: 'list' });
     expect(parseHash('#/p/x/corkboard/extra')).toEqual({ name: 'list' });
+    expect(parseHash('#/p/x/notes/extra')).toEqual({ name: 'list' });
+    expect(parseHash('')).toEqual({ name: 'list' });
   });
   it('keeps the other screens', () => {
     expect(parseHash('#/p/x/conflicts')).toEqual({ name: 'conflicts', projectId: 'x' });
@@ -39,6 +74,7 @@ describe('bookHref', () => {
       ['#/p/x/b/e1', [{ bibleId: 'e1' }]],
       ['#/p/x/corkboard', [{ view: 'corkboard' }]],
       ['#/p/x/plot', [{ view: 'plot' }]],
+      ['#/p/x/notes', [{ view: 'notes' }]],
     ] as const) {
       expect(bookHref('x', ...(args as [never]))).toBe(href);
       const r = parseHash(href);
@@ -56,5 +92,94 @@ describe('writeHref', () => {
     expect(writeHref('w')).toBe('#/p/w/b/e2');
     rememberBookTarget('w', { sceneId: null, bibleId: null });
     expect(writeHref('w')).toBe('#/p/w');
+  });
+});
+
+const ALL: NotesFilters = { show: 'open', on: 'any', label: null, q: '', target: null };
+
+describe('notesHref and notesFilters', () => {
+  it('with no filters is the plain notes route', () => {
+    expect(notesHref('x')).toBe('#/p/x/notes');
+    expect(notesHref('x', ALL)).toBe('#/p/x/notes');
+    expect(notesFilters(new URLSearchParams())).toEqual(ALL);
+  });
+
+  it('round trips every filter', () => {
+    const shows = ['open', 'resolved', 'trash', 'all'] as const;
+    const ons = ['any', 'scenes', 'folders', 'bible', 'plot', 'loose', 'pages', 'detached'] as const;
+    for (const show of shows)
+      for (const on of ons) {
+        const f: NotesFilters = { show, on, label: 'l1', q: 'lighthouse', target: 'scene:a1' };
+        const href = notesHref('x', f);
+        const r = parseHash(href);
+        expect(r).toMatchObject({ name: 'book', projectId: 'x', view: 'notes' });
+        expect(r.name === 'book' && notesFilters(r.query)).toEqual(f);
+      }
+  });
+
+  it('writes the filters in a fixed order and leaves defaults out', () => {
+    expect(notesHref('x', { show: 'trash', on: 'pages', label: 'l1', q: 'a b', target: 'entry:e1' })).toBe(
+      '#/p/x/notes?show=trash&on=pages&label=l1&q=a+b&target=entry%3Ae1',
+    );
+    expect(notesHref('x', { on: 'pages' })).toBe('#/p/x/notes?on=pages');
+  });
+
+  it('keeps odd characters in the search', () => {
+    for (const q of ['a&b=c', '?#/%', 'café “quoted” ’', '  spaces  ', '+plus+', 'emoji 🙂', 'line\nbreak', 'é e']) {
+      const r = parseHash(notesHref('x', { q }));
+      expect(r.name === 'book' && r.view).toBe('notes');
+      expect(r.name === 'book' && notesFilters(r.query).q).toBe(q);
+    }
+  });
+
+  it('reads unknown values as the defaults', () => {
+    expect(notesFilters(new URLSearchParams('show=nope&on=nope&label=&target='))).toEqual(ALL);
+    expect(notesFilters(new URLSearchParams('target=nocolon'))).toEqual(ALL);
+  });
+});
+
+describe('the target filter', () => {
+  it('splits on the first colon only (F41)', () => {
+    expect(parseTargetParam('scene:a1')).toEqual({ kind: 'scene', id: 'a1' });
+    expect(parseTargetParam('cell:s1:p1')).toEqual({ kind: 'cell', id: 's1:p1' });
+    expect(parseTargetParam('nope:a1')).toBeNull();
+    expect(parseTargetParam('scene:')).toBeNull();
+    expect(parseTargetParam('scene')).toBeNull();
+  });
+  it('is made from a note target', () => {
+    expect(targetParam({ kind: 'scene', id: 'a1', anchor: { quote: 'q', prefix: '', suffix: '', start: 0 } })).toBe('scene:a1');
+    expect(targetParam({ kind: 'folder', id: 'f1' })).toBe('folder:f1');
+    expect(targetParam({ kind: 'entry', id: 'e1' })).toBe('entry:e1');
+    expect(targetParam({ kind: 'plotline', id: 'p1' })).toBe('plotline:p1');
+    expect(targetParam({ kind: 'cell', scene: 's1', line: 'p1' })).toBe('cell:s1:p1');
+    const r = parseHash(notesHref('x', { target: targetParam({ kind: 'cell', scene: 's1', line: 'p1' }) }));
+    expect(r.name === 'book' && notesFilters(r.query).target).toBe('cell:s1:p1');
+  });
+});
+
+describe('noteTargetHref', () => {
+  const note = (target: Note['target']) => ({ id: 'n1', target }) as Note;
+  it('goes to the words of a scene or entry note', () => {
+    expect(noteTargetHref('x', note({ kind: 'scene', id: 'a1' }))).toBe('#/p/x/s/a1?note=n1');
+    expect(noteTargetHref('x', note({ kind: 'entry', id: 'e1' }))).toBe('#/p/x/b/e1?note=n1');
+    const r = parseHash('#/p/x/s/a1?note=n1');
+    expect(r).toEqual(book('write', 'a1'));
+    expect(r.name === 'book' && r.query.get('note')).toBe('n1');
+  });
+  it('goes to a chapter or section’s row in the binder (Task 8)', () => {
+    expect(noteTargetHref('x', note({ kind: 'folder', id: 'f1' }))).toBe('#/p/x?row=f1');
+    const r = parseHash('#/p/x?row=f1');
+    expect(r).toEqual(book('write'));
+    expect(r.name === 'book' && r.query.get('row')).toBe('f1');
+  });
+  it('goes to a plot grid cell or a plot line (Task 9)', () => {
+    expect(noteTargetHref('x', note({ kind: 'cell', scene: 's1', line: 'p1' }))).toBe('#/p/x/plot?cell=s1%3Ap1');
+    expect(noteTargetHref('x', note({ kind: 'plotline', id: 'p1' }))).toBe('#/p/x/plot?line=p1');
+    const r = parseHash('#/p/x/plot?cell=s1%3Ap1');
+    expect(r).toEqual(book('plot'));
+    expect(r.name === 'book' && r.query.get('cell')).toBe('s1:p1');
+  });
+  it('has no place for a loose note', () => {
+    expect(noteTargetHref('x', note(null))).toBeNull();
   });
 });

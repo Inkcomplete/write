@@ -15,6 +15,10 @@ import { createFakeDirectory } from '../storage/testing/fakeDirectory';
 import { fakeDrive } from '../storage/testing/fakeDrive';
 import { fakeGraph } from '../storage/testing/fakeGraph';
 import { AlreadyHereError, clashesOf, linkProject, openRemoteProject, syncOnce } from './syncEngine';
+import { foldNotes } from '../notes/fold';
+import { parseNoteFile } from '../notes/noteFile';
+import { POSTIT_COLOURS, type NoteEvent, type NoteTarget } from '../notes/types';
+import { isNotePath } from '../project/paths';
 
 /** Settles a conflict as the writer would, after being shown its current versions. */
 async function resolve(store: ProjectStore, projectId: string, path: string, choice: 'local' | 'remote' | 'both') {
@@ -1815,10 +1819,52 @@ async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel')
     }
   };
 
+  /**
+   * Notes (step 5b): events written on either device from their own generator, so the book's
+   * random run above is drawn as before. Every note, reply and edit text written is remembered.
+   */
+  const nrand = prng(seed + 1_000_003);
+  const npick = <T,>(list: T[]): T => list[Math.floor(nrand() * list.length)]!;
+  const noteTexts = new Set<string>();
+  let noteUid = 0;
+  let lastAt = '';
+  const noteOp = async (d: Device) => {
+    const eventId = `n${seed.toString(36).padStart(4, '0')}${(noteUid++).toString(36).padStart(7, '0')}`;
+    // Now, or now and then the same instant as the last event (ties are settled by id).
+    const at = lastAt && nrand() < 0.15 ? lastAt : new Date(Date.now() + noteUid).toISOString();
+    lastAt = at;
+    const base = { id: eventId, source: 'writer' as const, at, text: '' };
+    const have = new Set((await d.store.listFiles(id)).map((f) => f.path));
+    const scenes = (await binderScenes(d, id)).filter((sc) => have.has(scenePath(sc)));
+    const target = (): NoteTarget | null => (scenes.length && nrand() < 0.7 ? { kind: 'scene', id: npick(scenes) } : null);
+    const notes = foldNotes((await d.store.listNoteFiles(id)).flatMap((f) => parseNoteFile(f.path, f.text) ?? [])).filter((x) => !x.missingNote);
+    const p = nrand();
+    let event: NoteEvent;
+    if (p < 0.25 || !notes.length) {
+      event = { ...base, kind: 'note', note: eventId, target: target(), on: '', text: `NOTE${seed}_${eventId}_${name(d)}` };
+    } else {
+      const note = npick(notes);
+      if (p < 0.4) event = { ...base, kind: 'reply', note: note.id, text: `REPLY${seed}_${eventId}_${name(d)}` };
+      else if (p < 0.55) {
+        const reply = note.replies.length && nrand() < 0.3 ? npick(note.replies) : null;
+        const leaves = reply ? reply.leaves : note.leaves;
+        event = { ...base, kind: 'edit', note: note.id, ...(reply ? { about: reply.id } : {}), base: leaves, text: `EDIT${seed}_${eventId}_${name(d)}` };
+      } else if (p < 0.65) event = { ...base, kind: note.status === 'open' ? 'resolve' : 'reopen', note: note.id };
+      else if (p < 0.75) event = { ...base, kind: note.trashed ? 'restore' : 'trash', note: note.id };
+      else if (p < 0.9) event = { ...base, kind: 'attach', note: note.id, target: target(), on: '' };
+      else event = { ...base, kind: 'colour', note: note.id, colour: npick([...POSTIT_COLOURS]) };
+    }
+    await d.store.addNoteEvent(id, event);
+    if (event.text) noteTexts.add(event.text);
+    log.push(`${name(d)} note ${event.kind} ${event.note} ${event.id}`);
+  };
+
   for (let round = 0; round < 12; round++) {
     for (const d of [A, B]) {
       const ops = Math.floor(rand() * 3);
       for (let i = 0; i < ops; i++) await randomOp(d);
+      const notes = Math.floor(nrand() * 3);
+      for (let i = 0; i < notes; i++) await noteOp(d);
     }
     if (rand() < 0.25) {
       // Both devices mark the same scene before they sync (ruling 10A-1: merged, never a conflict).
@@ -1953,6 +1999,15 @@ async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel')
   const a = key(await A.store.listFiles(id));
   if (key(await B.store.listFiles(id)) !== a) return fail('A and B differ');
   if (key([...remoteFiles()].map(([path, f]) => ({ path, text: f.text }))) !== a) return fail('A and remote differ');
+  // Notes: the same note files on both devices, folded alike, and every text written is in some event file.
+  const noteFilesOf = async (d: Device) => (await d.store.listNoteFiles(id)).sort((x, y) => x.path.localeCompare(y.path));
+  const [notesA, notesB] = [await noteFilesOf(A), await noteFilesOf(B)];
+  if (JSON.stringify(notesA.map((f) => f.path)) !== JSON.stringify(notesB.map((f) => f.path))) return fail('A and B hold different note files');
+  const fold = (files: { path: string; text: string }[]) => JSON.stringify(foldNotes(files.flatMap((f) => parseNoteFile(f.path, f.text) ?? [])));
+  if (fold(notesA) !== fold(notesB)) return fail('A and B fold their notes differently');
+  const eventTexts = new Set(notesA.flatMap((f) => parseNoteFile(f.path, f.text)?.text ?? []));
+  for (const t of noteTexts) if (!eventTexts.has(t)) return fail(`note text lost: ${t}`);
+  if (notesA.some((f) => !isNotePath(f.path) || parseNoteFile(f.path, f.text) === null)) return fail('an unreadable note file');
   const kept = (await A.store.listFiles(id)).filter((f) => /^(manuscript|bible|trash)\//.test(f.path)).map((f) => f.text).join('\n');
   for (const t of live) if (!kept.includes(t)) return fail(`text lost: ${t}`);
   // The plot grid. Every note still live is in its cell, also for a scene in no binder and no file

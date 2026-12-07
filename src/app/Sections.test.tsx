@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addScene, findEditor, freshStore, openApp, typeAtEnd } from './testing';
-import { bookHref } from './router';
+import { bookHref, notesHref } from './router';
 import { flushPendingSave } from './autosave';
 import { act } from '@testing-library/react';
 import { moveNode } from '../project/binder';
@@ -159,10 +159,10 @@ describe('note pages in the binder', () => {
     await openBook(bookHref(pid, s1));
     const { editor } = await findEditor();
     typeAtEnd(editor, ' Then it stopped.');
-    expect(screen.queryByRole('heading', { name: 'Procrastinote note page' })).toBeNull(); // a scene's card
+    expect(screen.queryByRole('heading', { name: 'Note page' })).toBeNull(); // a scene's card
     const user = await openMenu('Low water');
     await user.click(binder().getByRole('button', { name: 'Turn into a note page' }));
-    expect(await screen.findByText('Note page · not part of the book.')).toBeVisible();
+    expect(await screen.findByText('Not part of the book.')).toBeVisible();
     const again = await findEditor('Note page text');
     typeAtEnd(again.editor, ' Quiet.');
     await act(() => flushPendingSave());
@@ -176,14 +176,18 @@ describe('note pages in the binder', () => {
     await openBook(bookHref(pid, note));
     await findEditor('Note page text');
     const card = within(screen.getByRole('complementary', { name: 'Inspector' }));
-    // Procrastinote names the module; the plain word is quieter and in the accessible name.
-    const heading = card.getByRole('heading', { name: 'Procrastinote note page' });
-    expect(heading).toHaveTextContent('Procrastinote · note page');
-    const dry = card.getByText('Feels like work. Isn’t writing.');
-    const plain = card.getByText('Note page · not part of the book.');
+    // D14: the card names one page plainly; Procrastinote names the notes page it is listed on.
+    const heading = card.getByRole('heading', { name: 'Note page' });
+    expect(heading).toHaveTextContent(/^Note page$/);
+    const plain = card.getByText('Not part of the book.');
     expect(plain).toBeVisible();
-    expect(heading.nextElementSibling).toBe(dry);
-    expect(dry.nextElementSibling).toBe(plain);
+    expect(heading.nextElementSibling).toBe(plain);
+    const listed = card.getByRole('link', { name: 'Listed in Procrastinote notes' });
+    expect(listed).toHaveTextContent('Listed in Procrastinote · notes');
+    expect(listed).toHaveAttribute('href', notesHref(pid, { on: 'pages' }));
+    expect(plain.nextElementSibling).toBe(listed);
+    // The dry line moved to the Procrastinote page.
+    expect(card.queryByText('Feels like work. Isn’t writing.')).toBeNull();
     expect(card.queryByLabelText('Status')).toBeNull();
     expect(card.queryByRole('checkbox', { name: 'Complete' })).toBeNull();
     expect(card.getByLabelText('Note title')).toHaveValue('Plot ideas');

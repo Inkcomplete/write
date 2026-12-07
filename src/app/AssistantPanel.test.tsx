@@ -354,11 +354,11 @@ describe('assistant panel sections', () => {
   it('has Fixes, Notes and Ask Claude sections, each with an empty state', async () => {
     await unlockedKey();
     await openAssistant();
-    for (const name of ['Fixes', 'Notes', 'Ask Claude']) {
+    for (const name of ['Fixes', 'Claude’s notes', 'Ask Claude']) {
       expect(panel().getByRole('region', { name })).toBeVisible();
     }
     expect(within(panel().getByRole('region', { name: 'Fixes' })).getByText('No fixes in this scene yet.')).toBeVisible();
-    expect(within(panel().getByRole('region', { name: 'Notes' })).getByText('No notes on this scene yet.')).toBeVisible();
+    expect(within(panel().getByRole('region', { name: 'Claude’s notes' })).getByText('No notes on this scene yet.')).toBeVisible();
     expect(
       within(panel().getByRole('region', { name: 'Ask Claude' })).getByText('Your questions and Claude’s answers will appear here.'),
     ).toBeVisible();

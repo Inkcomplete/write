@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askFailureText, askParts, bookConfirmText, bookRecountText, groupFindings, type Turn } from './ask';
+import { askFailureText, askParts, bookConfirmText, bookRecountText, groupFindings, notesFittedText, wordsSentText, type Turn } from './ask';
 
 const turn = (id: number, state: Turn['state']): Turn => ({ id, question: `Q${id}`, answer: `A${id}`, state, words: 1, sceneTitle: `S${id}` });
 
@@ -17,6 +17,41 @@ describe('askParts', () => {
     // S; twice the 9-word label, the question and its answer; SCENE; The writer’s question; Why?
     expect(parts.words).toBe(1 + 2 * (9 + 1 + 1) + 1 + 3 + 1);
     expect(context.stable).toEqual(['S']);
+  });
+
+  it('without notes (or with none) the parts are byte-identical to a question without the fourth argument', () => {
+    const context = { stable: ['S'], scene: 'SCENE' };
+    const turns = [turn(1, 'done')];
+    const before = askParts(context, turns, 'Why?');
+    expect(askParts(context, turns, 'Why?', undefined)).toEqual(before);
+    expect(askParts(context, turns, 'Why?', '')).toEqual(before);
+  });
+
+  it('notes go after the scene and before the question; history and the stable part are untouched', () => {
+    const context = { stable: ['S'], scene: 'SCENE' };
+    const turns = [turn(1, 'done')];
+    const plain = askParts(context, turns, 'Why?');
+    const parts = askParts(context, turns, 'Why?', '# Notes the writer left on this scene\n- On the whole scene: Hm.');
+    expect(parts.volatile).toBe('SCENE\n\n# Notes the writer left on this scene\n- On the whole scene: Hm.\n\n# The writer’s question\nWhy?');
+    expect(parts.history).toEqual(plain.history);
+    expect(context.stable).toEqual(['S']);
+    expect(parts.words).toBeGreaterThan(plain.words);
+  });
+
+  it('earlier turns that carried notes are resent as their question and answer only', () => {
+    const earlier: Turn = { ...turn(1, 'done'), notes: { sent: 2, total: 2 } };
+    expect(askParts({ stable: [], scene: 'X' }, [earlier], 'Q').history).toEqual(askParts({ stable: [], scene: 'X' }, [turn(1, 'done')], 'Q').history);
+  });
+});
+
+describe('the turn’s words', () => {
+  it('says how many notes went, and when some did not fit', () => {
+    expect(wordsSentText(1203)).toBe('About 1,203 words sent with this question.');
+    expect(wordsSentText(1203, 0)).toBe('About 1,203 words sent with this question.');
+    expect(wordsSentText(80, 1)).toBe('About 80 words sent with this question, with 1 note.');
+    expect(wordsSentText(80, 3)).toBe('About 80 words sent with this question, with 3 notes.');
+    expect(notesFittedText(2, 5)).toBe('2 of 5 notes fitted; the rest were not sent.');
+    expect(notesFittedText(0, 1)).toBe('0 of 1 note fitted; the rest were not sent.');
   });
 });
 

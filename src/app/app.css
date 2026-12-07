@@ -49,6 +49,23 @@
   --label-violet-fg: #55308a;
   --label-grey-bg: #e6eaeb;
   --label-grey-fg: #3b464b;
+  /* Post-it notes (plan D16): a paper, its text and its edge per colour; every text pair is at least 4.5:1 (postitColours.test.ts). */
+  --postit-yellow-bg: #fff4b8;
+  --postit-yellow-fg: #3d3300;
+  --postit-yellow-edge: #e3cf66;
+  --postit-green-bg: #dff3d8;
+  --postit-green-fg: #1f4a12;
+  --postit-green-edge: #a9d39a;
+  --postit-blue-bg: #dde8fa;
+  --postit-blue-fg: #1d4580;
+  --postit-blue-edge: #a8bfe6;
+  --postit-pink-bg: #fbe1ec;
+  --postit-pink-fg: #7a1f47;
+  --postit-pink-edge: #e8a9c3;
+  /* Words a note is on: a background and an underline, never colour alone (preflight F9, F46). */
+  --postit-mark-bg: #fff1a8;
+  --postit-mark-underline: #8a6d00;
+  --postit-mark-active-bg: #ffe066;
 
   /* Type */
   --sans: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -121,6 +138,21 @@
     --label-violet-fg: #d4bff5;
     --label-grey-bg: #2a3336;
     --label-grey-fg: #c9d2d4;
+    --postit-yellow-bg: #3d3714;
+    --postit-yellow-fg: #f6e8a6;
+    --postit-yellow-edge: #6b6024;
+    --postit-green-bg: #1e3a1c;
+    --postit-green-fg: #cdeec2;
+    --postit-green-edge: #3c6a37;
+    --postit-blue-bg: #1c2c4a;
+    --postit-blue-fg: #cfe0fb;
+    --postit-blue-edge: #3b5487;
+    --postit-pink-bg: #3f1d2c;
+    --postit-pink-fg: #f8cfe0;
+    --postit-pink-edge: #74405a;
+    --postit-mark-bg: #4a4116;
+    --postit-mark-underline: #e8cf5a;
+    --postit-mark-active-bg: #6b5c14;
   }
 }
 
@@ -415,8 +447,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 .cork-title { font-weight: 600; font-size: var(--text-lg); line-height: 1.3; overflow-wrap: anywhere; }
 .cork-synopsis { font-size: var(--text-md); color: var(--fg-soft); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 .cork-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: var(--text-sm); color: var(--muted); margin-top: auto; }
-.cork-card-actions { display: flex; align-items: center; gap: 8px; }
+.cork-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .cork-handle { min-width: var(--control); padding: 0; cursor: grab; touch-action: none; }
+.cork-note-add { min-width: var(--control); padding: 0; }
 .cork-menu { position: absolute; right: 8px; bottom: 8px; transform: translateY(100%); display: flex; flex-direction: column; gap: 4px; min-width: 180px; max-width: calc(100vw - 48px); padding: 6px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-pop); }
 .cork-menu button { justify-content: flex-start; white-space: normal; text-align: left; }
 @media (max-width: 760px) {
@@ -696,6 +729,8 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .ask-notice, .ask-reason { margin: 0; overflow-wrap: anywhere; }
 .ask-form { display: flex; flex-direction: column; gap: 6px; }
 .ask-label { font-weight: 600; }
+.ask-notes { display: flex; flex-direction: column; gap: 2px; }
+.ask-notes-row { display: flex; align-items: center; gap: 8px; }
 .ask-field { resize: vertical; min-height: calc(3lh + 22px); }
 .ask-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .ask-book { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
@@ -740,7 +775,7 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
   .view-tabs { flex-basis: 100%; order: 1; align-self: auto; }
   .topbar-actions { order: 2; }
   .view-tabs a { flex: 1 1 0; justify-content: center; padding: 0 6px; text-align: center; }
-  /* Three tabs share a phone's width: the plain word leaves the view, not the accessible name. */
+  /* Four tabs share a phone's width: the plain word leaves the view, not the accessible name. */
   .view-tabs .module-plain { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   .topbar-status, .topbar-status-action { margin-left: auto; }
 
@@ -795,6 +830,7 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .conflict-side h3 { font-size: var(--text-md); font-weight: 600; }
 .conflict-text { display: flex; flex-direction: column; gap: 10px; font-family: var(--serif); font-size: var(--text-xl); line-height: 1.6; max-height: 24rem; overflow: auto; }
 .conflict-text.script { font-family: var(--script); font-size: var(--text-md); line-height: 1.5; }
+.conflict-text.plain { font-family: var(--sans); font-size: var(--text-md); line-height: 1.5; }
 .conflict-text p { overflow-wrap: anywhere; white-space: pre-wrap; padding-left: 10px; border-left: 4px solid transparent; }
 /* A changed paragraph has a thick bar and a tint (and a "Changed" label for screen readers), so colour is never the only cue. */
 .conflict-text p.changed { border-left-color: var(--accent); background: var(--accent-soft); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
@@ -880,6 +916,35 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
   .setting-options { flex-direction: column; align-self: stretch; }
 }
 
+/* ---------- Procrastinote (notes) ---------- */
+.procrastinote { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 1280px; margin: 0 auto; min-width: 0; }
+.procrastinote-head { display: flex; flex-direction: column; gap: 4px; }
+.procrastinote-head h2 { overflow-wrap: anywhere; }
+.procrastinote-summary, .procrastinote-unreadable, .procrastinote-target { margin: 0; color: var(--fg-soft); overflow-wrap: anywhere; }
+.procrastinote-tools { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
+.procrastinote-filter { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: var(--text-sm); font-weight: 600; }
+.procrastinote-filter select, .procrastinote-filter input { font-weight: normal; min-width: 0; }
+.procrastinote-search { flex: 1 1 200px; }
+.procrastinote-target button { margin-left: 4px; }
+.procrastinote-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.procrastinote-empty p { margin: 0; }
+.procrastinote-group { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.procrastinote-group h3, .procrastinote-group h4 { margin: 8px 0 0; overflow-wrap: anywhere; }
+.procrastinote-group h3 { font-size: var(--text-lg); }
+.procrastinote-group h4 { font-size: var(--text-md); }
+/* The post-its in columns at least 220 px wide: one column on a phone. A long note (a whole file
+   kept by a conflict) is clamped to six lines until Show all; nothing widens the page. */
+.procrastinote-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; align-items: start; min-width: 0; }
+.procrastinote-grid > * { min-width: 0; }
+.procrastinote-page { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.note-page-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: 480px; padding: 10px 12px; border: 1px solid var(--border); background: var(--surface); overflow-wrap: anywhere; }
+.note-page-card p { margin: 0; }
+.note-page-kind { font-size: var(--text-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.note-page-title { font-weight: 600; }
+.note-page-excerpt { font-size: var(--text-sm); color: var(--fg-soft); }
+.note-page-open { font-weight: 600; }
+.procrastinote-adding { max-width: 480px; padding: 10px 12px; border: 1px solid var(--border); background: var(--surface); }
+
 /* ---------- Plot grid ---------- */
 .plot-grid { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 1280px; margin: 0 auto; min-width: 0; }
 .plot-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
@@ -888,7 +953,8 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .plot-template select { width: auto; }
 .plot-hint, .plot-empty { color: var(--muted); }
 .plot-scroll { position: relative; overflow: auto; max-height: max(360px, calc(100vh - 190px)); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); max-width: 100%; }
-.plot-grid.menu-open .plot-scroll { min-height: 240px; }
+/* Room for the plot line menu (six items with a note on the line, Task 9). */
+.plot-grid.menu-open .plot-scroll { min-height: 370px; }
 .plot-table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: var(--text-sm); }
 .plot-table th, .plot-table td { border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); vertical-align: top; text-align: left; padding: 0; background: var(--surface); }
 .plot-table tr:last-child > * { border-bottom: 0; }
@@ -995,6 +1061,8 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 /* Sections and note pages */
 .note-mark { display: inline-flex; vertical-align: -2px; color: var(--muted); }
 .binder-row .note-mark { flex: none; }
+/* The number of open notes on a row (Task 8): never shrinks, never pushes the title out; the title gives way. */
+.binder-row .postit-count { flex: none; }
 .row-level { flex: none; font-size: var(--text-xs); color: var(--muted); }
 .binder-row .row-level::before { content: '· '; }
 .binder-reason { margin: 0; padding: 0 10px; font-size: var(--text-sm); color: var(--fg-soft); }
@@ -1058,3 +1126,160 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
 .export-menu { position: relative; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .export-menu-list { position: absolute; z-index: 6; left: 0; top: calc(100% + 4px); display: flex; flex-direction: column; gap: 4px; min-width: 190px; padding: 6px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-pop); font-weight: 500; }
 .export-menu-list button { justify-content: flex-start; white-space: normal; text-align: left; }
+
+/* ---------- Post-it notes ---------- */
+/*
+ * A note looks like a post-it (plan D16): square corners, a folded bottom-right corner, a soft shadow,
+ * no rotation. Colour carries no meaning: a resolved note has a dashed edge, a tick and the word.
+ * Only design tokens below (postitColours.test.ts checks it).
+ */
+.postit-yellow { --postit-bg: var(--postit-yellow-bg); --postit-fg: var(--postit-yellow-fg); --postit-edge: var(--postit-yellow-edge); }
+.postit-green { --postit-bg: var(--postit-green-bg); --postit-fg: var(--postit-green-fg); --postit-edge: var(--postit-green-edge); }
+.postit-blue { --postit-bg: var(--postit-blue-bg); --postit-fg: var(--postit-blue-fg); --postit-edge: var(--postit-blue-edge); }
+.postit-pink { --postit-bg: var(--postit-pink-bg); --postit-fg: var(--postit-pink-fg); --postit-edge: var(--postit-pink-edge); }
+.postit {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px 14px;
+  border: 1px solid var(--postit-edge);
+  border-radius: 0;
+  /* The paper with its bottom-right corner cut away; ::after draws the fold there. */
+  background: linear-gradient(to top left, transparent 10px, var(--postit-bg) 10px);
+  color: var(--postit-fg);
+  box-shadow: var(--shadow-pop);
+  font-family: var(--sans);
+  font-size: var(--text-md);
+  overflow-wrap: anywhere;
+  cursor: default;
+}
+.postit::after {
+  content: '';
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 15px;
+  height: 15px;
+  background: linear-gradient(to top left, transparent 50%, var(--postit-edge) 50%);
+  pointer-events: none;
+}
+.postit:not(.postit-open) { cursor: pointer; }
+.postit:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.postit-resolved { border-style: dashed; }
+.postit-trashed { opacity: 0.85; }
+.postit p { margin: 0; color: inherit; }
+.postit-text { white-space: pre-wrap; }
+.postit-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; line-clamp: 6; overflow: hidden; }
+.postit-meta, .postit-target, .postit-away, .postit-other-head, .postit-hint { font-size: var(--text-sm); }
+.postit-target { font-weight: 600; }
+.postit-away { font-style: italic; }
+.postit-badges { display: flex; flex-wrap: wrap; gap: 4px; }
+.postit-badge { display: inline-block; padding: 0 6px; border: 1px solid currentColor; font-size: var(--text-xs); font-weight: 600; line-height: 1.6; }
+.postit-quote { margin: 0; padding-left: 8px; border-left: 2px solid currentColor; font-style: italic; white-space: pre-wrap; }
+.postit-thread { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.postit-reply { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid var(--postit-edge); }
+.postit-other { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border: 1px dashed var(--postit-edge); }
+.postit-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.postit button { min-height: 36px; padding: 0 10px; font-size: var(--text-sm); white-space: normal; text-align: left; }
+.postit .postit-more { align-self: flex-start; min-height: 32px; padding: 0 6px; border-color: transparent; background: transparent; color: inherit; text-decoration: underline; }
+.postit button[aria-disabled='true'] { cursor: default; opacity: 0.55; }
+.postit-colours { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.postit-colours legend { padding: 0; margin-bottom: 4px; font-size: var(--text-sm); font-weight: 600; }
+.postit-swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--postit-edge);
+  background: var(--postit-bg);
+  color: var(--postit-fg);
+  cursor: pointer;
+}
+.postit-swatch input { width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; flex: none; accent-color: var(--accent); }
+.note-box { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.note-box > label { font-size: var(--text-sm); font-weight: 600; }
+.note-box textarea { resize: vertical; min-height: 72px; }
+.note-box-back { font-size: var(--text-sm); }
+.note-box-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.note-dialog { max-width: 480px; }
+.postit-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border: 1px solid var(--postit-yellow-edge);
+  background: var(--postit-yellow-bg);
+  color: var(--postit-yellow-fg);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1;
+}
+/* Notes on the plot grid and corkboard cards (Task 9). Nothing here applies without a note. */
+.plot-cell-btn:has(.postit-count) { position: relative; padding-right: 32px; }
+.plot-cell-btn .postit-count { position: absolute; top: 6px; right: 6px; }
+.plot-line-top .postit-count { flex: none; margin-left: auto; }
+.plot-editor-notes { display: flex; flex-wrap: wrap; gap: 6px; }
+.plot-editor-notes button { min-height: 32px; padding: 0 10px; font-size: var(--text-sm); }
+.cork-card-top:has(.postit-count) .cork-status { margin-left: auto; }
+.cork-card-top .postit-count { flex: none; }
+.cork-postits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.cork-postit {
+  display: block;
+  padding: 4px 8px;
+  border: 1px solid var(--postit-edge);
+  background: var(--postit-bg);
+  color: var(--postit-fg);
+  font-size: var(--text-sm);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.cork-postit:hover { text-decoration: underline; }
+.cork-postits-more { font-size: var(--text-sm); }
+.manuscript .postit-mark { background: var(--postit-mark-bg); text-decoration: underline 2px var(--postit-mark-underline); text-underline-offset: 3px; }
+.manuscript .postit-mark-active { background: var(--postit-mark-active-bg); }
+@media (forced-colors: active) {
+  .postit, .postit-count, .postit-swatch, .cork-postit { border: 1px solid CanvasText; }
+  .postit-resolved { border-style: dashed; }
+  .postit { background: Canvas; } /* opaque, so nothing shows through a post-it (final review M15) */
+  .postit::after { background: linear-gradient(to top left, transparent 50%, CanvasText 50%); }
+  .manuscript .postit-mark { background: none; text-decoration: underline 2px; }
+}
+/* The notes beside the text (plan D15, preflight F8): a 240 px column after a 16 px gap, when the
+   editor pane's content is at least 736 px wide; else a panel over the text behind `Notes · <n>`. */
+.notes-bar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.notes-bar button { min-height: 32px; padding: 0 10px; font-size: var(--text-sm); }
+.entry-notes-bar { display: flex; justify-content: flex-end; }
+.notes-columns { position: relative; min-width: 0; }
+.scene.with-margin { max-width: calc(620px + 256px); }
+.bible-entry.with-margin { max-width: calc(720px + 256px); }
+.with-margin .notes-columns { display: grid; grid-template-columns: minmax(0, 1fr) 240px; column-gap: 16px; align-items: start; }
+.scene.with-margin .notes-columns { grid-template-columns: minmax(0, min(620px, calc(100% - 256px))) 240px; }
+.notes-margin { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.notes-margin[hidden] { display: none; }
+.notes-margin-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.notes-margin-list { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.with-margin .notes-margin-list { position: relative; display: block; }
+.with-margin .notes-margin-list > .notes-slot { position: absolute; left: 0; right: 0; }
+.notes-empty { font-size: var(--text-sm); color: var(--muted); }
+.notes-empty:focus { outline: none; }
+.notes-resolved-toggle { align-self: flex-start; min-height: 32px; padding: 0 10px; font-size: var(--text-sm); }
+.notes-adding { padding: 10px 12px; border: 1px solid var(--border); background: var(--surface); }
+/* Narrow: the same post-its as a panel over the text, closed by `Close notes` or Escape. */
+.notes-panel { position: absolute; top: 0; left: 0; right: 0; min-height: 100%; z-index: 5; padding: 12px 0 24px; background: var(--bg); }
+.notes-panel-head { display: flex; justify-content: flex-end; }
+/* ---------- End of post-it notes ---------- */
+
+/* Attach to… (Task 9b): what kind of thing, then which one. */
+.attach-dialog { max-width: 480px; }
+.attach-kinds { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.attach-kinds legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+.attach-kind { display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; }
+.attach-kind input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); }
+.attach-kind:has(input:disabled) { color: var(--muted); cursor: default; }
+.attach-field { display: flex; flex-direction: column; gap: 4px; font-weight: 600; min-width: 0; }
+.attach-field select { min-height: var(--control); width: 100%; max-width: 100%; font-weight: 400; }

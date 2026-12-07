@@ -7,12 +7,14 @@ import { useProject } from './useProject';
 import { parseSceneFile, sceneDone, sceneLabels, scenePage } from '../project/sceneFile';
 import { labelsOf } from '../project/manifest';
 import { isBibleText, parseBibleFile } from '../project/bibleFile';
-import { isBiblePath, isTrashPath, parsePath } from '../project/paths';
+import { inNoteFolder, isBiblePath, isTrashPath, parsePath } from '../project/paths';
 import { countWords } from '../project/wordCount';
 import { scriptSceneTitle } from '../project/sceneTitle';
 import { dismissClash, requestSync, useSyncStatus } from '../sync/syncScheduler';
 import type { Conflict } from '../store/projectStore';
 import type { BibleMeta, BibleType, SceneMeta } from '../project/types';
+import { parseNoteFile } from '../notes/noteFile';
+import { clipQuote } from '../notes/place';
 
 type Choice = 'local' | 'remote' | 'both';
 
@@ -28,6 +30,8 @@ interface Card {
   title: string;
   /** A story bible entry (in bible/, or in the trash) rather than a scene. */
   entry: boolean;
+  /** A file in notes/ (preflight F4): both whole texts shown as plain text, two choices only. */
+  note: boolean;
   /** A Fountain scene: its versions are shown as plain monospace text. */
   script: boolean;
   /** The scene or entry is in the trash: every choice keeps both texts there. */
@@ -117,7 +121,39 @@ export function differingParagraphs(a: string[], b: string[]): { a: Set<number>;
   return { a: onlyA, b: onlyB };
 }
 
+/**
+ * A file's version in the notes folder, in one plain block: the note's text when it reads as a
+ * note file, else its whole text as it is (Task 3 M4). `text` stays the whole file.
+ */
+function plainSide(path: string, text: string): Side {
+  const shown = parseNoteFile(path, text)?.text ?? text;
+  return { text, paragraphs: shown === '' ? [] : [shown], words: countWords(shown), changed: null };
+}
+
+function noteCardOf(c: Conflict): Card {
+  const local = plainSide(c.path, c.localText);
+  const remote = plainSide(c.path, c.remoteText);
+  // Named by the note's first words, so two note cards are told apart (Task 3 M5).
+  const words = clipQuote(local.paragraphs[0] ?? remote.paragraphs[0] ?? '', 40);
+  return {
+    path: c.path,
+    note: true,
+    entry: false,
+    script: false,
+    title: words ? `A note in Procrastinote: “${words}”` : 'A note in Procrastinote',
+    trashed: false,
+    removedHere: false,
+    local,
+    remote,
+    localChanged: new Set(),
+    remoteChanged: new Set(),
+    fields: [],
+    expected: { localText: c.localText, remoteRev: c.remoteRev },
+  };
+}
+
 function cardOf(c: Conflict, labelName: LabelNames): Card {
+  if (inNoteFolder(c.path)) return noteCardOf(c);
   const entry =
     isBiblePath(c.path) || (isTrashPath(c.path) && isBibleText(c.localText !== '' ? c.localText : c.remoteText));
   const script = parsePath(c.path)?.ext === 'fountain';
@@ -126,6 +162,7 @@ function cardOf(c: Conflict, labelName: LabelNames): Card {
   const diff = differingParagraphs(local.paragraphs, remote.paragraphs);
   return {
     path: c.path,
+    note: false,
     entry,
     script,
     title: (c.localText !== '' && local.title) || remote.title || (entry ? 'Untitled entry' : 'Untitled scene'),
@@ -145,7 +182,7 @@ function cardOf(c: Conflict, labelName: LabelNames): Card {
   };
 }
 
-function Version({ label, side, changed, script }: { label: string; side: Side; changed: Set<number>; script: boolean }) {
+function Version({ label, side, changed, script, plain = false }: { label: string; side: Side; changed: Set<number>; script: boolean; plain?: boolean }) {
   return (
     <section className="conflict-side" aria-label={label}>
       <h3>{label}</h3>
@@ -153,7 +190,7 @@ function Version({ label, side, changed, script }: { label: string; side: Side; 
         {formatWords(side.words)}
         {side.changed && ` · Last changed ${side.changed}`}
       </p>
-      <div className={script ? 'conflict-text script' : 'conflict-text'}>
+      <div className={plain ? 'conflict-text plain' : script ? 'conflict-text script' : 'conflict-text'}>
         {side.paragraphs.map((p, i) => (
           <p key={i} className={changed.has(i) ? 'changed' : undefined}>
             {changed.has(i) && <span className="sr-only">Changed</span>}
@@ -172,6 +209,10 @@ function copyTitle(remoteText: string): string {
 }
 
 function message(card: Card, choice: Choice): string {
+  if (card.note) {
+    const kept = choice === 'remote' ? 'the other device' : 'this device';
+    return `Kept the version from ${kept}. The other version is now a loose note in Procrastinote.`;
+  }
   const t = `“${card.title}”`;
   const differ = card.local.text !== card.remote.text;
   if (card.removedHere) {
@@ -283,7 +324,7 @@ export default function ConflictView({ projectId }: { projectId: string }) {
         await refresh((fresh) => {
           const still = fresh.some((c) => c.path === card.path);
           focusNext.current = still ? card.path : (fresh[0]?.path ?? 'page');
-          const what = card.entry ? 'entry' : 'scene';
+          const what = card.note ? 'note' : card.entry ? 'entry' : 'scene';
           setAnnouncement(still ? `This ${what} changed while you were looking. Check it again.` : 'This was settled meanwhile.');
         });
         return;
@@ -325,8 +366,12 @@ export default function ConflictView({ projectId }: { projectId: string }) {
   }
 
   const nothing = cards.length === 0 && clashes.length === 0;
-  const entries = cards.filter((c) => c.entry).length;
-  const changedThings = entries === 0 ? 'These scenes' : entries === cards.length ? 'These story bible entries' : 'These scenes and story bible entries';
+  const kinds = [
+    cards.some((c) => !c.entry && !c.note) && 'scenes',
+    cards.some((c) => c.entry) && 'story bible entries',
+    cards.some((c) => c.note) && 'notes',
+  ].filter((k): k is string => k !== false);
+  const changedThings = `These ${kinds.length > 2 ? `${kinds.slice(0, -1).join(', ')} and ${kinds.at(-1)}` : kinds.join(' and ')}`;
   return (
     <main className="conflicts">
       <h1 ref={pageHeading} tabIndex={-1}>
@@ -371,8 +416,8 @@ export default function ConflictView({ projectId }: { projectId: string }) {
       {cards.map((card) => {
         const id = `conflict-${card.path.replace(/[^a-z0-9]/gi, '-')}`;
         const what = card.entry ? 'entry' : 'scene';
-        // "Keep both" adds a scene to the binder: there is no such choice for an entry.
-        const offerBoth = !card.trashed && !card.removedHere && !card.entry;
+        // "Keep both" adds a scene to the binder: there is no such choice for an entry or a note.
+        const offerBoth = !card.trashed && !card.removedHere && !card.entry && !card.note;
         return (
           <article key={card.path} className="conflict" aria-labelledby={id}>
             <h2
@@ -397,6 +442,7 @@ export default function ConflictView({ projectId }: { projectId: string }) {
                 adds the other device’s version as a new scene.
               </p>
             )}
+            {card.note && <p className="conflict-note">The version you do not keep is saved as a loose note, so nothing is lost.</p>}
             {card.entry && !card.trashed && !card.removedHere && (
               <p className="conflict-note">
                 “Keep this device” and “Keep other device” keep the version you do not choose in the trash.
@@ -424,9 +470,9 @@ export default function ConflictView({ projectId }: { projectId: string }) {
                   <p className="conflict-meta">Removed</p>
                 </section>
               ) : (
-                <Version label="This device" side={card.local} changed={card.localChanged} script={card.script} />
+                <Version label="This device" side={card.local} changed={card.localChanged} script={card.script} plain={card.note} />
               )}
-              <Version label="Other device" side={card.remote} changed={card.remoteChanged} script={card.script} />
+              <Version label="Other device" side={card.remote} changed={card.remoteChanged} script={card.script} plain={card.note} />
             </div>
             <div className="conflict-actions">
               <button type="button" disabled={busy} onClick={() => void settle(card, 'local')}>

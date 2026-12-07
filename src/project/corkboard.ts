@@ -51,6 +51,12 @@ export const groupLabel = (g: CorkGroup) => [g.label, g.title].filter(Boolean).j
 
 type Folder = Extract<BinderNode, { type: 'folder' }>;
 
+/** “Chapter 2”, “Section 2.1” for a folder of the binder; '' for one with no level or number. The one rule for folder labels (Task 2 M3). */
+export function folderLevelLabel(binder: BinderNode[], folder: Folder, notes: ReadonlySet<string>): string {
+  const num = formatFolderNumber(binder, folder.id, notes);
+  return folder.level && num !== null ? `${folder.level[0]!.toUpperCase()}${folder.level.slice(1)} ${num}` : '';
+}
+
 /** Scenes of a folder in manuscript order, with where each sits. Note pages (`notes`) are not scenes of the book. */
 function flatten(
   nodes: BinderNode[],
@@ -115,8 +121,7 @@ export function corkGroups(binder: BinderNode[], index: SceneIndexEntry[], rowsO
   for (const n of binder) {
     if (n.type !== 'folder') continue;
     const scenes = build(flatten(n.children, n.id, [], notes));
-    const num = formatFolderNumber(binder, n.id, notes);
-    const label = n.level && num !== null ? `${n.level[0]!.toUpperCase()}${n.level.slice(1)} ${num}` : '';
+    const label = folderLevelLabel(binder, n, notes);
     groups.push({
       folderId: n.id,
       title: n.title,

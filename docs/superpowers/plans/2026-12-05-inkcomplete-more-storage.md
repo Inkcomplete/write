@@ -4,6 +4,8 @@
 
 **Goal:** (1) A writer can keep books in any S3-compatible storage they own — Amazon S3, Cloudflare R2, Backblaze B2, MinIO and the like — next to the folder, Google Drive and OneDrive choices. (2) A writer can export a novel as a Word document (.docx) or a single Markdown file to send to an editor, an agent or a proofreader.
 
+**Step 5b note (notes):** A new storage provider lists the folders in SYNCED_FOLDERS (src/project/paths.ts), notes/ included, and passes the provider contract suite's notes case; the Word and Markdown exports never read notes/ (step 5b D23); the export help says “Note pages, notes, the story bible and the trash are left out.”
+
 **Scope note:** the spec lists OneDrive in this step. OneDrive was moved into step 2 at the user's request and is already done there, so this step is S3 plus the two exports.
 
 **Architecture:** S3 is one more `StorageProvider` behind the existing interface, run through the same contract suite, so the sync engine, the conflict screen and the top-bar status need no new logic. Requests are signed in the browser with AWS Signature Version 4 using WebCrypto; the object's `ETag` is the revision; writes are conditional (`If-None-Match: *` to create, `If-Match` to replace). The secret access key lives only in the step 3 key vault (encrypted on the device), never in plain storage, never in a URL. The exports are pure functions from a loaded book to bytes: DOCX is a small set of XML parts zipped with `fflate`; Markdown is a string.

@@ -4,6 +4,8 @@ import { useProject } from './useProject';
 import { dropNote, keepNote, keptNoteFor, problemFor, saveNote, useKeptNotes } from './keptNotes';
 import type { Unsaved } from './keptNotes';
 import { cellKey, MAX_CELL_LENGTH } from '../project/manifest';
+import { PostItCount } from './PostItCount';
+import { plural } from './format';
 
 const LIMIT = MAX_CELL_LENGTH.toLocaleString('en-US');
 export const BOTH_VERSIONS = 'A note on the plot grid was changed on both devices. It now holds both versions.';
@@ -56,6 +58,7 @@ const PlotCell = memo(function PlotCell({
   line,
   tabIndex,
   quiet,
+  notes = 0,
   onStart,
 }: {
   /** "Debt, Low water": the plot line and the scene. */
@@ -68,13 +71,18 @@ const PlotCell = memo(function PlotCell({
   tabIndex: 0 | -1;
   /** "Quiet stretch, 4 scenes" on the first cell of a stretch: part of its name, so it is heard as the arrow keys reach it. */
   quiet?: string;
+  /** The open post-it notes on the cell (Task 9): a number in its corner, said after its text. */
+  notes?: number;
   onStart(sceneId: string, plotLineId: string): void;
 }) {
+  const said = text ? text.replace(/\s+/g, ' ') : 'empty';
+  // After text that already ends a sentence, no second full stop (“Owes Kell. 1 note”; ruling 9).
+  const noteWords = notes > 0 ? `${/[.!?…]\s*$/.test(said) ? ' ' : '. '}${plural(notes, 'note')}` : '';
   return (
     <button
       type="button"
       className={text ? 'plot-cell-btn' : 'plot-cell-btn empty'}
-      aria-label={`${label}: ${text ? text.replace(/\s+/g, ' ') : 'empty'}${quiet ? `. ${quiet}` : ''}`}
+      aria-label={`${label}: ${said}${noteWords}${quiet ? `. ${quiet}` : ''}`}
       data-cell=""
       data-row={row}
       data-col={col}
@@ -84,6 +92,7 @@ const PlotCell = memo(function PlotCell({
       onClick={() => onStart(scene, line)}
     >
       {text ? <span className="plot-cell-text">{text}</span> : <span aria-hidden="true">·</span>}
+      <PostItCount count={notes} />
     </button>
   );
 });
@@ -107,6 +116,9 @@ export function CellEditor({
   draft,
   onDiscard,
   onClose,
+  notes = 0,
+  onAddNote,
+  onSeeNotes,
 }: {
   projectId: string;
   sceneId: string;
@@ -123,6 +135,12 @@ export function CellEditor({
   /** Present for a kept note: asks to throw it away. */
   onDiscard?: () => void;
   onClose(focusCell: boolean): void;
+  /** The open post-it notes on the cell (Task 9). */
+  notes?: number;
+  /** Opens the add-a-note dialog on the cell, once the cell is saved and closed. */
+  onAddNote?: () => void;
+  /** Procrastinote with the cell's notes, once the cell is saved and closed. */
+  onSeeNotes?: () => void;
 }) {
   const [text, setText] = useState(initial);
   const [limit, setLimit] = useState(Math.max(MAX_CELL_LENGTH, initial.length));
@@ -230,17 +248,35 @@ export function CellEditor({
     else finish(focusCell);
   };
 
+  // Escape in the field or on its note buttons (ruling 9) closes the cell.
+  const onEscape = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Escape') return false;
+    e.stopPropagation();
+    // A note that did not save is not thrown away by a key: Discard asks first.
+    if (onDiscard) return true;
+    e.preventDefault();
+    finish(true);
+    return true;
+  };
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Escape') {
-      e.stopPropagation();
-      // A note that did not save is not thrown away by a key: Discard asks first.
-      if (onDiscard) return;
-      e.preventDefault();
-      finish(true);
-    } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (onEscape(e)) return;
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void save(true);
     }
+  };
+
+  // The post-it buttons (preflight F10): focus moving to them keeps the cell open; leaving the cell
+  // saves it. A click does not take focus from the field, and saves the cell as Enter does first.
+  const stayingInside = (e: React.FocusEvent) => {
+    const to = e.relatedTarget as Node | null;
+    const editor = e.currentTarget.closest('.plot-editor');
+    if (!to || !editor) return false;
+    return to === box.current || !!editor.querySelector('.plot-editor-notes')?.contains(to);
+  };
+  const thenDo = (next?: () => void) => async () => {
+    await save(false);
+    if (settled.current) next?.();
   };
 
   const long = limit > MAX_CELL_LENGTH;
@@ -264,7 +300,9 @@ export function CellEditor({
           setText(e.target.value);
         }}
         onKeyDown={onKeyDown}
-        onBlur={() => void save(false)}
+        onBlur={(e) => {
+          if (!stayingInside(e)) void save(false);
+        }}
       />
       {problem && (
         <p id={ids.err} role="alert" className="plot-note-error">
@@ -294,6 +332,32 @@ export function CellEditor({
         <button type="button" onClick={onDiscard}>
           Discard this note
         </button>
+      )}
+      {onAddNote && (
+        <div className="plot-editor-notes" onKeyDown={onEscape}>
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onBlur={(e) => {
+              if (!stayingInside(e)) void save(false);
+            }}
+            onClick={() => void thenDo(onAddNote)()}
+          >
+            Add a note on this cell
+          </button>
+          {notes > 0 && onSeeNotes && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onBlur={(e) => {
+                if (!stayingInside(e)) void save(false);
+              }}
+              onClick={() => void thenDo(onSeeNotes)()}
+            >
+              {`See its notes (${notes.toLocaleString('en-US')})`}
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

@@ -23,6 +23,7 @@ import { NOTES_LIMITS, TIMINGS } from '../assistant/defaults';
 import { NOTES_TEXT } from '../assistant/prompts';
 import { NOTES_REFUSED_TEXT, NOTES_TOO_LONG_TEXT, NOTES_TOO_SHORT_TEXT, NOTE_CHANGED_TEXT } from '../assistant/notes';
 import type { FakeStep } from '../assistant/fakeProvider';
+import { makeAnchor } from '../notes/anchor';
 
 const sync = vi.hoisted(() => ({ running: false, listeners: new Set<() => void>() }));
 vi.mock('../sync/syncScheduler', () => ({
@@ -805,5 +806,40 @@ describe('facts', () => {
     for (const l of [...sync.listeners]) l();
     await vi.advanceTimersByTimeAsync(0);
     expect(given).toEqual([['The quay floods']]);
+  });
+});
+
+describe('keeping a note as one of the writer’s notes (step 5b Task 10, F39)', () => {
+  it('gives the note’s passage as an anchor in the plain text, and null once its words are gone', async () => {
+    fake.script(answer([eyes, boats]));
+    const editor = makeEditor();
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(notes()).toHaveLength(2));
+    const plain = `${P1}\n${P2}`;
+    const i = plain.indexOf('her green eyes');
+    expect(getNotesActions(SID)!.anchorOf(notes()[0]!.id)).toEqual(makeAnchor(plain, i, i + 14));
+    expect(getNotesActions(SID)!.anchorOf(notes()[0]!.id)).toMatchObject({ quote: 'her green eyes', start: i });
+    expect(getNotesActions(SID)!.anchorOf(notes()[1]!.id)).toMatchObject({ quote: 'Two boats broke loose', start: P1.length + 1, prefix: '' });
+    // Its words deleted: no anchor.
+    const at = editor.state.doc.textContent.indexOf('her green eyes') + 1;
+    editor.view.dispatch(editor.state.tr.delete(at, at + 'her green eyes'.length));
+    expect(getNotesActions(SID)!.anchorOf(notes()[0]!.id)).toBeNull();
+    expect(getNotesActions(SID)!.anchorOf('no-such-note')).toBeNull();
+  });
+
+  it('marks a kept note, which stays marked when the same note comes again', async () => {
+    fake.script(answer([eyes]), answer([eyes]));
+    makeEditor();
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(notes()).toHaveLength(1));
+    expect(notes()[0]!.kept).toBeUndefined();
+    getNotesActions(SID)!.markKept(notes()[0]!.id);
+    expect(notes()[0]!.kept).toBe(true);
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(fake.requests).toHaveLength(2));
+    expect(notes()[0]!.kept).toBe(true);
   });
 });

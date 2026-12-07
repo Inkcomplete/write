@@ -67,7 +67,7 @@ async function openScene(page: Page, title: string) {
 async function linkToDrive(page: Page) {
   await page.getByRole('link', { name: 'Storage' }).click();
   await page.getByRole('button', { name: 'Use Google Drive' }).click();
-  await expect(page.getByRole('status')).toHaveText('This book is now saved to Google Drive.');
+  await expect(page.getByTestId('storage-status')).toHaveText('This book is now saved to Google Drive.');
   await page.goBack();
   await expect(binder(page)).toBeVisible();
   await expect(status(page)).toHaveText(SAVED);
@@ -373,7 +373,7 @@ test('the storage screen fits 390 px and reads well in dark mode', async ({ goog
   await check(null);
 
   await page.getByRole('button', { name: 'Use Google Drive' }).click();
-  await expect(page.getByRole('status')).toHaveText('This book is now saved to Google Drive.');
+  await expect(page.getByTestId('storage-status')).toHaveText('This book is now saved to Google Drive.');
   await check('storage');
 });
 
@@ -385,7 +385,7 @@ test('"Stop syncing" then linking again to the same Drive loses no text', async 
   await a.page.getByRole('link', { name: 'Storage' }).click();
   await a.page.getByRole('button', { name: 'Stop syncing' }).click();
   await a.page.getByRole('dialog').getByRole('button', { name: 'Stop syncing' }).click();
-  await expect(a.page.getByRole('status')).toContainText('This book is kept on this device only now.');
+  await expect(a.page.getByTestId('storage-status')).toContainText('This book is kept on this device only now.');
   await a.page.goBack();
 
   // While A is unlinked, both devices change the book.
@@ -399,7 +399,7 @@ test('"Stop syncing" then linking again to the same Drive loses no text', async 
   await a.page.getByRole('link', { name: 'Storage' }).click();
   await a.page.getByRole('button', { name: 'Use Google Drive' }).click();
   // A's files are new to the folder again; both scenes differ from Drive, so both become choices.
-  await expect(a.page.getByRole('status')).toHaveText('Linked. Some things need your attention.');
+  await expect(a.page.getByTestId('storage-status')).toHaveText('Linked. Some things need your attention.');
   expect(google.bookFolders(), 'linked to the same folder again').toHaveLength(1);
   await expect(status(a.page)).toHaveText('Needs your attention');
   await status(a.page).click();
@@ -484,7 +484,7 @@ test('keyboard only: link a book to Google Drive from the storage screen', async
   }
   await expect(target).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('status')).toHaveText('This book is now saved to Google Drive.');
+  await expect(page.getByTestId('storage-status')).toHaveText('This book is now saved to Google Drive.');
   await expect(page.getByRole('button', { name: 'Stop syncing' })).toBeVisible();
   expect(driveScenes(google, 'Keys').join('\n')).toContain('No mouse needed.');
 });
@@ -583,7 +583,7 @@ const SAVED_OD = 'Saved to OneDrive';
 async function linkToOneDrive(page: Page) {
   await page.getByRole('link', { name: 'Storage' }).click();
   await page.getByRole('button', { name: 'Use OneDrive' }).click();
-  await expect(page.getByRole('status')).toHaveText('This book is now saved to OneDrive.');
+  await expect(page.getByTestId('storage-status')).toHaveText('This book is now saved to OneDrive.');
   await page.goBack();
   await expect(binder(page)).toBeVisible();
   await expect(status(page)).toHaveText(SAVED_OD);

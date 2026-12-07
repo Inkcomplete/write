@@ -367,7 +367,7 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
           <a href={conflictsHref(projectId)}>See changes that need your choice</a>
         </p>
       )}
-      <p className="storage-status" role="status">
+      <p className="storage-status" role="status" data-testid="storage-status">
         {busy ?? done?.text ?? ''}
       </p>
       {!busy && done?.attention && (
@@ -635,7 +635,7 @@ export function OpenFromStorage() {
           );
         })}
       </ul>
-      <p className="storage-status" role="status">
+      <p className="storage-status" role="status" data-testid="storage-status">
         {busy ?? ''}
       </p>
       {books && source && (

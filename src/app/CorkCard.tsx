@@ -1,6 +1,9 @@
 import { useMenu } from './useMenu';
 import { useSortable } from '@dnd-kit/sortable';
-import { bookHref } from './router';
+import { bookHref, notesHref, noteTargetHref } from './router';
+import { PostItCount } from './PostItCount';
+import { clipQuote } from '../notes/place';
+import type { Note } from '../notes/fold';
 import { formatScenePages, formatWords } from './format';
 import { STATUS_LABELS } from './Inspector';
 import { UNTITLED_SCENE } from '../project/corkboard';
@@ -28,6 +31,8 @@ export default function CorkCard({
   onToggleMenu,
   onCloseMenu,
   onDismissMenu,
+  notes = [],
+  onAddNote,
 }: {
   projectId: string;
   scene: CorkScene;
@@ -39,6 +44,10 @@ export default function CorkCard({
   onCloseMenu(): void;
   /** Closes the menu and leaves focus where it is going. */
   onDismissMenu(): void;
+  /** The scene's open post-it notes, newest first (Task 9). */
+  notes?: readonly Note[];
+  /** Opens the add-a-note dialog on the scene. */
+  onAddNote?: () => void;
 }) {
   // An untitled scene is told apart by its number.
   const name = scene.title === UNTITLED_SCENE ? `${UNTITLED_SCENE} ${scene.number}` : scene.title;
@@ -62,6 +71,7 @@ export default function CorkCard({
       <div className="cork-card-top">
         <span className="cork-number">{scene.number}</span>
         <span className="cork-status">{STATUS_LABELS[scene.status]}</span>
+        <PostItCount count={notes.length} before=", " />
       </div>
       <a className="cork-title" href={bookHref(projectId, scene.id)} data-card-link={scene.id}>
         <CompleteMark done={scene.done} />
@@ -71,6 +81,25 @@ export default function CorkCard({
       {scene.section && <p className="cork-section">{scene.section}</p>}
       <LabelPills ids={scene.labels} labels={labels} />
       {scene.synopsis && <p className="cork-synopsis">{scene.synopsis}</p>}
+      {notes.length > 0 && (
+        // The two newest open notes, each a link to it in the scene; the rest behind `and <n> more`.
+        <ul className="cork-postits">
+          {notes.slice(0, 2).map((n) => (
+            <li key={n.id}>
+              <a className={`cork-postit postit-${n.colour}`} href={noteTargetHref(projectId, n) ?? bookHref(projectId, scene.id)}>
+                {clipQuote(n.text, 60)}
+              </a>
+            </li>
+          ))}
+          {notes.length > 2 && (
+            <li>
+              <a className="cork-postits-more" href={notesHref(projectId, { target: `scene:${scene.id}` })}>
+                {`and ${(notes.length - 2).toLocaleString('en-US')} more`}
+              </a>
+            </li>
+          )}
+        </ul>
+      )}
       <p className="cork-meta">
         {scene.pov && <span>{scene.pov}</span>}
         {scene.rows === undefined ? (
@@ -102,6 +131,12 @@ export default function CorkCard({
         >
           Move…
         </button>
+        {onAddNote && (
+          // Icon-sized, so the card's buttons stay on one line (ruling 2).
+          <button type="button" className="cork-note-add" data-card-note={scene.id} aria-label="Add a note" title="Add a note" onClick={onAddNote}>
+            +
+          </button>
+        )}
       </div>
       {menuOpen && (
         <div
