@@ -296,7 +296,9 @@ export class UnknownStorageError extends Error {
   }
 }
 
-const PROVIDER_IDS: readonly string[] = ['gdrive', 'onedrive', 'local', 's3'] satisfies ProviderId[];
+/** Every storage this version knows. A Record, so a new ProviderId does not compile until it is here (review M4b-1). */
+const KNOWN: Record<ProviderId, true> = { gdrive: true, onedrive: true, local: true, s3: true };
+const PROVIDER_IDS: readonly string[] = Object.keys(KNOWN);
 
 /** Whether this version knows the storage a binding names. */
 export function isKnownProvider(id: string): id is ProviderId {
@@ -336,8 +338,11 @@ export function getProvider(id: ProviderId, projectId: string | null = null): St
     case 's3':
       s3 ??= makeS3();
       return s3;
-    default:
-      throw new UnknownStorageError(String(id));
+    default: {
+      // A new ProviderId without a case here does not compile (review M4b-1).
+      const unknown: never = id;
+      throw new UnknownStorageError(String(unknown));
+    }
   }
 }
 

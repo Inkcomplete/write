@@ -441,7 +441,7 @@ describe('settings and other devices', () => {
     useSettingsSync.setState({ refused: null });
   });
 
-  it('says that settings follow the writer only when the open book is kept in Google Drive or OneDrive', async () => {
+  it('says that settings follow the writer only when the open book is kept in Google Drive, OneDrive or S3 storage', async () => {
     openApp('#/settings');
     await screen.findByRole('heading', { name: 'Settings' });
     expect(screen.queryByText(SETTINGS_SYNC_TEXT)).toBeNull();
