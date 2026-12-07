@@ -307,13 +307,16 @@ export function providerContract(
           }
         });
 
-        it(`round-trips ${MAX_PICTURE_BYTES.toLocaleString('en-GB')} bytes (the most a picture may have) and an empty file`, async () => {
+        it(`round-trips ${MAX_PICTURE_BYTES.toLocaleString('en-GB')} bytes (the most a picture may have); refuses an empty picture, writing nothing`, async () => {
           const { a, b, project } = await fresh();
           const big = pictureBytes(MAX_PICTURE_BYTES);
           await a.writeBytes(project, PNG, big, 'image/png', null);
           expectSameBytes((await b.readBytes(project, PNG)).bytes, big);
-          await a.writeBytes(project, JPG, new Uint8Array(), 'image/jpeg', null);
-          expectSameBytes((await b.readBytes(project, JPG)).bytes, new Uint8Array());
+          // No picture is ever empty, so a 0-byte file can only be a create cut off (2a review M-3).
+          await expectRefusedPlainly(a.writeBytes(project, JPG, new Uint8Array(), 'image/jpeg', null));
+          const { revision } = await a.writeBytes(project, JPG, everyByte(), 'image/jpeg', null);
+          await expectRefusedPlainly(a.writeBytes(project, JPG, new Uint8Array(), 'image/jpeg', revision));
+          expectSameBytes((await b.readBytes(project, JPG)).bytes, everyByte());
         }, 120_000);
 
         it('refuses more than the most bytes, a wrong content type, and a path that is not a picture’s, writing nothing', async () => {

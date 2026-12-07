@@ -86,9 +86,14 @@ export function checkPicturePath(path: string): void {
   if (!isPicturePath(path)) throw new Error(`Not a picture file: ${JSON.stringify(path)}`);
 }
 
-/** What `writeBytes` refuses before any request: a path that is not a picture's, more than MAX_PICTURE_BYTES, a content type that is not the path's. */
+/**
+ * What `writeBytes` refuses before any request: a path that is not a picture's, no bytes at all
+ * (no picture is empty, so a 0-byte file is only ever a create cut off), more than
+ * MAX_PICTURE_BYTES, a content type that is not the path's.
+ */
 export function checkPictureWrite(path: string, bytes: Uint8Array, contentType: string): void {
   checkPicturePath(path);
+  if (bytes.byteLength === 0) throw new Error(`A picture cannot be empty: ${JSON.stringify(path)}`);
   if (bytes.byteLength > MAX_PICTURE_BYTES) throw new Error(`A picture can have at most 4,000,000 bytes; this one has ${bytes.byteLength}.`);
   const expected = PICTURE_CONTENT_TYPES[pictureExtOf(path)!];
   if (contentType !== expected) throw new Error(`${path} is stored as ${expected}, not ${JSON.stringify(contentType)}`);
