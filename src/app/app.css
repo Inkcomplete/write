@@ -1424,3 +1424,38 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
 @keyframes ProseMirror-cursor-blink { to { visibility: hidden; } }
 .ProseMirror-focused .ProseMirror-gapcursor { display: block; }
 @media (forced-colors: active) { .manuscript figure.picture.missing .picture-frame { border-color: CanvasText; } }
+/* Insert picture in the text's own line, beside Aa; the bar of a selected picture under it. */
+.insert-picture { min-height: 32px; padding: 0 10px; font-size: var(--text-sm); }
+.picture-bar {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  width: max-content;
+  max-width: 100%;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
+  font-family: var(--sans);
+}
+.picture-bar button { min-height: 32px; padding: 0 10px; font-size: var(--text-sm); }
+.picture-bar p { flex-basis: 100%; margin: 0; font-size: var(--text-sm); text-align: center; }
+/* Insert a picture: a little wider than other dialogs, and scrolls on a short screen. */
+.picture-dialog { max-width: 520px; max-height: calc(100dvh - 32px); overflow-y: auto; }
+.picture-dialog h3 { margin: 0 0 6px; font-size: var(--text-md); font-weight: 600; }
+.picture-dialog textarea { width: 100%; resize: vertical; font: inherit; }
+.picture-dialog .help { margin: 0; font-size: var(--text-sm); }
+.picture-source { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.picture-choices ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; }
+.picture-choices button { display: block; width: 100%; aspect-ratio: 1; padding: 2px; border-radius: var(--radius-sm); }
+.picture-choices button[aria-pressed='true'] { outline: 3px solid var(--accent); outline-offset: 1px; }
+.picture-choices img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 4px; }
+.picture-preview { display: block; max-width: 100%; max-height: 200px; margin: 0 auto; border-radius: var(--radius-sm); }
+.picture-dialog .check { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.picture-dialog .check input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }

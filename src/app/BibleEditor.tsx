@@ -3,6 +3,7 @@ import { BIBLE_TYPE_LABELS } from './bibleLabels';
 import SceneEditor from '../editor/SceneEditor';
 import { LookButton, usePageColumn } from './LookSettings';
 import type { TextNotes } from './NotesMargin';
+import { PictureHostFor } from './InsertPicture';
 import { BIBLE_TYPES } from '../project/types';
 import type { BibleMeta, BibleType } from '../project/types';
 
@@ -28,6 +29,7 @@ export default function BibleEditor({
   selectTitle,
   onTitleSelected,
   notes,
+  projectId,
 }: {
   meta: BibleMeta;
   body: string;
@@ -39,6 +41,8 @@ export default function BibleEditor({
   onTitleSelected?(): void;
   /** The entry's notes (TextNotesHost): their buttons above the text, the margin beside it. */
   notes?: TextNotes;
+  /** The book, for pictures in the entry (a character's portrait); without it the entry offers none. */
+  projectId?: string;
 }) {
   const title = useRef<HTMLInputElement>(null);
   const column = usePageColumn();
@@ -100,14 +104,45 @@ export default function BibleEditor({
           </div>
         </div>
       </form>
-      <div className="entry-notes-bar">
-        <LookButton />
-        {notes?.bar}
-      </div>
-      <div className="notes-columns">
-        <SceneEditor body={body} onChange={onBody} label="Entry text" noteMarks={notes?.noteMarks} onEditor={notes?.onEditor} />
-        {notes?.margin}
-      </div>
+      {projectId ? (
+        <PictureHostFor projectId={projectId} where="entry">
+          {(pictures) => (
+            <>
+              <div className="entry-notes-bar">
+                <LookButton />
+                {pictures.button}
+                {notes?.bar}
+              </div>
+              <div className="notes-columns">
+                <SceneEditor
+                  body={body}
+                  onChange={onBody}
+                  label="Entry text"
+                  noteMarks={notes?.noteMarks}
+                  pictures={pictures.editorOptions}
+                  onEditor={(e) => {
+                    notes?.onEditor(e);
+                    pictures.onEditor(e);
+                  }}
+                />
+                {notes?.margin}
+              </div>
+              {pictures.ui}
+            </>
+          )}
+        </PictureHostFor>
+      ) : (
+        <>
+          <div className="entry-notes-bar">
+            <LookButton />
+            {notes?.bar}
+          </div>
+          <div className="notes-columns">
+            <SceneEditor body={body} onChange={onBody} label="Entry text" noteMarks={notes?.noteMarks} onEditor={notes?.onEditor} />
+            {notes?.margin}
+          </div>
+        </>
+      )}
       <div className="bible-actions">
         <button type="button" data-trash-entry onClick={onTrash}>
           Move to trash

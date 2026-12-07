@@ -17,6 +17,7 @@ import { LookButton, usePageColumn } from './LookSettings';
 import ConfirmDialog from './ConfirmDialog';
 import LabelDialogs, { labelUsage } from './LabelPicker';
 import SceneEditor from '../editor/SceneEditor';
+import { PictureHostFor } from './InsertPicture';
 import ScriptEditor, { type ScriptControl } from '../editor/ScriptEditor';
 import { LineTypeSelect } from './LineTypePicker';
 import PageStatus from './PageStatus';
@@ -537,30 +538,40 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           ) : draft ? (
             <TextNotesHost key={`scene:${draft.meta.id}`} projectId={projectId} kind={isNote ? 'notePage' : 'scene'} id={draft.meta.id} pane={pane}>
               {(notes) => (
-                <article className={notes.beside ? 'scene with-margin' : 'scene'} style={columnStyle}>
-                  <header className="scene-header">
-                    {isNote && <span>Note page</span>}
-                    {position && <span>{position}</span>}
-                    <span>{isNote ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
-                    <span className="scene-tools">
-                      <LookButton />
-                      {notes.bar}
-                    </span>
-                  </header>
-                  <div className="notes-columns">
-                    <SceneEditor
-                      // A note page has no assistant: the editor is built again when the page changes kind.
-                      key={`${draft.key}:${isNote ? 'note' : 'text'}`}
-                      label={isNote ? 'Note page text' : undefined}
-                      body={draft.body}
-                      onChange={(body) => edit(draft.meta.id, { body })}
-                      assistant={assistant}
-                      noteMarks={notes.noteMarks}
-                      onEditor={notes.onEditor}
-                    />
-                    {notes.margin}
-                  </div>
-                </article>
+                <PictureHostFor projectId={projectId} where={isNote ? 'page' : 'scene'}>
+                  {(pictures) => (
+                    <article className={notes.beside ? 'scene with-margin' : 'scene'} style={columnStyle}>
+                      <header className="scene-header">
+                        {isNote && <span>Note page</span>}
+                        {position && <span>{position}</span>}
+                        <span>{isNote ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
+                        <span className="scene-tools">
+                          <LookButton />
+                          {pictures.button}
+                          {notes.bar}
+                        </span>
+                      </header>
+                      <div className="notes-columns">
+                        <SceneEditor
+                          // A note page has no assistant: the editor is built again when the page changes kind.
+                          key={`${draft.key}:${isNote ? 'note' : 'text'}`}
+                          label={isNote ? 'Note page text' : undefined}
+                          body={draft.body}
+                          onChange={(body) => edit(draft.meta.id, { body })}
+                          assistant={assistant}
+                          noteMarks={notes.noteMarks}
+                          pictures={pictures.editorOptions}
+                          onEditor={(e) => {
+                            notes.onEditor(e);
+                            pictures.onEditor(e);
+                          }}
+                        />
+                        {notes.margin}
+                      </div>
+                      {pictures.ui}
+                    </article>
+                  )}
+                </PictureHostFor>
               )}
             </TextNotesHost>
           ) : entry ? (
@@ -579,6 +590,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                     setFreshEntry(null);
                   }}
                   notes={notes}
+                  projectId={projectId}
                 />
               )}
             </TextNotesHost>

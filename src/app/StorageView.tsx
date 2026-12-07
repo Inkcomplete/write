@@ -5,6 +5,7 @@ import ConfirmDialog from './ConfirmDialog';
 import { flushPendingSave } from './autosave';
 import { keepSyncStopped, withSyncPaused } from './bookSync';
 import { syncLabel } from './SyncStatus';
+import { pictureTroubleLine } from './pictureSource';
 import { bookHref, conflictsHref, navigate } from './router';
 import { askToKeepStorage, getStore } from './store';
 import { parseManifest, InvalidProjectError, UnsupportedVersionError } from '../project/manifest';
@@ -442,6 +443,7 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
                     <>
                       <p className="storage-live">{syncLabel(sync, keys.state)}</p>
                       <p>{words.where(linked.ref)}</p>
+                      {pictureTroubleLine(sync.pictureProblems) && <p className="storage-warn">{pictureTroubleLine(sync.pictureProblems)}</p>}
                       {sync.state === 'auth' && (
                         <p className="storage-warn">
                           {option.id === 's3' && keys.state === 'none' ? S3_AUTH_TEXT.again.none : SIGN_IN_AGAIN[option.id]}
