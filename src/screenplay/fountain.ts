@@ -225,6 +225,36 @@ export function endsInOpenBoneyard(script: Script, options: ParseOptions = {}): 
 }
 
 /**
+ * The script as it is printed: a note opened in the middle of a line (`[[` with no `]]` after it)
+ * and closed on a later line of the same element is left out of every line it covers, as a note on
+ * one line is (Task 7A review M10). A line wholly inside such a note prints nothing (it reads as
+ * raw). A blank line ends it, as Fountain says. For printing only: the line count, the other types
+ * and the saved text are unchanged, and a line that starts a note reads as one already.
+ */
+export function withoutSpanningNotes(script: Script): Script {
+  let open = false;
+  const lines = script.lines.map((l, i): ScriptLine => {
+    if (i > 0 && lineEndings(script.gaps[i]!) >= 2) open = false;
+    if (l.type === 'raw') return l;
+    let text = l.text;
+    if (open) {
+      const close = text.indexOf(']]');
+      if (close < 0) return { ...l, type: 'raw', text: '' };
+      text = text.slice(close + 2);
+      open = false;
+    }
+    // (complete notes, and inline comments, are left to lineRuns: only an opener with no closer counts)
+    const at = text.replace(INLINE_NOTE, (m) => '\0'.repeat(m.length)).indexOf('[[');
+    if (at >= 0) {
+      text = text.slice(0, at);
+      open = true;
+    }
+    return text === l.text ? l : { ...l, text };
+  });
+  return { ...script, lines };
+}
+
+/**
  * For each line, whether it is a Fountain page break: a raw line of three or more `=` that is not
  * inside a comment (`/*` … `*\/`), a note that runs over lines (`[[` … `]]`) or a title page, where
  * it is commented out like any other line (final review I2). The one rule the layout (page count,

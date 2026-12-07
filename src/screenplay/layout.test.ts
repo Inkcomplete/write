@@ -1,7 +1,7 @@
 // The layout engine (step 5, Task 5): typed lines → pages of placed rows. One test (or table) per
 // rule; the rules and where each comes from are listed at the top of layout.ts.
 import { describe, expect, it } from 'vitest';
-import { parseFountain, type LineType } from './fountain';
+import { parseFountain, withoutSpanningNotes, type LineType } from './fountain';
 import {
   CONTD,
   MORE,
@@ -30,6 +30,20 @@ const actionRows = (n: number) => Array.from({ length: n }, (_, i) => `Row ${i +
 /** One dialogue block: the name, then `n` short dialogue lines (one row each). */
 const speech = (name: string, n: number) => [name, ...Array.from({ length: n }, (_, i) => `Line ${i + 1}.`)].join('\n');
 const words = (n: number, word = 'word') => Array.from({ length: n }, () => word).join(' ');
+
+// (Task 7A review M10) a note may run over lines of one element; none of it is printed
+describe('a note that runs over lines', () => {
+  it('is left out of every line it covers, and the text around it is printed', () => {
+    const texts = lay('A [[note\ncontinues\nstill]] b.\n\nNext.').pages[0]!.lines.flatMap((l) => (l ? [l.text] : []));
+    expect(texts.join('|')).not.toMatch(/note|continues|still|\[\[|\]\]/);
+    expect(texts.join('|')).toContain('b.');
+    expect(texts).toContain('Next.');
+  });
+  it('ends at a blank line', () => {
+    const texts = lay('A [[open\n\nNext.').pages[0]!.lines.flatMap((l) => (l ? [l.text] : []));
+    expect(texts).toContain('Next.');
+  });
+});
 
 describe('page breaks (ruling 5-a)', () => {
   it('a === line ends the page: the next element starts a new page, with no blank row at its top', () => {
@@ -327,7 +341,8 @@ describe('properties over generated scripts', () => {
         if (l.runs) expect(l.runs.map((r) => r.text).join('')).toBe(l.text);
       }
       input.forEach((script, s) =>
-        script.lines.forEach((line, i) => {
+        // (as printed: a note that runs over lines is left out, see withoutSpanningNotes)
+        withoutSpanningNotes(script).lines.forEach((line, i) => {
           const printed = printedRuns(line).map((r) => r.text).join('');
           const rows = placed.get(`${s}:${i}`) ?? [];
           if (line.type === 'raw' || printed === '') return expect(rows).toEqual([]);

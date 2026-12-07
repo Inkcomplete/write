@@ -5,7 +5,7 @@
 // block, forcing marks, `~` and `^`, and scene numbers. Lyrics and dual dialogue are ordinary dialogue,
 // as in the PDF. A Fountain page break `===` becomes StartsNewPage="Yes" on the next Paragraph (the
 // same place the PDF starts its page: not after a scene heading or a lone character name).
-import { pageBreaks, type EmphasisRun, type Script } from './fountain';
+import { pageBreaks, withoutSpanningNotes, type EmphasisRun, type Script } from './fountain';
 import { printedRuns } from './layout';
 import type { Manifest } from '../project/types';
 import { authorOf } from '../project/manifest';
@@ -84,7 +84,8 @@ const endings = (s: string) => s.match(EOL)?.length ?? 0;
 function paragraphsOf(scripts: readonly Script[]): Para[] {
   const out: Para[] = [];
   let breakNext = false;
-  for (const script of scripts) {
+  for (const parsed of scripts) {
+    const script = withoutSpanningNotes(parsed);
     let current: Para | null = null;
     let blank = true;
     const breaks = pageBreaks(script);

@@ -82,6 +82,12 @@ describe('fdxXml', () => {
     expect(xml).not.toContain('===');
   });
 
+  it('leaves out a note that runs over lines (Task 7A review M10)', () => {
+    const xml = fdxXml({ title: 'T' }, scripts('MARA\nHi [[a private\nnote]] there.'));
+    expect(xml).not.toMatch(/private|note\]\]|\[\[/);
+    expect(summary(xml)).toEqual(['Character|MARA', expect.stringMatching(/^Dialogue\|Hi\s*\n?\s*there\.$/)]);
+  });
+
   it('a === inside a comment or a note that runs over lines is no page break (final review I2)', () => {
     for (const hidden of ['/*\n===\n*/', '[[\n===\n]]']) {
       const xml = fdxXml({ title: 'T' }, scripts(`One.\n\n${hidden}\n\nTwo.`));

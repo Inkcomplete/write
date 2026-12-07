@@ -40,7 +40,7 @@
 //   rule for them].
 // - Anything that cannot keep these rules even on an empty page (a heading longer than a page, a
 //   speech of parentheticals only) is split where the page ends [own: layout always finishes].
-import { lineRuns, pageBreaks, trailingSpaceAt, type EmphasisRun, type LineType, type Script, type ScriptLine } from './fountain';
+import { lineRuns, pageBreaks, trailingSpaceAt, withoutSpanningNotes, type EmphasisRun, type LineType, type Script, type ScriptLine } from './fountain';
 
 export const ROWS_PER_PAGE = 55;
 export const PAGE_WIDTH = 61;
@@ -210,7 +210,8 @@ const lineEndings = (s: string) => s.match(/\r\n|\r|\n/g)?.length ?? 0;
 function elementsOf(scripts: readonly Script[]): Element[] {
   const out: Element[] = [];
   let breakNext = false; // a page break seen, for the next element (of this or a later scene file)
-  scripts.forEach((script, s) => {
+  scripts.forEach((parsed, s) => {
+    const script = withoutSpanningNotes(parsed);
     let current: Element | null = null;
     let blank = true; // a blank line since the last printed line (or the start of the file)
     const breaks = pageBreaks(script);
