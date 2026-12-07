@@ -54,6 +54,16 @@ describe('useNotes', () => {
     expect(await store.db.files.where('projectId').equals(pid).toArray()).toEqual(before);
   });
 
+  it('the unreadable count leaves out the writer’s own files in notes/ (ruling 4)', async () => {
+    await store.writeRawFile(pid, notePath('broken000000'), 'no front matter');
+    await store.writeRawFile(pid, notePath('ideas'), 'My own list of ideas');
+    await store.writeRawFile(pid, notePath('Chapter one thoughts'), '---\ntitle: x\n---\n');
+    await store.writeRawFile(pid, 'notes/plan.fountain', 'INT. ROOM - DAY');
+    await s().load(pid);
+    expect(s().notes).toEqual([]);
+    expect(s().unreadable).toBe(1);
+  });
+
   it('loading another book clears the notes first; resetNotes clears them', async () => {
     await s().load(pid);
     await s().add({ target: null, on: '', text: 'one' });
@@ -97,13 +107,13 @@ describe('useNotes', () => {
     expect(s().notes.map((x) => x.source)).toEqual(['writer', 'claude']);
   });
 
-  it('a note from Claude never gets the writer’s name, even when added without an author', async () => {
+  it('a note from Claude always carries the author Claude, whatever author is given (Task 2 M2)', async () => {
     setNoteName('Ann');
     await s().load(pid);
     await s().add({ target: scene, on: 'x', text: 'theirs', source: 'claude' });
-    const e = await last();
-    expect(e).toMatchObject({ source: 'claude' });
-    expect(e.author).toBeUndefined();
+    expect(await last()).toMatchObject({ source: 'claude', author: 'Claude' });
+    await s().add({ target: scene, on: 'x', text: 'again', source: 'claude', author: 'Ann' });
+    expect(await last()).toMatchObject({ source: 'claude', author: 'Claude' });
   });
 
   it('add, reply and edit refuse text over 10,000 characters and write nothing', async () => {
@@ -158,6 +168,28 @@ describe('useNotes', () => {
     }
     expect(await last()).toMatchObject({ base: ['devicea00000', 'deviceb00000'] });
     expect(s().notes[0]).toMatchObject({ text: 'settled', others: [] });
+  });
+
+  it('every action that writes asks for a sync once and folds again (Task 2 M4)', async () => {
+    await s().load(pid);
+    const note = await s().add({ target: null, on: '', text: 'Q' });
+    const actions: [string, () => Promise<unknown>][] = [
+      ['reply', () => s().reply(note.id, 'A')],
+      ['edit', () => s().edit(note.id, note.id, 'Q2')],
+      ['setResolved', () => s().setResolved(note.id, true)],
+      ['setTrashed', () => s().setTrashed(note.id, true)],
+      ['attach', () => s().attach(note.id, scene, 'x')],
+      ['setColour', () => s().setColour(note.id, 'blue')],
+    ];
+    for (const [name, run] of actions) {
+      vi.mocked(requestSync).mockClear();
+      const count = (await events()).length;
+      await run();
+      expect([name, vi.mocked(requestSync).mock.calls]).toEqual([name, [['edit']]]);
+      expect([name, (await events()).length]).toEqual([name, count + 1]);
+      expect([name, s().notes[0]!.id]).toEqual([name, note.id]);
+    }
+    expect(s().notes[0]).toMatchObject({ text: 'Q2', status: 'resolved', trashed: true, target: scene, colour: 'blue' });
   });
 
   it('setResolved writes resolve and reopen, and nothing when it is already so', async () => {

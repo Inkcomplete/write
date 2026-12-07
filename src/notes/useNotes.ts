@@ -5,7 +5,8 @@ import { create } from 'zustand';
 import type { StoreApi, UseBoundStore } from 'zustand';
 import { getStore } from '../app/store';
 import { NotFoundError } from '../store/projectStore';
-import { newId } from '../project/ids';
+import { isAppId, newId } from '../project/ids';
+import { noteIdOf } from '../project/paths';
 import { requestSync } from '../sync/syncScheduler';
 import { foldNotes } from './fold';
 import type { Message, Note } from './fold';
@@ -101,7 +102,9 @@ export const useNotes: UseBoundStore<StoreApi<NotesState>> = create<NotesState>(
       if (!changed) return; // the same files: keep the same notes, so nothing redraws
       parsed = next;
       const events = [...next.values()].flatMap((p) => (p.event ? [p.event] : []));
-      set({ notes: foldNotes(events), unreadable: next.size - events.length });
+      // Only a file named as the app names note files counts as unreadable; a writer's own file in notes/ is not a note (ruling 4).
+      const unreadable = [...next].filter(([path, p]) => !p.event && isAppId(noteIdOf(path) ?? '')).length;
+      set({ notes: foldNotes(events), unreadable });
     } catch (e) {
       console.error(e);
     }
@@ -160,10 +163,11 @@ export const useNotes: UseBoundStore<StoreApi<NotesState>> = create<NotesState>(
 
   /**
    * A new event: a fresh id, the time now, and the name on notes when one is set. An event from
-   * Claude never gets the writer's name: only an author given with it.
+   * Claude always carries the author Claude, never the writer's name or another given one (Task 2 M2).
    */
   const event = (fields: Omit<NoteEvent, 'id' | 'at' | 'source' | 'text'> & Partial<Pick<NoteEvent, 'id' | 'source' | 'text'>>): NoteEvent => {
-    const author = fields.source === 'claude' ? '' : getNoteName();
+    if (fields.source === 'claude') return { id: newId(), at: nextAt(), text: '', ...fields, source: 'claude', author: 'Claude' };
+    const author = getNoteName();
     return { id: newId(), source: 'writer', at: nextAt(), text: '', ...(author ? { author } : {}), ...fields };
   };
 
