@@ -474,7 +474,10 @@ export async function runSessions(sessions: number, seed: number, replay?: Repla
         log.push([kind, a, b, at, outside]);
         const want = outside ? replaced(mid, at, at, clip['text/plain'] ?? '') : pastedBack(mid, at, pieces);
         step = { kind, want };
-        if (!outside && want.length === texts(editor).length) {
+        // the editor's own copy pasted back gives exactly the lines it holds (4A rereview 2, R3)
+        if (!outside && want.length !== texts(editor).length) {
+          problems.push(`P5: the paste back gives ${texts(editor).length} lines; it should give ${want.length}: ${JSON.stringify(texts(editor))}`);
+        } else if (!outside) {
           const shownNow = texts(editor);
           const bytesNow = bytes(editor);
           for (let k = at[0]; k < at[0] + pieces.length; k++) {
