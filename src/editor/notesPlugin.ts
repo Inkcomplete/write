@@ -552,7 +552,7 @@ export class NotesController {
     if (!read) return;
     const before = this.mem.notes;
     this.mem.notes = read.notes
-      .filter((n) => !this.mem.dismissed.has(noteKey(n)))
+      .filter((n) => !this.mem.dismissed.has(noteKey(n)) && !this.misplaced(n))
       .map((n) => {
         const same = before.find((o) => noteKey(o) === noteKey(n) && o.note === n.note);
         return { ...n, id: same?.id ?? `note-${++nextId}`, anchored: false };
@@ -564,6 +564,22 @@ export class NotesController {
     if (added) announce(notesAnnouncement(added));
     else if (run.forced) announce(NO_NOTES_TEXT);
     void this.giveFacts(read.facts, revision).catch(() => undefined);
+  }
+
+  /**
+   * In a screenplay an `unfilmable` note belongs on action only: one on a line said or a heading
+   * points at what is meant to be heard or read (Task 8 review M4).
+   */
+  private misplaced(n: { kind: string; quote: string }): boolean {
+    if (!this.opts.script || n.kind !== 'unfilmable') return false;
+    const lines: string[] = [];
+    const types: unknown[] = [];
+    this.view.state.doc.forEach((node) => {
+      lines.push(node.textContent);
+      types.push(node.attrs.lineType);
+    });
+    const at = findOnce(lines, n.quote);
+    return !!at && types[at.index] !== 'action';
   }
 
   /**

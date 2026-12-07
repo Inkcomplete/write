@@ -180,6 +180,36 @@ describe('continue in a screenplay', () => {
     expect(box.querySelector('.continue-ghost')).toBeNull();
   });
 
+  // (Task 8 review M1) the full stop in "INT." is not the end of a sentence
+  it('a scene heading is shown and goes in whole', async () => {
+    fake.script({ value: '', deltas: ['\n\nINT. HOUSE', ' - DAY\n\nShe sits.'] });
+    const { editor, box } = await open();
+    typeAt(editor, 'end', ' Ever.');
+    await waitFor(() => expect(box.querySelector('.continue-ghost')?.textContent).toContain('INT. HOUSE - DAY'));
+    expect(fireEvent.keyDown(box, { key: 'Tab' })).toBe(false);
+    expect(lines(box).at(-1)).toEqual(['scene', 'INT. HOUSE - DAY']);
+  });
+
+  // (Task 8 review M1) Claude meant a name and a line of speech; only the name would go in
+  it.each([['\nMARA\nHi.'], ['\n\nBOB\nHello there.']])('a character’s name alone on a new line (%j) is refused without a word', async (delta) => {
+    fake.script({ value: '', deltas: [delta] });
+    const { editor, box } = await open();
+    typeAt(editor, 'end', ' Ever.');
+    await waitFor(() => expect(fake.requests).toHaveLength(1));
+    await pause();
+    expect(box.querySelector('.continue-ghost')).toBeNull();
+  });
+
+  // (Task 8 review M2) another Fountain app would hide everything after a "/*" or "[["
+  it.each([[' /* old'], [' and [[ a note']])('a continuation that opens a comment or a note (%j) is refused', async (delta) => {
+    fake.script({ value: '', deltas: [delta] });
+    const { editor, box } = await open();
+    typeAt(editor, 'end', ' Ever');
+    await waitFor(() => expect(fake.requests).toHaveLength(1));
+    await pause();
+    expect(box.querySelector('.continue-ghost')).toBeNull();
+  });
+
   it('Escape dismisses a suggestion and arms leave: the next Tab leaves the script', async () => {
     fake.script({ value: '', deltas: ['\n\nGulls cry.'] });
     const { editor, box } = await open();
@@ -224,6 +254,36 @@ describe('notes in a screenplay', () => {
     await user.click(notes.getByRole('button', { name: 'Apply note 1: “waits” to “paces”' }));
     expect(lines(box)[1]).toEqual(['action', 'Mara paces on teh dock.']);
     expect(await savedBody()).toBe(long.replace('waits', 'paces'));
+  });
+});
+
+describe('notes in a screenplay: what is not offered', () => {
+  beforeEach(async () => {
+    await saveSettings({ assistant: { notes: 'on' } });
+  });
+
+  // (Task 8 review M2, M4)
+  it('a suggestion that puts "/*" or "[[" in a line gets no button, and an unfilmable note outside action is not shown', async () => {
+    fake.script({
+      value: {
+        notes: [
+          { quote: 'waits on teh dock', kind: 'continuity', note: 'Where?', suggestion: { find: 'waits', replace: 'looks /* away' } },
+          { quote: 'on teh', kind: 'pacing', note: 'Slow.', suggestion: { find: 'on teh', replace: 'on [[the' } },
+          { quote: 'Not tonight', kind: 'unfilmable', note: 'ignored' },
+        ],
+        facts: [],
+      },
+    });
+    const long = SCENE + '\nThe ferry horn sounds across the water, long and low, and the lights of the harbour go out one by one.\n';
+    await store.writeScene(pid, (await store.readScene(pid, sceneId)).meta, long);
+    const { user } = await open();
+    const notes = within(panel().getByRole('region', { name: 'Notes' }));
+    await user.click(notes.getByRole('button', { name: 'Check this scene' }));
+    expect(await notes.findByText('Where?')).toBeVisible();
+    expect(notes.getByText('Slow.')).toBeVisible();
+    expect(notes.queryByRole('button', { name: /Apply note/ })).toBeNull();
+    expect(notes.queryByText(/Not tonight/)).toBeNull();
+    expect(notes.queryByText('Unfilmable')).toBeNull();
   });
 });
 

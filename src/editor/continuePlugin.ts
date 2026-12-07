@@ -34,7 +34,7 @@ import { AssistantUnavailable } from '../assistant/types';
 import { CONTINUE_LIMITS, TIMINGS } from '../assistant/defaults';
 import { CONTINUE_TEXT, SCREENPLAY_TEXT, instructionsFor } from '../assistant/prompts';
 import { docText } from './scriptLines';
-import { continuationTransaction, pieceText, readPiece, type ScriptPiece } from './scriptAssist';
+import { HEADING_START, continuationTransaction, nameBeforeBreak, pieceText, readPiece, type ScriptPiece } from './scriptAssist';
 import { TYPE_LABELS } from '../screenplay/lineTypes';
 import type { LineType } from '../screenplay/fountain';
 import {
@@ -162,6 +162,13 @@ const INITIAL = /(?:^|[\s(“"‘'])\p{Lu}$/u;
  * certain; while the answer is still arriving (`final` false), an end with nothing after it yet is
  * shown without the spaces after it, and is not yet complete.
  */
+/** A continuation's first line, whole: complete once the line has ended or the answer is final. */
+function firstLine(raw: string, final: boolean): { text: string; complete: boolean } {
+  const lineEnd = raw.search(/[\n\r\u2028\u2029]/);
+  const line = lineEnd >= 0 ? raw.slice(0, lineEnd) : raw;
+  return final || lineEnd >= 0 ? { text: line.trimEnd(), complete: true } : { text: line, complete: false };
+}
+
 export function firstSentence(raw: string, final: boolean): { text: string; complete: boolean } {
   const lineEnd = raw.search(/[\n\r\u2028\u2029]/);
   const line = lineEnd >= 0 ? raw.slice(0, lineEnd) : raw;
@@ -601,12 +608,16 @@ export class ContinueController {
   private showPiece(req: Pending, final: boolean): void {
     if (!this.view.state.doc.eq(req.doc)) return this.dismiss();
     const { breaks, rest } = readPiece(clean(req.raw.replace(/\r\n?/g, '\n')), req.lastText === '');
-    const { text, complete } = firstSentence(breaks === 0 ? spaced(rest, req.lastText) : rest, final);
+    const source = breaks === 0 ? spaced(rest, req.lastText) : rest;
+    const newLine = breaks > 0 || req.lastText === '';
+    // A scene heading is taken to its line's end: "INT." is no sentence (Task 8 review M1).
+    const { text, complete } = newLine && HEADING_START.test(source) ? firstLine(source, final) : firstSentence(source, final);
     const piece: ScriptPiece = { breaks, text };
     if (complete) {
       req.done = true;
       if (!final) req.abort.abort(); // the rest is not wanted, so not paid for
-      if (!text || !continuationTransaction(this.view.state, piece)) return this.dismiss();
+      const junk = newLine && nameBeforeBreak(text, /[\n\r\u2028\u2029]/.test(source));
+      if (!text || junk || !continuationTransaction(this.view.state, piece)) return this.dismiss();
     }
     req.piece = text ? piece : null;
     this.setGhost(text ? { id: req.id, pos: req.pos, text: pieceText(piece) } : null);
