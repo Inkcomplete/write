@@ -38,9 +38,13 @@ I'm sure the writing will get done as soon as the tool is perfected.
 
 ![Importing a Markdown manuscript into a book, with the import result shown in the top bar](docs/screenshots/import-export.png)
 
+![Export as a Word document: the dialog with What to export set to The whole book, Include scene titles, the paper size A4 or US Letter, the author's name, and the note that note pages, notes, the story bible and the trash are left out](docs/screenshots/export.png)
+
+![Connect S3-compatible storage: the form with the endpoint, region, bucket, folder in the bucket, the path-style box, the access key ID, the secret access key shown as dots, and the passphrase, filled in with Amazon's documentation example key](docs/screenshots/s3-storage.png)
+
 ## What it is
 
-Inkcomplete is a free, open-source writing studio that runs in your browser. Every book is kept in the browser's own storage on your device, so it works offline once it has loaded once. You can also keep a book in your own storage: a folder on your computer, your Google Drive or your OneDrive. Inkcomplete then keeps that copy up to date as you write, so you can open the book on another device and carry on. If the same scene was changed on two devices, Inkcomplete shows you both versions and lets you choose, and the version you do not choose is kept in the book's trash rather than thrown away (also when you keep a scene removed: the other device's version is kept in the trash, titled "… (other device)").
+Inkcomplete is a free, open-source writing studio that runs in your browser. Every book is kept in the browser's own storage on your device, so it works offline once it has loaded once. You can also keep a book in your own storage: a folder on your computer, your Google Drive, your OneDrive, or S3-compatible storage of your own. Inkcomplete then keeps that copy up to date as you write, so you can open the book on another device and carry on. If the same scene was changed on two devices, Inkcomplete shows you both versions and lets you choose, and the version you do not choose is kept in the book's trash rather than thrown away (also when you keep a scene removed: the other device's version is kept in the trash, titled "… (other device)").
 
 Inkcomplete also helps you plan. Sideworld (the story bible) keeps your characters, places, notes and research beside the book. Make a Scene (the corkboard) shows a card for every scene, chapter by chapter, and moving a card moves the scene. Plotris (the plot grid) lines your scenes up against the threads of your story and points out where a thread goes quiet. Labels such as "Needs review", a complete mark, sections inside chapters and note pages that are not part of the book keep the rest in order. Procrastinote (notes) lets you stick a post-it note on almost anything, and lists them all on one page.
 
@@ -52,9 +56,9 @@ If you have your own Claude API key, Inkcomplete can also help as you write: it 
 
 ## Your books are yours
 
-Your books are stored in your own storage and nowhere else. Every book is kept in your browser on your own device. If you choose, a book is also kept in a folder on your computer, or in your own Google Drive or OneDrive. You choose which, book by book.
+Your books are stored in your own storage and nowhere else. Every book is kept in your browser on your own device. If you choose, a book is also kept in a folder on your computer, or in your own Google Drive, OneDrive or S3-compatible storage. You choose which, book by book.
 
-Inkcomplete has no server and no accounts of its own, so nobody but you has access to your books through Inkcomplete. We cannot read them, because they never reach us. If you keep a book in Google Drive or OneDrive, it sits in your account there, under that company's terms, like any other file of yours.
+Inkcomplete has no server and no accounts of its own, so nobody but you has access to your books through Inkcomplete. We cannot read them, because they never reach us. If you keep a book in Google Drive or OneDrive, it sits in your account there, under that company's terms, like any other file of yours. In S3-compatible storage it sits in your own bucket, under your provider's terms, reached with keys that stay encrypted on your device.
 
 If you add a Claude API key and switch the assistant on, the text it works on is sent from your browser straight to Anthropic, under Anthropic's terms. That is the only time text from your book leaves your own storage for anyone else, and it never passes through anything of ours. What is sent, and when, is in the [privacy page](public/privacy.html) and in the [manual](docs/MANUAL.md).
 
@@ -99,7 +103,11 @@ Use Import a manuscript inside a book to bring in a .docx or Markdown file. Head
 
 ### Keep a book in your own storage
 
-Inside a book, choose Storage. Pick Google Drive, OneDrive or a folder on your computer (the folder option works in Chrome and Edge on a computer). From then on Inkcomplete saves the book there as you write, and the top bar says where it was last saved. On another device, choose Open a book from storage on the home screen, find the book and open it. The [manual](docs/MANUAL.md) explains each step and what to do if the top bar asks for your attention.
+Inside a book, choose Storage. Pick Google Drive, OneDrive, a folder on your computer (the folder option works in Chrome and Edge on a computer) or S3-compatible storage (Amazon S3 and others; for people who already have a bucket, with a [setup guide](docs/s3-setup.md)). From then on Inkcomplete saves the book there as you write, and the top bar says where it was last saved. On another device, choose Open a book from storage on the home screen, find the book and open it. The [manual](docs/MANUAL.md) explains each step and what to do if the top bar asks for your attention.
+
+### Send your book to someone
+
+Choose Export, then Word document (.docx) or Markdown (.md), to make one file of the whole book or of one chapter for someone to read. The Word file has a title page, each chapter on a new page and a manuscript layout, on A4 or US Letter. Note pages, notes, Claude's notes, the story bible and the trash are left out, and the book itself is not changed. A screenplay keeps its own Export menu.
 
 ### Use Claude (optional)
 
@@ -114,7 +122,7 @@ Cost: fixes and continuations use a small, cheap model and cost very little. Not
 
 ### Back up or move devices
 
-Choose Export book to download the book as a zip file. On the other device, choose Open a book from a zip file on the home screen. For a book kept only in the browser, the zip is the only backup: clearing your browser's data deletes it, and a browser may also clear it by itself if you have not visited for a while or the device runs low on space (Inkcomplete asks the browser to keep your books, but the browser decides). Export the ones you care about, or keep them in your own storage. A book can be open for editing in one tab at a time.
+Choose Export, then Book as a zip file, to download the book as a zip file. On the other device, choose Open a book from a zip file on the home screen. For a book kept only in the browser, the zip is the only backup: clearing your browser's data deletes it, and a browser may also clear it by itself if you have not visited for a while or the device runs low on space (Inkcomplete asks the browser to keep your books, but the browser decides). Export the ones you care about, or keep them in your own storage. A book can be open for editing in one tab at a time.
 
 ### Run your own copy
 
@@ -126,7 +134,6 @@ See [the user manual](https://inkcomplete.github.io/write/manual/) (its source i
 
 Planned, not available yet, roughly in this order:
 
-- S3-compatible storage, and export as a Word document or Markdown
 - Typeface and page settings, pictures in scenes, and cover art
 - Earlier versions of scenes, and restoring from the trash
 - E-book and print-ready PDF
