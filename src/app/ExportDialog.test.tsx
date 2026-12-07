@@ -10,7 +10,7 @@ import type { ProjectStore } from '../store/projectStore';
 import { resetSettingsForTests, loadSettings } from '../settings/settings';
 import { resetVaultForTests } from '../vault/vault';
 import { requestSync } from '../sync/syncScheduler';
-import { EXPORT_CHOICES_KEY_PREFIX } from './ExportDialog';
+import { EXPORT_CHOICES_KEY_PREFIX, leftOutText } from './ExportDialog';
 
 /** While set, reading the book for an export waits for it (a long book being read). */
 let holdReading: Promise<void> | null = null;
@@ -518,5 +518,13 @@ describe('pictures in the Word and Markdown exports (step 7, F8, F27, G8)', () =
     await waitFor(() => expect(downloads).toHaveLength(2));
     expect(await dump()).toBe(before);
     expect(requestSync).not.toHaveBeenCalled();
+  });
+});
+
+describe('the result line for pictures left out (final fix wave)', () => {
+  it('reads "1 picture … was left out" for one, "were" for more, in both sentences', () => {
+    expect(leftOutText(1, 1)).toBe('1 picture not on this device yet was left out. 1 picture not in the book was left out.');
+    expect(leftOutText(2, 3)).toBe('2 pictures not on this device yet were left out. 3 pictures not in the book were left out.');
+    expect(leftOutText(0, 0)).toBe('');
   });
 });
