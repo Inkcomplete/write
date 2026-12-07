@@ -1,3 +1,5 @@
+import type { PictureExt } from './paths';
+
 export type ProjectKind = 'novel' | 'screenplay';
 export type FolderLevel = 'act' | 'part' | 'chapter' | 'section';
 /** A scene is part of the book ('text'); a note page is in the binder but not in the book. */
@@ -57,6 +59,25 @@ export interface Manifest {
   beats?: Record<string, string>;
   /** The book's labels. Optional: absent until a label is first changed; read it with `labelsOf`. */
   labels?: Label[];
+  /**
+   * The book's pictures (step 7, preflight F17): written at the first picture, never removed after
+   * (an empty list means the book had pictures). Read it with `picturesOf`: a hand-edited file may
+   * hold something else here, which is ignored and left in the file.
+   */
+  pictures?: unknown;
+  /** The cover's picture id; absent when there is none. Read it with `coverOf`. */
+  cover?: unknown;
+}
+
+/** A picture of the book, as its list in project.json has it. `width`, `height` and `bytes` are as they were when added. */
+export interface Picture {
+  id: string;
+  ext: PictureExt;
+  /** The picture's own description (preflight F18); a use in a scene has its own. */
+  description: string;
+  width: number;
+  height: number;
+  bytes: number;
 }
 
 export interface SceneMeta {

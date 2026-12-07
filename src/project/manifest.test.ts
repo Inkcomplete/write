@@ -11,6 +11,8 @@ import {
   serializeManifest,
   STARTER_LABELS,
   UnsupportedVersionError,
+  coverOf,
+  picturesOf,
 } from './manifest';
 
 describe('manifest', () => {
@@ -126,5 +128,41 @@ describe('manifest', () => {
     it('refuses labels that are not a list', () => {
       for (const labels of [{}, null, 'x']) expect(() => parseManifest(withLabels(labels))).toThrow(InvalidProjectError);
     });
+  });
+});
+
+describe('pictures and cover (step 7, preflight F17)', () => {
+  const ID = 'abcdefghij12';
+  const pic = { id: ID, ext: 'jpg', description: 'A heron', width: 800, height: 600, bytes: 1234 };
+
+  it('a new book has neither key', () => {
+    const m = createManifest('x', 'novel');
+    expect('pictures' in m).toBe(false);
+    expect('cover' in m).toBe(false);
+    expect(picturesOf(m)).toEqual([]);
+    expect(coverOf(m)).toBeUndefined();
+  });
+
+  it('reads the list and the cover', () => {
+    const m = parseManifest(JSON.stringify({ ...createManifest('x', 'novel'), pictures: [pic], cover: ID }));
+    expect(picturesOf(m)).toEqual([pic]);
+    expect(coverOf(m)).toBe(ID);
+  });
+
+  it('a malformed value never refuses the book; bad entries are not shown and stay in the file', () => {
+    for (const pictures of [42, 'x', { a: 1 }, null]) {
+      const text = JSON.stringify({ ...createManifest('x', 'novel'), pictures, cover: 7 });
+      const m = parseManifest(text);
+      expect(picturesOf(m)).toEqual([]);
+      expect(coverOf(m)).toBeUndefined();
+      expect(serializeManifest(m)).toBe(serializeManifest(JSON.parse(text)));
+    }
+    const m = parseManifest(
+      JSON.stringify({
+        ...createManifest('x', 'novel'),
+        pictures: [null, 3, { description: 'no id' }, { id: 5 }, { id: 'IMG_2041' , ext: 'jpg' }, { id: ID, ext: 'webp' }, { id: ID, ext: 'png', description: 9, width: 'w', extra: true }, pic],
+      }),
+    );
+    expect(picturesOf(m)).toEqual([{ id: ID, ext: 'png', description: '', width: 0, height: 0, bytes: 0 }]);
   });
 });

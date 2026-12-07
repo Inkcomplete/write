@@ -20,7 +20,15 @@ export interface MergeOptions {
    * and no file are kept.
    */
   sceneFile?: (sceneId: string) => 'manuscript' | 'trash' | null;
+  /**
+   * Whether picture `pictureId`'s file is in images/ on either device (preflight F17): an entry of
+   * the picture list removed on one side is kept while it is. Without it, a removal lands.
+   */
+  pictureFile?: (pictureId: string) => boolean;
 }
+
+/** Said when the two devices chose different covers (step 7). */
+export const COVER_CLASH = 'The cover differs on the other device. This device’s cover is kept.';
 
 /**
  * Three-way merge of a book's manifest (project.json). Pure: inputs are never mutated.
@@ -72,6 +80,9 @@ export function mergeManifest(
   const { plotLines, revived } = mergePlotLines(base, local, remote, clashes);
   const cells = mergeCells(base, local, remote, revived, clashes);
   const beats = mergeBeats(base, local, remote, clashes);
+  const pictures = mergePictures(base, local, remote, options.pictureFile ?? (() => false));
+  const cover = merge3(hasBase, jsonOf(base, 'cover'), jsonOf(local, 'cover'), jsonOf(remote, 'cover'));
+  if (cover.clash) clashes.push(COVER_CLASH);
 
   const known: Record<string, unknown> = {
     formatVersion: local.formatVersion,
@@ -88,6 +99,11 @@ export function mergeManifest(
   if ('beats' in local || 'beats' in remote || Object.keys(beats).length) known.beats = beats;
   // Absent means the starters (F34): written only once a side has changed a label.
   if (labels.list !== undefined) known.labels = labels.list;
+  // Written at the first picture and never removed after (F17).
+  if (pictures !== undefined) known.pictures = pictures;
+  // On a clash this device's cover is kept, even none.
+  const coverJson = cover.clash ? jsonOf(local, 'cover') : cover.value;
+  if (coverJson !== undefined) known.cover = JSON.parse(coverJson);
 
   const merged = assemble(base, local, remote, known);
   if (base) noteNotesOfTrashedScenes(base, local, remote, merged, inTrash, clashes);
@@ -142,7 +158,56 @@ function assemble(base: Manifest | null, local: Manifest, remote: Manifest, know
   return out as unknown as Manifest;
 }
 
-const KNOWN_KEYS = new Set(['formatVersion', 'id', 'title', 'kind', 'binder', 'plotLines', 'cells', 'beatTemplate', 'beats', 'labels', 'author']);
+const KNOWN_KEYS = new Set([
+  'formatVersion', 'id', 'title', 'kind', 'binder', 'plotLines', 'cells', 'beatTemplate', 'beats', 'labels', 'author', 'pictures', 'cover',
+]);
+
+/** A key's value as JSON text (so the three-way rule can compare it), or undefined when absent. */
+function jsonOf(m: Manifest | null, key: 'cover' | 'pictures'): string | undefined {
+  return m !== null && Object.hasOwn(m, key) ? JSON.stringify(m[key]) : undefined;
+}
+
+/**
+ * The picture list merges per id (preflight F17): an entry added on either side lands; one removed
+ * on one side goes, unless its file is still in images/ on either side (`hasFile`); each field
+ * merges three-way and this device's wins a clash, with no sentence (a description is the writer's
+ * label, both versions are still in use). A side whose list is absent or not a list has the base's
+ * (with no base, the other side's), as for labels. Undefined when neither side has a list: the key
+ * then stays as this device has it (absent, or a value this version cannot read).
+ */
+function mergePictures(base: Manifest | null, local: Manifest, remote: Manifest, hasFile: (id: string) => boolean): unknown {
+  const listOf = (m: Manifest | null): unknown[] | undefined => (m && Array.isArray(m.pictures) ? m.pictures : undefined);
+  if (listOf(local) === undefined && listOf(remote) === undefined) return local.pictures;
+  const known = (m: Manifest, other: Manifest) => listOf(m) ?? (base ? (listOf(base) ?? []) : (listOf(other) ?? []));
+  type Entry = Record<string, unknown> & { id: string };
+  const byId = (list: unknown[]) =>
+    new Map(
+      list.flatMap((v) => {
+        const e = v as Entry | null;
+        return e && typeof e === 'object' && !Array.isArray(e) && typeof e.id === 'string' ? [[e.id, e] as const] : [];
+      }),
+    );
+  const [l, r] = [known(local, remote), known(remote, local)];
+  const [B, L, R] = [byId(listOf(base) ?? []), byId(l), byId(r)];
+  const kept = new Map<string, Entry>();
+  for (const id of new Set([...L.keys(), ...R.keys()])) {
+    const [be, le, re] = [B.get(id), L.get(id), R.get(id)];
+    if (le && re) {
+      const out: Entry = { ...re, ...le };
+      for (const key of new Set([...Object.keys(le), ...Object.keys(re)])) {
+        const json = (e: Entry | undefined) => (e && Object.hasOwn(e, key) ? JSON.stringify(e[key]) : undefined);
+        const res = merge3(be !== undefined, json(be), json(le), json(re));
+        if (res.value === undefined) delete out[key];
+        else out[key] = JSON.parse(res.value);
+      }
+      kept.set(id, out);
+    } else if (!be || hasFile(id)) {
+      kept.set(id, (le ?? re)!);
+    }
+  }
+  const ids = (list: unknown[]) => [...byId(list).keys()].filter((id) => kept.has(id));
+  return mergeOrder(ids(l), ids(r), new Set(B.keys())).map((id) => kept.get(id)!);
+}
 
 /** `undefined` means absent. On a real disagreement local wins, unless local removed what remote changed. */
 function merge3<T>(hasBase: boolean, b: T | undefined, l: T | undefined, r: T | undefined): { value: T | undefined; clash: boolean } {

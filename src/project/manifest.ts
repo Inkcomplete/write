@@ -1,6 +1,6 @@
-import { newId } from './ids';
+import { isAppId, newId } from './ids';
 import { LABEL_COLOURS } from './types';
-import type { Label, LabelColour, Manifest, ProjectKind } from './types';
+import type { Label, LabelColour, Manifest, Picture, ProjectKind } from './types';
 
 export class UnsupportedVersionError extends Error {
   constructor(public readonly version: number) {
@@ -88,6 +88,35 @@ function isStringMap(v: unknown): v is Record<string, string> {
  */
 export function authorOf(m: Pick<Manifest, 'author'>): string | undefined {
   return typeof m.author === 'string' ? m.author : undefined;
+}
+
+/**
+ * The book's pictures as shown (preflight F17). A value that is not a list, an entry without an app
+ * id or with an extension other than jpg or png, and a second entry with the same id are ignored and
+ * left in the file; a missing description is empty and a missing size 0.
+ */
+export function picturesOf(m: Pick<Manifest, 'pictures'>): Picture[] {
+  if (!Array.isArray(m.pictures)) return [];
+  const seen = new Set<string>();
+  return (m.pictures as unknown[]).flatMap((v) => {
+    const p = v as Record<string, unknown> | null;
+    if (!p || typeof p !== 'object' || typeof p.id !== 'string' || !isAppId(p.id) || (p.ext !== 'jpg' && p.ext !== 'png') || seen.has(p.id)) return [];
+    seen.add(p.id);
+    const size = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : 0);
+    return [{
+      id: p.id,
+      ext: p.ext,
+      description: typeof p.description === 'string' ? p.description : '',
+      width: size(p.width),
+      height: size(p.height),
+      bytes: size(p.bytes),
+    }];
+  });
+}
+
+/** The cover's picture id, or undefined (none, or a value that is not an app id). */
+export function coverOf(m: Pick<Manifest, 'cover'>): string | undefined {
+  return typeof m.cover === 'string' && isAppId(m.cover) ? m.cover : undefined;
 }
 
 /** Scene id → beat id. Absent in books that never had a beat set (the key is written only when used). */
