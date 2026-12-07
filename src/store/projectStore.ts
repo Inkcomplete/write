@@ -1001,13 +1001,13 @@ export class ProjectStore {
    */
   async trashPicture(projectId: string, id: string): Promise<void> {
     const row = await this.pictureRow(projectId, id);
-    let removed: { entries: unknown[]; cover: boolean } = { entries: [], cover: false };
+    let removed: { entries: unknown[]; at: number; cover: boolean } = { entries: [], at: 0, cover: false };
     await this.tx('rw', [this.db.projects, this.db.files], async () => {
       const m = await this.loadManifest(projectId);
       const list: unknown[] = Array.isArray(m.pictures) ? m.pictures : [];
       const entries = list.filter((v) => isEntryOf(v, id));
       if (!entries.length && !row) throw new NotFoundError(`Picture ${id} not found`);
-      removed = { entries, cover: m.cover === id };
+      removed = { entries, at: Math.max(0, list.findIndex((v) => isEntryOf(v, id))), cover: m.cover === id };
       if (!entries.length && !removed.cover) return;
       const next: Manifest = { ...m, pictures: list.filter((v) => !isEntryOf(v, id)) };
       if (removed.cover) delete next.cover;
@@ -1052,14 +1052,22 @@ export class ProjectStore {
         await pdb.pictureBytes.delete([projectId, row.path]);
       });
     } catch (e) {
-      await this.updateManifest(projectId, (m) => {
+      // The entry goes back where it was (review M4). If even that fails, the caller is told both.
+      const restored = await this.updateManifest(projectId, (m) => {
         const list: unknown[] = Array.isArray(m.pictures) ? m.pictures : [];
         const back = list.some((v) => isEntryOf(v, id)) ? [] : removed.entries;
-        const next: Manifest = { ...m, pictures: [...list, ...back] };
+        const at = Math.min(removed.at, list.length);
+        const next: Manifest = { ...m, pictures: [...list.slice(0, at), ...back, ...list.slice(at)] };
         if (removed.cover && m.cover === undefined) next.cover = id;
         return next;
-      }).catch(() => undefined);
-      throw e;
+      }).then(
+        () => null,
+        (failed: unknown) => failed,
+      );
+      if (restored === null) throw e;
+      console.error('A picture could not be moved to the trash, and its entry could not be put back', e, restored);
+      const why = (x: unknown) => (x instanceof Error ? x.message : String(x));
+      throw new Error(`${why(e)} The picture's entry could not be put back in the list: ${why(restored)}`);
     }
   }
 

@@ -199,6 +199,39 @@ describe('pictures in the store', () => {
     expect((await store.readPicture(m.id, pic.id)).picture).toEqual(pic);
   });
 
+  it('trashPicture: when the bytes cannot be moved, the entry goes back where it was in the list (3a review M4)', async () => {
+    const store = await fresh();
+    const m = await store.createProject('x', 'novel');
+    const a = await store.addPicture(m.id, file(jpeg(64, 1)), 'a');
+    const b = await store.addPicture(m.id, file(jpeg(64, 2)), 'b');
+    const c = await store.addPicture(m.id, file(jpeg(64, 3)), 'c');
+    const before = await store.loadManifest(m.id);
+    vi.spyOn(store.pictureDb.pictureBytes, 'put').mockRejectedValueOnce(new Error('QuotaExceededError'));
+    await expect(store.trashPicture(m.id, b.id)).rejects.toThrow('QuotaExceededError');
+    expect((await store.listPictures(m.id)).map((p) => p.picture.id)).toEqual([a.id, b.id, c.id]);
+    expect(await store.loadManifest(m.id)).toEqual(before);
+  });
+
+  it('trashPicture: a failure to put the entry back is not swallowed (3a review M4)', async () => {
+    const store = await fresh();
+    const m = await store.createProject('x', 'novel');
+    const pic = await store.addPicture(m.id, file(jpeg()), 'A heron');
+    const put = store.db.files.put.bind(store.db.files);
+    const files = vi.spyOn(store.db.files, 'put');
+    files.mockImplementationOnce(put).mockRejectedValueOnce(new Error('The disk is full'));
+    vi.spyOn(store.pictureDb.pictureBytes, 'put').mockRejectedValueOnce(new Error('QuotaExceededError'));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const err = (await store.trashPicture(m.id, pic.id).catch((e: unknown) => e)) as Error;
+    expect(err).toBeInstanceOf(Error);
+    // Both failures reach the caller: the one that stopped the move, and the lost entry.
+    expect(err.message).toContain('QuotaExceededError');
+    expect(err.message).toContain('could not be put back');
+    expect(err.message).toContain('The disk is full');
+    expect(logged).toHaveBeenCalled();
+    // The bytes are still in images/.
+    expect([...(await store.readPicture(m.id, pic.id)).bytes]).toEqual([...jpeg()]);
+  });
+
   it('setCover: a picture of the list, or none', async () => {
     const store = await fresh();
     const m = await store.createProject('x', 'novel');
