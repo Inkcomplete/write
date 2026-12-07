@@ -12,6 +12,18 @@ import { resetVaultForTests } from '../vault/vault';
 import { requestSync } from '../sync/syncScheduler';
 import { EXPORT_CHOICES_KEY_PREFIX } from './ExportDialog';
 
+/** While set, reading the book for an export waits for it (a long book being read). */
+let holdReading: Promise<void> | null = null;
+vi.mock('./bookScenes', async (original) => {
+  const real = await original<typeof import('./bookScenes')>();
+  return {
+    ...real,
+    loadBookScenes: async (...args: Parameters<typeof real.loadBookScenes>) => {
+      if (holdReading) await holdReading;
+      return real.loadBookScenes(...args);
+    },
+  };
+});
 vi.mock('../sync/syncScheduler', async (original) => ({ ...(await original<typeof import('../sync/syncScheduler')>()), requestSync: vi.fn() }));
 
 let store: ProjectStore;
@@ -147,6 +159,53 @@ describe('the export dialog', () => {
     expect(within(dialog).getByRole('checkbox', { name: 'Include scene titles' })).toBeInTheDocument();
     expect(within(dialog).queryByRole('group', { name: 'Paper size' })).toBeNull();
     expect(within(dialog).queryByRole('textbox', { name: 'Author' })).toBeNull();
+  });
+
+  it('Cancel while the book is being read: nothing is downloaded when it is done (review m4)', async () => {
+    await salt();
+    let release!: () => void;
+    holdReading = new Promise<void>((r) => (release = r));
+    try {
+      const { user, dialog } = await openDialog('Markdown (.md)');
+      await user.click(within(dialog).getByRole('button', { name: 'Export' }));
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      release();
+      await new Promise((r) => setTimeout(r, 50));
+      expect(downloads).toHaveLength(0);
+      expect(screen.queryByText(/^Exported /)).toBeNull();
+    } finally {
+      holdReading = null;
+    }
+  });
+
+  it('leaving the screen while the book is being read is a cancel: nothing is downloaded (review M4)', async () => {
+    await salt();
+    let release!: () => void;
+    holdReading = new Promise<void>((r) => (release = r));
+    try {
+      const { user, dialog } = await openDialog('Word document (.docx)');
+      await user.click(within(dialog).getByRole('button', { name: 'Export' }));
+      act(() => {
+        location.hash = '#/';
+      });
+      await screen.findByLabelText('Book title');
+      release();
+      await new Promise((r) => setTimeout(r, 50));
+      expect(downloads).toHaveLength(0);
+    } finally {
+      holdReading = null;
+    }
+  });
+
+  it('the "Exported …" line goes when the menu is opened again (review M2)', async () => {
+    await salt();
+    const { user, button, dialog } = await openDialog('Markdown (.md)');
+    await user.click(within(dialog).getByRole('button', { name: 'Export' }));
+    const line = await screen.findByText(/^Exported \d+ words to The Salt Road\.md\.$/);
+    await user.click(button);
+    expect(line).toBeEmptyDOMElement();
+    await user.keyboard('{Escape}');
   });
 
   it('keeps focus inside, and Cancel or Escape close it with focus back on Export; nothing is downloaded', async () => {

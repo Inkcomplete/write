@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { flushPendingSave } from './autosave';
 import { askToKeepStorage, getStore } from './store';
@@ -222,6 +222,9 @@ export function unprintableText(unprintable: readonly Unprintable[]): string {
   return `${n.toLocaleString('en-US')} ${n === 1 ? 'character cannot' : 'characters cannot'} be printed in the PDF’s typeface and will show as “?”: ${list}. The Fountain export keeps them.`;
 }
 
+/** How long the "Exported …" line stays beside the Export menu. */
+export const EXPORTED_LINE_MS = 10_000;
+
 /**
  * A book's export menu. Opens on its button with focus on the first item; arrows, Home and End
  * step through the items; Escape closes and returns to the button, and so does choosing an item.
@@ -237,6 +240,12 @@ export function ExportMenu({ projectId, title, kind = 'screenplay' }: { projectI
   const [done, setDone] = useState<string | null>(null);
   const [unprintable, setUnprintable] = useState<{ bytes: Uint8Array; list: Unprintable[] } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
+  // "Exported … words to …" has been read out by then; it does not stay in the top bar (review M2).
+  useEffect(() => {
+    if (!done) return;
+    const timer = setTimeout(() => setDone(null), EXPORTED_LINE_MS);
+    return () => clearTimeout(timer);
+  }, [done]);
   const close = () => {
     setOpen(false);
     button.current?.focus();
@@ -313,7 +322,10 @@ export function ExportMenu({ projectId, title, kind = 'screenplay' }: { projectI
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? 'export-menu-list' : undefined}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          setDone(null);
+          setOpen((o) => !o);
+        }}
       >
         Export
       </button>

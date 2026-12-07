@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addScene, freshStore, openApp } from './testing';
+import { bookHref } from './router';
 import { checkS3Fields, defaultPathStyle, S3_FORM_TEXT, S3_GUIDE_URL, UNLOCK_TEXT, type S3Fields } from './S3Form';
 import { STORAGE_KEYS_TEXT } from './StorageKeysSection';
 import { S3_NOT_ANSWERING_TEXT } from './StorageView';
@@ -388,7 +389,7 @@ describe('the S3 card on the book’s storage screen', () => {
   });
 
   describe('Cancel while the keys are being saved keeps nothing (review I1)', () => {
-    for (const how of ['Cancel', 'Escape'] as const) {
+    for (const how of ['Cancel', 'Escape', 'leaving the screen'] as const) {
       it(`${how}: no keys, no connection, nothing unlocked, the book not linked`, async () => {
         // Hold the key derivation, so the press lands while "Saving your keys on this device…" shows.
         let release!: () => void;
@@ -404,7 +405,14 @@ describe('the S3 card on the book’s storage screen', () => {
         await userEvent.click(within(dialog).getByRole('button', { name: 'Connect' }));
         await waitFor(() => expect(within(dialog).getByRole('status')).toHaveTextContent(S3_FORM_TEXT.saving), { timeout: 5000 });
         if (how === 'Cancel') await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-        else await userEvent.keyboard('{Escape}');
+        else if (how === 'Escape') await userEvent.keyboard('{Escape}');
+        else {
+          // The browser's Back button, or any route change: the dialog goes with the screen (final review M4).
+          act(() => {
+            location.hash = bookHref(pid);
+          });
+          await screen.findByRole('navigation', { name: 'Binder' });
+        }
         expect(screen.queryByRole('dialog')).toBeNull();
         release();
         // Let the save that was under way finish, then look.
@@ -417,7 +425,7 @@ describe('the S3 card on the book’s storage screen', () => {
         expect(await getStorageKeys()).toBeNull();
         expect(await store.getBinding(pid)).toBeFalsy();
         expect(screen.queryByText(/Connected to/)).toBeNull();
-        expect(within(s3Card()).queryByText(/Keys saved for/)).toBeNull();
+        if (how !== 'leaving the screen') expect(within(s3Card()).queryByText(/Keys saved for/)).toBeNull();
       });
     }
   });

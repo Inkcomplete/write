@@ -280,6 +280,13 @@ export function S3ConnectDialog({ onConnected, onCancel }: { onConnected(bucket:
     passphrase: passField,
   };
   const open = useRef(true);
+  // Leaving the screen (Back, a route change) unmounts the form: that is a cancel too (review M4).
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   const dotted = bucket.includes('.');
 
   const clearSecrets = () => {

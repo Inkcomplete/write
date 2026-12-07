@@ -3,7 +3,7 @@
 // first) and hands the file to the browser: it writes nothing to the book, asks for no sync and
 // sends nothing anywhere. The choices are remembered per book on this device only (localStorage,
 // never in settings, never in the book); the author too (G5: project.json is unchanged).
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import Modal from './Modal';
 import { useProject } from './useProject';
 import { loadBookScenes } from './bookScenes';
@@ -126,6 +126,14 @@ export default function ExportDialog({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const open = useRef(true);
+  // Leaving the screen (Back, a link) unmounts the dialog: that is a cancel, so a file still being
+  // made is not downloaded afterwards (review M4).
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   const set = <K extends keyof Choices>(key: K, value: Choices[K]) => setChoices((c) => ({ ...c, [key]: value }));
 
   const close = () => {
