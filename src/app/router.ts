@@ -1,24 +1,38 @@
 import { useSyncExternalStore } from 'react';
+import type { Note } from '../notes/fold';
+import type { NoteTarget } from '../notes/types';
 
-export type BookView = 'write' | 'corkboard' | 'plot';
+export type BookView = 'write' | 'corkboard' | 'plot' | 'notes';
 
 export type Route =
   | { name: 'list' }
-  | { name: 'book'; projectId: string; view: BookView; sceneId: string | null; bibleId: string | null }
+  | {
+      name: 'book';
+      projectId: string;
+      view: BookView;
+      sceneId: string | null;
+      bibleId: string | null;
+      /** What follows `?` in the hash (`?note=…`, the Procrastinote filters); empty when there is none. */
+      query: URLSearchParams;
+    }
   | { name: 'conflicts'; projectId: string }
   | { name: 'storage'; projectId: string }
   | { name: 'settings'; projectId: string | null }
   | { name: 'open' };
 
-export function parseHash(hash: string): Route {
+export function parseHash(whole: string): Route {
+  // The query is split off first, so `#/p/x/s/abc?note=y` is scene `abc` (F11).
+  const at = whole.indexOf('?');
+  const hash = at < 0 ? whole : whole.slice(0, at);
+  const query = new URLSearchParams(at < 0 ? '' : whole.slice(at + 1));
   if (/^#\/storage\/?$/.test(hash)) return { name: 'open' };
   if (/^#\/settings\/?$/.test(hash)) return { name: 'settings', projectId: null };
   const st = /^#\/p\/([^/]+)\/settings\/?$/.exec(hash);
   if (st) return { name: 'settings', projectId: st[1]! };
   const c = /^#\/p\/([^/]+)\/(conflicts|storage)\/?$/.exec(hash);
   if (c) return { name: c[2] === 'storage' ? 'storage' : 'conflicts', projectId: c[1]! };
-  const v = /^#\/p\/([^/]+)\/(corkboard|plot)\/?$/.exec(hash);
-  if (v) return { name: 'book', projectId: v[1]!, view: v[2] as BookView, sceneId: null, bibleId: null };
+  const v = /^#\/p\/([^/]+)\/(corkboard|plot|notes)\/?$/.exec(hash);
+  if (v) return { name: 'book', projectId: v[1]!, view: v[2] as BookView, sceneId: null, bibleId: null, query };
   const m = /^#\/p\/([^/]+)(?:\/([sb])\/([^/]+))?\/?$/.exec(hash);
   if (m) {
     const id = m[3] ?? null;
@@ -28,6 +42,7 @@ export function parseHash(hash: string): Route {
       view: 'write',
       sceneId: m[2] === 's' ? id : null,
       bibleId: m[2] === 'b' ? id : null,
+      query,
     };
   }
   return { name: 'list' };
@@ -38,10 +53,78 @@ export type BookTarget = { sceneId?: string | null; bibleId?: string | null; vie
 /** `bookHref(id)`, `bookHref(id, sceneId)` or `bookHref(id, { sceneId | bibleId | view })`. */
 export function bookHref(projectId: string, target?: string | null | BookTarget): string {
   const t: BookTarget = typeof target === 'string' || target == null ? { sceneId: target } : target;
-  if (t.view === 'corkboard' || t.view === 'plot') return `#/p/${projectId}/${t.view}`;
+  if (t.view === 'corkboard' || t.view === 'plot' || t.view === 'notes') return `#/p/${projectId}/${t.view}`;
   if (t.sceneId) return `#/p/${projectId}/s/${t.sceneId}`;
   if (t.bibleId) return `#/p/${projectId}/b/${t.bibleId}`;
   return `#/p/${projectId}`;
+}
+
+/** The Procrastinote page's filters, kept in the URL so they survive a reload and Back (D13). */
+export interface NotesFilters {
+  show: 'open' | 'resolved' | 'trash' | 'all';
+  on: 'any' | 'scenes' | 'folders' | 'bible' | 'plot' | 'loose' | 'pages' | 'detached';
+  label: string | null;
+  q: string;
+  /** `<kind>:<id>` (a cell: `cell:<sceneId>:<plotLineId>`), from a target's `See its notes`. */
+  target: string | null;
+}
+
+const SHOWS: readonly NotesFilters['show'][] = ['open', 'resolved', 'trash', 'all'];
+const ONS: readonly NotesFilters['on'][] = ['any', 'scenes', 'folders', 'bible', 'plot', 'loose', 'pages', 'detached'];
+const TARGET_KINDS: readonly NoteTarget['kind'][] = ['scene', 'folder', 'entry', 'cell', 'plotline'];
+
+export const NO_NOTES_FILTERS: NotesFilters = { show: 'open', on: 'any', label: null, q: '', target: null };
+
+/** `#/p/<id>/notes?show=…&on=…&label=…&q=…&target=<kind>:<id>`; filters left at their default are left out. */
+export function notesHref(projectId: string, f: Partial<NotesFilters> = {}): string {
+  const q = new URLSearchParams();
+  if (f.show && f.show !== 'open') q.set('show', f.show);
+  if (f.on && f.on !== 'any') q.set('on', f.on);
+  if (f.label) q.set('label', f.label);
+  if (f.q) q.set('q', f.q);
+  if (f.target) q.set('target', f.target);
+  const query = q.toString();
+  return `#/p/${projectId}/notes${query ? `?${query}` : ''}`;
+}
+
+/** The filters in a notes route's query; anything unknown reads as its default. */
+export function notesFilters(query: URLSearchParams): NotesFilters {
+  const show = query.get('show') as NotesFilters['show'];
+  const on = query.get('on') as NotesFilters['on'];
+  const target = query.get('target');
+  return {
+    show: SHOWS.includes(show) ? show : 'open',
+    on: ONS.includes(on) ? on : 'any',
+    label: query.get('label') || null,
+    q: query.get('q') ?? '',
+    target: target && parseTargetParam(target) ? target : null,
+  };
+}
+
+/** A note target as the `target` filter writes it. */
+export function targetParam(t: NoteTarget): string {
+  return t.kind === 'cell' ? `cell:${t.scene}:${t.line}` : `${t.kind}:${t.id}`;
+}
+
+/** Reads `<kind>:<id>`, split on the first colon only, so a cell's id is `<sceneId>:<plotLineId>` (F41). */
+export function parseTargetParam(s: string): { kind: NoteTarget['kind']; id: string } | null {
+  const at = s.indexOf(':');
+  if (at < 0) return null;
+  const kind = s.slice(0, at) as NoteTarget['kind'];
+  const id = s.slice(at + 1);
+  return TARGET_KINDS.includes(kind) && id ? { kind, id } : null;
+}
+
+/**
+ * Where a note's `Go to` leads: its scene or entry, with `?note=<id>` so the editor opens on it.
+ * Other targets have no place yet (Tasks 8 and 9 add folders, cells and plot lines); a loose note has none.
+ */
+export function noteTargetHref(projectId: string, note: Pick<Note, 'id' | 'target'>): string | null {
+  const t = note.target;
+  const q = `?${new URLSearchParams({ note: note.id }).toString()}`;
+  if (t?.kind === 'scene') return `${bookHref(projectId, { sceneId: t.id })}${q}`;
+  if (t?.kind === 'entry') return `${bookHref(projectId, { bibleId: t.id })}${q}`;
+  return null;
 }
 
 // The scene or bible entry last open in each book this session, so the Write tab can return to it.

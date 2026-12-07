@@ -5,6 +5,7 @@ import Inspector, { editingFacts, rememberTab, rememberedTab, tabPanelId, type I
 import AssistantPanel, { AssistantGate } from './AssistantPanel';
 import Corkboard from './Corkboard';
 import PlotGrid from './PlotGrid';
+import ProcrastinoteView from './ProcrastinoteView';
 import ConflictView from './ConflictView';
 import { BookStorage } from './StorageView';
 import { useBookSync } from './bookSync';
@@ -61,7 +62,7 @@ type BookProps = {
   projectId: string;
   sceneId: string | null;
   bibleId?: string | null;
-  /** The book's own views (the Write, Corkboard and Plot grid tabs). */
+  /** The book's own views (the Write, Corkboard, Plot grid and Procrastinote tabs). */
   view?: BookView;
   /** Which screen of the book: the views above, or its conflicts or storage screen. */
   screen?: 'book' | 'conflicts' | 'storage';
@@ -352,7 +353,9 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
             {notice}
           </p>
         )}
-        {view === 'corkboard' ? (
+        {view === 'notes' ? (
+          <ProcrastinoteView />
+        ) : view === 'corkboard' ? (
           <Corkboard
             projectId={projectId}
             binder={manifest.binder}
@@ -537,6 +540,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           )}
         </main>
         <Inspector
+          projectId={projectId}
           meta={draft?.meta ?? null}
           entry={bibleId !== null}
           onChange={(meta) => {

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { SCENE_STATUSES } from '../project/types';
 import type { Label, SceneMeta, SceneStatus } from '../project/types';
 import ModuleName from './ModuleName';
+import { notesHref } from './router';
 import { LineTypeGroup, type LineTypeControl } from './LineTypePicker';
 import ScriptHelp, { SCRIPT_FOOTER, SCRIPT_FOOTER_STORED } from './ScriptHelp';
 
@@ -229,11 +230,13 @@ function Marks({
  * POV, place, target or facts, because it is not part of the book.
  */
 function NoteCard({
+  projectId,
   meta,
   labels,
   onChange,
   onManageLabels,
 }: {
+  projectId?: string;
   meta: SceneMeta;
   labels: readonly Label[];
   onChange(change: CardChange): void;
@@ -241,12 +244,15 @@ function NoteCard({
 }) {
   return (
     <form className="scene-card" onSubmit={(e) => e.preventDefault()}>
+      {/* D14: a plain heading for the one page; Procrastinote is the page that lists them all. */}
       <div className="note-page-head">
-        <h2>
-          <ModuleName module="note" />
-        </h2>
-        <p className="dry-line">Feels like work. Isn’t writing.</p>
+        <h2>Note page</h2>
         <p className="note-page-note">Note page · not part of the book.</p>
+        {projectId && (
+          <a href={notesHref(projectId, { on: 'pages' })}>
+            Listed in <ModuleName module="notes" />
+          </a>
+        )}
       </div>
       <div className="field">
         <label htmlFor="card-title">Note title</label>
@@ -259,12 +265,14 @@ function NoteCard({
 
 /** The scene card for the open scene; every change is reported straight away. */
 function SceneCard({
+  projectId,
   meta,
   labels,
   onChange,
   onManageLabels,
   script = false,
 }: {
+  projectId?: string;
   meta: SceneMeta | null;
   labels: readonly Label[];
   onChange(change: CardChange): void;
@@ -277,7 +285,7 @@ function SceneCard({
       {!meta ? (
         <p className="muted">Open a scene to see its card.</p>
       ) : meta.page === 'note' ? (
-        <NoteCard meta={meta} labels={labels} onChange={onChange} onManageLabels={onManageLabels} />
+        <NoteCard projectId={projectId} meta={meta} labels={labels} onChange={onChange} onManageLabels={onManageLabels} />
       ) : (
         <form className="scene-card" onSubmit={(e) => e.preventDefault()}>
           {!script && (
@@ -377,6 +385,7 @@ export const tabPanelId = (tab: InspectorTab) => `inspector-${tab}`;
  * mounted, so what the assistant shows survives switching tabs.
  */
 export default function Inspector({
+  projectId,
   meta,
   entry = false,
   onChange,
@@ -387,6 +396,8 @@ export default function Inspector({
   onManageLabels = () => {},
   lineType,
 }: {
+  /** The open book: a note page's card links to where it is listed. */
+  projectId?: string;
   /** Given while a script (a .fountain scene or note page) is open: the Line type picker, its help and the footer show. */
   lineType?: LineTypeControl;
   /** The book's labels, as shown. */
@@ -444,6 +455,7 @@ export default function Inspector({
               </>
             )}
             <SceneCard
+              projectId={projectId}
               meta={meta}
               labels={labels}
               onChange={onChange}
