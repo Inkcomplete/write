@@ -88,7 +88,7 @@ function lastAtOrBefore<T>(items: T[], value: number, key: (t: T) => number): nu
   return found;
 }
 
-/** Any doc of text blocks: prose paragraphs or script lines. Inline nodes other than text count as nothing. */
+/** Any doc of text blocks: prose paragraphs or script lines. Inline nodes other than text, and blocks with no text (a picture), count as nothing. */
 export function plainTextOfDoc(doc: ProseMirrorNode): PlainText {
   const blocks: Block[] = [];
   const parts: string[] = [];
@@ -139,9 +139,15 @@ function textOfBlock(node: JSONContent): string {
   return (node.content ?? []).map((c) => (c.type === 'text' ? (c.text ?? '') : '')).join('');
 }
 
-/** A Markdown scene, note page or entry body, via mdToDoc; equals plainTextOfDoc(editor doc).text. */
+/**
+ * A Markdown scene, note page or entry body, via mdToDoc; equals plainTextOfDoc(editor doc).text.
+ * A picture holds no text and gives nothing, not even a line (step 7, preflight F21).
+ */
 export function plainTextOfMarkdown(body: string): string {
-  return (mdToDoc(body).content ?? []).map(textOfBlock).join('\n');
+  return (mdToDoc(body).content ?? [])
+    .filter((node) => node.type !== 'picture')
+    .map(textOfBlock)
+    .join('\n');
 }
 
 /** A Fountain scene: each line's text, as each `line` node of the script editor holds it. */

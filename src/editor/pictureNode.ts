@@ -1,0 +1,308 @@
+// A picture in the text (step 7, plan Task 5; preflight F3, F21, F23, F29). The node is a block atom:
+// it holds no text, so notes, word counts and fixes never see it (src/notes/anchor.ts gives it no
+// plain text). Its Markdown is the picture line of src/project/pictures.ts (src/editor/markdown.ts).
+//
+// Nothing remote is ever loaded: the node's only HTML reading rule is its own element
+// (`figure[data-picture]`); a pasted or dropped `<img>` matches nothing and is dropped. The picture
+// shown is the bytes from this book's store, through a `blob:` URL that is revoked when the node
+// view goes. Image files pasted or dropped go to the host (`onFile`), which runs the intake and asks
+// for a description; nothing is inserted until then.
+import { Node, mergeAttributes, type CommandProps } from '@tiptap/core';
+import { Plugin, PluginKey, Selection } from '@tiptap/pm/state';
+import { gapCursor } from '@tiptap/pm/gapcursor';
+import type { Node as PMNode } from '@tiptap/pm/model';
+import type { NodeView } from '@tiptap/pm/view';
+import { isAppId } from '../project/ids';
+import type { PictureExt } from '../project/paths';
+import type { PictureAttrs } from './markdown';
+
+/** What this device has for a picture of the book. */
+export type PictureState =
+  /** Its bytes are here. */
+  | { kind: 'here'; blob: Blob }
+  /** In the book's list, its bytes not on this device (yet). */
+  | { kind: 'away' }
+  /** Not in the book's list (trashed, or a line from elsewhere). */
+  | { kind: 'not-in-book' };
+
+/** Where the editor's pictures come from: the book's store, for the open book. */
+export interface PictureSource {
+  load(id: string, ext: PictureExt): Promise<PictureState>;
+  /** A sentence about this picture's trouble reaching the storage, or null. */
+  problem(id: string, ext: PictureExt): string | null;
+  /** Called when the book's pictures or their problems may have changed; returns the unsubscribe. */
+  subscribe(onChange: () => void): () => void;
+}
+
+export interface PictureOptions {
+  source: PictureSource | null;
+  /** An image file pasted or dropped (`at`: the drop's position, null for a paste). */
+  onFile: ((file: File, at: number | null) => void) | null;
+}
+
+export const NOT_HERE = 'Picture not on this device yet.';
+export const NOT_IN_BOOK = 'This picture is not in the book.';
+
+declare module '@tiptap/core' {
+  interface Commands<ReturnType> {
+    picture: {
+      /** Inserts a picture in place of the selection (or at `at`), with a paragraph after it if it would end the text. */
+      insertPicture: (attrs: Omit<PictureAttrs, 'line'>, at?: number | null) => ReturnType;
+      /** Changes the description and caption of the picture at `pos` (that use only, F18). */
+      updatePicture: (pos: number, change: Pick<PictureAttrs, 'description' | 'caption'>) => ReturnType;
+    };
+  }
+}
+
+const ext = (v: unknown): PictureExt | null => (v === 'jpg' || v === 'png' ? v : null);
+
+export const Picture = Node.create<PictureOptions>({
+  name: 'picture',
+  group: 'block',
+  atom: true,
+  selectable: true,
+  draggable: false,
+
+  // Its keys go before the editor's own Backspace and Delete, which would remove the picture at once.
+  priority: 200,
+
+  addOptions() {
+    return { source: null, onFile: null };
+  },
+
+  addKeyboardShortcuts() {
+    // Backspace at the start of the text after a picture (Delete at the end of the text before
+    // one) selects the picture first; the next press removes it.
+    const selectBeside = (dir: -1 | 1) => () => {
+      const { selection, doc } = this.editor.state;
+      const $c = selection.$from;
+      if (!selection.empty || !$c.parent.isTextblock) return false;
+      if (dir < 0 ? $c.parentOffset !== 0 : $c.parentOffset !== $c.parent.content.size) return false;
+      const at = dir < 0 ? $c.before() : $c.after();
+      const beside = dir < 0 ? doc.resolve(at).nodeBefore : doc.resolve(at).nodeAfter;
+      if (beside?.type.name !== this.name) return false;
+      return this.editor.commands.setNodeSelection(dir < 0 ? at - beside.nodeSize : at);
+    };
+    return { Backspace: selectBeside(-1), Delete: selectBeside(1) };
+  },
+
+  addAttributes() {
+    return {
+      id: { default: '', parseHTML: (el) => el.getAttribute('data-id') ?? '', renderHTML: (a) => ({ 'data-id': a.id }) },
+      ext: { default: 'jpg', parseHTML: (el) => el.getAttribute('data-ext') ?? 'jpg', renderHTML: (a) => ({ 'data-ext': a.ext }) },
+      description: {
+        default: '',
+        parseHTML: (el) => el.getAttribute('data-description') ?? '',
+        renderHTML: (a) => ({ 'data-description': a.description }),
+      },
+      caption: {
+        default: null,
+        parseHTML: (el) => el.getAttribute('data-caption'),
+        renderHTML: (a) => (a.caption ? { 'data-caption': a.caption } : {}),
+      },
+      // The line the picture was read from; only the Markdown writer uses it, never copied.
+      line: { default: null, rendered: false },
+    };
+  },
+
+  parseHTML() {
+    // Its own element only, with an app id: never an <img> (F23).
+    return [{ tag: 'figure[data-picture]', getAttrs: (el) => (isAppId(el.getAttribute('data-id') ?? '') && ext(el.getAttribute('data-ext')) ? null : false) }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['figure', mergeAttributes({ 'data-picture': '' }, HTMLAttributes)];
+  },
+
+  addNodeView() {
+    return ({ node }) => new PictureView(node, this.options.source);
+  },
+
+  addCommands() {
+    return {
+      insertPicture:
+        (attrs, at = null) =>
+        ({ state, tr, dispatch }: CommandProps) => {
+          const node = state.schema.nodes.picture!.create({ ...attrs, line: null });
+          if (at === null || at === undefined) tr.replaceSelectionWith(node);
+          else {
+            // A drop: after the block it landed on.
+            const $at = tr.doc.resolve(Math.max(0, Math.min(at, tr.doc.content.size)));
+            tr.insert($at.depth === 0 ? $at.pos : $at.after(1), node);
+          }
+          let after = -1;
+          tr.doc.forEach((n, pos) => {
+            if (n === node) after = pos + n.nodeSize;
+          });
+          if (after < 0) return false;
+          // The writer goes on typing after the picture; a paragraph is added when it ends the text.
+          if (after >= tr.doc.content.size) tr.insert(after, state.schema.nodes.paragraph!.create());
+          tr.setSelection(Selection.near(tr.doc.resolve(after)));
+          if (dispatch) tr.scrollIntoView();
+          return true;
+        },
+      updatePicture:
+        (pos, change) =>
+        ({ tr, state }: CommandProps) => {
+          const node = state.doc.nodeAt(pos);
+          if (!node || node.type.name !== 'picture') return false;
+          tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...change, line: null });
+          return true;
+        },
+    };
+  },
+
+  addProseMirrorPlugins() {
+    const options = this.options;
+    const firstImage = (files: FileList | undefined | null): File | null => {
+      for (const f of Array.from(files ?? [])) if (f.type === '' || f.type.startsWith('image/')) return f;
+      return null;
+    };
+    return [
+      gapCursor(),
+      new Plugin({
+        key: new PluginKey('pictureFiles'),
+        props: {
+          handlePaste(_view, event) {
+            const file = options.onFile && firstImage(event.clipboardData?.files);
+            if (!file) return false;
+            options.onFile!(file, null);
+            return true;
+          },
+          handleDrop(view, event) {
+            const file = options.onFile && firstImage((event as DragEvent).dataTransfer?.files);
+            if (!file) return false;
+            event.preventDefault();
+            const at = view.posAtCoords({ left: (event as DragEvent).clientX, top: (event as DragEvent).clientY });
+            options.onFile!(file, at?.pos ?? null);
+            return true;
+          },
+        },
+      }),
+    ];
+  },
+});
+
+/** The picture as the writer sees it: the picture itself, or a framed placeholder with its description. */
+class PictureView implements NodeView {
+  dom: HTMLElement;
+  private frame: HTMLElement;
+  private caption: HTMLElement;
+  private trouble: HTMLElement;
+  private url: string | null = null;
+  private node: PMNode;
+  private gone = false;
+  private loading = 0;
+  private unsubscribe: (() => void) | null = null;
+
+  constructor(
+    node: PMNode,
+    private source: PictureSource | null,
+  ) {
+    this.node = node;
+    this.dom = document.createElement('figure');
+    this.dom.className = 'picture';
+    this.dom.setAttribute('data-picture', '');
+    this.dom.contentEditable = 'false';
+    this.frame = document.createElement('div');
+    this.frame.className = 'picture-frame';
+    this.caption = document.createElement('figcaption');
+    this.trouble = document.createElement('p');
+    this.trouble.className = 'picture-trouble';
+    this.dom.append(this.frame, this.caption, this.trouble);
+    this.unsubscribe = source?.subscribe(() => void this.load()) ?? null;
+    this.texts();
+    void this.load();
+  }
+
+  private get attrs() {
+    return this.node.attrs as PictureAttrs;
+  }
+
+  private texts() {
+    const { caption } = this.attrs;
+    this.caption.textContent = caption ?? '';
+    this.caption.hidden = !caption;
+    const trouble = this.source?.problem(this.attrs.id, this.attrs.ext) ?? null;
+    this.trouble.textContent = trouble ?? '';
+    this.trouble.hidden = !trouble;
+    const img = this.frame.querySelector('img');
+    if (img) img.alt = this.attrs.description;
+    const said = this.frame.querySelector('.picture-description');
+    if (said) said.textContent = this.attrs.description;
+  }
+
+  private async load() {
+    const ticket = ++this.loading;
+    const { id, ext } = this.attrs;
+    let state: PictureState = { kind: 'away' };
+    if (this.source) {
+      try {
+        state = await this.source.load(id, ext);
+      } catch {
+        state = { kind: 'away' };
+      }
+    }
+    if (this.gone || ticket !== this.loading) return;
+    this.show(state);
+    this.texts();
+  }
+
+  private show(state: PictureState) {
+    this.revoke();
+    this.frame.replaceChildren();
+    this.dom.classList.toggle('missing', state.kind !== 'here');
+    if (state.kind === 'here') {
+      this.url = URL.createObjectURL(state.blob);
+      const img = document.createElement('img');
+      img.src = this.url;
+      img.alt = this.attrs.description;
+      img.draggable = false;
+      this.frame.append(img);
+      return;
+    }
+    // A placeholder: the description, and why the picture is not shown (F29). The line is kept.
+    const said = document.createElement('p');
+    said.className = 'picture-description';
+    const why = document.createElement('p');
+    why.className = 'picture-why';
+    why.textContent = state.kind === 'away' ? NOT_HERE : NOT_IN_BOOK;
+    this.frame.append(said, why);
+  }
+
+  private revoke() {
+    if (this.url) URL.revokeObjectURL(this.url);
+    this.url = null;
+  }
+
+  update(node: PMNode): boolean {
+    if (node.type !== this.node.type) return false;
+    const before = this.attrs;
+    this.node = node;
+    if (before.id !== node.attrs.id || before.ext !== node.attrs.ext) void this.load();
+    this.texts();
+    return true;
+  }
+
+  selectNode() {
+    this.dom.classList.add('selected');
+  }
+
+  deselectNode() {
+    this.dom.classList.remove('selected');
+  }
+
+  stopEvent() {
+    return false;
+  }
+
+  ignoreMutation() {
+    return true;
+  }
+
+  destroy() {
+    this.gone = true;
+    this.unsubscribe?.();
+    this.revoke();
+  }
+}

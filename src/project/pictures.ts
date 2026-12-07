@@ -19,23 +19,43 @@ export interface PictureLine {
   caption?: string;
 }
 
-const LINE_RE = new RegExp(`^!\\[(.*)\\]\\(${IMAGES_PATH_PATTERN}(?: "(.*)")?\\)$`);
+/** The path part of the line, `](images/<id>.<ext>`, anchored where it is tried. */
+const PATH_RE = new RegExp(`^\\]\\(${IMAGES_PATH_PATTERN}`);
+const PATH_START = `](${PICTURE_FOLDER}/`;
+/** The longest `](images/<id>.<ext>`. */
+const PATH_LENGTH = PATH_START.length + 12 + 4;
+/** What a line cannot hold: the characters a regular expression's `.` does not match. */
+const LINE_BREAK = /[\n\r\u2028\u2029]/;
 const BLANK = /^[ \t]*$/;
 /** The editor's escapes (markdown.ts): a backslash before any ASCII punctuation. */
 const UNESCAPE_RE = /\\([!-/:-@[-`{-~])/g;
 
-/** The picture a line holds, or null when the line is not exactly a picture line. */
+/**
+ * The picture a line holds, or null when the line is not exactly a picture line: the grammar
+ * `^!\[(.*)\]\(images/<id>.<ext>(?: "(.*)")?\)$`, where the description runs to the last
+ * `](images/<id>.<ext>` that makes the line whole. Read in time in proportion to the line (a
+ * regular expression would backtrack over a hostile line for seconds): a cheap check first, then
+ * each `](images/` from the last back, each tried in constant time.
+ */
 export function parsePictureLine(line: string): PictureLine | null {
-  const m = LINE_RE.exec(line);
-  if (!m) return null;
-  const out: PictureLine = { description: unescape(m[1]!), id: m[2]!, ext: m[3] as PictureExt };
-  if (m[4] !== undefined) out.caption = unescape(m[4]);
-  return out;
+  if (!line.startsWith('![') || !line.endsWith(')') || !line.includes(PATH_START) || LINE_BREAK.test(line)) return null;
+  const captioned = line.endsWith('")');
+  for (let at = line.lastIndexOf(PATH_START); at >= 2; at = line.lastIndexOf(PATH_START, at - 1)) {
+    const m = PATH_RE.exec(line.slice(at, at + PATH_LENGTH));
+    if (!m) continue;
+    const after = at + m[0].length;
+    const bare = after === line.length - 1;
+    if (!bare && !(captioned && line.startsWith(' "', after) && after + 4 <= line.length)) continue;
+    const out: PictureLine = { description: unescape(line.slice(2, at)), id: m[1]!, ext: m[2] as PictureExt };
+    if (!bare) out.caption = unescape(line.slice(after + 2, -2));
+    return out;
+  }
+  return null;
 }
 
 /** Whether the line is exactly a picture line. */
 export function isPictureLine(line: string): boolean {
-  return LINE_RE.test(line);
+  return parsePictureLine(line) !== null;
 }
 
 /**
@@ -63,7 +83,7 @@ export function pictureText(text: string): string {
 /** Every picture line of a Markdown text that is alone in its paragraph, in order. */
 export function pictureLinesIn(markdown: string): PictureLine[] {
   const out: PictureLine[] = [];
-  eachPictureParagraph(markdown, (_i, p) => out.push(p));
+  eachPictureParagraph(splitLines(markdown).lines, (_i, p) => out.push(p));
   return out;
 }
 
@@ -78,17 +98,34 @@ export function usesPicture(markdown: string, id: string, ext: PictureExt): bool
  * left exactly as it is.
  */
 export function pictureTextForClaude(markdown: string): string {
-  const lines = markdown.split('\n');
-  eachPictureParagraph(markdown, (i, p) => {
-    const cr = lines[i]!.endsWith('\r') ? '\r' : '';
-    lines[i] = (p.description ? `[picture: ${p.description}]` : '[picture]') + cr;
+  const { lines, ends } = splitLines(markdown);
+  eachPictureParagraph(lines, (i, p) => {
+    lines[i] = p.description ? `[picture: ${p.description}]` : '[picture]';
   });
-  return lines.join('\n');
+  return lines.map((l, i) => l + (ends[i] ?? '')).join('');
+}
+
+/** The text with each picture line (alone in its paragraph) left empty; nothing else changes. */
+export function withoutPictureLines(markdown: string): string {
+  if (!markdown.includes('](images/')) return markdown;
+  const { lines, ends } = splitLines(markdown);
+  eachPictureParagraph(lines, (i) => {
+    lines[i] = '';
+  });
+  return lines.map((l, i) => l + (ends[i] ?? '')).join('');
+}
+
+/**
+ * The lines of a text and the line end after each (none after the last). A line ends at LF, CRLF
+ * or a lone CR, exactly where the editor's reader (src/editor/markdown.ts) ends one.
+ */
+function splitLines(markdown: string): { lines: string[]; ends: string[] } {
+  const parts = markdown.split(/(\r\n|\r|\n)/);
+  return { lines: parts.filter((_, i) => i % 2 === 0), ends: parts.filter((_, i) => i % 2 === 1) };
 }
 
 /** Calls `fn` with the line index of each picture line that is a paragraph on its own. */
-function eachPictureParagraph(markdown: string, fn: (index: number, p: PictureLine) => void): void {
-  const lines = markdown.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
+function eachPictureParagraph(lines: string[], fn: (index: number, p: PictureLine) => void): void {
   lines.forEach((line, i) => {
     const alone = (i === 0 || BLANK.test(lines[i - 1]!)) && (i === lines.length - 1 || BLANK.test(lines[i + 1]!));
     const p = alone ? parsePictureLine(line) : null;

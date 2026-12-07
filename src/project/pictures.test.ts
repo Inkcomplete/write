@@ -209,3 +209,51 @@ describe('pictureSizeOfBytes', () => {
     expect(pictureSizeOfBytes(Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]))).toBeNull();
   });
 });
+
+describe('the parser on long and odd lines (3a review M1, M2)', () => {
+  // The grammar as a regular expression: the reference the parser must agree with.
+  const ORACLE = /^!\[(.*)\]\(images\/([a-z0-9]{12})\.(jpg|png)(?: "(.*)")?\)$/;
+  const unescape = (s: string) => s.replace(/\\([!-/:-@[-`{-~])/g, '$1');
+  const oracle = (line: string): PictureLine | null => {
+    const m = ORACLE.exec(line);
+    if (!m) return null;
+    const out: PictureLine = { description: unescape(m[1]!), id: m[2]!, ext: m[3] as 'jpg' | 'png' };
+    if (m[4] !== undefined) out.caption = unescape(m[4]);
+    return out;
+  };
+
+  it('reads every line exactly as the grammar does', () => {
+    const pieces = ['![', '](images/', `](images/${ID}.jpg`, `](images/${ID2}.png`, `${ID}.jpg`, ' "', '"', ')', ')', 'a', ']', '[', '\\*', '\\', ' ', ' ', '\n', '\r', ' ', 'images/'];
+    let seed = 7;
+    const next = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
+    for (let n = 0; n < 20000; n++) {
+      let line = next() < 0.8 ? '![' : '';
+      const len = Math.floor(next() * 8);
+      for (let i = 0; i < len; i++) line += pieces[Math.floor(next() * pieces.length)];
+      if (next() < 0.5) line += next() < 0.5 ? `](images/${ID}.jpg)` : `](images/${ID}.png "c${pieces[Math.floor(next() * pieces.length)]}")`;
+      expect(parsePictureLine(line), JSON.stringify(line)).toEqual(oracle(line));
+      expect(isPictureLine(line)).toBe(oracle(line) !== null);
+    }
+  });
+
+  it('takes time in proportion to the line, however hostile', () => {
+    const unit = `](images/${ID}.jpg "`;
+    const small = `![${unit.repeat(500)})`;
+    expect(parsePictureLine(small)).toEqual(oracle(small));
+    const huge = `![${unit.repeat(40000)})`; // about 1 MB
+    const start = performance.now();
+    parsePictureLine(huge);
+    parsePictureLine(`![${unit.repeat(40000)}x)`);
+    expect(performance.now() - start).toBeLessThan(250);
+  });
+
+  it('splits lines as the editor does: a lone CR ends a line too', () => {
+    const text = `a\r\r![d](images/${ID}.jpg)\r\rb`;
+    expect(pictureLinesIn(text)).toEqual([{ description: 'd', id: ID, ext: 'jpg' }]);
+    expect(mdToDoc(text).content?.map((n) => n.type)).toEqual(['paragraph', 'picture', 'paragraph']);
+    // Claude's form keeps every other byte, line ends included.
+    expect(pictureTextForClaude(text)).toBe('a\r\r[picture: d]\r\rb');
+    expect(pictureTextForClaude(`x\r\n\r\n![d](images/${ID}.jpg)\r\n`)).toBe('x\r\n\r\n[picture: d]\r\n');
+    expect(pictureLinesIn(`a\r![d](images/${ID}.jpg)`)).toEqual([]);
+  });
+});

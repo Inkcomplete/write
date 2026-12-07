@@ -14,6 +14,7 @@ import { Continue, type ContextLoader } from './continuePlugin';
 import { Notes, type NotesOptions } from './notesPlugin';
 import { NoteMarks, type NoteMarksOptions } from './noteMarksPlugin';
 import { FocusedUndo } from './focusedUndo';
+import { Picture, type PictureOptions } from './pictureNode';
 import { getContinueActions, useSceneAssist } from '../assistant/assistantStore';
 import { useSettings } from '../settings/settings';
 import { completeLook, manuscriptAttributes } from '../app/look';
@@ -42,7 +43,7 @@ export interface EditorAssistant {
   notes?: Pick<NotesOptions, 'facts' | 'onFacts' | 'revision' | 'factsBusy'>;
 }
 
-function buildExtensions(assistant: EditorAssistant | undefined, noteMarks: NoteMarksOptions | undefined) {
+function buildExtensions(assistant: EditorAssistant | undefined, noteMarks: NoteMarksOptions | undefined, pictures: Partial<PictureOptions> | undefined) {
   const extensions = [
     Document,
     Paragraph,
@@ -53,6 +54,8 @@ function buildExtensions(assistant: EditorAssistant | undefined, noteMarks: Note
     FocusedUndo,
     Placeholder.configure({ placeholder: 'Start writing…' }),
     LineBreaks,
+    // Always in the schema, so that a picture line is a picture wherever the text is opened (step 7).
+    Picture.configure({ source: pictures?.source ?? null, onFile: pictures?.onFile ?? null }),
   ];
   if (assistant) extensions.push(FixAsYouType.configure({ projectId: assistant.projectId, sceneId: assistant.sceneId, names: assistant.names }));
   if (assistant?.loadContext) extensions.push(Continue.configure({ ...assistant, loadContext: assistant.loadContext }));
@@ -78,6 +81,7 @@ export default function SceneEditor({
   assistant,
   noteMarks,
   onEditor,
+  pictures,
   label = 'Scene text',
 }: {
   body: string;
@@ -89,12 +93,14 @@ export default function SceneEditor({
   onEditor?(editor: Editor | null): void;
   /** The text box's name for screen readers. */
   label?: string;
+  /** Where the pictures come from and where pasted or dropped image files go; read once. Without it pictures show as placeholders. */
+  pictures?: Partial<PictureOptions>;
 }) {
   const onChangeRef = useRef(onChange);
   useEffect(() => {
     onChangeRef.current = onChange;
   }, [onChange]);
-  const [extensions] = useState(() => buildExtensions(assistant, noteMarks));
+  const [extensions] = useState(() => buildExtensions(assistant, noteMarks, pictures));
   const wrap = useRef<HTMLDivElement>(null);
   // How the page looks (step 7): variables on the text itself, none for the usual look. A change,
   // here or from another device, reaches the editor as new attributes on the next render.

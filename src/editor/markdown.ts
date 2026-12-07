@@ -1,7 +1,9 @@
 import type { JSONContent } from '@tiptap/core';
+import { isPictureLine, parsePictureLine, writePictureLine, type PictureLine } from '../project/pictures';
 
 // Hand-written converter between scene Markdown and the editor document.
-// Supported: paragraphs, *italic*/_italic_, **bold**/__bold__, backslash escapes.
+// Supported: paragraphs, *italic*/_italic_, **bold**/__bold__, backslash escapes, and pictures
+// (step 7): a picture line alone in its paragraph (src/project/pictures.ts) is a `picture` node.
 // Everything else is literal text. Output always uses asterisks.
 
 type Mark = 'bold' | 'italic';
@@ -129,13 +131,34 @@ function paragraphFromLines(lines: string[]): JSONContent {
   return content.length ? { type: 'paragraph', content } : { type: 'paragraph' };
 }
 
+/** The attributes of a picture node; `line` is the line it was read from, written back as it was. */
+export interface PictureAttrs {
+  id: string;
+  ext: PictureLine['ext'];
+  description: string;
+  caption: string | null;
+  line: string | null;
+}
+
+/** The picture a paragraph of one line holds; a cheap check first (3a review M1). */
+function pictureOf(lines: string[]): JSONContent | null {
+  if (lines.length !== 1) return null;
+  const line = lines[0]!;
+  if (!line.endsWith(')') || !line.includes('](images/')) return null;
+  const p = parsePictureLine(line);
+  if (!p) return null;
+  const attrs: PictureAttrs = { id: p.id, ext: p.ext, description: p.description, caption: p.caption ?? null, line };
+  return { type: 'picture', attrs: { ...attrs } };
+}
+
 export function mdToDoc(md: string): JSONContent {
   const paragraphs: JSONContent[] = [];
   let lines: string[] = [];
   const end = () => {
-    if (lines.length) paragraphs.push(paragraphFromLines(lines));
+    if (lines.length) paragraphs.push(pictureOf(lines) ?? paragraphFromLines(lines));
     lines = [];
   };
+  // A line ends at LF, CRLF or a lone CR, as in src/project/pictures.ts.
   for (const line of md.replace(/\r\n?/g, '\n').split('\n')) {
     if (BLANK.test(line)) end();
     else lines.push(line);
@@ -193,9 +216,31 @@ function paragraphToMd(paragraph: JSONContent): string {
   return out;
 }
 
+/** A picture node's line: the line it was read from while that still says the same, else a new one. */
+function pictureToMd(node: JSONContent): string {
+  const a = (node.attrs ?? {}) as Partial<PictureAttrs>;
+  const picture: PictureLine = { description: a.description ?? '', id: a.id ?? '', ext: a.ext ?? 'jpg' };
+  if (a.caption) picture.caption = a.caption;
+  if (a.line) {
+    const read = parsePictureLine(a.line);
+    if (read && read.id === picture.id && read.ext === picture.ext && read.description === picture.description && (read.caption ?? '') === (picture.caption ?? '')) {
+      return a.line;
+    }
+  }
+  return writePictureLine(picture);
+}
+
 export function docToMd(doc: JSONContent): string {
-  return (doc.content ?? [])
-    .filter((n) => n.type === 'paragraph')
-    .map(paragraphToMd)
+  const nodes = (doc.content ?? []).filter((n) => n.type === 'paragraph' || n.type === 'picture');
+  // The empty paragraph the editor keeps after a closing picture (to type in) is not written.
+  const last = nodes[nodes.length - 1];
+  if (nodes.length > 1 && nodes[nodes.length - 2]!.type === 'picture' && last!.type === 'paragraph' && paragraphToMd(last!) === '') nodes.pop();
+  return nodes
+    .map((n) => {
+      if (n.type === 'picture') return pictureToMd(n);
+      const md = paragraphToMd(n);
+      // Typed text in the exact shape of a picture line stays text (preflight F3).
+      return md.startsWith('![') && isPictureLine(md) ? `\\${md}` : md;
+    })
     .join('\n\n');
 }
