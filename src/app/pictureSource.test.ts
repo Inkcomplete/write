@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { pictureSource, pictureTroubleLine } from './pictureSource';
+import { pictureSource, picturesChanged, pictureTroubleLine } from './pictureSource';
 import { useSyncStatus } from '../sync/syncScheduler';
 import { freshStore } from './testing';
 
@@ -25,14 +25,15 @@ describe('a picture’s trouble reaching the storage (3b pictureProblems)', () =
     expect(pictureTroubleLine([{ path: `images/${ID}.jpg`, reason: 'failed' }, { path: 'images/zzzzzzzzzzz9.png', reason: 'no-room' }])).toMatch(/^2 pictures could not/);
   });
 
-  it('tells listening editors when pictures arrive or fail', () => {
+  it('tells listening editors when pictures arrive or fail, and which of the two', () => {
     const source = pictureSource('p');
-    let calls = 0;
-    const off = source.subscribe(() => calls++);
+    const calls: string[] = [];
+    const off = source.subscribe((what) => calls.push(what));
     useSyncStatus.setState({ pictureChanges: useSyncStatus.getState().pictureChanges + 1 });
     useSyncStatus.setState({ pictureProblems: [{ path: `images/${ID}.jpg`, reason: 'failed' }] });
     useSyncStatus.setState({ waiting: 3 });
-    expect(calls).toBe(2);
+    picturesChanged();
+    expect(calls).toEqual(['pictures', 'problems', 'pictures']);
     off();
   });
 
@@ -41,7 +42,10 @@ describe('a picture’s trouble reaching the storage (3b pictureProblems)', () =
     const pid = (await store.createProject('B', 'novel')).id;
     const listed = await store.addPicture(pid, { bytes: JPEG, ext: 'jpg', width: 1, height: 1 }, 'd');
     const source = pictureSource(pid);
-    expect((await source.load(listed.id, 'jpg')).kind).toBe('here');
+    const here = await source.load(listed.id, 'jpg');
+    expect(here).toMatchObject({ kind: 'here', key: expect.any(String) });
+    // The same bytes read again carry the same key: the view keeps the picture it shows.
+    expect(await source.load(listed.id, 'jpg')).toMatchObject({ kind: 'here', key: (here as { key: string }).key });
     await store.writePictureFile(pid, `images/${ID}.jpg`, JPEG);
     expect((await source.load(ID, 'jpg')).kind).toBe('here');
     expect((await source.load('zzzzzzzzzzz9', 'png')).kind).toBe('not-in-book');

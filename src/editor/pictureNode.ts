@@ -18,8 +18,8 @@ import type { PictureAttrs } from './markdown';
 
 /** What this device has for a picture of the book. */
 export type PictureState =
-  /** Its bytes are here. */
-  | { kind: 'here'; blob: Blob }
+  /** Its bytes are here; `key` (their digest) is the same while the bytes are. */
+  | { kind: 'here'; blob: Blob; key?: string }
   /** In the book's list, its bytes not on this device (yet). */
   | { kind: 'away' }
   /** Not in the book's list (trashed, or a line from elsewhere). */
@@ -30,8 +30,11 @@ export interface PictureSource {
   load(id: string, ext: PictureExt): Promise<PictureState>;
   /** A sentence about this picture's trouble reaching the storage, or null. */
   problem(id: string, ext: PictureExt): string | null;
-  /** Called when the book's pictures or their problems may have changed; returns the unsubscribe. */
-  subscribe(onChange: () => void): () => void;
+  /**
+   * Calls back with 'pictures' when the book's pictures may have changed, with 'problems' when the
+   * pictures' trouble reaching the storage may have; returns the unsubscribe.
+   */
+  subscribe(onChange: (what: 'pictures' | 'problems') => void): () => void;
 }
 
 export interface PictureOptions {
@@ -190,6 +193,10 @@ class PictureView implements NodeView {
   private caption: HTMLElement;
   private trouble: HTMLElement;
   private url: string | null = null;
+  /** The key of the bytes shown, or null for a placeholder. */
+  private shown: string | null = null;
+  /** The trouble sentence last said on the picture. */
+  private said: string | null = null;
   private node: PMNode;
   private gone = false;
   private loading = 0;
@@ -210,7 +217,11 @@ class PictureView implements NodeView {
     this.trouble = document.createElement('p');
     this.trouble.className = 'picture-trouble';
     this.dom.append(this.frame, this.caption, this.trouble);
-    this.unsubscribe = source?.subscribe(() => void this.load()) ?? null;
+    // Reloaded only when the book's pictures changed or this picture's own trouble did (review I1).
+    this.unsubscribe =
+      source?.subscribe((what) => {
+        if (what === 'pictures' || this.source?.problem(this.attrs.id, this.attrs.ext) !== this.said) void this.load();
+      }) ?? null;
     this.texts();
     void this.load();
   }
@@ -224,6 +235,7 @@ class PictureView implements NodeView {
     this.caption.textContent = caption ?? '';
     this.caption.hidden = !caption;
     const trouble = this.source?.problem(this.attrs.id, this.attrs.ext) ?? null;
+    this.said = trouble;
     this.trouble.textContent = trouble ?? '';
     this.trouble.hidden = !trouble;
     const img = this.frame.querySelector('img');
@@ -249,7 +261,10 @@ class PictureView implements NodeView {
   }
 
   private show(state: PictureState) {
+    // The same bytes again: the picture shown stays, so the text around it does not move (review I1).
+    if (state.kind === 'here' && state.key !== undefined && state.key === this.shown && this.frame.querySelector('img')) return;
     this.revoke();
+    this.shown = state.kind === 'here' ? (state.key ?? null) : null;
     this.frame.replaceChildren();
     this.dom.classList.toggle('missing', state.kind !== 'here');
     if (state.kind === 'here') {

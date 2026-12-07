@@ -945,13 +945,16 @@ export class ProjectStore {
     return { ...picture };
   }
 
-  /** A picture's bytes and its list entry (one made from the file when the list lacks it). NotFoundError when its bytes are not here. */
-  async readPicture(projectId: string, id: string): Promise<{ picture: Picture; bytes: Uint8Array }> {
+  /**
+   * A picture's bytes, their SHA-256 digest, and its list entry (one made from the file when the list
+   * lacks it). NotFoundError when its bytes are not here.
+   */
+  async readPicture(projectId: string, id: string): Promise<{ picture: Picture; bytes: Uint8Array; digest: string }> {
     const row = await this.pictureRow(projectId, id);
     const stored = row && (await this.pictureDb.pictureBytes.get([projectId, row.path]));
     if (!row || !stored) throw new NotFoundError(`Picture ${id} is not on this device`);
     const picture = picturesOf(await this.loadManifest(projectId)).find((p) => p.id === id) ?? unlisted(row);
-    return { picture, bytes: stored.bytes };
+    return { picture, bytes: stored.bytes, digest: row.digest };
   }
 
   /**

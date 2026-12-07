@@ -33,9 +33,28 @@ export function pictureTroubleLine(problems: readonly PictureFailure[]): string 
 
 const listeners = new Set<() => void>();
 
-/** Tells every open editor that this device changed the book's pictures (added, trashed). */
+/** Tells every open editor that this device changed the book's pictures (added, trashed, described, cover). */
 export function picturesChanged(): void {
   for (const fn of [...listeners]) fn();
+}
+
+/**
+ * Calls `onChange('pictures')` when the book's pictures may have changed (a picture phase brought
+ * some, or this device changed them) and `onChange('problems')` when the list of pictures with
+ * trouble reaching the storage changed. Nothing else: the save status changing on every pass
+ * calls nothing (review I1). Returns the unsubscribe.
+ */
+export function onPicturesChange(onChange: (what: 'pictures' | 'problems') => void): () => void {
+  const local = () => onChange('pictures');
+  listeners.add(local);
+  const off = useSyncStatus.subscribe((now, before) => {
+    if (now.pictureChanges !== before.pictureChanges) onChange('pictures');
+    else if (now.pictureProblems !== before.pictureProblems) onChange('problems');
+  });
+  return () => {
+    listeners.delete(local);
+    off();
+  };
 }
 
 export function pictureSource(projectId: string): PictureSource {
@@ -43,8 +62,8 @@ export function pictureSource(projectId: string): PictureSource {
     async load(id: string, ext: PictureExt): Promise<PictureState> {
       const store = getStore();
       try {
-        const { bytes } = await store.readPicture(projectId, id);
-        return { kind: 'here', blob: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: ext === 'png' ? 'image/png' : 'image/jpeg' }) };
+        const { bytes, digest } = await store.readPicture(projectId, id);
+        return { kind: 'here', key: digest, blob: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: ext === 'png' ? 'image/png' : 'image/jpeg' }) };
       } catch (e) {
         if (!(e instanceof NotFoundError)) throw e;
       }
@@ -56,15 +75,6 @@ export function pictureSource(projectId: string): PictureSource {
       const failure = useSyncStatus.getState().pictureProblems.find((p) => p.path === path);
       return (failure && PICTURE_TROUBLE[failure.reason]) || null;
     },
-    subscribe(onChange: () => void): () => void {
-      listeners.add(onChange);
-      const off = useSyncStatus.subscribe((now, before) => {
-        if (now.pictureChanges !== before.pictureChanges || now.pictureProblems !== before.pictureProblems) onChange();
-      });
-      return () => {
-        listeners.delete(onChange);
-        off();
-      };
-    },
+    subscribe: onPicturesChange,
   };
 }

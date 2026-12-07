@@ -36,15 +36,15 @@ const schema = getSchema([Document, Paragraph, Text, Bold, Italic, Picture]);
 const docOf = (md: string) => PMNode.fromJSON(schema, mdToDoc(md));
 
 function source(states: Record<string, PictureState>, problems: Record<string, string> = {}) {
-  const listeners = new Set<() => void>();
-  const s: PictureSource & { changed(): void } = {
+  const listeners = new Set<(what: 'pictures' | 'problems') => void>();
+  const s: PictureSource & { changed(what?: 'pictures' | 'problems'): void } = {
     load: vi.fn(async (id: string) => states[id] ?? { kind: 'not-in-book' }),
     problem: (id: string) => problems[id] ?? null,
     subscribe: (fn) => {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
-    changed: () => listeners.forEach((fn) => fn()),
+    changed: (what = 'pictures') => listeners.forEach((fn) => fn(what)),
   };
   return s;
 }
@@ -183,6 +183,33 @@ describe('what the writer sees', () => {
     s.changed();
     await flush();
     expect(first!.querySelector('img')!.getAttribute('src')).toBe('blob:test/2');
+  });
+
+  it('passes that change nothing reload nothing; the picture shown stays the same element (review I1)', async () => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test/3');
+    const problems: Record<string, string> = {};
+    const s = source({ [ID]: { kind: 'here', key: 'digest-1', blob: new Blob([new Uint8Array([0xff, 0xd8, 0xff])]) } }, problems);
+    const m = mount(BODY, { source: s });
+    await flush();
+    const img = m.editor.view.dom.querySelector('figure.picture img');
+    expect(s.load).toHaveBeenCalledTimes(1);
+    // Problems published again with nothing new for this picture: no reload.
+    for (let i = 0; i < 5; i++) s.changed('problems');
+    await flush();
+    expect(s.load).toHaveBeenCalledTimes(1);
+    // The book's pictures changed, this one's bytes did not: read again, the same <img> kept.
+    s.changed('pictures');
+    await flush();
+    expect(s.load).toHaveBeenCalledTimes(2);
+    expect(m.editor.view.dom.querySelector('figure.picture img')).toBe(img);
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+    // Its own problem changed: said, and read again.
+    problems[ID] = 'Trouble.';
+    s.changed('problems');
+    await flush();
+    expect(m.editor.view.dom.querySelector('.picture-trouble')!.textContent).toBe('Trouble.');
+    expect(s.load).toHaveBeenCalledTimes(3);
+    expect(m.editor.view.dom.querySelector('figure.picture img')).toBe(img);
   });
 
   it('a picture that cannot reach the storage says so on the picture', async () => {

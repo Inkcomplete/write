@@ -508,9 +508,16 @@ async function afterPictures(s: Session, done: PictureSyncResult): Promise<void>
   const quiet = !s.running && s.idleTimer === null && s.maxTimer === null;
   if (state === 'saving' && waiting === 0 && quiet) state = 'saved';
   if (clashes.length > 0 && (state === 'saved' || state === 'saving')) state = 'attention';
-  useSyncStatus.setState({ state, waiting, clashes, pictureProblems: done.failures, pictureChanges: now.pictureChanges + (changed ? 1 : 0) });
+  // The same problems keep the same list, so that views listening for a change see none (review I1).
+  const pictureProblems = sameFailures(now.pictureProblems, done.failures) ? now.pictureProblems : done.failures;
+  useSyncStatus.setState({ state, waiting, clashes, pictureProblems, pictureChanges: now.pictureChanges + (changed ? 1 : 0) });
   // The picture list was mended, or a second picture kept: project.json has a change to push.
   if (done.manifestChanged) requestSync('now');
+}
+
+/** Whether two lists of picture problems say the same, in the same order. */
+function sameFailures(a: readonly PictureFailure[], b: readonly PictureFailure[]): boolean {
+  return a.length === b.length && a.every((f, i) => f.path === b[i]!.path && f.reason === b[i]!.reason);
 }
 
 /** What waits to reach the storage: text files changed or deleted here, and pictures alike. */

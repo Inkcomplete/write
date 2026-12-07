@@ -162,6 +162,23 @@ describe('the scheduler and pictures', () => {
     expect(useSyncStatus.getState().state).toBe('saved');
   });
 
+  it('passes that change nothing about pictures publish no new picture problems and no picture change (review I1)', async () => {
+    await add();
+    await begin();
+    const before = useSyncStatus.getState();
+    let published = 0;
+    const off = useSyncStatus.subscribe((now, was) => {
+      if (now.pictureProblems !== was.pictureProblems || now.pictureChanges !== was.pictureChanges) published++;
+    });
+    for (let i = 0; i < 3; i++) {
+      await pass();
+      await whenPicturesIdle();
+    }
+    off();
+    expect(published).toBe(0);
+    expect(useSyncStatus.getState().pictureProblems).toBe(before.pictureProblems);
+  });
+
   it('a picture changed in two places: the sentence reaches the writer, and both pictures the storage', async () => {
     await begin();
     const p = await add(1);
