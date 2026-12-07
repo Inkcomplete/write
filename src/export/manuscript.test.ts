@@ -129,6 +129,11 @@ describe('buildManuscript', () => {
     expect(kinds(buildManuscript(input, { sceneTitles: false, titleBlock: false }))).toEqual(['h1:One', 'p:A.', 'break', 'p:B.', 'h1:Two', 'p:C.']);
   });
 
+  it('a paragraph of characters a Word file cannot carry counts as blank: no empty paragraph, no extra break (review M15)', () => {
+    const input = book([folder('c1', 'One', [scene('a'), scene('ctrl'), scene('b')], 'chapter')], { a: 'A.', ctrl: '\u0001\u0002', b: 'B.\n\n\u0003' });
+    expect(kinds(buildManuscript(input, { sceneTitles: false, titleBlock: false }))).toEqual(['h1:One', 'p:A.', 'break', 'p:B.']);
+  });
+
   it('note pages, trashed scenes and scenes not in the binder are left out; synopsis, facts and labels never appear', () => {
     const input = book([folder('c1', 'One', [scene('a'), scene('note'), scene('b')], 'chapter')], { a: 'A.', note: 'A note page.', b: 'B.', trashed: 'In the trash.' }, { pages: { note: 'note' } });
     const blocks = buildManuscript(input, { sceneTitles: true, titleBlock: false });

@@ -90,7 +90,9 @@ function paragraphsOf(body: string): Inline[][] {
       if (marks.includes('italic')) run.italic = true;
       runs.push(run);
     }
-    if (runs.every((r) => /^[ \t]*$/.test(r.text))) continue;
+    // Control characters count as blank: a Word file cannot carry them (xmlSafe drops them), so a
+    // paragraph of only those would print empty (review M15).
+    if (runs.every((r) => /^[ \t\u0000-\u0008\u000B-\u001F]*$/.test(r.text))) continue;
     out.push(runs);
   }
   return out;

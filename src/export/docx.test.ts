@@ -240,7 +240,7 @@ function randomBody(next: () => number): string {
 function shownText(body: string): string[] {
   return (mdToDoc(body).content ?? [])
     .map((p) => (p.content ?? []).map((n) => n.text ?? '').join(''))
-    .filter((t) => !/^[ \t]*$/.test(t))
+    .filter((t) => !/^[ \t\u0000-\u0008\u000B-\u001F]*$/.test(t))
     .map(xmlSafe);
 }
 
@@ -254,7 +254,7 @@ describe('every character of the scene text survives (property)', () => {
       const text = paragraphs(bytes)
         .filter((p) => p.style === 'Normal' || p.style === 'FirstParagraph')
         .map((p) => p.text);
-      // A paragraph of nothing but characters XML cannot carry stays, empty.
+      // A paragraph of nothing but control characters is left out, as a blank one is (review M15).
       expect(text, `seed ${seed}`).toEqual(bodies.flatMap(shownText));
     }
   });
