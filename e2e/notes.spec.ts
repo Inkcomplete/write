@@ -85,10 +85,13 @@ test('a note on selected words: highlight, post-it, reply, colour, resolve, tras
   await page.getByRole('button', { name: `Move to trash: ${about}` }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Move to trash' }).click();
   await expect(postIt(page)).toHaveCount(0);
-  // No notes left on the scene: only Add a note, no Notes · 0 (ruling 1).
-  await expect(page.getByRole('button', { name: /^Notes, / })).toHaveCount(0);
+  // The notes were shown by hand, so Notes stays to hide them again.
+  await expect(page.getByRole('button', { name: 'Notes, none open' })).toBeVisible();
 
   await page.reload();
+  // No notes left on the scene: only Add a note, no Notes · 0 (ruling 1).
+  await expect(page.getByRole('button', { name: /^Add a note \(/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Notes, / })).toHaveCount(0);
   expect(await page.getByLabel('Scene text').innerText()).toBe(before);
   await expect(page.getByLabel('Scene text').locator('.postit-mark')).toHaveCount(0);
   await expect(postIt(page)).toHaveCount(0);
