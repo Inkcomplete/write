@@ -56,15 +56,35 @@ function importablePicture(path: string, bytes: Uint8Array): boolean {
  * added as settings.json, so it travels with the book.
  */
 export async function exportZip(store: ProjectStore, projectId: string, settings?: string): Promise<Uint8Array> {
-  await store.loadManifest(projectId); // throws NotFoundError for an unknown project
+  return (await exportZipWithReport(store, projectId, settings)).bytes;
+}
+
+/**
+ * The book zip of `exportZip`, and whether the book's pictures had to be left out. The text never
+ * waits on the picture database (final review I5): when it cannot be read, the zip carries the
+ * text alone, and `picturesLeftOut` is true for a book that has held pictures (one that never did
+ * zips exactly as before, and nothing is said).
+ */
+export async function exportZipWithReport(
+  store: ProjectStore,
+  projectId: string,
+  settings?: string,
+): Promise<{ bytes: Uint8Array; picturesLeftOut: boolean }> {
+  const manifest = await store.loadManifest(projectId); // throws NotFoundError for an unknown project
   const files = (await store.listFiles(projectId)).sort((a, b) =>
     a.path === MANIFEST_PATH ? -1 : b.path === MANIFEST_PATH ? 1 : a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
   );
   const entries: Record<string, Uint8Array | [Uint8Array, { level: 0 }]> = {};
   for (const { path, text } of files) entries[path] = strToU8(text);
-  for (const { path, bytes } of await store.pictureFiles(projectId)) entries[path] = [bytes, { level: 0 }];
+  let picturesLeftOut = false;
+  try {
+    for (const { path, bytes } of await store.pictureFiles(projectId)) entries[path] = [bytes, { level: 0 }];
+  } catch (e) {
+    console.error(e); // the picture database is out of reach: the text is zipped without the pictures
+    picturesLeftOut = manifest.pictures !== undefined || manifest.cover !== undefined;
+  }
   if (settings !== undefined) entries[SETTINGS_PATH] = strToU8(settings);
-  return zipSync(entries);
+  return { bytes: zipSync(entries), picturesLeftOut };
 }
 
 function checkBinder(nodes: unknown, seen: Set<string>): asserts nodes is BinderNode[] {

@@ -319,10 +319,14 @@ export class ProjectStore {
       await db.projects.delete(projectId);
     });
     // Then its pictures: a book is never left half deleted with its text gone and its pictures listed.
-    const pdb = this.pictureDb;
-    await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes, pdb.tombstones], async () => {
-      for (const table of [pdb.pictures, pdb.pictureBytes, pdb.tombstones]) await table.where('projectId').equals(projectId).delete();
-    });
+    // Should the picture database be out of reach, the book is deleted all the same and the delete
+    // does not report a failure (3a M7): the rows left are invisible, and a later download of the
+    // book under this id clears them first (openRemoteProject).
+    try {
+      await this.clearPictures(projectId);
+    } catch (e) {
+      console.error(e);
+    }
   }
 
   async loadManifest(projectId: string): Promise<Manifest> {

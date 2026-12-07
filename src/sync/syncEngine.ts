@@ -268,7 +268,13 @@ export async function openRemoteProject(store: ProjectStore, provider: StoragePr
   const listedPaths = new Set(listed.map((f) => f.path));
   // Picture rows and removals left under this id (a book deleted in a tab on a version before
   // pictures) are not this download's: without this the picture phase would push or remove by them.
-  await store.clearPictures(id);
+  // The text never waits on the picture database (final review I5): should it be out of reach, the
+  // book opens all the same and its pictures are left to a later pass.
+  try {
+    await store.clearPictures(id);
+  } catch (e) {
+    console.error(e);
+  }
   try {
     for (const { path } of listed.filter((f) => f.path !== MANIFEST).sort(byPath)) {
       let got: Got;
