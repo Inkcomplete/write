@@ -12,7 +12,8 @@ import { GraphError } from '../storage/onedriveProvider';
 import { S3Error } from '../storage/s3/s3Client';
 import { UNKNOWN_STORAGE_TEXT, explainError } from '../storage/providers';
 import type { ProjectStore, ProviderId } from '../store/projectStore';
-import { clashesOf, syncOnce, type SyncResult } from './syncEngine';
+import { clashesOf, syncOnce, type SyncResult, type TextPass } from './syncEngine';
+import type { PictureFailure, PictureSyncResult } from './syncPictures';
 import { subscribeStorageKeys } from '../vault/storageKeys';
 
 /** Push once the writer has stopped for this long… */
@@ -27,8 +28,15 @@ export type SyncState = 'device' | 'saved' | 'saving' | 'offline' | 'auth' | 'at
 export interface SyncStatusState {
   /** `device`: the book is not linked to a storage. */
   state: SyncState;
-  /** Local changes not yet in the storage (files changed or deleted here). */
+  /** Local changes not yet in the storage: files changed or deleted here, pictures included (step 7). */
   waiting: number;
+  /**
+   * Pictures the last picture phase could not push or pull, each with its reason (step 7). A
+   * picture's trouble is its own: it never makes the book offline or in need of attention.
+   */
+  pictureProblems: PictureFailure[];
+  /** Goes up each time a picture phase changed the pictures or their list on this device. */
+  pictureChanges: number;
   provider: ProviderId | null;
   /** Sentences from project.json merges, kept until the writer dismisses them. */
   clashes: string[];
@@ -46,7 +54,16 @@ export interface SyncStatusState {
 
 export type SyncProblem = 'remote-format' | 'remote-corrupt' | 'remote-gone' | 'failed';
 
-const unlinked: SyncStatusState = { state: 'device', waiting: 0, provider: null, clashes: [], problem: null, detail: null };
+const unlinked: SyncStatusState = {
+  state: 'device',
+  waiting: 0,
+  pictureProblems: [],
+  pictureChanges: 0,
+  provider: null,
+  clashes: [],
+  problem: null,
+  detail: null,
+};
 
 export const useSyncStatus = create<SyncStatusState>()(() => ({ ...unlinked }));
 
@@ -63,7 +80,13 @@ interface Session {
   idleTimer: ReturnType<typeof setTimeout> | null;
   maxTimer: ReturnType<typeof setTimeout> | null;
   removeListeners: () => void;
+  /** A picture phase is running for this session: outside the pass chain, so no text pass waits for it. */
+  pictures: Promise<void> | null;
+  /** The picture phase of a later pass, run when the one running ends (only the newest is kept). */
+  picturesNext: PicturePhase | null;
 }
+
+type PicturePhase = NonNullable<TextPass['pictures']>;
 
 let session: Session | null = null;
 /** Every pass of every session, one after another: two passes never overlap. */
@@ -102,6 +125,8 @@ export function startSync(projectId: string, provider: StorageProvider): () => v
     idleTimer: null,
     maxTimer: null,
     removeListeners: () => {},
+    pictures: null,
+    picturesNext: null,
   };
   session = s;
   useSyncStatus.setState({ ...unlinked });
@@ -376,8 +401,10 @@ async function onePass(s: Session): Promise<void> {
 
   let result: SyncResult | null = null;
   let failure: unknown = null;
+  let pictures: PicturePhase | null = null;
   try {
-    result = await syncOnce(watched, s.provider, projectId);
+    // The text pass only; the picture phase is handed over and run apart, after the status is set.
+    result = await syncOnce(watched, s.provider, projectId, { deferPictures: (phase) => (pictures = phase) });
   } catch (e) {
     failure = e;
   }
@@ -391,6 +418,7 @@ async function onePass(s: Session): Promise<void> {
     if (s.stopped) return;
     await updateStatus(store, s, result, failure);
     if (s.stopped) return;
+    if (pictures) runPictures(s, pictures);
     const reached = !failure && result?.outcome === 'ok';
     for (const listener of passListeners) {
       try {
@@ -405,6 +433,74 @@ async function onePass(s: Session): Promise<void> {
       useSyncStatus.setState({ state: 'attention', problem: 'failed', detail: null });
     }
   }
+}
+
+/**
+ * Runs a pass's picture phase outside the pass chain (step 7, preflight F4): the next text pass
+ * never waits for a picture. One phase at a time per session; a phase handed over meanwhile runs
+ * when this one ends. A stopped session's phase ends before its next picture.
+ */
+function runPictures(s: Session, phase: PicturePhase): void {
+  if (s.pictures) {
+    s.picturesNext = phase;
+    return;
+  }
+  s.pictures = (async () => {
+    let next: PicturePhase | null = phase;
+    while (next && !s.stopped) {
+      s.picturesNext = null;
+      const done = await next({ aborted: () => s.stopped });
+      if (!s.stopped) await afterPictures(s, done);
+      next = s.picturesNext;
+    }
+  })()
+    .catch((e: unknown) => console.error(e))
+    .finally(() => {
+      s.pictures = null;
+      s.picturesNext = null;
+    });
+}
+
+/** Resolves once no picture phase is running for the open book (tests; nothing in the app waits for pictures). */
+export async function whenPicturesIdle(): Promise<void> {
+  while (session?.pictures) await session.pictures;
+}
+
+/**
+ * A picture phase ended: the book's views and the status follow. Pictures change the status in
+ * one way only: "saving" becomes "saved" once nothing waits, pictures included, and no pass is
+ * due. A picture that failed stays waiting and is tried again by the next pass; it is listed in
+ * `pictureProblems` and never makes the book offline.
+ */
+async function afterPictures(s: Session, done: PictureSyncResult): Promise<void> {
+  const store = getStore();
+  const changed = done.pulled > 0 || done.manifestChanged;
+  if (changed) await useProject.getState().refreshBook(s.projectId);
+  const { waiting } = await countWaiting(store, s.projectId);
+  if (s.stopped) return;
+  const now = useSyncStatus.getState();
+  const clashes = [...new Set([...now.clashes, ...done.sentences])];
+  let state = now.state;
+  const quiet = !s.running && s.idleTimer === null && s.maxTimer === null;
+  if (state === 'saving' && waiting === 0 && quiet) state = 'saved';
+  if (clashes.length > 0 && (state === 'saved' || state === 'saving')) state = 'attention';
+  useSyncStatus.setState({ state, waiting, clashes, pictureProblems: done.failures, pictureChanges: now.pictureChanges + (changed ? 1 : 0) });
+  // The picture list was mended, or a second picture kept: project.json has a change to push.
+  if (done.manifestChanged) requestSync('now');
+}
+
+/** What waits to reach the storage: text files changed or deleted here, and pictures alike. */
+async function countWaiting(store: ProjectStore, projectId: string): Promise<{ waiting: number; text: number }> {
+  const snap = await store.syncSnapshot(projectId);
+  const text = snap.files.filter((f) => f.dirty).length + snap.tombstones.length;
+  let pictures = 0;
+  try {
+    const p = await store.pictureSyncSnapshot(projectId);
+    pictures = p.files.filter((f) => f.dirty).length + p.tombstones.length;
+  } catch (e) {
+    console.error(e); // the picture database is out of reach: the text's status goes on without it
+  }
+  return { waiting: text + pictures, text };
 }
 
 /**
@@ -470,8 +566,7 @@ const sameText = (a: { meta: object; body: string }, b: { meta: object; body: st
   a.body === b.body && JSON.stringify(a.meta) === JSON.stringify(b.meta);
 
 async function updateStatus(store: ProjectStore, s: Session, result: SyncResult | null, failure: unknown): Promise<void> {
-  const snap = await store.syncSnapshot(s.projectId);
-  const waiting = snap.files.filter((f) => f.dirty).length + snap.tombstones.length;
+  const { waiting, text } = await countWaiting(store, s.projectId);
   const conflicts = (await store.listConflicts(s.projectId)).length;
   if (s.stopped) return;
   const clashes = [...new Set([...useSyncStatus.getState().clashes, ...(result?.clashes ?? []), ...clashesOf(failure)])];
@@ -496,6 +591,8 @@ async function updateStatus(store: ProjectStore, s: Session, result: SyncResult 
   if (conflicts > 0 || clashes.length > 0) state = 'attention';
 
   useSyncStatus.setState({ state, waiting, clashes, problem, detail });
-  // Changes left behind by an otherwise good pass (a write that raced another device): try again soon.
-  if (state === 'saving') requestSync('edit');
+  // Text left behind by an otherwise good pass (a write that raced another device): try again soon.
+  // Pictures alone do not ask for another pass: their phase is about to run, and one that fails
+  // waits for the next pass (an edit, the window's focus, coming back online, the two minutes).
+  if (state === 'saving' && text > 0) requestSync('edit');
 }

@@ -143,12 +143,22 @@ export function clashesOf(e: unknown): string[] {
  * the phase goes on; the text pass's outcome stands. When the picture phase changed the picture
  * list, project.json is synced once more. An error that ends the text pass is thrown on, carrying
  * the clash sentences already found (a merge saved before its push failed): read them with clashesOf.
- * (The scheduler runs the two halves apart, syncText then its `pictures`, so that a slow picture
- * never holds up the next text pass.)
+ * With `deferPictures` the pass returns after its text pass and hands the picture phase over, to
+ * be run apart (the scheduler does, so that a slow picture never holds up the next text pass);
+ * nothing is handed over when the text pass did not end well.
  */
-export async function syncOnce(store: ProjectStore, provider: StorageProvider, projectId: string): Promise<SyncResult> {
+export async function syncOnce(
+  store: ProjectStore,
+  provider: StorageProvider,
+  projectId: string,
+  options: { deferPictures?: (pictures: NonNullable<TextPass['pictures']>) => void } = {},
+): Promise<SyncResult> {
   const { result, pictures } = await syncText(store, provider, projectId);
   if (!pictures) return result;
+  if (options.deferPictures) {
+    options.deferPictures(pictures);
+    return result;
+  }
   const done = await pictures();
   result.pushed += done.pushed;
   result.pulled += done.pulled;
