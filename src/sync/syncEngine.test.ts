@@ -19,6 +19,9 @@ import { foldNotes } from '../notes/fold';
 import { parseNoteFile } from '../notes/noteFile';
 import { POSTIT_COLOURS, type NoteEvent, type NoteTarget } from '../notes/types';
 import { isNotePath } from '../project/paths';
+import { BOOK_MARKER, S3Provider } from '../storage/s3/s3Provider';
+import { bareEtag } from '../storage/s3/s3Client';
+import { createFakeS3, FAKE_S3_BUCKET, FAKE_S3_ENDPOINT, FAKE_S3_KEYS, FAKE_S3_REGION, type FakeS3 } from '../storage/testing/fakeS3';
 
 /** Settles a conflict as the writer would, after being shown its current versions. */
 async function resolve(store: ProjectStore, projectId: string, path: string, choice: 'local' | 'remote' | 'both') {
@@ -105,6 +108,169 @@ interface Device {
   provider: TestProvider;
 }
 
+/** What the convergence run needs of a provider: the call count, the hooks and the failure hooks. */
+interface Hooked extends StorageProvider {
+  calls: number;
+  hook: ((op: string, path?: string) => Promise<void> | void) | null;
+  onLost: ((path: string, text: string) => void) | null;
+  failNext(error: Error): void;
+  failAfterNext(error: Error): void;
+}
+
+/** A book's files in the storage, as the convergence run reads them and removes one by hand. */
+interface RemoteFiles extends Iterable<[string, { text: string; revision: string }]> {
+  keys(): Iterable<string>;
+  get(path: string): { text: string; revision: string } | undefined;
+  delete(path: string): boolean;
+}
+
+/** A storage for the convergence run: per run, providers over one storage, its files, and a last check of what was sent. */
+interface ConvergeStorage {
+  make(): { provider: () => Hooked; remote: (ref: ProjectRef) => RemoteFiles; check: () => string | null };
+}
+
+/**
+ * An S3Provider over the fake S3 with the convergence run's hooks (pre-flight F23). `failNext` fails
+ * the next call before any request; `failAfterNext` lets the next PUT or DELETE reach the storage,
+ * then loses its answer and the call rejects with the error given (as MemoryProvider does).
+ */
+class TestS3Provider extends S3Provider implements Hooked {
+  calls = 0;
+  hook: ((op: string, path?: string) => Promise<void> | void) | null = null;
+  onLost: ((path: string, text: string) => void) | null = null;
+  private nextError: Error | null = null;
+  private box: { lose: Error | null; lost: Error | null };
+
+  constructor(fake: FakeS3, conditionalDelete: boolean) {
+    const box: { lose: Error | null; lost: Error | null } = { lose: null, lost: null };
+    const lossy: typeof fetch = async (input, init) => {
+      const method = init?.method ?? 'GET';
+      if (box.lose && (method === 'PUT' || method === 'DELETE')) {
+        await fake.fetch(input, init); // carried out; its answer never comes back
+        [box.lost, box.lose] = [box.lose, null];
+        throw new TypeError('Failed to fetch');
+      }
+      return fake.fetch(input, init);
+    };
+    super({
+      connection: async () => ({ endpoint: FAKE_S3_ENDPOINT, region: FAKE_S3_REGION, bucket: FAKE_S3_BUCKET, prefix: 'inkcomplete', pathStyle: true, conditionalDelete }),
+      keys: async () => FAKE_S3_KEYS,
+      fetch: lossy,
+      sleep: async () => {},
+    });
+    this.box = box;
+  }
+
+  failNext(error: Error): void {
+    this.nextError = error;
+  }
+
+  failAfterNext(error: Error): void {
+    this.box.lose = error;
+  }
+
+  /** Drops a failNext that never fired (what a listProjects call would do, without its requests). */
+  disarm(): void {
+    this.nextError = null;
+  }
+
+  private async pre(op: string, path?: string) {
+    this.calls++;
+    if (this.hook) await this.hook(op, path);
+    if (this.nextError) {
+      const error = this.nextError;
+      this.nextError = null;
+      throw error;
+    }
+  }
+
+  /** The error a lost answer stands for, once. */
+  private takeLost(): Error | null {
+    const lost = this.box.lost;
+    this.box.lost = null;
+    return lost;
+  }
+
+  override async listProjects() {
+    await this.pre('listProjects');
+    return super.listProjects();
+  }
+
+  override async createProject(title: string, hint?: { bookId?: string }) {
+    await this.pre('createProject');
+    return super.createProject(title, hint);
+  }
+
+  override async list(project: ProjectRef) {
+    await this.pre('list');
+    return super.list(project);
+  }
+
+  override async read(project: ProjectRef, path: string) {
+    await this.pre('read', path);
+    return super.read(project, path);
+  }
+
+  override async write(project: ProjectRef, path: string, text: string, ifRevision: string | null) {
+    await this.pre('write', path);
+    try {
+      return await super.write(project, path, text, ifRevision);
+    } catch (e) {
+      const lost = this.takeLost();
+      if (!lost) throw e;
+      this.onLost?.(path, text);
+      throw lost;
+    }
+  }
+
+  override async remove(project: ProjectRef, path: string, ifRevision: string) {
+    await this.pre('remove', path);
+    try {
+      return await super.remove(project, path, ifRevision);
+    } catch (e) {
+      throw this.takeLost() ?? e;
+    }
+  }
+}
+
+/** The fake S3 as a convergence storage; signatures are not checked here (Task 3 proves them), to keep 300 seeds quick. */
+function s3Storage(conditionalDelete: boolean): ConvergeStorage {
+  return {
+    make() {
+      const fake = createFakeS3({ conditionalDelete, checkSignatures: false });
+      const remote = (ref: ProjectRef): RemoteFiles => {
+        const book = `inkcomplete/${ref.id}/`;
+        const paths = () => [...fake.objects.keys()].filter((k) => k.startsWith(book) && k !== `${book}${BOOK_MARKER}`).map((k) => k.slice(book.length));
+        const get = (path: string) => {
+          const o = fake.objects.get(`${book}${path}`);
+          return o && { text: new TextDecoder('utf-8', { ignoreBOM: true }).decode(o.body), revision: bareEtag(o.etag) };
+        };
+        return {
+          keys: paths,
+          get,
+          delete: (path) => fake.objects.delete(`${book}${path}`),
+          *[Symbol.iterator]() {
+            for (const path of paths()) yield [path, get(path)!] as [string, { text: string; revision: string }];
+          },
+        };
+      };
+      const check = () => {
+        const sent = fake.requests;
+        for (let i = 0; i < sent.length; i++) {
+          const r = sent[i]!;
+          if (r.method === 'PUT' && r.headers['if-none-match'] !== '*' && r.headers['if-match'] === undefined) return `a PUT without a condition: ${r.url}`;
+          if (r.method !== 'DELETE') continue;
+          if (r.headers['if-match'] === undefined) return `a DELETE without If-Match: ${r.url}`;
+          const before = sent[i - 1];
+          if (!conditionalDelete && !(before?.method === 'HEAD' && before.url === r.url && before.status === 200)) return `a DELETE not after a HEAD that found the file: ${r.url}`;
+        }
+        return null;
+      };
+      return { provider: () => new TestS3Provider(fake, conditionalDelete), remote, check };
+    },
+  };
+}
+
 let n = 0;
 async function device(backing: MemoryBacking): Promise<Device> {
   const store = new ProjectStore(`sync-${Date.now()}-${n++}`);
@@ -118,8 +284,23 @@ const biblePath = (id: string) => `bible/${id}.md`;
 /** Device A with a linked book (a novel unless `kind` says otherwise) of `scenes` scenes; device B has opened it. */
 async function twoDevices(scenes = 2, kind: 'novel' | 'screenplay' = 'novel') {
   const backing: MemoryBacking = new Map();
-  const A = await device(backing);
-  const B = await device(backing);
+  return { backing, ...(await twoDevicesOn(() => new TestProvider(backing), (ref) => backing.get(ref.id)!.files, scenes, kind)) };
+}
+
+/** As twoDevices, over any storage: `make` gives each device its provider, `remoteOf` the book's remote files. */
+async function twoDevicesOn<P extends StorageProvider, R>(
+  make: () => P,
+  remoteOf: (ref: ProjectRef) => R,
+  scenes: number,
+  kind: 'novel' | 'screenplay',
+) {
+  const newDevice = async () => {
+    const store = new ProjectStore(`sync-${Date.now()}-${n++}`);
+    await store.open();
+    return { store, provider: make() };
+  };
+  const A = await newDevice();
+  const B = await newDevice();
   const m = await A.store.createProject('The Salt Road', kind);
   const metas: SceneMeta[] = [];
   for (let i = 0; i < scenes; i++) {
@@ -129,15 +310,15 @@ async function twoDevices(scenes = 2, kind: 'novel' | 'screenplay' = 'novel') {
   }
   const ref = (await linkProject(A.store, A.provider, m.id)).ref;
   const id = await openRemoteProject(B.store, B.provider, ref);
-  const sync = (d: Device) => syncOnce(d.store, d.provider, m.id);
-  const remoteFiles = () => backing.get(ref.id)!.files;
-  return { backing, A, B, id: m.id, ref, metas, sync, remoteFiles, bId: id };
+  const sync = (d: { store: ProjectStore; provider: StorageProvider }) => syncOnce(d.store, d.provider, m.id);
+  const remoteFiles = () => remoteOf(ref);
+  return { A, B, id: m.id, ref, metas, sync, remoteFiles, bId: id };
 }
 
 const sorted = (files: { path: string; text: string }[]) => [...files].sort((a, b) => a.path.localeCompare(b.path));
-const body = async (d: Device, projectId: string, sceneId: string) => (await d.store.readScene(projectId, sceneId)).body;
-const row = (d: Device, projectId: string, path: string) => d.store.db.files.get([projectId, path]);
-const binderScenes = async (d: Device, projectId: string) => sceneIds((await d.store.loadManifest(projectId)).binder);
+const body = async (d: { store: ProjectStore }, projectId: string, sceneId: string) => (await d.store.readScene(projectId, sceneId)).body;
+const row = (d: { store: ProjectStore }, projectId: string, path: string) => d.store.db.files.get([projectId, path]);
+const binderScenes = async (d: { store: ProjectStore }, projectId: string) => sceneIds((await d.store.loadManifest(projectId)).binder);
 
 describe('syncEngine', () => {
   it('link on A, open on B: B has the same files and binder', async () => {
@@ -1471,6 +1652,22 @@ describe('syncEngine', () => {
     }
     expect(failures.slice(0, Number(process.env.SHOW ?? 3))).toEqual([]);
   }, Math.max(120_000, seeds * 400));
+
+  // Step 6 (pre-flight F2, F3, F23): the same random runs over S3-compatible storage, whose
+  // revision is a hash of the content, with and without conditional DELETE. Also checked: every PUT
+  // carried a condition, and without conditional DELETE every DELETE came right after a HEAD that
+  // found the file.
+  for (const conditionalDelete of [true, false]) {
+    it(`converges over S3 storage (${conditionalDelete ? 'conditional delete' : 'no conditional delete'}): the same random runs`, async () => {
+      const failures: string[] = [];
+      for (let seed = Number(process.env.FROM ?? 1); seed < Number(process.env.FROM ?? 1) + seeds; seed++) {
+        const failure = await convergeRun(seed, 'novel', s3Storage(conditionalDelete));
+        if (failure) failures.push(`s3 ${failure}`);
+      }
+      expect(failures.slice(0, Number(process.env.SHOW ?? 3))).toEqual([]);
+      // A seed over the fake S3 takes about twice as long as over memory (jsdom's XML parser reads every listing).
+    }, Math.max(240_000, seeds * 800));
+  }
 });
 
 /** Every folder id in a binder, at any depth. */
@@ -1496,12 +1693,14 @@ function prng(seed: number): () => number {
  * the middle of the pass. Then conflicts are resolved by a fixed rule and both devices sync
  * until quiet. Returns a description of the first broken promise, or null.
  */
-async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel'): Promise<string | null> {
+async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel', storage?: ConvergeStorage): Promise<string | null> {
   // A scene's file in this run's book: manuscript/<id>.md in a novel, manuscript/<id>.fountain in a screenplay.
   const scenePath = (sceneId: string) => `manuscript/${sceneId}.${kind === 'screenplay' ? 'fountain' : 'md'}`;
   const rand = prng(seed);
   const pick = <T,>(list: T[]): T => list[Math.floor(rand() * list.length)]!;
-  const { A, B, id, sync, remoteFiles } = await twoDevices(3, kind);
+  const over = storage?.make();
+  const { A, B, id, sync, remoteFiles } = over ? await twoDevicesOn(over.provider, over.remote, 3, kind) : await twoDevices(3, kind);
+  type Device = { store: ProjectStore; provider: Hooked };
   const name = (d: Device) => (d === A ? 'A' : 'B');
   /** Bodies written and not yet superseded on their own device or deliberately discarded. */
   const live = new Set(['Opening words of scene 1.', 'Opening words of scene 2.', 'Opening words of scene 3.']);
@@ -2129,6 +2328,8 @@ async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel')
       }
     }
   }
+  const broken = over?.check();
+  if (broken) return fail(broken);
   return null;
 }
 
@@ -2136,7 +2337,8 @@ async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel')
  * Consumes a failNext that was armed but never fired, so it does not leak into the next pass.
  * (An unfired failAfterNext stays armed and hits a later write: one more lost response.)
  */
-async function disarm(d: Device): Promise<void> {
+async function disarm(d: { provider: Hooked }): Promise<void> {
+  if (d.provider instanceof TestS3Provider) return d.provider.disarm(); // the same, without listing the bucket
   await d.provider.listProjects().catch(() => undefined);
 }
 
@@ -2297,6 +2499,22 @@ describe('a book with story bible entries over each storage', () => {
         const graph = fakeGraph();
         return async () => {
           const p = new OneDriveProvider(graph.auth(), (i, init) => graph.fetch(i, init), { sleep: async () => {} });
+          await p.connect();
+          return p;
+        };
+      },
+    ],
+    [
+      'S3-compatible storage',
+      () => {
+        const s3 = createFakeS3();
+        return async () => {
+          const p = new S3Provider({
+            connection: async () => ({ endpoint: FAKE_S3_ENDPOINT, region: FAKE_S3_REGION, bucket: FAKE_S3_BUCKET, prefix: 'inkcomplete', pathStyle: true, conditionalDelete: true }),
+            keys: async () => FAKE_S3_KEYS,
+            fetch: s3.fetch,
+            sleep: async () => {},
+          });
           await p.connect();
           return p;
         };

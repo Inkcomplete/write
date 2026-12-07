@@ -136,7 +136,7 @@ export async function linkProject(
 ): Promise<{ ref: ProjectRef; result: SyncResult }> {
   if (await store.getBinding(projectId)) throw new Error(`Book ${projectId} is already linked to a storage`);
   const manifest = await store.loadManifest(projectId);
-  const ref = (await findFolderOf(provider, manifest)) ?? (await provider.createProject(manifest.title));
+  const ref = (await findFolderOf(provider, manifest)) ?? (await provider.createProject(manifest.title, { bookId: manifest.id }));
   // Revisions from an earlier link mean nothing to this folder; every file is new to it.
   await store.resetSyncState(projectId);
   await store.setBinding(projectId, provider.id, ref);

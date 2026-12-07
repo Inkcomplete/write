@@ -50,7 +50,11 @@ export interface StorageProvider {
   connect(): Promise<void>;
   isConnected(): boolean;
   listProjects(): Promise<ProjectRef[]>;
-  createProject(title: string): Promise<ProjectRef>;
+  /**
+   * `hint.bookId`: the book's id, for storage that names the folder from it (S3: a retry after a
+   * lost answer then finds the same folder). Other providers ignore it.
+   */
+  createProject(title: string, hint?: { bookId?: string }): Promise<ProjectRef>;
   list(project: ProjectRef): Promise<RemoteFile[]>;
   /** Throws FileMissingError for a missing path. Every method throws RemoteGoneError for a missing project. */
   read(project: ProjectRef, path: string): Promise<{ text: string; revision: string }>;
@@ -66,7 +70,7 @@ export interface StorageProvider {
   ): Promise<{ revision: string }>;
   /** Removing a missing path succeeds; a stale `ifRevision` throws ConflictError. */
   remove(project: ProjectRef, path: string, ifRevision: string): Promise<void>;
-  /** Present only for storage with a place outside the books (Google Drive, OneDrive). */
+  /** Present only for storage with a place outside the books (Google Drive, OneDrive, S3). */
   appData?: AppDataStore;
   /**
    * Cloud storage: whether a sign-in token is held, so a request now cannot ask for a sign-in.
