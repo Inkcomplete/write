@@ -86,18 +86,18 @@ This note was written at commit ac5381b and brought up to date by the step's fin
 - Ruling: the script's help sentence reads "Tab changes the line type. Enter starts the line that usually follows. On a new line, use Tab or the Line type picker for a scene heading or a character name: typing one does not change the type. Press Escape, then Tab, to leave the script." The middle sentence was added after the review of the editor found that typing a heading does not change the type of a line that already has one. (P4)
 - Ruling: the tagline everywhere is "Every book starts unfinished." (owner, 6 December).
 - Ruling: the conflict screen shows a screenplay scene's two versions as plain monospaced text, with no front matter, each line's leading spaces kept. The card is named by this device's first scene heading, as the binder names the scene. A copy that a conflict choice keeps ("Keep both", or a trash copy) shows its heading followed by " (other device)" or " (this device)" in the binder, as a novel's copy is named, until the copy's text is changed. Cost: none. (Task 9, final review M2, M3, M6)
+- Ruling: arrow keys in the Line type radio group (and a keyboard-stepped Line type select) change the line's type at each step, as a radio group does, but each step first takes back the step before it. A run of arrow keys therefore ends exactly as if its last type had been chosen directly from the line as it was when the run began: the capitals of Scene heading, Character or Transition (D4) and the brackets of Parenthetical do not stay when the writer steps past them, and stepping back to the starting type gives the starting bytes. A step to a type the file could not keep there leaves the line as it was when the run began. The whole run is one undo step. A run ends when focus leaves the picker, or the text or the selection changes in any other way. (final re-review R-I1)
 
 ## Left as built, and known
 
 - The conflict card says "N words" for a screenplay scene. Wording only.
-- Arrow keys in the Line type radio group change the line's type at each step, as a radio group does, so stepping through the types with the arrows applies each one in turn. Stepping past Scene heading, Character or Transition leaves the line in capitals (D4); undo gives each step back, the old case included.
 - Search and replace: see note (e).
 
 ## How the step was reviewed
 
 - Reviewed by themselves, with the fixes re-checked: Task 1A (storage and sync, one re-review), Tasks 2 and 3 (parser and line types: one Critical and three Important, two re-reviews), Task 4A (the editor: one Critical, several Important, three fix rounds and three re-reviews, ending clean), Task 6 (PDF and author, one Important), Task 7A (Final Draft and Fountain export, one Important, fixed in 7B), Task 7B (Fountain import, one Important, fixed in Task 8) and Task 8 (the assistant, approved).
 - Not reviewed by themselves, covered only by the whole-step review at the end: Task 4B (the picker, help text and titles), Task 5 (layout and page counts; its `===` handling was changed and reviewed in Task 6), Task 9 (shared screens), Task 10A (the end-to-end tests) and this documentation task. Task 0 (a flaky end-to-end test, which turned out to be a race in the test) changed no application code and had no review.
-- After the final fix wave: 2,698 unit tests and 77 end-to-end tests pass. The editor and parser are also tested with random sessions: at least 20,000 sessions of editing, pasting, undo and assistant edits, checked after every step against an independent record of every character typed.
+- After the final fix wave and the fix for R-I1: 2,704 unit tests and 78 end-to-end tests pass. The editor and parser are also tested with random sessions: at least 20,000 sessions of editing, pasting, undo and assistant edits, checked after every step against an independent record of every character typed.
 
 ## What was not verified
 

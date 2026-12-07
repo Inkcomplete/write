@@ -17,6 +17,8 @@ export interface LineTypeControl {
    * step through it (ARIA radio group, WCAG 3.2.2); a click, Enter or Space returns focus to the text.
    */
   onChange(type: PickableType, toText: boolean): void;
+  /** Focus has left the picker: a run of arrow keys ends there (final re-review R-I1). */
+  onLeave(): void;
 }
 
 /** Keys that move through a radio group or a closed select without choosing. */
@@ -27,12 +29,17 @@ const STEPS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home'
  * touch screens the select in the scene header replaces it (app.css), because those have no Tab
  * and the inspector is folded away. A raw line is kept exactly as written, so its type cannot be changed.
  */
-export function LineTypeGroup({ type, onChange }: LineTypeControl) {
+export function LineTypeGroup({ type, onChange, onLeave }: LineTypeControl) {
   const raw = type === 'raw';
   /** The radio's change comes from an arrow key (browsers check the next radio and fire a click). */
   const stepped = useRef(false);
   return (
-    <fieldset className="line-type-group">
+    <fieldset
+      className="line-type-group"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onLeave();
+      }}
+    >
       <legend className="lbl">Line type</legend>
       <ul>
         {TYPES.map((t) => (
@@ -72,7 +79,7 @@ export function LineTypeGroup({ type, onChange }: LineTypeControl) {
 }
 
 /** The same picker as one labelled select, for the scene header on narrow and touch screens (F37). */
-export function LineTypeSelect({ type, onChange }: LineTypeControl) {
+export function LineTypeSelect({ type, onChange, onLeave }: LineTypeControl) {
   /** A closed select changes on each arrow key: focus stays on it then. */
   const stepped = useRef(false);
   return (
@@ -84,6 +91,7 @@ export function LineTypeSelect({ type, onChange }: LineTypeControl) {
         disabled={type === null || type === 'raw'}
         onKeyDown={(e) => (stepped.current = STEPS.has(e.key))}
         onKeyUp={() => (stepped.current = false)}
+        onBlur={onLeave}
         onChange={(e) => {
           onChange(e.target.value as PickableType, !stepped.current);
           stepped.current = false;

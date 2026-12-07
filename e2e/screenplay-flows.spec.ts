@@ -344,10 +344,30 @@ test('(8b) the Line type radios: arrow keys move through the group and keep focu
   await expect.poll(() => lines(page)).toEqual([['scene', 'INT. DOCK - NIGHT'], ['character', 'RAIN.']]);
   await expect(group.getByRole('radio', { name: 'Character' })).toBeFocused();
   await page.keyboard.press('ArrowUp');
-  await expect.poll(() => lines(page)).toEqual([['scene', 'INT. DOCK - NIGHT'], ['action', 'RAIN.']]);
+  // back at the type the run began from, the line is as it was (final re-review R-I1)
+  await expect.poll(() => lines(page)).toEqual([['scene', 'INT. DOCK - NIGHT'], ['action', 'Rain.']]);
   await expect(group.getByRole('radio', { name: 'Action' })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.getByLabel('Scene text')).toBeFocused();
+});
+
+test('(8c) stepping with the arrow keys to Centred keeps the line as typed, as a click on Centred does (R-I1)', async ({ page, requests }) => {
+  void requests;
+  await newBook(page, 'Harbour Lights', 'A screenplay');
+  await newScene(page);
+  await page.keyboard.type('INT. DOCK - NIGHT');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Rain on the boards.');
+  const group = page.getByRole('group', { name: 'Line type' });
+  await group.getByRole('radio', { name: 'Action' }).focus();
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown');
+  await expect(group.getByRole('radio', { name: 'Centred' })).toBeFocused();
+  await expect(group.getByRole('radio', { name: 'Centred' })).toBeChecked();
+  await expect.poll(() => lines(page)).toEqual([['scene', 'INT. DOCK - NIGHT'], ['centred', 'Rain on the boards.']]);
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('Scene text')).toBeFocused();
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => lines(page)).toEqual([['scene', 'INT. DOCK - NIGHT'], ['action', 'Rain on the boards.']]);
 });
 
 test('(9) at 390 px wide no screenplay screen scrolls sideways', async ({ page, requests }) => {

@@ -165,6 +165,10 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   // The Line type picker (inspector and, on narrow screens, the scene header) and the open script's editor.
   const [lineType, setLineType] = useState<LineType | null>(null);
   const scriptControl = useRef<ScriptControl | null>(null);
+  const lineTypeActions = {
+    onChange: (t: Exclude<LineType, 'raw'>, toText: boolean) => scriptControl.current?.setType(t, toText),
+    onLeave: () => scriptControl.current?.endRun(),
+  };
   const [tab, setTabNow] = useState<InspectorTab>(rememberedTab);
   const setTab = (next: InspectorTab) => {
     setTabNow(next);
@@ -479,7 +483,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                 ) : (
                   <span>{isNote || isScript ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
                 )}
-                {isScript && <LineTypeSelect type={lineType} onChange={(t, toText) => scriptControl.current?.setType(t, toText)} />}
+                {isScript && <LineTypeSelect type={lineType} {...lineTypeActions} />}
               </header>
               {isScript ? (
                 <ScriptEditor
@@ -546,7 +550,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           onTab={setTab}
           labels={labels}
           onManageLabels={() => setManagingLabels(true)}
-          lineType={isScript ? { type: lineType, onChange: (t, toText) => scriptControl.current?.setType(t, toText) } : undefined}
+          lineType={isScript ? { type: lineType, ...lineTypeActions } : undefined}
           assistant={
             <AssistantPanel
               projectId={projectId}

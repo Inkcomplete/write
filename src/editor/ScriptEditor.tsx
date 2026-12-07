@@ -5,7 +5,9 @@ import Text from '@tiptap/extension-text';
 import History from '@tiptap/extension-history';
 import Placeholder from '@tiptap/extension-placeholder';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { closeHistory, undo } from '@tiptap/pm/history';
 import type { EditorView } from '@tiptap/pm/view';
+import type { Node as PMNode } from '@tiptap/pm/model';
 import type { LineType } from '../screenplay/fountain';
 import { TYPE_LABELS } from '../screenplay/lineTypes';
 import { ContinueButtons, type EditorAssistant } from './SceneEditor';
@@ -45,6 +47,8 @@ export interface ScriptControl {
    * returns focus to the text unless `toText` is false (an arrow key in the picker keeps focus there).
    */
   setType(type: Exclude<LineType, 'raw'>, toText?: boolean): void;
+  /** Focus has left the picker: the next arrow key starts a new run from the line as it then is. */
+  endRun(): void;
 }
 
 const typeName = (type: LineType): string => (type === 'raw' ? KEPT_AS_WRITTEN : TYPE_LABELS[type]);
@@ -289,6 +293,8 @@ export default function ScriptEditor({
   const [announcement, setSaid] = useState({ text: '', n: 0 });
   const setAnnouncement = useCallback((text: string) => setSaid((a) => ({ text, n: a.n + 1 })), []);
   const seen = useRef<{ types: LineType[]; caret: number; reported: LineType | null } | null>(null);
+  /** True while a picker step is being taken back (see `setType`). */
+  const quiet = useRef(false);
   const [content] = useState(() => scriptContent(body, emptyType));
   const [extensions] = useState(() => [
     ScriptDocument,
@@ -313,7 +319,11 @@ export default function ScriptEditor({
       const type = caretLineType(state);
       now.caret = state.doc.resolve(state.selection.from).index(0);
       const before = seen.current;
-      if (before && transaction.docChanged) {
+      // a picker step taken back is not news: the step that follows it is compared with what came before
+      if (quiet.current && before) {
+        now.types = before.types;
+        now.caret = before.caret;
+      } else if (before && transaction.docChanged) {
         const said = typeAnnouncement(before, now);
         if (said) setAnnouncement(said);
       }
@@ -338,12 +348,39 @@ export default function ScriptEditor({
     seen.current = { types: lineTypes(editor.state.doc), caret: editor.state.doc.resolve(editor.state.selection.from).index(0), reported: type };
     onLineTypeRef.current?.(type);
     if (!control) return;
+    // A run of arrow keys in the picker (final re-review R-I1): each step first takes back the step
+    // before it, so the run ends exactly as if its last type had been chosen from the line as it was
+    // when the run began (the capitals of a type passed on the way do not stay), and is one undo step.
+    // The run lasts while the document and the selection are the ones its last step left.
+    let run: { doc: PMNode; from: number; to: number; stepped: boolean } | null = null;
+    const takeBack = () => {
+      const state = editor.state;
+      if (!run || run.doc !== state.doc || run.from !== state.selection.from || run.to !== state.selection.to) return void (run = null);
+      if (run.stepped) {
+        quiet.current = true;
+        try {
+          undo(state, editor.view.dispatch);
+        } finally {
+          quiet.current = false;
+        }
+      }
+    };
     control.current = {
       setType(to, toText = true) {
-        const tr = setTypeTransaction(editor.state, to);
+        takeBack();
+        let tr = setTypeTransaction(editor.state, to);
+        // a step is its own undo step, apart from any typing just before the run
+        if (tr && !toText) tr = closeHistory(tr);
         if (tr) editor.view.dispatch(tr);
         else if (caretLineType(editor.state) !== to && caretLineType(editor.state) !== 'raw') setAnnouncement(`This line cannot be ${typeName(to)} here`);
+        // after a step taken back and none given, the next edit is compared with the line as it now is
+        if (!tr && seen.current) seen.current = { ...seen.current, types: lineTypes(editor.state.doc) };
+        const { selection } = editor.state;
+        run = toText ? null : { doc: editor.state.doc, from: selection.from, to: selection.to, stepped: !!tr };
         if (toText) editor.view.focus();
+      },
+      endRun() {
+        run = null;
       },
     };
     return () => {

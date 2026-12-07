@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { TextSelection } from '@tiptap/pm/state';
+import { undo } from '@tiptap/pm/history';
+import { docText } from '../editor/scriptLines';
 import { flushPendingSave } from './ProjectView';
 import { addScene, findEditor, freshStore, openApp } from './testing';
 import { bookHref } from './router';
@@ -122,6 +124,142 @@ describe('the Line type picker', () => {
     expect(document.activeElement).toBe(inspector().getByRole('radio', { name: 'Dialogue' }));
     await user.keyboard('{Enter}');
     expect(document.activeElement).toBe(box);
+  });
+
+  // (final re-review R-I1: a run of arrow steps ends as if the last type had been chosen directly from
+  // the line as it was when the run began; the capitals of a type passed on the way do not stay)
+  describe('a run of arrow keys', () => {
+    const START = 'INT. DOCK - NIGHT\n\nRain on the boards.\n';
+
+    /** Opens a scene with the caret on its second line and focus on the radio the line shows. */
+    async function onSecondLine(body: string) {
+      const { pid, id } = await screenplay(body);
+      openApp(bookHref(pid, id));
+      const { box, editor } = await findEditor();
+      act(() => {
+        editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, editor.state.doc.child(0).nodeSize + 2)));
+      });
+      return { pid, id, box, editor };
+    }
+
+    /** What choosing the type directly with a click gives: the line, its chosen type and the saved bytes. */
+    async function chosenDirectly(body: string, name: string) {
+      const { pid, id, box, editor } = await onSecondLine(body);
+      await userEvent.setup().click(inspector().getByRole('radio', { name }));
+      await act(() => flushPendingSave());
+      const result = { line: lines(box)[1], chosen: editor.state.doc.child(1).attrs.chosen, bytes: (await store.readScene(pid, id)).body };
+      cleanup();
+      return result;
+    }
+
+    it('Action ArrowDown five times gives the mixed-case Centred line a click on Centred gives', async () => {
+      const direct = await chosenDirectly(START, 'Centred');
+      expect(direct.line).toEqual(['centred', 'Rain on the boards.']);
+      const { pid, id, box, editor } = await onSecondLine(START);
+      inspector().getByRole('radio', { name: 'Action' }).focus();
+      const user = userEvent.setup();
+      await user.keyboard('{ArrowDown}{ArrowDown}');
+      // Parenthetical cannot be kept here: the line is as it was when the run began
+      expect(lines(box)[1]).toEqual(['action', 'Rain on the boards.']);
+      expect(said()).toBe('This line cannot be Parenthetical here');
+      for (let i = 0; i < 3; i++) await user.keyboard('{ArrowDown}');
+      expect(lines(box)[1]).toEqual(direct.line);
+      expect(editor.state.doc.child(1).attrs.chosen).toBe(direct.chosen);
+      expect(document.activeElement).toBe(inspector().getByRole('radio', { name: 'Centred' }));
+      expect(checked()).toEqual(['centred']);
+      await act(() => flushPendingSave());
+      expect((await store.readScene(pid, id)).body).toBe(direct.bytes);
+    });
+
+    it('arrowing away and back to the starting type gives back the starting bytes', async () => {
+      const direct = await chosenDirectly(START, 'Action');
+      const { pid, id, box, editor } = await onSecondLine(START);
+      inspector().getByRole('radio', { name: 'Action' }).focus();
+      const user = userEvent.setup();
+      await user.keyboard('{ArrowDown}');
+      expect(lines(box)[1]).toEqual(['character', 'RAIN ON THE BOARDS.']);
+      await user.keyboard('{ArrowUp}');
+      expect(lines(box)[1]).toEqual(['action', 'Rain on the boards.']);
+      await user.keyboard('{ArrowUp}{ArrowDown}');
+      expect(lines(box)[1]).toEqual(['action', 'Rain on the boards.']);
+      expect(editor.state.doc.child(1).attrs.chosen).toBe(direct.chosen);
+      await act(() => flushPendingSave());
+      expect((await store.readScene(pid, id)).body).toBe(START);
+      expect(direct.bytes).toBe(START);
+    });
+
+    it('one undo after a run gives back the starting line, and only that', async () => {
+      const { box, editor } = await onSecondLine(START);
+      // typing just before the run: the run must not be grouped with it
+      act(() => {
+        editor.view.dispatch(editor.state.tr.insertText(' Wet.', editor.state.doc.content.size - 1));
+      });
+      const before = docText(editor.state.doc);
+      inspector().getByRole('radio', { name: 'Action' }).focus();
+      const user = userEvent.setup();
+      for (let i = 0; i < 5; i++) await user.keyboard('{ArrowDown}');
+      expect(lines(box)[1]).toEqual(['centred', 'Rain on the boards. Wet.']);
+      act(() => {
+        undo(editor.state, editor.view.dispatch);
+      });
+      expect(docText(editor.state.doc)).toBe(before);
+      expect(lines(box)[1]).toEqual(['action', 'Rain on the boards. Wet.']);
+      expect(editor.state.doc.child(1).attrs.chosen).toBeNull();
+    });
+
+    it('a line the writer typed in capitals stays as typed', async () => {
+      const typed = 'INT. DOCK - NIGHT\n\nRAIN ON the boards.\n';
+      const direct = await chosenDirectly(typed, 'Centred');
+      expect(direct.line).toEqual(['centred', 'RAIN ON the boards.']);
+      const { pid, id, box } = await onSecondLine(typed);
+      inspector().getByRole('radio', { name: 'Action' }).focus();
+      const user = userEvent.setup();
+      for (let i = 0; i < 5; i++) await user.keyboard('{ArrowDown}');
+      expect(lines(box)[1]).toEqual(direct.line);
+      await act(() => flushPendingSave());
+      expect((await store.readScene(pid, id)).body).toBe(direct.bytes);
+      for (let i = 0; i < 5; i++) await user.keyboard('{ArrowUp}');
+      expect(lines(box)[1]).toEqual(['action', 'RAIN ON the boards.']);
+      await act(() => flushPendingSave());
+      expect((await store.readScene(pid, id)).body).toBe(typed);
+    });
+
+    it('the select stepped with the keyboard ends the same way', async () => {
+      const direct = await chosenDirectly(START, 'Centred');
+      const { pid, id, box } = await onSecondLine(START);
+      const select = screen.getByRole('combobox', { name: 'Line type' }) as HTMLSelectElement;
+      select.focus();
+      for (const value of ['character', 'parenthetical', 'dialogue', 'transition', 'centred']) {
+        fireEvent.keyDown(select, { key: 'ArrowDown' });
+        fireEvent.change(select, { target: { value } });
+        fireEvent.keyUp(select, { key: 'ArrowDown' });
+      }
+      expect(lines(box)[1]).toEqual(direct.line);
+      expect(document.activeElement).toBe(select);
+      await act(() => flushPendingSave());
+      expect((await store.readScene(pid, id)).body).toBe(direct.bytes);
+      for (const value of ['transition', 'dialogue', 'parenthetical', 'character', 'action']) {
+        fireEvent.keyDown(select, { key: 'ArrowUp' });
+        fireEvent.change(select, { target: { value } });
+        fireEvent.keyUp(select, { key: 'ArrowUp' });
+      }
+      await act(() => flushPendingSave());
+      expect((await store.readScene(pid, id)).body).toBe(START);
+    });
+
+    it('after focus leaves the picker, a new run starts from the line as it then is', async () => {
+      const { box } = await onSecondLine(START);
+      const select = screen.getByRole('combobox', { name: 'Line type' }) as HTMLSelectElement;
+      select.focus();
+      fireEvent.keyDown(select, { key: 'ArrowDown' });
+      fireEvent.change(select, { target: { value: 'character' } });
+      expect(lines(box)[1]).toEqual(['character', 'RAIN ON THE BOARDS.']);
+      act(() => select.blur());
+      select.focus();
+      fireEvent.keyDown(select, { key: 'ArrowUp' });
+      fireEvent.change(select, { target: { value: 'action' } });
+      expect(lines(box)[1]).toEqual(['action', 'RAIN ON THE BOARDS.']);
+    });
   });
 
   it('a click on the type the line already shows makes it the writer’s choice (re-review N4)', async () => {
