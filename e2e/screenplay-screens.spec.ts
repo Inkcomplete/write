@@ -71,7 +71,7 @@ for (const [label, size] of [['1280', { width: 1280, height: 800 }], ['390', { w
     expect(await noSideScroll(page)).toBe(true);
 
     await page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: /Make a Scene/ }).click();
-    await expect(page.getByRole('link', { name: /INT\. DOCK - NIGHT/ }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /^INT\. DOCK - NIGHT/ }).first()).toBeVisible();
     await expect(page.getByText(/scenes? · (under )?\d* ?pages?|under 1 page|1 page/).first()).toBeVisible();
     await shot(page, `${label}-corkboard`);
     expect(await noSideScroll(page)).toBe(true);
