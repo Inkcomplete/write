@@ -524,14 +524,17 @@ function removeLines(tr: Transaction, a: number, b: number): void {
  * the start of another replaces the text of the lines it covers and leaves the line it ends at as it
  * was (review M7). Any other selection is deleted as usual. The caret ends where the selection began.
  */
-function clearSelection(tr: Transaction, forInsert: boolean): void {
+function clearSelection(tr: Transaction, forInsert: boolean, emptyType?: LineType): void {
   if (tr.selection.empty) return;
   const span = fromLineStart(tr);
   const start = span ? lineStart(tr.doc, span.a) + 1 : 0;
   if (span && forInsert && span.offset === 0) tr.delete(start, lineStart(tr.doc, span.b) - 1);
   else if (coversAll(tr)) {
     // Everything selected: one fresh empty line (no forcing mark of the old first line survives).
-    tr.replaceWith(0, tr.doc.content.size, lineNode(tr.doc.type.schema, derivedAttrs(null), ''));
+    // Deleted, it is the line a new empty scene starts with (`emptyType`, chosen: 4A review M3);
+    // typed or pasted over, what goes in is read from its text.
+    const attrs = !forInsert && emptyType ? chosenAttrs(emptyType, null) : derivedAttrs(null);
+    tr.replaceWith(0, tr.doc.content.size, lineNode(tr.doc.type.schema, attrs, ''));
     tr.setSelection(TextSelection.create(tr.doc, 1));
     return;
   } else if (span) {
@@ -548,10 +551,10 @@ function clearSelection(tr: Transaction, forInsert: boolean): void {
  * Backspace or Delete over a selection from the start of one line into a later one, or over all
  * the text (and cut, the same): see clearSelection. Null for any other selection.
  */
-export function deleteTransaction(state: EditorState): Transaction | null {
+export function deleteTransaction(state: EditorState, emptyType?: LineType): Transaction | null {
   const tr = state.tr;
   if (!fromLineStart(tr) && !coversAll(tr)) return null;
-  clearSelection(tr, false);
+  clearSelection(tr, false, emptyType);
   return tr.scrollIntoView();
 }
 

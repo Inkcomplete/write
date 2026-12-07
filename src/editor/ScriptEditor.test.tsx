@@ -147,6 +147,27 @@ describe('ScriptEditor: lines and types', () => {
     expect(shown((await setup('', { emptyType: 'action' })).box)).toEqual([['action', '']]);
   });
 
+  it('after select-all and delete, the one line left is a new empty scene’s line (review 4A-M3)', async () => {
+    const { box, editor, onChange } = await setup('INT. DOCK - NIGHT\n\nRain.\n');
+    act(() => {
+      editor.commands.selectAll();
+    });
+    press(box, 'Backspace');
+    expect(shown(box)).toEqual([['scene', '']]);
+    typeText(editor, 'EXT. PIER - DAY');
+    expect(onChange).toHaveBeenLastCalledWith('EXT. PIER - DAY\n');
+    expect(shown(box)).toEqual([['scene', 'EXT. PIER - DAY']]);
+  });
+
+  it('on a note page, select-all and delete leaves an action line', async () => {
+    const { box, editor } = await setup('Ideas.\n', { emptyType: 'action' });
+    act(() => {
+      editor.commands.selectAll();
+    });
+    press(box, 'Delete');
+    expect(shown(box)).toEqual([['action', '']]);
+  });
+
   it('a text with no lines (only spaces) comes back byte for byte once what was typed is taken out', async () => {
     const { editor, onChange } = await setup('   ');
     typeIn(editor, 'x');

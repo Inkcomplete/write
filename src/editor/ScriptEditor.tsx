@@ -145,11 +145,15 @@ const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'C
  * after every change. Escape then Tab leaves the editor (Tab is the browser's own
  * again for that one key press), so keyboard users are never trapped.
  */
-const ScriptKeys = Extension.create({
+const ScriptKeys = Extension.create<{ emptyType: LineType }>({
   name: 'scriptKeys',
   priority: 1000,
+  addOptions() {
+    return { emptyType: 'scene' };
+  },
   addProseMirrorPlugins() {
     let leaving = false;
+    const { emptyType } = this.options;
     return [
       new Plugin({
         key: scriptKey,
@@ -181,7 +185,7 @@ const ScriptKeys = Extension.create({
             if (event.key === 'Tab') return leave ? false : run(tabTransaction(view.state, event.shiftKey));
             if (event.key === 'Enter') return run(event.shiftKey ? shiftEnterTransaction(view.state) : enterTransaction(view.state));
             if (event.key === 'Backspace' || event.key === 'Delete') {
-              const tr = deleteTransaction(view.state) ?? blankLineTransaction(view.state, event.key === 'Delete');
+              const tr = deleteTransaction(view.state, emptyType) ?? blankLineTransaction(view.state, event.key === 'Delete');
               return tr ? run(tr) : false;
             }
             return false;
@@ -204,7 +208,7 @@ const ScriptKeys = Extension.create({
             cut(view, event) {
               if (!writeClipboard(view, event as ClipboardEvent)) return false;
               // Cutting whole lines takes them out as Backspace does (the last line keeps its type).
-              const tr = deleteTransaction(view.state) ?? view.state.tr.deleteSelection();
+              const tr = deleteTransaction(view.state, emptyType) ?? view.state.tr.deleteSelection();
               view.dispatch(tr.scrollIntoView().setMeta('uiEvent', 'cut'));
               return true;
             },
@@ -292,7 +296,7 @@ export default function ScriptEditor({
     Text,
     History,
     Placeholder.configure({ placeholder: 'Start writing…' }),
-    ScriptKeys,
+    ScriptKeys.configure({ emptyType }),
     ...assistantExtensions(assistant),
   ]);
   const wrap = useRef<HTMLDivElement>(null);

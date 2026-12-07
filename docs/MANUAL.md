@@ -670,7 +670,7 @@ Found a bug or want to ask for something? Open an issue at https://github.com/In
 
 A screenplay is written in a script editor, where **Tab** changes a line's type and **Enter** starts the line that usually follows. Inkcomplete keeps it as plain Fountain text, a format most screenwriting programs read.
 
-**Start one.** On the home screen, give the book a title, choose **A screenplay** under **What are you writing?**, and choose **Create book**. In the list of books it has the word "Screenplay" under its title. Add a chapter and a scene as in section 3 (the folders can be acts; they are not printed). The editor's placeholder is "Start writing…", and the first line of a new scene is a scene heading.
+**Start one.** On the home screen, give the book a title, choose **A screenplay** under **What are you writing?**, and choose **Create book**. In the list of books it has the word "Screenplay" under its title. Add a chapter and a scene as in section 3 (the folders can be acts; they are not printed). The editor's placeholder is "Start writing…", and the first line of a new scene is a scene heading. Selecting all the text and deleting it leaves that same first line (on a note page, an action line).
 
 **What is different from a novel.**
 
