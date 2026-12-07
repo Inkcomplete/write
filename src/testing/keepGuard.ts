@@ -97,9 +97,12 @@ function watchBook(db: Dexie): void {
     if (!tombstoned.has(trans)) tombstoned.set(trans, new Set());
     tombstoned.get(trans)!.add(`${row.projectId}/${row.path}`);
   };
-  const tombstones = db.table<{ projectId: string; path: string }>('tombstones');
-  tombstones.hook('creating', (_key, row, trans) => noteTombstone(row, trans));
-  tombstones.hook('updating', (_mods, _key, row, trans) => noteTombstone(row, trans));
+  // (A database from before sync has no such table.)
+  if (db.tables.some((t) => t.name === 'tombstones')) {
+    const tombstones = db.table<{ projectId: string; path: string }>('tombstones');
+    tombstones.hook('creating', (_key, row, trans) => noteTombstone(row, trans));
+    tombstones.hook('updating', (_mods, _key, row, trans) => noteTombstone(row, trans));
+  }
   files.hook('deleting', (_key, row, trans) => {
     mirror.delete(`${row.projectId}/${row.path}`);
     const item = itemOf(row.path);
