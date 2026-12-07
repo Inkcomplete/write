@@ -113,6 +113,14 @@ describe('storage keys on this device', () => {
     expect(await getS3Connection()).toEqual(CONN);
   });
 
+  it('reading the connection does not open the keys (review M4a-3)', async () => {
+    await saveStorageKeys(CONN, KEYS, PASS);
+    const decrypt = vi.spyOn(crypto.subtle, 'decrypt');
+    expect(await getS3Connection()).toEqual(CONN);
+    expect(decrypt).not.toHaveBeenCalled();
+    decrypt.mockRestore();
+  });
+
   it('a passphrase shorter than 12 characters is refused and nothing is stored', async () => {
     await expect(saveStorageKeys(CONN, KEYS, 'short pass')).rejects.toBeInstanceOf(WeakPassphraseError);
     expect(await settingsDb.vault.toArray()).toEqual([]);

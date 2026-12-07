@@ -242,7 +242,10 @@ export async function getStorageKeys(): Promise<StorageKeys | null> {
 
 /** The connection, or null when no keys are saved. Readable while the keys are locked. */
 export async function getS3Connection(): Promise<S3Connection | null> {
-  return (await readAll()).view.connection;
+  // The plain rows only: the keys are not opened just to name the storage (review M4a-3).
+  const [f, c] = await settingsDb.vault.bulkGet([FILE, CONNECTION]);
+  const connection = asConnection(c?.value);
+  return asFile(f?.value) && connection ? connection : null;
 }
 
 /**
