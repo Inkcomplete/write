@@ -52,19 +52,19 @@ Last updated: 7 December 2026.
 
 Under **Book title**, the question **What are you writing?** offers **A novel** (chosen unless you change it) and **A screenplay**. A screenplay opens a script editor instead of the prose editor; section 32 covers it. A book stays the kind it was made as; there is no button to turn a novel into a screenplay or back.
 
-The home screen, under the name Inkcomplete and the line "Every book starts unfinished.", lists every book kept in this browser. Choose **All books** at the top of a book to return to it. To remove a book from this device, choose **Delete** beside it on the home screen. This cannot be undone on this device, but it never touches a copy of the book in your own storage (see section 9). For a book kept in your storage, the confirmation says so: "Its copy in … is left as it is, but changes not yet saved there are lost with the book." If you have just left the book, Inkcomplete first lets its last save to your storage finish.
+The home screen, under the name Inkcomplete and the line "Every book starts unfinished.", lists every book kept in this browser, and under them **Start a new book** with the **Book title** field. With no books yet, it says "No books on this device yet." above the form. **Manual**, in the top right corner, opens this manual in a new tab; **Privacy** is at the foot of the page. Choose **All books** at the top of a book to return to it. To remove a book from this device, choose **Delete** beside it on the home screen. This cannot be undone on this device, but it never touches a copy of the book in your own storage (see section 9). For a book kept in your storage, the confirmation says so: "Its copy in … is left as it is, but changes not yet saved there are lost with the book." If you have just left the book, Inkcomplete first lets its last save to your storage finish.
 
 ## 2. The writing screen
 
 The screen has three parts.
 
-- **Binder** (left): your book's chapters, sections, scenes and note pages, in order, and under them the story bible (section 24). The book's total word count is at the foot of the binder.
+- **Binder** (left): your book's chapters, sections, scenes and note pages, in order, and under them the story bible (section 24). Under the story bible are **Export** (a menu: **Word document (.docx)**, **Markdown (.md)** and **Book as a zip file**; sections 7 and 37) and **Import a manuscript** (section 6). The book's total word count is at the foot of the binder.
 - **Editor** (middle): the scene you are writing, with its place in the book (for example "Chapter 2 · Scene 3") and its word count above the text. Above the text is also **Add a note**, and, once the scene has notes, **Notes · 2** (the number counts the scene's open notes); on a wide window your notes show beside the text (section 35).
 - **Inspector** (right): two tabs, **Scene card** for the open scene and **Assistant** for Claude's help (sections 17 to 23).
 
-The bar at the top shows the book's title, the buttons **Export** (a menu: **Word document (.docx)**, **Markdown (.md)** and **Book as a zip file**; sections 7 and 37), **Import a manuscript**, **Storage** and **Settings**, and whether your work is saved (see section 11). It also has four views of the book: **Write** (this screen), **Make a Scene · corkboard** (section 25), **Plotris · plot grid** (section 26) and **Procrastinote · notes** (section 35).
+The bar at the top shows **All books**, the book's title and its four views as large tabs: **Write** (this screen), **Make a Scene · corkboard** (section 25), **Plotris · plot grid** (section 26) and **Procrastinote · notes** (section 35). The one you are in is highlighted. At the right are whether your work is saved (section 11) and **Settings**. The words that say whether your work is saved are also a link to the book's storage screen (section 9). On a phone the tabs show only the module names, and the bar takes more than one row.
 
-A screenplay's writing screen is the same with a few differences: the first view is called **Script**, the **Export** menu has the screenplay's own items, the top bar has **Import a Fountain file**, and pages are counted in place of words (section 32).
+A screenplay's writing screen is the same with a few differences: the first view is called **Script**, the **Export** menu has the screenplay's own items, the binder has **Import a Fountain file**, and pages are counted in place of words (section 32).
 
 On a phone or a narrow window the binder and the inspector fold away so the page has room. Open them with the **Binder** and **Scene card** buttons under the top bar.
 
@@ -112,7 +112,7 @@ None of it appears in the scene's text. A note page's card is smaller (section 2
 
 ## 6. Bring in an existing manuscript
 
-Inside a novel, choose **Import a manuscript** and pick a file: Word (.docx), Markdown (.md) or plain text (.txt). A screenplay does not offer this; it has **Import a Fountain file** instead (section 33).
+Inside a novel, on the **Write** view, choose **Import a manuscript** in the binder, under the story bible, and pick a file: Word (.docx), Markdown (.md) or plain text (.txt). A screenplay does not offer this; it has **Import a Fountain file** instead (section 33).
 
 - A top-level heading (Heading 1, or `#` in Markdown) starts a **chapter**.
 - A second-level heading (Heading 2, or `##`) starts a **scene**.
@@ -123,7 +123,7 @@ Paragraphs, bold and italic are kept. Comments, tracked changes, footnotes and p
 
 ## 7. Back up a book or move it with a zip file
 
-Choose **Export**, then **Book as a zip file**. You get a zip file holding the whole book. A screenplay has the same item in its **Export** menu (section 33). To send a novel to someone to read, use **Word document (.docx)** or **Markdown (.md)** instead (section 37).
+In the binder, under the story bible, choose **Export**, then **Book as a zip file**. You get a zip file holding the whole book. A screenplay has the same item in its **Export** menu (section 33). To send a novel to someone to read, use **Word document (.docx)** or **Markdown (.md)** instead (section 37).
 
 To open it elsewhere, go to the home screen on the other device and choose **Open a book from a zip file**.
 
@@ -159,7 +159,7 @@ You can also keep a book in a folder on your computer, in your Google Drive, in 
 
 ## 9. Keep a book in your own storage
 
-Inside a book, choose **Storage** in the top bar. The screen is called **Where this book is kept**. To go back to writing, choose **Back to the book** above the heading, or the book's title in the top bar. It lists five places:
+Inside a book, choose the words at the right of the top bar that say whether your work is saved (for example **Saved on this device**), or choose **Settings**, then **Where this book is kept** under **Storage**. The screen is called **Where this book is kept**. To go back to writing, choose **Back to the book** above the heading, or the book's title in the top bar. It lists five places:
 
 - **Google Drive.** "Inkcomplete can only see the files it creates in your Drive, not your other files."
 - **OneDrive.** "Inkcomplete can only see its own folder in your OneDrive (Apps / Inkcomplete), not your other files."
@@ -217,7 +217,7 @@ In the list, a book that is already on this device shows **Already here** instea
 
 ## 11. What the top bar says
 
-The words at the right of the top bar tell you where your latest changes are.
+The words at the right of the top bar tell you where your latest changes are. Choose them to open the book's storage screen (section 9), except where the table says what clicking does.
 
 | The top bar says | What it means | What to do |
 |---|---|---|
@@ -751,7 +751,7 @@ A screenplay is written in a script editor, where **Tab** changes a line's type 
 **What is different from a novel.**
 
 - The first view is **Script**, not **Write**. **Make a Scene · corkboard** and **Plotris · plot grid** work as before; **Sideworld · story bible** and **Procrastinote · notes** too. A note page in a screenplay is also written in the script editor, with no assistant, and stays out of the page count and every export.
-- The **Export** menu has the screenplay's own items (PDF, Final Draft, Fountain and the zip) in place of a novel's, and the top bar has **Import a Fountain file** in place of **Import a manuscript** (section 33).
+- The **Export** menu has the screenplay's own items (PDF, Final Draft, Fountain and the zip) in place of a novel's, and the binder has **Import a Fountain file** in place of **Import a manuscript** (section 33).
 - The scene's name in the binder, the corkboard and the plot grid is its first scene heading, without a scene number such as `#12#` at its end. A scene with no heading is called "Untitled scene". The scene card has no **Scene title** and no **Word target**; its other fields are the same. A line under the card says the scene is stored as a Fountain text file.
 - Pages are counted in place of words (below).
 - **Settings** has an **Author** field for the book (section 33).
@@ -806,7 +806,7 @@ Pages are laid out as they will print. A scene heading or a character name is ne
 
 **Author.** Choose **Settings** in the top bar. A screenplay has a section called **This screenplay** with a field **Author**: "Printed under “Written by” on the title page of the PDF." The name is saved when you leave the field or press Enter, and is kept in the book's details. The Final Draft and Fountain files carry it too. A novel has no author field. If two devices change the name, this device's is kept and the top bar asks for your attention with "The author’s name differs on the other device. This device’s is kept." (or "The author’s name was removed on this device and changed on the other. The other device’s is kept.").
 
-**Export.** Choose **Export** in the top bar. A menu opens with four items. Your latest typing is saved first. Each file is named after the book's title, with characters a file name cannot hold replaced by "-".
+**Export.** Choose **Export** in the binder, under the story bible. A menu opens with four items. Your latest typing is saved first. Each file is named after the book's title, with characters a file name cannot hold replaced by "-".
 
 - **PDF.** US Letter paper, Courier 12 point, 55 lines to a page, in the standard screenplay layout. The first page is a title page with the book's title in capitals and, only if you have set an author, "Written by" and the name; it is not numbered or counted. Page numbers, such as "2.", are at the top right from the next page. Scene headings are bold; `*italic*`, `**bold**` and `_underline_` print as they say. Lyric lines starting with `~` and dual-dialogue names ending in `^` print as ordinary dialogue.
 - **Final Draft (.fdx).** The file Final Draft and other screenwriting programs open. Each scene heading, block of action, character, parenthetical, dialogue and transition is a paragraph of its own type, a line break inside a block is kept, a Centred line is a centred paragraph, `===` starts a new page, and there is a title page. It has not been tested in Final Draft itself (section 31).
@@ -817,7 +817,7 @@ All three script files leave out note pages and folder names. The PDF and Final 
 
 **Characters the PDF cannot print.** If the book holds characters the PDF's typeface lacks, a message appears before anything downloads, for example: "2 characters cannot be printed in the PDF’s typeface and will show as “?”: ☺ (2), ★ (1). The Fountain export keeps them." (a character that would show as blank, or an accent on its own, is listed by its code, such as U+200B). A letter stored as a plain letter plus a separate accent, as some Mac apps write it, is printed as the one accented letter; your text is not changed. Choose **Export anyway** to download the PDF with a "?" in each place, or **Cancel**. The typeface is the standard Courier, which is part of every PDF reader and is not stored in the file. It covers the letters of Western European languages, ordinary punctuation, curly quotes, dashes, the ellipsis and the euro sign, and does not cover most other alphabets or emoji (section 31).
 
-**Import a Fountain file.** In a screenplay, choose **Import a Fountain file** in the top bar and pick a `.fountain` or `.txt` file. The result says, for example, "Imported 3 scenes."
+**Import a Fountain file.** In a screenplay, choose **Import a Fountain file** in the binder, under the story bible, and pick a `.fountain` or `.txt` file. The result says, for example, "Imported 3 scenes."
 
 - The file is split into scenes before every scene heading. Text before the first heading becomes a first scene unless it is blank, and a file with no heading becomes one scene. A forced heading (one that begins with a full stop) counts, and a heading inside a comment or a note does not.
 - A title page at the top (lines such as `Title:` and `Author:`) is not imported as text. The author is read from it and put in **Author**, but only if the book has none; the book's title is not changed. Any other line before the first blank line is imported as text.
@@ -943,7 +943,7 @@ S3-compatible storage is a bucket of your own at a storage provider: Amazon S3, 
 
 **Connect.**
 
-1. Inside a book, choose **Storage**, then **Use S3 storage** under **S3-compatible storage**.
+1. Inside a book, open the storage screen (section 9), then choose **Use S3 storage** under **S3-compatible storage**.
 2. The form **Connect S3-compatible storage** opens. Fill in **Endpoint** ("The address of your storage, for example https://s3.eu-north-1.amazonaws.com."), **Region** ("Use “auto” for Cloudflare R2."), **Bucket**, **Folder in the bucket** (it starts as `inkcomplete`), **Access key ID** and **Secret access key**. Leave **Use path-style addresses** as it is unless the guide says otherwise.
 3. Choose a passphrase of at least 12 characters and type it in **Passphrase** and **Repeat passphrase**.
 4. Choose **Connect**. The form says "Checking the storage…", then "Saving your keys on this device…".
@@ -980,7 +980,7 @@ A novel's **Export** menu has three items: **Word document (.docx)**, **Markdown
 
 **Export.**
 
-1. Choose **Export**, then **Word document (.docx)** or **Markdown (.md)**. A dialog opens, called **Export as a Word document** or **Export as Markdown**. It says: "For sending to someone to read. Note pages, notes, the story bible and the trash are left out."
+1. In the binder, under the story bible, choose **Export**, then **Word document (.docx)** or **Markdown (.md)**. A dialog opens, called **Export as a Word document** or **Export as Markdown**. It says: "For sending to someone to read. Note pages, notes, the story bible and the trash are left out."
 2. Under **What to export**, choose **The whole book**, or one of the book's top-level chapters (or acts or parts). A chapter that holds only note pages is not listed.
 3. Tick **Include scene titles** if you want each scene's title printed as a small heading. It is off at first; then scenes are separated by a break.
 4. For Word only: choose the **Paper size**, **A4** (chosen at first) or **US Letter**, and type an **Author** if you want one on the title page.

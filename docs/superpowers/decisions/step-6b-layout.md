@@ -1,0 +1,21 @@
+# Step 6b (header and home page layout): decisions made while building
+
+A screen-only step at the owner's request of 7 December 2026. Nothing about what is saved, synced, exported or sent changed, apart from the escaping of titles in the Markdown export (N1 below), which is reversible. Each line says what was decided, why, what it costs if it is wrong, and how to change it.
+
+## The owner's choices (from the brief)
+
+- **Export and Import live only in the Write view's left column**, under Sideworld, as quiet entries: **Export** (the same menus as before: a novel's Word document, Markdown and Book as a zip file; a screenplay's PDF, Final Draft, Fountain and the zip) and **Import a manuscript** (a novel) or **Import a Fountain file** (a screenplay). They are not on the corkboard, plot grid, Procrastinote, storage, conflict or settings screens. On a phone they are in the Binder drawer.
+- **Storage is reached from Settings and from the save status.** Settings opened from a book has a **Storage** section with **Where this book is kept**, leading to the existing storage screen (not rebuilt). The header's save status is a link to the same screen. The storage screen keeps **Back to the book**.
+- **The header**: All books, the title, the four tools (Write or Script, Make a Scene · corkboard, Plotris · plot grid, Procrastinote · notes) as large tab-like links with a filled, outlined current one, then on the right only the save status and Settings, both quiet.
+- **The home page** lists the books first and **Start a new book** after them; the Manual is in the top right corner with a drawn question-mark icon; the footer keeps the author, the coffee link and Privacy.
+
+## Decisions taken by the implementer
+
+- **Which save states link to Storage.** The quiet states (Saved on this device, Saved to …, Saving…, Offline · n changes waiting, Not saved) are a link to the storage screen. States the writer acts on keep the buttons and look they had: **Sign in to keep saving** still starts the sign-in, **Needs your attention** still leads to the conflict screen (or the storage screen for a storage problem), and the S3 key states still lead to the storage screen. Why: these must stay as visible as before, and a conflict is resolved on the conflict screen, not the storage screen. Cost if wrong: one more click from a conflict to the storage screen. Change: `SyncStatus.tsx`.
+- **The header at narrow widths.** Below 1100 px the four tools take a row of their own under the title and the status; at 760 px and below they share one row with the plain words visually hidden (still in the accessible names), and the status and Settings wrap under the title when there is no room beside it. Checked at 1280, 768 and 360 px.
+- **Settings' Storage section** sits after the book's own fields (author) and before the API key, with one line: "Choose whether this book is saved only on this device or synced to your own storage." Provider names are left out so the S3 settings note stays the only place naming storage services there.
+- **The home page's empty state** keeps "No books on this device yet." above the form, which is what shows; a visible **Start a new book** heading now introduces the form whether or not there are books.
+- **Privacy in the home footer.** The brief said to keep Privacy in the footer; it was not there before, so it was added where the Manual link was.
+- **N1 (Markdown titles).** Chapter and scene titles get the same escaping as scene text (`<`, a backtick, `[`, `~`, `|`, a character reference), after the editor's own escaping. The manuscript importer now reads a backslash before any ASCII punctuation in a title as an escape (it read only `\\`, `\*`, `\_` and `\#`), so an exported file reads back with the titles as written. A title in some other Markdown file with, say, `\-` now imports as `-`, as every Markdown reader shows it.
+- **N6 (403 sentences).** "Your copy on this device is safe." is back in OneDrive's 403 sentence, where it was before 8cb2b3b, and added to Google Drive's 403 sentence too (the brief named both), after the reason code.
+- **N5 (manual site).** Only the header's brand link and **Back to the app** open in the same tab now; links to the app or the privacy page written inside the manual's text still open in a new tab.

@@ -22,7 +22,7 @@ I'm sure the writing will get done as soon as the tool is perfected.
 
 *Claude built most of this... Claude built himself in too. If you don't write, Claude might.*
 
-![Inkcomplete's writing view: the binder of chapters, scenes, a note page and the story bible on the left, the scene editor in the middle, and the scene card with its status, complete mark and labels on the right](docs/screenshots/write.png)
+![Inkcomplete's writing view: the four views as large tabs across the top, the binder of chapters, scenes and the story bible on the left, the scene editor in the middle, and the scene card with its status, complete mark and labels on the right](docs/screenshots/write.png)
 
 ![Inkcomplete's script editor: a short scene with a scene heading, action, a character, a parenthetical and dialogue, the binder on the left, and the Line type choices beside it](docs/screenshots/screenplay.png)
 
@@ -34,9 +34,9 @@ I'm sure the writing will get done as soon as the tool is perfected.
 
 ![Procrastinote, the notes page: a loose note, then the notes on a scene, each post-it saying what it is on, with the Show, On, Label and Search notes filters above them](docs/screenshots/procrastinote.png)
 
-![The Inkcomplete home screen: a form to start a book, with the choice between a novel and a screenplay, and a list of three books](docs/screenshots/books.png)
+![The Inkcomplete home screen: three books listed first, then Start a new book with the choice between a novel and a screenplay, and the Manual in the top right corner](docs/screenshots/books.png)
 
-![Importing a Markdown manuscript into a book, with the import result shown in the top bar](docs/screenshots/import-export.png)
+![Importing a Markdown manuscript into a book: Export and Import a manuscript in the binder under the story bible, with the import result shown under them](docs/screenshots/import-export.png)
 
 ![Export as a Word document: the dialog with What to export set to The whole book, Include scene titles, the paper size A4 or US Letter, the author's name, and the note that note pages, notes, the story bible and the trash are left out](docs/screenshots/export.png)
 
@@ -99,15 +99,15 @@ The [manual](docs/MANUAL.md) has the details and the limits.
 
 ### Bring an existing book
 
-Use Import a manuscript inside a book to bring in a .docx or Markdown file. Headings become your structure: a top-level heading (`#`) becomes a chapter and a second-level heading (`##`) becomes a scene; deeper headings are kept as ordinary text. Inside a scene only paragraphs, bold and italic are kept. Comments, tracked changes, footnotes and images in a Word file are left out, and the import tells you how many it left out.
+Use Import a manuscript in a book's binder, under the story bible, to bring in a .docx or Markdown file. Headings become your structure: a top-level heading (`#`) becomes a chapter and a second-level heading (`##`) becomes a scene; deeper headings are kept as ordinary text. Inside a scene only paragraphs, bold and italic are kept. Comments, tracked changes, footnotes and images in a Word file are left out, and the import tells you how many it left out.
 
 ### Keep a book in your own storage
 
-Inside a book, choose Storage. Pick Google Drive, OneDrive, a folder on your computer (the folder option works in Chrome and Edge on a computer) or S3-compatible storage (Amazon S3 and others; for people who already have a bucket, with a [setup guide](docs/s3-setup.md)). From then on Inkcomplete saves the book there as you write, and the top bar says where it was last saved. On another device, choose Open a book from storage on the home screen, find the book and open it. The [manual](docs/MANUAL.md) explains each step and what to do if the top bar asks for your attention.
+Inside a book, choose the save status at the top right (or Settings, then Where this book is kept). Pick Google Drive, OneDrive, a folder on your computer (the folder option works in Chrome and Edge on a computer) or S3-compatible storage (Amazon S3 and others; for people who already have a bucket, with a [setup guide](docs/s3-setup.md)). From then on Inkcomplete saves the book there as you write, and the top bar says where it was last saved. On another device, choose Open a book from storage on the home screen, find the book and open it. The [manual](docs/MANUAL.md) explains each step and what to do if the top bar asks for your attention.
 
 ### Send your book to someone
 
-Choose Export, then Word document (.docx) or Markdown (.md), to make one file of the whole book or of one chapter for someone to read. The Word file has a title page, each chapter on a new page and a manuscript layout, on A4 or US Letter. Note pages, notes, Claude's notes, the story bible and the trash are left out, and the book itself is not changed. A screenplay keeps its own Export menu.
+Choose Export in the binder, then Word document (.docx) or Markdown (.md), to make one file of the whole book or of one chapter for someone to read. The Word file has a title page, each chapter on a new page and a manuscript layout, on A4 or US Letter. Note pages, notes, Claude's notes, the story bible and the trash are left out, and the book itself is not changed. A screenplay keeps its own Export menu.
 
 ### Use Claude (optional)
 

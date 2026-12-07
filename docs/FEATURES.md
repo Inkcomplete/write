@@ -13,6 +13,7 @@ Last updated: 7 December 2026.
 - **The scene card.** For each scene: title, synopsis, status (To write, Outline, First draft, Revised, Final), a complete mark, labels, point of view, place and a word target.
 - **Word counts.** For the open scene, above its text, and for the whole book, at the foot of the binder. Note pages are not counted in the book's total.
 - **Light and dark.** The app follows your device's light or dark setting.
+- **One bar for the book.** The four views (Write, Make a Scene · corkboard, Plotris · plot grid, Procrastinote · notes) are large tabs at the top; beside them only whether your work is saved, which opens the book's storage screen, and Settings. Export and Import are in the binder under the story bible.
 
 ### Planning
 - **Sideworld (story bible).** Characters, places, notes and research, kept in the binder under the chapters. Each entry has a title, other names it goes by and its own text, saved as you type like a scene. An entry moved to the trash stays in the book's files.
@@ -45,7 +46,7 @@ Last updated: 7 December 2026.
 - **The assistant understands scripts.** Typo fixes in action and dialogue, a one-line continuation, and notes that include an Unfilmable kind for thoughts the camera cannot show.
 
 ### Bringing work in and out
-- **Import a manuscript.** Word (.docx), Markdown or plain text. Headings become chapters and scenes. (A screenplay imports a Fountain file instead.)
+- **Import a manuscript.** In the binder, under the story bible: Word (.docx), Markdown or plain text. Headings become chapters and scenes. (A screenplay imports a Fountain file instead.)
 - **Send a novel to someone as Word or Markdown.** Export the whole book or one chapter as a Word document (a title page, chapters on new pages, a manuscript layout, A4 or US Letter) or as one Markdown file. Note pages, notes, Claude's notes, the story bible and the trash are left out. Chapter titles are used as written. Exporting changes nothing in the book.
 - **Export a book as a zip file,** and open a zip on another device. The zip holds the whole book as plain text files you can read without Inkcomplete, and your settings (never your Claude key). A book with the assistant turned off stays off when it is opened from the zip.
 
