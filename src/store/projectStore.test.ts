@@ -1607,6 +1607,21 @@ describe('ProjectStore notes (step 5b)', () => {
     expect(await store.db.files.get([m.id, notePath('k3v9q2m8x1ab')])).toEqual(row);
   });
 
+  it('addNoteEvent refuses a malformed event and writes nothing (Task 2 M1)', async () => {
+    const { store } = await fresh();
+    const m = await store.createProject('P', 'novel');
+    const before = await store.db.files.count();
+    for (const bad of [
+      event('k3v9q2m8x1ab', { at: 'yesterday' }),
+      event('k3v9q2m8x1ab', { at: '2026-02-30T09:00:00.000Z' }),
+      event('sub/k3v9q2m8x1ab'),
+      event('k3v9q2m8x1ab', { note: 'aaaaaaaaaaaa' }),
+    ]) {
+      await expect(store.addNoteEvent(m.id, bad)).rejects.toThrow();
+    }
+    expect(await store.db.files.count()).toBe(before);
+  });
+
   it('addNoteEvent refuses a book that does not exist', async () => {
     const { store } = await fresh();
     await expect(store.addNoteEvent('nobook', event('k3v9q2m8x1ab'))).rejects.toBeInstanceOf(NotFoundError);

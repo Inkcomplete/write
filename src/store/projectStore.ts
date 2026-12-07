@@ -26,6 +26,7 @@ import {
   isManuscriptPath,
   isTrashPath,
   NOTE_FOLDER,
+  noteIdOf,
   notePath,
   parsePath,
   pathWithId,
@@ -609,10 +610,13 @@ export class ProjectStore {
   /**
    * Writes a new note event file, notes/<id>.md, and nothing else (plan constraint 2). Throws
    * NoteExistsError, changing nothing, when that file exists; NotFoundError when the book does not.
+   * An event that would not read back as itself (a bad id, an impossible time) is refused before
+   * anything is written (Task 2 M1).
    */
   async addNoteEvent(projectId: string, event: NoteEvent): Promise<void> {
     const { db } = this;
     const path = notePath(event.id);
+    if (noteIdOf(path) !== event.id || !parseNoteFile(path, serializeNoteFile(event))) throw new Error(`Not a note event that can be written: ${event.id}`);
     await this.tx('rw', [db.files, db.sceneIndex], async () => {
       if (!(await db.files.get([projectId, MANIFEST_PATH]))) throw new NotFoundError(`Project ${projectId} not found`);
       if (await db.files.get([projectId, path])) throw new NoteExistsError();
