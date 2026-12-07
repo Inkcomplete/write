@@ -140,3 +140,53 @@ test('the page sizes down to a phone: the notes open as a panel', async ({ page 
   await page.getByRole('button', { name: 'Close notes' }).click();
   await expect(postIt(page)).toBeHidden();
 });
+
+test('Procrastinote: a note brought back from the trash, a loose note added, both there after a reload', async ({ page }) => {
+  await newBook(page, 'The Gallery');
+  await sceneWith(page, `${QUOTE}\nShe climbed the stairs.`);
+  await selectFirstLine(page);
+  await page.getByRole('button', { name: /^Add a note/ }).click();
+  await page.getByLabel('Note on the selected words').fill('Check the moon.');
+  await page.getByRole('button', { name: 'Add note', exact: true }).click();
+  await postIt(page).click();
+  await page.getByRole('button', { name: `Move to trash: ${about}` }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Move to trash' }).click();
+  await expect(postIt(page)).toHaveCount(0);
+
+  await page.getByRole('link', { name: 'Procrastinote notes', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 2, name: 'Procrastinote notes' })).toBeVisible();
+  await expect(page.getByText('0 open · 0 resolved · 0 note pages')).toBeVisible();
+  await page.getByLabel('Show').selectOption('In the trash');
+  await expect(page).toHaveURL(/notes\?show=trash$/);
+  await page.getByRole('article', { name: /^Note on “The lamp was dark\.”/ }).click();
+  await page.getByRole('button', { name: /^Restore: / }).click();
+  await expect(page.getByRole('status', { name: 'Note changes' })).toHaveText('Note restored.');
+  await page.getByLabel('Show').selectOption('Open');
+
+  await page.getByRole('button', { name: 'Add a loose note' }).click();
+  await page.getByRole('textbox', { name: 'Loose note', exact: true }).fill('Ring the harbour master about the lamp.');
+  await page.getByRole('button', { name: 'Add note', exact: true }).click();
+  await expect(page.getByRole('article', { name: 'Loose note' })).toContainText('Ring the harbour master');
+  await expect(page.getByText('2 open · 0 resolved · 0 note pages')).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Loose notes' })).toBeVisible();
+  await expect(page.getByRole('article', { name: 'Loose note' })).toContainText('Ring the harbour master');
+  const listed = page.getByRole('article', { name: /^Note on “The lamp was dark\.”/ });
+  await expect(listed).toContainText('Check the moon.');
+  await listed.click();
+  await page.getByRole('button', { name: /^Go to: / }).click();
+  await expect(page.getByLabel('Scene text').locator('.postit-mark')).toHaveText(QUOTE);
+  await expect(postIt(page)).toBeFocused();
+});
+
+test('Procrastinote at 390 px: one column, no sideways scroll', async ({ page }) => {
+  await newBook(page, 'Narrow');
+  await page.getByRole('link', { name: 'Procrastinote notes', exact: true }).click();
+  await page.getByRole('button', { name: 'Add a loose note' }).click();
+  await page.getByRole('textbox', { name: 'Loose note', exact: true }).fill('x'.repeat(3000));
+  await page.getByRole('button', { name: 'Add note', exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(page.getByRole('article', { name: 'Loose note' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});

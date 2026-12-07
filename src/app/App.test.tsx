@@ -63,7 +63,7 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { name: 'Plotris plot grid' })).toBeVisible();
     expect(location.hash).toBe(`#/p/${id}/plot`);
     await user.click(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', { name: 'Procrastinote notes' }));
-    const notes = await screen.findByRole('heading', { level: 1, name: 'Procrastinote notes' });
+    const notes = await screen.findByRole('heading', { level: 2, name: 'Procrastinote notes' });
     expect(notes).toHaveTextContent('Procrastinote · notes');
     expect(notes.nextElementSibling).toHaveTextContent('Feels like work. Isn’t writing.');
     expect(location.hash).toBe(`#/p/${id}/notes`);
@@ -71,7 +71,7 @@ describe('App', () => {
     // Filters in the query keep the page, and the tab, current (D13).
     location.hash = `#/p/${id}/notes?show=trash&q=a%26b`;
     await waitFor(() => expect(location.hash).toBe(`#/p/${id}/notes?show=trash&q=a%26b`));
-    expect(await screen.findByRole('heading', { level: 1, name: 'Procrastinote notes' })).toBeVisible();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Procrastinote notes' })).toBeVisible();
     expect(within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', { name: 'Procrastinote notes' })).toHaveAttribute('aria-current', 'page');
     location.hash = `#/p/${id}/storage`;
     await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Views' })).toBeNull());

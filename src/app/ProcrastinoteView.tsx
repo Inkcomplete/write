@@ -1,19 +1,277 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
 import ModuleName from './ModuleName';
+import PostIt from './PostIt';
+import { NoteBox } from './NoteBox';
+import { announceNote } from './NoteLive';
+import { plural } from './format';
+import { getStore } from './store';
+import { useBookShape } from './bookShape';
+import { useProject } from './useProject';
+import { bookHref, notesFilters, notesHref, noteTargetHref, useRoute, type NotesFilters } from './router';
+import { filterTarget, groupNotes, notesSummary, type NoteItem, type NotesGroup, type PageItem } from './procrastinote';
+import { labelsOf } from '../project/manifest';
+import { notePageIds } from '../project/binder';
+import { describeTarget } from '../notes/place';
+import { useNotes } from '../notes/useNotes';
+
+const SHOW: [NotesFilters['show'], string][] = [
+  ['open', 'Open'],
+  ['resolved', 'Resolved'],
+  ['trash', 'In the trash'],
+  ['all', 'Everything'],
+];
+// Plain words inside a select (F33); the group headings keep the module names.
+const ON: [NotesFilters['on'], string][] = [
+  ['any', 'Anything'],
+  ['scenes', 'Scenes'],
+  ['folders', 'Chapters and sections'],
+  ['bible', 'Story bible'],
+  ['plot', 'Plot grid'],
+  ['loose', 'Loose notes'],
+  ['pages', 'Note pages'],
+  ['detached', 'No longer in the book'],
+];
+
+/** How long the search waits after the last key before it goes into the address. */
+const SEARCH_WAIT = 300;
 
 /**
- * Procrastinote (notes): the book's fourth view, where every note, loose note and note page is listed
- * (D13). Task 7a gives the page its heading and tagline; the list itself comes with Task 7b.
- * Its filters are in the route's query (`useRoute()`, `notesFilters`).
+ * Procrastinote (notes): the book's fourth view (D13). Every note in the book, loose notes and note
+ * pages, in book order (F13), filtered by the route's query (`notesFilters`) so the filters survive
+ * a reload and Back. Every note action is the post-it's own, written through useNotes.
  */
 export default function ProcrastinoteView() {
+  const route = useRoute();
+  const projectId = route.name === 'book' ? route.projectId : '';
+  const query = route.name === 'book' ? route.query.toString() : '';
+  const f = useMemo(() => notesFilters(new URLSearchParams(query)), [query]);
+  const manifest = useProject((s) => s.manifest);
+  const index = useProject((s) => s.index);
+  const book = useBookShape(projectId);
+  const notes = useNotes((s) => s.notes);
+  const unreadable = useNotes((s) => s.unreadable);
+  const labels = useMemo(() => (manifest ? labelsOf(manifest) : []), [manifest]);
+
+  // The note pages' text, for their cards (first 140 characters).
+  const notePages = useMemo(() => notePageIds(index), [index]);
+  const pageIds = useMemo(() => [...notePages].sort().join(' '), [notePages]);
+  const [bodies, setBodies] = useState<Map<string, string>>(() => new Map());
+  useEffect(() => {
+    let live = true;
+    const ids = pageIds ? pageIds.split(' ') : [];
+    void Promise.all(
+      ids.map((id) =>
+        getStore()
+          .readScene(projectId, id)
+          .then((s) => [id, s.body] as const)
+          .catch(() => [id, ''] as const),
+      ),
+    ).then((read) => {
+      if (live) setBodies(new Map(read));
+    });
+    return () => {
+      live = false;
+    };
+  }, [projectId, pageIds, index]);
+  const pages = useMemo(
+    () => [...bodies].map(([id, body]) => ({ id, title: index.find((e) => e.id === id)?.title ?? '', body })),
+    [bodies, index],
+  );
+
+  const groups = useMemo(() => groupNotes(notes, pages, book, f), [notes, pages, book, f]);
+  const summary = notesSummary(notes, book);
+
+  const go = (next: Partial<NotesFilters>, replace = false) => {
+    const href = notesHref(projectId, { ...f, ...next });
+    if (replace) location.replace(href);
+    else location.hash = href;
+  };
+
+  // The search box: typed here, put into the address after a pause (one history entry per search).
+  const [q, setQ] = useState(f.q);
+  const typed = useRef(f.q);
+  useEffect(() => {
+    if (f.q !== typed.current) {
+      typed.current = f.q;
+      setQ(f.q);
+    }
+  }, [f.q]);
+  useEffect(() => {
+    if (q === f.q) return;
+    const t = setTimeout(() => {
+      typed.current = q;
+      go({ q }, true);
+    }, SEARCH_WAIT);
+    return () => clearTimeout(t);
+  });
+
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const endAdding = () => {
+    setAdding(false);
+    setTimeout(() => addButton.current?.focus());
+  };
+
+  const listed = groups.length > 0;
+  // Nothing in the book to list (notes in the trash are listed only under In the trash).
+  const empty = !listed && f.show !== 'trash' && notes.every((n) => n.trashed) && summary.pages === 0;
+  const target = f.target ? filterTarget(f.target) : null;
+
+  const postIt = (item: NoteItem) => {
+    const href = item.place.state === 'live' ? noteTargetHref(projectId, item.note) : null;
+    return (
+      <PostIt
+        key={item.note.id}
+        note={item.note}
+        context="list"
+        targetLine={item.line}
+        place={item.place}
+        open={openId === item.note.id}
+        onOpen={(o) => setOpenId(o ? item.note.id : null)}
+        onGoTo={href ? () => (location.hash = href) : undefined}
+        notePage={item.note.target?.kind === 'scene' && notePages.has(item.note.target.id)}
+      />
+    );
+  };
+
+  const pageCard = (item: PageItem) => (
+    <div key={item.id} className="procrastinote-page">
+      <article className="note-page-card" aria-label={`Note page: ${item.title}`}>
+        <p className="note-page-kind">Note page</p>
+        <p className="note-page-title">{item.title}</p>
+        {item.excerpt && <p className="note-page-excerpt">{item.excerpt}</p>}
+        <a className="note-page-open" href={bookHref(projectId, item.id)} aria-label={`Open: ${item.title}`}>
+          Open
+        </a>
+      </article>
+      {item.notes.length > 0 && (
+        <div className="procrastinote-grid" data-postit-list>
+          {item.notes.map(postIt)}
+        </div>
+      )}
+    </div>
+  );
+
+  const box = adding && (
+    <div className="procrastinote-adding">
+      <NoteBox
+        label="Loose note"
+        draftKey="new:loose"
+        submitLabel="Add note"
+        onSubmit={async (text) => {
+          await useNotes.getState().add({ target: null, on: '', text });
+          announceNote('Note added.');
+          endAdding();
+        }}
+        onCancel={endAdding}
+      />
+    </div>
+  );
+
+  const heading = (g: NotesGroup) => {
+    const text = g.id === 'plot' ? <ModuleName module="plot" /> : g.id === 'bible' ? <ModuleName module="bible" /> : g.heading;
+    return g.level === 2 ? <h3 id={`notes-group-${g.id}`}>{text}</h3> : <h4 id={`notes-group-${g.id}`}>{text}</h4>;
+  };
+
   return (
     <main className="view-pane procrastinote">
       <div className="procrastinote-head">
-        <h1>
+        <h2>
           <ModuleName module="notes" />
-        </h1>
+        </h2>
         <p className="dry-line">Feels like work. Isn’t writing.</p>
       </div>
+      <p className="procrastinote-summary">
+        {`${summary.open} open · ${summary.resolved} resolved · ${plural(summary.pages, 'note page')}`}
+      </p>
+      {unreadable > 0 && (
+        <p className="procrastinote-unreadable">
+          {unreadable === 1
+            ? '1 note file could not be read. It is kept as it is.'
+            : `${unreadable} note files could not be read. They are kept as they are.`}
+        </p>
+      )}
+      <div className="procrastinote-tools">
+        <button ref={addButton} type="button" className="btn-primary" aria-expanded={adding} onClick={() => setAdding(true)}>
+          Add a loose note
+        </button>
+        <label className="procrastinote-filter">
+          <span>Show</span>
+          <select value={f.show} onChange={(e) => go({ show: e.target.value as NotesFilters['show'] })}>
+            {SHOW.map(([v, t]) => (
+              <option key={v} value={v}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="procrastinote-filter">
+          <span>On</span>
+          <select value={f.on} onChange={(e) => go({ on: e.target.value as NotesFilters['on'] })}>
+            {ON.map(([v, t]) => (
+              <option key={v} value={v}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="procrastinote-filter">
+          <span>Label</span>
+          <select value={f.label ?? ''} onChange={(e) => go({ label: e.target.value || null })}>
+            <option value="">Any label</option>
+            {labels.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="procrastinote-filter procrastinote-search">
+          <span>Search notes</span>
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} />
+        </label>
+      </div>
+      {target && (
+        <p className="procrastinote-target">
+          {`Only the notes on ${describeTarget(target, book).replace(/^On /, '')}.`}{' '}
+          <button type="button" onClick={() => go({ target: null })}>
+            Show all notes
+          </button>
+        </p>
+      )}
+
+      {empty && !adding && (
+        <div className="procrastinote-empty">
+          <p className="dry-line">Nothing to procrastinate on yet.</p>
+          <p>Add a loose note here, or select some words in a scene and choose Add a note.</p>
+        </div>
+      )}
+      {!empty && !listed && !adding && (
+        <div className="procrastinote-empty">
+          <p>No notes match.</p>
+          <button type="button" onClick={() => (location.hash = notesHref(projectId))}>
+            Show all notes
+          </button>
+        </div>
+      )}
+
+      {/* The loose-note box sits at the top of Loose notes, which is drawn for it if it has nothing yet. */}
+      {adding && !groups.some((g) => g.id === 'loose') && (
+        <section className="procrastinote-group" aria-labelledby="notes-group-loose">
+          <h3 id="notes-group-loose">Loose notes</h3>
+          {box}
+        </section>
+      )}
+      {groups.map((g) => (
+        <section key={g.id} className={`procrastinote-group procrastinote-level-${g.level}`} aria-labelledby={`notes-group-${g.id}`}>
+          {heading(g)}
+          {g.id === 'loose' && box}
+          <div className="procrastinote-grid" data-postit-list>
+            {g.items.map((item) => (item.type === 'note' ? postIt(item) : pageCard(item)))}
+          </div>
+        </section>
+      ))}
     </main>
   );
 }
