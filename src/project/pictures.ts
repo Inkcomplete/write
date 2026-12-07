@@ -92,15 +92,51 @@ export function usesPicture(markdown: string, id: string, ext: PictureExt): bool
   return pictureLinesIn(markdown).some((p) => p.id === id && p.ext === ext);
 }
 
+/** A picture's path, in images/ or the trash, inside a description. */
+const PATH_IN_TEXT = /\b(?:images|trash)\/[a-z0-9]{12}\.(?:jpg|png)\b/g;
+
 /**
- * The text as Claude gets it (preflight F22): each picture line becomes `[picture: <description>]`,
- * or `[picture]` without a description. Never the caption, the path or the id. Every other line is
- * left exactly as it is.
+ * The text as Claude gets it (preflight F22, owner default G13): each picture line becomes
+ * `[picture: <description>]`, or `[picture]` without a description, from the line's own
+ * description (never the book's picture list). Never the caption, the path or the id: a path
+ * written into a description goes as `a picture`. Every other line is left exactly as it is, so a
+ * text without picture lines comes back unchanged.
  */
 export function pictureTextForClaude(markdown: string): string {
+  if (!markdown.includes(PATH_START)) return markdown;
   const { lines, ends } = splitLines(markdown);
   eachPictureParagraph(lines, (i, p) => {
-    lines[i] = p.description ? `[picture: ${p.description}]` : '[picture]';
+    const description = p.description.replace(PATH_IN_TEXT, 'a picture');
+    lines[i] = description ? `[picture: ${description}]` : '[picture]';
+  });
+  return lines.map((l, i) => l + (ends[i] ?? '')).join('');
+}
+
+/** Text from Claude that names a picture: a marker as pictureTextForClaude writes it, or a picture's path. */
+const PICTURE_IN_ANSWER = /\[picture(?:\]|:)|\]\(images\/|\b(?:images|trash)\/[a-z0-9]{12}\.(?:jpg|png)\b/i;
+
+/**
+ * Whether text Claude wrote, to go into the writer's text, carries a picture marker or a picture's
+ * path (F22). Such text is refused, never put in: a picture is never added, moved or duplicated by
+ * an answer, and no marker is left in the text to pass for one.
+ */
+export function carriesPicture(text: string): boolean {
+  return PICTURE_IN_ANSWER.test(text);
+}
+
+/** A line that is exactly what pictureTextForClaude puts for a picture. */
+const MARKER_LINE = /^\[picture(?:: .*)?\]$/;
+
+/**
+ * A text as sent (after pictureTextForClaude) with each picture marker that is a paragraph of its
+ * own left empty: for the word counts shown to the writer, which never count a picture.
+ */
+export function withoutPictureMarkers(text: string): string {
+  if (!text.includes('[picture')) return text;
+  const { lines, ends } = splitLines(text);
+  lines.forEach((line, i) => {
+    const alone = (i === 0 || BLANK.test(lines[i - 1]!)) && (i === lines.length - 1 || BLANK.test(lines[i + 1]!));
+    if (alone && MARKER_LINE.test(line)) lines[i] = '';
   });
   return lines.map((l, i) => l + (ends[i] ?? '')).join('');
 }

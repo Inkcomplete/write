@@ -113,3 +113,12 @@ describe('the cost sentence', () => {
     expect(confirm(0.56, 0.88)).toMatch(/ It costs about \$0\.56 to send, up to \$0\.88 with the answer\.$/);
   });
 });
+
+describe('askParts and a picture (step 7 Task 8, F22)', () => {
+  it('the words shown do not count a picture marker; the marker itself is sent', () => {
+    const plain = askParts({ stable: [], scene: 'Mara waded in.\n\nJoss watched.' }, [], 'Why?');
+    const withPicture = askParts({ stable: [], scene: 'Mara waded in.\n\n[picture: A heron on the weir]\n\nJoss watched.' }, [], 'Why?');
+    expect(withPicture.words).toBe(plain.words);
+    expect(withPicture.volatile).toContain('[picture: A heron on the weir]');
+  });
+});

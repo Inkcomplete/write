@@ -5,6 +5,7 @@ import { ASK_NOTES_KEY_PREFIX, askNotesBlock, askNotesFor, askNotesOn, placeAskN
 import { foldNotes, type Note } from './fold';
 import { makeAnchor, plainTextOfFountain, plainTextOfMarkdown } from './anchor';
 import type { NoteEvent, NoteTarget } from './types';
+import { pictureTextForClaude } from '../project/pictures';
 
 const SID = 'scene0000001';
 const BODY = 'At midnight the lighthouse was dark when Mara reached the gallery.\n\nShe counted the boats. *Nine.*';
@@ -172,5 +173,23 @@ describe('the box, remembered per book on this device (F2)', () => {
   it('reads anything but "on" as off', () => {
     localStorage.setItem(`${ASK_NOTES_KEY_PREFIX}book00000001`, 'true');
     expect(askNotesOn('book00000001')).toBe(false);
+  });
+});
+
+describe('notes on a scene that holds a picture (step 7 Task 8, F22)', () => {
+  const ID = 'k3v9q2m8x1ab';
+  const RAW = `The weir was loud.\n\n![A heron on the weir](images/${ID}.jpg "At dawn")\n\nJoss watched the heron.`;
+  // The editor anchors a note in its own plain text, where a picture is nothing.
+  const RAW_PLAIN = plainTextOfMarkdown(RAW);
+
+  it('placed against the text as sent: each note keeps its words; nothing of the picture but its description goes', () => {
+    const notes = foldNotes([
+      note('n00000weir01', on('The weir was loud', RAW_PLAIN), 'Louder?'),
+      note('n00000joss01', on('Joss watched the heron', RAW_PLAIN), 'Who is Joss?'),
+    ]);
+    const sent = pictureTextForClaude(RAW);
+    const block = askNotesFor(notes, SID, sent, 'novel');
+    expect(block.text).toBe([HEAD, '- On “The weir was loud”: Louder?', '- On “Joss watched the heron”: Who is Joss?'].join('\n'));
+    for (const absent of ['images/', ID, 'At dawn']) expect(block.text).not.toContain(absent);
   });
 });

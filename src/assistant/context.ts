@@ -8,6 +8,8 @@ import type { Manifest, SceneMeta } from '../project/types';
 import { CONTEXT_TEXT as T } from './prompts';
 import { BIBLE_LIMITS } from './defaults';
 import { estimateTokens } from './estimateTokens';
+import { pictureTextForClaude, withoutPictureMarkers } from '../project/pictures';
+import { countWords } from '../project/wordCount';
 
 export interface ContextScene {
   meta: SceneMeta;
@@ -66,7 +68,7 @@ function bibleBlock(heading: string, entries: BibleEntry[]): string[] {
   const parts = sorted.map((e) => {
     const aliases = e.aliases.map((a) => a.trim()).filter((a) => a !== '');
     const head = aliases.length ? `## ${e.name.trim()} (${T.alsoCalled}: ${aliases.join(', ')})` : `## ${e.name.trim()}`;
-    return `${head}\n${e.text.trim()}`;
+    return `${head}\n${pictureTextForClaude(e.text).trim()}`;
   });
   return [`# ${heading}\n\n${parts.join('\n\n')}`];
 }
@@ -109,13 +111,17 @@ function withinLimit(found: { e: BibleEntry; at: number }[]): BibleEntry[] {
 /**
  * The context for a request about the scene being written. `stable` (every other scene's title,
  * synopsis and facts — never their text — then the story bible entries named in the scene) goes
- * before the cache breakpoint; `scene` (its title, synopsis and full text) goes after it.
+ * before the cache breakpoint; `scene` (its title, synopsis and full text) goes after it. `body` is
+ * the scene's text exactly as it is in `scene`: each picture as `[picture: <description>]` (F22).
+ * Every text that reaches a request passes through here or estimateWholeBook, and every picture
+ * line is turned into its marker here, once.
  */
-export function buildContext(input: ContextInput): { stable: string[]; scene: string } {
+export function buildContext(input: ContextInput): { stable: string[]; scene: string; body: string } {
   const ordered = inOrder(input);
   const current = ordered.find(({ scene }) => scene.meta.id === input.currentSceneId)?.scene;
   if (!current) throw new Error('The scene being written is not in the manuscript.');
-  const { meta, body = '' } = current;
+  const { meta } = current;
+  const body = pictureTextForClaude(current.body ?? '');
 
   const said = straight(`${meta.title}\n${meta.synopsis}\n${body}`.normalize('NFC'));
   const named = withinLimit(
@@ -134,7 +140,7 @@ export function buildContext(input: ContextInput): { stable: string[]; scene: st
   const scene = [`# ${T.currentScene}: ${titleOf(meta)}`, ...synopsis, '', body].join('\n');
 
   // The bible block goes last: the names used change as the writer types, the other scenes do not.
-  return { stable: [...others, ...bibleBlock(T.bible, named)], scene };
+  return { stable: [...others, ...bibleBlock(T.bible, named)], scene, body };
 }
 
 /**
@@ -146,7 +152,7 @@ export function estimateWholeBook(input: ContextInput): { stable: string[]; vola
   const scenes = inOrder(input).map(({ position, scene }) => {
     if (scene.body === undefined) throw new Error('The text of every scene is needed.');
     const card = cardLines(position, { ...scene.meta, facts: [] });
-    return `${card.join('\n')}\n\n${scene.body}`;
+    return `${card.join('\n')}\n\n${pictureTextForClaude(scene.body)}`;
   });
   return { stable: bibleBlock(T.wholeBible, input.bible), volatile: `# ${T.wholeBook}\n\n${scenes.join('\n\n')}` };
 }
@@ -161,4 +167,9 @@ export function sceneNumbers(input: Pick<ContextInput, 'manifest' | 'scenes'>): 
     id: scene.meta.id,
     title: titleOf(scene.meta),
   }));
+}
+
+/** The writer's words in a text as sent, for a figure shown to them: a picture's marker is not their words. */
+export function countWordsSent(text: string): number {
+  return countWords(withoutPictureMarkers(text));
 }

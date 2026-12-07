@@ -27,6 +27,7 @@ import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import { closeHistory } from '@tiptap/pm/history';
 import type { Node as PmNode } from '@tiptap/pm/model';
 import { docToMd } from './markdown';
+import { carriesPicture } from '../project/pictures';
 import { ownKey } from './fixItems';
 import { getAssistant } from '../assistant/claudeProvider';
 import { getAssistantStatus, subscribeAssistantStatus, type AssistantStatus } from '../assistant/status';
@@ -358,7 +359,9 @@ export class ContinueController {
       !this.view.composing &&
       !fixInFlight(this.opts.projectId, this.opts.sceneId) &&
       this.probeAllows(at) &&
-      state.doc.textContent.trim() !== ''
+      state.doc.textContent.trim() !== '' &&
+      // A scene that ends in a picture has no text to go on from (F22): only the gap cursor is after it.
+      state.doc.lastChild?.type.name !== 'picture'
     );
   }
 
@@ -589,6 +592,8 @@ export class ContinueController {
     if (this.opts.script) return this.showPiece(req, final);
     const { text, complete } = firstSentence(spaced(clean(req.raw), req.lastText), final);
     if (!this.view.state.doc.eq(req.doc)) return this.dismiss();
+    // A picture marker or path is never written in as text (F22): the whole suggestion goes.
+    if (carriesPicture(text)) return this.dismiss();
     if (complete) {
       req.done = true;
       if (!final) req.abort.abort(); // the rest is not wanted, so not paid for

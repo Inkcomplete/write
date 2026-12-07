@@ -5,6 +5,7 @@
 // Positions never come from Claude: a note's quote is found in the scene text here, and only a
 // quote that occurs exactly once gets an anchor (and, with a suggestion, a button).
 import { NOTES_LIMITS } from './defaults';
+import { carriesPicture } from '../project/pictures';
 import type { SceneMeta } from '../project/types';
 
 /** `unfilmable` only in a screenplay (F31): action that states a thought or feeling the camera cannot see. */
@@ -124,6 +125,8 @@ function readSuggestion(quote: string, s: unknown): NoteAnswer['suggestion'] {
   if (!isObject(s) || !isString(s.find) || !isString(s.replace)) return undefined;
   const { find, replace } = s;
   if (find === '' || find === replace || UNSAFE.test(find) || UNSAFE.test(replace)) return undefined;
+  // Never a picture marker or path into the text (F22).
+  if (carriesPicture(replace)) return undefined;
   if (occurrences(quote, find) !== 1) return undefined;
   // A small change: never a long passage written in.
   if (replace.length > find.length + NOTES_LIMITS.suggestionGrowth) return undefined;

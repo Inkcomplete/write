@@ -32,6 +32,7 @@
 // What it cannot catch: a real word swapped for another real word that passes these rules
 // (now -> not, there -> their); see the report for the full list.
 import type { FixKind } from '../assistant/assistantStore';
+import { carriesPicture } from '../project/pictures';
 
 export type { FixKind };
 
@@ -345,6 +346,8 @@ export function planFixes(text: string, proposed: ProposedFix[], options: GuardO
     const before = text.slice(start, end);
     const after = text.slice(start, at + p) + coreB + text.slice(at + p + coreA.length, end);
     if (declined(before, after, placeOf(text, start, end))) continue;
+    // Never a picture marker or path into the text (F22).
+    if (carriesPicture(after) && !carriesPicture(before)) continue;
 
     const span: [number, number] = [Math.min(at, start), Math.max(at + find.length, end)];
     if (taken.some((t) => span[0] < t.span[1] && t.span[0] < span[1])) continue;
