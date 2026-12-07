@@ -196,12 +196,20 @@ export function LookButton() {
     return () => document.removeEventListener('keydown', onKey, true);
   }, [open]);
   return (
-    <span className="look-menu" data-menu-root={root}>
+    <span
+      className="look-menu"
+      data-menu-root={root}
+      onBlur={(e) => {
+        // Tab (or Shift+Tab) out of the button and its popover closes it (task 1 review M4).
+        const to = e.relatedTarget as Node | null;
+        if (open && to && !e.currentTarget.contains(to)) setOpen(false);
+      }}
+    >
       <button
         ref={button}
         type="button"
         className="look-button"
-        aria-label="How the page looks"
+        aria-label="Aa, how the page looks"
         aria-expanded={open}
         aria-controls={open ? `${root}-pop` : undefined}
         onClick={() => setOpen((v) => !v)}

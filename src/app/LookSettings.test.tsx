@@ -77,7 +77,7 @@ describe('the look on the writing page', () => {
     expect(box).toHaveClass('script');
     expect(box.getAttribute('style')).toBeNull();
     expect(styled()).toEqual([]);
-    expect(screen.queryByRole('button', { name: 'How the page looks' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Aa, how the page looks' })).toBeNull();
   });
 
   it('a note page and a story bible entry follow the look', async () => {
@@ -87,13 +87,13 @@ describe('the look on the writing page', () => {
     openApp(bookHref(pid, id));
     const { box: note } = await findEditor('Note page text');
     expect(note.style.getPropertyValue('--write-size')).toBe('22px');
-    expect(within(note.closest('article')!).getByRole('button', { name: 'How the page looks' })).toBeVisible();
+    expect(within(note.closest('article')!).getByRole('button', { name: 'Aa, how the page looks' })).toBeVisible();
     cleanup();
     const entry = await store.createBibleEntry(pid, 'character', 'Mara');
     openApp(bookHref(pid, { bibleId: entry.id }));
     const { box } = await findEditor('Entry text');
     expect(box.style.getPropertyValue('--write-size')).toBe('22px');
-    expect(within(box.closest('article')!).getByRole('button', { name: 'How the page looks' })).toBeVisible();
+    expect(within(box.closest('article')!).getByRole('button', { name: 'Aa, how the page looks' })).toBeVisible();
   });
 });
 
@@ -102,11 +102,13 @@ describe('Aa in the scene line', () => {
     const user = userEvent.setup();
     const { box } = await openScene();
     const header = box.closest('article')!.querySelector('.scene-header') as HTMLElement;
-    const aa = within(header).getByRole('button', { name: 'How the page looks' });
+    const aa = within(header).getByRole('button', { name: 'Aa, how the page looks' });
     expect(aa).toHaveTextContent('Aa');
+    // Label in name (WCAG 2.5.3): the name begins with the text on the button.
+    expect(aa.getAttribute('aria-label')!.startsWith(aa.textContent!)).toBe(true);
     expect(aa).toHaveAttribute('aria-expanded', 'false');
     // Never in the header: it holds only the four tools, the save status and Settings.
-    expect(within(document.querySelector<HTMLElement>('.topbar')!).queryByRole('button', { name: 'How the page looks' })).toBeNull();
+    expect(within(document.querySelector<HTMLElement>('.topbar')!).queryByRole('button', { name: 'Aa, how the page looks' })).toBeNull();
     await user.click(aa);
     expect(aa).toHaveAttribute('aria-expanded', 'true');
     const pop = screen.getByRole('dialog', { name: 'How the page looks' });
@@ -122,10 +124,27 @@ describe('Aa in the scene line', () => {
     expect(aa).toHaveFocus();
   });
 
+  it('closes when Tab takes focus out of it; Shift+Tab back to Aa keeps it open', async () => {
+    const user = userEvent.setup();
+    await openScene();
+    const aa = screen.getByRole('button', { name: 'Aa, how the page looks' });
+    await user.click(aa);
+    const pop = screen.getByRole('dialog', { name: 'How the page looks' });
+    expect(within(pop).getByLabelText('Typeface')).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(aa).toHaveFocus();
+    expect(screen.getByRole('dialog', { name: 'How the page looks' })).toBeVisible();
+    await user.tab();
+    expect(within(pop).getByLabelText('Typeface')).toHaveFocus();
+    for (let i = 0; i < 10 && pop.contains(document.activeElement); i++) await user.tab();
+    expect(pop.contains(document.activeElement)).toBe(false);
+    expect(screen.queryByRole('dialog', { name: 'How the page looks' })).toBeNull();
+  });
+
   it('closes on a press outside it', async () => {
     const user = userEvent.setup();
     const { box } = await openScene();
-    await user.click(screen.getByRole('button', { name: 'How the page looks' }));
+    await user.click(screen.getByRole('button', { name: 'Aa, how the page looks' }));
     expect(screen.getByRole('dialog', { name: 'How the page looks' })).toBeVisible();
     fireEvent.pointerDown(box);
     expect(screen.queryByRole('dialog', { name: 'How the page looks' })).toBeNull();
