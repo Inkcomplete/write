@@ -1,0 +1,206 @@
+// The open book's notes (plan D10): read from its notes/ files, parsed and folded. Every action
+// writes exactly one new note event file (constraint 2), asks for a sync as any other change of
+// the book does, and folds again. Nothing here changes or deletes a note file (constraint 1).
+import { create } from 'zustand';
+import type { StoreApi, UseBoundStore } from 'zustand';
+import { getStore } from '../app/store';
+import { NotFoundError } from '../store/projectStore';
+import { newId } from '../project/ids';
+import { requestSync } from '../sync/syncScheduler';
+import { foldNotes } from './fold';
+import type { Message, Note } from './fold';
+import { parseNoteFile } from './noteFile';
+import { getNoteName } from './noteName';
+import type { NoteEvent, NoteTarget, PostitColour } from './types';
+
+/** The most characters a note, reply or edit may hold (D22). */
+export const NOTE_MAX_LENGTH = 10_000;
+
+/** A note, reply or edit is longer than NOTE_MAX_LENGTH characters (preflight F47). */
+export class NoteTooLongError extends Error {
+  constructor(message = `A note can be at most ${NOTE_MAX_LENGTH} characters`) {
+    super(message);
+    this.name = 'NoteTooLongError';
+  }
+}
+
+export interface NotesState {
+  /** The book whose notes these are; null when no book is open. */
+  projectId: string | null;
+  notes: Note[];
+  /** Files under notes/ that cannot be read as a note event; kept untouched. */
+  unreadable: number;
+  /** Reads and folds the book's notes. Never rejects: a failed read keeps what is shown. */
+  load(projectId: string): Promise<void>;
+  add(input: { target: NoteTarget | null; on: string; text: string; colour?: PostitColour; source?: 'writer' | 'claude'; author?: string }): Promise<Note>;
+  reply(noteId: string, text: string): Promise<void>;
+  /** Edits the note (`messageId` = `noteId`) or one of its replies; `base` is the message's current leaves. */
+  edit(noteId: string, messageId: string, text: string): Promise<void>;
+  /** No event when it is already so. */
+  setResolved(noteId: string, resolved: boolean): Promise<void>;
+  /** The note, or with `replyId` one reply. No event when it is already so. */
+  setTrashed(noteId: string, trashed: boolean, replyId?: string): Promise<void>;
+  /** Moves the note to `target` (null: a loose note); `on` names it as it is now. */
+  attach(noteId: string, target: NoteTarget | null, on: string): Promise<void>;
+  /** No event when it is already that colour. */
+  setColour(noteId: string, colour: PostitColour): Promise<void>;
+  /** D5: one refresh event per note (the last change given for it), keeping its `on`; unknown notes are skipped. */
+  refreshAnchors(changes: { noteId: string; target: NoteTarget }[]): Promise<void>;
+}
+
+/** The parsed events of the loaded book, by path, with the text they were parsed from. */
+let parsed = new Map<string, { text: string; event: NoteEvent | null }>();
+let loadToken = 0;
+
+const tooLong = (text: string) => Array.from(text).length > NOTE_MAX_LENGTH;
+
+export const useNotes: UseBoundStore<StoreApi<NotesState>> = create<NotesState>()((set, get) => {
+  const load = async (projectId: string): Promise<void> => {
+    const token = ++loadToken;
+    if (get().projectId !== projectId) {
+      parsed = new Map();
+      set({ projectId, notes: [], unreadable: 0 });
+    }
+    try {
+      const files = await getStore().listNoteFiles(projectId);
+      if (token !== loadToken) return;
+      let changed = files.length !== parsed.size;
+      const next = new Map<string, { text: string; event: NoteEvent | null }>();
+      for (const { path, text } of files) {
+        const had = parsed.get(path);
+        if (had && had.text === text) next.set(path, had);
+        else {
+          changed = true;
+          next.set(path, { text, event: parseNoteFile(path, text) });
+        }
+      }
+      if (!changed) return; // the same files: keep the same notes, so nothing redraws
+      parsed = next;
+      const events = [...next.values()].flatMap((p) => (p.event ? [p.event] : []));
+      set({ notes: foldNotes(events), unreadable: next.size - events.length });
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const book = (): string => {
+    const projectId = get().projectId;
+    if (!projectId) throw new Error('No book is open');
+    return projectId;
+  };
+
+  const noteOf = (noteId: string): Note => {
+    const note = get().notes.find((x) => x.id === noteId);
+    if (!note) throw new NotFoundError(`Note ${noteId} not found`);
+    return note;
+  };
+
+  /** A note to add a reply or a note-wide event to: not a reply shown alone because its note is missing. */
+  const wholeNote = (noteId: string): Note => {
+    const note = noteOf(noteId);
+    if (note.missingNote) throw new NotFoundError(`Note ${noteId} is missing`);
+    return note;
+  };
+
+  /** The message, and the `note` and `about` its events carry (a reply shown alone keeps its missing note's id). */
+  const messageOf = (noteId: string, messageId: string): { message: Message; note: string; about?: string } => {
+    const note = noteOf(noteId);
+    const message = messageId === noteId ? note : note.replies.find((r) => r.id === messageId);
+    if (!message) throw new NotFoundError(`Message ${messageId} not found`);
+    if (note.missingNote) {
+      const owner = [...parsed.values()].find((p) => p.event?.id === messageId)?.event?.note;
+      if (!owner) throw new NotFoundError(`Message ${messageId} not found`);
+      return { message, note: owner, about: messageId };
+    }
+    return { message, note: noteId, ...(messageId === noteId ? {} : { about: messageId }) };
+  };
+
+  /** Writes events (each a new file), asks for a sync and folds again. */
+  const write = async (projectId: string, events: NoteEvent[]): Promise<void> => {
+    if (events.length === 0) return;
+    for (const event of events) await getStore().addNoteEvent(projectId, event);
+    requestSync('edit');
+    await load(projectId);
+  };
+
+  /** A new event: a fresh id, the time now, and the name on notes when one is set. */
+  const event = (fields: Omit<NoteEvent, 'id' | 'at' | 'source' | 'text'> & Partial<Pick<NoteEvent, 'id' | 'source' | 'text'>>): NoteEvent => {
+    const author = getNoteName();
+    return { id: newId(), source: 'writer', at: new Date().toISOString(), text: '', ...(author ? { author } : {}), ...fields };
+  };
+
+  return {
+    projectId: null,
+    notes: [],
+    unreadable: 0,
+    load,
+
+    async add({ target, on, text, colour, source, author }) {
+      const projectId = book();
+      if (tooLong(text)) throw new NoteTooLongError();
+      const id = newId();
+      const e = event({ id, kind: 'note', note: id, target, on, text, ...(colour ? { colour } : {}), ...(source ? { source } : {}), ...(author ? { author } : {}) });
+      await write(projectId, [e]);
+      return get().notes.find((x) => x.id === id) ?? foldNotes([e])[0]!;
+    },
+
+    async reply(noteId, text) {
+      const projectId = book();
+      if (tooLong(text)) throw new NoteTooLongError();
+      wholeNote(noteId);
+      await write(projectId, [event({ kind: 'reply', note: noteId, text })]);
+    },
+
+    async edit(noteId, messageId, text) {
+      const projectId = book();
+      if (tooLong(text)) throw new NoteTooLongError();
+      const { message, note, about } = messageOf(noteId, messageId);
+      await write(projectId, [event({ kind: 'edit', note, ...(about ? { about } : {}), base: [...message.leaves], text })]);
+    },
+
+    async setResolved(noteId, resolved) {
+      const projectId = book();
+      const note = wholeNote(noteId);
+      if ((note.status === 'resolved') === resolved) return;
+      await write(projectId, [event({ kind: resolved ? 'resolve' : 'reopen', note: noteId })]);
+    },
+
+    async setTrashed(noteId, trashed, replyId) {
+      const projectId = book();
+      const { message, note, about } = messageOf(noteId, replyId ?? noteId);
+      if (message.trashed === trashed) return;
+      await write(projectId, [event({ kind: trashed ? 'trash' : 'restore', note, ...(about ? { about } : {}) })]);
+    },
+
+    async attach(noteId, target, on) {
+      const projectId = book();
+      wholeNote(noteId);
+      await write(projectId, [event({ kind: 'attach', note: noteId, target, on })]);
+    },
+
+    async setColour(noteId, colour) {
+      const projectId = book();
+      if (wholeNote(noteId).colour === colour) return;
+      await write(projectId, [event({ kind: 'colour', note: noteId, colour })]);
+    },
+
+    async refreshAnchors(changes) {
+      const projectId = book();
+      const latest = new Map<string, NoteTarget>();
+      for (const { noteId, target } of changes) latest.set(noteId, target);
+      const events: NoteEvent[] = [];
+      for (const [noteId, target] of latest) {
+        const note = get().notes.find((x) => x.id === noteId && !x.missingNote);
+        if (note) events.push(event({ kind: 'attach', note: noteId, target, on: note.on, extra: { refresh: true } }));
+      }
+      await write(projectId, events);
+    },
+  };
+});
+
+/** Forgets the open book's notes (the book is closed). */
+export function resetNotes(): void {
+  loadToken++;
+  parsed = new Map();
+  useNotes.setState({ projectId: null, notes: [], unreadable: 0 });
+}

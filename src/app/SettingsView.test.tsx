@@ -3,7 +3,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import userEvent from '@testing-library/user-event';
 import { freshStore, openApp } from './testing';
 import { DEFAULT_DEEP_MODEL, DEFAULT_FAST_MODEL } from '../assistant/defaults';
-import { getSettings, loadSettings, resetSettingsForTests, settingsDb } from '../settings/settings';
+import { getSettings, loadSettings, resetSettingsForTests, settingsDb, settingsFile } from '../settings/settings';
 import { parseHash } from './router';
 import {
   PENDING_TEXT,
@@ -26,6 +26,9 @@ import { setProviders } from '../storage/providers';
 import { MemoryProvider } from '../storage/memoryProvider';
 import { GDriveProvider } from '../storage/gdriveProvider';
 import { fakeDrive } from '../storage/testing/fakeDrive';
+import { getNoteName } from '../notes/noteName';
+import { exportZip } from '../io/zip';
+import { strFromU8, unzipSync } from 'fflate';
 
 // Fast PBKDF2 for tests; crypto.iterations.test.ts checks the real count.
 vi.mock('../vault/params', () => ({ PBKDF2_ITERATIONS: 1000 }));
@@ -638,5 +641,49 @@ describe('settings reach storage while the Settings screen is open', () => {
     await screen.findByRole('heading', { level: 1, name: 'Settings' });
     await new Promise((r) => setTimeout(r, 50));
     expect(read).not.toHaveBeenCalled();
+  });
+});
+
+describe('Your notes (step 5b, D19)', () => {
+  it('shows “Your name on notes” with its help, with or without a book, after Models', async () => {
+    await openSettings();
+    const section = screen.getByRole('region', { name: 'Your notes' });
+    const field = within(section).getByRole('textbox', { name: 'Your name on notes' });
+    expect(field).toHaveValue('');
+    expect(field).toHaveAccessibleDescription('Shown on the notes you write on this device. Leave it empty to show no name.');
+    const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
+    expect(headings.indexOf('Your notes')).toBe(headings.indexOf('Models') + 1);
+    cleanup();
+    await openSettings(`#/p/${pid}/settings`);
+    expect(screen.getByRole('textbox', { name: 'Your name on notes' })).toBeInTheDocument();
+  });
+
+  it('keeps the name on this device, trimmed, and an emptied field clears it', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem('inkcomplete:note-name', 'Ann');
+    await openSettings();
+    const field = screen.getByRole('textbox', { name: 'Your name on notes' });
+    expect(field).toHaveValue('Ann');
+    await user.clear(field);
+    await user.type(field, '  Bo Quill ');
+    expect(getNoteName()).toBe('Bo Quill');
+    await user.tab();
+    expect(field).toHaveValue('Bo Quill');
+    await user.clear(field);
+    expect(getNoteName()).toBe('');
+    expect(localStorage.getItem('inkcomplete:note-name')).toBeNull();
+  });
+
+  it('the name is never written to the settings database or a zip', async () => {
+    const user = userEvent.setup();
+    await openSettings(`#/p/${pid}/settings`);
+    await user.type(screen.getByRole('textbox', { name: 'Your name on notes' }), 'Zed Quill');
+    await user.click(screen.getByRole('radio', { name: 'Ask me first' })); // a settings save
+    await waitFor(async () => expect((await loadSettings()).assistant.fix).toBe('ask'));
+    expect(getNoteName()).toBe('Zed Quill');
+    for (const table of settingsDb.tables) expect(JSON.stringify(await table.toArray())).not.toContain('Zed Quill');
+    const zip = unzipSync(await exportZip(getStore(), pid, JSON.stringify(settingsFile(await loadSettings()))));
+    expect(Object.keys(zip)).toContain('settings.json');
+    for (const bytes of Object.values(zip)) expect(strFromU8(bytes)).not.toContain('Zed Quill');
   });
 });

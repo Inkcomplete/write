@@ -18,6 +18,7 @@ import { getProvider } from '../storage/providers';
 import { requestSync } from '../sync/syncScheduler';
 import type { ProviderId } from '../store/projectStore';
 import { authorOf } from '../project/manifest';
+import { getNoteName, setNoteName } from '../notes/noteName';
 
 const SAVE_FAILED = 'Could not save on this device.';
 
@@ -249,6 +250,38 @@ function AuthorField({ projectId, onError }: { projectId: string; onError: (mess
   );
 }
 
+/**
+ * The name shown on the notes written on this device (D19). Kept only on this device, as it is
+ * typed (trimmed), never in the settings database or a zip; empty shows no name.
+ */
+function NoteNameSection() {
+  const [draft, setDraft] = useState(getNoteName);
+  return (
+    <section className="storage-card" aria-labelledby="note-name-title">
+      <h2 id="note-name-title">Your notes</h2>
+      <div className="setting">
+        <div className="field">
+          <label htmlFor="set-note-name">Your name on notes</label>
+          <input
+            id="set-note-name"
+            value={draft}
+            autoComplete="name"
+            aria-describedby="set-note-name-help"
+            onChange={(e) => {
+              setDraft(e.target.value);
+              setNoteName(e.target.value);
+            }}
+            onBlur={() => setDraft(getNoteName())}
+          />
+        </div>
+        <p id="set-note-name-help" className="storage-note">
+          Shown on the notes you write on this device. Leave it empty to show no name.
+        </p>
+      </div>
+    </section>
+  );
+}
+
 const tokens = (n: number): string => `${n.toLocaleString('en-GB')} tokens`;
 
 /** This session's tokens, as the API reported them, and what they cost at list prices. Memory only. */
@@ -386,6 +419,7 @@ export default function SettingsView({ projectId }: { projectId: string | null }
           onSave={(deep) => void save({ models: { deep } })}
         />
       </section>
+      <NoteNameSection />
       <UsageSection />
     </main>
   );

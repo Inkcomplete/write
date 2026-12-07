@@ -24,6 +24,8 @@ import {
   isBiblePath,
   isManuscriptPath,
   isTrashPath,
+  NOTE_FOLDER,
+  notePath,
   parsePath,
   pathWithId,
   sceneExt,
@@ -35,6 +37,8 @@ import {
   type SceneExt,
 } from '../project/paths';
 import { newId } from '../project/ids';
+import { serializeNoteFile } from '../notes/noteFile';
+import type { NoteEvent } from '../notes/types';
 import { BIBLE_TYPES, LABEL_COLOURS } from '../project/types';
 import type {
   BibleMeta,
@@ -134,6 +138,14 @@ export class CellTooLongError extends Error {
   }
 }
 
+/** A note event's file already exists: note files are written once and never changed (plan constraint 1). */
+export class NoteExistsError extends Error {
+  constructor(message = 'A note file with this id already exists') {
+    super(message);
+    this.name = 'NoteExistsError';
+  }
+}
+
 const MANIFEST_PATH = 'project.json';
 /** The id of a scene file (manuscript/<id>.md or .fountain), else null. */
 const sceneIdOf = (path: string): string | null => {
@@ -193,7 +205,7 @@ export class ProjectStore {
       return await this.db.transaction(mode, tables, fn);
     } catch (e) {
       const inner = (e as { inner?: unknown }).inner;
-      throw inner instanceof NotFoundError || inner instanceof CellTooLongError ? inner : e;
+      throw inner instanceof NotFoundError || inner instanceof CellTooLongError || inner instanceof NoteExistsError ? inner : e;
     }
   }
 
@@ -582,6 +594,29 @@ export class ProjectStore {
   async listFiles(projectId: string): Promise<{ path: string; text: string }[]> {
     const rows = await this.db.files.where('projectId').equals(projectId).toArray();
     return rows.map(({ path, text }) => ({ path, text }));
+  }
+
+  /** Every file under notes/ of the book, readable as a note event or not (preflight F29: a key range, no path literal). */
+  async listNoteFiles(projectId: string): Promise<{ path: string; text: string }[]> {
+    const rows = await this.db.files
+      .where('[projectId+path]')
+      .between([projectId, `${NOTE_FOLDER}/`], [projectId, `${NOTE_FOLDER}/\uffff`])
+      .toArray();
+    return rows.map(({ path, text }) => ({ path, text }));
+  }
+
+  /**
+   * Writes a new note event file, notes/<id>.md, and nothing else (plan constraint 2). Throws
+   * NoteExistsError, changing nothing, when that file exists; NotFoundError when the book does not.
+   */
+  async addNoteEvent(projectId: string, event: NoteEvent): Promise<void> {
+    const { db } = this;
+    const path = notePath(event.id);
+    await this.tx('rw', [db.files, db.sceneIndex], async () => {
+      if (!(await db.files.get([projectId, MANIFEST_PATH]))) throw new NotFoundError(`Project ${projectId} not found`);
+      if (await db.files.get([projectId, path])) throw new NoteExistsError();
+      await this.putFile(projectId, path, serializeNoteFile(event));
+    });
   }
 
   async writeRawFile(projectId: string, path: string, text: string): Promise<void> {
