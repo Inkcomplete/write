@@ -111,3 +111,36 @@ export function pictureExtOfBytes(bytes: Uint8Array): PictureExt | null {
   if (starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'png';
   return null;
 }
+
+/**
+ * The width and height in pixels a stored picture's own header gives (PNG: the IHDR chunk; JPEG:
+ * the first frame header), or null when the bytes are cut short or of neither format. Reads only
+ * the header; nothing is decoded.
+ */
+export function pictureSizeOfBytes(bytes: Uint8Array): { width: number; height: number } | null {
+  const ext = pictureExtOfBytes(bytes);
+  const u16 = (at: number) => (bytes[at]! << 8) | bytes[at + 1]!;
+  if (ext === 'png') {
+    if (bytes.length < 24 || String.fromCharCode(...bytes.subarray(12, 16)) !== 'IHDR') return null;
+    const u32 = (at: number) => u16(at) * 65536 + u16(at + 2);
+    return { width: u32(16), height: u32(20) };
+  }
+  if (ext !== 'jpg') return null;
+  let at = 2;
+  while (at + 4 <= bytes.length) {
+    if (bytes[at] !== 0xff) return null;
+    const marker = bytes[at + 1]!;
+    if (marker === 0xff) {
+      at++; // a fill byte before the marker
+      continue;
+    }
+    // A frame header: C0 to CF, but for the tables and the like at C4, C8 and CC.
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      return at + 9 <= bytes.length ? { width: u16(at + 7), height: u16(at + 5) } : null;
+    }
+    // Markers with no length: restarts, start and end of image, TEM.
+    if ((marker >= 0xd0 && marker <= 0xd9) || marker === 0x01) at += 2;
+    else at += 2 + u16(at + 2);
+  }
+  return null;
+}

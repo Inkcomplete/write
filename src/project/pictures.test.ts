@@ -5,6 +5,7 @@ import {
   parsePictureLine,
   pictureLinesIn,
   pictureExtOfBytes,
+  pictureSizeOfBytes,
   pictureText,
   pictureTextForClaude,
   usesPicture,
@@ -184,5 +185,27 @@ describe('what bytes are', () => {
     for (const b of [[], [0xff, 0xd8], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a], [0x52, 0x49, 0x46, 0x46], [0x47, 0x49, 0x46, 0x38]]) {
       expect(pictureExtOfBytes(new Uint8Array(b))).toBeNull();
     }
+  });
+});
+
+describe('pictureSizeOfBytes', () => {
+  const be = (n: number, len: number) => Array.from({ length: len }, (_, i) => (n >> (8 * (len - 1 - i))) & 0xff);
+  it('reads a PNG’s width and height from its header', () => {
+    const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...be(13, 4), 0x49, 0x48, 0x44, 0x52, ...be(640, 4), ...be(480, 4), 8, 6, 0, 0, 0]);
+    expect(pictureSizeOfBytes(png)).toEqual({ width: 640, height: 480 });
+  });
+  it('reads a JPEG’s from its frame header, past the segments before it', () => {
+    const app0 = [0xff, 0xe0, ...be(6, 2), 1, 2, 3, 4];
+    const sof = (marker: number) => [0xff, marker, ...be(11, 2), 8, ...be(300, 2), ...be(1200, 2), 1, 1, 0x11, 0];
+    expect(pictureSizeOfBytes(Uint8Array.from([0xff, 0xd8, ...app0, ...sof(0xc0)]))).toEqual({ width: 1200, height: 300 });
+    expect(pictureSizeOfBytes(Uint8Array.from([0xff, 0xd8, ...app0, 0xff, 0xff, ...sof(0xc2)]))).toEqual({ width: 1200, height: 300 });
+    // A Huffman table (C4) is not a frame header.
+    expect(pictureSizeOfBytes(Uint8Array.from([0xff, 0xd8, 0xff, 0xc4, ...be(4, 2), 9, 9, ...sof(0xc1)]))).toEqual({ width: 1200, height: 300 });
+  });
+  it('gives null for bytes cut short or of no stored format, never throwing', () => {
+    expect(pictureSizeOfBytes(new Uint8Array(0))).toBeNull();
+    expect(pictureSizeOfBytes(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0xff, 0xff]))).toBeNull();
+    expect(pictureSizeOfBytes(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]))).toBeNull();
+    expect(pictureSizeOfBytes(Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]))).toBeNull();
   });
 });

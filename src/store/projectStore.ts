@@ -15,6 +15,7 @@ import {
   serializeManifest,
   splitCellKey,
   authorOf,
+  coverOf,
   picturesOf,
 } from '../project/manifest';
 import type { BeatTemplate } from '../project/beats';
@@ -104,6 +105,22 @@ export interface SyncFile {
   /** The text of a push whose response was never recorded, if any. */
   pushing: string | null;
 }
+
+/** A picture file as a sync pass sees it: its digest stands for its content; the bytes are read apart. */
+export interface PictureSyncFile {
+  path: string;
+  digest: string;
+  size: number;
+  localRev: number;
+  remoteRev: string | null;
+  dirty: boolean;
+}
+
+/**
+ * The remote revision of a tombstone left for a listed picture whose bytes never reached this
+ * device (trashed here before its file arrived): no revision is known, so the pass reads the file.
+ */
+export const UNSEEN_PICTURE_REV = '';
 
 export interface Conflict {
   path: string;
@@ -216,10 +233,12 @@ const ownBytes = (bytes: Uint8Array): Uint8Array =>
 /** Whether a raw entry of the picture list is picture `id`'s. */
 const isEntryOf = (v: unknown, id: string): boolean => typeof v === 'object' && v !== null && (v as { id?: unknown }).id === id;
 
+/** The id in a picture file's path. */
+const unlistedId = (path: string): string => path.slice(path.indexOf('/') + 1, path.lastIndexOf('.'));
+
 /** The entry a picture file gets when the list does not name it: no description, sizes unknown but its bytes. */
 function unlisted(row: PictureRow): Picture {
-  const name = row.path.slice(row.path.indexOf('/') + 1);
-  return { id: name.slice(0, name.indexOf('.')), ext: pictureExtOf(row.path)!, description: '', width: 0, height: 0, bytes: row.size };
+  return { id: unlistedId(row.path), ext: pictureExtOf(row.path)!, description: '', width: 0, height: 0, bytes: row.size };
 }
 
 type FolderNode = Extract<BinderNode, { type: 'folder' }>;
@@ -964,8 +983,9 @@ export class ProjectStore {
    * Moves a picture to the trash (preflight F19): first its list entry goes (and the cover, if it was
    * the cover), then its bytes move to trash/<id>.<ext>, leaving a tombstone for images/<id>.<ext> if
    * it was ever pushed. If the bytes cannot be moved, the entry and the cover are put back. Text that
-   * uses the picture is not changed (it shows an empty frame). NotFoundError for a picture neither
-   * listed nor here.
+   * uses the picture is not changed (it shows an empty frame). A listed picture whose bytes are not
+   * here yet loses its entry and, in a linked book, is marked to go to the trash when a pass sees
+   * its file. NotFoundError for a picture neither listed nor here.
    */
   async trashPicture(projectId: string, id: string): Promise<void> {
     const row = await this.pictureRow(projectId, id);
@@ -981,8 +1001,16 @@ export class ProjectStore {
       if (removed.cover) delete next.cover;
       await this.putManifest(projectId, next);
     });
-    if (!row) return;
     const pdb = this.pictureDb;
+    if (!row) {
+      // The bytes are not here yet. In a linked book the file is marked: the next pass reads it,
+      // keeps it in the trash and removes it from images/, instead of pulling it back in.
+      const entry = picturesOf({ pictures: removed.entries })[0];
+      if (entry && (await this.getBinding(projectId))) {
+        await pdb.tombstones.put({ projectId, path: picturePath(entry.id, entry.ext), remoteRev: UNSEEN_PICTURE_REV });
+      }
+      return;
+    }
     try {
       await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes, pdb.tombstones], async () => {
         const stored = await pdb.pictureBytes.get([projectId, row.path]);
@@ -1102,6 +1130,183 @@ export class ProjectStore {
     await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes], async () => {
       await pdb.pictures.delete([projectId, path]);
       await pdb.pictureBytes.delete([projectId, path]);
+    });
+  }
+
+  // ---- Picture sync support (step 7): the picture phase of a pass. Rows only, bytes one at a time. ----
+
+  /** Every picture row (no bytes) and picture tombstone of the book. */
+  async pictureSyncSnapshot(projectId: string): Promise<{ files: PictureSyncFile[]; tombstones: { path: string; remoteRev: string }[] }> {
+    const pdb = this.pictureDb;
+    return pdb.transaction('r', [pdb.pictures, pdb.tombstones], async () => {
+      const rows = await pdb.pictures.where('projectId').equals(projectId).toArray();
+      const tombstones = await pdb.tombstones.where('projectId').equals(projectId).toArray();
+      return {
+        files: rows.map(({ path, digest, size, localRev, remoteRev, dirty }) => ({ path, digest, size, localRev, remoteRev, dirty })),
+        tombstones: tombstones.map(({ path, remoteRev }) => ({ path, remoteRev })),
+      };
+    });
+  }
+
+  /** The bytes of one picture file (to push it), or null when they are not here. */
+  async pictureBytesAt(projectId: string, path: string): Promise<Uint8Array | null> {
+    return (await this.pictureDb.pictureBytes.get([projectId, path]))?.bytes ?? null;
+  }
+
+  /**
+   * Records that the picture with `digest` (the row at `pushedLocalRev`) is in the storage as
+   * `remoteRev`. If the file has gone from its path meanwhile (moved to the trash while its push
+   * was on the way), a tombstone for the pushed revision is left instead; a row that now holds
+   * other bytes is left alone.
+   */
+  async markPicturePushed(projectId: string, path: string, pushedLocalRev: number, remoteRev: string, digest: string): Promise<void> {
+    const exists = (await this.db.projects.get(projectId)) !== undefined;
+    const pdb = this.pictureDb;
+    await pdb.transaction('rw', [pdb.pictures, pdb.tombstones], async () => {
+      const row = await pdb.pictures.get([projectId, path]);
+      if (!row) {
+        if (exists) await pdb.tombstones.put({ projectId, path, remoteRev });
+        return;
+      }
+      if (row.digest !== digest) return;
+      await pdb.pictures.put({ ...row, remoteRev, dirty: row.dirty && row.localRev !== pushedLocalRev, pushing: null });
+    });
+  }
+
+  /**
+   * Stores a picture pulled from the storage: clean at `remoteRev`, its bytes in a buffer of their
+   * own, its digest taken from the bytes as stored. With `expectedLocalRev` null the path must be
+   * free; otherwise the row there must be the clean one the pass saw (a file changed outside the
+   * app). A tombstone at the path goes (the picture is back). False, storing nothing, when that
+   * does not hold or the book is not on this device.
+   */
+  async applyPicturePull(projectId: string, path: string, bytes: Uint8Array, remoteRev: string, expectedLocalRev: number | null): Promise<boolean> {
+    if (!isPicturePath(path)) throw new Error(`Not a picture path: ${JSON.stringify(path)}`);
+    if (!(await this.db.projects.get(projectId))) return false;
+    const own = bytes.slice();
+    const digest = await pictureDigest(own);
+    const pdb = this.pictureDb;
+    return pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes, pdb.tombstones], async () => {
+      const row = await pdb.pictures.get([projectId, path]);
+      if (expectedLocalRev === null ? row : !row || row.dirty || row.localRev !== expectedLocalRev) return false;
+      await pdb.pictureBytes.put({ projectId, path, bytes: own });
+      await pdb.pictures.put({ projectId, path, digest, size: own.byteLength, localRev: (row?.localRev ?? 0) + 1, remoteRev, dirty: false, pushing: null });
+      await pdb.tombstones.delete([projectId, path]);
+      return true;
+    });
+  }
+
+  /** Deletes a picture another device moved to the trash, only while the row is the clean one the pass saw. */
+  async applyPictureRemoteDelete(projectId: string, path: string, expectedLocalRev: number): Promise<boolean> {
+    const pdb = this.pictureDb;
+    return pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes], async () => {
+      const row = await pdb.pictures.get([projectId, path]);
+      if (!row || row.dirty || row.localRev !== expectedLocalRev) return false;
+      await pdb.pictures.delete([projectId, path]);
+      await pdb.pictureBytes.delete([projectId, path]);
+      return true;
+    });
+  }
+
+  async clearPictureTombstone(projectId: string, path: string): Promise<void> {
+    await this.pictureDb.tombstones.delete([projectId, path]);
+  }
+
+  /**
+   * A picture in images/ that was trashed here before its bytes arrived (trashPicture): `bytes`,
+   * just read from the storage, become this device's trash copy, to be pushed. Resolves the trash
+   * path, also when that copy is already there with the same bytes; null when the trash holds
+   * other bytes under that name (nothing is stored then).
+   */
+  async keepPictureInTrash(projectId: string, path: string, bytes: Uint8Array): Promise<string | null> {
+    const ext = pictureExtOf(path);
+    if (!ext || !path.startsWith(`${PICTURE_FOLDER}/`)) throw new Error(`Not a picture in images/: ${JSON.stringify(path)}`);
+    if (!(await this.db.projects.get(projectId))) return null;
+    const own = bytes.slice();
+    const digest = await pictureDigest(own);
+    const trash = pictureTrashPath(unlistedId(path), ext);
+    const pdb = this.pictureDb;
+    return pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes], async () => {
+      const earlier = await pdb.pictures.get([projectId, trash]);
+      if (earlier) return earlier.digest === digest ? trash : null;
+      await pdb.pictureBytes.put({ projectId, path: trash, bytes: own });
+      await pdb.pictures.put({ projectId, path: trash, digest, size: own.byteLength, localRev: 1, remoteRev: null, dirty: true, pushing: null });
+      return trash;
+    });
+  }
+
+  /**
+   * A picture changed in two places (preflight F20): the storage's bytes stay at `path`, clean at
+   * `remoteRev`, and this device's bytes, still to be pushed, become a new picture with a new id in
+   * the same folder. For a picture in images/ the new one gets a list entry with the same
+   * description. Resolves the new path; null, changing nothing, unless the row at `path` is the
+   * unpushed one the pass saw.
+   */
+  async keepBothPictures(projectId: string, path: string, remoteBytes: Uint8Array, remoteRev: string, expectedLocalRev: number): Promise<string | null> {
+    const ext = pictureExtOf(path);
+    if (!ext) throw new Error(`Not a picture path: ${JSON.stringify(path)}`);
+    const listed = picturesOf(await this.loadManifest(projectId));
+    const own = remoteBytes.slice();
+    const digest = await pictureDigest(own);
+    const folder = path.slice(0, path.indexOf('/'));
+    const pdb = this.pictureDb;
+    const moved = await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes], async () => {
+      const row = await pdb.pictures.get([projectId, path]);
+      const mine = await pdb.pictureBytes.get([projectId, path]);
+      if (!row || !mine || !row.dirty || row.localRev !== expectedLocalRev) return null;
+      const rows = await pdb.pictures.where('projectId').equals(projectId).toArray();
+      const taken = new Set([...listed.map((p) => p.id), ...rows.map((r) => unlistedId(r.path))]);
+      let id: string;
+      do id = newId();
+      while (taken.has(id));
+      const at = `${folder}/${id}.${ext}`;
+      await pdb.pictureBytes.put({ projectId, path: at, bytes: mine.bytes });
+      await pdb.pictures.put({ ...row, path: at, localRev: 1, remoteRev: null, dirty: true, pushing: null });
+      await pdb.pictureBytes.put({ projectId, path, bytes: own });
+      await pdb.pictures.put({ projectId, path, digest, size: own.byteLength, localRev: row.localRev + 1, remoteRev, dirty: false, pushing: null });
+      return { at, id, size: row.size };
+    });
+    if (!moved) return null;
+    if (folder === PICTURE_FOLDER) {
+      const was = listed.find((p) => p.id === unlistedId(path));
+      const entry: Picture = { id: moved.id, ext, description: was?.description ?? '', width: was?.width ?? 0, height: was?.height ?? 0, bytes: moved.size };
+      await this.mendPictureList(projectId, [entry], []);
+    }
+    return moved.at;
+  }
+
+  /**
+   * Mends the picture list (preflight F17) in one write: each of `add` gets an entry unless the
+   * list has one with its id; every entry with an id in `remove` goes; a cover that names a
+   * picture the list then lacks goes too. Resolves whether anything was written.
+   */
+  async mendPictureList(projectId: string, add: Picture[], remove: string[]): Promise<boolean> {
+    return this.updateManifest(projectId, (m) => {
+      const list: unknown[] = Array.isArray(m.pictures) ? m.pictures : [];
+      const gone = new Set(remove);
+      const kept = list.filter((v) => ![...gone].some((id) => isEntryOf(v, id)));
+      const fresh = add.filter((p) => !gone.has(p.id) && !kept.some((v) => isEntryOf(v, p.id)));
+      const listChanged = kept.length !== list.length || fresh.length > 0;
+      const pictures = listChanged ? [...kept, ...fresh] : m.pictures;
+      const cover = coverOf(m);
+      const dangling = cover !== undefined && !picturesOf({ pictures }).some((p) => p.id === cover);
+      if (!listChanged && !dangling) return m;
+      const next: Manifest = { ...m };
+      if (listChanged) next.pictures = pictures;
+      if (dangling) delete next.cover;
+      return next;
+    });
+  }
+
+  /**
+   * Deletes every picture row, bytes row and tombstone kept under a book id: before a book is
+   * downloaded again under an id that was on this device before (rows left by a deletion made in
+   * a tab on an older version would otherwise be taken for this book's pictures and removals).
+   */
+  async clearPictures(projectId: string): Promise<void> {
+    const pdb = this.pictureDb;
+    await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes, pdb.tombstones], async () => {
+      for (const table of [pdb.pictures, pdb.pictureBytes, pdb.tombstones]) await table.where('projectId').equals(projectId).delete();
     });
   }
 
