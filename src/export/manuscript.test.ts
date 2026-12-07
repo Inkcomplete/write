@@ -1,0 +1,177 @@
+import { describe, expect, it } from 'vitest';
+import { buildManuscript, NotANovelError, plainText, type Block, type ManuscriptInput } from './manuscript';
+import { createManifest } from '../project/manifest';
+import type { BinderNode, FolderLevel, PageKind, SceneMeta } from '../project/types';
+
+const meta = (id: string, title = ''): SceneMeta => ({
+  id,
+  title,
+  synopsis: `synopsis of ${id}`,
+  status: 'first-draft',
+  pov: '',
+  place: '',
+  wordTarget: null,
+  updated: '2026-12-07T00:00:00.000Z',
+  facts: [`fact of ${id}`],
+  factsEdited: [],
+  labels: ['l1'],
+});
+
+const scene = (id: string): BinderNode => ({ id, type: 'scene' });
+const folder = (id: string, title: string, children: BinderNode[], level?: FolderLevel): BinderNode =>
+  level ? { id, type: 'folder', title, level, children } : { id, type: 'folder', title, children };
+
+function book(
+  binder: BinderNode[],
+  bodies: Record<string, string>,
+  opts: { titles?: Record<string, string>; pages?: Record<string, PageKind> } = {},
+): ManuscriptInput {
+  const manifest = { ...createManifest('The Salt Road', 'novel'), binder };
+  const ids = Object.keys(bodies);
+  return {
+    manifest,
+    index: ids.map((id) => ({ id, page: opts.pages?.[id] ?? 'text' })),
+    scenes: ids.map((id) => ({ meta: meta(id, opts.titles?.[id] ?? `Title ${id}`), body: bodies[id]! })),
+  };
+}
+
+const kinds = (blocks: Block[]) => blocks.map((b) => (b.kind === 'heading' ? `h${b.depth}:${b.text}` : b.kind === 'sceneTitle' ? `t${b.depth}:${b.text}` : b.kind === 'para' ? `p:${b.runs.map((r) => r.text).join('')}` : b.kind));
+
+describe('buildManuscript', () => {
+  it('follows the binder’s order, with the title block first and breaks between scenes', () => {
+    const input = book(
+      [folder('c1', 'The Crossing', [scene('b'), scene('a')], 'chapter'), folder('c2', 'Ashore', [scene('c')], 'chapter')],
+      { a: 'Second.', b: 'First.\n\nAnother paragraph.', c: 'Third.' },
+    );
+    expect(kinds(buildManuscript(input, { sceneTitles: false, author: ' A. Writer ' }))).toEqual([
+      'title',
+      'h1:The Crossing',
+      'p:First.',
+      'p:Another paragraph.',
+      'break',
+      'p:Second.',
+      'h1:Ashore',
+      'p:Third.',
+    ]);
+    expect(buildManuscript(input, { sceneTitles: false, author: ' A. Writer ' })[0]).toEqual({ kind: 'title', title: 'The Salt Road', author: 'A. Writer' });
+    expect(buildManuscript(input, { sceneTitles: false })[0]).toEqual({ kind: 'title', title: 'The Salt Road' });
+    expect(buildManuscript(input, { sceneTitles: false, titleBlock: false })[0]).toEqual({ kind: 'heading', depth: 1, text: 'The Crossing' });
+  });
+
+  it('headings: the title as written; the level word and number only for an empty or untouched title (G4)', () => {
+    const input = book(
+      [
+        folder('c1', 'Chapter One', [scene('a')], 'chapter'),
+        folder('c2', 'Untitled chapter', [scene('b')], 'chapter'),
+        folder('c3', '', [scene('c'), folder('s1', 'Untitled section', [scene('d')], 'section')], 'chapter'),
+        folder('p1', '  ', [scene('e')], 'part'),
+        folder('f1', 'Interlude', [scene('f')]),
+        folder('f2', '', [scene('g')]),
+      ],
+      { a: 'a', b: 'b', c: 'c', d: 'd', e: 'e', f: 'f', g: 'g' },
+    );
+    const headings = buildManuscript(input, { sceneTitles: false }).filter((b) => b.kind === 'heading');
+    expect(headings).toEqual([
+      { kind: 'heading', depth: 1, text: 'Chapter One' },
+      { kind: 'heading', depth: 1, text: 'Chapter 2' },
+      { kind: 'heading', depth: 1, text: 'Chapter 3' },
+      { kind: 'heading', depth: 2, text: 'Section 3.2' },
+      { kind: 'heading', depth: 1, text: 'Part 1' },
+      { kind: 'heading', depth: 1, text: 'Interlude' },
+    ]);
+  });
+
+  it('numbers skip a folder of note pages, as the binder does; that folder prints nothing; an empty folder prints its heading', () => {
+    const input = book(
+      [
+        folder('c1', '', [scene('n1')], 'chapter'),
+        folder('c2', '', [scene('a')], 'chapter'),
+        folder('c3', 'Empty', [], 'chapter'),
+      ],
+      { n1: 'research notes', a: 'Text.' },
+      { pages: { n1: 'note' } },
+    );
+    expect(kinds(buildManuscript(input, { sceneTitles: true, titleBlock: false }))).toEqual(['h1:Chapter 1', 't2:Title a', 'p:Text.', 'h1:Empty']);
+  });
+
+  it('folder depth gives heading depth; deeper than 3 stays 3', () => {
+    const input = book(
+      [folder('a', 'A', [folder('b', 'B', [folder('c', 'C', [folder('d', 'D', [scene('s')])])])])],
+      { s: 'Deep.' },
+    );
+    expect(kinds(buildManuscript(input, { sceneTitles: true, titleBlock: false }))).toEqual(['h1:A', 'h2:B', 'h3:C', 'h3:D', 't3:Title s', 'p:Deep.']);
+  });
+
+  it('scene titles: one level below the folder; heading 2 at the top of the binder; an empty title is a break', () => {
+    const input = book(
+      [scene('top'), folder('c1', 'One', [scene('a'), scene('b'), scene('c')], 'chapter')],
+      { top: 'Prologue.', a: 'A.', b: 'B.', c: 'C.' },
+      { titles: { top: 'Before', a: 'Dawn', b: '  ', c: 'Dusk' } },
+    );
+    expect(kinds(buildManuscript(input, { sceneTitles: true, titleBlock: false }))).toEqual([
+      't2:Before',
+      'p:Prologue.',
+      'h1:One',
+      't2:Dawn',
+      'p:A.',
+      'break',
+      'p:B.',
+      't2:Dusk',
+      'p:C.',
+    ]);
+  });
+
+  it('no break after a heading or before the next one; an empty scene gives nothing and no doubled break', () => {
+    const input = book(
+      [folder('c1', 'One', [scene('a'), scene('empty'), scene('blank'), scene('b')], 'chapter'), folder('c2', 'Two', [scene('c')], 'chapter')],
+      { a: 'A.', empty: '', blank: '  \n\n\t\n', b: 'B.', c: 'C.' },
+    );
+    expect(kinds(buildManuscript(input, { sceneTitles: false, titleBlock: false }))).toEqual(['h1:One', 'p:A.', 'break', 'p:B.', 'h1:Two', 'p:C.']);
+  });
+
+  it('note pages, trashed scenes and scenes not in the binder are left out; synopsis, facts and labels never appear', () => {
+    const input = book([folder('c1', 'One', [scene('a'), scene('note'), scene('b')], 'chapter')], { a: 'A.', note: 'A note page.', b: 'B.', trashed: 'In the trash.' }, { pages: { note: 'note' } });
+    const blocks = buildManuscript(input, { sceneTitles: true, titleBlock: false });
+    const all = JSON.stringify(blocks);
+    expect(plainText(blocks)).toEqual(['A.', 'B.']);
+    for (const absent of ['A note page.', 'In the trash.', 'synopsis of', 'fact of', 'Title note']) expect(all).not.toContain(absent);
+  });
+
+  it('chapterId: only that folder, from its heading, and no title block', () => {
+    const input = book(
+      [folder('c1', 'One', [scene('a')], 'chapter'), folder('c2', 'Two', [folder('s', 'Inside', [scene('b')], 'section')], 'chapter')],
+      { a: 'A.', b: 'B.' },
+    );
+    expect(kinds(buildManuscript(input, { sceneTitles: false, chapterId: 'c2' }))).toEqual(['h1:Two', 'h2:Inside', 'p:B.']);
+    expect(() => buildManuscript(input, { sceneTitles: false, chapterId: 'nope' })).toThrow();
+  });
+
+  it('Markdown is read with the editor’s parser: bold and italic as shown, a literal * stays text, lines join', () => {
+    const input = book([scene('a')], { a: 'She *ran* and **shouted**, 2 \\* 3 = 6 * 1.\nSame paragraph.\n\n***Both*** and _under_ a_b_c' });
+    const paras = buildManuscript(input, { sceneTitles: false, titleBlock: false }).filter((b) => b.kind === 'para');
+    expect(paras.map((p) => p.runs)).toEqual([
+      [{ text: 'She ' }, { text: 'ran', italic: true }, { text: ' and ' }, { text: 'shouted', bold: true }, { text: ', 2 * 3 = 6 * 1. Same paragraph.' }],
+      [{ text: 'Both', bold: true, italic: true }, { text: ' and ' }, { text: 'under', italic: true }, { text: ' a_b_c' }],
+    ]);
+  });
+
+  it('first is set on the paragraph after the title, a heading, a scene title or a break, and only there', () => {
+    const input = book(
+      [scene('top'), folder('c1', 'One', [scene('a'), scene('b')], 'chapter')],
+      { top: 'T1.\n\nT2.', a: 'A1.\n\nA2.', b: 'B1.' },
+      { titles: { b: 'Named' } },
+    );
+    for (const sceneTitles of [false, true]) {
+      const blocks = buildManuscript(input, { sceneTitles });
+      blocks.forEach((b, i) => {
+        if (b.kind !== 'para') return;
+        expect(b.first, `${sceneTitles} ${i}`).toBe(blocks[i - 1]!.kind !== 'para');
+      });
+    }
+  });
+
+  it('refuses a screenplay (F8)', () => {
+    const input = book([scene('a')], { a: 'INT. ROOM - DAY' });
+    expect(() => buildManuscript({ ...input, manifest: { ...input.manifest, kind: 'screenplay' } }, { sceneTitles: false })).toThrow(NotANovelError);
+  });
+});
