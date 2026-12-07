@@ -1,13 +1,13 @@
 // A screenplay's Export menu (Task 6, preflight F25): PDF and Book as a zip file; novels keep Export book.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { unzipSync } from 'fflate';
 import { addScene, findEditor, freshStore, openApp } from './testing';
 import { bookHref } from './router';
 import { resetSettingsForTests } from '../settings/settings';
 import { resetVaultForTests } from '../vault/vault';
-import { pdfFileName, unprintableText } from './ImportExport';
+import { ExportMenu, pdfFileName, unprintableText } from './ImportExport';
 import { parsePdf, shown, latin1 } from '../screenplay/testing/pdfParse';
 import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
@@ -106,6 +106,29 @@ describe('Export in a screenplay', () => {
     expect(screen.getByRole('menu')).toBeInTheDocument();
     fireEvent.pointerDown(document.body);
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  });
+
+  it('Shift+Tab from an item closes the menu with focus on Export (review 6-M6)', async () => {
+    const user = userEvent.setup();
+    const { pid } = await screenplay();
+    openApp(bookHref(pid));
+    const button = await screen.findByRole('button', { name: 'Export' });
+    await user.click(button);
+    expect(screen.getByRole('menuitem', { name: 'PDF' })).toHaveFocus();
+    await user.tab({ shift: true });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(button).toHaveFocus();
+  });
+
+  it('adds its outside-press listener once while open, not on every render (review 6-M6)', async () => {
+    const user = userEvent.setup();
+    const { pid } = await screenplay();
+    const { rerender } = render(<ExportMenu projectId={pid} title="Harbour Lights" />);
+    await user.click(screen.getByRole('button', { name: 'Export' }));
+    const add = vi.spyOn(document, 'addEventListener');
+    rerender(<ExportMenu projectId={pid} title="Harbour Lights II" />);
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    expect(add.mock.calls.filter(([type]) => type === 'pointerdown')).toHaveLength(0);
   });
 
   it('PDF downloads <title>.pdf with a title page and the scenes, and focus returns to Export', async () => {

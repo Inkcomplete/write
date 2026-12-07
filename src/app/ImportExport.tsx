@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { flushPendingSave } from './autosave';
 import { askToKeepStorage, getStore } from './store';
@@ -274,8 +274,10 @@ export function ExportMenu({ projectId, title }: { projectId: string; title: str
     setOpen(false);
     button.current?.focus();
   };
-  const { rootProps, menuProps } = useMenu({ open, onClose: close, onDismiss: () => setOpen(false) });
-  useDismissOutside(open ? 'export' : null, () => setOpen(false));
+  const dismiss = useCallback(() => setOpen(false), []);
+  const { rootProps, menuProps } = useMenu({ open, onClose: close, onDismiss: dismiss });
+  // a stable function, so the outside-press listener is added once while the menu is open (6-M6)
+  useDismissOutside(open ? 'export' : null, dismiss);
 
   const run = async (what: string, work: () => Promise<void>) => {
     close();
@@ -315,9 +317,12 @@ export function ExportMenu({ projectId, title }: { projectId: string; title: str
       data-menu-root="export"
       {...rootProps}
       onKeyDown={(e) => {
-        // Tab leaves the menu: it closes, and focus carries on from its button.
-        if (open && e.key === 'Tab') close();
-        else rootProps.onKeyDown(e);
+        // Tab leaves the menu: it closes, and focus carries on from its button. Shift+Tab stops on the
+        // button, the element before the items (6-M6).
+        if (open && e.key === 'Tab') {
+          if (e.shiftKey) e.preventDefault();
+          close();
+        } else rootProps.onKeyDown(e);
       }}
     >
       <button
