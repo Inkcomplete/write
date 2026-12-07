@@ -297,6 +297,27 @@ describe('pictures in a sync pass', () => {
     expect([...remote().get(at)!.bytes!]).toEqual([...jpeg(1)]);
   });
 
+  it('a picture removed by hand is pushed again although a twin with the same bytes is in the trash (task 8 review I-1)', async () => {
+    const { A, B, id, sync, remote, remotePictures } = await twoDevices();
+    const x = await add(A, id, jpeg(1), 'The harbour');
+    const y = await add(A, id, jpeg(1), 'The harbour again');
+    const [atX, trashY] = [picturePath(x.id, 'jpg'), pictureTrashPath(y.id, 'jpg')];
+    await sync(A);
+    await sync(B);
+    await A.store.trashPicture(id, y.id);
+    await sync(A);
+    await sync(B);
+    expect(remotePictures().has(trashY)).toBe(true);
+    remote().delete(atX);
+    await sync(B);
+    await sync(A);
+    for (const d of [A, B]) {
+      expect(await bytesAt(d, id, atX)).toEqual([...jpeg(1)]);
+      expect(await list(d, id)).toEqual([x]);
+    }
+    expect(remotePictures().get(atX)).toEqual([...jpeg(1)]);
+  });
+
   it('a create whose answer was lost: "mine landed" is told by the bytes; the picture is not written twice', async () => {
     const { A, id, sync, remotePictures } = await twoDevices();
     const p = await add(A, id, jpeg(1));
