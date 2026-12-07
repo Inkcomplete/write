@@ -52,4 +52,30 @@ describe('Author on the Settings screen', () => {
     await screen.findByRole('heading', { level: 1, name: 'Settings' });
     expect(screen.queryByLabelText('Author')).toBeNull();
   });
+
+  // (Task 6 review M5) leaving by Alt+Left or closing the tab fires no blur
+  it('a name typed and not yet left is saved when the screen goes away without a blur', async () => {
+    const user = userEvent.setup();
+    const pid = (await store.createProject('Harbour Lights', 'screenplay')).id;
+    openApp(`#/p/${pid}/settings`);
+    await user.type(await screen.findByLabelText('Author'), 'Mara Quill');
+    cleanup();
+    await waitFor(async () => expect((await store.loadManifest(pid)).author).toBe('Mara Quill'));
+  });
+
+  it('a name typed is saved when the page is hidden (the tab closing)', async () => {
+    const user = userEvent.setup();
+    const pid = (await store.createProject('Harbour Lights', 'screenplay')).id;
+    openApp(`#/p/${pid}/settings`);
+    await user.type(await screen.findByLabelText('Author'), 'Mara Quill');
+    window.dispatchEvent(new Event('pagehide'));
+    await waitFor(async () => expect((await store.loadManifest(pid)).author).toBe('Mara Quill'));
+  });
+
+  it('its heading id is its own', async () => {
+    const pid = (await store.createProject('Harbour Lights', 'screenplay')).id;
+    openApp(`#/p/${pid}/settings`);
+    await screen.findByLabelText('Author');
+    expect(screen.getByRole('region', { name: 'This screenplay' }).getAttribute('aria-labelledby')).toBe('author-title');
+  });
 });
