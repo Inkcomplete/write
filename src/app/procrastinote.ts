@@ -5,7 +5,7 @@ import { findNode, notePageIds, UNTITLED_NOTE } from '../project/binder';
 import { NO_CHAPTER, folderLevelLabel } from '../project/corkboard';
 import type { BinderNode } from '../project/types';
 import { compareByTime, type Note } from '../notes/fold';
-import { describeTarget, placeOf, type BookShape, type Place } from '../notes/place';
+import { clipQuote, describeTarget, placeOf, type BookShape, type Place } from '../notes/place';
 import type { NoteTarget } from '../notes/types';
 import { parseTargetParam, targetParam, type NotesFilters } from './router';
 
@@ -138,7 +138,9 @@ export function groupNotes(notes: Note[], pages: NotePage[], book: BookShape, f:
       line = 'Loose note';
     } else if (place.state !== 'live') {
       category = 'detached';
-      line = note.on ? `On ${note.on}` : describeTarget(t, book);
+      // The quote stays in the line, so a note on words and a whole-scene note are told apart (final review M10).
+      const quote = (t?.kind === 'scene' || t?.kind === 'entry') && t.anchor ? `“${clipQuote(t.anchor.quote, 60)}” in ` : '';
+      line = note.on ? `On ${quote}${note.on}` : describeTarget(t, book);
     } else {
       line = describeTarget(t, book);
       category =

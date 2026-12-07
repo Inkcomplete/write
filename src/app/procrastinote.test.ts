@@ -296,3 +296,17 @@ describe('groupNotes: time order as the fold has it (final review M6)', () => {
     expect(ids(loose)).toEqual(['bbbb', 'aaaa', 'zone']);
   });
 });
+
+describe('a note whose target has gone keeps its quote in its line (final review M10)', () => {
+  it('a whole-scene note and a note on words of the same trashed scene are told apart', () => {
+    const list = [note('wholeGone', scene('oldscene'), { on: '4 Old scene' }), note('wordsGone', scene('oldscene', 'the old lamp'), { on: '4 Old scene' })];
+    const lines = new Map(
+      groupNotes(list, [], book, f())
+        .flatMap((g) => g.items)
+        .filter((i): i is NoteItem => i.type === 'note')
+        .map((i) => [i.note.id, i.line]),
+    );
+    expect(lines.get('wholeGone')).toBe('On 4 Old scene');
+    expect(lines.get('wordsGone')).toBe('On “the old lamp” in 4 Old scene');
+  });
+});
