@@ -62,13 +62,16 @@ const writing = new Map<string, Promise<void>>();
 let lastAt = -Infinity;
 
 /**
- * The time for a new event: now, but always later than the last event this tab wrote. Events
- * are ordered by time and then by their random id (fold.ts), so two written in the same
- * millisecond would otherwise take an order by chance: a refresh could be ignored as older than
- * the note it refreshes, or a reopen lose to the resolve just before it.
+ * The time for a new event: now, but always later than the last event this tab wrote and than
+ * every event of the book it can see (`after`, ms). Events are ordered by time and then by their
+ * random id (fold.ts), so two written in the same millisecond would otherwise take an order by
+ * chance: a refresh could be ignored as older than the note it refreshes, or a reopen lose to the
+ * resolve just before it. And an event from another device with a clock ahead, or one this
+ * device wrote before its clock was set back, would otherwise win over the writer's next action
+ * (final review I2).
  */
-function nextAt(): string {
-  const t = Math.max(Date.now(), lastAt + 1);
+function nextAt(after = -Infinity): string {
+  const t = Math.max(Date.now(), lastAt + 1, after + 1);
   lastAt = t;
   return new Date(t).toISOString();
 }
@@ -109,6 +112,13 @@ export const useNotes: UseBoundStore<StoreApi<NotesState>> = create<NotesState>(
       console.error(e);
     }
   };
+
+  /** The time of the newest event among the book's folded notes (ms), or -Infinity. */
+  const latestAt = (): number =>
+    get().notes.reduce((t, note) => {
+      const u = Date.parse(note.updated);
+      return Number.isNaN(u) ? t : Math.max(t, u);
+    }, -Infinity);
 
   const book = (): string => {
     const projectId = get().projectId;
@@ -166,9 +176,10 @@ export const useNotes: UseBoundStore<StoreApi<NotesState>> = create<NotesState>(
    * Claude always carries the author Claude, never the writer's name or another given one (Task 2 M2).
    */
   const event = (fields: Omit<NoteEvent, 'id' | 'at' | 'source' | 'text'> & Partial<Pick<NoteEvent, 'id' | 'source' | 'text'>>): NoteEvent => {
-    if (fields.source === 'claude') return { id: newId(), at: nextAt(), text: '', ...fields, source: 'claude', author: 'Claude' };
+    const at = nextAt(latestAt());
+    if (fields.source === 'claude') return { id: newId(), at, text: '', ...fields, source: 'claude', author: 'Claude' };
     const author = getNoteName();
-    return { id: newId(), source: 'writer', at: nextAt(), text: '', ...(author ? { author } : {}), ...fields };
+    return { id: newId(), source: 'writer', at, text: '', ...(author ? { author } : {}), ...fields };
   };
 
   return {

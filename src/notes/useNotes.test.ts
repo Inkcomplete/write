@@ -430,3 +430,63 @@ describe('an action in flight never switches the open book (Task 2 review I1)', 
     expect((await events(pid)).map((e) => e.text)).toEqual(['Late']);
   });
 });
+
+describe('an event from another device with a later clock (final review I2)', () => {
+  const ahead = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+  const other = (id: string, more: Partial<NoteEvent>): NoteEvent => ({ id, kind: 'resolve', note: '', source: 'writer', at: ahead(5), text: '', ...more });
+
+  it('Reopen after a resolve stamped ahead takes effect, one file per click', async () => {
+    await s().load(pid);
+    const note = await s().add({ target: null, on: '', text: 'Q' });
+    await store.addNoteEvent(pid, other('fastresolve1', { kind: 'resolve', note: note.id }));
+    await s().load(pid);
+    expect(s().notes[0]!.status).toBe('resolved');
+    const count = (await events()).length;
+    await s().setResolved(note.id, false);
+    expect(s().notes[0]!.status).toBe('open');
+    await s().setResolved(note.id, false);
+    expect((await events()).length).toBe(count + 1);
+  });
+
+  it('Restore after a trash stamped ahead takes effect, one file per click', async () => {
+    await s().load(pid);
+    const note = await s().add({ target: null, on: '', text: 'Q' });
+    await store.addNoteEvent(pid, other('fasttrash001', { kind: 'trash', note: note.id }));
+    await s().load(pid);
+    expect(s().notes[0]!.trashed).toBe(true);
+    const count = (await events()).length;
+    await s().setTrashed(note.id, false);
+    expect(s().notes[0]!.trashed).toBe(false);
+    await s().setTrashed(note.id, false);
+    expect((await events()).length).toBe(count + 1);
+  });
+
+  it('Attach to… and the anchor refresh on a note stamped ahead take effect', async () => {
+    const id = 'fastnote0001';
+    await store.addNoteEvent(pid, { id, kind: 'note', note: id, target: null, on: '', source: 'writer', at: ahead(5), text: 'From the fast device' });
+    await s().load(pid);
+    await s().attach(id, scene, 'Scene 1');
+    expect(s().notes[0]!.target).toEqual(scene);
+    const moved: NoteTarget = { kind: 'scene', id: 'scene1', anchor: { quote: 'the lighthouse', prefix: 'at ', suffix: '', start: 3 } };
+    const count = (await events()).length;
+    await s().refreshAnchors([{ noteId: id, target: moved }]);
+    expect(s().notes[0]!.target).toEqual(moved);
+    expect((await events()).length).toBe(count + 1);
+  });
+
+  it('after a reload with the clock set back, Reopen still takes effect', async () => {
+    await s().load(pid);
+    const note = await s().add({ target: null, on: '', text: 'Q' });
+    // Written by this device before its clock was set back an hour and the page reloaded.
+    await store.addNoteEvent(pid, other('beforereload', { kind: 'resolve', note: note.id, at: new Date(Date.now() + 10_000).toISOString() }));
+    resetNotes();
+    vi.useFakeTimers({ now: Date.now() - 60 * 60_000, toFake: ['Date'] });
+    try {
+      await s().load(pid);
+      await s().setResolved(note.id, false);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(s().notes[0]!.status).toBe('open');
+  });
+});
