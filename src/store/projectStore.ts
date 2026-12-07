@@ -2,6 +2,8 @@ import type { Table } from 'dexie';
 import { InkDb } from './db';
 import type { FileRow, ProviderId, SceneIndexRow } from './db';
 import { pictureDigest, PicturesDb, type PictureRow } from './picturesDb';
+import { History } from '../history/history';
+import { HistoryDb } from '../history/historyDb';
 import { MAX_PICTURE_BYTES, PictureTooLargeError } from '../storage/types';
 import { pictureExtOfBytes, pictureText, usesPicture } from '../project/pictures';
 import {
@@ -269,10 +271,13 @@ export class ProjectStore {
   readonly db: InkDb;
   /** The picture database (preflight F1): opened on first use, so a fault there never stops the text. */
   readonly pictureDb: PicturesDb;
+  /** Earlier versions of the book's texts, on this device only (step 8, preflight F1): its own database, opened on first use. */
+  readonly history: History;
 
   constructor(dbName = 'inkcomplete') {
     this.db = new InkDb(dbName);
     this.pictureDb = new PicturesDb(`${dbName}-pictures`);
+    this.history = new History(new HistoryDb(`${dbName}-history`));
   }
 
   /** Runs a transaction; Dexie wraps errors thrown inside it, so unwrap our own errors. */
@@ -324,6 +329,12 @@ export class ProjectStore {
     // book under this id clears them first (openRemoteProject).
     try {
       await this.clearPictures(projectId);
+    } catch (e) {
+      console.error(e);
+    }
+    // Then its history, the same way: the book is deleted whether or not that database can be reached.
+    try {
+      await this.history.deleteBook(projectId);
     } catch (e) {
       console.error(e);
     }
