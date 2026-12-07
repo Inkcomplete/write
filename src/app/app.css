@@ -419,7 +419,8 @@ input[aria-invalid="true"]:focus-visible { outline-color: var(--danger); }
 .topbar-title a:hover { text-decoration: underline; }
 .back-to-book { align-self: flex-start; font-size: var(--text-sm); }
 .topbar-title {
-  flex: 1 1 12rem;
+  /* A small basis: a long title or wider letters shorten the title, they do not push the tools to a second row. */
+  flex: 1 1 5rem;
   min-width: 0;
   font-size: var(--text-lg);
   font-weight: 600;
@@ -438,7 +439,7 @@ input[aria-invalid="true"]:focus-visible { outline-color: var(--danger); }
   align-items: center;
   justify-content: center;
   min-height: 40px;
-  padding: 0 14px;
+  padding: 0 12px;
   border: 1px solid transparent;
   border-radius: var(--radius);
   color: var(--fg-soft);
@@ -455,6 +456,7 @@ input[aria-invalid="true"]:focus-visible { outline-color: var(--danger); }
 }
 /* A module named as a destination: “Plotris · plot grid”, the plain word quieter. */
 .module-plain { color: var(--muted); font-weight: 400; }
+.view-tabs .module-plain { font-size: var(--text-md); }
 /* An empty state's one dry line, above the plain instruction. */
 .dry-line { color: var(--fg-soft); font-style: italic; }
 /* ---------- Corkboard ---------- */
