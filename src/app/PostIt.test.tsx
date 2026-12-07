@@ -147,6 +147,16 @@ describe('PostIt: names and looks', () => {
     expect(formatNoteDate('nonsense')).toBe('');
   });
 
+  it('uses fixed English short month names, not the browser’s (ruling 3)', () => {
+    const spy = vi.spyOn(Date.prototype, 'toLocaleDateString').mockReturnValue('6 sept. 2026');
+    try {
+      expect(formatNoteDate('2026-09-06T10:00:00Z')).toBe('6 Sep 2026');
+      expect(formatNoteDate('2026-01-15T10:00:00Z')).toBe('15 Jan 2026');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('closed: clamps a long text to six lines with Show all and Show less', () => {
     const sh = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight');
     const ch = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');

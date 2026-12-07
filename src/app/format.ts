@@ -12,8 +12,10 @@ export const formatPages = (n: number): string => plural(n, 'page');
 /** A screenplay scene's or group's length from its laid-out rows: “under 1 page”, else rows ÷ 55 to the nearest page. */
 export const formatScenePages = (rows: number): string => (rows < ROWS_PER_PAGE ? 'under 1 page' : formatPages(Math.round(rows / ROWS_PER_PAGE)));
 
-/** A note's date: “6 Dec 2026” (preflight F32); nothing for a date that cannot be read. */
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** A note's date in the writer's time zone: “6 Dec 2026” (preflight F32), with fixed English month names whatever the browser; nothing for a date that cannot be read. */
 export function formatNoteDate(iso: string): string {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  return Number.isNaN(d.getTime()) ? '' : `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 }
