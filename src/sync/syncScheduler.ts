@@ -13,6 +13,7 @@ import { S3Error } from '../storage/s3/s3Client';
 import { UNKNOWN_STORAGE_TEXT, explainError } from '../storage/providers';
 import type { ProjectStore, ProviderId } from '../store/projectStore';
 import { clashesOf, syncOnce, type SyncResult } from './syncEngine';
+import { subscribeStorageKeys } from '../vault/storageKeys';
 
 /** Push once the writer has stopped for this long… */
 export const PUSH_IDLE_MS = 5_000;
@@ -117,10 +118,19 @@ export function startSync(projectId: string, provider: StorageProvider): () => v
     const interval = setInterval(pull, PULL_EVERY_MS);
     window.addEventListener('focus', pull);
     window.addEventListener('online', pull);
+    // S3 keys unlocked here or in another tab: the waiting work goes at once, not at the next
+    // edit, focus or pull (review M6).
+    const stopKeys =
+      provider.id === 's3'
+        ? subscribeStorageKeys((view, before) => {
+            if (view.state === 'unlocked' && before.state !== 'unlocked') pull();
+          })
+        : () => {};
     s.removeListeners = () => {
       clearInterval(interval);
       window.removeEventListener('focus', pull);
       window.removeEventListener('online', pull);
+      stopKeys();
     };
     await passes(s);
   }, s);

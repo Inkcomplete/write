@@ -284,8 +284,11 @@ export async function getStorageKeysView(): Promise<StorageKeysView> {
   return useStore.getState();
 }
 
-/** Calls `listener` on every change of state (also one made in another tab); returns the unsubscribe function. */
-export function subscribeStorageKeys(listener: (view: StorageKeysView) => void): () => void {
+/**
+ * Calls `listener` on every change of state (also one made in another tab), with the state before
+ * it; returns the unsubscribe function.
+ */
+export function subscribeStorageKeys(listener: (view: StorageKeysView, before: StorageKeysView) => void): () => void {
   return useStore.subscribe(listener);
 }
 
