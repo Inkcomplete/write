@@ -1,9 +1,9 @@
-import { parseFountain, plainText } from '../screenplay/fountain';
+import { parseFountain, plainText, withoutSceneNumber } from '../screenplay/fountain';
 
-/** The printed text of the first scene heading in a Fountain body; null when there is none or it is empty (F11). */
+/** The printed text of the first scene heading, without its scene number, in a Fountain body; null when there is none or it is empty (F11). */
 export function headingTitle(body: string): string | null {
   const heading = parseFountain(body).lines.find((l) => l.type === 'scene');
-  return (heading && plainText(heading).trim()) || null;
+  return (heading && withoutSceneNumber(plainText(heading).trim()).trim()) || null;
 }
 
 /**

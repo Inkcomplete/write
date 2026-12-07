@@ -676,7 +676,7 @@ A screenplay is written in a script editor, where **Tab** changes a line's type 
 
 - The first view is **Script**, not **Write**. **Make a Scene · corkboard** and **Plotris · plot grid** work as before; **Sideworld · story bible** and **Procrastinote · note pages** too. A note page in a screenplay is also written in the script editor, with no assistant, and stays out of the page count and every export.
 - The top bar has **Export**, a menu, in place of **Export book**, and **Import a Fountain file** in place of **Import a manuscript** (section 33).
-- The scene's name in the binder, the corkboard and the plot grid is its first scene heading. A scene with no heading is called "Untitled scene". The scene card has no **Scene title** and no **Word target**; its other fields are the same. A line under the card says the scene is stored as a Fountain text file.
+- The scene's name in the binder, the corkboard and the plot grid is its first scene heading, without a scene number such as `#12#` at its end. A scene with no heading is called "Untitled scene". The scene card has no **Scene title** and no **Word target**; its other fields are the same. A line under the card says the scene is stored as a Fountain text file.
 - Pages are counted in place of words (below).
 - **Settings** has an **Author** field for the book (section 33).
 

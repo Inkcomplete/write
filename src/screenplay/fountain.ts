@@ -63,6 +63,15 @@ export function trailingSpaceAt(s: string): number {
   return i;
 }
 const trimEnd = (s: string) => s.slice(0, trailingSpaceAt(s));
+const SCENE_NUMBER = /#[\p{L}\p{N}.-]+#$/u;
+/**
+ * A scene heading's text without a scene number (`#12#`) at its end and the spaces before it: the
+ * heading as printed and as the binder names the scene. Text with no number is returned as it is.
+ */
+export function withoutSceneNumber(text: string): string {
+  const m = SCENE_NUMBER.exec(text);
+  return m ? text.slice(0, trailingSpaceAt(text.slice(0, m.index))) : text;
+}
 /** The text without a dual-dialogue caret at its end (and the spaces around it), if it has one. */
 const withoutCaret = (s: string) => {
   const t = trimEnd(s);

@@ -40,7 +40,7 @@
 //   rule for them].
 // - Anything that cannot keep these rules even on an empty page (a heading longer than a page, a
 //   speech of parentheticals only) is split where the page ends [own: layout always finishes].
-import { lineRuns, pageBreaks, trailingSpaceAt, withoutSpanningNotes, type EmphasisRun, type LineType, type Script, type ScriptLine } from './fountain';
+import { lineRuns, pageBreaks, withoutSceneNumber, withoutSpanningNotes, type EmphasisRun, type LineType, type Script, type ScriptLine } from './fountain';
 
 export const ROWS_PER_PAGE = 55;
 export const PAGE_WIDTH = 61;
@@ -96,8 +96,6 @@ export interface Row {
   runs: EmphasisRun[];
 }
 
-const SCENE_NUMBER = /#[\p{L}\p{N}.-]+#$/u;
-
 /** The runs of a line that are printed (see the rules above). Empty for a raw line. */
 export function printedRuns(line: ScriptLine): EmphasisRun[] {
   if (line.type === 'raw') return [];
@@ -106,9 +104,9 @@ export function printedRuns(line: ScriptLine): EmphasisRun[] {
   const runs = lineRuns(line).map((r) => ({ ...r, text: r.text.normalize('NFC') }));
   if (line.type !== 'scene') return runs;
   const text = runs.map((r) => r.text).join('');
-  const m = SCENE_NUMBER.exec(text);
-  // the number and the spaces before it (found with a loop: see trailingSpaceAt)
-  return m ? dropEnd(runs, [...text.slice(trailingSpaceAt(text.slice(0, m.index)))].length) : runs;
+  const kept = withoutSceneNumber(text);
+  // the number and the spaces before it
+  return kept.length < text.length ? dropEnd(runs, [...text.slice(kept.length)].length) : runs;
 }
 
 /** The runs without their last `n` code points. */
