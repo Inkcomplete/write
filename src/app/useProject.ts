@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { getStore } from './store';
 import { CellTooLongError, NotFoundError, PlotLineNotFoundError, SceneNotFoundError, StorageUnavailableError } from '../store/projectStore';
-import type { SceneIndexEntry } from '../store/projectStore';
+import type { SceneIndexEntry, WriteOptions } from '../store/projectStore';
 import { UNTITLED_NOTE, findNode, moveNode } from '../project/binder';
 import { dropTarget, notePageIds } from '../project/corkboard';
 import type { BibleMeta, BibleType, BinderNode, FolderLevel, LabelColour, Manifest, PageKind, SceneMeta } from '../project/types';
@@ -103,11 +103,12 @@ export interface ProjectState {
   /**
    * Writes a scene into `projectId` (default: the loaded project). Resolves
    * true when written, false when the scene no longer exists (NotFoundError);
-   * rejects on any other write failure.
+   * rejects on any other write failure. `keep`: the stored text is kept as a version first,
+   * whatever the ten minutes say (Claude's change, step 8 F11).
    */
-  saveScene(meta: SceneMeta, body: string, projectId?: string): Promise<boolean>;
+  saveScene(meta: SceneMeta, body: string, projectId?: string, keep?: WriteOptions['keep']): Promise<boolean>;
   /** As saveScene, for a story bible entry. */
-  saveBibleEntry(meta: BibleMeta, body: string, projectId?: string): Promise<boolean>;
+  saveBibleEntry(meta: BibleMeta, body: string, projectId?: string, keep?: WriteOptions['keep']): Promise<boolean>;
   // Plot grid. Each runs one store read-modify-write, asks for a sync if it wrote, and refreshes the manifest.
   /** Appends a plot line (an empty title becomes “Plot line N”); resolves its id (null on failure). */
   addPlotLine(title?: string): Promise<string | null>;
@@ -497,10 +498,10 @@ export const useProject = create<ProjectState>()((set, get) => {
       });
     },
 
-    async saveScene(meta, body, projectId = pid()) {
+    async saveScene(meta, body, projectId = pid(), keep) {
       let written = true;
       try {
-        await getStore().writeScene(projectId, meta, body);
+        await getStore().writeScene(projectId, meta, body, ...(keep ? [{ keep }] : []));
       } catch (e) {
         if (!(e instanceof NotFoundError)) throw e;
         written = false;
@@ -509,9 +510,9 @@ export const useProject = create<ProjectState>()((set, get) => {
       return written;
     },
 
-    async saveBibleEntry(meta, body, projectId = pid()) {
+    async saveBibleEntry(meta, body, projectId = pid(), keep) {
       try {
-        await getStore().writeBibleEntry(projectId, meta, body);
+        await getStore().writeBibleEntry(projectId, meta, body, ...(keep ? [{ keep }] : []));
       } catch (e) {
         if (!(e instanceof NotFoundError)) throw e;
         await guard(() => refresh(projectId)); // the entry is gone: the index must say so

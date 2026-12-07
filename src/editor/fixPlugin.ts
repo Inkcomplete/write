@@ -21,6 +21,7 @@ import { Extension } from '@tiptap/core';
 import type { Transaction } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { closeHistory } from '@tiptap/pm/history';
+import { asClaudesChange } from '../history/claudesChange';
 import type { Node as PmNode } from '@tiptap/pm/model';
 import { getAssistant } from '../assistant/claudeProvider';
 import { getAssistantStatus, statusForReason, subscribeAssistantStatus, type AssistantStatus } from '../assistant/status';
@@ -598,7 +599,7 @@ export class FixController {
       changed: false,
     };
     tr.setMeta(itemsKey, { add: [item] } satisfies ItemsMeta).setMeta(ownKey, true);
-    view.dispatch(closeHistory(tr));
+    asClaudesChange(() => view.dispatch(closeHistory(tr)));
     // Typing that follows starts an undo step of its own.
     view.dispatch(closeHistory(view.state.tr));
     return fix.after.length - fix.before.length;
@@ -673,7 +674,7 @@ export class FixController {
     // in a screenplay, only while it still keeps every line's type and hidden marks (F10)
     if (this.opts.script && !keepsLines(view.state, tr)) return;
     tr.setMeta(itemsKey, { accept: { id, from: word.from, to: word.from + it.after.length } } satisfies ItemsMeta).setMeta(ownKey, true);
-    view.dispatch(closeHistory(tr));
+    asClaudesChange(() => view.dispatch(closeHistory(tr)));
     view.dispatch(closeHistory(view.state.tr));
     // Checked already, unless a request about the paragraph is out or waiting (it will see the change).
     const pos = startOfParagraph(view.state.doc, word.from);

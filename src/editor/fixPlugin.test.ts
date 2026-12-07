@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isClaudesChange } from '../history/claudesChange';
 import { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import Document from '@tiptap/extension-document';
@@ -142,16 +143,18 @@ describe('fix as you type', () => {
   it('applies a fix as one transaction that a single undo reverts', async () => {
     const editor = makeEditor('<p>One two.</p><p>Second.</p>');
     fake.script(answer(['teh', 'the']));
-    const updates = vi.fn();
+    const updates = vi.fn(() => isClaudesChange());
     typeAt(editor, 0, 0, 'teh cat ');
     await vi.advanceTimersByTimeAsync(100);
     editor.on('update', updates);
     await vi.advanceTimersByTimeAsync(TIMINGS.fixIdleMs);
     expect(texts(editor)).toEqual(['the cat One two.', 'Second.']);
     expect(updates).toHaveBeenCalledTimes(1);
+    expect(updates.mock.results.at(-1)!.value).toBe(true); // marked as Claude's change for the save path (step 8, F11)
 
-    // Typing right after the fix, even inside the fixed word, is a step of its own.
+    // Typing right after the fix, even inside the fixed word, is a step of its own, and the writer's.
     typeAt(editor, 0, 1, 'x');
+    expect(updates.mock.results.at(-1)!.value).toBe(false);
     expect(texts(editor)).toEqual(['txhe cat One two.', 'Second.']);
     editor.commands.undo();
     expect(texts(editor)).toEqual(['the cat One two.', 'Second.']);
@@ -337,8 +340,11 @@ describe('fix as you type', () => {
     expect([...editor.view.dom.querySelectorAll('.fix-suggested')].map((el) => el.textContent)).toEqual(['teh']);
     const [item] = getSceneAssist(SID).fixes;
     expect(item).toMatchObject({ before: 'teh', after: 'the', status: 'suggested' });
+    const updates = vi.fn(() => isClaudesChange());
+    editor.on('update', updates);
     getFixActions(SID)!.accept(item!.id);
     expect(texts(editor)).toEqual(['the cat Start.']);
+    expect(updates.mock.results.at(-1)!.value).toBe(true); // marked as Claude's change for the save path (step 8, F11)
     expect(getSceneAssist(SID).fixes[0]).toMatchObject({ status: 'applied' });
     editor.commands.undo();
     expect(texts(editor)).toEqual(['teh cat Start.']);

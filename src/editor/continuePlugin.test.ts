@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isClaudesChange } from '../history/claudesChange';
 import { Editor, type AnyExtension } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import Document from '@tiptap/extension-document';
@@ -202,7 +203,7 @@ describe('continue', () => {
     fake.script(reply(' The boats sat in mud.'));
     typeEnd(editor, ' Then');
     await vi.advanceTimersByTimeAsync(100);
-    const updates = vi.fn();
+    const updates = vi.fn(() => isClaudesChange());
     editor.on('update', updates);
     await idle();
     expect(ghostText(editor)).toBe(' The boats sat in mud.');
@@ -210,6 +211,7 @@ describe('continue', () => {
     expect(editor.getText()).toBe('The river dropped. Then The boats sat in mud.');
     expect(ghost(editor)).toBeNull();
     expect(updates).toHaveBeenCalledTimes(1); // one ordinary edit, through onChange
+    expect(updates.mock.results.at(-1)!.value).toBe(true); // marked as Claude's change for the save path (step 8, F11)
     expect(editor.state.selection.empty && editor.state.selection.from).toBe(end(editor));
     typeEnd(editor, ' Next');
     editor.commands.undo();

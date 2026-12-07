@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isClaudesChange } from '../history/claudesChange';
 import { Editor, type AnyExtension } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import Document from '@tiptap/extension-document';
@@ -503,7 +504,7 @@ describe('notes in the text and the panel', () => {
   it('a note never changes text; its button applies the suggestion as one undo step', async () => {
     fake.script(answer([eyes]));
     const editor = makeEditor();
-    const updates = vi.fn();
+    const updates = vi.fn(() => isClaudesChange());
     editor.on('update', updates);
     getNotesActions(SID)!.checkNow();
     await vi.advanceTimersByTimeAsync(0);
@@ -511,6 +512,7 @@ describe('notes in the text and the panel', () => {
     expect(editor.getText()).toBe(`${P1}\n\n${P2}`);
     getNotesActions(SID)!.apply(notes()[0]!.id);
     expect(updates).toHaveBeenCalledTimes(1);
+    expect(updates.mock.results.at(-1)!.value).toBe(true); // marked as Claude's change for the save path (step 8, F11)
     expect(editor.getText()).toContain('her grey eyes narrowed');
     expect(notes()).toEqual([]); // settled: the note leaves the list and its mark the text
     expect(anchors(editor)).toEqual([]);
