@@ -134,7 +134,7 @@ describe('Plotris: notes on a cell', () => {
     expect(screen.getByRole('textbox', { name: 'Debt, Low water' })).toBeVisible();
     await user.click(screen.getByRole('heading', { name: 'Plotris plot grid' }));
     await waitFor(async () => expect((await store.loadManifest(pid)).cells[`${low}:${debt}`]).toBe('Owes Kell. Pays.'));
-    expect(screen.queryByRole('textbox', { name: 'Debt, Low water' })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Debt, Low water' })).toBeNull());
   });
 
   it('Escape on the note buttons closes the cell as it does in the field (ruling 9)', async () => {
