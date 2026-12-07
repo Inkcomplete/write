@@ -137,7 +137,7 @@ const STYLES =
   `<w:rPr><w:i/><w:iCs/></w:rPr></w:style>` +
   `<w:style w:type="paragraph" w:customStyle="1" w:styleId="SceneBreak"><w:name w:val="Scene Break"/><w:basedOn w:val="Normal"/><w:next w:val="FirstParagraph"/><w:qFormat/>` +
   `<w:pPr><w:keepNext/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>` +
-  `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Header"><w:name w:val="header"/><w:basedOn w:val="Normal"/>` +
+  `<w:style w:type="paragraph" w:styleId="Header"><w:name w:val="header"/><w:basedOn w:val="Normal"/>` +
   `<w:pPr><w:spacing w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="right"/></w:pPr></w:style>` +
   `</w:styles>`;
 

@@ -157,6 +157,13 @@ describe('buildDocx', () => {
     expect(all).toContain('w:line="480"');
   });
 
+  it("the page-number header uses Word's own Header style, not a second custom one (review M13)", () => {
+    const styles = parse(part(bytes, 'word/styles.xml'));
+    const header = Array.from(styles.getElementsByTagNameNS(W, 'style')).find((s) => s.getAttributeNS(W, 'styleId') === 'Header')!;
+    expect(header.getElementsByTagNameNS(W, 'name')[0]!.getAttributeNS(W, 'val')).toBe('header');
+    expect(header.hasAttributeNS(W, 'customStyle')).toBe(false);
+  });
+
   it('a one-chapter export (no title page) does not start with an empty page', () => {
     const one = buildDocx(buildManuscript(SAMPLE, { sceneTitles: false, chapterId: 'c1' }), { paper: 'a4', title: 'x' });
     const ps = paragraphs(one);
