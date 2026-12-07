@@ -1,0 +1,151 @@
+import { describe, expect, it } from 'vitest';
+import { docToMd, mdToDoc } from '../editor/markdown';
+import {
+  isPictureLine,
+  parsePictureLine,
+  pictureLinesIn,
+  pictureTextForClaude,
+  usesPicture,
+  writePictureLine,
+  type PictureLine,
+} from './pictures';
+
+const ID = 'abcdefghij12';
+const ID2 = 'zzzzzzzzzzz9';
+
+describe('the picture line (preflight F3)', () => {
+  it('reads the two shapes: without and with a caption', () => {
+    expect(parsePictureLine(`![A heron](images/${ID}.jpg)`)).toEqual({ description: 'A heron', id: ID, ext: 'jpg' });
+    expect(parsePictureLine(`![A heron](images/${ID}.png "At dawn")`)).toEqual({ description: 'A heron', id: ID, ext: 'png', caption: 'At dawn' });
+    expect(parsePictureLine(`![](images/${ID}.jpg)`)).toEqual({ description: '', id: ID, ext: 'jpg' });
+  });
+
+  it('takes the last ](images/… on the line, so ], ) and " need no escape', () => {
+    expect(parsePictureLine(`![a ] b ) c " d](images/${ID}.jpg "e ] f ) g " h")`)).toEqual({
+      description: 'a ] b ) c " d',
+      id: ID,
+      ext: 'jpg',
+      caption: 'e ] f ) g " h',
+    });
+    expect(parsePictureLine(`![x](images/${ID2}.jpg)](images/${ID}.png)`)).toEqual({ description: `x](images/${ID2}.jpg)`, id: ID, ext: 'png' });
+  });
+
+  it('reads backslash escapes as the editor does', () => {
+    expect(parsePictureLine(`![a \\* b \\_ c \\\\ d](images/${ID}.jpg "\\*e\\*")`)).toEqual({ description: 'a * b _ c \\ d', id: ID, ext: 'jpg', caption: '*e*' });
+  });
+
+  it('anything not exactly that shape is not a picture', () => {
+    for (const line of [
+      `![d](https://example.com/x.jpg)`,
+      `![d](images/${ID}.webp)`,
+      `![d](images/${ID}.gif)`,
+      `![d](images/ABCDEFGHIJ12.jpg)`,
+      `![d](images/abc.jpg)`,
+      `![d](images/sub/${ID}.jpg)`,
+      `![d](trash/${ID}.jpg)`,
+      `![d](../images/${ID}.jpg)`,
+      ` ![d](images/${ID}.jpg)`,
+      `![d](images/${ID}.jpg) `,
+      `Before ![d](images/${ID}.jpg)`,
+      `![d](images/${ID}.jpg) after`,
+      `\\![d](images/${ID}.jpg)`,
+      `[d](images/${ID}.jpg)`,
+      `![d](images/${ID}.jpg 'c')`,
+      `![d](images/${ID}.jpg "c"`,
+      `![d\nx](images/${ID}.jpg)`,
+    ]) {
+      expect(parsePictureLine(line), line).toBeNull();
+      expect(isPictureLine(line), line).toBe(false);
+    }
+  });
+
+  it('writes a line, escaping only \\, * and _', () => {
+    expect(writePictureLine({ description: 'A heron', id: ID, ext: 'jpg' })).toBe(`![A heron](images/${ID}.jpg)`);
+    expect(writePictureLine({ description: 'a*b_c\\d [x] "y" #z', id: ID, ext: 'png', caption: 'c*' })).toBe(
+      `![a\\*b\\_c\\\\d [x] "y" #z](images/${ID}.png "c\\*")`,
+    );
+    expect(writePictureLine({ description: '#first', id: ID, ext: 'jpg' })).toBe(`![#first](images/${ID}.jpg)`);
+  });
+
+  it('writes the description and caption on one line, trimmed; an empty caption is left out', () => {
+    expect(writePictureLine({ description: '  two\nlines\r\nhere\t ', id: ID, ext: 'jpg', caption: '   ' })).toBe(`![two lines here](images/${ID}.jpg)`);
+  });
+
+  it('refuses an id or extension that is not a picture’s', () => {
+    expect(() => writePictureLine({ description: '', id: 'ABC', ext: 'jpg' })).toThrow();
+    expect(() => writePictureLine({ description: '', id: ID, ext: 'webp' as never })).toThrow();
+  });
+
+  it('a caption holding ](images/<id>.<ext> " cannot steal the line: written so it reads back', () => {
+    const p: PictureLine = { description: 'd', id: ID, ext: 'jpg', caption: `zz](images/${ID2}.png "y` };
+    const line = writePictureLine(p);
+    expect(parsePictureLine(line)).toEqual({ ...p, caption: `zz] (images/${ID2}.png "y` });
+  });
+
+  it('round trips, and survives the editor as deployed before pictures, for any description and caption', () => {
+    const alphabet = ['a', 'Z', ' ', '\\', '*', '_', '[', ']', '(', ')', '"', '#', '!', '`', '~', 'é', '😀', ':', 'images/', `](images/${ID2}.jpg`, ' "', '")', '**', '__'];
+    let seed = 7;
+    const rand = (n: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % n;
+    };
+    const text = () => Array.from({ length: rand(12) }, () => alphabet[rand(alphabet.length)]).join('');
+    for (let i = 0; i < 2000; i++) {
+      const p: PictureLine = { description: text(), id: ID, ext: i % 2 ? 'jpg' : 'png', ...(i % 3 ? { caption: text() } : {}) };
+      const line = writePictureLine(p);
+      const back = parsePictureLine(line);
+      expect(back, line).not.toBeNull();
+      expect(writePictureLine(back!), line).toBe(line);
+      expect(docToMd(mdToDoc(line)), line).toBe(line);
+    }
+  });
+});
+
+describe('picture lines in a text', () => {
+  const body = [
+    'A first paragraph.',
+    '',
+    `![A heron](images/${ID}.jpg "At dawn")`,
+    '',
+    `![](images/${ID2}.png)`,
+    '',
+    'Text right before',
+    `![not alone](images/${ID}.jpg)`,
+    '',
+    `\\![typed](images/${ID}.jpg)`,
+  ].join('\n');
+
+  it('finds only lines alone in their paragraph', () => {
+    expect(pictureLinesIn(body)).toEqual([
+      { description: 'A heron', id: ID, ext: 'jpg', caption: 'At dawn' },
+      { description: '', id: ID2, ext: 'png' },
+    ]);
+    expect(pictureLinesIn(`![x](images/${ID}.jpg)\r\n\r\nend`)).toEqual([{ description: 'x', id: ID, ext: 'jpg' }]);
+  });
+
+  it('tells whether a text uses a picture (its id and extension)', () => {
+    expect(usesPicture(body, ID, 'jpg')).toBe(true);
+    expect(usesPicture(body, ID, 'png')).toBe(false);
+    expect(usesPicture(body, ID2, 'png')).toBe(true);
+    expect(usesPicture('no pictures', ID, 'jpg')).toBe(false);
+  });
+
+  it('gives Claude [picture: <description>] or [picture] in place of each picture line, and nothing else changes', () => {
+    expect(pictureTextForClaude(body)).toBe(
+      [
+        'A first paragraph.',
+        '',
+        '[picture: A heron]',
+        '',
+        '[picture]',
+        '',
+        'Text right before',
+        `![not alone](images/${ID}.jpg)`,
+        '',
+        `\\![typed](images/${ID}.jpg)`,
+      ].join('\n'),
+    );
+    expect(pictureTextForClaude(`![a \\* b](images/${ID}.jpg "secret caption")`)).toBe('[picture: a * b]');
+    expect(pictureTextForClaude('Plain text\n\nstays.')).toBe('Plain text\n\nstays.');
+  });
+});

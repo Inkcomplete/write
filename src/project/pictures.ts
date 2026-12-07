@@ -1,0 +1,100 @@
+// The picture line (step 7, preflight F3): the one module that reads and writes a picture's place
+// in a text. A picture is one whole line, alone in its paragraph:
+//   ![<description>](images/<id>.<ext>)   or   ![<description>](images/<id>.<ext> "<caption>")
+// with <id> twelve characters a-z or 0-9 and <ext> jpg or png. The parser is anchored at both ends
+// and takes the last `](images/<id>.<ext>` on the line, so `]`, `)` and `"` in a description or
+// caption need no escape and get none. Description and caption are escaped only as the editor's
+// escapeInline escapes text (`\`, `*`, `_`): the editor deployed before pictures reads such a line
+// as an ordinary paragraph and writes it back byte for byte. Anything else (a remote URL, another
+// path, a picture inside a sentence, another extension) is literal text and never loaded.
+import { isAppId } from './ids';
+import type { PictureExt } from './paths';
+
+export interface PictureLine {
+  /** As the reader sees it (escapes removed); one line, trimmed. */
+  description: string;
+  id: string;
+  ext: PictureExt;
+  /** Present only when the line has one. */
+  caption?: string;
+}
+
+const LINE_RE = /^!\[(.*)\]\(images\/([a-z0-9]{12})\.(jpg|png)(?: "(.*)")?\)$/;
+const BLANK = /^[ \t]*$/;
+/** The editor's escapes (markdown.ts): a backslash before any ASCII punctuation. */
+const UNESCAPE_RE = /\\([!-/:-@[-`{-~])/g;
+
+/** The picture a line holds, or null when the line is not exactly a picture line. */
+export function parsePictureLine(line: string): PictureLine | null {
+  const m = LINE_RE.exec(line);
+  if (!m) return null;
+  const out: PictureLine = { description: unescape(m[1]!), id: m[2]!, ext: m[3] as PictureExt };
+  if (m[4] !== undefined) out.caption = unescape(m[4]);
+  return out;
+}
+
+/** Whether the line is exactly a picture line. */
+export function isPictureLine(line: string): boolean {
+  return LINE_RE.test(line);
+}
+
+/**
+ * The line for a picture. Description and caption are made one line and trimmed; an empty caption
+ * is left out. A caption holding `](images/` gets a space after its `]`, so that no later part of
+ * the line can be read as the picture's path. Throws for an id or extension that is not a picture's.
+ */
+export function writePictureLine(p: PictureLine): string {
+  if (!isAppId(p.id) || (p.ext !== 'jpg' && p.ext !== 'png')) throw new Error(`Not a picture: ${p.id}.${String(p.ext)}`);
+  const description = escape(pictureText(p.description));
+  const caption = pictureText(p.caption ?? '').replaceAll('](images/', '] (images/');
+  return `![${description}](images/${p.id}.${p.ext}${caption ? ` "${escape(caption)}"` : ''})`;
+}
+
+/** A description or caption as stored: one line (any line break or tab is a space), trimmed. */
+export function pictureText(text: string): string {
+  return text.replace(/[\r\n\t]+/g, ' ').trim();
+}
+
+/** Every picture line of a Markdown text that is alone in its paragraph, in order. */
+export function pictureLinesIn(markdown: string): PictureLine[] {
+  const out: PictureLine[] = [];
+  eachPictureParagraph(markdown, (_i, p) => out.push(p));
+  return out;
+}
+
+/** Whether a Markdown text holds a picture line for images/<id>.<ext>. */
+export function usesPicture(markdown: string, id: string, ext: PictureExt): boolean {
+  return pictureLinesIn(markdown).some((p) => p.id === id && p.ext === ext);
+}
+
+/**
+ * The text as Claude gets it (preflight F22): each picture line becomes `[picture: <description>]`,
+ * or `[picture]` without a description. Never the caption, the path or the id. Every other line is
+ * left exactly as it is.
+ */
+export function pictureTextForClaude(markdown: string): string {
+  const lines = markdown.split('\n');
+  eachPictureParagraph(markdown, (i, p) => {
+    const cr = lines[i]!.endsWith('\r') ? '\r' : '';
+    lines[i] = (p.description ? `[picture: ${p.description}]` : '[picture]') + cr;
+  });
+  return lines.join('\n');
+}
+
+/** Calls `fn` with the line index of each picture line that is a paragraph on its own. */
+function eachPictureParagraph(markdown: string, fn: (index: number, p: PictureLine) => void): void {
+  const lines = markdown.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
+  lines.forEach((line, i) => {
+    const alone = (i === 0 || BLANK.test(lines[i - 1]!)) && (i === lines.length - 1 || BLANK.test(lines[i + 1]!));
+    const p = alone ? parsePictureLine(line) : null;
+    if (p) fn(i, p);
+  });
+}
+
+function escape(text: string): string {
+  return text.replace(/[\\*_]/g, '\\$&');
+}
+
+function unescape(text: string): string {
+  return text.replace(UNESCAPE_RE, '$1');
+}
