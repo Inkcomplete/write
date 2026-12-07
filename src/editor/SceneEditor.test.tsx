@@ -82,3 +82,31 @@ describe('SceneEditor', () => {
     expect(editor.state.selection.from).toBe(editor.state.doc.content.size - 1);
   });
 });
+
+describe('SceneEditor with the writer’s notes (Task 6a)', () => {
+  it('draws the notes it is given, and saves exactly what it saves without them', async () => {
+    const { makeAnchor, plainTextOfMarkdown } = await import('../notes/anchor');
+    const body = 'The river *dropped*.\n\nLow water at dawn.';
+    const plain = plainTextOfMarkdown(body);
+    const at = plain.indexOf('Low water');
+    const note = { id: 'n1', target: { kind: 'scene', id: 's1', anchor: makeAnchor(plain, at, at + 9) } } as never;
+    const onChange = vi.fn();
+    const noteMarks = {
+      notes: () => [note],
+      onPlacements: vi.fn(),
+      activeId: () => null,
+      onActivate: vi.fn(),
+      onAdd: vi.fn(),
+      onJump: vi.fn(),
+    };
+    render(<SceneEditor body={body} onChange={onChange} noteMarks={noteMarks} />);
+    const box = await screen.findByRole('textbox');
+    expect(box.querySelector('.postit-mark')?.textContent).toBe('Low water');
+    expect(onChange).not.toHaveBeenCalled();
+    act(() => {
+      editorOf(box).chain().focus('end').insertContent(' Then rain.').run();
+    });
+    expect(onChange).toHaveBeenLastCalledWith('The river *dropped*.\n\nLow water at dawn. Then rain.');
+    expect(noteMarks.onPlacements).toHaveBeenCalled();
+  });
+});

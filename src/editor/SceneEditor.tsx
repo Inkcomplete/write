@@ -12,6 +12,7 @@ import { docToMd, mdToDoc } from './markdown';
 import { FixAsYouType } from './fixPlugin';
 import { Continue, type ContextLoader } from './continuePlugin';
 import { Notes, type NotesOptions } from './notesPlugin';
+import { NoteMarks, type NoteMarksOptions } from './noteMarksPlugin';
 import { getContinueActions, useSceneAssist } from '../assistant/assistantStore';
 
 /**
@@ -38,7 +39,7 @@ export interface EditorAssistant {
   notes?: Pick<NotesOptions, 'facts' | 'onFacts' | 'revision' | 'factsBusy'>;
 }
 
-function buildExtensions(assistant: EditorAssistant | undefined) {
+function buildExtensions(assistant: EditorAssistant | undefined, noteMarks: NoteMarksOptions | undefined) {
   const extensions = [
     Document,
     Paragraph,
@@ -55,24 +56,30 @@ function buildExtensions(assistant: EditorAssistant | undefined) {
     const { projectId, sceneId, loadContext, notes } = assistant;
     extensions.push(Notes.configure({ projectId, sceneId, loadContext, ...notes }));
   }
+  // The writer's own notes: highlights only, never a change to the text (constraint 6).
+  if (noteMarks) extensions.push(NoteMarks.configure(noteMarks));
   return extensions;
 }
 
 /**
- * Edits one scene body. `body` and `assistant` are read once, when the editor
+ * Edits one scene body. `body`, `assistant` and `noteMarks` are read once, when the editor
  * mounts; give the component a new `key` to load different content. This way a
  * parent re-render can never reset the document or move the caret while the
- * writer is typing. Without `assistant` the editor has no assistant features.
+ * writer is typing. Without `assistant` the editor has no assistant features;
+ * without `noteMarks` it shows no notes.
  */
 export default function SceneEditor({
   body,
   onChange,
   assistant,
+  noteMarks,
   label = 'Scene text',
 }: {
   body: string;
   onChange(body: string): void;
   assistant?: EditorAssistant;
+  /** The writer's notes on this scene, note page or entry (Task 6a); its functions are read live. */
+  noteMarks?: NoteMarksOptions;
   /** The text box's name for screen readers. */
   label?: string;
 }) {
@@ -80,7 +87,7 @@ export default function SceneEditor({
   useEffect(() => {
     onChangeRef.current = onChange;
   }, [onChange]);
-  const [extensions] = useState(() => buildExtensions(assistant));
+  const [extensions] = useState(() => buildExtensions(assistant, noteMarks));
   const wrap = useRef<HTMLDivElement>(null);
 
   const editor = useEditor({
