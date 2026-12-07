@@ -269,6 +269,13 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 }
 
 .error { color: var(--danger); }
+/* A field the writer has to fix: a thicker border in the danger colour, and its sentence right under it. */
+input[aria-invalid="true"], input[aria-invalid="true"]:focus-visible { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
+input[aria-invalid="true"]:focus-visible { outline-color: var(--danger); }
+.field-error { margin: 2px 0 0; font-size: var(--text-sm); }
+@media (forced-colors: active) {
+  input[aria-invalid="true"] { outline: 2px dashed CanvasText; outline-offset: 2px; }
+}
 .muted, .empty-note { color: var(--muted); }
 
 /* Status and alert lines from import and export. */

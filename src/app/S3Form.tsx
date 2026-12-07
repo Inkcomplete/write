@@ -9,7 +9,7 @@
 // never put in React state, a URL or a log (only an error's name is logged). Nothing typed is
 // stored until the storage has passed the check; a refused Connect stores nothing, and the probe
 // removes its own test file (s3Client.probe).
-import { useId, useRef, useState, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import Modal from './Modal';
 import { SecretField } from './UnlockDialog';
 import { passphraseProblem } from './ApiKeySection';
@@ -43,6 +43,7 @@ export const S3_FORM_TEXT = {
   checking: 'Checking the storage…',
   saving: 'Saving your keys on this device…',
   emptyField: 'Fill in every field.',
+  fieldSummary: (label: string) => `Check ${label} above.`,
   endpointPath: 'Enter only the address, without the bucket name.',
   badRegion: 'The region can only hold letters, digits and hyphens.',
   badFolder: 'Enter the folder as names separated by /, without empty parts, “.” or “..”.',
@@ -178,6 +179,15 @@ function GuideLink() {
   );
 }
 
+/** A field's sentence, right under the field it is about. */
+function FieldError({ id, text }: { id: string; text: string }) {
+  return (
+    <p id={id} role="alert" className="error field-error">
+      {text}
+    </p>
+  );
+}
+
 function TextField({
   id,
   label,
@@ -196,13 +206,14 @@ function TextField({
   onChange(value: string): void;
   help?: string;
   readOnly: boolean;
-  invalid: boolean;
+  /** The sentence about this field, shown under it while it is wrong. */
+  invalid: string | null;
   errorId: string;
   inputMode?: 'url';
   inputRef?: RefObject<HTMLInputElement | null>;
 }) {
   const helpId = `${id}-help`;
-  const describedBy = [help ? helpId : null, invalid ? errorId : null].filter(Boolean).join(' ') || undefined;
+  const describedBy = [invalid ? errorId : null, help ? helpId : null].filter(Boolean).join(' ') || undefined;
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
@@ -217,10 +228,11 @@ function TextField({
         autoCapitalize="off"
         autoCorrect="off"
         readOnly={readOnly}
-        aria-invalid={invalid || undefined}
+        aria-invalid={invalid ? true : undefined}
         aria-describedby={describedBy}
         onChange={(e) => onChange(e.target.value)}
       />
+      {invalid && <FieldError id={errorId} text={invalid} />}
       {help && (
         <p id={helpId} className="field-help">
           {help}
@@ -229,6 +241,18 @@ function TextField({
     </div>
   );
 }
+
+/** The field names, as their labels say them, for the summary beside Connect. */
+const FIELD_LABELS: Record<keyof S3Fields | 'passphrase', string> = {
+  endpoint: 'Endpoint',
+  region: 'Region',
+  bucket: 'Bucket',
+  folder: 'Folder in the bucket',
+  accessKeyId: 'Access key ID',
+  secretAccessKey: 'Secret access key',
+  pathStyle: 'Use path-style addresses',
+  passphrase: 'Passphrase',
+};
 
 /** The connection form, in a dialog. `onConnected` gets the bucket once the keys are saved. */
 export function S3ConnectDialog({ onConnected, onCancel }: { onConnected(bucket: string): void; onCancel(): void }) {
@@ -270,6 +294,13 @@ export function S3ConnectDialog({ onConnected, onCancel }: { onConnected(bucket:
     setError({ text, field });
     if (field) fieldRefs[field]?.current?.focus();
   };
+  // The field is focused (which scrolls it into view); its sentence, shown under it once rendered,
+  // is brought into view too, so a dialog taller than the screen never hides it (review I2).
+  useEffect(() => {
+    if (!error?.field) return;
+    const el = document.getElementById(errorId);
+    el?.scrollIntoView?.({ block: 'nearest' });
+  }, [error, errorId]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -320,7 +351,7 @@ export function S3ConnectDialog({ onConnected, onCancel }: { onConnected(bucket:
     }
   };
 
-  const invalid = (field: keyof S3Fields | 'passphrase') => error?.field === field;
+  const invalid = (field: keyof S3Fields | 'passphrase') => (error && error.field === field ? error.text : null);
   const common = { readOnly: busy !== null, errorId };
 
   return (
@@ -372,8 +403,10 @@ export function S3ConnectDialog({ onConnected, onCancel }: { onConnected(bucket:
           readOnly={busy !== null}
           errorId={invalid('secretAccessKey') ? errorId : null}
         />
+        {invalid('secretAccessKey') && <FieldError id={errorId} text={error!.text} />}
         <p className="storage-note">{S3_FORM_TEXT.keysNote}</p>
         <SecretField id="s3-passphrase" label="Passphrase" inputRef={passField} autoComplete="new-password" readOnly={busy !== null} errorId={invalid('passphrase') ? errorId : null} />
+        {invalid('passphrase') && <FieldError id={errorId} text={error!.text} />}
         <SecretField id="s3-passphrase-again" label="Repeat passphrase" inputRef={againField} autoComplete="new-password" readOnly={busy !== null} />
         <p className="storage-note">{S3_FORM_TEXT.passphraseNote}</p>
         <p className="storage-note">
@@ -382,11 +415,12 @@ export function S3ConnectDialog({ onConnected, onCancel }: { onConnected(bucket:
         <p role="status" className="storage-note">
           {busy ?? ''}
         </p>
-        {error && (
+        {error && !error.field && (
           <p id={errorId} role="alert" className="error">
             {error.text}
           </p>
         )}
+        {error?.field && <p className="error">{S3_FORM_TEXT.fieldSummary(FIELD_LABELS[error.field])}</p>}
         <div className="dialog-actions">
           <button type="submit" className="btn-primary" aria-disabled={busy !== null || undefined}>
             Connect

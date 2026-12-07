@@ -353,6 +353,11 @@ describe('the S3 card on the book’s storage screen', () => {
     expect(within(dialog).getByRole('alert')).toHaveTextContent('The address must start with https://.');
     expect(within(dialog).getByLabelText('Endpoint')).toHaveFocus();
     expect(within(dialog).getByLabelText('Endpoint')).toHaveAttribute('aria-invalid', 'true');
+    // The sentence is right under the field it is about, and describes it; a short pointer stays by Connect.
+    const endpoint = within(dialog).getByLabelText('Endpoint');
+    expect(endpoint).toHaveAccessibleDescription(/^The address must start with https:\/\/\./);
+    expect(endpoint.nextElementSibling).toBe(within(dialog).getByRole('alert'));
+    expect(within(dialog).getByText('Check Endpoint above.')).toBeInTheDocument();
     await fillForm(dialog, { pass: 'too short', again: 'too short' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Connect' }));
     expect(within(dialog).getByRole('alert')).toHaveTextContent('The passphrase must be at least 12 characters.');
