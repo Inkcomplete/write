@@ -5,7 +5,7 @@
 import { useMemo } from 'react';
 import { targetParam } from './router';
 import { useNotes } from '../notes/useNotes';
-import type { Note } from '../notes/fold';
+import { compareByTime, type Note } from '../notes/fold';
 import type { NoteTarget } from '../notes/types';
 
 /** A note that is shown where it is attached: open, not in the trash, and not a reply whose note is missing. */
@@ -27,7 +27,7 @@ export function openNotesOn(notes: readonly Note[], target: NoteTarget): Note[] 
   const key = targetParam(target);
   return notes
     .filter((n) => isShownOpen(n) && targetParam(n.target!) === key)
-    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+    .sort((a, b) => compareByTime(b, a));
 }
 
 const NONE: readonly Note[] = [];

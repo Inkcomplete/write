@@ -205,7 +205,8 @@ export default function PlotGrid({
     focusedFor.current = want;
     el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     el.focus();
-  });
+    // Again only when the address or the grid's rows and lines change, not on every render (ruling 9).
+  }, [wantCell, wantLine, rows, lines]);
 
   const cursorHere =
     cursor && rows.some((r) => r.sceneId === cursor.sceneId) && lines.some((p) => p.id === cursor.plotLineId) ? cursor : null;

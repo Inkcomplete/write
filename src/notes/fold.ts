@@ -54,13 +54,16 @@ const timeOf = (at: string): number => {
   return Number.isNaN(t) ? -Infinity : t;
 };
 
-/** Event order: by time, then by id. A total order, so sorting never depends on the input order. */
+/** Event order: by time, then by id. A total order, so sorting never depends on the input order. Every list of notes sorts by it (compareByTime). */
 function compare(a: { at: string; id: string }, b: { at: string; id: string }): number {
   const ta = timeOf(a.at);
   const tb = timeOf(b.at);
   if (ta !== tb) return ta < tb ? -1 : 1;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
+
+/** The fold's own time order, for any list of notes or events: oldest first. */
+export const compareByTime = compare;
 
 const newest = <T extends { at: string; id: string }>(list: T[]): T | undefined =>
   list.reduce<T | undefined>((best, e) => (best === undefined || compare(e, best) > 0 ? e : best), undefined);

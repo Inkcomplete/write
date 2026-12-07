@@ -18,7 +18,7 @@ import type { MoveChoice } from './CorkCard';
 import { useProject } from './useProject';
 import { NoteDialogOn } from './NoteDialog';
 import { isShownOpen, useBookNotes } from './noteCounts';
-import type { Note } from '../notes/fold';
+import { compareByTime, type Note } from '../notes/fold';
 import { useDismissOutside } from './useMenu';
 import { corkGroups, dropFromOver, dropTarget, groupHeading, groupKey, groupLabel, notePageIds, positionInGroup } from '../project/corkboard';
 import type { CorkGroup } from '../project/corkboard';
@@ -93,7 +93,7 @@ export default function Corkboard({
       list.push(n);
       by.set(n.target.id, list);
     }
-    for (const list of by.values()) list.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+    for (const list of by.values()) list.sort((a, b) => compareByTime(b, a)); // newest first, as noteCounts has it
     return by;
   }, [bookNotes]);
   const root = useRef<HTMLElement>(null);

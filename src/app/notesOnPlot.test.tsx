@@ -137,6 +137,21 @@ describe('Plotris: notes on a cell', () => {
     expect(screen.queryByRole('textbox', { name: 'Debt, Low water' })).toBeNull();
   });
 
+  it('Escape on the note buttons closes the cell as it does in the field (ruling 9)', async () => {
+    await noteOn('n1', { kind: 'cell', scene: low, line: debt });
+    await openPlot();
+    const user = userEvent.setup();
+    for (const tabs of [1, 2]) {
+      await user.click(await screen.findByRole('button', { name: 'Debt, Low water: Owes Kell. 1 note' }));
+      for (let i = 0; i < tabs; i++) await user.tab();
+      expect(document.activeElement?.closest('.plot-editor-notes')).not.toBeNull();
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('textbox', { name: 'Debt, Low water' })).toBeNull();
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Debt, Low water: Owes Kell. 1 note' })).toHaveFocus());
+    }
+    expect((await store.loadManifest(pid)).cells[`${low}:${debt}`]).toBe('Owes Kell.');
+  });
+
   it('See its notes (<n>) opens Procrastinote with that cell’s notes only', async () => {
     await noteOn('n1', { kind: 'cell', scene: low, line: debt }, 'On the cell');
     await noteOn('n2', { kind: 'plotline', id: debt }, 'On the line');

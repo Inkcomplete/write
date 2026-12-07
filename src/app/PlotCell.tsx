@@ -248,14 +248,19 @@ export function CellEditor({
     else finish(focusCell);
   };
 
+  // Escape in the field or on its note buttons (ruling 9) closes the cell.
+  const onEscape = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Escape') return false;
+    e.stopPropagation();
+    // A note that did not save is not thrown away by a key: Discard asks first.
+    if (onDiscard) return true;
+    e.preventDefault();
+    finish(true);
+    return true;
+  };
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Escape') {
-      e.stopPropagation();
-      // A note that did not save is not thrown away by a key: Discard asks first.
-      if (onDiscard) return;
-      e.preventDefault();
-      finish(true);
-    } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (onEscape(e)) return;
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void save(true);
     }
@@ -329,7 +334,7 @@ export function CellEditor({
         </button>
       )}
       {onAddNote && (
-        <div className="plot-editor-notes">
+        <div className="plot-editor-notes" onKeyDown={onEscape}>
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}

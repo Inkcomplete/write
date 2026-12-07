@@ -282,3 +282,17 @@ describe('the rest', () => {
     expect(performance.now() - t0).toBeLessThan(150);
   });
 });
+
+describe('groupNotes: time order as the fold has it (final review M6)', () => {
+  it('a time with a zone and two notes in the same millisecond sort by real time, then id', () => {
+    const at = (id: string, when: string) => note(id, null, { at: when, updated: when });
+    const list = [
+      at('bbbb', '2026-12-06T10:00:00Z'),
+      at('zone', '2026-12-06T11:30:00+02:00'), // 09:30Z: the oldest
+      at('aaaa', '2026-12-06T10:00:00Z'),
+    ];
+    const loose = groupNotes(list, [], book, f()).find((g) => g.id === 'loose')!;
+    // Newest first: of the two at 10:00, the higher id is the newer, as in the fold.
+    expect(ids(loose)).toEqual(['bbbb', 'aaaa', 'zone']);
+  });
+});

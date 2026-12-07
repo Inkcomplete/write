@@ -4,7 +4,7 @@
 import { findNode, notePageIds, UNTITLED_NOTE } from '../project/binder';
 import { NO_CHAPTER, folderLevelLabel } from '../project/corkboard';
 import type { BinderNode } from '../project/types';
-import type { Note } from '../notes/fold';
+import { compareByTime, type Note } from '../notes/fold';
 import { describeTarget, placeOf, type BookShape, type Place } from '../notes/place';
 import type { NoteTarget } from '../notes/types';
 import { parseTargetParam, targetParam, type NotesFilters } from './router';
@@ -109,7 +109,7 @@ const byPlace = (a: NoteItem, b: NoteItem): number => {
     const t = i.note.target;
     return t && (t.kind === 'scene' || t.kind === 'entry') && t.anchor ? t.anchor.start : -1;
   };
-  return start(a) - start(b) || a.note.at.localeCompare(b.note.at);
+  return start(a) - start(b) || compareByTime(a.note, b.note);
 };
 
 /**
@@ -173,7 +173,7 @@ export function groupNotes(notes: Note[], pages: NotePage[], book: BookShape, f:
     items: listed
       .filter((i) => i.category === 'loose')
       .map(strip)
-      .sort((a, b) => b.note.at.localeCompare(a.note.at)),
+      .sort((a, b) => compareByTime(b.note, a.note)),
   });
 
   // The manuscript: scenes loose at the top level as `No chapter`, then each top-level folder.
@@ -210,7 +210,7 @@ export function groupNotes(notes: Note[], pages: NotePage[], book: BookShape, f:
         .sort((a, b) => {
           const sa = a.note.target!.kind === 'cell' ? a.note.target!.scene : '';
           const sb = b.note.target!.kind === 'cell' ? b.note.target!.scene : '';
-          return (order.get(sa) ?? 0) - (order.get(sb) ?? 0) || a.note.at.localeCompare(b.note.at);
+          return (order.get(sa) ?? 0) - (order.get(sb) ?? 0) || compareByTime(a.note, b.note);
         });
       return [...notesOn(`plotline:${l.id}`), ...cells];
     }),
@@ -247,7 +247,7 @@ export function groupNotes(notes: Note[], pages: NotePage[], book: BookShape, f:
     items: listed
       .filter((i) => i.category === 'detached')
       .map(strip)
-      .sort((a, b) => a.note.at.localeCompare(b.note.at)),
+      .sort((a, b) => compareByTime(a.note, b.note)),
   });
   return groups;
 }
