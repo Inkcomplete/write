@@ -200,7 +200,7 @@ describe('explainError', () => {
     expect(explainError(new AuthRequiredError('x'), 'onedrive')).toBe('Microsoft sign-in did not finish. Try again.');
     expect(explainError(new GraphError(507, 'quotaLimitReached'), 'onedrive')).toBe('Your OneDrive is full.');
     const refused403 = (code: string) =>
-      `OneDrive refused the request (${code}). A work or school account may not allow apps to keep files in OneDrive; try a personal Microsoft account, or ask your administrator. If it is a personal account, open onedrive.com once and check your files load.`;
+      `OneDrive refused the request (${code}). Your copy on this device is safe. A work or school account may not allow apps to keep files in OneDrive; try a personal Microsoft account, or ask your administrator. If it is a personal account, open onedrive.com once and check your files load.`;
     expect(explainError(new GraphError(403, 'accessDenied'), 'onedrive')).toBe(refused403('accessDenied'));
     expect(explainError(new GraphError(403, ''), 'onedrive')).toBe(refused403('403'));
     expect(explainError(new GraphError(403, 'quotaLimitReached'), 'onedrive')).toBe('Your OneDrive is full.');
@@ -227,7 +227,7 @@ describe('explainError', () => {
   it('words Google Drive refusals with Google’s reason and advice that fits', () => {
     expect(explainError(new DriveError(403, 'storageQuotaExceeded'), 'gdrive')).toBe('Your Google Drive is full.');
     expect(explainError(new DriveError(403, 'domainPolicy'), 'gdrive')).toBe(
-      'Google Drive refused the request (domainPolicy). A Google Workspace account may not allow apps to keep files in Drive; try a personal Google account, or ask your administrator.',
+      'Google Drive refused the request (domainPolicy). Your copy on this device is safe. A Google Workspace account may not allow apps to keep files in Drive; try a personal Google account, or ask your administrator.',
     );
     expect(explainError(new DriveError(403, ''), 'gdrive')).toContain('Google Drive refused the request (403).');
     expect(explainError(new DriveError(404, 'notFound'), 'gdrive')).toBe(
