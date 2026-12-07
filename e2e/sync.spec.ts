@@ -56,11 +56,16 @@ async function addScene(page: Page, title: string, text: string) {
   await page.getByLabel('Scene title').fill(title);
   await page.getByLabel('Scene text').click();
   await page.keyboard.type(text);
-  await expect(binder(page).getByRole('link', { name: title })).toBeVisible();
+  await expect(sceneLink(page, title)).toBeVisible();
+}
+
+/** A scene's link in the left column; a one-letter title must not match the Pictures link there. */
+function sceneLink(page: Page, title: string) {
+  return binder(page).getByRole('link', { name: title }).filter({ hasNotText: /^Pictures$/ });
 }
 
 async function openScene(page: Page, title: string) {
-  await binder(page).getByRole('link', { name: title }).click();
+  await sceneLink(page, title).click();
   await expect(page.getByLabel('Scene title')).toHaveValue(title);
 }
 
