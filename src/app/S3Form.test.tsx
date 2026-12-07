@@ -562,6 +562,7 @@ describe('a book kept in S3 storage', () => {
     await fillForm(dialog);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Connect' }));
     expect(await screen.findAllByText('Saved to S3 storage', {}, { timeout: 5000 })).not.toHaveLength(0);
+    expect(screen.getByTestId('storage-status')).toHaveTextContent(`Connected to ${FAKE_S3_BUCKET}.`);
     expect(await getS3Connection()).toEqual(CONN);
   });
 

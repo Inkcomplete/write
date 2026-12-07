@@ -455,7 +455,16 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
                           <button
                             type="button"
                             className="btn-primary"
-                            onClick={(e) => void s3.ensure(() => void signInAgain(), e.currentTarget, s3Want(keys))}
+                            onClick={(e) =>
+                              void s3.ensure(
+                                (note) => {
+                                  setConnected(note);
+                                  void signInAgain();
+                                },
+                                e.currentTarget,
+                                s3Want(keys),
+                              )
+                            }
                           >
                             {keys.state === 'none' ? 'Enter the keys' : 'Unlock'}
                           </button>
