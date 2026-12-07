@@ -2,7 +2,7 @@
 import { create } from 'zustand';
 import { getStore } from '../app/store';
 import { InvalidProjectError, UnsupportedVersionError } from '../project/manifest';
-import { bookExt } from '../project/paths';
+import { bookExt, inNoteFolder } from '../project/paths';
 import type { ProviderId } from '../store/projectStore';
 import { DriveError, GDriveProvider, type DuplicateReport } from './gdriveProvider';
 import { GoogleAuth, GoogleAuthRequiredError } from './googleAuth';
@@ -100,7 +100,8 @@ export function dismissDuplicate(refId: string): void {
 
 /**
  * Drive holds two copies of a path and the one not used has other words: keep those words in the
- * trash of the book linked to that folder (a scene file only; project.json holds no writing), then
+ * trash of the book linked to that folder (a scene file only; project.json holds no writing; a file
+ * in notes/ as a loose note, never in the trash), then
  * tell the writer. Answers false while no book on this device is linked to the folder yet (it is
  * being opened), so the provider offers the copies again on its next look.
  */
@@ -114,7 +115,11 @@ async function keepDuplicate(report: DuplicateReport): Promise<boolean> {
       if (binding?.provider === 'gdrive' && (binding.ref as { id?: string }).id === report.project.id) projectId = p.id;
     }
     if (!projectId) return false;
-    for (const text of report.differingTexts) await store.keepTrashCopy(projectId, text, 'duplicate in Google Drive', ext);
+    for (const text of report.differingTexts) {
+      // A file in notes/ is never a scene: its other text becomes a loose note (preflight F5).
+      if (inNoteFolder(report.path)) await store.keepAsLooseNote(projectId, text, report.path);
+      else await store.keepTrashCopy(projectId, text, 'duplicate in Google Drive', ext);
+    }
   }
   reportDuplicate(report.project.id, report.path);
   return true;

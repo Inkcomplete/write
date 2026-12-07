@@ -21,6 +21,7 @@ import { countWords } from '../project/wordCount';
 import { scriptSceneTitle } from '../project/sceneTitle';
 import {
   biblePath,
+  inNoteFolder,
   isBiblePath,
   isManuscriptPath,
   isTrashPath,
@@ -37,7 +38,7 @@ import {
   type SceneExt,
 } from '../project/paths';
 import { newId } from '../project/ids';
-import { serializeNoteFile } from '../notes/noteFile';
+import { parseNoteFile, serializeNoteFile } from '../notes/noteFile';
 import type { NoteEvent } from '../notes/types';
 import { BIBLE_TYPES, LABEL_COLOURS } from '../project/types';
 import type {
@@ -1006,6 +1007,32 @@ export class ProjectStore {
     });
   }
 
+  /**
+   * Keeps `text`, from the notes/ file at `path`, as a new loose note (preflight F5: a Drive
+   * duplicate of a note file). Writes nothing outside notes/; never changes an existing file.
+   */
+  async keepAsLooseNote(projectId: string, text: string, path: string): Promise<void> {
+    const { db } = this;
+    await this.tx('rw', [db.files, db.sceneIndex], () => this.addLooseNote(projectId, text, path));
+  }
+
+  /**
+   * Adds `text` as a new loose note written by the writer (no author), unless it holds no words or a
+   * note event in another file than `except` already has exactly that text (two devices keeping the
+   * same version make one loose note). Runs inside the caller's transaction.
+   */
+  private async addLooseNote(projectId: string, text: string, except: string): Promise<void> {
+    if (text.trim() === '') return;
+    const files = await this.listNoteFiles(projectId);
+    const held = (f: { path: string; text: string }) => {
+      const e = f.path !== except ? parseNoteFile(f.path, f.text) : null;
+      return e?.kind === 'note' && e.text === text;
+    };
+    if (files.some(held)) return;
+    const id = newId();
+    await this.addNoteEvent(projectId, { id, kind: 'note', note: id, target: null, on: '', source: 'writer', at: now(), text });
+  }
+
   async clearConflict(projectId: string, path: string): Promise<void> {
     await this.db.conflicts.delete([projectId, path]);
   }
@@ -1077,6 +1104,8 @@ export class ProjectStore {
    * tombstone targets the conflict's remote revision, and the remote text of a scene, entry or
    * trash copy is kept as a trash entry ("<title> (other device)"); remote and both restore the
    * remote text at its path (appended to the binder root if a scene not in the binder).
+   * A notes/ path (preflight F4) has local and remote only ('both' throws): the side not kept is
+   * added as a new loose note (unless a note already holds exactly that text); no tombstone, no trash.
    */
   async resolveConflict(
     projectId: string,
@@ -1085,11 +1114,21 @@ export class ProjectStore {
     expected: { localText: string; remoteRev: string },
   ): Promise<'resolved' | 'changed'> {
     const { db } = this;
+    const note = inNoteFolder(path);
+    if (note && choice === 'both') throw new Error('A note has only “Keep this device” and “Keep other device”');
     return this.tx('rw', [db.projects, db.files, db.sceneIndex, db.conflicts, db.tombstones], async () => {
       const conflict = await db.conflicts.get([projectId, path]);
       if (!conflict) return 'changed';
       const row = await db.files.get([projectId, path]);
       if (conflict.remoteRev !== expected.remoteRev || (row?.text ?? '') !== expected.localText) return 'changed';
+      if (note) {
+        // Preflight F4: the side not kept becomes a new loose note first; never a tombstone, never a trash file.
+        await this.addLooseNote(projectId, choice === 'remote' ? (row?.text ?? '') : conflict.remoteText, path);
+        if (choice === 'remote') await this.putSynced(projectId, path, conflict.remoteText, conflict.remoteRev, row);
+        else if (row) await db.files.put({ ...row, localRev: row.localRev + 1, remoteRev: conflict.remoteRev, dirty: true });
+        await db.conflicts.delete([projectId, path]);
+        return 'resolved';
+      }
       const trashed = isTrashPath(path);
       const sceneId = sceneIdOf(path);
       // A scene or story bible entry: the side a choice replaces is kept in the trash.

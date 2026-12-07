@@ -102,6 +102,15 @@ export function isNotePath(path: string): boolean {
   return noteIdOf(path) !== null;
 }
 
+/**
+ * Whether the path is in the notes folder, a note event file or not (notes/x.fountain is listed and
+ * synced too). Nothing there is ever a scene, entry or trash file: a conflict or a Drive duplicate
+ * of such a path keeps the other text as a loose note (preflight F4, F5).
+ */
+export function inNoteFolder(path: string): boolean {
+  return path.startsWith(`${NOTE_FOLDER}/`);
+}
+
 /** A file name the app owns in a synced folder; anything else there (.DS_Store, swap and lock files, text notes) is left alone. */
 export function isBookFileName(name: string): boolean {
   return EXT_RE.test(name) && !/^[.~#]/.test(name);

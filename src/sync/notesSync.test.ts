@@ -12,8 +12,14 @@ import type { ProjectRef, StorageProvider } from '../storage/types';
 import { createFakeDirectory } from '../storage/testing/fakeDirectory';
 import { fakeDrive } from '../storage/testing/fakeDrive';
 import { fakeGraph } from '../storage/testing/fakeGraph';
-import { isNotePath, noteIdOf, notePath, scenePath, trashPath } from '../project/paths';
+import { isNotePath, NOTE_FOLDER, noteIdOf, notePath, scenePath, splitBookPath, trashPath } from '../project/paths';
 import { parseNoteFile, serializeNoteFile } from '../notes/noteFile';
+import { foldNotes, type Note } from '../notes/fold';
+import { placeOf } from '../notes/place';
+import type { NoteEvent, NoteTarget } from '../notes/types';
+import type { DuplicateReport } from '../storage/gdriveProvider';
+import { getProvider, setProviders, useStorageNotices } from '../storage/providers';
+import { setStore } from '../app/store';
 import { linkProject, openRemoteProject, syncOnce } from './syncEngine';
 
 /** The folder list of every build before step 5b (BOOK_FOLDERS before this step). */
@@ -376,4 +382,485 @@ describe('the sync engine and note files', () => {
       for (const d of [A, B]) expect((await d.store.syncSnapshot(id)).files.filter((f) => isNotePath(f.path) && f.dirty), `seed ${seed}`).toEqual([]);
     }
   });
+});
+
+// ---- Task 3: notes across devices ----
+
+let tickAt = Date.parse('2026-12-07T09:00:00.000Z');
+/** A later time for each event written, so "the later wins" is not left to the clock. */
+const tick = () => new Date((tickAt += 1000)).toISOString();
+let seq = 0;
+const nid = () => `t3${String(seq++).padStart(10, '0')}`;
+type EventInput = Omit<NoteEvent, 'id' | 'source' | 'at' | 'text'> & Partial<Pick<NoteEvent, 'id' | 'source' | 'at' | 'text'>>;
+const ev = (e: EventInput): NoteEvent => ({ id: nid(), source: 'writer', at: tick(), text: '', ...e });
+/** A new note on a target (loose when null). */
+function newNote(text: string, target: NoteTarget | null = null, at?: string): NoteEvent {
+  const id = nid();
+  return ev({ id, kind: 'note', note: id, target, on: '', text, ...(at ? { at } : {}) });
+}
+async function notesOf(store: ProjectStore, id: string): Promise<Note[]> {
+  const files = await store.listNoteFiles(id);
+  return foldNotes(files.flatMap((f) => parseNoteFile(f.path, f.text) ?? []));
+}
+const noteById = async (store: ProjectStore, id: string, noteId: string) => (await notesOf(store, id)).find((x) => x.id === noteId)!;
+/** Where each note is, as Procrastinote works it out from the book as it is. */
+async function placeOn(store: ProjectStore, id: string, note: Note) {
+  const m = await store.loadManifest(id);
+  const trashed = new Set((await store.filePaths(id)).flatMap((p) => (splitBookPath(p)?.area === 'trash' ? [splitBookPath(p)!.id] : [])));
+  return placeOf(note, { binder: m.binder, index: await store.sceneIndex(id), bible: await store.bibleIndex(id), plotLines: m.plotLines, trashed });
+}
+
+interface Dev {
+  store: ProjectStore;
+  provider: StorageProvider;
+}
+async function syncAll(id: string, ...devices: Dev[]) {
+  for (let i = 0; i < 2; i++) for (const d of devices) expect(await syncOnce(d.store, d.provider, id)).toMatchObject({ outcome: 'ok', conflicts: 0 });
+}
+
+describe('notes across devices', () => {
+  it('notes added on A and B to one scene both arrive on both, with no conflict', async () => {
+    const { A, B, id, s1 } = await twoDevices();
+    const a = newNote('From A', { kind: 'scene', id: s1.id });
+    const b = newNote('From B', { kind: 'scene', id: s1.id });
+    await A.store.addNoteEvent(id, a);
+    await B.store.addNoteEvent(id, b);
+    await syncAll(id, A, B);
+    for (const d of [A, B]) {
+      expect((await notesOf(d.store, id)).map((x) => [x.id, x.text])).toEqual([
+        [a.id, 'From A'],
+        [b.id, 'From B'],
+      ]);
+      expect(await d.store.listConflicts(id)).toEqual([]);
+    }
+  });
+
+  it('replies to one note on both devices both survive; A resolves while B replies → both', async () => {
+    const { A, B, id } = await twoDevices();
+    const n = newNote('Same night?');
+    await A.store.addNoteEvent(id, n);
+    await syncAll(id, A, B);
+    await A.store.addNoteEvent(id, ev({ kind: 'reply', note: n.id, text: 'Yes, A' }));
+    await A.store.addNoteEvent(id, ev({ kind: 'resolve', note: n.id }));
+    await B.store.addNoteEvent(id, ev({ kind: 'reply', note: n.id, text: 'No, B' }));
+    await syncAll(id, A, B);
+    for (const d of [A, B]) {
+      const note = await noteById(d.store, id, n.id);
+      expect(note.replies.map((r) => r.text)).toEqual(['Yes, A', 'No, B']);
+      expect(note.status).toBe('resolved');
+    }
+  });
+
+  it('A resolves while B reopens: the later wins on both; at the same time, the higher id wins', async () => {
+    const { A, B, id } = await twoDevices();
+    const n = newNote('Check the tide tables.');
+    await A.store.addNoteEvent(id, n);
+    await B.store.addNoteEvent(id, ev({ kind: 'resolve', note: n.id }));
+    await syncAll(id, A, B);
+    // Different times: B's reopen is later.
+    await A.store.addNoteEvent(id, ev({ kind: 'resolve', note: n.id }));
+    await B.store.addNoteEvent(id, ev({ kind: 'reopen', note: n.id }));
+    await syncAll(id, A, B);
+    for (const d of [A, B]) expect((await noteById(d.store, id, n.id)).status).toBe('open');
+    // The same time: the event with the higher id wins, on both devices.
+    const at = tick();
+    await A.store.addNoteEvent(id, ev({ id: 'zzzzzzzzzzz1', kind: 'resolve', note: n.id, at }));
+    await B.store.addNoteEvent(id, ev({ id: 'aaaaaaaaaaa1', kind: 'reopen', note: n.id, at }));
+    await syncAll(id, A, B);
+    for (const d of [A, B]) expect((await noteById(d.store, id, n.id)).status).toBe('resolved');
+  });
+
+  it('the same note edited on both shows the same wording and the other in others; an edit naming both empties others', async () => {
+    const { A, B, id } = await twoDevices();
+    const n = newNote('First wording');
+    await A.store.addNoteEvent(id, n);
+    await syncAll(id, A, B);
+    const ea = ev({ kind: 'edit', note: n.id, base: [n.id], text: 'A wording' });
+    const eb = ev({ kind: 'edit', note: n.id, base: [n.id], text: 'B wording' });
+    await A.store.addNoteEvent(id, ea);
+    await B.store.addNoteEvent(id, eb);
+    await syncAll(id, A, B);
+    for (const d of [A, B]) {
+      const note = await noteById(d.store, id, n.id);
+      expect(note.text).toBe('B wording');
+      expect(note.others.map((o) => o.text)).toEqual(['A wording']);
+    }
+    await A.store.addNoteEvent(id, ev({ kind: 'edit', note: n.id, base: [ea.id, eb.id], text: 'Settled wording' }));
+    await syncAll(id, A, B);
+    for (const d of [A, B]) {
+      const note = await noteById(d.store, id, n.id);
+      expect(note.text).toBe('Settled wording');
+      expect(note.others).toEqual([]);
+    }
+  });
+
+  it('A trashes the note while B edits it: trashed on both, B’s edit kept and shown after a restore', async () => {
+    const { A, B, id } = await twoDevices();
+    const n = newNote('Draft idea');
+    await A.store.addNoteEvent(id, n);
+    await syncAll(id, A, B);
+    await A.store.addNoteEvent(id, ev({ kind: 'trash', note: n.id }));
+    await B.store.addNoteEvent(id, ev({ kind: 'edit', note: n.id, base: [n.id], text: 'Better idea' }));
+    await syncAll(id, A, B);
+    for (const d of [A, B]) {
+      const note = await noteById(d.store, id, n.id);
+      expect(note.trashed).toBe(true);
+      expect(note.text).toBe('Better idea');
+    }
+    await A.store.addNoteEvent(id, ev({ kind: 'restore', note: n.id }));
+    await syncAll(id, A, B);
+    for (const d of [A, B]) expect(await noteById(d.store, id, n.id)).toMatchObject({ trashed: false, text: 'Better idea' });
+  });
+
+  it('F14: A moves the note to another scene while B refreshes its anchor later: on A’s target on both', async () => {
+    const { A, B, id, s1 } = await twoDevices();
+    const s2 = await A.store.createScene(id, null, 'Two');
+    const anchor = { quote: 'Words', prefix: '', suffix: '.', start: 0 };
+    const n = newNote('About these words', { kind: 'scene', id: s1.id, anchor });
+    await A.store.addNoteEvent(id, n);
+    await syncAll(id, A, B);
+    await A.store.addNoteEvent(id, ev({ kind: 'attach', note: n.id, target: { kind: 'scene', id: s2.id }, on: 'Two' }));
+    await B.store.addNoteEvent(
+      id,
+      ev({ kind: 'attach', note: n.id, target: { kind: 'scene', id: s1.id, anchor: { ...anchor, start: 1 } }, on: 'One', extra: { refresh: true } }),
+    );
+    await syncAll(id, A, B);
+    for (const d of [A, B]) expect((await noteById(d.store, id, n.id)).target).toEqual({ kind: 'scene', id: s2.id });
+  });
+
+  it('A trashes the note’s scene while B adds a note on it: no longer in the book on A until the scene comes back', async () => {
+    const { A, B, id, s1 } = await twoDevices();
+    const s2 = await A.store.createScene(id, null, 'Two');
+    await A.store.writeScene(id, s2, 'Second.');
+    await syncAll(id, A, B);
+    await A.store.trash(id, s2.id);
+    const n = newNote('Keep this scene?', { kind: 'scene', id: s2.id });
+    await B.store.addNoteEvent(id, n);
+    await syncOnce(B.store, B.provider, id);
+    await syncOnce(A.store, A.provider, id);
+    expect(await placeOn(A.store, id, await noteById(A.store, id, n.id))).toEqual({
+      state: 'trashed',
+      sentence: 'The scene this note was on is in the trash.',
+    });
+    // B edits the scene before it hears of the trashing: the edit wins and the scene comes back.
+    await B.store.writeScene(id, (await B.store.readScene(id, s2.id)).meta, 'Second, rewritten.');
+    await syncAll(id, B, A);
+    for (const d of [A, B]) expect(await placeOn(d.store, id, await noteById(d.store, id, n.id))).toEqual({ state: 'live' });
+    expect(s1.id).not.toBe(s2.id);
+  });
+
+  it('a note file edited by hand in the storage (still a note) is pulled and shown on both', async () => {
+    const { A, B, id, ref, remote } = await twoDevices();
+    const n = newNote('Typed in the app');
+    await A.store.addNoteEvent(id, n);
+    await syncAll(id, A, B);
+    await A.provider.write(ref, notePath(n.id), serializeNoteFile({ ...n, text: 'Typed in a text editor' }), remote().get(notePath(n.id))!.revision);
+    await syncAll(id, A, B);
+    for (const d of [A, B]) expect((await noteById(d.store, id, n.id)).text).toBe('Typed in a text editor');
+  });
+});
+
+/**
+ * Preflight F4: a note file replaced by hand in the storage with text that has no front matter.
+ * Every device that holds the note gets the conflict; each offers only "Keep this device" and
+ * "Keep other device"; the version not kept becomes a new loose note; nothing reaches trash/.
+ */
+async function noteConflictCase(devices: () => Promise<{ A: Dev; B: Dev; id: string; replace: (text: string) => Promise<void>; remoteFiles: () => Promise<Map<string, string>> }>) {
+  const choices = ['local', 'remote'] as const;
+  for (const onA of choices) {
+    for (const onB of choices) {
+      const { A, B, id, replace, remoteFiles } = await devices();
+      const n = newNote('The lighthouse keeper had a brother.');
+      await A.store.addNoteEvent(id, n);
+      await A.store.addNoteEvent(id, ev({ kind: 'reply', note: n.id, text: 'Since when?' }));
+      await syncAll(id, A, B);
+      const noteFile = (await localFiles(A.store, id)).get(notePath(n.id))!;
+      const otherFiles = [...(await localFiles(A.store, id)).keys()].filter((p) => !isNotePath(p)).sort();
+      const junk = 'The lighthouse keeper had a sister.\nEdited in a text editor.';
+      await replace(junk);
+      const label = `A ${onA}, B ${onB}`;
+      for (const d of [A, B]) expect(await syncOnce(d.store, d.provider, id), label).toMatchObject({ conflicts: 1 });
+
+      const [conflictA] = await A.store.listConflicts(id);
+      expect(conflictA, label).toMatchObject({ path: notePath(n.id), localText: noteFile, remoteText: junk });
+      expect(await A.store.resolveConflict(id, conflictA!.path, onA, conflictA!), label).toBe('resolved');
+      await syncOnce(A.store, A.provider, id);
+      await syncOnce(B.store, B.provider, id);
+      for (const c of await B.store.listConflicts(id)) expect(await B.store.resolveConflict(id, c.path, onB, c), label).toBe('resolved');
+      for (let i = 0; i < 3; i++) for (const d of [A, B]) await syncOnce(d.store, d.provider, id);
+
+      const filesA = await localFiles(A.store, id);
+      expect(await localFiles(B.store, id), label).toEqual(filesA);
+      expect(await remoteFiles(), label).toEqual(filesA);
+      for (const d of [A, B]) {
+        expect(await d.store.listConflicts(id), label).toEqual([]);
+        expect((await d.store.syncSnapshot(id)).tombstones, label).toEqual([]);
+        expect((await d.store.syncSnapshot(id)).files.filter((f) => f.dirty), label).toEqual([]);
+      }
+      // Nothing outside notes/ came of it: no trash file, no scene.
+      expect([...filesA.keys()].filter((p) => p.startsWith('trash/')), label).toEqual([]);
+      expect([...filesA.keys()].filter((p) => !isNotePath(p)).sort(), label).toEqual(otherFiles);
+      // Neither version is lost: each is a file's whole text or a note's text, on both devices.
+      for (const d of [A, B]) {
+        const notes = await notesOf(d.store, id);
+        const files = [...(await localFiles(d.store, id)).values()];
+        for (const text of [noteFile, junk]) expect(files.includes(text) || notes.some((x) => x.text === text), `${label}: ${text}`).toBe(true);
+        const loose = notes.filter((x) => x.target === null && x.id !== n.id && (x.text === noteFile || x.text === junk));
+        // Two devices making the same choice make one loose note (dedupe); different choices keep both versions.
+        expect(loose.map((x) => x.text).sort(), label).toEqual(onA === onB ? [onA === 'local' ? junk : noteFile] : [junk, noteFile].sort());
+        expect(loose.every((x) => x.source === 'writer' && x.author === undefined && x.on === '' && x.status === 'open'), label).toBe(true);
+      }
+    }
+  }
+}
+
+describe('F4: a note file replaced by hand with text that has no front matter', () => {
+  it('over the memory storage: either choice on either device keeps both versions, the unkept one as a loose note', async () => {
+    await noteConflictCase(async () => {
+      const { A, B, id, ref, remote } = await twoDevices();
+      return {
+        A,
+        B,
+        id,
+        replace: async (text) => {
+          const path = (await A.store.listNoteFiles(id)).find((f) => parseNoteFile(f.path, f.text)?.kind === 'note')!.path;
+          await A.provider.write(ref, path, text, remote().get(path)!.revision);
+        },
+        remoteFiles: async () => new Map([...remote()].map(([p, f]) => [p, f.text])),
+      };
+    });
+  });
+
+  for (const [name, storage] of storages) {
+    it(`over ${name}: either choice on either device keeps both versions, the unkept one as a loose note`, async () => {
+      await noteConflictCase(async () => {
+        const connect = storage();
+        const A = { store: await newStore(), provider: await connect() };
+        const m = await A.store.createProject('Notes Book', 'novel');
+        const s1 = await A.store.createScene(m.id, null, 'One');
+        await A.store.writeScene(m.id, s1, 'The lighthouse was dark.');
+        const { ref } = await linkProject(A.store, A.provider, m.id);
+        const B = { store: await newStore(), provider: await connect() };
+        await openRemoteProject(B.store, B.provider, ref);
+        return {
+          A,
+          B,
+          id: m.id,
+          replace: async (text) => {
+            // The note itself, not its reply, as another app writes it.
+            const p = await connect();
+            const note = (await A.store.listNoteFiles(m.id)).find((f) => parseNoteFile(f.path, f.text)?.kind === 'note')!.path;
+            await p.write(ref, note, text, (await p.read(ref, note)).revision);
+          },
+          remoteFiles: async () => new Map([...(await remoteState(connect, ref))].map(([p, f]) => [p, f.text])),
+        };
+      });
+    }, 60_000);
+  }
+});
+
+describe('F4: resolving a conflict on a notes/ path in the store', () => {
+  async function bookWithNoteConflict(remoteText = 'Hand typed, no front matter') {
+    const store = await newStore();
+    const m = await store.createProject('Book', 'novel');
+    const n = newNote('Original');
+    await store.addNoteEvent(m.id, n);
+    const path = notePath(n.id);
+    const local = (await localFiles(store, m.id)).get(path)!;
+    await store.recordConflict(m.id, path, remoteText, 'rev-9');
+    return { store, id: m.id, path, local, n };
+  }
+  const expected = (localText: string) => ({ localText, remoteRev: 'rev-9' });
+
+  it('“Keep both” is refused for a note and changes nothing', async () => {
+    const { store, id, path, local } = await bookWithNoteConflict();
+    const before = await localFiles(store, id);
+    await expect(store.resolveConflict(id, path, 'both', expected(local))).rejects.toThrow();
+    expect(await localFiles(store, id)).toEqual(before);
+    expect(await store.listConflicts(id)).toHaveLength(1);
+  });
+
+  it('keep this device: the note file stays, the other text is a new loose note, no tombstone, no trash', async () => {
+    const { store, id, path, local } = await bookWithNoteConflict();
+    expect(await store.resolveConflict(id, path, 'local', expected(local))).toBe('resolved');
+    const files = await localFiles(store, id);
+    expect(files.get(path)).toBe(local);
+    const added = [...files.keys()].filter((p) => isNotePath(p) && p !== path);
+    expect(added).toHaveLength(1);
+    expect(parseNoteFile(added[0]!, files.get(added[0]!)!)).toMatchObject({
+      kind: 'note',
+      target: null,
+      on: '',
+      source: 'writer',
+      text: 'Hand typed, no front matter',
+    });
+    expect(parseNoteFile(added[0]!, files.get(added[0]!)!)!.author).toBeUndefined();
+    expect([...files.keys()].filter((p) => !isNotePath(p))).toEqual(['project.json']);
+    expect((await store.syncSnapshot(id)).tombstones).toEqual([]);
+    expect(await store.listConflicts(id)).toEqual([]);
+  });
+
+  it('keep other device: the unreadable text is kept at the path and this device’s whole file is a loose note', async () => {
+    const { store, id, path, local } = await bookWithNoteConflict();
+    expect(await store.resolveConflict(id, path, 'remote', expected(local))).toBe('resolved');
+    const files = await localFiles(store, id);
+    expect(files.get(path)).toBe('Hand typed, no front matter');
+    const notes = await notesOf(store, id);
+    expect(notes.map((x) => [x.target, x.text])).toEqual([[null, local]]);
+  });
+
+  it('dedupe: no second loose note when a note with exactly that text already exists elsewhere', async () => {
+    const { store, id, path, local } = await bookWithNoteConflict();
+    await store.addNoteEvent(id, newNote('Hand typed, no front matter'));
+    const before = (await store.listNoteFiles(id)).length;
+    await store.resolveConflict(id, path, 'local', expected(local));
+    expect((await store.listNoteFiles(id)).length).toBe(before);
+  });
+
+  it('a conflict on any notes/ file (not an event file name) is kept the same way, never as a scene', async () => {
+    const store = await newStore();
+    const m = await store.createProject('Book', 'novel');
+    const path = 'notes/by-hand.fountain';
+    await store.writeRawFile(m.id, path, '---\ntitle: x\n---\nINT. HOUSE');
+    await store.recordConflict(m.id, path, 'No front matter', 'rev-1');
+    const local = (await localFiles(store, m.id)).get(path)!;
+    expect(await store.resolveConflict(m.id, path, 'remote', { localText: local, remoteRev: 'rev-1' })).toBe('resolved');
+    const files = await localFiles(store, m.id);
+    expect([...files.keys()].filter((p) => p.startsWith('trash/') || p.startsWith('manuscript/'))).toEqual([]);
+    expect((await notesOf(store, m.id)).map((x) => x.text)).toEqual([local]);
+  });
+});
+
+describe('F5: a Google Drive duplicate of a note file', () => {
+  it('keeps the other copy’s text as a loose note (once), never in trash/, and says so with the usual notice', async () => {
+    const drive = fakeDrive();
+    const store = await newStore();
+    setStore(store);
+    setProviders(null);
+    useStorageNotices.setState({ duplicates: {}, seen: [] });
+    type Handler = (r: DuplicateReport) => Promise<boolean | void> | boolean | void;
+    const keepDuplicate = (getProvider('gdrive') as unknown as { options: { onDuplicate: Handler } }).options.onDuplicate;
+    const connect = async () => {
+      const p = new GDriveProvider(drive.auth(), drive.fetch, { sleep: async () => {}, onDuplicate: (r) => keepDuplicate(r) });
+      await p.connect();
+      return p;
+    };
+    try {
+      const A = { store, provider: await connect() };
+      const m = await store.createProject('Dup', 'novel');
+      await store.createScene(m.id, null, 'One');
+      const n = newNote('Only in the first copy.');
+      await store.addNoteEvent(m.id, n);
+      const { ref } = await linkProject(store, A.provider, m.id);
+      const B = { store: await newStore(), provider: await connect() };
+      await openRemoteProject(B.store, B.provider, ref);
+
+      // A newer copy of the same note file appears beside it (another app, or a retried upload).
+      const mine = [...drive.files.values()].find((f) => f.name === `${n.id}.md`)!;
+      const other = serializeNoteFile({ ...n, text: 'Only in the second copy.' });
+      drive.addFile({ name: mine.name, parents: [...mine.parents] }, other);
+      const original = (await localFiles(store, m.id)).get(notePath(n.id))!;
+
+      await syncOnce(A.store, A.provider, m.id);
+      await syncOnce(A.store, A.provider, m.id);
+      await syncAll(m.id, B, A);
+      for (const d of [A, B]) {
+        const files = await localFiles(d.store, m.id);
+        expect([...files.keys()].filter((p) => p.startsWith('trash/'))).toEqual([]);
+        expect(files.get(notePath(n.id))).toBe(other);
+        const notes = await notesOf(d.store, m.id);
+        expect(notes.filter((x) => x.text === original).map((x) => [x.target, x.on, x.source])).toEqual([[null, '', 'writer']]);
+        expect(notes.find((x) => x.id === n.id)!.text).toBe('Only in the second copy.');
+      }
+      expect(useStorageNotices.getState().duplicates[ref.id]).toBe(`Google Drive holds two copies of ${notePath(n.id)}. Inkcomplete uses the newer one.`);
+    } finally {
+      setProviders(null);
+      setStore(null);
+      useStorageNotices.setState({ duplicates: {}, seen: [] });
+    }
+  });
+
+  it('the handler keeps the text as a loose note for a notes/ path, with the same dedupe', async () => {
+    const store = await newStore();
+    setStore(store);
+    setProviders(null);
+    type Handler = (r: DuplicateReport) => Promise<boolean | void> | boolean | void;
+    const keepDuplicate = (getProvider('gdrive') as unknown as { options: { onDuplicate: Handler } }).options.onDuplicate;
+    try {
+      const m = await store.createProject('Dup', 'novel');
+      await store.setBinding(m.id, 'gdrive', { id: 'ref-n', title: 'Dup' });
+      const report = { project: { id: 'ref-n', title: 'Dup' }, path: notePath('abcdefabcdef'), keptId: 'a', ignoredIds: ['b'], differingTexts: ['Words a hand typed.'] };
+      expect(await keepDuplicate(report)).toBe(true);
+      expect(await keepDuplicate(report)).toBe(true);
+      const files = await localFiles(store, m.id);
+      expect([...files.keys()].filter((p) => !isNotePath(p))).toEqual(['project.json']);
+      expect((await notesOf(store, m.id)).map((x) => [x.target, x.text])).toEqual([[null, 'Words a hand typed.']]);
+    } finally {
+      setProviders(null);
+      setStore(null);
+      useStorageNotices.setState({ duplicates: {}, seen: [] });
+    }
+  });
+});
+
+describe('older devices and many notes over Google Drive', () => {
+  it('an older device syncing the same book while A adds notes: A’s notes survive every pass', async () => {
+    const drive = fakeDrive();
+    const connect = async (folders?: readonly string[]) => {
+      const p = new GDriveProvider(drive.auth(), drive.fetch, { sleep: async () => {}, folders });
+      await p.connect();
+      return p;
+    };
+    const A = { store: await newStore(), provider: await connect() };
+    const m = await A.store.createProject('Old and new', 'novel');
+    const s1 = await A.store.createScene(m.id, null, 'One');
+    await A.store.writeScene(m.id, s1, 'Words.');
+    const { ref } = await linkProject(A.store, A.provider, m.id);
+    const Old = { store: await newStore(), provider: await connect(OLD_FOLDERS) };
+    await openRemoteProject(Old.store, Old.provider, ref);
+    const written: NoteEvent[] = [];
+    for (let pass = 0; pass < 5; pass++) {
+      const n = newNote(`Note ${pass}`, { kind: 'scene', id: s1.id });
+      written.push(n);
+      await A.store.addNoteEvent(m.id, n);
+      if (pass % 2) await A.store.addNoteEvent(m.id, ev({ kind: 'reply', note: written[0]!.id, text: `Reply ${pass}` }));
+      await Old.store.writeScene(m.id, (await Old.store.readScene(m.id, s1.id)).meta, `Words from the older device ${pass}.`);
+      expect(await syncOnce(A.store, A.provider, m.id)).toMatchObject({ outcome: 'ok' });
+      expect(await syncOnce(Old.store, Old.provider, m.id)).toMatchObject({ outcome: 'ok' });
+      expect(await syncOnce(A.store, A.provider, m.id)).toMatchObject({ outcome: 'ok' });
+      const remote = await remoteState(connect, ref);
+      const aNotes = only(await localFiles(A.store, m.id), isNotePath);
+      expect(new Map([...only(remote, isNotePath)].map(([p, f]) => [p, f.text]))).toEqual(aNotes);
+      expect((await notesOf(A.store, m.id)).map((x) => x.text)).toEqual(written.map((x) => x.text));
+      expect((await Old.store.filePaths(m.id)).filter(isNotePath)).toEqual([]);
+    }
+  });
+
+  it('F43: a first pass of a book with 2,000 note files completes and pulls them all', async () => {
+    const drive = fakeDrive();
+    const connect = async () => {
+      const p = new GDriveProvider(drive.auth(), drive.fetch, { sleep: async () => {} });
+      await p.connect();
+      return p;
+    };
+    const A = { store: await newStore(), provider: await connect() };
+    const m = await A.store.createProject('Many notes', 'novel');
+    await A.store.createScene(m.id, null, 'One');
+    const { ref } = await linkProject(A.store, A.provider, m.id);
+    const folder = [...drive.files.values()].find((f) => f.name === NOTE_FOLDER && f.mimeType === 'application/vnd.google-apps.folder');
+    const notesFolder = folder ?? (await (async () => {
+      await A.store.addNoteEvent(m.id, newNote('first'));
+      await syncOnce(A.store, A.provider, m.id);
+      return [...drive.files.values()].find((f) => f.name === NOTE_FOLDER)!;
+    })());
+    const before = (await A.store.listNoteFiles(m.id)).length;
+    for (let i = 0; i < 2000 - before; i++) {
+      const n = newNote(`Note ${i}`);
+      drive.addFile({ name: `${n.id}.md`, parents: [notesFolder.id] }, serializeNoteFile(n));
+    }
+    const B = await newStore();
+    await openRemoteProject(B, await connect(), ref);
+    expect((await B.listNoteFiles(m.id)).length).toBe(2000);
+    expect((await notesOf(B, m.id)).length).toBe(2000);
+  }, 120_000);
 });

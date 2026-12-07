@@ -795,6 +795,7 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .conflict-side h3 { font-size: var(--text-md); font-weight: 600; }
 .conflict-text { display: flex; flex-direction: column; gap: 10px; font-family: var(--serif); font-size: var(--text-xl); line-height: 1.6; max-height: 24rem; overflow: auto; }
 .conflict-text.script { font-family: var(--script); font-size: var(--text-md); line-height: 1.5; }
+.conflict-text.plain { font-family: var(--sans); font-size: var(--text-md); line-height: 1.5; }
 .conflict-text p { overflow-wrap: anywhere; white-space: pre-wrap; padding-left: 10px; border-left: 4px solid transparent; }
 /* A changed paragraph has a thick bar and a tint (and a "Changed" label for screen readers), so colour is never the only cue. */
 .conflict-text p.changed { border-left-color: var(--accent); background: var(--accent-soft); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
