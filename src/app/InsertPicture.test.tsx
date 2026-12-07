@@ -190,7 +190,7 @@ describe('Insert picture', () => {
   it('a pasted image file opens the dialog with it', async () => {
     const editor = await openScene();
     act(() => {
-      editor.view.someProp('handlePaste', (f) => f(editor.view, { clipboardData: { files: [file()] } } as unknown as ClipboardEvent, null as never));
+      editor.view.someProp('handlePaste', (f) => f(editor.view, { clipboardData: { files: [file()], getData: () => '' } } as unknown as ClipboardEvent, null as never));
     });
     expect(await screen.findByRole('dialog', { name: 'Insert a picture' })).toBeVisible();
     await waitFor(() => expect(intake).toHaveBeenCalledWith(expect.any(File), 'scene'));

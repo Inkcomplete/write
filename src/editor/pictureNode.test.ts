@@ -249,12 +249,80 @@ describe('what the writer sees', () => {
     const onFile = vi.fn();
     const m = mount('One.', { onFile });
     const file = new File([new Uint8Array([0x89, 0x50])], 'p.png', { type: 'image/png' });
-    const handled = m.editor.view.someProp('handlePaste', (f) => f(m.editor.view, { clipboardData: { files: [file] } } as unknown as ClipboardEvent, null as never));
+    const handled = m.editor.view.someProp('handlePaste', (f) => f(m.editor.view, { clipboardData: { files: [file], getData: () => '' } } as unknown as ClipboardEvent, null as never));
     expect(handled).toBe(true);
     expect(onFile).toHaveBeenCalledWith(file, null);
     const text = new File(['hi'], 'a.txt', { type: 'text/plain' });
-    expect(m.editor.view.someProp('handlePaste', (f) => f(m.editor.view, { clipboardData: { files: [text] } } as unknown as ClipboardEvent, null as never))).toBeFalsy();
+    expect(m.editor.view.someProp('handlePaste', (f) => f(m.editor.view, { clipboardData: { files: [text], getData: () => '' } } as unknown as ClipboardEvent, null as never))).toBeFalsy();
     expect(m.updates).toEqual([]);
+  });
+});
+
+describe('a paste with an image file on the clipboard (final review I1)', () => {
+  /** A paste event as a browser fires it: a clipboard of the given types and files. */
+  function paste(m: ReturnType<typeof mount>, data: Record<string, string>, files: File[]) {
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    const clipboardData = { files, types: [...Object.keys(data), ...(files.length ? ['Files'] : [])], getData: (t: string) => data[t] ?? '' };
+    Object.defineProperty(event, 'clipboardData', { value: clipboardData });
+    m.editor.view.dom.dispatchEvent(event);
+  }
+  const png = () => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'image.png', { type: 'image/png' });
+  let fetches: ReturnType<typeof vi.fn>;
+  afterEach(() => expect(fetches).not.toHaveBeenCalled());
+  const setup = () => {
+    fetches = vi.fn();
+    vi.stubGlobal('fetch', fetches);
+    const onFile = vi.fn();
+    const m = mount('One.', { onFile });
+    m.editor.commands.setTextSelection(5);
+    return { m, onFile };
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('text only: the text is pasted', () => {
+    const { m, onFile } = setup();
+    paste(m, { 'text/plain': ' Two.' }, []);
+    expect(onFile).not.toHaveBeenCalled();
+    expect(m.updates.at(-1)).toBe('One. Two.');
+  });
+
+  it('an image only: the picture goes to the host and nothing is inserted', () => {
+    const { m, onFile } = setup();
+    const file = png();
+    paste(m, {}, [file]);
+    expect(onFile).toHaveBeenCalledWith(file, null);
+    expect(m.updates).toEqual([]);
+  });
+
+  it('an image with only an <img> as HTML (a copied picture): the picture goes to the host, nothing is fetched', () => {
+    const { m, onFile } = setup();
+    const file = png();
+    paste(m, { 'text/html': '<meta charset="utf-8"><img src="https://example.com/x.png" alt="">' }, [file]);
+    expect(onFile).toHaveBeenCalledWith(file, null);
+    expect(m.updates).toEqual([]);
+    expect(m.editor.view.dom.querySelector('img')).toBeNull();
+  });
+
+  it('text and an image (a word processor or spreadsheet): the text is pasted, no picture dialog', () => {
+    const { m, onFile } = setup();
+    paste(m, { 'text/plain': ' Two.' }, [png()]);
+    expect(onFile).not.toHaveBeenCalled();
+    expect(m.updates.at(-1)).toBe('One. Two.');
+  });
+
+  it('HTML text and an image: the text is pasted, no picture dialog, nothing is fetched', () => {
+    const { m, onFile } = setup();
+    paste(m, { 'text/html': '<html><head><style>p{color:red}</style></head><body><p>Two <img src="https://example.com/y.png"> three.</p></body></html>', 'text/plain': 'Two three.' }, [png()]);
+    expect(onFile).not.toHaveBeenCalled();
+    expect(m.updates.at(-1)).toContain('Two');
+    expect(m.editor.view.dom.querySelector('img')).toBeNull();
+  });
+
+  it('HTML text and an image, with no plain text: the text is pasted, no picture dialog', () => {
+    const { m, onFile } = setup();
+    paste(m, { 'text/html': '<p>Two.</p>' }, [png()]);
+    expect(onFile).not.toHaveBeenCalled();
+    expect(m.updates.at(-1)).toContain('Two.');
   });
 });
 

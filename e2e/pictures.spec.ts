@@ -118,6 +118,20 @@ test('Backspace after a picture selects it, the next press removes it, undo brin
   await expect(page.getByLabel('Scene text')).toContainText('Before.After.');
 });
 
+test('words copied with a picture of them (a word processor, a spreadsheet) are pasted as words', async ({ page }) => {
+  await newBookWithScene(page, 'Paste words');
+  await page.getByLabel('Scene text').click();
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.setData('text/html', '<p>Copied from a word processor.</p>');
+    data.setData('text/plain', 'Copied from a word processor.');
+    data.items.add(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'image.png', { type: 'image/png' }));
+    document.querySelector('.ProseMirror')!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect(page.getByLabel('Scene text')).toContainText('Copied from a word processor.');
+  await expect(page.getByRole('dialog', { name: 'Insert a picture' })).toHaveCount(0);
+});
+
 test('a picture pasted from a web page is never fetched and never becomes a picture', async ({ page }) => {
   await newBookWithScene(page, 'Paste');
   const elsewhere: string[] = [];

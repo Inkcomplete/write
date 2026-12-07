@@ -170,7 +170,10 @@ export const Picture = Node.create<PictureOptions>({
         props: {
           handlePaste(_view, event) {
             const file = options.onFile && firstImage(event.clipboardData?.files);
-            if (!file) return false;
+            // Words pasted from a word processor or a spreadsheet often come with a picture of
+            // them: the words are pasted as ever, and the picture is only a picture when the
+            // clipboard holds no words (final review I1).
+            if (!file || hasWords(event.clipboardData)) return false;
             options.onFile!(file, null);
             return true;
           },
@@ -187,6 +190,23 @@ export const Picture = Node.create<PictureOptions>({
     ];
   },
 });
+
+/**
+ * Whether a clipboard holds words worth pasting: plain text, or HTML with text in it. The HTML is
+ * only read as a string (tags, comments, styles and scripts taken out), never parsed into a
+ * document, so nothing in it is ever loaded.
+ */
+function hasWords(data: DataTransfer | null | undefined): boolean {
+  if (!data) return false;
+  if (/\S/.test(data.getData('text/plain'))) return true;
+  const text = data
+    .getData('text/html')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(style|script|title)\b[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;|&#160;|&#xa0;/gi, ' ');
+  return /\S/.test(text);
+}
 
 /** The picture as the writer sees it: the picture itself, or a framed placeholder with its description. */
 class PictureView implements NodeView {
