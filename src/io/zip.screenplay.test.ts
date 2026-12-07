@@ -112,6 +112,13 @@ describe('zip export and import: a screenplay', () => {
     expect(await store.listProjects()).toHaveLength(0);
   });
 
+  it('a stray .fountain without front matter in a novel’s zip is kept as it is (review 1A-M6)', async () => {
+    const store = await fresh();
+    const odd = 'INT. NOWHERE - DAY\n\nNo front matter here.\n';
+    const id = await importZip(store, zipSync({ 'project.json': strToU8(manifestText('novel')), [`manuscript/${ID_B}.fountain`]: strToU8(odd) }));
+    expect((await store.listFiles(id)).find((f) => f.path === `manuscript/${ID_B}.fountain`)!.text).toBe(odd);
+  });
+
   it('a Fountain file in bible/ is kept as it is (the app never writes one)', async () => {
     const store = await fresh();
     const odd = 'No front matter here.\n';

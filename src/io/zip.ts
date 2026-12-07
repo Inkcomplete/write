@@ -1,7 +1,7 @@
 import { unzipSync, zipSync, strToU8 } from 'fflate';
 import type { ProjectStore } from '../store/projectStore';
 import { InvalidProjectError, parseManifest } from '../project/manifest';
-import { parseSceneFile, serializeSceneFile } from '../project/sceneFile';
+import { hasFrontMatter, parseSceneFile, serializeSceneFile } from '../project/sceneFile';
 import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { newId } from '../project/ids';
 import { isBiblePath, isManuscriptPath, scenePath, scenePaths, splitBookPath, type BookPath } from '../project/paths';
@@ -158,11 +158,14 @@ export async function importZip(store: ProjectStore, bytes: Uint8Array): Promise
 
   // Prepare every file before the first write.
   const toWrite: { path: string; text: string }[] = [];
+  const binderScenes = new Set(collectSceneIds(manifest.binder));
   for (const [path, text] of files) {
     if (path === MANIFEST_PATH) continue;
     const { area, id: fileId, ext } = importable(path)!;
-    // A Fountain file in bible/ is not one the app writes: it is kept as it is.
-    if (ext === 'md' || area !== 'bible') {
+    // A Fountain file in bible/ is not one the app writes: it is kept as it is. So is a stray one in
+    // a novel (not in its binder) with no front matter: the novel never shows it (1A review M6).
+    const stray = ext === 'fountain' && manifest.kind !== 'screenplay' && !binderScenes.has(fileId) && !hasFrontMatter(text);
+    if ((ext === 'md' || area !== 'bible') && !stray) {
       try {
         // The file name is the id. A story bible entry (in bible/, or one in the trash) is
         // rewritten as an entry, a scene (.md or .fountain) as a scene.
