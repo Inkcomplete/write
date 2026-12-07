@@ -308,6 +308,25 @@ export function TextNotesHost({
     return [...top, ...placed.map((p) => p.note)];
   }, [open, placements]);
 
+  // A post-it that grows or shrinks (a reply box, the colours, Show all) lays the margin out again
+  // from the post-its' measured heights, so none covers another (final review I1).
+  const [, setResized] = useState(0);
+  const slotIds = ordered.map((n) => n.id).join(' ');
+  useEffect(() => {
+    const box = list.current;
+    if (!beside || !box || typeof ResizeObserver === 'undefined') return;
+    const slots = [...box.querySelectorAll<HTMLElement>('[data-slot]')];
+    let heights = slots.map((slot) => slot.offsetHeight).join(' ');
+    const observer = new ResizeObserver(() => {
+      const now = slots.map((slot) => slot.offsetHeight).join(' ');
+      if (now === heights) return;
+      heights = now;
+      setResized((n) => n + 1);
+    });
+    for (const slot of slots) observer.observe(slot);
+    return () => observer.disconnect();
+  }, [beside, slotIds]);
+
   // Beside the text, each post-it at the height of its words, never overlapping (layoutMargin).
   useLayoutEffect(() => {
     if (!beside) {

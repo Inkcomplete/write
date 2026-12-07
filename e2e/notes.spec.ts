@@ -190,3 +190,41 @@ test('Procrastinote at 390 px: one column, no sideways scroll', async ({ page })
   await expect(page.getByRole('article', { name: 'Loose note' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
+
+test('three notes on neighbouring lines: a reply box on the upper one pushes the others down (final review I1)', async ({ page }) => {
+  await newBook(page, 'Three Lines');
+  const lines = ['The first line of the scene.', 'The second line of the scene.', 'The third line of the scene.'];
+  await sceneWith(page, lines.join('\n'));
+  for (const [i, line] of lines.entries()) {
+    await page.getByLabel('Scene text').locator('p').nth(i).click();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Shift+End');
+    await page.getByRole('button', { name: /^Add a note \((Ctrl\+Alt|Cmd\+Option)\+M\)$/ }).click();
+    await page.getByLabel('Note on the selected words').fill(`Note ${i + 1} about this line.`);
+    await page.getByRole('button', { name: 'Add note', exact: true }).click();
+    await expect(page.getByRole('article', { name: `Note on “${line}”` })).toBeVisible();
+  }
+  const first = page.getByRole('article', { name: `Note on “${lines[0]}”` });
+  await first.click();
+  await page.getByRole('button', { name: `Reply: note on “${lines[0]}”` }).click();
+  await page.getByLabel('Reply', { exact: true }).fill('A reply that needs the buttons.');
+
+  const postIts = page.locator('aside[aria-label="Notes on this scene"] article.postit');
+  await expect(postIts).toHaveCount(3);
+  const overlaps = async () => {
+    const boxes = await postIts.evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => ({ top: r.top, bottom: r.bottom })));
+    return boxes.some((a, i) => boxes.some((b, j) => i < j && a.top < b.bottom && b.top < a.bottom));
+  };
+  await expect.poll(overlaps).toBe(false);
+  await page.screenshot({ path: 'test-results/final-i1-reply-open.png' });
+  // Both buttons are reachable by a pointer: nothing covers them.
+  await first.getByRole('button', { name: 'Cancel' }).click({ trial: true, timeout: 2000 });
+  await first.getByRole('button', { name: 'Reply', exact: true }).click({ timeout: 2000 });
+  await expect(first).toContainText('A reply that needs the buttons.');
+  await expect.poll(overlaps).toBe(false);
+  // The same in the dark theme, with the reply box open again.
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.getByRole('button', { name: `Reply: note on “${lines[0]}”` }).click();
+  await expect.poll(overlaps).toBe(false);
+  await page.screenshot({ path: 'test-results/final-i1-reply-open-dark.png' });
+});
