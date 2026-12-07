@@ -58,6 +58,11 @@ export interface TrashedRow {
   parentId: string | null;
   /** The node before it in that folder; null when it was first or when not known. */
   afterId: string | null;
+  /**
+   * True when this device moved it to the trash itself, so `parentId` and `afterId` say where it
+   * was (both null then: it was the first thing in the book). Absent when it arrived by sync.
+   */
+  placed?: boolean;
   /** A picture's description when it was trashed. */
   description?: string;
   /** Whether the picture was the book's cover. */

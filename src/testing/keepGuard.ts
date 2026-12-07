@@ -13,6 +13,10 @@
 // - a file moved to the trash: deleted while trash/<id> holds its text; a trash copy written over
 //   while another trash file holds its words;
 // - the files of a book that is deleted in the same test;
+// - a trash file this device removes itself (restored from the trash, deleted for good, the trash
+//   emptied: step 8, constraint 4): the deletion leaves a tombstone for its path in the same
+//   transaction, or the file was never synced. A removal that sync applies (another device
+//   removed the file, D6) leaves neither, and must have kept the text first;
 // - a blank body (nothing but white space): never kept, there is nothing to go back to;
 // - notes/, images/ and project.json: not a body.
 import Dexie from 'dexie';
@@ -59,6 +63,7 @@ interface FileRowLike {
   path: string;
   text: string;
   dirty?: boolean;
+  remoteRev?: string | null;
 }
 
 function watchBook(db: Dexie): void {
@@ -86,7 +91,16 @@ function watchBook(db: Dexie): void {
     if (row.path.startsWith('trash/') && trashHolds(mirror, row.projectId, row.path, (t) => bodyOf(t) === body)) return;
     found.push({ db, projectId: row.projectId, path: row.path, what: 'replaced', body });
   });
-  files.hook('deleting', (_key, row) => {
+  /** Per transaction, the paths it left a tombstone for: this device's own deletions, to be carried to the storage. */
+  const tombstoned = new WeakMap<object, Set<string>>();
+  const noteTombstone = (row: { projectId: string; path: string }, trans: object) => {
+    if (!tombstoned.has(trans)) tombstoned.set(trans, new Set());
+    tombstoned.get(trans)!.add(`${row.projectId}/${row.path}`);
+  };
+  const tombstones = db.table<{ projectId: string; path: string }>('tombstones');
+  tombstones.hook('creating', (_key, row, trans) => noteTombstone(row, trans));
+  tombstones.hook('updating', (_mods, _key, row, trans) => noteTombstone(row, trans));
+  files.hook('deleting', (_key, row, trans) => {
     mirror.delete(`${row.projectId}/${row.path}`);
     const item = itemOf(row.path);
     if (item === null) return;
@@ -94,6 +108,8 @@ function watchBook(db: Dexie): void {
     if (body.trim() === '' || kept.get(`${db.name}/${row.projectId}/${item}`)?.has(body)) return;
     // Moved to the trash: trash/<id> holds the file's text (F13).
     if (!row.path.startsWith('trash/') && ['md', 'fountain'].some((ext) => mirror.get(`${row.projectId}/trash/${item}.${ext}`) === row.text)) return;
+    // A trash file this device removes itself (constraint 4): never synced, or its tombstone is in this transaction.
+    if (row.path.startsWith('trash/') && (row.remoteRev == null || tombstoned.get(trans)?.has(`${row.projectId}/${row.path}`))) return;
     found.push({ db, projectId: row.projectId, path: row.path, what: 'deleted', body });
   });
   db.table<{ id: string }>('projects').hook('deleting', (key) => {
@@ -118,6 +134,20 @@ function watchHistory(db: Dexie): void {
     if (!versions) kept.set(key, (versions = new Map()));
     versions.set(body, clock());
     keptById.set(`${device}/${row.id}`, { key, body });
+  });
+  // An item's versions given to another item (text removed elsewhere, restored here as new).
+  texts.hook('updating', (mods, key, row) => {
+    const next = { ...row, ...(mods as Partial<TextRowLike>) };
+    if (next.itemId === row.itemId) return;
+    const id = `${device}/${String(key)}`;
+    const was = keptById.get(id);
+    if (!was) return;
+    const at = kept.get(was.key)?.get(was.body) ?? clock();
+    if (![...keptById].some(([other, v]) => other !== id && v.key === was.key && v.body === was.body)) kept.get(was.key)?.delete(was.body);
+    const to = `${device}/${next.projectId}/${next.itemId}`;
+    if (!kept.has(to)) kept.set(to, new Map());
+    kept.get(to)!.set(was.body, at);
+    keptById.set(id, { key: to, body: was.body });
   });
   texts.hook('deleting', (key) => {
     const id = `${device}/${String(key)}`;

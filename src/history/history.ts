@@ -265,6 +265,19 @@ export class History {
     return [...newest.values()].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
   }
 
+  /**
+   * Gives an item's versions to another item: text removed from the trash on another device and
+   * brought back here as a new scene or entry takes its earlier versions with it, and is no longer
+   * listed as removed (F6).
+   */
+  async moveItem(projectId: string, from: string, to: string): Promise<void> {
+    const { db } = this;
+    await db.transaction('rw', [db.versions, db.texts], async () => {
+      await db.versions.where('[projectId+itemId]').equals([projectId, from]).modify({ itemId: to });
+      await db.texts.where('[projectId+itemId]').equals([projectId, from]).modify({ itemId: to });
+    });
+  }
+
   /** Every row of a deleted book, in every table. */
   async deleteBook(projectId: string): Promise<void> {
     const { db } = this;

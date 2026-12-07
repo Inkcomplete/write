@@ -271,6 +271,7 @@ describe('ProjectStore sync support', () => {
       dirty: true,
       baseText: null,
       pushing: null,
+      at: expect.any(Number),
     });
     expect(snap.files.map((f) => f.path).sort()).toEqual(['project.json', path].sort());
   });
@@ -1593,6 +1594,7 @@ describe('ProjectStore notes (step 5b)', () => {
       dirty: true,
       baseText: null,
       pushing: null,
+      at: expect.any(Number),
     });
     expect(await store.db.sceneIndex.where('projectId').equals(m.id).count()).toBe(0);
   });
