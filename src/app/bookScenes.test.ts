@@ -3,6 +3,7 @@ import { addScene, freshStore } from './testing';
 import { loadBookScenes } from './bookScenes';
 import { scheduleSave, resetAutosave } from './autosave';
 import { buildManuscript, plainText } from '../export/manuscript';
+import { buildDocx } from '../export/docx';
 import { NotFoundError, type ProjectStore } from '../store/projectStore';
 import { requestSync } from '../sync/syncScheduler';
 
@@ -78,8 +79,8 @@ describe('loadBookScenes', () => {
     await store.syncSnapshot(pid);
     const before = await dump(store);
     const loaded = await loadBookScenes(pid);
-    buildManuscript(loaded, { sceneTitles: true, author: 'A. Writer' });
-    buildManuscript(loaded, { sceneTitles: false, chapterId: loaded.manifest.binder[0]!.id });
+    buildDocx(buildManuscript(loaded, { sceneTitles: true, author: 'A. Writer' }), { paper: 'a4', title: loaded.manifest.title, author: 'A. Writer' });
+    buildDocx(buildManuscript(loaded, { sceneTitles: false, chapterId: loaded.manifest.binder[0]!.id }), { paper: 'letter', title: 'x' });
     expect(await dump(store)).toBe(before);
     expect(requestSync).not.toHaveBeenCalled();
   });
