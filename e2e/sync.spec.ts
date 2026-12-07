@@ -195,6 +195,15 @@ test('typing on A shows up on B after B regains focus', async ({ google }) => {
   await regainFocus(b.page);
   await expect(b.page.getByLabel('Scene text')).toHaveText('First line. Second line.');
   await expect(status(b.page)).toHaveText(SAVED);
+
+  // The pulled text is where undo starts: Ctrl+Z on B, in the text or in the scene title, never
+  // takes it back to what B had before.
+  await b.page.getByLabel('Scene text').click();
+  for (let i = 0; i < 3; i++) await b.page.keyboard.press('Control+z');
+  await expect(b.page.getByLabel('Scene text')).toHaveText('First line. Second line.');
+  await b.page.getByLabel('Scene title').click();
+  for (let i = 0; i < 3; i++) await b.page.keyboard.press('Control+z');
+  await expect(b.page.getByLabel('Scene text')).toHaveText('First line. Second line.');
 });
 
 test('both offline, same scene edited, both back online: B shows "Needs your attention", Keep both leaves two scenes on both devices', async ({

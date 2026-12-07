@@ -159,6 +159,7 @@ These need your own Claude key, two real devices, real Google Drive, OneDrive an
 - [ ] **The post-it colours on your own screen.** Look at a yellow, green, blue and pink note in light and in dark. **Should happen:** the text is easy to read on each, and the four colours are told apart.
 - [ ] **A scene added right after Add chapter.** In a new book, choose **Add chapter**, then at once **Add scene**. **Should happen:** look where the scene lands. Today it goes to the top level, not into the new chapter, unless you choose the chapter row first; this is older behaviour, not part of notes, and it is not known whether writers expect otherwise.
 - [ ] **Two devices with clocks that disagree.** On a second computer, set the clock a few minutes ahead. Resolve a note there, let it sync, then choose **Reopen** on the first computer. **Should happen:** the note reopens at once, on both, after they sync. This was checked only with a test clock.
+- [ ] **Undo in a field never touches the text, in Safari and Firefox.** In a scene, type a sentence, click into the empty **Scene title** and press **Ctrl+Z** (⌘Z) three times, then **Ctrl+Shift+Z** (⌘⇧Z); do the same in **Synopsis** and in a note box. Then click in the text and press **Ctrl+Z**. **Should happen:** in the fields the text never changes; in the text, undo takes back your typing and stops at the text as it was when the scene opened. Only Chrome’s engine could be checked automatically.
 
 ## Appendix: details written from memory (developer detail)
 

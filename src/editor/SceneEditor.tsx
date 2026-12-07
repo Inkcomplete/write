@@ -13,6 +13,7 @@ import { FixAsYouType } from './fixPlugin';
 import { Continue, type ContextLoader } from './continuePlugin';
 import { Notes, type NotesOptions } from './notesPlugin';
 import { NoteMarks, type NoteMarksOptions } from './noteMarksPlugin';
+import { FocusedUndo } from './focusedUndo';
 import { getContinueActions, useSceneAssist } from '../assistant/assistantStore';
 
 /**
@@ -47,6 +48,7 @@ function buildExtensions(assistant: EditorAssistant | undefined, noteMarks: Note
     Bold,
     Italic,
     History,
+    FocusedUndo,
     Placeholder.configure({ placeholder: 'Start writing…' }),
     LineBreaks,
   ];

@@ -15,6 +15,7 @@ import { FixAsYouType } from './fixPlugin';
 import { Continue, continueShown } from './continuePlugin';
 import { Notes } from './notesPlugin';
 import { NoteMarks, WORDS_KEPT_META, type NoteMarksOptions } from './noteMarksPlugin';
+import { FocusedUndo } from './focusedUndo';
 import {
   blankLineTransaction,
   caretLineType,
@@ -319,6 +320,7 @@ export default function ScriptEditor({
     Line,
     Text,
     History,
+    FocusedUndo,
     Placeholder.configure({ placeholder: 'Start writing…' }),
     ScriptKeys.configure({ emptyType }),
     ...assistantExtensions(assistant),
