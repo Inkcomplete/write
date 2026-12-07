@@ -392,6 +392,9 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
 
   return (
     <main className="storage" aria-labelledby="storage-title">
+      <a href={bookHref(projectId)} className="back-to-book">
+        Back to the book
+      </a>
       <h1 id="storage-title" ref={heading} tabIndex={-1}>
         Where this book is kept
       </h1>

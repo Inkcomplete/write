@@ -2,7 +2,7 @@ import { ExportMenu, ImportFountain, ImportManuscript } from './ImportExport';
 import BrandMark from './BrandMark';
 import SyncStatus from './SyncStatus';
 import ViewTabs from './ViewTabs';
-import { settingsHref, storageHref, type BookView } from './router';
+import { bookHref, settingsHref, storageHref, type BookView } from './router';
 import type { ProjectKind } from '../project/types';
 
 export default function TopBar({
@@ -23,7 +23,8 @@ export default function TopBar({
         All books
       </a>
       <h1 className="topbar-title" title={title}>
-        {title}
+        {/* On a screen of its own (storage, conflicts) the title leads back to the book. */}
+        {view ? title : <a href={bookHref(projectId)}>{title}</a>}
       </h1>
       {view && <ViewTabs projectId={projectId} view={view} kind={kind} />}
       <div className="topbar-actions">

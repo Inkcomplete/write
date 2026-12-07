@@ -84,6 +84,19 @@ describe('storage routes', () => {
 });
 
 describe('book storage screen', () => {
+  it('leads back to the book: a "Back to the book" link above the heading, and the book title in the header', async () => {
+    openApp(`#/p/${pid}/storage`);
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Where this book is kept' });
+    const back = screen.getByRole('link', { name: 'Back to the book' });
+    expect(back).toHaveAttribute('href', bookHref(pid));
+    expect(back.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const header = screen.getByRole('banner');
+    const title = within(header).getByRole('heading', { level: 1 });
+    expect(within(title).getByRole('link')).toHaveAttribute('href', bookHref(pid));
+    await userEvent.click(back);
+    expect(await screen.findByRole('navigation', { name: 'Binder' })).toBeVisible();
+  });
+
   it('book storage screen offers "Google Drive", "A folder on this computer" and "This device only"', async () => {
     openApp(`#/p/${pid}/storage`);
     const heading = await screen.findByRole('heading', { level: 1, name: 'Where this book is kept' });

@@ -159,7 +159,7 @@ You can also keep a book in a folder on your computer, in your Google Drive, in 
 
 ## 9. Keep a book in your own storage
 
-Inside a book, choose **Storage** in the top bar. The screen is called **Where this book is kept**. It lists five places:
+Inside a book, choose **Storage** in the top bar. The screen is called **Where this book is kept**. To go back to writing, choose **Back to the book** above the heading, or the book's title in the top bar. It lists five places:
 
 - **Google Drive.** "Inkcomplete can only see the files it creates in your Drive, not your other files."
 - **OneDrive.** "Inkcomplete can only see its own folder in your OneDrive (Apps / Inkcomplete), not your other files."
