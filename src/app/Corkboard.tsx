@@ -194,7 +194,7 @@ export default function Corkboard({
           Add scene
         </button>
       </div>
-      <p className="cork-hint">Drag a card to move its scene in the manuscript.</p>
+      <p className="cork-hint">Drag a card to move its scene in the {sceneRows === undefined ? 'manuscript' : 'script'}.</p>
       <p role="status" aria-label="Corkboard changes" className="sr-only">
         {announcement}
       </p>

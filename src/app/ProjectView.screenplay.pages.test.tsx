@@ -81,6 +81,12 @@ describe('screenplay page counts', () => {
     expect(cards.map((c) => c.querySelector('.cork-meta')!.textContent)).toEqual(['1 page', 'under 1 page']);
     expect(group.textContent).not.toMatch(/word/);
   });
+
+  it('the corkboard’s hint speaks of the script, not the manuscript', async () => {
+    const { pid } = await screenplay();
+    openApp(`#/p/${pid}/corkboard`);
+    expect(await screen.findByText('Drag a card to move its scene in the script.')).toBeVisible();
+  });
 });
 
 describe('a novel’s counts are unchanged', () => {
