@@ -146,10 +146,10 @@ describe('the Pictures page', () => {
     await user.upload(page().getByLabelText('Add pictures'), [new File([JPEG()], 'a.jpg', { type: 'image/jpeg' }), new File([JPEG()], 'b.jpg', { type: 'image/jpeg' })]);
     await waitFor(async () => expect(await store.listPictures(pid)).toHaveLength(3));
     expect(intake).toHaveBeenCalledWith(expect.any(File), 'scene');
-    expect(requestSync).toHaveBeenCalledWith('edit');
+    await waitFor(() => expect(requestSync).toHaveBeenCalledWith('edit'));
     expect(await page().findByText(/^3 pictures · /)).toBeVisible();
     // Added here, they have no description yet: shown as needing one, and named so.
-    expect(await page().findAllByText('Needs a description')).toHaveLength(2);
+    await waitFor(() => expect(page().getAllByText('Needs a description')).toHaveLength(2));
   });
 
   it('at 150 MB says so, and does not promise that Move to trash makes room', async () => {

@@ -1,6 +1,7 @@
 // The light or dark theme (owner, step 7): kept on this device only, applied before the first paint.
 import { afterEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { THEME_KEY, applyTheme, chosenTheme, setTheme } from './theme';
 
 afterEach(() => {
@@ -8,8 +9,8 @@ afterEach(() => {
   delete document.documentElement.dataset.theme;
 });
 
-const css = readFileSync(new URL('./app.css', import.meta.url), 'utf8');
-const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+const css = readFileSync(join(__dirname, 'app.css'), 'utf8');
+const html = readFileSync(join(__dirname, '..', '..', 'index.html'), 'utf8');
 
 describe('the theme', () => {
   it('is “Same as this device” until chosen: no attribute, nothing stored (today’s behaviour)', () => {

@@ -107,9 +107,12 @@ describe('Insert picture', () => {
     await user.click(dialog().getByRole('button', { name: 'Insert' }));
     await user.click(dialog().getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).toBeNull();
+    const withdrawn = vi.spyOn(store, 'withdrawPicture');
     go();
     await waitFor(() => expect(added).toHaveBeenCalled());
-    await waitFor(async () => expect(await store.listPictures(pid)).toEqual([]));
+    await waitFor(() => expect(withdrawn).toHaveBeenCalled());
+    await withdrawn.mock.results[0]!.value;
+    expect(await store.listPictures(pid)).toEqual([]);
     expect(await store.pictureFiles(pid)).toEqual([]);
     expect(await savedBody()).toBe('The lamp was dark.');
     expect(document.querySelector('figure.picture')).toBeNull();
