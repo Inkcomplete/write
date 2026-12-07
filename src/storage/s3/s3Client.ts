@@ -12,7 +12,10 @@
 // - 5xx (not 501) and 429 are retried three times with backoff, then OfflineError. A conditional
 //   PUT that did land the first time answers 412 on a retry: that is a ConflictError on purpose,
 //   and the sync engine's lost-answer path takes it from there. No retry on other 4xx;
-// - a listing follows every continuation token; a page that fails fails the whole listing;
+// - a listing follows every continuation token; a page that fails, or whose body cannot be trusted
+//   to be whole (parseListingPage), fails the whole listing;
+// - refused before anything is sent: a bucket name outside S3's rules, a key the URL parser would
+//   read as another place, plain http to anything but this computer (review M3-a, M3-b);
 // - errors carry no body, URL, header, key id or signature: S3Error has a plain sentence, the
 //   status and the storage's error code only. Nothing is logged here.
 import { signRequest, uriEncode } from './sigv4';
@@ -78,6 +81,10 @@ export const S3_TEXT = {
   offline: 'You seem to be offline. Try again when you are back online.',
   noConditionalPut:
     'This storage cannot refuse a save when the file has changed on another device, so Inkcomplete cannot keep your text safe there. It was not connected.',
+  etagUnsteady: 'This storage does not keep a steady version mark on files, so Inkcomplete cannot sync with it safely.',
+  badBucket: 'The bucket name can only hold lower-case letters, digits, hyphens and dots, 3 to 63 characters.',
+  badKey: 'That file name cannot be used in the storage.',
+  httpsOnly: 'The address must start with https://.',
 } as const;
 
 const KEY_CODES = ['InvalidAccessKeyId', 'SignatureDoesNotMatch', 'InvalidToken', 'ExpiredToken'];
@@ -90,6 +97,10 @@ function sentenceFor(status: number, code: string): string {
   if (code === 'NoSuchBucket') return S3_TEXT.noBucket;
   if (ELSEWHERE_CODES.includes(code) || (status >= 300 && status < 400)) return S3_TEXT.elsewhere;
   if (code === 'EtagHidden') return S3_TEXT.etagHidden;
+  // Refused here, before anything is sent (review M3-a, M3-b).
+  if (code === 'InvalidBucketName') return S3_TEXT.badBucket;
+  if (code === 'InvalidKey') return S3_TEXT.badKey;
+  if (code === 'InsecureAddress') return S3_TEXT.httpsOnly;
   return S3_TEXT.refused;
 }
 
@@ -115,6 +126,8 @@ export function explainConnectFailure(error: unknown, online: boolean): string {
 export function probeRefusal(result: ProbeResult): string | null {
   if (!result.etagReadable) return S3_TEXT.etagHidden;
   if (!result.conditionalPut) return S3_TEXT.noConditionalPut;
+  // Ruling (progress.md): a revision that is not steady cannot be trusted to tell a change.
+  if (!result.etagStable) return S3_TEXT.etagUnsteady;
   return null;
 }
 
@@ -152,12 +165,88 @@ interface Answer {
   body: Uint8Array;
 }
 
+/** S3's bucket naming rules: lower-case letters, digits, hyphens and dots, 3 to 63 characters, a letter or digit at each end. */
+const BUCKET_RE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
+/** Plain http is allowed only for a storage on this computer. */
+const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
+
+/**
+ * A key (or listing prefix) the URL parser would read as another place: a `.` or `..` segment, a
+ * leading `/`, or a control character (NUL included). A trailing `/` is allowed (a prefix).
+ */
+function unsafeKey(key: string): boolean {
+  if (key.startsWith('/') || /[\u0000-\u001f\u007f]/.test(key)) return true;
+  return key.split('/').some((segment) => segment === '.' || segment === '..');
+}
+
+/**
+ * One page of a ListObjectsV2 answer, or null when it cannot be trusted to be whole: not XML,
+ * a `parsererror` anywhere in it (Chrome keeps the root of a cut-short body and puts one inside;
+ * review I1), a `Contents` without `Key` or `ETag`, a `CommonPrefixes` without `Prefix`, a
+ * `KeyCount` that disagrees with what is listed, truncated without a token, or a key that is not
+ * valid URL encoding. Keys and prefixes are decoded; ETags are bare.
+ *
+ * Self-contained on purpose (no outside names), so an e2e test can run it in a real browser.
+ */
+export function parseListingPage(xml: string): {
+  objects: { key: string; etag: string; modified: string }[];
+  folders: string[];
+  token: string | null;
+} | null {
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  const root = doc.documentElement;
+  if (!root || root.localName !== 'ListBucketResult') return null;
+  if (doc.getElementsByTagName('parsererror').length > 0) return null;
+  for (const el of Array.from(root.getElementsByTagName('*'))) if (el.localName === 'parsererror') return null;
+  const textOf = (parent: Element, name: string): string | null => {
+    for (const child of Array.from(parent.children)) if (child.localName === name) return child.textContent ?? '';
+    return null;
+  };
+  const encoded = textOf(root, 'EncodingType') === 'url';
+  const objects: { key: string; etag: string; modified: string }[] = [];
+  const folders: string[] = [];
+  try {
+    const name = (s: string) => (encoded ? decodeURIComponent(s.replace(/\+/g, ' ')) : s);
+    for (const el of Array.from(root.children)) {
+      if (el.localName === 'Contents') {
+        const key = textOf(el, 'Key');
+        const etag = textOf(el, 'ETag');
+        if (key === null || etag === null) return null;
+        const t = etag.trim();
+        const modified = Date.parse(textOf(el, 'LastModified') ?? '');
+        objects.push({
+          key: name(key),
+          etag: t.length >= 2 && t.startsWith('"') && t.endsWith('"') ? t.slice(1, -1) : t,
+          modified: Number.isNaN(modified) ? '' : new Date(modified).toISOString(),
+        });
+      } else if (el.localName === 'CommonPrefixes') {
+        const prefix = textOf(el, 'Prefix');
+        if (prefix === null) return null;
+        folders.push(name(prefix));
+      }
+    }
+  } catch {
+    return null; // a key that is not valid URL encoding (review M3-e)
+  }
+  const count = textOf(root, 'KeyCount');
+  // KeyCount counts the common prefixes too.
+  if (count !== null && Number(count) !== objects.length + folders.length) return null;
+  const truncated = textOf(root, 'IsTruncated') === 'true';
+  const token = truncated ? textOf(root, 'NextContinuationToken') : null;
+  if (truncated && !token) return null;
+  return { objects, folders, token };
+}
+
 export function createS3Client(options: S3ClientOptions): S3Client {
   const { config } = options;
   const endpoint = new URL(config.endpoint);
   if ((endpoint.protocol !== 'https:' && endpoint.protocol !== 'http:') || endpoint.pathname.replace(/\/+$/, '') !== '' || endpoint.search) {
     throw new TypeError('The S3 endpoint must be an address without a path.');
   }
+  // Checked here too, not only by the form: nothing is ever sent elsewhere or in clear (review M3-a, M3-b).
+  if (endpoint.protocol === 'http:' && !LOOPBACK.includes(endpoint.hostname)) throw new S3Error(0, 'InsecureAddress');
+  if (!BUCKET_RE.test(config.bucket)) throw new S3Error(0, 'InvalidBucketName');
+  const expectedHost = config.pathStyle ? endpoint.host : `${config.bucket}.${endpoint.host}`;
   const fetchImpl = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const sleep = options.sleep ?? defaultSleep;
@@ -165,12 +254,15 @@ export function createS3Client(options: S3ClientOptions): S3Client {
 
   /** The URL of `key` ('' for the bucket), with `query` pairs encoded the way the signature does. */
   function urlOf(key: string, query: [string, string][] = []): URL {
+    if (unsafeKey(key)) throw new S3Error(0, 'InvalidKey');
     const path = key === '' ? '' : `/${uriEncode(key, true)}`;
     const base = config.pathStyle
       ? `${endpoint.protocol}//${endpoint.host}/${uriEncode(config.bucket, false)}${path}`
       : `${endpoint.protocol}//${config.bucket}.${endpoint.host}${path || '/'}`;
     const search = query.map(([n, v]) => `${uriEncode(n, false)}=${uriEncode(v, false)}`).join('&');
-    return new URL(search ? `${base}?${search}` : base);
+    const url = new URL(search ? `${base}?${search}` : base);
+    if (url.host !== expectedHost) throw new S3Error(0, 'InvalidKey');
+    return url;
   }
 
   async function once(method: string, url: URL, headers: Record<string, string>, body: Uint8Array): Promise<Answer> {
@@ -281,11 +373,6 @@ export function createS3Client(options: S3ClientOptions): S3Client {
     }
   }
 
-  function textOf(parent: Element, name: string): string | null {
-    for (const child of Array.from(parent.children)) if (child.localName === name) return child.textContent ?? '';
-    return null;
-  }
-
   async function list(prefix: string, delimiter?: '/') {
     const objects: S3Object[] = [];
     const folders: string[] = [];
@@ -299,26 +386,13 @@ export function createS3Client(options: S3ClientOptions): S3Client {
       ];
       if (delimiter) query.push(['delimiter', delimiter]);
       if (token !== null) query.push(['continuation-token', token]);
+      if (unsafeKey(prefix)) throw new S3Error(0, 'InvalidKey');
       const answer = await send('GET', urlOf('', query));
-      const doc = new DOMParser().parseFromString(new TextDecoder().decode(answer.body), 'application/xml');
-      const root = doc.documentElement;
-      if (!root || root.localName !== 'ListBucketResult') throw new OfflineError('The storage sent a listing that could not be read.');
-      const encoded = textOf(root, 'EncodingType') === 'url';
-      const name = (s: string) => (encoded ? decodeURIComponent(s.replace(/\+/g, ' ')) : s);
-      for (const el of Array.from(root.children)) {
-        if (el.localName === 'Contents') {
-          objects.push({
-            key: name(textOf(el, 'Key') ?? ''),
-            etag: bareEtag(textOf(el, 'ETag') ?? ''),
-            modified: isoOf(textOf(el, 'LastModified')),
-          });
-        } else if (el.localName === 'CommonPrefixes') {
-          folders.push(name(textOf(el, 'Prefix') ?? ''));
-        }
-      }
-      const truncated = textOf(root, 'IsTruncated') === 'true';
-      token = truncated ? textOf(root, 'NextContinuationToken') : null;
-      if (truncated && !token) throw new OfflineError('The storage sent a listing that could not be read.');
+      const page = parseListingPage(new TextDecoder().decode(answer.body));
+      if (!page) throw new OfflineError('The storage sent a listing that could not be read.');
+      objects.push(...page.objects);
+      folders.push(...page.folders);
+      token = page.token;
     } while (token !== null);
     return { objects, folders };
   }

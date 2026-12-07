@@ -5,6 +5,7 @@ import {
   bareEtag,
   createS3Client,
   explainConnectFailure,
+  parseListingPage,
   probeRefusal,
   type S3ClientOptions,
   type S3Config,
@@ -178,6 +179,102 @@ describe('list', () => {
     for (const key of keys) await client.put(key, 'x', { ifNoneMatch: true });
     const { objects } = await client.list('my books/');
     expect(objects.map((o) => o.key).sort()).toEqual([...keys].sort());
+  });
+});
+
+
+/** A listing body, as Amazon orders it (IsTruncated before Contents). */
+function listingXml(parts: { contents?: string[]; extra?: string; truncated?: boolean; keyCount?: number } = {}): string {
+  const contents = parts.contents ?? ['a.md', 'b.md', 'c.md'].map((k) => `<Contents><Key>p%2F${k}</Key><LastModified>2026-12-07T10:00:00.000Z</LastModified><ETag>&quot;e-${k}&quot;</ETag><Size>1</Size></Contents>`);
+  return (
+    '<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">' +
+    `<Name>b</Name><Prefix>p%2F</Prefix>${parts.keyCount === undefined ? '' : `<KeyCount>${parts.keyCount}</KeyCount>`}<MaxKeys>1000</MaxKeys><EncodingType>url</EncodingType>` +
+    `<IsTruncated>${parts.truncated ?? false}</IsTruncated>${contents.join('')}${parts.extra ?? ''}</ListBucketResult>`
+  );
+}
+
+/** A client whose every listing answer is `body`. */
+function listingClient(body: string) {
+  const fake = createFakeS3();
+  return createS3Client({
+    config: CONFIG,
+    keys: async () => FAKE_S3_KEYS,
+    sleep: async () => undefined,
+    fetch: (async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes('list-type=2') ? new Response(body, { status: 200, headers: { 'content-type': 'application/xml' } }) : fake.fetch(input, init)) as typeof fetch,
+  });
+}
+
+describe('a listing that cannot be trusted is refused, never taken as complete (review I1, M3-e)', () => {
+  it('a whole listing reads', async () => {
+    expect(parseListingPage(listingXml({ keyCount: 3 }))?.objects.map((o) => o.key)).toEqual(['p/a.md', 'p/b.md', 'p/c.md']);
+    expect((await listingClient(listingXml()).list('p/')).objects).toHaveLength(3);
+  });
+
+  // Chrome's DOMParser keeps the ListBucketResult root of a cut-short body and puts a <parsererror>
+  // inside it (jsdom gives a parsererror root instead). This document is shaped as Chrome's is.
+  const chromeShaped = listingXml({
+    contents: ['a.md', 'b.md'].map((k) => `<Contents><Key>p%2F${k}</Key><LastModified>2026-12-07T10:00:00.000Z</LastModified><ETag>&quot;e&quot;</ETag></Contents>`),
+    extra: '<parsererror xmlns="http://www.w3.org/1999/xhtml"><h3>This page contains the following errors:</h3><div>error on line 1 at column 900: Premature end of data</div></parsererror>',
+  });
+
+  it.each([
+    ['a parsererror inside the listing (Chrome’s shape of a cut-short body)', chromeShaped],
+    ['a parsererror deeper down', listingXml({ extra: '<Contents><Key>p%2Fd.md</Key><ETag>&quot;e&quot;</ETag><parsererror/></Contents>' })],
+    ['a body cut short (jsdom’s shape: a parsererror root)', listingXml().slice(0, 600)],
+    ['a Contents without its Key', listingXml({ extra: '<Contents><ETag>&quot;e&quot;</ETag></Contents>' })],
+    ['a Contents without its ETag', listingXml({ extra: '<Contents><Key>p%2Fd.md</Key></Contents>' })],
+    ['common prefixes without a Prefix', listingXml({ extra: '<CommonPrefixes></CommonPrefixes>' })],
+    ['truncated without a continuation token', listingXml({ truncated: true })],
+    ['a KeyCount that disagrees with what is listed', listingXml({ keyCount: 4 })],
+    ['a key that is not valid URL encoding', listingXml({ extra: '<Contents><Key>p%2F%ZZ.md</Key><ETag>&quot;e&quot;</ETag></Contents>' })],
+  ])('%s', async (_label, body) => {
+    expect(parseListingPage(body)).toBeNull();
+    await expect(listingClient(body).list('p/')).rejects.toBeInstanceOf(OfflineError);
+  });
+});
+
+describe('what the client will not send (review M3-a, M3-b)', () => {
+  it.each(['evil.example#', 'evil.example/', 'evil.example?', 'me@evil.example', 'host:9000', 'my bucket', 'Upper', 'ab', 'a'.repeat(64), '-start', 'end-', ''])(
+    'a bucket name S3 would not accept (%j): S3Error, nothing sent, whatever the address style',
+    async (bucket) => {
+      for (const pathStyle of [true, false]) {
+        const fetchSpy = vi.fn();
+        const make = () => createS3Client({ config: { ...CONFIG, bucket, pathStyle }, keys: async () => FAKE_S3_KEYS, fetch: fetchSpy as unknown as typeof fetch });
+        expect(make).toThrow(S3Error);
+        expect(make).toThrow('The bucket name can only hold lower-case letters, digits, hyphens and dots, 3 to 63 characters.');
+        expect(fetchSpy).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it('dotted bucket names are fine', () => {
+    expect(() => setup({ bucket: 'my.books-2026' }, { config: { bucket: 'my.books-2026' } })).not.toThrow();
+  });
+
+  it.each(['../x.md', 'a/../b.md', 'a/./b.md', '.', '..', 'a/..', '/a.md', 'a\u0000b.md', 'a\nb.md', 'a\u007fb.md'])('a key with a dot segment, a leading slash or a control character (%j): S3Error, nothing sent', async (key) => {
+    const { fake, client } = setup();
+    for (const call of [
+      () => client.put(key, 'x', { ifNoneMatch: true }),
+      () => client.get(key),
+      () => client.head(key),
+      () => client.del(key, 'e'),
+      () => client.list(key),
+    ]) {
+      await expect(call()).rejects.toMatchObject({ name: 'S3Error', message: 'That file name cannot be used in the storage.' });
+    }
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it('plain http only for this computer (localhost, 127.0.0.1, [::1]); any other address must use https', async () => {
+    for (const endpoint of ['http://s3.example.com', 'http://192.168.1.20:9000', 'http://localhost.example.com']) {
+      const make = () => createS3Client({ config: { ...CONFIG, endpoint }, keys: async () => FAKE_S3_KEYS });
+      expect(make).toThrow(S3Error);
+      expect(make).toThrow('The address must start with https://.');
+    }
+    for (const endpoint of ['http://localhost:9000', 'http://127.0.0.1:9000', 'http://[::1]:9000']) {
+      expect(() => createS3Client({ config: { ...CONFIG, endpoint }, keys: async () => FAKE_S3_KEYS })).not.toThrow();
+    }
   });
 });
 
@@ -487,6 +584,8 @@ describe('what Connect says', () => {
     expect(probeRefusal({ ...ok, conditionalPut: false })).toBe(
       'This storage cannot refuse a save when the file has changed on another device, so Inkcomplete cannot keep your text safe there. It was not connected.',
     );
+    // Ruling (progress.md): a storage whose ETag is not steady is refused at Connect (review I2).
+    expect(probeRefusal({ ...ok, etagStable: false })).toBe('This storage does not keep a steady version mark on files, so Inkcomplete cannot sync with it safely.');
   });
 });
 
