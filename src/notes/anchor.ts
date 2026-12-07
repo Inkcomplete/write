@@ -18,14 +18,13 @@
 // 3. for a quote of 20 characters or more, the place where `prefix` and `suffix` both still match,
 //    with between half and twice the quote's length between them, holding the same number of
 //    paragraph breaks as the quote, nearest to `start`: `exact: false`, `match: 'changed'` (the words
-//    have changed). So that removed words are never put on other words (Task 4 review C1), only when
-//    (a) one side holds at least two words, or neither side holds any word and the place rests on
-//    edges alone (a whole paragraph, or the words of a speech), (b) the other side holds at least one word, or holds
-//    none (empty, or only punctuation such as `.` or `“`) where it touches the edge of the whole
-//    text or of a paragraph (6a review); a place that relies on a paragraph edge rather than the
-//    edge of the whole text, or that rests on edges alone, must also keep all but one of the quote's distinct words and hold the
-//    quote's number of words give or take one; and (c) the place shares at least half of the
-//    quote's distinct words (one, for a quote of one or two);
+//    have changed). So that removed words are never put on other words (Task 4 review C1, 6a
+//    re-review), only when (a) one side holds at least two words; (b) the other side holds at least
+//    one word, or is empty where it touches the edge of the whole text or of a paragraph (a side
+//    holding only punctuation never counts as an edge); a place that relies on a paragraph edge
+//    rather than the edge of the whole text must also hold the quote's words in order with at most
+//    one word changed, added or removed; and (c) the place shares at least half
+//    of the quote's distinct words (one, for a quote of one or two);
 // 4. else null: the note is unplaced. Nothing is ever removed because of it.
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import type { JSONContent } from '@tiptap/core';
@@ -271,6 +270,16 @@ function occurrences(hay: string, needle: string): number[] {
 const WORD = /[\p{L}\p{N}]+/gu;
 const wordsOf = (s: string): string[] => s.match(WORD) ?? [];
 
+/** Whether two word lists differ by at most one word changed, added or removed. */
+function withinOneWord(x: string[], y: string[]): boolean {
+  if (Math.abs(x.length - y.length) > 1) return false;
+  let i = 0;
+  while (i < x.length && i < y.length && x[i] === y[i]) i++;
+  let j = 0;
+  while (j < x.length - i && j < y.length - i && x[x.length - 1 - j] === y[y.length - 1 - j]) j++;
+  return x.length - i - j <= 1 && y.length - i - j <= 1;
+}
+
 /** Where a stretch may start or end, and whether that relies on a paragraph edge (the strict test). */
 interface Edge {
   at: number;
@@ -286,24 +295,22 @@ function byContext(n: Normalised, a: TextAnchor): Placement {
   const text = n.text;
   const before = wordsOf(prefix).length;
   const after = wordsOf(suffix).length;
-  // (a) One side holds at least two words; or neither does, and the place rests on edges alone
-  // (both sides empty or punctuation at paragraph edges), under the strict test.
-  const edgesOnly = before < 2 && after < 2;
-  if (edgesOnly && (before > 0 || after > 0)) return null;
+  // (a) One side holds at least two words: a place never rests on edges alone (6a re-review).
+  if (before < 2 && after < 2) return null;
   // (c) The place shares at least half of the quote's distinct words.
   const quoteWords = new Set(wordsOf(quote));
   if (quoteWords.size === 0) return null;
   const need = quoteWords.size <= 2 ? 1 : Math.ceil(quoteWords.size / 2);
-  const quoteCount = wordsOf(quote).length;
+  const quoteWords0 = wordsOf(quote);
   const shared = (stretch: string) => {
     let k = 0;
     for (const w of new Set(wordsOf(stretch))) if (quoteWords.has(w)) k++;
     return k;
   };
 
-  // (b) Where the place may start: after the prefix where it holds words; else at the edge of the
-  // text (an empty prefix of a quote that started the text) or where the (word-less) prefix touches
-  // a paragraph start, under the strict test.
+  // (b) Where the place may start: after the prefix where it holds words; else, for an empty prefix,
+  // at the edge of the text (a quote that started the text) or at a paragraph start, under the
+  // strict test. A prefix of punctuation alone gives no place (6a re-review N2).
   const paraStart = (i: number) => i === 0 || text[i - 1] === '\n';
   const paraEnd = (i: number) => i === text.length || text[i] === '\n';
   let starts: Edge[];
@@ -311,13 +318,13 @@ function byContext(n: Normalised, a: TextAnchor): Placement {
   else if (!prefix) {
     starts = [];
     for (let i = 0; i <= text.length; i++) if (paraStart(i)) starts.push({ at: i, strict: !(i === 0 && a.start === 0) });
-  } else starts = occurrences(text, prefix).filter(paraStart).map((i) => ({ at: i + prefix.length, strict: true }));
+  } else return null;
   let ends: Edge[];
   if (after > 0) ends = occurrences(text, suffix).map((i) => ({ at: i, strict: false }));
   else if (!suffix) {
     ends = [];
     for (let i = 0; i <= text.length; i++) if (paraEnd(i)) ends.push({ at: i, strict: i !== text.length });
-  } else ends = occurrences(text, suffix).filter((i) => paraEnd(i + suffix.length)).map((i) => ({ at: i, strict: true }));
+  } else return null;
 
   const min = Math.ceil(quote.length / 2);
   const max = quote.length * 2;
@@ -333,8 +340,9 @@ function byContext(n: Normalised, a: TextAnchor): Placement {
       if (count(stretch, '\n') !== breaks) continue;
       const k2 = shared(stretch);
       if (k2 < need) continue;
-      // A place resting on a paragraph edge: nearly all the same words, nearly as many (6a review).
-      if ((s.strict || e.strict || edgesOnly) && (k2 < quoteWords.size - 1 || Math.abs(wordsOf(stretch).length - quoteCount) > 1)) continue;
+      // A place resting on a paragraph edge: the quote's words with at most one word changed, added or
+      // removed (6a review; re-review: read in order, so two changed words never pass).
+      if ((s.strict || e.strict) && !withinOneWord(wordsOf(stretch), quoteWords0)) continue;
       const from = n.from[s.at]!;
       const to = n.to[e.at - 1]!;
       const d = Math.abs(from - a.start);

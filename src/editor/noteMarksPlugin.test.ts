@@ -255,7 +255,9 @@ describe('following the words as the writer types', () => {
     const at = posOf(m.editor, 'black water');
     del(m.editor, at, at + 11);
     expect(lastPlacement(m, 'n1')).toBeNull();
-    insert(m.editor, at, 'black water');
+    // (Typed back into a text otherwise as loaded would make the text as loaded again: see I1 below.)
+    insert(m.editor, 1, 'Dawn. ');
+    insert(m.editor, at + 6, 'black water');
     expect(marks(m.editor)).toHaveLength(0);
     expect(pendingAnchorChanges(m.editor.state)).toEqual([]);
   });
@@ -823,5 +825,91 @@ describe('property: random edits with notes present', () => {
       without.editor.destroy();
       editors = [];
     }
+  });
+});
+
+// Fix round 2 (6a re-review): an undo or redo re-places only the notes whose words it touched, and
+// only where they were; text back as loaded is not edited; select-all and paste is the writer's edit.
+describe('undo and redo touch only the notes they change (6a re-review)', () => {
+  const close = (e: Editor) => e.view.dispatch(closeHistory(e.state.tr));
+  const COPIES = 'Mara looked at the black water.\n\nLater the black water rose.';
+  /** A note made when the words were `the shattered pane again`; this scene has `the broken pane again`. */
+  const changedNote = () => {
+    const was = BODY.replace('broken pane again', 'shattered pane again');
+    return noteOn('c', was, 'the shattered pane again, and the cold came');
+  };
+
+  it('an unrelated undo keeps an edited highlight and its pending refresh (N1, E1)', () => {
+    const m = mount(COPIES, [noteOn('n1', COPIES, 'the black water', 1)]);
+    insert(m.editor, posOf(m.editor, 'Later the black water') + 10, 'cold ');
+    close(m.editor);
+    expect(shown(m.editor, 'n1')).toBe('the cold black water');
+    expect(pendingAnchorChanges(m.editor.state).map((c) => c.anchor.quote)).toEqual(['the cold black water']);
+    insert(m.editor, 1, 'Dawn. ');
+    close(m.editor);
+    undo(m.editor.state, m.editor.view.dispatch);
+    expect(shown(m.editor, 'n1')).toBe('the cold black water');
+    expect(pendingAnchorChanges(m.editor.state).map((c) => c.anchor.quote)).toEqual(['the cold black water']);
+    m.editor.destroy();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('an unrelated undo leaves a lost note lost: never put on the other copy (C2, E2)', () => {
+    const m = mount(COPIES, [noteOn('n1', COPIES, 'the black water', 1)]);
+    const at = posOf(m.editor, 'Later the black water') + 6;
+    del(m.editor, at, at + 15);
+    close(m.editor);
+    insert(m.editor, 1, 'Dawn. ');
+    close(m.editor);
+    undo(m.editor.state, m.editor.view.dispatch);
+    expect(marks(m.editor)).toHaveLength(0);
+    expect(lastPlacement(m, 'n1')).toBeNull();
+    // Undoing the deletion itself brings it back where it was.
+    undo(m.editor.state, m.editor.view.dispatch);
+    expect(shown(m.editor, 'n1')).toBe('the black water');
+    expect(noteMarkRanges(m.editor.state).get('n1')!.from).toBe(posOf(m.editor, 'Later the black water') + 6);
+  });
+
+  it('text byte-identical to the text loaded is not edited: placements as loaded, nothing written, also for a note opened `changed` (I1, E3)', async () => {
+    const m = mount(BODY, [changedNote()]);
+    await settle();
+    expect(lastPlacement(m, 'c')).toMatchObject({ match: 'changed' });
+    const loaded = noteMarkRanges(m.editor.state).get('c');
+    insert(m.editor, 1, 'x');
+    undo(m.editor.state, m.editor.view.dispatch);
+    expect(docToMd(m.editor.getJSON())).toBe(BODY);
+    expect(noteMarkRanges(m.editor.state).get('c')).toEqual(loaded);
+    expect(pendingAnchorChanges(m.editor.state)).toEqual([]);
+    m.editor.destroy();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('a note lost in this visit and brought back by undo is never refreshed (the lost check)', () => {
+    const m = mount(BODY, [changedNote()]);
+    insert(m.editor, 1, 'Dawn. ');
+    close(m.editor);
+    const at = posOf(m.editor, 'the broken pane again, and the cold came');
+    del(m.editor, at, at + 'the broken pane again, and the cold came'.length);
+    close(m.editor);
+    expect(lastPlacement(m, 'c')).toBeNull();
+    undo(m.editor.state, m.editor.view.dispatch);
+    expect(shown(m.editor, 'c')).toBe('the broken pane again, and the cold came');
+    // The text is not as loaded (Dawn.), and the words differ from the stored quote: only `lost` keeps it out.
+    expect(pendingAnchorChanges(m.editor.state)).toEqual([]);
+    m.editor.destroy();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('select-all then paste is the writer’s edit: a lost note is not found on the pasted text (N3)', () => {
+    const m = mount(BODY, [noteOn('n1', BODY, 'black water')]);
+    const at = posOf(m.editor, 'black water');
+    del(m.editor, at, at + 11);
+    m.editor.commands.selectAll();
+    m.editor.view.pasteText(plainOf(BODY).replace('The wind', 'Then the wind'));
+    expect(m.editor.state.doc.textContent).toContain('black water');
+    expect(marks(m.editor)).toHaveLength(0);
+    expect(pendingAnchorChanges(m.editor.state)).toEqual([]);
+    m.editor.destroy();
+    expect(refresh).not.toHaveBeenCalled();
   });
 });

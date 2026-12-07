@@ -10,8 +10,12 @@
 //   loses them (the range becomes empty, or one step replaces all of it), the note is unplaced for
 //   the rest of the visit: it is never looked for again on another copy of the words (6a review C2),
 //   and no keystroke searches for it (I3). Words are looked for from the stored anchor with
-//   `findAnchor` only when the document is loaded or replaced as a whole from outside, when a note
-//   arrives or moves, and on undo and redo, where the result wins over the mapped range (I1).
+//   `findAnchor` only when the document is loaded or replaced as a whole by the app (setContent;
+//   never the writer's select-all and paste, re-review N3), when a note arrives or moves, and on undo
+//   and redo for a note whose words the undo or redo touched, where the result is taken only when it
+//   overlaps where the note was (re-review N1, C2): an undo elsewhere changes nothing for a note.
+// - When the text is again exactly what was loaded (an undo back to the start), the scene counts as
+//   not edited for notes: every placement is as it was loaded and nothing is refreshed (I1).
 // - Refreshing an anchor (D5) writes a NEW `attach` event (useNotes.refreshAnchors), never a
 //   rewrite, only for a note whose place was carried by mapping all along from where it was found,
 //   whose words now differ from the stored quote; never for an unplaced note or one lost in this
@@ -59,13 +63,18 @@ interface Tracked {
   range: { from: number; to: number } | null;
   /** The writer's edit lost the words in this visit: unplaced until undo, redo or a reload finds them. */
   lost: boolean;
+  /** Where the words were when they were lost (followed through later changes); null when never placed here. */
+  lostAt: number | null;
 }
 
 interface MarksState {
   tracked: Tracked[];
   decorations: DecorationSet;
-  /** The document was changed in this editor (only then is an anchor refreshed, D5). */
+  /** The document differs from the one loaded (only then is an anchor refreshed, D5). */
   edited: boolean;
+  /** The document as loaded (or last replaced by the app), and its notes' placements then. */
+  loaded: PmNode;
+  loadedTracked: Tracked[];
   /** Bumped whenever a placement may have changed. */
   version: number;
 }
@@ -85,8 +94,8 @@ function anchorOf(note: Note): { anchor: TextAnchor; target: Tracked['target'] }
 }
 
 /** A tracked note found afresh from its stored anchor. */
-function found(plain: PlainText, base: Omit<Tracked, 'range' | 'lost'>): Tracked {
-  return { ...base, range: rangeFromPlacement(plain, findAnchor(plain.text, base.anchor)), lost: false };
+function found(plain: PlainText, base: Pick<Tracked, 'id' | 'target' | 'anchor'>): Tracked {
+  return { id: base.id, target: base.target, anchor: base.anchor, range: rangeFromPlacement(plain, findAnchor(plain.text, base.anchor)), lost: false, lostAt: null };
 }
 
 function rangeFromPlacement(plain: PlainText, p: Placement): { from: number; to: number } | null {
@@ -172,8 +181,13 @@ function mapRange(tr: Transaction, range: { from: number; to: number }): { from:
   return { from, to };
 }
 
-/** The change replaces the whole document (setContent): its words come from outside, not from typing. */
+/**
+ * The app replaced the whole document (TipTap's setContent, which marks its transaction with
+ * `preventUpdate`): its words come from outside. The writer's own select-all then paste or typing is
+ * an edit like any other (6a re-review N3).
+ */
 function replacesAll(tr: Transaction): boolean {
+  if (tr.getMeta('preventUpdate') === undefined) return false;
   const size = tr.before.content.size;
   let all = false;
   tr.mapping.maps[0]?.forEach((oldStart, oldEnd) => {
@@ -185,26 +199,49 @@ function replacesAll(tr: Transaction): boolean {
 /** An undo or redo (prosemirror-history marks its own transactions). */
 const isHistory = (tr: Transaction): boolean => tr.getMeta('history$') !== undefined;
 
+/** The stretches of the new document a change wrote (each step's new range, followed to the end). */
+function changedRanges(tr: Transaction): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = [];
+  tr.mapping.maps.forEach((map, i) => {
+    const rest = tr.mapping.slice(i + 1);
+    map.forEach((_os, _oe, newStart, newEnd) => out.push({ from: rest.map(newStart, -1), to: rest.map(newEnd, 1) }));
+  });
+  return out;
+}
+
+const touches = (a: { from: number; to: number }, b: { from: number; to: number }) => a.from <= b.to && b.from <= a.to;
+
 /**
  * Follows each tracked passage through a change. An edit that loses the words leaves the note
- * unplaced and searches nothing (C2, I3); an unplaced note stays unplaced. Undo and redo place each
- * note again from its stored anchor, falling back to the mapped range when that finds nothing (I1);
- * a whole new document (from outside) places every note afresh.
+ * unplaced and searches nothing (C2, I3); an unplaced note stays unplaced. On undo and redo, a note
+ * whose words the change touched (or a lost note whose place it wrote over) is looked for from its
+ * stored anchor, and the result is taken only when it overlaps where the note was; any other note
+ * keeps its mapped state (6a re-review N1). A whole new document from the app places every note afresh.
  */
 function mapTracked(tr: Transaction, tracked: Tracked[]): Tracked[] {
   let plain: PlainText | null = null;
   const text = () => (plain ??= plainTextOfDoc(tr.doc));
   if (replacesAll(tr)) return tracked.map((t) => found(text(), t));
   const history = isHistory(tr);
+  const changed = history ? changedRanges(tr) : [];
   return tracked.map((t) => {
     const mapped = t.range && mapRange(tr, t.range);
-    if (history) {
-      const again = rangeFromPlacement(text(), findAnchor(text().text, t.anchor));
-      if (again) return { ...t, range: again };
-      return mapped ? { ...t, range: mapped } : { ...t, range: null };
-    }
-    if (mapped) return mapped.from === t.range!.from && mapped.to === t.range!.to ? t : { ...t, range: mapped };
-    return t.range ? { ...t, range: null, lost: true } : t;
+    // Where the words are, or were: the mapped range, else the point they collapsed to.
+    const point = t.range ? tr.mapping.map(t.range.from, -1) : t.lostAt === null ? null : tr.mapping.map(t.lostAt, -1);
+    const kept: Tracked = mapped
+      ? mapped.from === t.range!.from && mapped.to === t.range!.to
+        ? t
+        : { ...t, range: mapped }
+      : t.range
+        ? { ...t, range: null, lost: true, lostAt: point }
+        : point === t.lostAt
+          ? t
+          : { ...t, lostAt: point };
+    if (!history) return kept;
+    const where = mapped ?? (point === null ? null : { from: point, to: point });
+    if (!where || !changed.some((c) => touches(c, where))) return kept;
+    const again = rangeFromPlacement(text(), findAnchor(text().text, t.anchor));
+    return again && touches(again, where) ? { ...kept, range: again } : kept;
   });
 }
 
@@ -369,13 +406,38 @@ function noteMarksPlugin(opts: NoteMarksOptions): Plugin<MarksState> {
     state: {
       init(_config, state) {
         const tracked = track(state.doc, opts.notes(), []);
-        return { tracked, decorations: decorate(state.doc, tracked, opts.activeId()), edited: false, version: 0 };
+        return {
+          tracked,
+          decorations: decorate(state.doc, tracked, opts.activeId()),
+          edited: false,
+          loaded: state.doc,
+          loadedTracked: tracked,
+          version: 0,
+        };
       },
       apply(tr, prev, _old, state) {
         const meta = tr.getMeta(noteMarksKey) as MarksMeta | undefined;
         if (!tr.docChanged && !meta) return prev;
         let tracked = prev.tracked;
-        if (tr.docChanged) tracked = mapTracked(tr, tracked);
+        let { loaded, loadedTracked } = prev;
+        let edited = prev.edited;
+        if (tr.docChanged) {
+          tracked = mapTracked(tr, tracked);
+          if (replacesAll(tr)) {
+            // A new document from the app: the new starting point.
+            loaded = tr.doc;
+            loadedTracked = tracked;
+            edited = false;
+          } else if (tr.doc.eq(loaded)) {
+            // Back to the text as loaded (undo): not edited, every placement as it was then (re-review I1).
+            const then = new Map(loadedTracked.map((t) => [t.id, t]));
+            tracked = tracked.map((t) => {
+              const was = then.get(t.id);
+              return was && anchorKey(was.anchor) === anchorKey(t.anchor) ? was : t;
+            });
+            edited = false;
+          } else edited = true;
+        }
         if (meta?.redraw) tracked = track(state.doc, opts.notes(), tracked);
         const sameRanges =
           tracked.length === prev.tracked.length && tracked.every((t, i) => t === prev.tracked[i] || sameRange(t, prev.tracked[i]!));
@@ -387,7 +449,9 @@ function noteMarksPlugin(opts: NoteMarksOptions): Plugin<MarksState> {
         return {
           tracked,
           decorations,
-          edited: prev.edited || tr.docChanged,
+          edited,
+          loaded,
+          loadedTracked,
           version: tr.docChanged || !sameRanges ? prev.version + 1 : prev.version,
         };
       },
