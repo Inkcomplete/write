@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseFountain, parseFountainMidFile, titlePageLines } from './fountain';
 import { fountainText } from './exportFountain';
-import { fountainBody, importScenes, splitFountain } from './importFountain';
+import { PartlyImported, fountainBody, importScenes, splitFountain } from './importFountain';
 import { generate, rng } from './testing/generate';
 import { freshStore } from '../app/testing';
 
@@ -232,6 +232,24 @@ describe('importScenes', () => {
     expect(after.author).toBe('Mara');
     expect(after.binder).toHaveLength(3);
     expect(after.binder.slice(0, 2)).toEqual(m.binder);
+  });
+
+  it('a failed write puts the scenes made so far in the trash; if that fails too, it says some may be left (review 7B-M6)', async () => {
+    const store = await freshStore();
+    const pid = (await store.createProject('Film', 'screenplay')).id;
+    const write = store.writeScene.bind(store);
+    let n = 0;
+    store.writeScene = (async (...args: Parameters<typeof store.writeScene>) => {
+      if (++n === 2) throw new Error('disk full');
+      return write(...args);
+    }) as typeof store.writeScene;
+    await expect(importScenes(store, pid, { scenes: ['INT. A - DAY\n', 'INT. B - DAY\n'], author: null })).rejects.toThrow('disk full');
+    expect((await store.loadManifest(pid)).binder).toHaveLength(0);
+    n = 0;
+    store.trash = (async () => {
+      throw new Error('disk full');
+    }) as typeof store.trash;
+    await expect(importScenes(store, pid, { scenes: ['INT. A - DAY\n', 'INT. B - DAY\n'], author: null })).rejects.toBeInstanceOf(PartlyImported);
   });
 
   it('imports 150 scenes (a 300-page script) in a reasonable time', async () => {

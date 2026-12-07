@@ -605,6 +605,7 @@ A note page is kept in the zip export and synced to your storage like a scene. I
 | "Could not export the PDF.", "Could not export the Final Draft file.", "Could not export the Fountain file." or "Could not export the book." | The file was not made. Try again. If it keeps happening, export the book as a zip file and open an issue (below). |
 | "Nothing to import was found in that file." (screenplay) | The Fountain file is empty. |
 | "That file type is not supported. Use .fountain or .txt." | **Import a Fountain file** takes only those two kinds. |
+| "Something went wrong, and some scenes may have been added at the end of the book. Check them before you import again." | A Fountain import failed partway, and the scenes it had already added could not be removed. Look at the end of the binder and move any you do not want to the trash. |
 | "The author’s name differs on the other device. This device’s is kept." or "The author’s name was removed on this device and changed on the other. The other device’s is kept." | The screenplay's **Author** was changed on two devices. Change it in **Settings** if you want the other name. |
 | "This book was saved by a newer version of Inkcomplete. Update the app to open it." | Reload the page to get the newest version, then open the book again. A zip of a screenplay gives this message in a copy of Inkcomplete that is older than screenplays (section 31). |
 | "This book was saved by a newer version of Inkcomplete. Update the app on this device." on the storage screen | Another device saved the book with a newer Inkcomplete. Reload the page on this device to get the newest version. A screenplay in your storage gives this message in a copy of Inkcomplete that is older than screenplays (section 31). |
@@ -747,7 +748,7 @@ All three script files leave out note pages and folder names. The PDF and Final 
 - A title page at the top (lines such as `Title:` and `Author:`) is not imported as text. The author is read from it and put in **Author**, but only if the book has none; the book's title is not changed. Any other line before the first blank line is imported as text.
 - The scenes are added at the end of the book, outside any chapter. Nothing already in the book is replaced.
 - If a script was exported from Inkcomplete with several scene headings in one scene, importing it again splits that scene (section 31).
-- A blank file says "Nothing to import was found in that file." Any other failure says "Something went wrong. Nothing was imported."
+- A blank file says "Nothing to import was found in that file." Any other failure says "Something went wrong. Nothing was imported." If the scenes made before the failure could not be moved to the trash either (for example, when storage is full), it says "Something went wrong, and some scenes may have been added at the end of the book. Check them before you import again."
 
 ## 34. The assistant in a screenplay
 

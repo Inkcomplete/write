@@ -20,7 +20,7 @@ import {
   saveSettings,
   settingsFile,
 } from '../settings/settings';
-import { importScenes, splitFountain } from '../screenplay/importFountain';
+import { PartlyImported, importScenes, splitFountain } from '../screenplay/importFountain';
 import { importChapters } from '../io/importIntoProject';
 import { markdownToBlocks, textToBlocks } from '../io/importMarkdown';
 import { splitManuscript } from '../io/splitManuscript';
@@ -442,7 +442,9 @@ export function ImportFountain({ projectId }: { projectId: string }) {
         ? e.message === 'empty'
           ? 'Nothing to import was found in that file.'
           : 'That file type is not supported. Use .fountain or .txt.'
-        : 'Something went wrong. Nothing was imported.',
+        : e instanceof PartlyImported
+          ? 'Something went wrong, and some scenes may have been added at the end of the book. Check them before you import again.'
+          : 'Something went wrong. Nothing was imported.',
   );
   return (
     <span className="topbar-tools">

@@ -101,6 +101,13 @@ export function splitFountain(input: string): FountainImport {
   return { scenes: scenes.filter((s) => parseFountainMidFile(s).lines.length > 0), author };
 }
 
+/** A failed import whose scenes could not all be put back in the trash: some may still be in the book. */
+export class PartlyImported extends Error {
+  constructor(readonly cause: unknown) {
+    super('partly imported');
+  }
+}
+
 /**
  * Appends the scenes to the end of the binder, each its own file. All-or-nothing from the writer's
  * view, as the manuscript import is: if a write fails, the scenes this call made go to the trash
@@ -116,8 +123,14 @@ export async function importScenes(store: ProjectStore, projectId: string, resul
     }
     if (result.author && !authorOf(await store.loadManifest(projectId))) await store.setAuthor(projectId, result.author);
   } catch (err) {
-    for (const id of created) await store.trash(projectId, id).catch(() => undefined);
-    throw err;
+    let left = false;
+    for (const id of created) {
+      await store.trash(projectId, id).catch(() => {
+        left = true;
+      });
+    }
+    // "Nothing was imported" would not be true then (7B review M6)
+    throw left ? new PartlyImported(err) : err;
   }
   return created.length;
 }

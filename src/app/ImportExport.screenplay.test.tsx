@@ -309,6 +309,24 @@ describe('Import a Fountain file', () => {
     expect((await store.loadManifest(pid)).author).toBe('Mara Quill');
   });
 
+  it('says some scenes may have been added when a failed import could not be undone (review 7B-M6)', async () => {
+    const { pid } = await screenplay();
+    openApp(bookHref(pid));
+    await screen.findByLabelText('Import a Fountain file');
+    const write = store.writeScene.bind(store);
+    let n = 0;
+    vi.spyOn(store, 'writeScene').mockImplementation(async (...args) => {
+      if (++n === 2) throw new Error('disk full');
+      return write(...args);
+    });
+    vi.spyOn(store, 'trash').mockRejectedValue(new Error('disk full'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    upload(new File([script], 'film.fountain'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Something went wrong, and some scenes may have been added at the end of the book. Check them before you import again.',
+    );
+  });
+
   it('says so for a blank file and an unsupported type, and adds nothing', async () => {
     const { pid } = await screenplay();
     openApp(bookHref(pid));
