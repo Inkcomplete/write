@@ -100,12 +100,19 @@ If you serve your own copy of Inkcomplete from another address:
 4. If your copy is served under a different path, also change `base` in `vite.config.ts`.
 5. Check that `public/privacy.html` is true for your copy.
 
+## If OneDrive refuses
+
+- If you have more than one Microsoft account, pick the one whose OneDrive you want when the
+  sign-in window asks.
+
 ## How the sign-in works, and what Microsoft sees
 
 - Nothing is requested from Microsoft until the writer chooses OneDrive or opens a book kept
   there. Pointing at the OneDrive button only prepares the sign-in inside the browser (the PKCE
   values), so the click can open the sign-in window at once and the browser does not block it.
-- The sign-in window shows Microsoft's page at `login.microsoftonline.com`. Microsoft then sends
+- The sign-in window shows Microsoft's page at `login.microsoftonline.com`. It always asks which
+  account to use (`prompt=select_account`), so a device signed in to more than one Microsoft account
+  never has one picked silently. Microsoft then sends
   the browser to `auth.html` with a one-time code; that small static page passes the code back to
   the Inkcomplete tab (to its own origin only) and closes. The tab checks the `state` value,
   exchanges the code at the token endpoint with its PKCE verifier, and calls Microsoft Graph at

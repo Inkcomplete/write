@@ -559,6 +559,8 @@ export function fakeGraph(): FakeGraph {
       }
       if (p.get('code_challenge_method') !== 'S256' || !p.get('code_challenge') || !state) return answer({ error: 'invalid_request' });
       const silent = p.get('prompt') === 'none';
+      // The visible sign-in must always ask which account (a second account is never picked silently).
+      if (!silent && p.get('prompt') !== 'select_account') return answer({ error: 'invalid_request' });
       if (silent ? graph.silentMode === 'login_required' : graph.authorizeMode === 'deny') {
         return answer({ error: silent ? 'login_required' : 'access_denied' });
       }

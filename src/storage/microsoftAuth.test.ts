@@ -102,7 +102,8 @@ describe('MicrosoftAuth', () => {
     expect(p.get('code_challenge_method')).toBe('S256');
     expect(p.get('code_challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(p.get('state')).toMatch(/^[A-Za-z0-9_-]{22,}$/);
-    expect(p.has('prompt')).toBe(false);
+    // The visible sign-in always asks which account, so a second Microsoft account on the device is never picked silently.
+    expect(p.get('prompt')).toBe('select_account');
 
     await s.finishSignIn();
     await expect(token).resolves.toMatch(/^EwB-fake-access-/);
