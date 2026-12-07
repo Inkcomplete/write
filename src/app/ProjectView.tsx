@@ -491,30 +491,39 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
         />
         <main className="editor-pane" ref={pane}>
           {draft && isScript ? (
-            // The script editor's notes come with Task 11b: a screenplay scene shows none here yet.
-            <article className="scene">
-              <header className="scene-header">
-                {isNote && <span>Note page</span>}
-                {position && <span>{position}</span>}
-                {!isNote ? (
-                  // A screenplay scene: where it starts and how long the script is, in place of words (F24).
-                  <PageStatus pages={scriptPages} sceneId={draft.meta.id} />
-                ) : (
-                  <span>{formatWords(countWords(draft.body))}</span>
-                )}
-                <LineTypeSelect type={lineType} {...lineTypeActions} />
-              </header>
-              <ScriptEditor
-                key={`${draft.key}:${isNote ? 'note' : 'text'}`}
-                label={isNote ? 'Note page text' : undefined}
-                emptyType={isNote ? 'action' : 'scene'}
-                body={draft.body}
-                onChange={(body) => edit(draft.meta.id, { body })}
-                onLineType={setLineType}
-                control={scriptControl}
-                assistant={assistant}
-              />
-            </article>
+            <TextNotesHost key={`scene:${draft.meta.id}`} projectId={projectId} kind={isNote ? 'notePage' : 'scene'} id={draft.meta.id} pane={pane} script>
+              {(notes) => (
+                <article className={notes.beside ? 'scene with-margin' : 'scene'}>
+                  <header className="scene-header">
+                    {isNote && <span>Note page</span>}
+                    {position && <span>{position}</span>}
+                    {!isNote ? (
+                      // A screenplay scene: where it starts and how long the script is, in place of words (F24).
+                      <PageStatus pages={scriptPages} sceneId={draft.meta.id} />
+                    ) : (
+                      <span>{formatWords(countWords(draft.body))}</span>
+                    )}
+                    <LineTypeSelect type={lineType} {...lineTypeActions} />
+                    {notes.bar}
+                  </header>
+                  <div className="notes-columns">
+                    <ScriptEditor
+                      key={`${draft.key}:${isNote ? 'note' : 'text'}`}
+                      label={isNote ? 'Note page text' : undefined}
+                      emptyType={isNote ? 'action' : 'scene'}
+                      body={draft.body}
+                      onChange={(body) => edit(draft.meta.id, { body })}
+                      onLineType={setLineType}
+                      control={scriptControl}
+                      assistant={assistant}
+                      noteMarks={notes.noteMarks}
+                      onEditor={notes.onEditor}
+                    />
+                    {notes.margin}
+                  </div>
+                </article>
+              )}
+            </TextNotesHost>
           ) : draft ? (
             <TextNotesHost key={`scene:${draft.meta.id}`} projectId={projectId} kind={isNote ? 'notePage' : 'scene'} id={draft.meta.id} pane={pane}>
               {(notes) => (

@@ -17,7 +17,12 @@
 // - P5: copied text is, in other apps, each line selected in part as its selected visible characters
 //   and each line selected whole as its saved bytes; pasted back here (whole or partial lines, with or
 //   without marks) it shows exactly the selected visible characters: no mark shows as text.
-// Test-only (this folder is left out of the path-literal scan); ScriptEditor.property.test.tsx runs it.
+// - with notes (step 5b, Task 11b; preflight F17): the same sessions can run with 3 to 8 of the writer's
+//   notes on random words; each step is recorded (bytes, line types, undo and redo depth, onChange
+//   calls) so a run with notes can be compared with the same seed without them, and every highlight
+//   and placement must stay inside the document.
+// Test-only (this folder is left out of the path-literal scan); ScriptEditor.property.test.tsx runs it,
+// ScriptEditor.notes.property.test.tsx runs it with notes.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { vi } from 'vitest';
@@ -28,7 +33,11 @@ import type { EditorView } from '@tiptap/pm/view';
 import { AllSelection, TextSelection } from '@tiptap/pm/state';
 import type { Slice } from '@tiptap/pm/model';
 import ScriptEditor, { type ScriptControl } from '../ScriptEditor';
-import { closeHistory, redoDepth } from '@tiptap/pm/history';
+import { closeHistory, redoDepth, undoDepth } from '@tiptap/pm/history';
+import { noteMarkRanges, type NoteMarksOptions } from '../noteMarksPlugin';
+import { makeAnchor, plainTextOfDoc, plainTextOfFountain, type Placement } from '../../notes/anchor';
+import type { Note } from '../../notes/fold';
+import { useNotes } from '../../notes/useNotes';
 import { caretLineType, docText, readCopied, savedLines, setTypeTransaction, settleTransaction } from '../scriptLines';
 import { charOps } from '../fixGuard';
 import { continuationTransaction, fixTransaction, suggestionTransaction, type ScriptPiece } from '../scriptAssist';
@@ -38,10 +47,10 @@ import { generate, rng } from '../../screenplay/testing/generate';
 
 const editorOf = (el: HTMLElement): Editor => (el as HTMLElement & { editor: Editor }).editor;
 
-export async function setup(body: string) {
+export async function setup(body: string, opts: { noteMarks?: NoteMarksOptions } = {}) {
   const onChange = vi.fn();
   const control = createRef<ScriptControl>() as React.MutableRefObject<ScriptControl | null>;
-  render(<ScriptEditor body={body} onChange={onChange} control={control} />);
+  render(<ScriptEditor body={body} onChange={onChange} control={control} noteMarks={opts.noteMarks} />);
   const box = await screen.findByRole('textbox', { name: 'Scene text' });
   return { onChange, box, editor: editorOf(box), control };
 }
@@ -276,7 +285,71 @@ export interface Replay {
   trace?(op: number, log: unknown, editor: Editor): void;
 }
 
-export async function runSessions(sessions: number, seed: number, replay?: Replay): Promise<unknown> {
+/** A note of the writer's on `quote` at plain-text offsets from..to, as useNotes would give it. */
+export function scriptNote(id: string, plain: string, from: number, to: number): Note {
+  return {
+    id,
+    text: `note ${id}`,
+    source: 'writer',
+    at: '2026-12-06T10:00:00Z',
+    leaves: [id],
+    others: [],
+    trashed: false,
+    target: { kind: 'scene', id: 'scene1', anchor: makeAnchor(plain, from, to) },
+    on: '',
+    colour: 'yellow',
+    status: 'open',
+    replies: [],
+    updated: '2026-12-06T10:00:00Z',
+  };
+}
+
+/** 3 to 8 notes on random words of `body` (none when it has no words), from their own random numbers. */
+function randomNotes(body: string, random: () => number): Note[] {
+  const plain = plainTextOfFountain(body);
+  const words = [...plain.matchAll(/\S+/g)].map((m) => [m.index!, m.index! + m[0].length] as const);
+  if (!words.length) return [];
+  const notes: Note[] = [];
+  const n = 3 + Math.floor(random() * 6);
+  for (let k = 0; k < n; k++) {
+    const a = Math.floor(random() * words.length);
+    const b = Math.min(words.length - 1, a + Math.floor(random() * 4));
+    notes.push(scriptNote(`note${String(k).padStart(8, '0')}`, plain, words[a]![0], words[b]![1]));
+  }
+  return notes;
+}
+
+/** What a step left, for comparing a session with notes and the same session without. */
+export interface StepRecord {
+  n: number;
+  op: number;
+  text: string;
+  types: LineType[];
+  changes: number;
+  last: unknown;
+  undo: number;
+  redo: number;
+}
+
+export interface SessionOptions {
+  /** Each session opens with 3 to 8 notes on random words (step 5b), and every placement is checked. */
+  notes?: boolean;
+  /** Told what each step left (and, as op -1, the end of the session after undoing everything). */
+  record?(r: StepRecord): void;
+}
+
+export async function runSessions(sessions: number, seed: number, replay?: Replay, options: SessionOptions = {}): Promise<unknown> {
+  // The notes leave when a session ends: their refresh goes nowhere (no book is open here).
+  const realRefresh = useNotes.getState().refreshAnchors;
+  if (options.notes) useNotes.setState({ refreshAnchors: async () => {} });
+  try {
+    return await sessionsOf(sessions, seed, replay, options);
+  } finally {
+    if (options.notes) useNotes.setState({ refreshAnchors: realRefresh });
+  }
+}
+
+async function sessionsOf(sessions: number, seed: number, replay: Replay | undefined, options: SessionOptions): Promise<unknown> {
   const random = rng(seed);
   let tape: number[] = [];
   const r = () => {
@@ -314,9 +387,46 @@ export async function runSessions(sessions: number, seed: number, replay?: Repla
           ? BODIES[n - fixtures.length]!
           : generate(random);
     tape = [];
-    const { editor, box, onChange, control } = await setup(body);
+    // (their own random numbers, so the session draws the same ones with notes and without)
+    const notes = options.notes ? randomNotes(body, rng(seed * 31 + n)) : [];
+    let placements = new Map<string, Placement>();
+    const noteMarks: NoteMarksOptions | undefined = options.notes
+      ? {
+          notes: () => notes,
+          onPlacements: (p) => (placements = p),
+          activeId: () => notes[0]?.id ?? null,
+          onActivate: () => {},
+          onAdd: () => {},
+          onJump: () => {},
+        }
+      : undefined;
+    const { editor, box, onChange, control } = await setup(body, { noteMarks });
     const view = editor.view;
     const log: unknown[] = [];
+    const record = (op: number) =>
+      options.record?.({
+        n,
+        op,
+        text: docText(editor.state.doc),
+        types: types(editor),
+        changes: onChange.mock.calls.length,
+        last: onChange.mock.lastCall?.[0],
+        undo: undoDepth(editor.state),
+        redo: redoDepth(editor.state),
+      });
+    /** Every highlight and placement inside the document (notes only). */
+    const notesInside = (): string[] => {
+      if (!options.notes) return [];
+      const problems: string[] = [];
+      const size = editor.state.doc.content.size;
+      for (const [id, r] of noteMarkRanges(editor.state))
+        if (r.from < 0 || r.to > size || r.to <= r.from) problems.push(`the highlight of ${id} is outside the document: ${r.from}..${r.to} of ${size}`);
+      const length = plainTextOfDoc(editor.state.doc).text.length;
+      for (const [id, p] of placements) if (p && (p.from < 0 || p.to > length || p.to <= p.from)) problems.push(`the placement of ${id} is outside the text: ${JSON.stringify(p)} of ${length}, range ${JSON.stringify(noteMarkRanges(editor.state).get(id))}`);
+      if (editor.state.doc.textContent && view.dom.querySelectorAll('.postit-mark').length === 0 && noteMarkRanges(editor.state).size > 0)
+        problems.push('placed notes are not drawn');
+      return problems;
+    };
 
     /** P1 and P2 after a step. */
     const check = (step: Step): string[] => {
@@ -635,6 +745,8 @@ export async function runSessions(sessions: number, seed: number, replay?: Repla
       }
       replay?.trace?.(op, log[log.length - 1], editor);
       const problems = check(step);
+      problems.push(...notesInside());
+      record(op);
       if (pair) problems.unshift(`between the two edits: ${pair}`);
       problems.push(...extra);
       if (pair === null && inverse) {
@@ -650,6 +762,7 @@ export async function runSessions(sessions: number, seed: number, replay?: Repla
     act(() => {
       while (editor.commands.undo()) replay?.trace?.(-1, 'undo', editor);
     });
+    record(-1);
     if (docText(editor.state.doc) !== body) {
       const failure = { n, problem: 'undoing everything did not give back the text', body, log, got: docText(editor.state.doc), tape };
       cleanup();

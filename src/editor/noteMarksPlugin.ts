@@ -164,7 +164,8 @@ function track(doc: PmNode, notes: Note[], prev: Tracked[]): Tracked[] {
 /**
  * A passage through a change, or null when it is lost: emptied, or every one of its characters
  * replaced in one step (ProseMirror would put a replaced range on the new words, which are other
- * words).
+ * words), or left holding no character at all (only the boundary between two lines or paragraphs,
+ * which a change in the script editor can leave; Task 11b).
  */
 function mapRange(tr: Transaction, range: { from: number; to: number }): { from: number; to: number } | null {
   let { from, to } = range;
@@ -178,7 +179,7 @@ function mapRange(tr: Transaction, range: { from: number; to: number }): { from:
     to = map.map(to, -1);
     if (to <= from) return null;
   }
-  return { from, to };
+  return tr.doc.textBetween(from, to) ? { from, to } : null;
 }
 
 /**
@@ -198,6 +199,16 @@ function replacesAll(tr: Transaction): boolean {
 
 /** An undo or redo (prosemirror-history marks its own transactions). */
 const isHistory = (tr: Transaction): boolean => tr.getMeta('history$') !== undefined;
+
+/**
+ * The meta an editor puts on a transaction of its own that rewrites text without the writer changing
+ * any word: the script editor's retyping (capitals, a parenthetical's brackets) and settling (a
+ * forcing mark, a line split at a line break), which can replace a whole line in one step (F17,
+ * Task 11b). A note whose words such a transaction loses is looked for again from its stored anchor,
+ * and the result is taken only where that transaction wrote; a note lost before it stays lost.
+ */
+export const WORDS_KEPT_META = 'noteMarksWordsKept';
+const keepsWords = (tr: Transaction): boolean => tr.getMeta(WORDS_KEPT_META) === true;
 
 /** The stretches of the new document a change wrote (each step's new range, followed to the end). */
 function changedRanges(tr: Transaction): { from: number; to: number }[] {
@@ -223,12 +234,13 @@ function mapTracked(tr: Transaction, tracked: Tracked[]): Tracked[] {
   const text = () => (plain ??= plainTextOfDoc(tr.doc));
   if (replacesAll(tr)) return tracked.map((t) => found(text(), t));
   const history = isHistory(tr);
-  const changed = history ? changedRanges(tr) : [];
+  const kept = !history && keepsWords(tr);
+  const changed = history || kept ? changedRanges(tr) : [];
   return tracked.map((t) => {
     const mapped = t.range && mapRange(tr, t.range);
     // Where the words are, or were: the mapped range, else the point they collapsed to.
     const point = t.range ? tr.mapping.map(t.range.from, -1) : t.lostAt === null ? null : tr.mapping.map(t.lostAt, -1);
-    const kept: Tracked = mapped
+    const next: Tracked = mapped
       ? mapped.from === t.range!.from && mapped.to === t.range!.to
         ? t
         : { ...t, range: mapped }
@@ -237,11 +249,18 @@ function mapTracked(tr: Transaction, tracked: Tracked[]): Tracked[] {
         : point === t.lostAt
           ? t
           : { ...t, lostAt: point };
-    if (!history) return kept;
+    if (kept) {
+      // Only a note this very transaction lost, found again inside what it wrote where it was.
+      if (mapped || !t.range || point === null) return next;
+      const wrote = changed.filter((c) => touches(c, { from: point, to: point }));
+      const again = wrote.length ? rangeFromPlacement(text(), findAnchor(text().text, t.anchor)) : null;
+      return again && wrote.some((c) => c.from <= again.from && again.to <= c.to) ? { ...t, range: again } : next;
+    }
+    if (!history) return next;
     const where = mapped ?? (point === null ? null : { from: point, to: point });
-    if (!where || !changed.some((c) => touches(c, where))) return kept;
+    if (!where || !changed.some((c) => touches(c, where))) return next;
     const again = rangeFromPlacement(text(), findAnchor(text().text, t.anchor));
-    return again && touches(again, where) ? { ...kept, range: again } : kept;
+    return again && touches(again, where) ? { ...next, range: again } : next;
   });
 }
 

@@ -119,19 +119,22 @@ export interface TextNotes {
 
 /**
  * Holds the notes of one scene, note page or entry while it is open. Give it a `key` per scene or
- * entry; `pane` is the editor pane, measured to decide whether the margin fits beside the text.
+ * entry; `pane` is the editor pane, measured to decide whether the margin fits beside the text
+ * (wider for a screenplay scene, `script`: F8).
  */
 export function TextNotesHost({
   projectId,
   kind,
   id,
   pane,
+  script = false,
   children,
 }: {
   projectId: string;
   kind: TextKind;
   id: string;
   pane: RefObject<HTMLElement | null>;
+  script?: boolean;
   children(notes: TextNotes): ReactNode;
 }) {
   const targetKind: 'scene' | 'entry' = kind === 'entry' ? 'entry' : 'scene';
@@ -172,7 +175,7 @@ export function TextNotesHost({
   const focusNote = useRef<string | null>(null);
   const focusClose = useRef(false);
 
-  const wide = marginFits(paneWidth);
+  const wide = marginFits(paneWidth, script);
   const beside = wide && (override ?? (pref === 'shown' && open.length > 0));
   const visible = wide ? beside : panelOpen;
 
