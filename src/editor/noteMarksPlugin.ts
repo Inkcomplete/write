@@ -6,17 +6,22 @@
 // - Decorations only. Nothing here changes the document, adds a mark to the stored text, or calls
 //   onChange; the transactions it dispatches carry no steps and `addToHistory: false`, so the undo
 //   history, the unsaved journal, autosave and sync never see a note.
-// - A highlight follows its words through every edit (mapped positions). When mapping loses them
-//   (the range becomes empty), the words are looked for again from the stored anchor with
-//   `findAnchor` on the new plain text; when they are not found the note is unplaced. It never
-//   points at other words by itself.
+// - A highlight follows its words through every edit (mapped positions). When the writer's edit
+//   loses them (the range becomes empty, or one step replaces all of it), the note is unplaced for
+//   the rest of the visit: it is never looked for again on another copy of the words (6a review C2),
+//   and no keystroke searches for it (I3). Words are looked for from the stored anchor with
+//   `findAnchor` only when the document is loaded or replaced as a whole from outside, when a note
+//   arrives or moves, and on undo and redo, where the result wins over the mapped range (I1).
 // - Refreshing an anchor (D5) writes a NEW `attach` event (useNotes.refreshAnchors), never a
-//   rewrite, only for a note whose words this editor changed and whose highlight's words now
-//   differ from the stored quote; never for an unplaced note; nothing at all for a document with
-//   no notes. It runs when the editor closes (scene switch, view change, book close) and when the
-//   tab is hidden (F37); autosave is not involved.
-// - While an IME composition is in progress, redraws asked for from outside wait for it to end.
-import { Extension } from '@tiptap/core';
+//   rewrite, only for a note whose place was carried by mapping all along from where it was found,
+//   whose words now differ from the stored quote; never for an unplaced note or one lost in this
+//   visit; nothing at all for a document with no notes. It runs once when the editor goes (scene
+//   switch, view change, book close: the extension's onDestroy, not the plugin view's, which
+//   TipTap rebuilds, I2) and when the tab is hidden (F37); autosave is not involved.
+// - While an IME composition is in progress nothing is dispatched and no note is activated: redraws
+//   and the caret's note wait for it to end (I4).
+// - AltGr (Ctrl+Alt on Windows) types letters such as ń and µ: it is never taken as a shortcut (C1).
+import { Extension, type Editor } from '@tiptap/core';
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import type { Node as PmNode } from '@tiptap/pm/model';
@@ -46,10 +51,14 @@ export interface NoteMarksOptions {
 /** One noted passage as the editor follows it. */
 interface Tracked {
   id: string;
+  /** What the note is on, kept from when it was tracked, for the refresh (6a review M3). */
+  target: { kind: 'scene' | 'entry'; id: string };
   /** The anchor as stored in the note file. */
   anchor: TextAnchor;
   /** Document positions of the words now; null: unplaced. */
   range: { from: number; to: number } | null;
+  /** The writer's edit lost the words in this visit: unplaced until undo, redo or a reload finds them. */
+  lost: boolean;
 }
 
 interface MarksState {
@@ -70,9 +79,14 @@ export const noteMarksKey = new PluginKey<MarksState>('inkcompleteNoteMarks');
 
 const anchorKey = (a: TextAnchor): string => JSON.stringify([a.quote, a.prefix, a.suffix, a.start]);
 
-function anchorOf(note: Note): TextAnchor | null {
+function anchorOf(note: Note): { anchor: TextAnchor; target: Tracked['target'] } | null {
   const t = note.target;
-  return (t?.kind === 'scene' || t?.kind === 'entry') && t.anchor ? t.anchor : null;
+  return (t?.kind === 'scene' || t?.kind === 'entry') && t.anchor ? { anchor: t.anchor, target: { kind: t.kind, id: t.id } } : null;
+}
+
+/** A tracked note found afresh from its stored anchor. */
+function found(plain: PlainText, base: Omit<Tracked, 'range' | 'lost'>): Tracked {
+  return { ...base, range: rangeFromPlacement(plain, findAnchor(plain.text, base.anchor)), lost: false };
 }
 
 function rangeFromPlacement(plain: PlainText, p: Placement): { from: number; to: number } | null {
@@ -124,15 +138,16 @@ function track(doc: PmNode, notes: Note[], prev: Tracked[]): Tracked[] {
   let plain: PlainText | null = null;
   const out: Tracked[] = [];
   for (const note of notes) {
-    const anchor = anchorOf(note);
-    if (!anchor) continue;
+    const a = anchorOf(note);
+    if (!a) continue;
     const had = before.get(note.id);
-    if (had && anchorKey(had.anchor) === anchorKey(anchor) && had.range) {
+    // Already followed with the same anchor: kept as it is, placed or not (no search, C2, I3).
+    if (had && anchorKey(had.anchor) === anchorKey(a.anchor) && had.target.kind === a.target.kind && had.target.id === a.target.id) {
       out.push(had);
       continue;
     }
     plain ??= plainTextOfDoc(doc);
-    out.push({ id: note.id, anchor, range: rangeFromPlacement(plain, findAnchor(plain.text, anchor)) });
+    out.push(found(plain, { id: note.id, target: a.target, anchor: a.anchor }));
   }
   return out;
 }
@@ -157,14 +172,39 @@ function mapRange(tr: Transaction, range: { from: number; to: number }): { from:
   return { from, to };
 }
 
-/** Follows each tracked passage through a change; lost or unplaced ones are looked for again (F17). */
+/** The change replaces the whole document (setContent): its words come from outside, not from typing. */
+function replacesAll(tr: Transaction): boolean {
+  const size = tr.before.content.size;
+  let all = false;
+  tr.mapping.maps[0]?.forEach((oldStart, oldEnd) => {
+    if (oldStart <= 0 && oldEnd >= size) all = true;
+  });
+  return all && size > 0;
+}
+
+/** An undo or redo (prosemirror-history marks its own transactions). */
+const isHistory = (tr: Transaction): boolean => tr.getMeta('history$') !== undefined;
+
+/**
+ * Follows each tracked passage through a change. An edit that loses the words leaves the note
+ * unplaced and searches nothing (C2, I3); an unplaced note stays unplaced. Undo and redo place each
+ * note again from its stored anchor, falling back to the mapped range when that finds nothing (I1);
+ * a whole new document (from outside) places every note afresh.
+ */
 function mapTracked(tr: Transaction, tracked: Tracked[]): Tracked[] {
   let plain: PlainText | null = null;
+  const text = () => (plain ??= plainTextOfDoc(tr.doc));
+  if (replacesAll(tr)) return tracked.map((t) => found(text(), t));
+  const history = isHistory(tr);
   return tracked.map((t) => {
     const mapped = t.range && mapRange(tr, t.range);
+    if (history) {
+      const again = rangeFromPlacement(text(), findAnchor(text().text, t.anchor));
+      if (again) return { ...t, range: again };
+      return mapped ? { ...t, range: mapped } : { ...t, range: null };
+    }
     if (mapped) return mapped.from === t.range!.from && mapped.to === t.range!.to ? t : { ...t, range: mapped };
-    plain ??= plainTextOfDoc(tr.doc);
-    return { ...t, range: rangeFromPlacement(plain, findAnchor(plain.text, t.anchor)) };
+    return t.range ? { ...t, range: null, lost: true } : t;
   });
 }
 
@@ -179,7 +219,8 @@ function notesAt(state: EditorState, pos: number): string[] {
 
 /**
  * The anchors to refresh (D5, F17): notes this editor changed the words of, whose highlighted
- * words now differ from the stored quote. Never an unplaced note, never an empty range.
+ * words now differ from the stored quote. Never an unplaced note, never one whose words were lost
+ * in this visit (even if undo brought them back), never an empty range.
  */
 export function pendingAnchorChanges(state: EditorState): { noteId: string; anchor: TextAnchor }[] {
   const s = noteMarksKey.getState(state);
@@ -187,7 +228,7 @@ export function pendingAnchorChanges(state: EditorState): { noteId: string; anch
   let plain: PlainText | null = null;
   const out: { noteId: string; anchor: TextAnchor }[] = [];
   for (const t of s.tracked) {
-    if (!t.range) continue;
+    if (!t.range || t.lost) continue;
     plain ??= plainTextOfDoc(state.doc);
     const from = plain.toOffset(t.range.from);
     const to = plain.toOffset(t.range.to);
@@ -205,30 +246,77 @@ export function noteMarkRanges(state: EditorState): Map<string, { from: number; 
   return out;
 }
 
-/** Asks the editor to read its notes and active note again (a meta-only, history-free transaction). */
+/** Views waiting for a composition to end before they redraw (one listener each). */
+const waitingViews = new WeakSet<EditorView>();
+
+/**
+ * Asks the editor to read its notes and active note again (a meta-only, history-free transaction).
+ * During an IME composition it waits for the composition to end (6a review I4): call it freely.
+ */
 export function redrawNoteMarks(view: EditorView): void {
   if (view.isDestroyed) return;
+  if (view.composing) {
+    if (waitingViews.has(view)) return;
+    waitingViews.add(view);
+    const dom = view.dom;
+    const done = () => {
+      dom.removeEventListener('compositionend', done);
+      waitingViews.delete(view);
+      // After ProseMirror has read the composed text.
+      setTimeout(() => redrawNoteMarks(view));
+    };
+    dom.addEventListener('compositionend', done);
+    return;
+  }
   view.dispatch(view.state.tr.setMeta(noteMarksKey, { redraw: true } satisfies MarksMeta).setMeta('addToHistory', false));
 }
 
-/** Ctrl+Alt+<key> or Cmd+Option+<key>, matched by key position so Option's characters do not matter. */
-const chord = (e: KeyboardEvent, code: string) => e.code === code && e.altKey && (e.ctrlKey || e.metaKey) && !e.shiftKey;
+/**
+ * Ctrl+Alt+<key> or Cmd+Option+<key>, matched by key position so Option's characters do not matter.
+ * Never AltGr, which Windows reports as Ctrl+Alt and which types letters (ń, µ) (6a review C1).
+ */
+const chord = (e: KeyboardEvent, code: string) =>
+  e.code === code && e.altKey && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.getModifierState?.('AltGraph');
+
+/** Quotes already written by a refresh, per editor, so one change is written once (6a review I2). */
+const writtenBy = new WeakMap<Editor, Map<string, string>>();
+
+/** Writes the anchors whose words changed (D5): one new `attach` event each, never a rewrite. */
+function refreshFrom(editor: Editor): void {
+  if (!editor.state) return;
+  const s = noteMarksKey.getState(editor.state);
+  if (!s) return;
+  const written = writtenBy.get(editor) ?? new Map<string, string>();
+  writtenBy.set(editor, written);
+  const byId = new Map(s.tracked.map((t) => [t.id, t]));
+  const out: Parameters<ReturnType<typeof useNotes.getState>['refreshAnchors']>[0] = [];
+  for (const c of pendingAnchorChanges(editor.state)) {
+    if (written.get(c.noteId) === c.anchor.quote) continue;
+    const t = byId.get(c.noteId)!.target;
+    // The note must still be on this scene or entry (M3): the refresh runs as the app moves on.
+    // (A note the open book does not have is dropped by refreshAnchors itself.)
+    const note = useNotes.getState().notes.find((n) => n.id === c.noteId);
+    if (note && (note.target?.kind !== t.kind || note.target.id !== t.id)) continue;
+    out.push({ noteId: c.noteId, target: { kind: t.kind, id: t.id, anchor: c.anchor } });
+    written.set(c.noteId, c.anchor.quote);
+  }
+  if (!out.length) return;
+  void useNotes
+    .getState()
+    .refreshAnchors(out)
+    .catch((e: unknown) => console.error(e));
+}
 
 class NoteMarksView {
   private lastVersion = -1;
   private lastCaretNote: string | null = null;
-  private waitingForComposition = false;
-  /** Quotes already written by a refresh from this editor, so one change is written once. */
-  private written = new Map<string, string>();
+  private destroyed = false;
   private readonly unsubscribe: () => void;
-  private readonly onHidden = () => {
-    if (document.visibilityState === 'hidden') this.refresh();
-  };
   private readonly onCompositionEnd = () => {
-    if (!this.waitingForComposition) return;
-    this.waitingForComposition = false;
-    // After ProseMirror has read the composed text.
-    setTimeout(() => redrawNoteMarks(this.view));
+    // After ProseMirror has read the composed text: the caret's note, held back while composing.
+    setTimeout(() => {
+      if (!this.destroyed && !this.view.isDestroyed) this.activateAtCaret();
+    });
   };
 
   constructor(
@@ -237,30 +325,27 @@ class NoteMarksView {
   ) {
     // Notes arrive, change or leave (an action, a sync pass): read them again (F38).
     this.unsubscribe = useNotes.subscribe((s, prev) => {
-      if (s.notes !== prev.notes) this.requestRedraw();
+      if (s.notes !== prev.notes && !this.view.isDestroyed) redrawNoteMarks(this.view);
     });
-    document.addEventListener('visibilitychange', this.onHidden);
     view.dom.addEventListener('compositionend', this.onCompositionEnd);
-    this.report();
-  }
-
-  requestRedraw(): void {
-    if (this.view.isDestroyed) return;
-    if (this.view.composing) {
-      this.waitingForComposition = true;
-      return;
-    }
-    redrawNoteMarks(this.view);
+    // Not while the editor is being built (it may be built during a render, 6a review M1).
+    queueMicrotask(() => {
+      if (!this.destroyed && !this.view.isDestroyed) this.report();
+    });
   }
 
   update(view: EditorView, prev: EditorState): void {
     this.report();
-    if (!view.state.selection.eq(prev.selection) || view.state.doc !== prev.doc) {
-      const caret = notesAt(view.state, view.state.selection.head)[0] ?? null;
-      if (caret !== this.lastCaretNote) {
-        this.lastCaretNote = caret;
-        this.opts.onActivate(caret);
-      }
+    if (!view.state.selection.eq(prev.selection) || view.state.doc !== prev.doc) this.activateAtCaret();
+  }
+
+  /** The caret entered or left a noted passage; never during a composition (I4). */
+  private activateAtCaret(): void {
+    if (this.view.composing) return;
+    const caret = notesAt(this.view.state, this.view.state.selection.head)[0] ?? null;
+    if (caret !== this.lastCaretNote) {
+      this.lastCaretNote = caret;
+      this.opts.onActivate(caret);
     }
   }
 
@@ -271,30 +356,10 @@ class NoteMarksView {
     this.opts.onPlacements(placementsOf(this.view.state.doc, s.tracked));
   }
 
-  /** Writes the anchors whose words changed (D5): one new `attach` event each, never a rewrite. */
-  refresh(): void {
-    const changes = pendingAnchorChanges(this.view.state).filter((c) => this.written.get(c.noteId) !== c.anchor.quote);
-    if (!changes.length) return;
-    const byId = new Map(this.opts.notes().map((n) => [n.id, n]));
-    const out: Parameters<ReturnType<typeof useNotes.getState>['refreshAnchors']>[0] = [];
-    for (const c of changes) {
-      const t = byId.get(c.noteId)?.target;
-      if (t?.kind !== 'scene' && t?.kind !== 'entry') continue;
-      out.push({ noteId: c.noteId, target: { kind: t.kind, id: t.id, anchor: c.anchor } });
-      this.written.set(c.noteId, c.anchor.quote);
-    }
-    if (!out.length) return;
-    void useNotes
-      .getState()
-      .refreshAnchors(out)
-      .catch((e: unknown) => console.error(e));
-  }
-
   destroy(): void {
+    this.destroyed = true;
     this.unsubscribe();
-    document.removeEventListener('visibilitychange', this.onHidden);
     this.view.dom.removeEventListener('compositionend', this.onCompositionEnd);
-    this.refresh();
   }
 }
 
@@ -368,7 +433,7 @@ function sameRangesAfterMap(tr: Transaction, before: Tracked[], after: Tracked[]
 }
 
 /** The TipTap extension: give it to `SceneEditor` as `noteMarks` (and later `ScriptEditor`, Task 11b). */
-export const NoteMarks = Extension.create<NoteMarksOptions>({
+export const NoteMarks = Extension.create<NoteMarksOptions, { onHidden: (() => void) | null }>({
   name: 'noteMarks',
   addOptions: () => ({
     notes: () => [],
@@ -378,7 +443,23 @@ export const NoteMarks = Extension.create<NoteMarksOptions>({
     onAdd: () => undefined,
     onJump: () => undefined,
   }),
+  addStorage: () => ({ onHidden: null }),
   addProseMirrorPlugins() {
     return [noteMarksPlugin(this.options)];
+  },
+  // Once per editor (TipTap rebuilds plugin views when plugins are registered, I2): the refresh is
+  // tied to the editor going away and to the tab being hidden, never to a plugin view.
+  onBeforeCreate() {
+    const editor = this.editor;
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden' && !editor.isDestroyed) refreshFrom(editor);
+    };
+    this.storage.onHidden = onHidden;
+    document.addEventListener('visibilitychange', onHidden);
+  },
+  onDestroy() {
+    if (this.storage.onHidden) document.removeEventListener('visibilitychange', this.storage.onHidden);
+    this.storage.onHidden = null;
+    refreshFrom(this.editor);
   },
 });

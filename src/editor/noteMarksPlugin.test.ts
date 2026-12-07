@@ -15,7 +15,7 @@ import { Fragment, Node as PMNode, Slice } from '@tiptap/pm/model';
 import { docToMd, mdToDoc } from './markdown';
 import { Notes, notesKey } from './notesPlugin';
 import { NoteMarks, noteMarkRanges, noteMarksKey, pendingAnchorChanges, redrawNoteMarks, type NoteMarksOptions } from './noteMarksPlugin';
-import { makeAnchor, plainTextOfDoc, type Placement } from '../notes/anchor';
+import { findAnchor, makeAnchor, plainTextOfDoc, type Placement } from '../notes/anchor';
 import { resetNotes, useNotes } from '../notes/useNotes';
 import { parseNoteFile } from '../notes/noteFile';
 import { setStore } from '../app/store';
@@ -23,6 +23,12 @@ import { ProjectStore } from '../store/projectStore';
 import { rng } from '../screenplay/testing/generate';
 import type { Note } from '../notes/fold';
 import type { TextAnchor } from '../notes/types';
+
+// findAnchor, watched: typing must never search (6a review I3).
+vi.mock('../notes/anchor', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../notes/anchor')>();
+  return { ...real, findAnchor: vi.fn(real.findAnchor) };
+});
 
 vi.mock('../sync/syncScheduler', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../sync/syncScheduler')>()),
@@ -131,6 +137,8 @@ const shown = (editor: Editor, id: string) =>
     .map((m) => m.textContent)
     .join('');
 const lastPlacement = (m: Mounted, id: string) => m.placements.at(-1)!.get(id);
+/** The first placements are reported just after the editor is built (never during a render, M1). */
+const settle = () => new Promise<void>((r) => queueMicrotask(r));
 
 describe('highlights', () => {
   it('are inline decorations with class postit-mark and the note id; the active one adds postit-mark-active', () => {
@@ -159,17 +167,20 @@ describe('highlights', () => {
     ]);
   });
 
-  it('a note whose words are not found is not highlighted and is reported unplaced', () => {
+  it('a note whose words are not found is not highlighted and is reported unplaced', async () => {
     const other = noteOn('x', 'Words that are nowhere in the scene at all.', 'nowhere in the scene');
     const m = mount(BODY, [noteOn('n1', BODY, 'black water'), other]);
+    expect(m.placements).toHaveLength(0); // not while the editor is being built
+    await settle();
     expect(marks(m.editor).map((s) => s.textContent)).toEqual(['black water']);
     expect(lastPlacement(m, 'x')).toBeNull();
     expect(lastPlacement(m, 'n1')).toMatchObject({ exact: true, match: 'exact' });
   });
 
-  it('only notes with an anchor are drawn; a whole-scene note is not', () => {
+  it('only notes with an anchor are drawn; a whole-scene note is not', async () => {
     const whole = { ...noteOn('w', BODY, 'black water'), target: { kind: 'scene' as const, id: 'scene1' } };
     const m = mount(BODY, [whole]);
+    await settle();
     expect(marks(m.editor)).toHaveLength(0);
     expect(m.placements.at(-1)!.size).toBe(0);
   });
@@ -200,14 +211,14 @@ describe('following the words as the writer types', () => {
     expect(lastPlacement(m, 'n1')).toMatchObject({ exact: true, match: 'exact' });
   });
 
-  it('a lost mapping falls back to the stored anchor, never to other words (F17)', () => {
+  it('a whole new document from outside (setContent) places every note afresh from its anchor', () => {
     const m = mount(BODY, [noteOn('n1', BODY, 'broken pane again')]);
-    // The whole paragraph replaced in one step with the same words: mapping loses them, findAnchor finds them.
-    const para = m.editor.state.doc.child(1);
-    const start = posOf(m.editor, 'The wind');
-    m.editor.view.dispatch(m.editor.state.tr.replaceWith(start, start + para.content.size, m.editor.schema.text(para.textContent)));
+    m.editor.commands.setContent(mdToDoc('A first line from elsewhere.\n\n' + BODY));
     expect(shown(m.editor, 'n1')).toBe('broken pane again');
-    // The words replaced by others in one step: not put on the new words, nor on anything else.
+  });
+
+  it('words replaced by others in one step are lost: not put on the new words, nor on anything else', () => {
+    const m = mount(BODY, [noteOn('n1', BODY, 'broken pane again')]);
     const at = posOf(m.editor, 'broken pane again');
     m.editor.view.dispatch(m.editor.state.tr.replaceWith(at, at + 17, m.editor.schema.text('open window')));
     expect(marks(m.editor)).toHaveLength(0);
@@ -226,13 +237,80 @@ describe('following the words as the writer types', () => {
     expect(shown(m.editor, 'n1')).toBe('black water');
   });
 
-  it('a note whose words come back later (typed again) is found again', () => {
+  it('words deleted in this visit stay unplaced, even when typed again: only undo brings them back (C2)', () => {
     const m = mount(BODY, [noteOn('n1', BODY, 'black water')]);
     const at = posOf(m.editor, 'black water');
     del(m.editor, at, at + 11);
     expect(lastPlacement(m, 'n1')).toBeNull();
     insert(m.editor, at, 'black water');
-    expect(shown(m.editor, 'n1')).toBe('black water');
+    expect(marks(m.editor)).toHaveLength(0);
+    expect(pendingAnchorChanges(m.editor.state)).toEqual([]);
+  });
+
+  it('a deleted copy of repeated words never moves the note to the other copy (C2, R1)', () => {
+    const body = 'Mara looked at the black water.\n\nLater the black water rose.';
+    const m = mount(body, [noteOn('n1', body, 'the black water', 1)]);
+    const at = posOf(m.editor, 'Later the black water rose.');
+    del(m.editor, at + 6, at + 21); // “the black water” of the second paragraph
+    expect(marks(m.editor)).toHaveLength(0);
+    insert(m.editor, posOf(m.editor, 'black water'), 'cold ');
+    expect(marks(m.editor)).toHaveLength(0);
+    expect(pendingAnchorChanges(m.editor.state)).toEqual([]);
+    m.editor.destroy();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('a deleted sentence never moves the note to the same word in another case (C2, R13)', () => {
+    const body = 'Hope was all he had.\n\nHe did not hope for much.';
+    const m = mount(body, [noteOn('n1', body, 'Hope')]);
+    del(m.editor, 1, 1 + 'Hope was all he had.'.length);
+    expect(marks(m.editor)).toHaveLength(0);
+    expect(lastPlacement(m, 'n1')).toBeNull();
+    expect(pendingAnchorChanges(m.editor.state)).toEqual([]);
+    undo(m.editor.state, m.editor.view.dispatch);
+    expect(shown(m.editor, 'n1')).toBe('Hope');
+    m.editor.destroy();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('delete a word at the edge of a highlight, undo: the highlight is as before and leaving writes nothing (I1, R11)', () => {
+    const m = mount(BODY, [noteOn('n1', BODY, 'broken pane again')]);
+    const at = posOf(m.editor, 'broken pane again');
+    del(m.editor, at, at + 7); // “broken ”
+    expect(shown(m.editor, 'n1')).toBe('pane again');
+    undo(m.editor.state, m.editor.view.dispatch);
+    expect(shown(m.editor, 'n1')).toBe('broken pane again');
+    expect(pendingAnchorChanges(m.editor.state)).toEqual([]);
+    m.editor.destroy();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('the same with two overlapping notes, and with redo after undo (I1, R3)', () => {
+    const m = mount(BODY, [noteOn('a', BODY, 'broken pane again'), noteOn('b', BODY, 'pane again, and the cold')]);
+    const at = posOf(m.editor, 'pane again');
+    del(m.editor, at, at + 10);
+    undo(m.editor.state, m.editor.view.dispatch);
+    expect(shown(m.editor, 'a')).toBe('broken pane again');
+    expect(shown(m.editor, 'b')).toBe('pane again, and the cold');
+    redo(m.editor.state, m.editor.view.dispatch);
+    undo(m.editor.state, m.editor.view.dispatch);
+    expect(shown(m.editor, 'a')).toBe('broken pane again');
+    expect(shown(m.editor, 'b')).toBe('pane again, and the cold');
+    expect(pendingAnchorChanges(m.editor.state)).toEqual([]);
+    m.editor.destroy();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('typing with an unplaced note searches nothing (I3)', () => {
+    const gone = noteOn('x', 'Words that are nowhere in the scene at all.', 'nowhere in the scene');
+    const m = mount(BODY, [noteOn('n1', BODY, 'black water'), gone]);
+    const search = vi.mocked(findAnchor);
+    search.mockClear();
+    for (const ch of 'a few more words') insert(m.editor, 1, ch);
+    const at = posOf(m.editor, 'black water');
+    del(m.editor, at, at + 11); // n1 lost too
+    for (const ch of 'and more') insert(m.editor, 1, ch);
+    expect(search).not.toHaveBeenCalled();
   });
 
   it('notesAt and ranges stay inside the document; noteMarkRanges gives document positions', () => {
@@ -313,6 +391,35 @@ describe('constraint 6: the text is never touched', () => {
   });
 });
 
+describe('IME composition (I4)', () => {
+  const composing = (m: Mounted, on: boolean) => Object.defineProperty(m.editor.view, 'composing', { configurable: true, get: () => on });
+
+  it('redrawNoteMarks during a composition dispatches nothing until it ends', async () => {
+    const m = mount(BODY, [noteOn('a', BODY, 'broken pane again')]);
+    const dispatch = vi.spyOn(m.editor.view, 'dispatch');
+    composing(m, true);
+    redrawNoteMarks(m.editor.view);
+    redrawNoteMarks(m.editor.view);
+    expect(dispatch).not.toHaveBeenCalled();
+    composing(m, false);
+    m.editor.view.dom.dispatchEvent(new CompositionEvent('compositionend'));
+    await new Promise((r) => setTimeout(r));
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(dispatch.mock.calls[0]![0].steps).toHaveLength(0);
+  });
+
+  it('the caret moving through noted words during a composition activates nothing until it ends', async () => {
+    const m = mount(BODY, [noteOn('a', BODY, 'black water')]);
+    composing(m, true);
+    m.editor.commands.setTextSelection(posOf(m.editor, 'black water', 3));
+    expect(m.opts.onActivate).not.toHaveBeenCalled();
+    composing(m, false);
+    m.editor.view.dom.dispatchEvent(new CompositionEvent('compositionend'));
+    await new Promise((r) => setTimeout(r));
+    expect(m.opts.onActivate).toHaveBeenLastCalledWith('a');
+  });
+});
+
 describe('Claude’s notes and the writer’s notes together', () => {
   it('the assistant’s note-anchor and postit-mark are both on overlapping text (F46)', () => {
     const editor = new Editor({
@@ -366,11 +473,12 @@ describe('the notes store (F38)', () => {
     expect(marks(m.editor)).toHaveLength(0);
   });
 
-  it('a pulled change to the scene re-places every highlight with findAnchor', () => {
+  it('a pulled change to the scene re-places every highlight with findAnchor', async () => {
     const notes = [noteOn('a', BODY, 'broken pane again'), noteOn('b', BODY, 'black water')];
     const pulled = 'A new first paragraph from the other device.\n\n' + BODY.replace('black water', 'dark water');
     // A pull reopens the editor with the new text (a new key).
     const m = mount(pulled, notes);
+    await settle();
     expect(shown(m.editor, 'a')).toBe('broken pane again');
     expect(lastPlacement(m, 'b')).toBeNull();
   });
@@ -392,9 +500,10 @@ describe('pendingAnchorChanges (D5, F17)', () => {
     expect(plain.slice(changes[0]!.anchor.start, changes[0]!.anchor.start + changes[0]!.anchor.quote.length)).toBe('broken, cracked pane');
   });
 
-  it('is empty when the words were found changed on opening but this editor changed nothing', () => {
+  it('is empty when the words were found changed on opening but this editor changed nothing', async () => {
     const note = noteOn('a', BODY, 'the broken pane again, and the cold came');
     const m = mount(BODY.replace('broken pane', 'shattered pane'), [note]);
+    await settle();
     expect(lastPlacement(m, 'a')).toMatchObject({ match: 'changed' });
     expect(pendingAnchorChanges(m.editor.state)).toEqual([]);
   });
@@ -518,6 +627,24 @@ describe('keys and clicks', () => {
     key(m.editor, { code: 'KeyM', key: 'm', ctrlKey: true });
     expect(m.opts.onAdd).toHaveBeenCalledTimes(3);
     expect(docToMd(m.editor.getJSON())).toBe(BODY);
+  });
+
+  it('AltGr is never a shortcut: AltGr+N types ń, AltGr+M types µ (C1)', () => {
+    const m = mount(BODY, [noteOn('a', BODY, 'black water')]);
+    const altGr = (code: string, k: string) => {
+      const ev = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, code, key: k, ctrlKey: true, altKey: true, modifierAltGraph: true } as KeyboardEventInit);
+      m.editor.view.dom.dispatchEvent(ev);
+      return ev;
+    };
+    expect(altGr('KeyN', 'ń').defaultPrevented).toBe(false);
+    expect(altGr('KeyM', 'µ').defaultPrevented).toBe(false);
+    expect(m.opts.onJump).not.toHaveBeenCalled();
+    expect(m.opts.onAdd).not.toHaveBeenCalled();
+    // The letter goes in as typed text would.
+    m.editor.commands.setTextSelection(2);
+    const handled = m.editor.view.someProp('handleTextInput', (f) => f(m.editor.view, 2, 2, 'ń', () => m.editor.state.tr.insertText('ń', 2)));
+    if (!handled) m.editor.view.dispatch(m.editor.state.tr.insertText('ń', 2));
+    expect(m.editor.state.doc.textContent.startsWith('Tńhe')).toBe(true);
   });
 
   it('Ctrl+Alt+N reports the note at the caret, or none', () => {
@@ -644,6 +771,7 @@ describe('property: random edits with notes present', () => {
       const ops = randomOps(r, 25);
       const withNotes = mount(body, notes);
       const without = mount(body, null);
+      const initial = noteMarkRanges(withNotes.editor.state);
       for (const [i, op] of ops.entries()) {
         expect(() => op(withNotes.editor), `run ${run} op ${i}`).not.toThrow();
         op(without.editor);
@@ -673,6 +801,11 @@ describe('property: random edits with notes present', () => {
       while (undo(withNotes.editor.state, withNotes.editor.view.dispatch));
       while (undo(without.editor.state, without.editor.view.dispatch));
       expect(docToMd(withNotes.editor.getJSON())).toBe(docToMd(without.editor.getJSON()));
+      // Back at the start by undo: every highlight is where it was, and nothing is to be refreshed (I1).
+      if (docToMd(withNotes.editor.getJSON()) === body && undoDepth(withNotes.editor.state) === 0) {
+        expect(noteMarkRanges(withNotes.editor.state), `run ${run}`).toEqual(initial);
+        expect(pendingAnchorChanges(withNotes.editor.state), `run ${run}`).toEqual([]);
+      }
       withNotes.editor.destroy();
       without.editor.destroy();
       editors = [];
