@@ -101,15 +101,16 @@ describe('pictures in the store', () => {
     expect(MAX_BOOK_PICTURE_BYTES).toBe(150_000_000);
     // Rows as large pictures would leave them (sizes only: the limit reads no bytes).
     const big = 3_000_000;
-    for (let i = 0; i < 49; i++) {
+    for (let i = 0; i < 48; i++) {
       await store.pictureDb.pictures.put({
         projectId: m.id, path: `images/big${String(i).padStart(9, '0')}.jpg`, digest: 'x', size: big, localRev: 1, remoteRev: null, dirty: true, pushing: null,
       });
     }
-    // A picture in the list whose bytes are not here yet counts too; one in the trash does not.
+    // A picture in the list whose bytes are not here yet counts too, and so does one in the trash
+    // (controller ruling on 3a concern 2: the zip carries the trash, and must open again).
     await store.saveManifest(m.id, { ...(await store.loadManifest(m.id)), pictures: [{ id: 'notherey0000', ext: 'jpg', description: '', width: 1, height: 1, bytes: 2_999_000 }] });
     await store.pictureDb.pictures.put({ projectId: m.id, path: 'trash/intrash00000.jpg', digest: 'x', size: big, localRev: 1, remoteRev: null, dirty: true, pushing: null });
-    // 147,000,000 + 2,999,000 = 149,999,000: room for 1,000 bytes, not 1,001.
+    // 144,000,000 in images/ + 3,000,000 in trash/ + 2,999,000 listed = 149,999,000: room for 1,000 bytes, not 1,001.
     const err = await store.addPicture(m.id, file(jpeg(1_001)), 'd').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(BookPicturesFullError);
     expect((err as Error).message).toBe('This book’s pictures have reached 150 MB. Remove some before adding more.');

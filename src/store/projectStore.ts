@@ -161,7 +161,7 @@ export class NoteExistsError extends Error {
 
 const MANIFEST_PATH = 'project.json';
 
-/** The most bytes of pictures a book may hold in images/ (preflight F24), so that its zip opens again. */
+/** The most bytes of pictures a book may hold, in images/ and in the trash together (preflight F24), so that its zip opens again. */
 export const MAX_BOOK_PICTURE_BYTES = 150_000_000;
 
 /** Adding a picture would take the book's pictures past MAX_BOOK_PICTURE_BYTES. */
@@ -878,7 +878,7 @@ export class ProjectStore {
    * the list entry (F1, F26); if the entry cannot be written the bytes are taken out again. Refuses,
    * storing nothing: a format other than JPEG or PNG, bytes that are not what the extension says, no
    * bytes, more than 4,000,000 bytes (PictureTooLargeError), a book whose pictures would pass 150 MB
-   * (BookPicturesFullError), a book that does not exist (NotFoundError). The description is made one
+   * (BookPicturesFullError; trashed pictures count), a book that does not exist (NotFoundError). The description is made one
    * line and trimmed. A full browser storage rejects with the database's own error.
    */
   async addPicture(projectId: string, file: NewPicture, description: string): Promise<Picture> {
@@ -894,9 +894,10 @@ export class ProjectStore {
     const path = await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes], async () => {
       const rows = await pdb.pictures.where('projectId').equals(projectId).toArray();
       const here = new Set(rows.map((r) => r.path));
-      // The book's pictures: every file in images/ here, and every listed one whose bytes are not here yet.
+      // The book's pictures: every picture file here, in images/ and in the trash (the zip carries
+      // both), and every listed one whose bytes are not here yet.
       const inBook =
-        rows.filter((r) => r.path.startsWith(`${PICTURE_FOLDER}/`)).reduce((sum, r) => sum + r.size, 0) +
+        rows.reduce((sum, r) => sum + r.size, 0) +
         listed.filter((p) => !here.has(picturePath(p.id, p.ext))).reduce((sum, p) => sum + p.bytes, 0);
       if (inBook + bytes.byteLength > MAX_BOOK_PICTURE_BYTES) throw new BookPicturesFullError();
       const taken = new Set([...listed.map((p) => p.id), ...rows.map((r) => r.path.replace(/^.*\/|\..*$/g, ''))]);
