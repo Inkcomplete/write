@@ -166,8 +166,8 @@ export default function PlotGrid({
   const onTableKeyDown = (e: React.KeyboardEvent) => {
     const el = e.target as HTMLElement;
     if (!el.matches('button[data-cell]')) return;
-    // Ctrl+Alt+M (Cmd+Alt+M on a Mac), as in the editor: a post-it note on the focused cell.
-    if ((e.ctrlKey || e.metaKey) && e.altKey && (e.code === 'KeyM' || e.key.toLowerCase() === 'm')) {
+    // Ctrl+Alt+M (Cmd+Alt+M on a Mac), as in the editor: a post-it note on the focused cell. Never with AltGr, which types (final review M5).
+    if ((e.ctrlKey || e.metaKey) && e.altKey && !e.getModifierState?.('AltGraph') && (e.code === 'KeyM' || e.key.toLowerCase() === 'm')) {
       e.preventDefault();
       const sceneId = el.dataset.scene!;
       const plotLineId = el.dataset.line!;

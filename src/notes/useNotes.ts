@@ -56,7 +56,7 @@ let loadToken = 0;
 const tooLong = (text: string) => Array.from(text).length > NOTE_MAX_LENGTH;
 
 /** Writes under way, by what they write (ids and times aside). */
-const writing = new Map<string, Promise<void>>();
+const writing = new Map<string, Promise<NoteEvent[]>>();
 
 /** The time of the last event this tab wrote (ms). */
 let lastAt = -Infinity;
@@ -155,10 +155,11 @@ export const useNotes: UseBoundStore<StoreApi<NotesState>> = create<NotesState>(
   /**
    * Writes events (each a new file), asks for a sync and folds again. The same write asked for again
    * while it is under way (a double click, a key held down: the state it was checked against is not
-   * yet folded) is not written twice; the caller waits for the first (Task 10 review I1).
+   * yet folded) is not written twice; the caller waits for the first (Task 10 review I1). Resolves
+   * with the events written: the first call's, for a call that waited for it (final review M1).
    */
-  const write = (projectId: string, events: NoteEvent[]): Promise<void> => {
-    if (events.length === 0) return Promise.resolve();
+  const write = (projectId: string, events: NoteEvent[]): Promise<NoteEvent[]> => {
+    if (events.length === 0) return Promise.resolve(events);
     const key = JSON.stringify([projectId, events.map(({ id: _id, at: _at, ...rest }) => (rest.kind === 'note' ? { ...rest, note: '' } : rest))]);
     const running = writing.get(key);
     if (running) return running;
@@ -166,6 +167,7 @@ export const useNotes: UseBoundStore<StoreApi<NotesState>> = create<NotesState>(
       for (const event of events) await getStore().addNoteEvent(projectId, event);
       requestSync('edit');
       await load(projectId, true);
+      return events;
     })().finally(() => writing.delete(key));
     writing.set(key, done);
     return done;
@@ -193,8 +195,8 @@ export const useNotes: UseBoundStore<StoreApi<NotesState>> = create<NotesState>(
       if (tooLong(text)) throw new NoteTooLongError();
       const id = newId();
       const e = event({ id, kind: 'note', note: id, target, on, text, ...(colour ? { colour } : {}), ...(source ? { source } : {}), ...(author ? { author } : {}) });
-      await write(projectId, [e]);
-      return get().notes.find((x) => x.id === id) ?? foldNotes([e])[0]!;
+      const [written = e] = await write(projectId, [e]);
+      return get().notes.find((x) => x.id === written.id) ?? foldNotes([written])[0]!;
     },
 
     async reply(noteId, text) {

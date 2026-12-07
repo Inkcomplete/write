@@ -177,6 +177,16 @@ describe('Plotris: notes on a cell', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Debt, Mud: empty' })).toHaveFocus());
     expect(await events()).toEqual([]);
   });
+
+  it('AltGr+M (a German layout’s µ) on a cell opens nothing, as in the editor (final review M5)', async () => {
+    await openPlot();
+    const btn = screen.getByRole('button', { name: 'Debt, Mud: empty' });
+    btn.focus();
+    const ev = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, code: 'KeyM', key: 'µ', ctrlKey: true, altKey: true, modifierAltGraph: true } as KeyboardEventInit);
+    btn.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false);
+    expect(screen.queryByRole('dialog', { name: 'Add a note' })).toBeNull();
+  });
 });
 
 describe('Plotris: notes on a plot line', () => {

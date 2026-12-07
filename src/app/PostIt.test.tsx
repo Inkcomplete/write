@@ -337,6 +337,8 @@ describe('PostIt: actions write one note event each', () => {
     const group = screen.getByRole('group', { name: 'Colour' });
     expect(within(group).getAllByRole('radio').map((r) => r.parentElement!.textContent)).toEqual(['Yellow', 'Green', 'Blue', 'Pink']);
     expect(within(group).getByRole('radio', { name: 'Yellow' })).toBeChecked();
+    // Focus goes into the group, to the colour it has now (final review M2).
+    await waitFor(() => expect(within(group).getByRole('radio', { name: 'Yellow' })).toHaveFocus());
     const count = (await events()).length;
     // Arrows step through without writing.
     const blue = within(group).getByRole('radio', { name: 'Blue' });

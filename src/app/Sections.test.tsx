@@ -162,7 +162,7 @@ describe('note pages in the binder', () => {
     expect(screen.queryByRole('heading', { name: 'Note page' })).toBeNull(); // a scene's card
     const user = await openMenu('Low water');
     await user.click(binder().getByRole('button', { name: 'Turn into a note page' }));
-    expect(await screen.findByText('Note page · not part of the book.')).toBeVisible();
+    expect(await screen.findByText('Not part of the book.')).toBeVisible();
     const again = await findEditor('Note page text');
     typeAtEnd(again.editor, ' Quiet.');
     await act(() => flushPendingSave());
@@ -179,7 +179,7 @@ describe('note pages in the binder', () => {
     // D14: the card names one page plainly; Procrastinote names the notes page it is listed on.
     const heading = card.getByRole('heading', { name: 'Note page' });
     expect(heading).toHaveTextContent(/^Note page$/);
-    const plain = card.getByText('Note page · not part of the book.');
+    const plain = card.getByText('Not part of the book.');
     expect(plain).toBeVisible();
     expect(heading.nextElementSibling).toBe(plain);
     const listed = card.getByRole('link', { name: 'Listed in Procrastinote notes' });

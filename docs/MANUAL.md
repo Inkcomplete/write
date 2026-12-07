@@ -572,7 +572,7 @@ Procrastinote is also the name of the page that lists every note in the book: yo
 
 **Add a note page.** **Add note page** at the top of the binder adds one at the top level; **Add note page** in a folder's **⋯** menu (a chapter, section, act or part) adds one there. It opens at once, called "Untitled note". To turn an existing scene into a note page, choose **Turn into a note page** in its menu; **Turn into a scene** turns it back. Nothing in the text changes, but turning a page into a note page (or back) clears its undo history: **Ctrl+Z** cannot go back past that point.
 
-**How a note page looks.** In the binder a note page has a pencil before its title (screen readers hear "Note page"). The editor's heading says "Note page" and its word count, and the text box is called "Note page text". The **Scene card** tab shows the heading **Note page**, then "Note page · not part of the book." and a link, **Listed in Procrastinote · notes**, which opens the Procrastinote page (section 35). Below that are only two things: its **Note title** and its **Labels**.
+**How a note page looks.** In the binder a note page has a pencil before its title (screen readers hear "Note page"). The editor's heading says "Note page" and its word count, and the text box is called "Note page text". The **Scene card** tab shows the heading **Note page**, then "Not part of the book." and a link, **Listed in Procrastinote · notes**, which opens the Procrastinote page (section 35). Below that are only two things: its **Note title** and its **Labels**.
 
 **What a note page is left out of.**
 

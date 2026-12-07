@@ -171,6 +171,10 @@ export default function PostIt({
       setColours(false);
     }
   }, [open]);
+  // The colour group opens after the other actions: focus goes into it, to the colour chosen (final review M2).
+  useEffect(() => {
+    if (colours) article.current?.querySelector<HTMLInputElement>(`[id="${id}-colours"] input:checked`)?.focus();
+  }, [colours, id]);
 
   // Whether the closed text runs past six lines: measured, so `Show all` is offered only when needed.
   useLayoutEffect(() => {

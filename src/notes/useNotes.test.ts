@@ -490,3 +490,13 @@ describe('an event from another device with a later clock (final review I2)', ()
     expect(s().notes[0]!.status).toBe('open');
   });
 });
+
+describe('two identical adds in flight (final review M1)', () => {
+  it('both return the one note written', async () => {
+    await s().load(pid);
+    const [a, b] = await Promise.all([s().add({ target: null, on: '', text: 'Once' }), s().add({ target: null, on: '', text: 'Once' })]);
+    expect((await events()).filter((e) => e.kind === 'note')).toHaveLength(1);
+    expect(b.id).toBe(a.id);
+    expect(s().notes.map((x) => x.id)).toEqual([a.id]);
+  });
+});

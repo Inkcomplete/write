@@ -289,6 +289,33 @@ describe('attaching writes one attach file and nothing else', () => {
   });
 });
 
+describe('the dialog from the margin (final review M3)', () => {
+  it('a click on the dialog’s own text keeps the post-it open; Cancel puts focus back on Attach to…', async () => {
+    await noteOn('n1', { kind: 'scene', id: ferry }, 'Stays here');
+    openApp(bookHref(pid, ferry));
+    await userEvent.setup().click(await screen.findByRole('button', { name: /^Notes, / }));
+    const { user, dialog } = await attachDialog('Note on the whole scene');
+    await user.click(within(dialog).getByRole('heading', { name: 'Attach this note' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Attach to…: / })).toHaveFocus());
+  });
+});
+
+describe('the dialog keeps focus (final review M4)', () => {
+  it('after a click on its own text, Escape still closes it and Tab stays inside', async () => {
+    await noteOn('n1', null, 'Loose thought');
+    await openNotes();
+    const { user, dialog } = await attachDialog('Loose note');
+    await user.click(within(dialog).getByRole('heading', { name: 'Attach this note' }));
+    expect(document.activeElement).not.toBe(document.body);
+    await user.tab({ shift: true });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await user.click(within(dialog).getByRole('heading', { name: 'Attach this note' }));
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
 describe('attachChoices', () => {
   it('leaves out scenes in the trash', async () => {
     await act(() => useProject.getState().load(pid));

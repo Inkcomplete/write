@@ -493,8 +493,8 @@ export function TextNotesHost({
         goTo(noteId);
       }}
       onMouseDown={(e) => {
-        // Clicking the margin away from any post-it closes the open one.
-        if (!(e.target as HTMLElement).closest('article.postit, .note-box')) setActive(null);
+        // Clicking the margin away from any post-it closes the open one; a click in a dialog opened from it does not (final review M3).
+        if (!(e.target as HTMLElement).closest('article.postit, .note-box, [role="dialog"]')) setActive(null);
       }}
     >
       {!wide && (

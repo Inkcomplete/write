@@ -247,7 +247,7 @@ function NoteCard({
       {/* D14: a plain heading for the one page; Procrastinote is the page that lists them all. */}
       <div className="note-page-head">
         <h2>Note page</h2>
-        <p className="note-page-note">Note page · not part of the book.</p>
+        <p className="note-page-note">Not part of the book.</p>
         {projectId && (
           <a href={notesHref(projectId, { on: 'pages' })}>
             Listed in <ModuleName module="notes" />
