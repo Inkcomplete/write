@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { History, isQuotaError } from './history';
+import { shouldKeepWhileWriting } from './policy';
 import { HistoryDb } from './historyDb';
 import { HISTORY_CANNOT_KEEP, HISTORY_THINNED, historyNoticeText, useHistoryNotice } from './notice';
 import { serializeSceneFile } from '../project/sceneFile';
@@ -197,6 +198,30 @@ describe('markVersion', () => {
     expect((await history.listVersions(P, ITEM))[0]!.marked).toBe(false);
     await expect(history.markVersion('no-such-id', true)).resolves.toBeUndefined();
     expect(await history.readVersion('no-such-id')).toBeNull();
+  });
+});
+
+describe('lastKept: when an item last had a version kept, for the keeping rules (T1 review M3)', () => {
+  it('is the newest version and its time', async () => {
+    const { history } = fresh();
+    expect(await history.lastKept(P, ITEM, T0)).toBeNull();
+    const v = (await history.keep(P, PATH, scene('one'), 'assistant', 'Low water', T0))!;
+    expect(await history.lastKept(P, ITEM, at(MIN))).toEqual({ version: v, keptAt: T0 });
+  });
+
+  it('a newest version dated after now: the time is when this session last kept one, or not known', async () => {
+    const { history, db } = fresh();
+    // Kept while the device's clock was three days ahead.
+    await history.keep(P, PATH, scene('ahead'), 'writing', 'Low water', at(3 * DAY));
+    // A new session (a page load) with the clock put right: no time is known, so the rule keeps once…
+    const later = new History(db);
+    expect((await later.lastKept(P, ITEM, T0))!.keptAt).toBeNull();
+    const v = (await later.keep(P, PATH, scene('now'), 'writing', 'Low water', T0))!;
+    // …stamped after the newest so the order holds, and from then on the session's own time counts.
+    expect(Date.parse(v.at)).toBe(at(3 * DAY).getTime() + 1);
+    expect((await later.lastKept(P, ITEM, at(MIN)))!.keptAt).toEqual(T0);
+    expect(shouldKeepWhileWriting((await later.lastKept(P, ITEM, at(9 * MIN)))!.keptAt, at(9 * MIN))).toBe(false);
+    expect(shouldKeepWhileWriting((await later.lastKept(P, ITEM, at(10 * MIN)))!.keptAt, at(10 * MIN))).toBe(true);
   });
 });
 

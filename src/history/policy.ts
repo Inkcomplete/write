@@ -16,13 +16,13 @@ const DAY = 24 * HOUR;
 const WEEK = 7 * DAY;
 
 /**
- * Whether to keep the stored text before a change, given when the item's newest version was kept.
- * A version dated after `now` (a clock that was ahead) does not hold keeping back.
+ * Whether to keep the stored text before a change, given when the item last had a version kept.
+ * A time after `now` (a clock that was ahead) counts as now, so it never makes every save keep a
+ * version; `History.lastKept` gives the time this session knows for such a version instead.
  */
 export function shouldKeepWhileWriting(lastKeptAt: Date | null, now: Date, gapMs = WRITING_GAP_MS): boolean {
   if (!lastKeptAt) return true;
-  const since = now.getTime() - lastKeptAt.getTime();
-  return since < 0 || since >= gapMs;
+  return now.getTime() - Math.min(lastKeptAt.getTime(), now.getTime()) >= gapMs;
 }
 
 /** What thinning needs to know of a version. */

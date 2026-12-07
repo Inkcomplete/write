@@ -26,8 +26,9 @@ describe('shouldKeepWhileWriting', () => {
     expect(shouldKeepWhileWriting(new Date(NOW.getTime() - 59 * MIN), NOW, MANIFEST_GAP_MS)).toBe(false);
     expect(shouldKeepWhileWriting(new Date(NOW.getTime() - 60 * MIN), NOW, MANIFEST_GAP_MS)).toBe(true);
   });
-  it('a version dated in the future (another clock) does not stop keeping for ever', () => {
-    expect(shouldKeepWhileWriting(new Date(NOW.getTime() + 3 * DAY), NOW)).toBe(true);
+  it('a time after now (a clock that was ahead) counts as now: it does not make every save keep a version', () => {
+    expect(shouldKeepWhileWriting(new Date(NOW.getTime() + 3 * DAY), NOW)).toBe(false);
+    expect(shouldKeepWhileWriting(new Date(NOW.getTime() + 1), NOW)).toBe(false);
   });
 });
 

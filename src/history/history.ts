@@ -36,6 +36,8 @@ export function isQuotaError(e: unknown): boolean {
 export class History {
   /** Per book, when it was last thinned in this session (ms). */
   private readonly lastThin = new Map<string, number>();
+  /** Per item (`<book>/<item>`), when this session last kept a version of it, by the clock as it is now (ms). */
+  private readonly keptHere = new Map<string, number>();
   private readonly capBytes: number;
 
   constructor(
@@ -56,7 +58,11 @@ export class History {
   async keep(projectId: string, path: string, text: string, reason: KeepReason, title: string, now: Date = new Date()): Promise<Version | null> {
     const itemId = itemIdOf(path);
     if (itemId === null) return null;
-    const put = () => this.put({ projectId, itemId, path, reason, title }, text, now);
+    const put = async () => {
+      const version = await this.put({ projectId, itemId, path, reason, title }, text, now);
+      this.keptHere.set(`${projectId}/${itemId}`, now.getTime());
+      return version;
+    };
     let outOfSpace = false;
     try {
       const version = await put();
@@ -109,6 +115,22 @@ export class History {
       await db.texts.add({ id: row.id, projectId: v.projectId, itemId: v.itemId, text });
       return row;
     });
+  }
+
+  /**
+   * The item's newest version and when it was kept, for the keeping rules (the ten minutes of
+   * writing, the minute between Claude's changes, the hour of project.json); null when it has none.
+   * A version dated after `now` was stamped by a clock that was ahead (or follows one that was, as
+   * the order is kept strictly increasing): its time says nothing, so `keptAt` is when this session
+   * last kept a version of the item, or null when it has not (the rule then keeps once).
+   */
+  async lastKept(projectId: string, itemId: string, now: Date = new Date()): Promise<{ version: Version; keptAt: Date | null } | null> {
+    const version = await this.newestRow(projectId, itemId);
+    if (!version) return null;
+    const at = Date.parse(version.at);
+    if (at <= now.getTime()) return { version, keptAt: new Date(at) };
+    const here = this.keptHere.get(`${projectId}/${itemId}`);
+    return { version, keptAt: here !== undefined && here <= now.getTime() ? new Date(here) : null };
   }
 
   private newestRow(projectId: string, itemId: string): Promise<Version | undefined> {
