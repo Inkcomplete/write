@@ -23,6 +23,16 @@ function itemIdOf(path: string): string | null {
 
 const utf8Length = (text: string) => new TextEncoder().encode(text).length;
 
+/** Whether `e` is the browser saying it is out of space, bare or as Dexie wraps it (an abort whose cause it is). */
+export function isQuotaError(e: unknown): boolean {
+  for (let cur = e, depth = 0; cur && typeof cur === 'object' && depth < 4; depth++) {
+    const { name, inner } = cur as { name?: unknown; inner?: unknown };
+    if (name === 'QuotaExceededError') return true;
+    cur = inner;
+  }
+  return false;
+}
+
 export class History {
   /** Per book, when it was last thinned in this session (ms). */
   private readonly lastThin = new Map<string, number>();
@@ -39,24 +49,27 @@ export class History {
    * Keeps `text` as the newest version of the item at `path`, unless it equals the item's newest
    * version (then that version is given back; a `remote-delete` only when that version is one too). Resolves to the version that holds the text, or
    * null when nothing could be kept: a path with no history, or the database refused twice. Never
-   * throws: when the browser refuses the write, the book's history is thinned once and the write
-   * tried once more; then the space notice is raised and the caller's write goes ahead (F1).
+   * throws: when the browser refuses the write, the book's history is thinned once (to half when
+   * the browser is out of space, by the bands otherwise) and the write tried once more; then the space notice is raised and the caller's write goes ahead (F1).
    * After a kept version, the book is thinned at most once an hour.
    */
   async keep(projectId: string, path: string, text: string, reason: KeepReason, title: string, now: Date = new Date()): Promise<Version | null> {
     const itemId = itemIdOf(path);
     if (itemId === null) return null;
     const put = () => this.put({ projectId, itemId, path, reason, title }, text, now);
+    let outOfSpace = false;
     try {
       const version = await put();
       await this.thinIfDue(projectId, now);
       return version;
-    } catch (refused) {
-      console.error(refused);
+    } catch (e) {
+      console.error(e);
+      outOfSpace = isQuotaError(e);
     }
     let removed = 0;
     try {
-      removed = (await this.thin(projectId, now, { refused: true })).removed;
+      // Only the browser being out of space gives up half of the history; any other failure thins by the bands.
+      removed = (await this.thin(projectId, now, { refused: outOfSpace })).removed;
     } catch (e) {
       console.error(e);
     }

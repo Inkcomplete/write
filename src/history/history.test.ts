@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { History } from './history';
+import { History, isQuotaError } from './history';
 import { HistoryDb } from './historyDb';
 import { HISTORY_CANNOT_KEEP, HISTORY_THINNED, historyNoticeText, useHistoryNotice } from './notice';
 import { serializeSceneFile } from '../project/sceneFile';
@@ -286,6 +286,27 @@ describe('when the browser refuses a history write (constraint 3)', () => {
     expect(list.length).toBeLessThan(7);
     expect((await history.readVersion(list[0]!.id))!.text).toBe(scene('new'));
     expect(useHistoryNotice.getState().notice).toBe('thinned');
+  });
+
+  it('an error that is not about space thins by the bands only: nothing recent is given up for it', async () => {
+    const { history, db } = fresh();
+    for (let i = 0; i < 6; i++) await history.keep(P, PATH, scene(`old ${i}`), 'writing', 'Low water', at(i * MIN));
+    const add = db.versions.add.bind(db.versions);
+    vi.spyOn(db.versions, 'add').mockRejectedValueOnce(new Error('The transaction was closed')).mockImplementation(add);
+    const thin = vi.spyOn(history, 'thin');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await history.keep(P, PATH, scene('new'), 'writing', 'Low water', at(10 * MIN))).not.toBeNull();
+    expect(thin).toHaveBeenCalledTimes(1);
+    expect(thin.mock.calls[0]![2]).toEqual({ refused: false });
+    expect(await history.listVersions(P, ITEM)).toHaveLength(7);
+    expect(useHistoryNotice.getState().notice).toBeNull();
+  });
+
+  it('knows the browser’s out-of-space error, bare or wrapped by Dexie', () => {
+    expect(isQuotaError(quota())).toBe(true);
+    expect(isQuotaError({ name: 'AbortError', inner: quota() })).toBe(true);
+    expect(isQuotaError(new Error('no'))).toBe(false);
+    expect(isQuotaError(null)).toBe(false);
   });
 
   it('when the retry is refused too, resolves without throwing and says versions can no longer be kept', async () => {
