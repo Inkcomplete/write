@@ -51,7 +51,7 @@ What each line does:
 - **AllowedMethods** are what Inkcomplete does: read (`GET`, `HEAD`), save (`PUT`) and delete (`DELETE`).
 - **AllowedHeaders** lets the browser send the signed headers each request carries.
 - **ExposeHeaders** with `ETag` is essential. The ETag is the storage's version mark on a file. Inkcomplete uses it to refuse a save when the file has changed on another device. Without it, Connect says "The storage answered, but the browser may not read the ETag header. Add ETag to the exposed headers in the bucket’s CORS settings. See the setup guide."
-- **MaxAgeSeconds** lets the browser remember the permission for 50 minutes, so it does not ask before every request.
+- **MaxAgeSeconds** lets the browser remember the permission for 50 minutes. The browser remembers it for each file's address separately, so it still asks once before the first save of each file (linking a long book makes two requests per file), but not before the listing it repeats every two minutes or before saving the same scene again.
 
 ## 3. Make an access key for this bucket only
 
@@ -169,7 +169,7 @@ Everything goes in the folder you named (by default `inkcomplete/`):
 - one folder per book, named after the book's title when it was first saved there, with a short code (for example `the-salt-road-3f9c1a/`). It holds a small marker file `.inkcomplete-book`, the book's `project.json`, and the folders `manuscript`, `bible`, `trash` and `notes`, as plain text files, like a zip export (manual section 7);
 - `.inkcomplete/settings.json`: your Inkcomplete settings, so they follow you to your other devices;
 - `.inkcomplete/vault.json`, only if you have saved a Claude API key: the key in encrypted form, so your other devices can use it once you type its passphrase there. Anyone who can read the bucket can download this file, but cannot open it without that passphrase;
-- for a moment during Connect, a test file `.inkcomplete/probe-…`, deleted again.
+- for a moment during Connect, a test file `.inkcomplete/probe-…`, deleted again. If the tab was closed during Connect, one may be left behind; it holds no writing and you can delete it.
 
 Your S3 keys are never stored in the bucket.
 
