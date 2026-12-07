@@ -73,6 +73,8 @@ export class FakeClaude {
   readonly calls: ClaudeCall[] = [];
   /** What a fix request answers. */
   fixes: FixScript[] = [];
+  /** What a notes request answers (its notes; no facts). */
+  notes: Record<string, unknown>[] = [];
   /** What a streamed request without a schema answers: the continuation, or the answer to a question. */
   streamText = ' and nobody came.';
   /** When set, every request is answered with this status and an Anthropic error body. */
@@ -108,7 +110,7 @@ export class FakeClaude {
       kind === 'fix'
         ? JSON.stringify({ fixes: this.fixes })
         : kind === 'notes'
-          ? JSON.stringify({ notes: [], facts: [] })
+          ? JSON.stringify({ notes: this.notes, facts: [] })
           : kind === 'book'
             ? JSON.stringify({ findings: [] })
             : this.streamText;

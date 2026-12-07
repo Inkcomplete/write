@@ -1,5 +1,13 @@
+import { ROWS_PER_PAGE } from '../screenplay/layout';
+
 /** "1 word", "1,203 words". */
 export const formatWords = (n: number): string => `${n.toLocaleString('en-US')} ${n === 1 ? 'word' : 'words'}`;
 
 /** “1 scene”, “2 scenes”: the one place a count gets its plural. */
 export const plural = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+
+/** A screenplay's length: “1 page”, “12 pages”. */
+export const formatPages = (n: number): string => plural(n, 'page');
+
+/** A screenplay scene's or group's length from its laid-out rows: “under 1 page”, else rows ÷ 55 to the nearest page. */
+export const formatScenePages = (rows: number): string => (rows < ROWS_PER_PAGE ? 'under 1 page' : formatPages(Math.round(rows / ROWS_PER_PAGE)));

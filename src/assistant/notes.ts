@@ -7,7 +7,8 @@
 import { NOTES_LIMITS } from './defaults';
 import type { SceneMeta } from '../project/types';
 
-export type NoteKind = 'continuity' | 'pacing' | 'repetition';
+/** `unfilmable` only in a screenplay (F31): action that states a thought or feeling the camera cannot see. */
+export type NoteKind = 'continuity' | 'pacing' | 'repetition' | 'unfilmable';
 
 export interface NoteAnswer {
   quote: string;
@@ -17,13 +18,22 @@ export interface NoteAnswer {
   suggestion?: { find: string; replace: string };
 }
 
+/** The kinds of note in a novel. */
 export const NOTE_KINDS: readonly NoteKind[] = ['continuity', 'pacing', 'repetition'];
+/** The kinds of note in a screenplay. */
+export const SCREENPLAY_NOTE_KINDS: readonly NoteKind[] = [...NOTE_KINDS, 'unfilmable'];
 
 export const NOTE_KIND_LABEL: Record<NoteKind, string> = {
   continuity: 'Continuity',
   pacing: 'Pacing',
   repetition: 'Repetition',
+  unfilmable: 'Unfilmable',
 };
+
+/** An unfilmable note's text (F31): always this, built here from the quote, never Claude's own wording. */
+export function unfilmableNote(quote: string): string {
+  return `“${quote.trim()}” tells us a thought. Show it with an action?`;
+}
 
 /** Said in the note's row once its passage is no longer exactly as it was (the button then does nothing). */
 export const NOTE_CHANGED_TEXT = 'This text has changed since the note.';
@@ -73,6 +83,24 @@ export const NOTES_SCHEMA = {
   },
 } as const;
 
+/** NOTES_SCHEMA with the unfilmable kind, for a screenplay; a novel's schema is left as it is. */
+export const SCREENPLAY_NOTES_SCHEMA = {
+  ...NOTES_SCHEMA,
+  properties: {
+    ...NOTES_SCHEMA.properties,
+    notes: {
+      ...NOTES_SCHEMA.properties.notes,
+      items: {
+        ...NOTES_SCHEMA.properties.notes.items,
+        properties: {
+          ...NOTES_SCHEMA.properties.notes.items.properties,
+          kind: { type: 'string', enum: ['continuity', 'pacing', 'repetition', 'unfilmable'] },
+        },
+      },
+    },
+  },
+} as const;
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isString = (v: unknown): v is string => typeof v === 'string';
 /** A letter, digit or combining mark: part of a word. */
@@ -111,19 +139,22 @@ export function noteKey(n: Pick<NoteAnswer, 'kind' | 'quote'>): string {
   return `${n.kind}\u0000${n.quote}`;
 }
 
-/** The answer's notes and facts, checked; null if the answer does not have the expected shape. */
-export function readNotesAnswer(value: unknown): { notes: NoteAnswer[]; facts: string[] } | null {
+/**
+ * The answer's notes and facts, checked; null if the answer does not have the expected shape.
+ * `kinds`: the kinds the book takes (a screenplay's add `unfilmable`, whose text is unfilmableNote).
+ */
+export function readNotesAnswer(value: unknown, kinds: readonly NoteKind[] = NOTE_KINDS): { notes: NoteAnswer[]; facts: string[] } | null {
   if (!isObject(value) || !Array.isArray(value.notes)) return null;
   const facts = Array.isArray(value.facts) ? value.facts.filter(isString) : [];
   const notes: NoteAnswer[] = [];
   const seen = new Set<string>();
   for (const raw of value.notes) {
     if (notes.length >= NOTES_LIMITS.maxNotes) break;
-    if (!isObject(raw) || !isString(raw.quote) || !isString(raw.note) || !NOTE_KINDS.includes(raw.kind as NoteKind)) continue;
+    if (!isObject(raw) || !isString(raw.quote) || !isString(raw.note) || !kinds.includes(raw.kind as NoteKind)) continue;
     const quote = raw.quote;
-    const text = raw.note.trim();
-    if (quote.trim() === '' || text === '') continue;
     const kind = raw.kind as NoteKind;
+    const text = kind === 'unfilmable' ? unfilmableNote(quote) : raw.note.trim();
+    if (quote.trim() === '' || text === '') continue;
     if (seen.has(noteKey({ kind, quote }))) continue;
     seen.add(noteKey({ kind, quote }));
     const suggestion = readSuggestion(quote, raw.suggestion);

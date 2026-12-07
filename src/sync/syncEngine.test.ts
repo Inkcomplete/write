@@ -111,12 +111,12 @@ async function device(backing: MemoryBacking): Promise<Device> {
 const scenePath = (id: string) => `manuscript/${id}.md`;
 const biblePath = (id: string) => `bible/${id}.md`;
 
-/** Device A with a linked book of `scenes` scenes; device B has opened it. */
-async function twoDevices(scenes = 2) {
+/** Device A with a linked book (a novel unless `kind` says otherwise) of `scenes` scenes; device B has opened it. */
+async function twoDevices(scenes = 2, kind: 'novel' | 'screenplay' = 'novel') {
   const backing: MemoryBacking = new Map();
   const A = await device(backing);
   const B = await device(backing);
-  const m = await A.store.createProject('The Salt Road', 'novel');
+  const m = await A.store.createProject('The Salt Road', kind);
   const metas: SceneMeta[] = [];
   for (let i = 0; i < scenes; i++) {
     const s = await A.store.createScene(m.id, null, `Scene ${i + 1}`);
@@ -1458,6 +1458,15 @@ describe('syncEngine', () => {
     }
     expect(failures.slice(0, Number(process.env.SHOW ?? 3))).toEqual([]);
   }, Math.max(120_000, seeds * 400));
+
+  it('converges with a screenplay too: the same random runs over .fountain scenes', async () => {
+    const failures: string[] = [];
+    for (let seed = Number(process.env.FROM ?? 1); seed < Number(process.env.FROM ?? 1) + seeds; seed++) {
+      const failure = await convergeRun(seed, 'screenplay');
+      if (failure) failures.push(`screenplay ${failure}`);
+    }
+    expect(failures.slice(0, Number(process.env.SHOW ?? 3))).toEqual([]);
+  }, Math.max(120_000, seeds * 400));
 });
 
 /** Every folder id in a binder, at any depth. */
@@ -1483,10 +1492,12 @@ function prng(seed: number): () => number {
  * the middle of the pass. Then conflicts are resolved by a fixed rule and both devices sync
  * until quiet. Returns a description of the first broken promise, or null.
  */
-async function convergeRun(seed: number): Promise<string | null> {
+async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel'): Promise<string | null> {
+  // A scene's file in this run's book: manuscript/<id>.md in a novel, manuscript/<id>.fountain in a screenplay.
+  const scenePath = (sceneId: string) => `manuscript/${sceneId}.${kind === 'screenplay' ? 'fountain' : 'md'}`;
   const rand = prng(seed);
   const pick = <T,>(list: T[]): T => list[Math.floor(rand() * list.length)]!;
-  const { A, B, id, sync, remoteFiles } = await twoDevices(3);
+  const { A, B, id, sync, remoteFiles } = await twoDevices(3, kind);
   const name = (d: Device) => (d === A ? 'A' : 'B');
   /** Bodies written and not yet superseded on their own device or deliberately discarded. */
   const live = new Set(['Opening words of scene 1.', 'Opening words of scene 2.', 'Opening words of scene 3.']);
@@ -1548,7 +1559,7 @@ async function convergeRun(seed: number): Promise<string | null> {
   const unclearScenes = new Set<string>();
   for (const d of [A, B])
     d.provider.onLost = (path, text) => {
-      const scene = /^manuscript\/(.+)\.md$/.exec(path)?.[1];
+      const scene = /^manuscript\/(.+)\.(?:md|fountain)$/.exec(path)?.[1];
       if (scene) unclearScenes.add(scene);
       if (path !== 'project.json') return;
       log.push(`LOST ${name(d)} project.json`);
@@ -1851,7 +1862,7 @@ async function convergeRun(seed: number): Promise<string | null> {
       if (scenes.length) {
         const gone = pick(scenes);
         remoteFiles().delete(gone);
-        const handScene = /^manuscript\/(.+)\.md$/.exec(gone)?.[1];
+        const handScene = /^manuscript\/(.+)\.(?:md|fountain)$/.exec(gone)?.[1];
         if (handScene) unclearScenes.add(handScene);
         const handEntry = entryOfPath(gone);
         if (handEntry) opsOf(handEntry).unclear = true;
@@ -1869,7 +1880,7 @@ async function convergeRun(seed: number): Promise<string | null> {
         if (d.provider.calls === failAt) {
           if (failAfter && (op === 'write' || op === 'remove')) {
             d.provider.failAfterNext(failErr);
-            const lostScene = path && /^manuscript\/(.+)\.md$/.exec(path)?.[1];
+            const lostScene = path && /^manuscript\/(.+)\.(?:md|fountain)$/.exec(path)?.[1];
             if (lostScene) unclearScenes.add(lostScene);
             // This call lands but its answer is lost: the device cannot tell its own change from another's.
             const lost = entryOfPath(path);
@@ -1949,7 +1960,7 @@ async function convergeRun(seed: number): Promise<string | null> {
   const manifest = await A.store.loadManifest(id);
   const inBinder = new Set(sceneIds(manifest.binder));
   const paths = new Set((await A.store.listFiles(id)).map((f) => f.path));
-  const inTrash = (scene: string) => !inBinder.has(scene) && paths.has(`trash/${scene}.md`);
+  const inTrash = (scene: string) => !inBinder.has(scene) && paths.has(`trash/${scene}.${kind === 'screenplay' ? 'fountain' : 'md'}`);
   const lineIds = new Set(manifest.plotLines.map((l) => l.id));
   for (const key of Object.keys(manifest.cells)) {
     if (!lineIds.has(key.split(':')[1]!)) return fail(`cell ${key} has no plot line`);

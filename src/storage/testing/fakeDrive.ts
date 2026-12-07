@@ -757,8 +757,8 @@ export function fakeDrive(): FakeDrive {
       if (url.searchParams.get('uploadType') !== 'media') bad('uploadType must be media');
       checkContentType(
         request,
-        /^(text\/markdown|application\/json); charset=UTF-8$/i,
-        'text/markdown or application/json with charset',
+        /^(text\/markdown|text\/plain|application\/json); charset=UTF-8$/i,
+        'text/markdown, text/plain or application/json with charset',
       );
       const file = getFile(uploadId);
       checkAppData(inAppData(file));

@@ -7,7 +7,9 @@ import { useProject } from './useProject';
 import { parseSceneFile, sceneDone, sceneLabels, scenePage } from '../project/sceneFile';
 import { labelsOf } from '../project/manifest';
 import { isBibleText, parseBibleFile } from '../project/bibleFile';
+import { isBiblePath, isTrashPath, parsePath } from '../project/paths';
 import { countWords } from '../project/wordCount';
+import { scriptSceneTitle } from '../project/sceneTitle';
 import { dismissClash, requestSync, useSyncStatus } from '../sync/syncScheduler';
 import type { Conflict } from '../store/projectStore';
 import type { BibleMeta, BibleType, SceneMeta } from '../project/types';
@@ -26,6 +28,8 @@ interface Card {
   title: string;
   /** A story bible entry (in bible/, or in the trash) rather than a scene. */
   entry: boolean;
+  /** A Fountain scene: its versions are shown as plain monospace text. */
+  script: boolean;
   /** The scene or entry is in the trash: every choice keeps both texts there. */
   trashed: boolean;
   /** This device has no file at the path (the scene was removed here). */
@@ -63,26 +67,32 @@ const FIELDS: { name: string; get: (m: SceneMeta, labelName: LabelNames) => stri
   { name: 'Page', get: (m) => (scenePage(m) === 'note' ? 'Note page' : 'Scene') },
 ];
 
-const paragraphsOf = (body: string): string[] =>
+/**
+ * The body's paragraphs. A script keeps each line's leading spaces, which are part of what it says
+ * (an indented action line, the spaces in centred text): only line ends are trimmed (final review M6).
+ */
+const paragraphsOf = (body: string, script: boolean): string[] =>
   body
     .split(/\r?\n(?:[ \t]*\r?\n)+/)
-    .map((p) => p.trim())
-    .filter((p) => p !== '');
+    .map((p) => (script ? p.replace(/^(?:[ \t]*\r?\n)+/, '').replace(/[ \t]+$/gm, '').replace(/\r?\n$/, '') : p.trim()))
+    .filter((p) => p.trim() !== '');
 
 function formatDate(iso: string): string | null {
   const d = new Date(iso);
   return iso && !Number.isNaN(d.getTime()) ? d.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : null;
 }
 
-function sideOf(text: string, entry: boolean, labelName: LabelNames): Side & { title: string; fields: Map<string, string> } {
+function sideOf(text: string, entry: boolean, script: boolean, labelName: LabelNames): Side & { title: string; fields: Map<string, string> } {
   const { meta, body } = entry ? parseBibleFile(text) : parseSceneFile(text);
+  // a screenplay scene is named by its heading, as the binder names it (final review M3)
+  const title = script && !entry && scenePage(meta as SceneMeta) !== 'note' ? scriptSceneTitle(body, meta.title) : meta.title;
   const fields = new Map(
     entry
       ? ENTRY_FIELDS.map((f) => [f.name, f.get(meta as BibleMeta)])
       : FIELDS.map((f) => [f.name, f.get(meta as SceneMeta, labelName)]),
   );
-  const paragraphs = paragraphsOf(body);
-  return { text, paragraphs, words: countWords(body), changed: formatDate(meta.updated), title: meta.title, fields };
+  const paragraphs = paragraphsOf(body, script && !entry);
+  return { text, paragraphs, words: countWords(body), changed: formatDate(meta.updated), title, fields };
 }
 
 /** Indexes of the paragraphs in `a` and in `b` that are not in their longest common subsequence. */
@@ -109,15 +119,17 @@ export function differingParagraphs(a: string[], b: string[]): { a: Set<number>;
 
 function cardOf(c: Conflict, labelName: LabelNames): Card {
   const entry =
-    c.path.startsWith('bible/') || (c.path.startsWith('trash/') && isBibleText(c.localText !== '' ? c.localText : c.remoteText));
-  const local = sideOf(c.localText, entry, labelName);
-  const remote = sideOf(c.remoteText, entry, labelName);
+    isBiblePath(c.path) || (isTrashPath(c.path) && isBibleText(c.localText !== '' ? c.localText : c.remoteText));
+  const script = parsePath(c.path)?.ext === 'fountain';
+  const local = sideOf(c.localText, entry, script, labelName);
+  const remote = sideOf(c.remoteText, entry, script, labelName);
   const diff = differingParagraphs(local.paragraphs, remote.paragraphs);
   return {
     path: c.path,
     entry,
+    script,
     title: (c.localText !== '' && local.title) || remote.title || (entry ? 'Untitled entry' : 'Untitled scene'),
-    trashed: c.path.startsWith('trash/'),
+    trashed: isTrashPath(c.path),
     removedHere: c.localText === '',
     local,
     remote,
@@ -133,7 +145,7 @@ function cardOf(c: Conflict, labelName: LabelNames): Card {
   };
 }
 
-function Version({ label, side, changed }: { label: string; side: Side; changed: Set<number> }) {
+function Version({ label, side, changed, script }: { label: string; side: Side; changed: Set<number>; script: boolean }) {
   return (
     <section className="conflict-side" aria-label={label}>
       <h3>{label}</h3>
@@ -141,7 +153,7 @@ function Version({ label, side, changed }: { label: string; side: Side; changed:
         {formatWords(side.words)}
         {side.changed && ` · Last changed ${side.changed}`}
       </p>
-      <div className="conflict-text">
+      <div className={script ? 'conflict-text script' : 'conflict-text'}>
         {side.paragraphs.map((p, i) => (
           <p key={i} className={changed.has(i) ? 'changed' : undefined}>
             {changed.has(i) && <span className="sr-only">Changed</span>}
@@ -151,6 +163,12 @@ function Version({ label, side, changed }: { label: string; side: Side; changed:
       </div>
     </section>
   );
+}
+
+/** A screenplay's "Keep both" copy as the binder names it: the other device's heading, or its title, then "(other device)". */
+function copyTitle(remoteText: string): string {
+  const { meta, body } = parseSceneFile(remoteText);
+  return scriptSceneTitle(body, `${meta.title} (other device)`);
 }
 
 function message(card: Card, choice: Choice): string {
@@ -166,7 +184,7 @@ function message(card: Card, choice: Choice): string {
     const inTrash = choice === 'remote' ? 'This device’s' : 'The other device’s';
     return `Kept ${kept} version of ${t}.${differ ? ` ${inTrash} version is also kept in the trash.` : ''}`;
   }
-  if (choice === 'both') return `Added “${card.title} (other device)” after the scene.`;
+  if (choice === 'both') return `Added “${card.script ? copyTitle(card.remote.text) : `${card.title} (other device)`}” after the scene.`;
   if (choice === 'local') {
     return `Kept this device’s version of ${t}.${differ ? ' The other device’s version is kept in the trash.' : ''}`;
   }
@@ -253,7 +271,8 @@ export default function ConflictView({ projectId }: { projectId: string }) {
       // Words typed into a scene are stored first; the store refuses the choice if they differ from what was shown.
       await flushPendingSave();
       // A save that failed is still pending: a choice now would be undone by it, or lose it.
-      const fileId = /([^/]+)\.md$/.exec(card.path)?.[1];
+      const file = parsePath(card.path);
+      const fileId = file?.id;
       if (fileId && hasPendingSave(projectId, fileId)) {
         setRefused(`Nothing was changed for “${card.title}”: its last changes could not be saved on this device yet. Try again once they are saved.`);
         return;
@@ -272,12 +291,13 @@ export default function ConflictView({ projectId }: { projectId: string }) {
       const state = useProject.getState();
       await state.refreshBook(projectId);
       // The scene may be open: put the chosen text in the editor so no stale text is written back.
-      const sceneId = /^manuscript\/([^/]+)\.md$/.exec(card.path)?.[1];
+      // A scene of either kind: manuscript/<id>.md or manuscript/<id>.fountain.
+      const sceneId = file?.area === 'manuscript' ? file.id : undefined;
       if (sceneId && choice !== 'local' && state.manifest?.id === projectId && state.openSceneId === sceneId) {
         state.showPulledScene(projectId, sceneId, await store.readScene(projectId, sceneId));
       }
       // The same for an open story bible entry.
-      const entryId = /^bible\/([^/]+)\.md$/.exec(card.path)?.[1];
+      const entryId = file?.area === 'bible' ? file.id : undefined;
       if (entryId && choice !== 'local' && state.manifest?.id === projectId && state.openBibleId === entryId) {
         state.showPulledBibleEntry(projectId, entryId, await store.readBibleEntry(projectId, entryId));
       }
@@ -404,9 +424,9 @@ export default function ConflictView({ projectId }: { projectId: string }) {
                   <p className="conflict-meta">Removed</p>
                 </section>
               ) : (
-                <Version label="This device" side={card.local} changed={card.localChanged} />
+                <Version label="This device" side={card.local} changed={card.localChanged} script={card.script} />
               )}
-              <Version label="Other device" side={card.remote} changed={card.remoteChanged} />
+              <Version label="Other device" side={card.remote} changed={card.remoteChanged} script={card.script} />
             </div>
             <div className="conflict-actions">
               <button type="button" disabled={busy} onClick={() => void settle(card, 'local')}>

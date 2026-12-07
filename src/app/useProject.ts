@@ -9,6 +9,7 @@ import { editOpenScene, flushPendingSave, hasPendingSave, onSaved } from './auto
 import { defaultEntryTitle } from './bibleLabels';
 import { requestSync } from '../sync/syncScheduler';
 import type { BeatTemplate } from '../project/beats';
+import type { SceneExt } from '../project/paths';
 
 /**
  * How a plot grid change went: saved (or nothing to change), its plot line or scene is no longer
@@ -20,7 +21,18 @@ export type PlotSaveResult = 'saved' | 'line-gone' | 'scene-gone' | 'too-long' |
 export interface OpenScene {
   meta: SceneMeta;
   body: string;
+  /** 'fountain' for a screenplay scene (a .fountain file): never opened in the Markdown editor (preflight F6). Absent otherwise. */
+  ext?: 'fountain';
 }
+
+/** As the store reads a scene: the file's extension, when known. */
+type SceneRead = { meta: SceneMeta; body: string; ext?: SceneExt };
+
+/** The scene as the book's state holds it: `ext` only for a screenplay scene, so a novel's state is as before. */
+const openSceneOf = ({ meta, body, ext }: SceneRead, fallback?: OpenScene | null): OpenScene =>
+  ext === 'fountain' || (ext === undefined && fallback?.ext === 'fountain' && fallback.meta.id === meta.id)
+    ? { meta, body, ext: 'fountain' }
+    : { meta, body };
 
 export interface OpenBibleEntry {
   meta: BibleMeta;
@@ -56,7 +68,7 @@ export interface ProjectState {
   /** As refresh, if `projectId` is the loaded project; otherwise does nothing. */
   refreshBook(projectId: string): Promise<void>;
   /** Shows text pulled by sync for the open scene (the editor reloads), if it is still open. */
-  showPulledScene(projectId: string, sceneId: string, scene: OpenScene): void;
+  showPulledScene(projectId: string, sceneId: string, scene: SceneRead): void;
   /** Closes the open scene, if it is still open (sync removed its file). */
   closeScene(projectId: string, sceneId: string): void;
   openScene(id: string | null): Promise<void>;
@@ -311,9 +323,10 @@ export const useProject = create<ProjectState>()((set, get) => {
       await guard(() => refresh(projectId));
     },
 
-    showPulledScene(projectId, sceneId, scene) {
+    showPulledScene(projectId, sceneId, pulled) {
       if (!isOpen(projectId, sceneId)) return;
       const shown = get().scene;
+      const scene = openSceneOf(pulled, shown);
       // Already showing these words (the scene was read after the pull): keep the editor as it is.
       if (shown && shown.body === scene.body && JSON.stringify(shown.meta) === JSON.stringify(scene.meta)) return;
       openToken++; // a read still in flight must not put the older text back
@@ -334,7 +347,7 @@ export const useProject = create<ProjectState>()((set, get) => {
       const projectId = get().manifest?.id;
       if (!projectId) return;
       try {
-        const scene = await getStore().readScene(projectId, id);
+        const scene = openSceneOf(await getStore().readScene(projectId, id));
         if (token === openToken) set({ scene });
       } catch (e) {
         if (token !== openToken) return;

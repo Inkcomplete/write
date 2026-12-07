@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { flushPendingSave } from './autosave';
 import { askToKeepStorage, getStore } from './store';
@@ -6,6 +6,11 @@ import { requestSync } from '../sync/syncScheduler';
 import { useProject } from './useProject';
 import { bookIdInZip, exportZip, importZip, settingsInZip } from '../io/zip';
 import ConfirmDialog from './ConfirmDialog';
+import { useDismissOutside, useMenu } from './useMenu';
+import { loadBookScripts } from './bookScripts';
+import { exportPdf, type Unprintable } from '../screenplay/exportPdf';
+import { exportFdx } from '../screenplay/exportFdx';
+import { exportFountain } from '../screenplay/exportFountain';
 import {
   UnsupportedSettingsError,
   applyRemoteSettings,
@@ -15,6 +20,7 @@ import {
   saveSettings,
   settingsFile,
 } from '../settings/settings';
+import { PartlyImported, importScenes, splitFountain } from '../screenplay/importFountain';
 import { importChapters } from '../io/importIntoProject';
 import { markdownToBlocks, textToBlocks } from '../io/importMarkdown';
 import { splitManuscript } from '../io/splitManuscript';
@@ -26,11 +32,34 @@ type Message = { kind: 'status' | 'alert'; text: string } | null;
 class NotImportable extends Error {}
 class UnreadableDocx extends Error {}
 
-/** Replaces characters that file systems reject, trims, and falls back to "book". */
-export function zipFileName(title: string): string {
+/** Replaces characters that file systems reject, trims, and falls back to "book"; then the extension. */
+function fileNameFor(title: string, extension: string): string {
   // eslint-disable-next-line no-control-regex
   const safe = title.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '-').trim();
-  return `${safe || 'book'}.zip`;
+  return `${safe || 'book'}.${extension}`;
+}
+
+export const zipFileName = (title: string): string => fileNameFor(title, 'zip');
+export const pdfFileName = (title: string): string => fileNameFor(title, 'pdf');
+export const fdxFileName = (title: string): string => fileNameFor(title, 'fdx');
+export const fountainFileName = (title: string): string => fileNameFor(title, 'fountain');
+
+/** Hands the bytes to the browser as a download. */
+function download(bytes: Uint8Array, name: string, type: string): void {
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  // Some browsers start the download after click() returns; revoking now could cancel it.
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/** The whole book as a zip, with the settings, after the open scene's waiting edit is saved. */
+async function downloadZip(projectId: string, title: string): Promise<void> {
+  await flushPendingSave();
+  const bytes = await exportZip(getStore(), projectId, JSON.stringify(settingsFile(await loadSettings())));
+  download(bytes, zipFileName(title), 'application/zip');
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
@@ -202,15 +231,7 @@ export function ExportButton({ projectId, title }: { projectId: string; title: s
     setBusy(true);
     setFailed(false);
     try {
-      await flushPendingSave();
-      const bytes = await exportZip(getStore(), projectId, JSON.stringify(settingsFile(await loadSettings())));
-      const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/zip' }));
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = zipFileName(title);
-      a.click();
-      // Some browsers start the download after click() returns; revoking now could cancel it.
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      await downloadZip(projectId, title);
     } catch (e) {
       console.error(e);
       setFailed(true);
@@ -223,6 +244,123 @@ export function ExportButton({ projectId, title }: { projectId: string; title: s
       <button type="button" onClick={click} disabled={busy}>Export book</button>
       {failed && <p role="alert" className="io-status error">Could not export the book.</p>}
     </>
+  );
+}
+
+/** A character as the unprintable-characters message lists it: itself, or its code when it would show as blank. */
+function shownChar(char: string): string {
+  return /[\p{C}\p{Z}\p{M}]/u.test(char) ? `U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}` : char;
+}
+
+/** The confirmation text when a PDF holds characters the typeface lacks (D5). Counts the different characters. */
+export function unprintableText(unprintable: readonly Unprintable[]): string {
+  const n = unprintable.length;
+  const list = unprintable.map((u) => `${shownChar(u.char)} (${u.count.toLocaleString('en-US')})`).join(', ');
+  return `${n.toLocaleString('en-US')} ${n === 1 ? 'character cannot' : 'characters cannot'} be printed in the PDF’s typeface and will show as “?”: ${list}. The Fountain export keeps them.`;
+}
+
+/**
+ * A screenplay's export menu. Opens on its button with focus on the first item; arrows, Home and End
+ * step through the items; Escape closes and returns to the button, and so does choosing an item.
+ * Items are listed in EXPORTS so a new format is one more entry.
+ */
+export function ExportMenu({ projectId, title }: { projectId: string; title: string }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [unprintable, setUnprintable] = useState<{ bytes: Uint8Array; list: Unprintable[] } | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setOpen(false);
+    button.current?.focus();
+  };
+  const dismiss = useCallback(() => setOpen(false), []);
+  const { rootProps, menuProps } = useMenu({ open, onClose: close, onDismiss: dismiss });
+  // a stable function, so the outside-press listener is added once while the menu is open (6-M6)
+  useDismissOutside(open ? 'export' : null, dismiss);
+
+  const run = async (what: string, work: () => Promise<void>) => {
+    close();
+    if (busy) return;
+    setBusy(true);
+    setFailed(null);
+    try {
+      await work();
+    } catch (e) {
+      console.error(e);
+      setFailed(`Could not export ${what}.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const pdf = () =>
+    run('the PDF', async () => {
+      const { manifest, scripts } = await loadBookScripts(projectId);
+      const made = exportPdf(manifest, scripts);
+      if (made.unprintable.length > 0) setUnprintable({ bytes: made.bytes, list: made.unprintable });
+      else download(made.bytes, pdfFileName(title), 'application/pdf');
+    });
+  const script = (what: string, name: string, type: string, make: typeof exportFdx) =>
+    run(what, async () => {
+      const { manifest, scripts } = await loadBookScripts(projectId);
+      download(make(manifest, scripts), name, type);
+    });
+  const EXPORTS: { label: string; run: () => Promise<void> }[] = [
+    { label: 'PDF', run: pdf },
+    { label: 'Final Draft (.fdx)', run: () => script('the Final Draft file', fdxFileName(title), 'application/xml', exportFdx) },
+    { label: 'Fountain (.fountain)', run: () => script('the Fountain file', fountainFileName(title), 'text/plain', exportFountain) },
+    { label: 'Book as a zip file', run: () => run('the book', () => downloadZip(projectId, title)) },
+  ];
+  return (
+    <span
+      className="export-menu"
+      data-menu-root="export"
+      {...rootProps}
+      onKeyDown={(e) => {
+        // Tab leaves the menu: it closes, and focus carries on from its button. Shift+Tab stops on the
+        // button, the element before the items (6-M6).
+        if (open && e.key === 'Tab') {
+          if (e.shiftKey) e.preventDefault();
+          close();
+        } else rootProps.onKeyDown(e);
+      }}
+    >
+      <button
+        ref={button}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? 'export-menu-list' : undefined}
+        onClick={() => setOpen((o) => !o)}
+      >
+        Export
+      </button>
+      {open && (
+        <div className="export-menu-list" id="export-menu-list" role="menu" aria-label="Export" {...menuProps}>
+          {EXPORTS.map((item) => (
+            <button key={item.label} type="button" role="menuitem" onClick={() => void item.run()}>
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {failed && <p role="alert" className="io-status error">{failed}</p>}
+      {unprintable && (
+        <ConfirmDialog
+          text={unprintableText(unprintable.list)}
+          confirmLabel="Export anyway"
+          onConfirm={() => {
+            download(unprintable.bytes, pdfFileName(title), 'application/pdf');
+            setUnprintable(null);
+            button.current?.focus();
+          }}
+          onCancel={() => {
+            setUnprintable(null);
+            button.current?.focus();
+          }}
+        />
+      )}
+    </span>
   );
 }
 
@@ -277,6 +415,49 @@ export function ImportManuscript({ projectId }: { projectId: string }) {
       />
       <label htmlFor="import-manuscript" className="file-button">
         Import a manuscript
+      </label>
+      <Notice message={message} />
+    </span>
+  );
+}
+
+/** Screenplay book view: appends a Fountain file to the open book, one scene per scene heading (F25, F50). */
+export function ImportFountain({ projectId }: { projectId: string }) {
+  const { busy, message, onChange } = useFileAction(
+    async (file) => {
+      // Inside a screenplay a .txt is Fountain too. Read as UTF-8, as the manuscript import reads text.
+      const ext = /\.([^.]*)$/.exec(file.name)?.[1].toLowerCase();
+      if (ext !== 'fountain' && ext !== 'txt') throw new NotImportable('unsupported');
+      const result = splitFountain(await file.text());
+      if (result.scenes.length === 0) throw new NotImportable('empty');
+      await flushPendingSave();
+      askToKeepStorage();
+      const n = await importScenes(getStore(), projectId, result);
+      requestSync('edit');
+      await useProject.getState().refresh();
+      return `Imported ${plural(n, 'scene')}.`;
+    },
+    (e) =>
+      e instanceof NotImportable
+        ? e.message === 'empty'
+          ? 'Nothing to import was found in that file.'
+          : 'That file type is not supported. Use .fountain or .txt.'
+        : e instanceof PartlyImported
+          ? 'Something went wrong, and some scenes may have been added at the end of the book. Check them before you import again.'
+          : 'Something went wrong. Nothing was imported.',
+  );
+  return (
+    <span className="topbar-tools">
+      <input
+        id="import-fountain"
+        className="file-input"
+        type="file"
+        accept=".fountain,.txt"
+        disabled={busy}
+        onChange={onChange}
+      />
+      <label htmlFor="import-fountain" className="file-button">
+        Import a Fountain file
       </label>
       <Notice message={message} />
     </span>

@@ -1,18 +1,24 @@
 import { unzipSync, zipSync, strToU8 } from 'fflate';
 import type { ProjectStore } from '../store/projectStore';
 import { InvalidProjectError, parseManifest } from '../project/manifest';
-import { parseSceneFile, serializeSceneFile } from '../project/sceneFile';
+import { hasFrontMatter, parseSceneFile, serializeSceneFile } from '../project/sceneFile';
 import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { newId } from '../project/ids';
+import { isBiblePath, isManuscriptPath, scenePath, scenePaths, splitBookPath, type BookPath } from '../project/paths';
 import type { BinderNode, SceneMeta } from '../project/types';
 
 const MANIFEST_PATH = 'project.json';
 /** The writer's settings, beside the book (never the API key: no vault file goes in a zip). */
 const SETTINGS_PATH = 'settings.json';
 const ID_RE = /^[a-z0-9]{12}$/;
-const IMPORTABLE_RE = /^(manuscript|bible|trash)\/([a-z0-9]{12})\.(md|fountain)$/;
 const MAX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024;
 const MAX_ENTRIES = 20_000;
+
+/** A scene, story bible entry or trash file (.md or .fountain) with an id the app could have made, or null. */
+function importable(path: string): BookPath | null {
+  const p = splitBookPath(path);
+  return p && ID_RE.test(p.id) ? p : null;
+}
 
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
@@ -100,7 +106,7 @@ function readZip(bytes: Uint8Array): { files: Map<string, string>; settings: str
   for (const name of names) {
     if (!name.startsWith(prefix)) continue;
     const path = name.slice(prefix.length);
-    if (path === MANIFEST_PATH || path === SETTINGS_PATH || IMPORTABLE_RE.test(path)) wanted.set(name, path);
+    if (path === MANIFEST_PATH || path === SETTINGS_PATH || importable(path)) wanted.set(name, path);
   }
 
   // Pass 2: inflate only the entries we import.
@@ -152,19 +158,23 @@ export async function importZip(store: ProjectStore, bytes: Uint8Array): Promise
 
   // Prepare every file before the first write.
   const toWrite: { path: string; text: string }[] = [];
+  const binderScenes = new Set(collectSceneIds(manifest.binder));
   for (const [path, text] of files) {
     if (path === MANIFEST_PATH) continue;
-    const m = IMPORTABLE_RE.exec(path)!;
-    if (m[3] === 'md') {
+    const { area, id: fileId, ext } = importable(path)!;
+    // A Fountain file in bible/ is not one the app writes: it is kept as it is. So is a stray one in
+    // a novel (not in its binder) with no front matter: the novel never shows it (1A review M6).
+    const stray = ext === 'fountain' && manifest.kind !== 'screenplay' && !binderScenes.has(fileId) && !hasFrontMatter(text);
+    if ((ext === 'md' || area !== 'bible') && !stray) {
       try {
         // The file name is the id. A story bible entry (in bible/, or one in the trash) is
-        // rewritten as an entry, a scene as a scene.
-        if (m[1] === 'bible' || (m[1] === 'trash' && isBibleText(text))) {
+        // rewritten as an entry, a scene (.md or .fountain) as a scene.
+        if (ext === 'md' && (area === 'bible' || (area === 'trash' && isBibleText(text)))) {
           const { meta, body } = parseBibleFile(text);
-          toWrite.push({ path, text: meta.id === m[2] ? text : serializeBibleFile({ ...meta, id: m[2] }, body) });
+          toWrite.push({ path, text: meta.id === fileId ? text : serializeBibleFile({ ...meta, id: fileId }, body) });
         } else {
           const { meta, body } = parseSceneFile(text);
-          toWrite.push({ path, text: meta.id === m[2] ? text : serializeSceneFile({ ...meta, id: m[2] }, body) });
+          toWrite.push({ path, text: meta.id === fileId ? text : serializeSceneFile({ ...meta, id: fileId }, body) });
         }
       } catch {
         throw new InvalidProjectError(`${path} could not be read`);
@@ -175,15 +185,16 @@ export async function importZip(store: ProjectStore, bytes: Uint8Array): Promise
   }
   // A scene and a story bible entry share one pending-save slot per id: never both with the same id.
   const sceneIdsInZip = new Set(collectSceneIds(manifest.binder));
-  for (const path of files.keys()) if (path.startsWith('manuscript/')) sceneIdsInZip.add(IMPORTABLE_RE.exec(path)![2]!);
+  for (const path of files.keys()) if (isManuscriptPath(path)) sceneIdsInZip.add(importable(path)!.id);
   for (const path of files.keys()) {
-    if (path.startsWith('bible/') && sceneIdsInZip.has(IMPORTABLE_RE.exec(path)![2]!)) {
+    if (isBiblePath(path) && sceneIdsInZip.has(importable(path)!.id)) {
       throw new InvalidProjectError(`${path} has the same id as a scene`);
     }
   }
+  // A binder scene with no file gets an empty one of the book's kind, unless it has a file of either kind.
   for (const id of collectSceneIds(manifest.binder)) {
-    const path = `manuscript/${id}.md`;
-    if (files.has(path)) continue;
+    if (scenePaths(id).some((p) => files.has(p))) continue;
+    const path = scenePath(manifest.kind, id);
     const meta: SceneMeta = {
       id, title: '', synopsis: '', status: 'to-write', pov: '', place: '', wordTarget: null,
       updated: new Date().toISOString(), facts: [], factsEdited: [],

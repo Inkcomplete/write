@@ -12,6 +12,11 @@ import BibleEditor from './BibleEditor';
 import ConfirmDialog from './ConfirmDialog';
 import LabelDialogs, { labelUsage } from './LabelPicker';
 import SceneEditor from '../editor/SceneEditor';
+import ScriptEditor, { type ScriptControl } from '../editor/ScriptEditor';
+import { LineTypeSelect } from './LineTypePicker';
+import PageStatus from './PageStatus';
+import { useScriptPages } from './scriptPages';
+import type { LineType } from '../screenplay/fountain';
 import {
   flushPendingSave,
   pendingBibleSaveFor,
@@ -37,6 +42,7 @@ import { countWords } from '../project/wordCount';
 import type { SceneMeta } from '../project/types';
 
 export { flushPendingSave };
+
 
 function countLabel(body: string, meta: SceneMeta): string {
   const words = formatWords(countWords(body));
@@ -139,6 +145,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   const draft = anyDraft && anyDraft.meta.id === sceneId ? anyDraft : null;
   const { draft: anyEntry, edit: editEntry } = useBibleDraft(projectId);
   const entry = anyEntry && anyEntry.meta.id === bibleId ? anyEntry : null;
+  // A screenplay's page counts, laid out from the stored scenes and the open scene's unsaved text (null for a novel).
+  const scriptPages = useScriptPages(projectId, manifest, index, draft && { id: draft.meta.id, body: draft.body });
   const loadedId = manifest?.id ?? null;
   // A new entry opens with its title selected; the id waits here until the editor has done that.
   const [freshEntry, setFreshEntry] = useState<string | null>(null);
@@ -154,6 +162,13 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   // On small screens the binder and the inspector column fold away; at most one is open.
   // 'inspector' shows the column on its scene card tab, 'assistant' on its assistant tab.
   const [panel, setPanel] = useState<Panel | null>(null);
+  // The Line type picker (inspector and, on narrow screens, the scene header) and the open script's editor.
+  const [lineType, setLineType] = useState<LineType | null>(null);
+  const scriptControl = useRef<ScriptControl | null>(null);
+  const lineTypeActions = {
+    onChange: (t: Exclude<LineType, 'raw'>, toText: boolean) => scriptControl.current?.setType(t, toText),
+    onLeave: () => scriptControl.current?.endRun(),
+  };
   const [tab, setTabNow] = useState<InspectorTab>(rememberedTab);
   const setTab = (next: InspectorTab) => {
     setTabNow(next);
@@ -306,7 +321,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   if (screen === 'conflicts') {
     return (
       <div className="book">
-        <TopBar title={manifest.title} projectId={projectId} />
+        <TopBar title={manifest.title} projectId={projectId} kind={manifest.kind} />
         <ConflictView projectId={projectId} />
       </div>
     );
@@ -314,16 +329,18 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   if (screen === 'storage') {
     return (
       <div className="book">
-        <TopBar title={manifest.title} projectId={projectId} />
+        <TopBar title={manifest.title} projectId={projectId} kind={manifest.kind} />
         <BookStorage projectId={projectId} title={manifest.title} />
       </div>
     );
   }
 
+  // A screenplay shows pages where a novel shows words (F24, F36).
+  const screenplay = manifest.kind === 'screenplay';
   if (view !== 'write') {
     return (
       <div className="book">
-        <TopBar title={manifest.title} projectId={projectId} view={view} />
+        <TopBar title={manifest.title} projectId={projectId} kind={manifest.kind} view={view} />
         {failed && readError}
         {saveFailed && (
           <p role="alert" className="banner error">
@@ -336,7 +353,13 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           </p>
         )}
         {view === 'corkboard' ? (
-          <Corkboard projectId={projectId} binder={manifest.binder} index={index} labels={labelsOf(manifest)} />
+          <Corkboard
+            projectId={projectId}
+            binder={manifest.binder}
+            index={index}
+            labels={labelsOf(manifest)}
+            sceneRows={screenplay ? (scriptPages?.rowsOf ?? null) : undefined}
+          />
         ) : (
           <PlotGrid projectId={projectId} manifest={manifest} index={index} labels={labelsOf(manifest)} />
         )}
@@ -347,10 +370,43 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   const hasScenes = index.length > 0;
   const labels = labelsOf(manifest);
   const isNote = draft?.meta.page === 'note';
+  // The editor is chosen by the file's extension (preflight F6): a .fountain scene or note page opens
+  // in the script editor, never in the Markdown editor, which would rewrite its text.
+  const isScript = draft !== null && (draft.ext === 'fountain' || index.find((e) => e.id === draft.meta.id)?.ext === 'fountain');
   const position = draft && !isNote && scenePositionLabel(manifest.binder, draft.meta.id, notePageIds(index));
+  // The assistant works on a scene of the book's own kind only: prose in a novel, Fountain in a
+  // screenplay (Task 8). A note page, a stray .fountain file in a novel or a .md file in a
+  // screenplay gets none, so nothing of it is sent to Claude.
+  const assisted = draft !== null && !isNote && isScript === screenplay;
+  const assistant =
+    draft && assisted
+      ? {
+          projectId,
+          sceneId: draft.meta.id,
+          loadContext: bookContext(projectId, draft.meta.id),
+          // From the live index and unsaved renames, read when a fix is judged (the editor is built once).
+          names: () => currentBibleNames(projectId),
+          notes: {
+            facts: () => {
+              const meta = metaOf(draft.meta.id);
+              return { facts: meta?.facts ?? [], factsEdited: meta?.factsEdited ?? [] };
+            },
+            // Through the scene draft, like the writer's edits to the card: one writer of
+            // the scene file, journalled, saved and synced. The writer's facts stay, the
+            // ones the writer deleted are not added again, and an unchanged list is not saved.
+            onFacts: (machine: string[]) =>
+              editMeta(draft.meta.id, (meta) => {
+                const facts = mergeFacts(meta, machine, deletedFacts(projectId, draft.meta.id));
+                return facts ? { facts } : null;
+              }),
+            revision: () => getStore().sceneSyncState(projectId, draft.meta.id),
+            factsBusy: editingFacts,
+          },
+        }
+      : undefined;
   return (
     <div className="book">
-      <TopBar title={manifest.title} projectId={projectId} view={view} />
+      <TopBar title={manifest.title} projectId={projectId} kind={manifest.kind} view={view} />
       {failed && readError}
       {saveFailed && (
         <p role="alert" className="banner error">
@@ -405,6 +461,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           binder={manifest.binder}
           index={index}
           openSceneId={openSceneId}
+          pages={screenplay ? (scriptPages?.pages ?? null) : undefined}
           bible={bible}
           labels={labels}
           openBibleId={openBibleId}
@@ -420,38 +477,35 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
               <header className="scene-header">
                 {isNote && <span>Note page</span>}
                 {position && <span>{position}</span>}
-                <span>{isNote ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
+                {isScript && !isNote ? (
+                  // A screenplay scene: where it starts and how long the script is, in place of words (F24).
+                  <PageStatus pages={scriptPages} sceneId={draft.meta.id} />
+                ) : (
+                  <span>{isNote || isScript ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
+                )}
+                {isScript && <LineTypeSelect type={lineType} {...lineTypeActions} />}
               </header>
-              <SceneEditor
-                // A note page has no assistant: the editor is built again when the page changes kind.
-                key={`${draft.key}:${isNote ? 'note' : 'text'}`}
-                label={isNote ? 'Note page text' : undefined}
-                body={draft.body}
-                onChange={(body) => edit(draft.meta.id, { body })}
-                assistant={isNote ? undefined : {
-                  projectId,
-                  sceneId: draft.meta.id,
-                  loadContext: bookContext(projectId, draft.meta.id),
-                  // From the live index and unsaved renames, read when a fix is judged (the editor is built once).
-                  names: () => currentBibleNames(projectId),
-                  notes: {
-                    facts: () => {
-                      const meta = metaOf(draft.meta.id);
-                      return { facts: meta?.facts ?? [], factsEdited: meta?.factsEdited ?? [] };
-                    },
-                    // Through the scene draft, like the writer's edits to the card: one writer of
-                    // the scene file, journalled, saved and synced. The writer's facts stay, the
-                    // ones the writer deleted are not added again, and an unchanged list is not saved.
-                    onFacts: (machine) =>
-                      editMeta(draft.meta.id, (meta) => {
-                        const facts = mergeFacts(meta, machine, deletedFacts(projectId, draft.meta.id));
-                        return facts ? { facts } : null;
-                      }),
-                    revision: () => getStore().sceneSyncState(projectId, draft.meta.id),
-                    factsBusy: editingFacts,
-                  },
-                }}
-              />
+              {isScript ? (
+                <ScriptEditor
+                  key={`${draft.key}:${isNote ? 'note' : 'text'}`}
+                  label={isNote ? 'Note page text' : undefined}
+                  emptyType={isNote ? 'action' : 'scene'}
+                  body={draft.body}
+                  onChange={(body) => edit(draft.meta.id, { body })}
+                  onLineType={setLineType}
+                  control={scriptControl}
+                  assistant={assistant}
+                />
+              ) : (
+                <SceneEditor
+                  // A note page has no assistant: the editor is built again when the page changes kind.
+                  key={`${draft.key}:${isNote ? 'note' : 'text'}`}
+                  label={isNote ? 'Note page text' : undefined}
+                  body={draft.body}
+                  onChange={(body) => edit(draft.meta.id, { body })}
+                  assistant={assistant}
+                />
+              )}
             </article>
           ) : entry ? (
             <BibleEditor
@@ -496,10 +550,11 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           onTab={setTab}
           labels={labels}
           onManageLabels={() => setManagingLabels(true)}
+          lineType={isScript ? { type: lineType, ...lineTypeActions } : undefined}
           assistant={
             <AssistantPanel
               projectId={projectId}
-              sceneId={isNote ? null : (draft?.meta.id ?? null)}
+              sceneId={assisted ? draft.meta.id : null}
               onSuggest={() => {
                 // On small screens the panel covers the text: fold it so the suggestion shows.
                 if (panelNow.current !== 'assistant') return;

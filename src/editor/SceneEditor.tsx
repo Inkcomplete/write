@@ -105,7 +105,7 @@ export default function SceneEditor({
  * For mouse and touch: they never take focus from the text (Tab and Escape do the same from the
  * keyboard), so they are left out of the Tab order.
  */
-function ContinueButtons({
+export function ContinueButtons({
   editor,
   sceneId,
   wrap,

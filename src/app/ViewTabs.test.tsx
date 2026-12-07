@@ -1,5 +1,7 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+
+afterEach(cleanup);
 import ViewTabs from './ViewTabs';
 
 describe('ViewTabs', () => {
@@ -17,5 +19,12 @@ describe('ViewTabs', () => {
     expect(links[0]!.querySelector('.module-plain')).toBeNull();
     expect(links.map((a) => a.getAttribute('href'))).toEqual(['#/p/x', '#/p/x/corkboard', '#/p/x/plot']);
     expect(links.map((a) => a.getAttribute('aria-current'))).toEqual([null, 'page', null]);
+  });
+
+  it('names the writing view Script in a screenplay (D10)', () => {
+    render(<ViewTabs projectId="x" view="write" kind="screenplay" />);
+    const links = Array.from(screen.getByRole('navigation', { name: 'Views' }).querySelectorAll('a'));
+    expect(links.map((a) => a.textContent)).toEqual(['Script', 'Make a Scene · corkboard', 'Plotris · plot grid']);
+    expect(screen.getByRole('link', { name: 'Script' })).toHaveAttribute('aria-current', 'page');
   });
 });

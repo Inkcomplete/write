@@ -1,7 +1,7 @@
 import type { BinderNode, SceneStatus } from './types';
 import type { SceneIndexEntry } from '../store/projectStore';
 import { findNode, formatFolderNumber, formatSceneNumber, notePageIds } from './binder';
-import { formatWords } from '../app/format';
+import { formatScenePages, formatWords } from '../app/format';
 
 export interface CorkScene {
   id: string;
@@ -12,6 +12,8 @@ export interface CorkScene {
   pov: string;
   status: SceneStatus;
   words: number;
+  /** A screenplay scene's laid-out rows (null until laid out); absent in a novel. */
+  rows?: number | null;
   /** The scene's label ids (unknown ids included; the view skips them) and complete mark. */
   labels: string[];
   done: boolean;
@@ -30,6 +32,8 @@ export interface CorkGroup {
   label: string;
   scenes: CorkScene[];
   words: number;
+  /** A screenplay group's laid-out rows (null until all its scenes are laid out); absent in a novel. */
+  rows?: number | null;
   /** The folder's own marks; none for “No chapter”. */
   labels: string[];
   done: boolean;
@@ -64,8 +68,11 @@ function flatten(
 
 export { notePageIds };
 
-/** Groups are the top-level folders; scenes loose at the top level form a first group, “No chapter”. */
-export function corkGroups(binder: BinderNode[], index: SceneIndexEntry[]): CorkGroup[] {
+/**
+ * Groups are the top-level folders; scenes loose at the top level form a first group, “No chapter”.
+ * `rowsOf` (a screenplay) gives each scene's laid-out rows, or null while it is not laid out.
+ */
+export function corkGroups(binder: BinderNode[], index: SceneIndexEntry[], rowsOf?: (id: string) => number | null): CorkGroup[] {
   const rows = new Map(index.map((e) => [e.id, e]));
   const notes = notePageIds(index);
   const sectionOf = (parentId: string | null): string | null => {
@@ -87,6 +94,7 @@ export function corkGroups(binder: BinderNode[], index: SceneIndexEntry[]): Cork
           pov: row.pov,
           status: row.status,
           words: row.words,
+          ...(rowsOf ? { rows: rowsOf(p.id) } : {}),
           labels: row.labels ?? [],
           done: row.done === true,
           section: sectionOf(p.parentId),
@@ -96,12 +104,14 @@ export function corkGroups(binder: BinderNode[], index: SceneIndexEntry[]): Cork
       ];
     });
   const total = (scenes: CorkScene[]) => scenes.reduce((sum, sc) => sum + sc.words, 0);
+  const laidOut = (scenes: CorkScene[]) =>
+    rowsOf ? { rows: scenes.some((sc) => sc.rows === null) ? null : scenes.reduce((sum, sc) => sum + (sc.rows ?? 0), 0) } : {};
 
   const groups: CorkGroup[] = [];
   const loose = build(
     binder.flatMap((n, i) => (n.type === 'scene' && !notes.has(n.id) ? [{ id: n.id, parentId: null, index: i }] : [])),
   );
-  if (loose.length) groups.push({ folderId: null, title: NO_CHAPTER, label: '', scenes: loose, words: total(loose), labels: [], done: false });
+  if (loose.length) groups.push({ folderId: null, title: NO_CHAPTER, label: '', scenes: loose, words: total(loose), ...laidOut(loose), labels: [], done: false });
   for (const n of binder) {
     if (n.type !== 'folder') continue;
     const scenes = build(flatten(n.children, n.id, [], notes));
@@ -113,6 +123,7 @@ export function corkGroups(binder: BinderNode[], index: SceneIndexEntry[]): Cork
       label,
       scenes,
       words: total(scenes),
+      ...laidOut(scenes),
       labels: n.labels ?? [],
       done: n.done === true,
       ...(n.labelNotes ? { labelNotes: n.labelNotes } : {}),
@@ -123,7 +134,8 @@ export function corkGroups(binder: BinderNode[], index: SceneIndexEntry[]): Cork
 
 /**
  * “Chapter 2 · The storm · 3 scenes · 1,203 words”; “outline only” when nothing is written; and
- * “· 1 of 3 complete” once any of its scenes is marked complete.
+ * “· 1 of 3 complete” once any of its scenes is marked complete. In a screenplay pages take the
+ * place of words (“under 1 page”, “3 pages”; F36), left out until the script is laid out.
  */
 export function groupHeading(g: CorkGroup): string {
   const k = g.scenes.length;
@@ -132,7 +144,7 @@ export function groupHeading(g: CorkGroup): string {
     g.label,
     g.title,
     `${k} ${k === 1 ? 'scene' : 'scenes'}`,
-    g.words === 0 ? 'outline only' : formatWords(g.words),
+    g.words === 0 ? 'outline only' : g.rows === undefined ? formatWords(g.words) : g.rows === null ? '' : formatScenePages(g.rows),
     done > 0 ? `${done} of ${k} complete` : '',
   ]
     .filter(Boolean)

@@ -1,7 +1,7 @@
 import { useMenu } from './useMenu';
 import { useSortable } from '@dnd-kit/sortable';
 import { bookHref } from './router';
-import { formatWords } from './format';
+import { formatScenePages, formatWords } from './format';
 import { STATUS_LABELS } from './Inspector';
 import { UNTITLED_SCENE } from '../project/corkboard';
 import type { CorkScene } from '../project/corkboard';
@@ -73,7 +73,12 @@ export default function CorkCard({
       {scene.synopsis && <p className="cork-synopsis">{scene.synopsis}</p>}
       <p className="cork-meta">
         {scene.pov && <span>{scene.pov}</span>}
-        <span>{formatWords(scene.words)}</span>
+        {scene.rows === undefined ? (
+          <span>{formatWords(scene.words)}</span>
+        ) : (
+          // A screenplay scene: its pages in place of words (F36); nothing while not laid out or empty.
+          !!scene.rows && <span>{formatScenePages(scene.rows)}</span>
+        )}
       </p>
       <div className="cork-card-actions">
         <button

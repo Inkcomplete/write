@@ -34,8 +34,16 @@ Last updated: 6 December 2026.
 - **Works offline.** Once loaded, the app works without a connection and can be installed like an app.
 - **A manual on the site.** The user manual is published as plain pages at https://inkcomplete.github.io/write/manual/, linked from the storage screen. The pages load nothing from other sites. They need a connection; only the app itself works offline.
 
+### Screenplays
+- **A screenplay is a kind of book.** On the home screen, choose "A screenplay" under "What are you writing?". It is kept as plain Fountain text, and a book stays the kind it was made as.
+- **The script editor.** Tab changes a line's type (scene heading, action, character, dialogue, parenthetical, transition), Shift+Tab goes back, and Enter starts the line that usually follows. Centred lines are set from the Line type picker, which is also a select above the text on a phone. Notes, comments, sections, synopses and a title page are kept exactly as written.
+- **Page count.** A page is 55 lines, about a minute. The scene shows its page and the length of the script, the binder shows the total, and Make a Scene shows pages in place of words. A line of `===` forces a new page (not inside a comment or a note).
+- **Export to PDF, Final Draft and Fountain.** PDF in the standard Courier on US Letter, with a title page and the author's name if you set one. The PDF cannot print characters outside Western European alphabets and says so first; the Fountain file keeps every character. The Final Draft file has not yet been tried in Final Draft itself. Note pages are left out of these exports.
+- **Import a Fountain file.** Split into one scene per scene heading, with the author read from the title page.
+- **The assistant understands scripts.** Typo fixes in action and dialogue, a one-line continuation, and notes that include an Unfilmable kind for thoughts the camera cannot show.
+
 ### Bringing work in and out
-- **Import a manuscript.** Word (.docx), Markdown or plain text. Headings become chapters and scenes.
+- **Import a manuscript.** Word (.docx), Markdown or plain text. Headings become chapters and scenes. (A screenplay imports a Fountain file instead.)
 - **Export a book as a zip file,** and open a zip on another device. The zip holds the whole book as plain text files you can read without Inkcomplete, and your settings (never your Claude key). A book with the assistant turned off stays off when it is opened from the zip.
 
 ### Claude, with your own key
@@ -59,14 +67,12 @@ In the order they will arrive. Each numbered step has a written plan in `docs/su
 
 | Step | What you get |
 |---|---|
-| 5. Screenplay | A script editor where Tab changes the line type and Enter starts the line that usually follows; page count; export to PDF, Final Draft and Fountain. Note pages are left out of these exports. |
 | 6. More storage and export | Any S3-compatible storage. Export a novel as a Word document or Markdown. Note pages are left out of these exports. |
 | 7. Look and pictures | Choose typeface, text size, line spacing and page width. Pictures in scenes and notes. Cover art. |
-| 8. History and trash | Earlier versions of every scene, kept on your device, with a view of what changed. Restore from the trash, or delete for good. |
+| 8. History and trash | Earlier versions of every scene, kept on your device, with a view of what changed. Restore from the trash, or delete for good. Search and replace across the book, in a novel and in a screenplay, comes with it. |
 | 9. E-book and print | Export an EPUB e-book with cover and table of contents, and a typeset book interior as PDF in real book sizes. |
 | 10. Goals and focus | Daily and per-book word goals, writing statistics and a distraction-free mode. |
 | 11. Comments and sharing | Comments on passages. Share a chapter or the whole book by email, or as a Google Docs or OneDrive link. |
-| Not yet given a step | Search and replace across the book. |
 
 ## Not planned
 

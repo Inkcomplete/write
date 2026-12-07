@@ -27,7 +27,7 @@ import { getAssistantStatus, statusForReason, subscribeAssistantStatus, type Ass
 import { AssistantUnavailable } from '../assistant/types';
 import { fixSettled, fixStarted, setFixesDue } from '../assistant/fixActivity';
 import { FIX_LIMITS, TIMINGS } from '../assistant/defaults';
-import { FIX_TEXT } from '../assistant/prompts';
+import { FIX_TEXT, instructionsFor } from '../assistant/prompts';
 import { getSettings, subscribeSettings } from '../settings/settings';
 import {
   announce,
@@ -41,12 +41,19 @@ import { charOps, isFixAnswer, isWordChar, placeOf, planFixes, type PlannedFix }
 import { applyOps, itemsKey, itemsPlugin, ownKey, wordAt, type Item, type ItemsMeta } from './fixItems';
 import { onPassDone, syncPassRunning } from '../sync/syncScheduler';
 import { holdProbe, type Probe } from '../assistant/probe';
+import { assistable, fixTransaction, keepsLines } from './scriptAssist';
 
 export interface FixOptions {
   projectId: string;
   sceneId: string;
   /** Story-bible names and aliases, never changed by a fix. None until the story bible exists. */
   names?: () => readonly string[];
+  /**
+   * In a screenplay (the script editor): each `line` is checked as a paragraph is, but only action,
+   * dialogue and parenthetical lines, and a fix goes in only if it keeps every line's type and
+   * hidden marks (scriptAssist.ts, F10, F29).
+   */
+  script?: boolean;
 }
 
 export { CHANGED_TEXT } from '../assistant/assistantStore';
@@ -136,13 +143,16 @@ function startOfParagraph(doc: PmNode, pos: number): number {
   return $p.depth > 0 ? $p.before(1) : p;
 }
 
-function paragraphAt(doc: PmNode, pos: number): PmNode | null {
+/** The node a fix check is about: a paragraph, or in a screenplay a line (F29). */
+type Unit = 'paragraph' | 'line';
+
+function paragraphAt(doc: PmNode, pos: number, unit: Unit = 'paragraph'): PmNode | null {
   const node = pos < doc.content.size ? doc.nodeAt(pos) : null;
-  return node && node.type.name === 'paragraph' ? node : null;
+  return node && node.type.name === unit ? node : null;
 }
 
 /** Starts of the paragraphs a transaction changed, in its resulting document. */
-function touchedParagraphs(tr: Transaction): number[] {
+function touchedParagraphs(tr: Transaction, unit: Unit = 'paragraph'): number[] {
   const found = new Set<number>();
   tr.mapping.maps.forEach((map, i) => {
     const rest = tr.mapping.slice(i + 1);
@@ -151,7 +161,7 @@ function touchedParagraphs(tr: Transaction): number[] {
       const to = rest.map(newEnd, 1);
       found.add(startOfParagraph(tr.doc, from));
       tr.doc.nodesBetween(from, Math.min(to, tr.doc.content.size), (node, pos) => {
-        if (node.type.name === 'paragraph') found.add(pos);
+        if (node.type.name === unit) found.add(pos);
         return false;
       });
     });
@@ -183,12 +193,14 @@ export class FixController {
   private readonly stops: Array<() => void> = [];
   /** While Claude is busy or at its limit: one probe at a time for the scene's whole editor. */
   private readonly probe: Probe;
+  private readonly unit: Unit;
 
   constructor(
     private readonly view: EditorView,
     private readonly opts: FixOptions,
   ) {
     const key = `${opts.projectId}/${opts.sceneId}`;
+    this.unit = opts.script ? 'line' : 'paragraph';
     this.checked = memo(checkedTexts, key);
     this.declined = memo(declinedFixes, key);
     const held = holdProbe(opts.projectId, opts.sceneId);
@@ -259,7 +271,7 @@ export class FixController {
       for (const p of this.paras) p.pos = map(p.pos);
       for (const w of this.waiting) w.pos = map(w.pos);
       if (tr.getMeta(ownKey)) continue;
-      const touched = touchedParagraphs(tr);
+      const touched = touchedParagraphs(tr, this.unit);
       this.waiting = this.waiting.filter((w) => !touched.includes(w.pos));
       const pasted = tr.getMeta('paste') === true || tr.getMeta('uiEvent') === 'paste';
       if (pasted && touched.length > PASTE_CHECK_LIMIT) {
@@ -366,9 +378,11 @@ export class FixController {
 
   private check(para: Para): void {
     const doc = this.view.state.doc;
-    const node = paragraphAt(doc, para.pos);
+    const node = paragraphAt(doc, para.pos, this.unit);
     const text = node?.textContent ?? '';
     if (!node || text.trim().length < FIX_LIMITS.minChars || this.checked.has(text)) return this.forget(para);
+    // In a screenplay only action, dialogue and parenthetical text is checked (F10).
+    if (this.opts.script && !assistable(node)) return this.forget(para);
     if (this.paras.some((p) => p.request?.text === text)) return this.forget(para);
     if (text.length > FIX_LIMITS.maxChars) {
       remember(this.checked, text);
@@ -397,7 +411,7 @@ export class FixController {
     try {
       answer = getAssistant().complete<unknown>({
         model: 'fast',
-        instructions: FIX_TEXT.instructions,
+        instructions: instructionsFor(this.opts.script ? 'screenplay' : 'novel', 'fix'),
         stable: [],
         volatile,
         schema: FIX_SCHEMA,
@@ -437,14 +451,19 @@ export class FixController {
     if (mode === 'off') return;
     // Only the paragraph as it was sent: anything else and the answer is about other text. (An
     // accepted suggestion changes the paragraph without cancelling.) Its new text is checked anew.
-    if (paragraphAt(this.view.state.doc, para.pos)?.textContent !== text) {
+    if (paragraphAt(this.view.state.doc, para.pos, this.unit)?.textContent !== text) {
       this.touch(para.pos);
       return;
     }
     const fixes = planFixes(text, value.fixes, {
       declined: (b, a, place) => this.declined.has(declineKey(b, a, place)),
       names: this.opts.names?.() ?? [],
-    }).filter((fix) => !this.overlapsItem(para.pos, fix));
+      // a line of a screenplay is not the end of what is being said
+      finalStop: !this.opts.script,
+    })
+      .filter((fix) => !this.overlapsItem(para.pos, fix))
+      // in a screenplay, only a fix that keeps every line's type and hidden marks (F10)
+      .filter((fix) => !this.opts.script || fixTransaction(this.view.state, para.pos, fix.ops) !== null);
     if (fixes.length === 0) return;
     this.waiting.push({ pos: para.pos, text, fixes, mode, arrived: Date.now() });
     this.flush();
@@ -512,7 +531,7 @@ export class FixController {
     const suggested: Array<{ before: string; after: string }> = [];
     try {
       for (const group of [...this.waiting]) {
-        const node = paragraphAt(this.view.state.doc, group.pos);
+        const node = paragraphAt(this.view.state.doc, group.pos, this.unit);
         if (!node || node.textContent !== group.text) {
           this.waiting = this.waiting.filter((w) => w !== group);
           continue;
@@ -539,9 +558,10 @@ export class FixController {
             continue;
           }
           const delta = this.apply(group.pos, fix);
+          if (delta === null) continue; // a screenplay line it would retype: dropped (F10)
           said.push(fix);
           for (const k of kept) shift(k, delta);
-          group.text = paragraphAt(this.view.state.doc, group.pos)?.textContent ?? '';
+          group.text = paragraphAt(this.view.state.doc, group.pos, this.unit)?.textContent ?? '';
           remember(this.checked, group.text);
         }
         group.fixes = kept;
@@ -554,11 +574,18 @@ export class FixController {
     if (suggested.length) announce(suggestedText(suggested));
   }
 
-  /** Puts one fix in as its own transaction and undo step; returns how much the paragraph grew. */
-  private apply(pos: number, fix: PlannedFix): number {
+  /**
+   * Puts one fix in as its own transaction and undo step; returns how much the paragraph grew, or
+   * null when, in a screenplay, it would change a line's type or a hidden mark (nothing goes in).
+   */
+  private apply(pos: number, fix: PlannedFix): number | null {
     const view = this.view;
-    const tr = view.state.tr;
-    applyOps(tr, pos + 1, fix.ops);
+    let tr = view.state.tr;
+    if (this.opts.script) {
+      const tried = fixTransaction(view.state, pos, fix.ops);
+      if (!tried) return null;
+      tr = tried;
+    } else applyOps(tr, pos + 1, fix.ops);
     const from = pos + 1 + fix.start;
     const item: Item = {
       id: `fix-${++nextId}`,
@@ -596,7 +623,7 @@ export class FixController {
   private decline(item: Item): void {
     const doc = this.view.state.doc;
     const pos = startOfParagraph(doc, item.from);
-    const text = paragraphAt(doc, pos)?.textContent ?? '';
+    const text = paragraphAt(doc, pos, this.unit)?.textContent ?? '';
     const offset = item.from - pos - 1;
     remember(this.declined, declineKey(item.before, item.after, placeOf(text, offset, offset + item.before.length)));
   }
@@ -643,12 +670,14 @@ export class FixController {
     if (it.changed || word?.text !== it.before) return;
     const tr = view.state.tr;
     applyOps(tr, word.from, charOps(it.before, it.after));
+    // in a screenplay, only while it still keeps every line's type and hidden marks (F10)
+    if (this.opts.script && !keepsLines(view.state, tr)) return;
     tr.setMeta(itemsKey, { accept: { id, from: word.from, to: word.from + it.after.length } } satisfies ItemsMeta).setMeta(ownKey, true);
     view.dispatch(closeHistory(tr));
     view.dispatch(closeHistory(view.state.tr));
     // Checked already, unless a request about the paragraph is out or waiting (it will see the change).
     const pos = startOfParagraph(view.state.doc, word.from);
-    const para = paragraphAt(view.state.doc, pos);
+    const para = paragraphAt(view.state.doc, pos, this.unit);
     if (para && !this.paras.some((p) => p.pos === pos)) remember(this.checked, para.textContent);
   }
 }
@@ -674,7 +703,7 @@ function suggestedText(fixes: Array<{ before: string; after: string }>): string 
 /** The TipTap extension: one controller per editor (and so per open scene). */
 export const FixAsYouType = Extension.create<FixOptions, { controller: FixController | null }>({
   name: 'fixAsYouType',
-  addOptions: () => ({ projectId: '', sceneId: '', names: () => [] }),
+  addOptions: () => ({ projectId: '', sceneId: '', names: () => [], script: false }),
   addStorage: () => ({ controller: null }),
   addProseMirrorPlugins() {
     // Started with the view, so not a keystroke is missed (TipTap's onCreate comes later).

@@ -76,6 +76,19 @@ describe('groupHeading', () => {
   it('says “outline only” when there are no words', () => {
     expect(groupHeading(g[3]!)).toBe('Chapter 3 · C3 · 0 scenes · outline only');
   });
+  it('in a screenplay, pages take the place of words (F36); left out until every scene is laid out', () => {
+    const rows: Record<string, number> = { s0: 10, s1: 25, s2: 40, s3: 100, s4: 70, s5: 0 };
+    const laid = corkGroups(make(), index, (id) => rows[id]!);
+    expect(laid[1]!.scenes.map((x) => x.rows)).toEqual([25, 40]);
+    expect(groupHeading(laid[0]!)).toBe('No chapter · 2 scenes · under 1 page');
+    expect(groupHeading(laid[1]!)).toBe('Chapter 1 · C1 · 2 scenes · 1 page');
+    expect(groupHeading(laid[2]!)).toBe('Act 1 · A1 · 2 scenes · 3 pages');
+    expect(groupHeading(laid[3]!)).toBe('Chapter 3 · C3 · 0 scenes · outline only');
+    const waiting = corkGroups(make(), index, (id) => (id === 's2' ? null : rows[id]!));
+    expect(groupHeading(waiting[1]!)).toBe('Chapter 1 · C1 · 2 scenes');
+    expect(groupHeading(waiting[2]!)).toBe('Act 1 · A1 · 2 scenes · 3 pages');
+    expect(corkGroups(make(), index)[1]!.scenes[0]).not.toHaveProperty('rows'); // a novel
+  });
   it('counts complete scenes once any scene is marked complete', () => {
     const marked = corkGroups(make(), index.map((e) => (e.id === 's2' ? { ...e, done: true } : e)));
     expect(groupHeading(marked[1]!)).toBe('Chapter 1 · C1 · 2 scenes · 30 words · 1 of 2 complete');

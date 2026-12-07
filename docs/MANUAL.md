@@ -37,12 +37,17 @@ Last updated: 6 December 2026.
 29. [Procrastinote: note pages](#29-procrastinote-note-pages)
 30. [If something looks wrong](#30-if-something-looks-wrong)
 31. [Known limits](#31-known-limits)
+32. [Write a screenplay](#32-write-a-screenplay)
+33. [Export and import a screenplay](#33-export-and-import-a-screenplay)
+34. [The assistant in a screenplay](#34-the-assistant-in-a-screenplay)
 
 ## 1. Start a book
 
 1. Open https://inkcomplete.github.io/write/. There is nothing to sign up for.
 2. Type a name under **Book title** and choose **Create book**.
 3. The book opens. Add a chapter, then add a scene inside it, and start typing.
+
+Under **Book title**, the question **What are you writing?** offers **A novel** (chosen unless you change it) and **A screenplay**. A screenplay opens a script editor instead of the prose editor; section 32 covers it. A book stays the kind it was made as; there is no button to turn a novel into a screenplay or back.
 
 The home screen, under the name Inkcomplete and the line "Every book starts unfinished.", lists every book kept in this browser. Choose **All books** at the top of a book to return to it. To remove a book from this device, choose **Delete** beside it on the home screen. This cannot be undone on this device, but it never touches a copy of the book in your own storage (see section 9). For a book kept in your storage, the confirmation says so: "Its copy in … is left as it is, but changes not yet saved there are lost with the book." If you have just left the book, Inkcomplete first lets its last save to your storage finish.
 
@@ -55,6 +60,8 @@ The screen has three parts.
 - **Inspector** (right): two tabs, **Scene card** for the open scene and **Assistant** for Claude's help (sections 17 to 23).
 
 The bar at the top shows the book's title, the buttons **Export book**, **Import a manuscript**, **Storage** and **Settings**, and whether your work is saved (see section 11). It also has three views of the book: **Write** (this screen), **Make a Scene · corkboard** (section 25) and **Plotris · plot grid** (section 26).
+
+A screenplay's writing screen is the same with a few differences: the first view is called **Script**, the top bar has **Export** (a menu) and **Import a Fountain file**, and pages are counted in place of words (section 32).
 
 On a phone or a narrow window the binder and the inspector fold away so the page has room. Open them with the **Binder** and **Scene card** buttons under the top bar.
 
@@ -102,7 +109,7 @@ None of it appears in the scene's text. A note page's card is smaller (section 2
 
 ## 6. Bring in an existing manuscript
 
-Inside a book, choose **Import a manuscript** and pick a file: Word (.docx), Markdown (.md) or plain text (.txt).
+Inside a novel, choose **Import a manuscript** and pick a file: Word (.docx), Markdown (.md) or plain text (.txt). A screenplay does not offer this; it has **Import a Fountain file** instead (section 33).
 
 - A top-level heading (Heading 1, or `#` in Markdown) starts a **chapter**.
 - A second-level heading (Heading 2, or `##`) starts a **scene**.
@@ -113,7 +120,7 @@ Paragraphs, bold and italic are kept. Comments, tracked changes, footnotes and p
 
 ## 7. Back up a book or move it with a zip file
 
-Choose **Export book**. You get a zip file holding the whole book.
+Choose **Export book**. You get a zip file holding the whole book. (In a screenplay, choose **Export**, then **Book as a zip file**; section 33.)
 
 To open it elsewhere, go to the home screen on the other device and choose **Open a book from a zip file**.
 
@@ -121,7 +128,7 @@ Inside the zip, every scene is a plain text file you can open in any text editor
 
 ```
 project.json     the book's title, the order of chapters and scenes, the plot grid and the labels
-manuscript/      one file per scene and note page
+manuscript/      one file per scene and note page (.md for a novel, .fountain for a screenplay)
 bible/           one file per story bible entry
 trash/           scenes and entries you moved to the trash, and the copies described in section 13
 settings.json    your Inkcomplete settings: the assistant switches and models
@@ -433,6 +440,8 @@ The story bible goes the same way. A continuation, notes and a question include 
 
 Other scenes and bible entries are read afresh for each request, so a change you made, or one that arrived by sync, is what Claude sees.
 
+In a screenplay the same rules hold, and the text sent is the script as Fountain; section 34 says what that includes.
+
 It all goes straight from your browser to Anthropic, under Anthropic's own terms and privacy policy. It never goes to Inkcomplete. Anthropic may keep what it receives under its own terms; check them before sending anything private. See also the [privacy page](../public/privacy.html).
 
 **The limits.** Fixes are a best effort (section 19). Claude can be wrong in notes and answers: it can misread your story, so treat them as a second opinion. The assistant works one device at a time, and your conversation does not travel between devices. Notes, answers and findings are not saved; they are gone when you leave the scene or close the tab.
@@ -587,8 +596,19 @@ A note page is kept in the zip export and synced to your storage like a scene. I
 | A plot line, label or story bible entry you removed is back | It was changed on another device before the two synced, so it was kept. Remove it again. |
 | "Could not save your last changes on this device." and **Not saved** in the top bar | The browser refused to store the text. Your latest typing is still held for recovery. Free some space, check that the browser is not in a private window, and export the book as a zip. |
 | "Could not save on this device. Your browser may be out of space or blocking storage." on the home screen | The browser refused to store a new or opened book. Free some space and check that the browser is not in a private window. |
-| "This book was saved by a newer version of Inkcomplete. Update the app to open it." | Reload the page to get the newest version, then open the book again. |
-| "This book was saved by a newer version of Inkcomplete. Update the app on this device." on the storage screen | Another device saved the book with a newer Inkcomplete. Reload the page on this device to get the newest version. |
+| A line you typed, such as INT. DOCK or a character's name, did not become a scene heading or a character | Typing does not change a line's type. On a new line, press **Tab** or use **Line type** (section 32). |
+| **Tab** moved focus out of the script instead of changing the line type | You pressed **Escape** just before. **Escape** then **Tab** leaves the script on purpose; the next **Tab** changes the type again. |
+| Lines after one you typed turned grey, and **Line type** is greyed out on them | They say "Kept as written". A line that starts a comment (`/*`) or a note (`[[`) hides what follows, as in any Fountain app, until it is closed with `*/` or `]]`. The text is still yours; close the comment to get the lines back (section 32). |
+| A screen reader says "This line cannot be Dialogue here" (or another type) | The file could not keep that type in that place, for example Dialogue with no Character above it. Nothing was changed. |
+| No "Page 1 of 3 · about 3 minutes" above the text | It shows for a scene of a screenplay, a moment after you stop typing. A note page shows its word count instead. |
+| A dialog says "2 characters cannot be printed in the PDF’s typeface and will show as “?”: …" | The PDF's typeface lacks those characters. **Export anyway** prints a "?" for each; **Cancel** goes back. The Fountain export keeps them (section 33). |
+| "Could not export the PDF.", "Could not export the Final Draft file.", "Could not export the Fountain file." or "Could not export the book." | The file was not made. Try again. If it keeps happening, export the book as a zip file and open an issue (below). |
+| "Nothing to import was found in that file." (screenplay) | The Fountain file is empty. |
+| "That file type is not supported. Use .fountain or .txt." | **Import a Fountain file** takes only those two kinds. |
+| "Something went wrong, and some scenes may have been added at the end of the book. Check them before you import again." | A Fountain import failed partway, and the scenes it had already added could not be removed. Look at the end of the binder and move any you do not want to the trash. |
+| "The author’s name differs on the other device. This device’s is kept." or "The author’s name was removed on this device and changed on the other. The other device’s is kept." | The screenplay's **Author** was changed on two devices. Change it in **Settings** if you want the other name. |
+| "This book was saved by a newer version of Inkcomplete. Update the app to open it." | Reload the page to get the newest version, then open the book again. A zip of a screenplay gives this message in a copy of Inkcomplete that is older than screenplays (section 31). |
+| "This book was saved by a newer version of Inkcomplete. Update the app on this device." on the storage screen | Another device saved the book with a newer Inkcomplete. Reload the page on this device to get the newest version. A screenplay in your storage gives this message in a copy of Inkcomplete that is older than screenplays (section 31). |
 | "That file is not an Inkcomplete book." | The zip was not made by Export book. To bring in a manuscript, use Import a manuscript inside a book instead. |
 | "That file type is not supported. Use .md, .markdown, .txt or .docx." | Save the manuscript in one of those formats first. |
 | "This book is not on this device." | The link points to a book that is not in this browser. Open it from a zip file or from your storage. |
@@ -636,3 +656,106 @@ Found a bug or want to ask for something? Open an issue at https://github.com/In
 - **Marks on a chapter inside an act.** The corkboard groups by the folders at the top of the book. When a chapter sits inside an act, the chapter's labels and complete mark are not shown on the corkboard; they show in the binder.
 - **A starter label's pill can go missing.** In one rare case, when two copies of an older book are first synced together, a starter label ("Needs review", "Rework" or "Sent for proofreading") used on a chapter can drop out of the label list, and its pill is no longer shown. Make the label again and tick it on the chapter.
 - **Text left by a closed tab holds up its scene.** If a tab closed with unsaved words in a scene, that scene is not synced from this device until you reload the page here (the words are then recovered and saved).
+- **A screenplay in an older version of Inkcomplete.** A screenplay's `project.json` says it was saved in format 2, so that a copy of Inkcomplete from before screenplays cannot mistake it for a novel and quietly strip its scenes out of the binder. That older copy refuses it instead. Opening a screenplay's zip there says "This book was saved by a newer version of Inkcomplete. Update the app to open it." and, for a screenplay in your storage, the storage screen says "This book was saved by a newer version of Inkcomplete. Update the app on this device." Reload the page to get the newest version. Nothing is imported or changed meanwhile. A novel is not affected. A tab of the older copy left open in the same browser where a screenplay is already kept says "Something went wrong reading this book. Reload the page to try again." when it opens that screenplay; reloading the tab fixes it.
+- **A book ignores files of the other kind.** A novel does not show a `.fountain` file that finds its way into the book's files, and a screenplay does not show a `.md` scene file. They stay in the zip export and in your storage, untouched, but the app does not list them. If a scene has both a `.md` and a `.fountain` file, the book opens the one that matches its kind and leaves the other alone.
+- **The PDF typeface cannot print some characters.** The PDF uses the standard Courier typeface and embeds no font. A character it lacks, such as a Greek, Cyrillic, Arabic, Hebrew, Chinese, Japanese or Korean letter, an emoji or many Central European letters, prints as `?`. (A letter stored as a plain letter plus a separate accent is printed as the accented letter.) The export tells you how many and which before it downloads. The Fountain export keeps every character (section 33).
+- **The Fountain export may add a closing `*/`.** If a scene ends inside a comment that was never closed, the export adds a line holding `*/` after that scene, so the comment does not swallow the scenes after it. This is the only change the export makes to your words. The last scene is left as written. Importing that file gives the scene back with the extra line.
+- **A title page typed at the top of a scene is plain text in the Fountain file.** The app does not print such lines, but in one file they come after the book's own title block, where other Fountain apps read them as action and print them. Importing the file into Inkcomplete gives them back as they were.
+- **Importing a Fountain file splits it at scene headings.** A file made from a script whose scene files each held several scene headings comes back as more, smaller scenes. The words are all there, in the same order.
+- **Exports leave things out.** The PDF, Final Draft and Fountain files leave out note pages and the names of folders (acts, chapters and sections). The PDF and Final Draft files also leave out comments between `/*` and `*/`, notes in `[[` and `]]`, section lines starting with `#`, synopsis lines starting with `=`, a title page typed at the top of a scene, and scene numbers such as `#12#` typed in a heading; the Fountain file keeps those in the text. The zip export holds everything.
+- **Final Draft files have not been tested in Final Draft.** The Final Draft export follows the file format as far as it could be checked here, but nobody has yet opened one in Final Draft itself. If you try it, the list of what to look for is in the owner's checks (docs/manual-checks.md, section 9), and an issue telling us what you saw helps.
+- **No font is bundled.** The script is shown in Courier Prime if your device has it, otherwise in Courier New, Courier or your device's own monospaced typeface, so line lengths can differ a little between devices. The PDF is set in the standard Courier of whatever reads it.
+- **Tab does not reach every line type everywhere.** It skips a type the saved file could not keep in that place, for example Dialogue with no Character above it, and a second Parenthetical straight under another cannot be reached with it. Type the brackets yourself, or use **Line type**, which refuses a type the file cannot keep and says so to screen readers.
+
+## 32. Write a screenplay
+
+A screenplay is written in a script editor, where **Tab** changes a line's type and **Enter** starts the line that usually follows. Inkcomplete keeps it as plain Fountain text, a format most screenwriting programs read.
+
+**Start one.** On the home screen, give the book a title, choose **A screenplay** under **What are you writing?**, and choose **Create book**. In the list of books it has the word "Screenplay" under its title. Add a chapter and a scene as in section 3 (the folders can be acts; they are not printed). The editor's placeholder is "Start writing…", and the first line of a new scene is a scene heading. Selecting all the text and deleting it leaves that same first line (on a note page, an action line).
+
+**What is different from a novel.**
+
+- The first view is **Script**, not **Write**. **Make a Scene · corkboard** and **Plotris · plot grid** work as before; **Sideworld · story bible** and **Procrastinote · note page** too. A note page in a screenplay is also written in the script editor, with no assistant, and stays out of the page count and every export.
+- The top bar has **Export**, a menu, in place of **Export book**, and **Import a Fountain file** in place of **Import a manuscript** (section 33).
+- The scene's name in the binder, the corkboard and the plot grid is its first scene heading, without a scene number such as `#12#` at its end. A scene with no heading is called "Untitled scene". The scene card has no **Scene title** and no **Word target**; its other fields are the same. A line under the card says the scene is stored as a Fountain text file.
+- Pages are counted in place of words (below).
+- **Settings** has an **Author** field for the book (section 33).
+
+**The line types.** The picker offers seven.
+
+| Type | What it is | How it looks |
+|---|---|---|
+| Scene heading | Where and when a scene happens: INT. DOCK - NIGHT | Bold, in capitals |
+| Action | What is seen and heard | Full width |
+| Character | The name of who speaks, above their dialogue | Indented, in capitals |
+| Parenthetical | A direction inside dialogue: (quietly) | Indented, in brackets |
+| Dialogue | What is said | A narrower column |
+| Transition | CUT TO: and the like | At the right |
+| Centred | A line centred on the page | Centred |
+
+Other lines Fountain allows are kept exactly as you wrote them and shown in a muted style: notes between `[[` and `]]`, comments between `/*` and `*/`, section lines starting with `#`, synopsis lines starting with `=`, page breaks (`===`) and a title page at the very top. A screen reader hears "Kept as written". You can edit them as plain text, but **Tab** does nothing on them and **Line type** is greyed out. They are not printed.
+
+**The keys.**
+
+| Key | What it does |
+|---|---|
+| **Tab** | Changes the line you are on to the next type: Scene heading, Action, Character, Dialogue, Parenthetical, Transition, then Scene heading again. It skips a type the file could not keep there, for example Dialogue with no Character above it. On a Centred line it gives Action. If a continuation is showing in grey, **Tab** accepts it instead (section 34). |
+| **Shift+Tab** | The same, backwards. |
+| **Enter** | Starts the line that usually follows: after a Scene heading, Action; after Action, Action; after a Character, Dialogue; after a Parenthetical, Dialogue; after Dialogue, Action; after a Transition, a Scene heading; after Centred, Action. A new block gets a blank line before it, except a Character with its Parenthetical and Dialogue, which stay together. **Enter** on an empty Dialogue or Character line turns it into Action. |
+| **Shift+Enter** | A line break inside the same block, for example two lines of one action. |
+| **Escape**, then **Tab** | Leaves the script. See below. |
+| **Ctrl+Z** (⌘Z) | Undoes, including a change of type. |
+
+Choosing Scene heading, Character or Transition for a line puts its text in capitals. Choosing Parenthetical puts it in brackets. What you type afterwards stays as you type it. Emphasis stays as you type it too: `*italic*`, `**bold**` and `_underline_` show their marks on screen and print as italic, bold and underline.
+
+**The Line type picker.** On a wide screen, **Scene card** has a group called **Line type** with a radio button for each type; it shows the type of the line your cursor is in, and choosing another changes that line (or each line you have selected). A click, **Enter** or **Space** puts the cursor back in the text; the arrow keys change the type and stay in the group, so you can step through the types with the keyboard. Each step starts again from the line as it was before your first arrow key: a type you pass on the way leaves no capitals or brackets behind, so stepping from "Rain on the boards." to Centred gives "Rain on the boards.", as a click on Centred does, and stepping back to the type you started from gives the line back exactly. Stepping to a type the file could not keep there leaves the line as it was before the run. One **Ctrl+Z** (⌘Z) undoes the whole run of arrow keys. A new run starts once you leave the group, or the line has changed in another way. Clicking the type a line already shows makes it your choice (see below). On a phone, a narrow window or a touch screen, the same control is a **Line type** select above the text, because a touch keyboard has no **Tab**. If the file could not keep the type in that place, nothing changes. Under the radio buttons, the help reads: "Tab changes the line type. Enter starts the line that usually follows. On a new line, use Tab or the Line type picker for a scene heading or a character name: typing one does not change the type. Press Escape, then Tab, to leave the script."
+
+**Leaving the script from the keyboard.** **Tab** is used for line types, so it cannot also move focus away. Press **Escape**, then **Tab**, to go to the next control; **Escape**, then **Shift+Tab**, goes back. Only that one **Tab** is affected. If a grey continuation is showing, **Escape** first dismisses it and the next **Tab** leaves.
+
+**What you choose, and what Inkcomplete reads from the text.** Fountain has a mark for few line types. A line is a scene heading because it begins with INT. or EXT., and a character because it is in capitals with dialogue under it. So there are two ways a line gets its type.
+
+- *You chose it.* You used **Tab**, **Shift+Tab** or the **Line type** picker, or pressed **Enter** and took the type it gave the new line. That choice is kept. Where Fountain would otherwise read the line differently, Inkcomplete writes a small hidden mark in the file, such as a `!` before an action line that begins with INT. You never see the mark. Typing more on that line does not change its type, so a typed `INT. DOCK` on an action line stays action. On a new line, press **Tab** or use the picker for a scene heading or a character name; typing the words is not enough.
+- *It is read from the text.* A line that was already in a file (a book you open, a Fountain file you import, lines in the middle of a paste) has no choice behind it, so it is read the way any Fountain app would read it. If you edit such a line so that it reads differently, it takes the new type at once, and if you edit it back, it goes back. The screen always shows what you would see after a reload.
+
+Typing a marker is read as the marker. Typing `/*` opens a comment, and every line after it, up to a line with `*/`, turns muted and "Kept as written" until you close it; nothing is lost, and closing it brings the lines back. Typing `[[` does the same for a note until `]]`. A note or comment inside a line, such as `She waits [[check this]] for the bus.`, leaves the line as it is and is not printed. `Title:` on the very first line of a scene starts a title page, which is kept as written.
+
+**Pages.** A page is 55 lines, and a script runs about a minute to a page. Above the text of a scene, the status reads, for example, "Page 3 of 12 · about 12 minutes" (or "Page 1 of 1 · about 1 minute"): the page the open scene starts on, how long the whole script is, and the time that makes. It appears a moment after you stop typing. At the foot of the binder, the word total is replaced by the page total, such as "12 pages" or "1 page". On **Make a Scene · corkboard**, a group's heading and each card show pages in place of words: "under 1 page", "1 page", "3 pages". A group keeps "outline only" when it has no text and "2 of 3 complete" once a scene is marked complete.
+
+Pages are laid out as they will print. A scene heading or a character name is never the last line on a page. When dialogue runs over the foot of a page, the page ends with (MORE) and the next begins with the name and (CONT'D). A line of three or more equals signs, `===`, on its own forces a new page, as in other Fountain apps; inside a comment (`/*` … `*/`) or a note that runs over lines it is commented out like the rest and forces nothing. A forced break is ignored straight after a scene heading or a character name on its own, so those stay with what follows them; it is also ignored at the top of a page, and one at the very end adds no page. The title page, note pages and folders are not counted.
+
+**Copy and paste.** Text pasted from another program keeps every character, including a leading `!`, `@` or `.`. When you paste several lines, the first and last pieces join the text where your cursor is, and the lines between are read as Fountain would read them: a pasted line that begins with INT. is a scene heading. Copy whole lines in Inkcomplete and paste them back, in this script or another, and they keep their types. Copy only part of a line and you get just the words you selected.
+
+**Two devices.** A screenplay syncs and keeps both versions of a scene changed on two devices exactly as a novel does (section 12). The screen names the scene by its scene heading and shows each version as plain script text, with each line's leading spaces. **Keep both** makes a second scene, named in the binder by its heading followed by "(other device)".
+
+## 33. Export and import a screenplay
+
+**Author.** Choose **Settings** in the top bar. A screenplay has a section called **This screenplay** with a field **Author**: "Printed under “Written by” on the title page of the PDF." The name is saved when you leave the field or press Enter, and is kept in the book's details. The Final Draft and Fountain files carry it too. A novel has no author field. If two devices change the name, this device's is kept and the top bar asks for your attention with "The author’s name differs on the other device. This device’s is kept." (or "The author’s name was removed on this device and changed on the other. The other device’s is kept.").
+
+**Export.** Choose **Export** in the top bar. A menu opens with four items. Your latest typing is saved first. Each file is named after the book's title, with characters a file name cannot hold replaced by "-".
+
+- **PDF.** US Letter paper, Courier 12 point, 55 lines to a page, in the standard screenplay layout. The first page is a title page with the book's title in capitals and, only if you have set an author, "Written by" and the name; it is not numbered or counted. Page numbers, such as "2.", are at the top right from the next page. Scene headings are bold; `*italic*`, `**bold**` and `_underline_` print as they say. Lyric lines starting with `~` and dual-dialogue names ending in `^` print as ordinary dialogue.
+- **Final Draft (.fdx).** The file Final Draft and other screenwriting programs open. Each scene heading, block of action, character, parenthetical, dialogue and transition is a paragraph of its own type, a line break inside a block is kept, a Centred line is a centred paragraph, `===` starts a new page, and there is a title page. It has not been tested in Final Draft itself (section 31).
+- **Fountain (.fountain).** One plain text file: `Title:` and, with an author, `Author:` lines, a blank line, then every scene in book order with one blank line between them. It holds your words exactly, with every character, including comments and notes, so it is the file to use when the PDF cannot print something. It adds nothing from the scene card.
+- **Book as a zip file.** The whole book, as in section 7, with its scenes as `.fountain` files. It is the only export that holds note pages, the trash and your settings.
+
+All three script files leave out note pages and folder names. The PDF and Final Draft files also leave out comments, notes, section and synopsis lines and scene numbers typed in headings, which the Fountain file keeps (section 31).
+
+**Characters the PDF cannot print.** If the book holds characters the PDF's typeface lacks, a message appears before anything downloads, for example: "2 characters cannot be printed in the PDF’s typeface and will show as “?”: ☺ (2), ★ (1). The Fountain export keeps them." (a character that would show as blank, or an accent on its own, is listed by its code, such as U+200B). A letter stored as a plain letter plus a separate accent, as some Mac apps write it, is printed as the one accented letter; your text is not changed. Choose **Export anyway** to download the PDF with a "?" in each place, or **Cancel**. The typeface is the standard Courier, which is part of every PDF reader and is not stored in the file. It covers the letters of Western European languages, ordinary punctuation, curly quotes, dashes, the ellipsis and the euro sign, and does not cover most other alphabets or emoji (section 31).
+
+**Import a Fountain file.** In a screenplay, choose **Import a Fountain file** in the top bar and pick a `.fountain` or `.txt` file. The result says, for example, "Imported 3 scenes."
+
+- The file is split into scenes before every scene heading. Text before the first heading becomes a first scene unless it is blank, and a file with no heading becomes one scene. A forced heading (one that begins with a full stop) counts, and a heading inside a comment or a note does not.
+- A title page at the top (lines such as `Title:` and `Author:`) is not imported as text. The author is read from it and put in **Author**, but only if the book has none; the book's title is not changed. Any other line before the first blank line is imported as text.
+- The scenes are added at the end of the book, outside any chapter. Nothing already in the book is replaced.
+- If a script was exported from Inkcomplete with several scene headings in one scene, importing it again splits that scene (section 31).
+- A blank file says "Nothing to import was found in that file." Any other failure says "Something went wrong. Nothing was imported." If the scenes made before the failure could not be moved to the trash either (for example, when storage is full), it says "Something went wrong, and some scenes may have been added at the end of the book. Check them before you import again."
+
+## 34. The assistant in a screenplay
+
+The assistant works in a screenplay under the same switches, key and limits as in a novel (sections 17 to 23). A note page has none. Typo fixes, continuations, notes and questions read the script as Fountain text.
+
+- **Typo fixes** (section 19) are made only in Action, Dialogue and Parenthetical lines. They never change capitals or brackets, never add a full stop at the end of a line, and are thrown away if they would change any line's type. A fix is still one undo step and is listed with **Undo**.
+- **Continue from here** (section 20) offers at most the first sentence of one line: more of the line you are on, or one new line after it. On a new, empty line it offers that line's text in its type, for example Dialogue under a Character. **Tab** accepts it when it is showing; with none showing, **Tab** changes the line type as usual. **Escape** drops it, and the next **Tab** leaves the script. A new scene heading is offered whole, to the end of its line. A continuation that would change another line, would be a note or comment, would add `/*`, `*/`, `[[` or `]]` anywhere in a line, or is a character's name alone, is not shown. A line the continuation adds is read from its text, like a pasted line.
+- **Notes** (section 21) have a fourth kind in a screenplay, **Unfilmable**, for action that states a thought or feeling the camera cannot show. Its text is always: “…” tells us a thought. Show it with an action? (with the quoted words in the curly quotes). An Unfilmable note is shown only on action. Notes with an **Apply** button are offered only for words in action, dialogue or parentheticals, and not where applying would change a line's type or add `/*`, `*/`, `[[` or `]]`.
+- **Ask Claude** and **Check the whole book** (section 22) get the scenes as Fountain, the way you wrote them. Everything in a scene is sent, including notes and commented-out passages in it, so do not leave in a scene what you would not send. Note pages are never sent.
+- **Facts** and **Sideworld · story bible** work as in a novel. A story bible name in capitals in a script, such as MARA, still matches the entry for Mara.

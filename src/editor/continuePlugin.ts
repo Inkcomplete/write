@@ -32,7 +32,11 @@ import { getAssistant } from '../assistant/claudeProvider';
 import { getAssistantStatus, subscribeAssistantStatus, type AssistantStatus } from '../assistant/status';
 import { AssistantUnavailable } from '../assistant/types';
 import { CONTINUE_LIMITS, TIMINGS } from '../assistant/defaults';
-import { CONTINUE_TEXT } from '../assistant/prompts';
+import { CONTINUE_TEXT, SCREENPLAY_TEXT, instructionsFor } from '../assistant/prompts';
+import { docText } from './scriptLines';
+import { HEADING_START, continuationTransaction, nameBeforeBreak, pieceText, readPiece, type ScriptPiece } from './scriptAssist';
+import { TYPE_LABELS } from '../screenplay/lineTypes';
+import type { LineType } from '../screenplay/fountain';
 import {
   announce,
   registerContinueActions,
@@ -54,6 +58,12 @@ export interface ContinueOptions {
   sceneId: string;
   /** Where the context comes from (the open book: src/app/bookContext.ts). */
   loadContext: ContextLoader;
+  /**
+   * In a screenplay (the script editor): the scene goes as Fountain, the answer is at most one
+   * element, and it goes in through the editor's paste path, refused unless it keeps every line
+   * already there (scriptAssist.ts, F9).
+   */
+  script?: boolean;
 }
 
 /**
@@ -89,6 +99,11 @@ interface GhostState {
 
 const ghostKey = new PluginKey<GhostState>('inkcompleteContinue');
 const EMPTY: GhostState = { ghost: null, decorations: DecorationSet.empty };
+
+/** Whether a suggestion is on screen: in the script editor, Tab then accepts it instead of changing the line type (F9). */
+export function continueShown(state: EditorState): boolean {
+  return !!ghostKey.getState(state)?.ghost;
+}
 
 function ghostWidget(ghost: Ghost): Decoration {
   return Decoration.widget(
@@ -147,6 +162,13 @@ const INITIAL = /(?:^|[\s(“"‘'])\p{Lu}$/u;
  * certain; while the answer is still arriving (`final` false), an end with nothing after it yet is
  * shown without the spaces after it, and is not yet complete.
  */
+/** A continuation's first line, whole: complete once the line has ended or the answer is final. */
+function firstLine(raw: string, final: boolean): { text: string; complete: boolean } {
+  const lineEnd = raw.search(/[\n\r\u2028\u2029]/);
+  const line = lineEnd >= 0 ? raw.slice(0, lineEnd) : raw;
+  return final || lineEnd >= 0 ? { text: line.trimEnd(), complete: true } : { text: line, complete: false };
+}
+
 export function firstSentence(raw: string, final: boolean): { text: string; complete: boolean } {
   const lineEnd = raw.search(/[\n\r\u2028\u2029]/);
   const line = lineEnd >= 0 ? raw.slice(0, lineEnd) : raw;
@@ -189,6 +211,9 @@ interface Pending {
   pos: number;
   /** The scene's last paragraph, which decides the spaces at the start of the grey text. */
   lastText: string;
+  /** In a screenplay: the last line's type, and the answer read as at most one element (once there is one). */
+  lastType: LineType | null;
+  piece: ScriptPiece | null;
   raw: string;
   /** The answer is complete (the stream ended, or its first sentence did); nothing more is shown. */
   done: boolean;
@@ -405,6 +430,7 @@ export class ContinueController {
       this.dismiss();
       return false;
     }
+    if (this.opts.script) return this.acceptPiece(req);
     const text = req.done ? ghost.text : wholeWords(ghost.text);
     if (!text) return true; // not a whole word yet: the grey text stays
     this.req = null;
@@ -415,6 +441,27 @@ export class ContinueController {
       .scrollIntoView();
     this.view.dispatch(closeHistory(tr));
     // Typing that follows starts an undo step of its own.
+    this.view.dispatch(closeHistory(this.view.state.tr));
+    return true;
+  }
+
+  /**
+   * In a screenplay: puts the element in through the editor's paste path (while it streams, whole
+   * words only), as one undo step; refused (the grey text goes) if it would change a line already there.
+   */
+  private acceptPiece(req: Pending): boolean {
+    const piece = req.piece;
+    if (!piece) return true;
+    const text = req.done ? piece.text : wholeWords(piece.text);
+    if (!text) return true; // not a whole word yet: the grey text stays
+    const tr = continuationTransaction(this.view.state, { breaks: piece.breaks, text });
+    if (!tr) {
+      this.dismiss();
+      return true;
+    }
+    this.req = null;
+    if (!req.done) req.abort.abort();
+    this.view.dispatch(closeHistory(tr.setMeta(ghostKey, { ghost: null }).scrollIntoView()));
     this.view.dispatch(closeHistory(this.view.state.tr));
     return true;
   }
@@ -463,6 +510,8 @@ export class ContinueController {
       doc: state.doc,
       pos: state.selection.head,
       lastText: state.doc.lastChild?.textContent ?? '',
+      lastType: this.opts.script ? ((state.doc.lastChild?.attrs.lineType as LineType | undefined) ?? null) : null,
+      piece: null,
       raw: '',
       done: false,
       announced: null,
@@ -483,10 +532,14 @@ export class ContinueController {
   }
 
   private async run(req: Pending, token: number | null): Promise<void> {
-    const context = await this.loadContext(docToMd(req.doc.toJSON()));
+    const script = this.opts.script === true;
+    const context = await this.loadContext(script ? docText(req.doc) : docToMd(req.doc.toJSON()));
     if (!this.live(req)) return;
-    const volatile = `${context.scene}\n\n${ending(req.lastText)}`;
-    if (estimateTokens([CONTINUE_TEXT.instructions, ...context.stable, volatile]) > CONTINUE_LIMITS.maxInputTokens) {
+    // In a screenplay, Claude is also told the type of the line the writer is on.
+    const lineType = script && req.lastType && req.lastType !== 'raw' ? `\n${SCREENPLAY_TEXT.lineType}: ${TYPE_LABELS[req.lastType]}.` : '';
+    const volatile = `${context.scene}\n\n${ending(req.lastText)}${lineType}`;
+    const instructions = instructionsFor(script ? 'screenplay' : 'novel', 'continue');
+    if (estimateTokens([instructions, ...context.stable, volatile]) > CONTINUE_LIMITS.maxInputTokens) {
       this.noteTooLong();
       this.dismiss();
       return;
@@ -496,7 +549,7 @@ export class ContinueController {
       const result = await getAssistant().stream(
         {
           model: 'fast',
-          instructions: CONTINUE_TEXT.instructions,
+          instructions,
           stable: context.stable,
           volatile,
           maxTokens: CONTINUE_LIMITS.maxTokens,
@@ -533,6 +586,7 @@ export class ContinueController {
 
   /** Shows the answer so far as grey text; once its first sentence is complete, stops the rest. */
   private show(req: Pending, final: boolean): void {
+    if (this.opts.script) return this.showPiece(req, final);
     const { text, complete } = firstSentence(spaced(clean(req.raw), req.lastText), final);
     if (!this.view.state.doc.eq(req.doc)) return this.dismiss();
     if (complete) {
@@ -541,6 +595,32 @@ export class ContinueController {
       if (!text) return this.dismiss();
     }
     this.setGhost(text ? { id: req.id, pos: req.pos, text } : null);
+    if (complete && !req.announced && text) {
+      req.announced = continueAnnouncement(text);
+      announce(req.announced);
+    }
+  }
+
+  /**
+   * In a screenplay: the answer as at most one element (F9), its first sentence; once complete, it
+   * is shown only if it would go in (continuationTransaction), else refused without a word.
+   */
+  private showPiece(req: Pending, final: boolean): void {
+    if (!this.view.state.doc.eq(req.doc)) return this.dismiss();
+    const { breaks, rest } = readPiece(clean(req.raw.replace(/\r\n?/g, '\n')), req.lastText === '');
+    const source = breaks === 0 ? spaced(rest, req.lastText) : rest;
+    const newLine = breaks > 0 || req.lastText === '';
+    // A scene heading is taken to its line's end: "INT." is no sentence (Task 8 review M1).
+    const { text, complete } = newLine && HEADING_START.test(source) ? firstLine(source, final) : firstSentence(source, final);
+    const piece: ScriptPiece = { breaks, text };
+    if (complete) {
+      req.done = true;
+      if (!final) req.abort.abort(); // the rest is not wanted, so not paid for
+      const junk = newLine && nameBeforeBreak(text, /[\n\r\u2028\u2029]/.test(source));
+      if (!text || junk || !continuationTransaction(this.view.state, piece)) return this.dismiss();
+    }
+    req.piece = text ? piece : null;
+    this.setGhost(text ? { id: req.id, pos: req.pos, text: pieceText(piece) } : null);
     if (complete && !req.announced && text) {
       req.announced = continueAnnouncement(text);
       announce(req.announced);
@@ -563,12 +643,17 @@ export const Continue = Extension.create<ContinueOptions, { controller: Continue
   name: 'continueSentence',
   // Before the default keymaps, so Tab, Escape and Ctrl/Cmd+Enter reach it first.
   priority: 150,
-  addOptions: () => ({ projectId: '', sceneId: '', loadContext: () => Promise.reject(new Error('No context.')) }),
+  addOptions: () => ({ projectId: '', sceneId: '', loadContext: () => Promise.reject(new Error('No context.')), script: false }),
   addStorage: () => ({ controller: null }),
   addKeyboardShortcuts() {
     const ask = () => this.storage.controller?.askNow() ?? false;
     return {
-      Tab: () => this.storage.controller?.accept() ?? false,
+      // In a screenplay Tab with a suggestion on screen is always taken here, never left to change
+      // the line type or leave the editor, even when the suggestion is refused (F9).
+      Tab: ({ editor }) => {
+        const shown = continueShown(editor.state);
+        return (this.storage.controller?.accept() ?? false) || (this.options.script === true && shown);
+      },
       Escape: () => this.storage.controller?.escape() ?? false,
       'Ctrl-Enter': ask,
       'Meta-Enter': ask,

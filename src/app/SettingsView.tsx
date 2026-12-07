@@ -15,7 +15,9 @@ import {
   useSettingsSync,
 } from '../settings/settingsSync';
 import { getProvider } from '../storage/providers';
+import { requestSync } from '../sync/syncScheduler';
 import type { ProviderId } from '../store/projectStore';
+import { authorOf } from '../project/manifest';
 
 const SAVE_FAILED = 'Could not save on this device.';
 
@@ -164,6 +166,89 @@ function useSettingsFollow(projectId: string | null): void {
   }, [projectId]);
 }
 
+/**
+ * A screenplay's author, printed on the title page of the PDF. Saved into the book when the field is
+ * left, and also when the screen goes away or the page is hidden without that (Alt+Left, closing
+ * the tab: no blur comes then; Task 6 review M5).
+ */
+function AuthorField({ projectId, onError }: { projectId: string; onError: (message: string) => void }) {
+  const [saved, setSaved] = useState<string | null>(null);
+  const [draft, setDraft] = useState('');
+  /** What is typed and what the book holds, for the save when the screen goes away. */
+  const latest = useRef<{ draft: string; saved: string | null }>({ draft: '', saved: null });
+  latest.current = { draft, saved };
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+  useEffect(() => {
+    setSaved(null);
+    let live = true;
+    getStore()
+      .loadManifest(projectId)
+      .then((m) => {
+        if (!live || m.kind !== 'screenplay') return;
+        setSaved(authorOf(m) ?? '');
+        setDraft(authorOf(m) ?? '');
+      })
+      .catch((e: unknown) => console.error(e));
+    /** Saves what is typed if it differs from what the book holds (the screen may be gone by then). */
+    const flush = () => {
+      const { draft: typed, saved: held } = latest.current;
+      const next = typed.trim();
+      if (held === null || next === held) return;
+      latest.current = { draft: next, saved: next };
+      getStore()
+        .setAuthor(projectId, next)
+        .then(() => requestSync('edit'))
+        .catch((e: unknown) => {
+          console.error(e);
+          if (live) onErrorRef.current(SAVE_FAILED);
+        });
+    };
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      flush();
+      live = false;
+    };
+  }, [projectId]);
+  if (saved === null) return null;
+  const commit = () => {
+    const next = draft.trim();
+    setDraft(next);
+    if (next === saved) return;
+    latest.current = { draft: next, saved: next };
+    getStore()
+      .setAuthor(projectId, next)
+      .then(() => {
+        setSaved(next);
+        requestSync('edit');
+      })
+      .catch((e: unknown) => {
+        console.error(e);
+        onError(SAVE_FAILED);
+      });
+  };
+  return (
+    <section className="storage-card" aria-labelledby="author-title">
+      <h2 id="author-title">This screenplay</h2>
+      <div className="setting">
+        <div className="field">
+          <label htmlFor="set-author">Author</label>
+          <input
+            id="set-author"
+            value={draft}
+            autoComplete="name"
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => e.key === 'Enter' && commit()}
+          />
+        </div>
+        <p className="storage-note">Printed under “Written by” on the title page of the PDF.</p>
+      </div>
+    </section>
+  );
+}
+
 const tokens = (n: number): string => `${n.toLocaleString('en-GB')} tokens`;
 
 /** This session's tokens, as the API reported them, and what they cost at list prices. Memory only. */
@@ -238,6 +323,7 @@ export default function SettingsView({ projectId }: { projectId: string | null }
         </p>
       )}
       <SettingsSyncNote projectId={projectId} />
+      {projectId && <AuthorField projectId={projectId} onError={setError} />}
       <ApiKeySection />
       <section className="storage-card" aria-labelledby="assistant-title">
         <h2 id="assistant-title">Assistant</h2>
