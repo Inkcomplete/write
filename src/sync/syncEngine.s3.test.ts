@@ -62,6 +62,20 @@ describe('the sync engine over S3 storage', () => {
     expect(conflict.remoteText).toContain('A version.');
   });
 
+  it('a listing that still shows an older ETag for a file this device last wrote: its new text is pushed, no conflict (task-4 review M4a-1)', async () => {
+    const { A, id, metas, remoteText } = await twoDevices(1);
+    const path = `manuscript/${metas[0]!.id}.md`;
+    await A.store.writeScene(id, metas[0]!, 'First change.');
+    expect(await syncOnce(A.store, A.provider, id)).toMatchObject({ outcome: 'ok', conflicts: 0 });
+    // The storage lists late: the listing names an older version of the file than the one A wrote.
+    const list = A.provider.list.bind(A.provider);
+    A.provider.list = async (ref) => (await list(ref)).map((f) => (f.path === path ? { ...f, revision: '"an-older-etag"' } : f));
+    await A.store.writeScene(id, metas[0]!, 'Second change.');
+    expect(await syncOnce(A.store, A.provider, id)).toMatchObject({ outcome: 'ok', conflicts: 0 });
+    expect(await A.store.listConflicts(id)).toEqual([]);
+    expect(remoteText(path)).toContain('Second change.');
+  });
+
   it('a write whose answer is lost: the pass ends offline, the next one recognises the text and moves on', async () => {
     const { fake, A, B, id, metas, remoteText } = await twoDevices(1);
     await A.store.writeScene(id, metas[0]!, 'Typed just before the line dropped.');
@@ -72,6 +86,21 @@ describe('the sync engine over S3 storage', () => {
     expect((await A.store.syncSnapshot(id)).files.filter((f) => f.dirty)).toEqual([]);
     await syncOnce(B.store, B.provider, id);
     expect((await B.store.readScene(id, metas[0]!.id)).body).toBe('Typed just before the line dropped.');
+  });
+
+  it('a 503 answered after the write landed: the retry is refused (412), the next pass recognises its own text, no conflict (task-4 review M4a-4)', async () => {
+    const { fake, A, B, id, metas, remoteText } = await twoDevices(1);
+    const path = `manuscript/${metas[0]!.id}.md`;
+    await A.store.writeScene(id, metas[0]!, 'Saved, though the answer said otherwise.');
+    fake.failAfterNext({ status: 503, code: 'SlowDown' });
+    // The pass that met the refusal leaves the change waiting; the next one recognises its own text.
+    expect(await syncOnce(A.store, A.provider, id)).toMatchObject({ conflicts: 0 });
+    expect(await syncOnce(A.store, A.provider, id)).toMatchObject({ outcome: 'ok', conflicts: 0 });
+    expect(await A.store.listConflicts(id)).toEqual([]);
+    expect((await A.store.syncSnapshot(id)).files.filter((f) => f.dirty)).toEqual([]);
+    expect(remoteText(path)).toContain('Saved, though the answer said otherwise.');
+    await syncOnce(B.store, B.provider, id);
+    expect((await B.store.readScene(id, metas[0]!.id)).body).toBe('Saved, though the answer said otherwise.');
   });
 
   for (const conditionalDelete of [true, false]) {

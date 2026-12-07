@@ -341,6 +341,13 @@ class Pass {
     if (local.dirty && open?.remoteRev === remote.revision && open.remoteText !== local.text) return;
     const got = await this.read(path);
     if (!got) return this.handle(path, local, undefined, undefined);
+    if (got.revision === local.remoteRev) {
+      // The listing was late (it named an older version): the file is still the one this device
+      // last saw, so nothing changed there (task-4 review M4a-1).
+      if (local.dirty) await this.push(path, local, local.remoteRev);
+      else this.settled(path, got.revision);
+      return;
+    }
     if (isBlank(got.text) && got.text !== local.text) {
       // A cut-off write (or a file emptied outside the app) holds no text: put the local text back over it.
       await this.push(path, local, got.revision);
