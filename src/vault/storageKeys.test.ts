@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { strFromU8, unzipSync } from 'fflate';
 import {
   NoStorageKeysError,
+  StorageKeysChangedError,
   forgetStorageKeysHere,
   getS3Connection,
   getStorageKeys,
@@ -89,6 +90,14 @@ async function otherTab(): Promise<Tab> {
 }
 
 describe('storage keys on this device', () => {
+  it('a save that is no longer wanted once encrypted writes nothing (final review m12-m14)', async () => {
+    expect(await saveStorageKeys(CONN, KEYS, PASS, { stillWanted: () => false })).toBe(false);
+    expect(await dumpVaultTable()).not.toContain('storage-');
+    expect(await getStorageKeysView()).toEqual({ state: 'none', connection: null });
+    expect(await saveStorageKeys(CONN, KEYS, PASS, { stillWanted: () => true })).toBe(true);
+    expect((await getStorageKeysView()).state).toBe('unlocked');
+  });
+
   it('start as none, with no keys and no connection', async () => {
     expect(await getStorageKeysView()).toEqual({ state: 'none', connection: null });
     expect(await getStorageKeys()).toBeNull();
@@ -234,6 +243,30 @@ describe('storage keys on this device', () => {
 });
 
 describe('several tabs', () => {
+  it('an unlock whose record was replaced in another tab meanwhile is refused, and the new record is kept (final review m34)', async () => {
+    await saveStorageKeys(CONN, KEYS, PASS);
+    await forgetStorageKeysHere();
+    const b = await otherTab();
+    // Hold this tab's key derivation, so the other tab's save lands while it runs.
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const derive = crypto.subtle.deriveKey.bind(crypto.subtle);
+    let first = true;
+    vi.spyOn(crypto.subtle, 'deriveKey').mockImplementation(async (...args: Parameters<SubtleCrypto['deriveKey']>) => {
+      if (first) {
+        first = false;
+        await held;
+      }
+      return derive(...args);
+    });
+    const unlocking = unlockStorageKeys(PASS);
+    await b.saveStorageKeys({ ...CONN, bucket: 'another-bucket-test' }, OTHER_KEYS, 'another long passphrase');
+    release();
+    await expect(unlocking).rejects.toBeInstanceOf(StorageKeysChangedError);
+    expect(await b.getStorageKeys()).toEqual(OTHER_KEYS);
+    expect((await getS3Connection())?.bucket).toBe('another-bucket-test');
+  });
+
   it('a forget in one tab stops the keys being returned in another at once, and its view follows', async () => {
     await saveStorageKeys(CONN, KEYS, PASS);
     const b = await otherTab();
