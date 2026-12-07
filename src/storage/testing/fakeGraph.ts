@@ -45,6 +45,7 @@ export interface GraphRequest {
   authorization: string | null;
   ifMatch: string | null;
   contentRange: string | null;
+  contentType: string | null;
 }
 
 /** What the sign-in page does: `grant` signs in and allows; `deny` answers access_denied. */
@@ -94,14 +95,21 @@ export interface FakeGraph {
   issueToken(): string;
   /** A MicrosoftAuth stand-in that caches one token until invalidate(). */
   auth(): FakeGraphAuth;
-  /** Test setup: put an item straight into the store. */
-  addItem(name: string, parentId: string, text?: string): FakeGraphItem;
+  /** Test setup: put an item straight into the store (`content`: its text, or its bytes as they are; none for a folder). */
+  addItem(name: string, parentId: string, content?: string | Uint8Array): FakeGraphItem;
+  /**
+   * Test setup: a new eTag (and cTag) for an item whose bytes stay the same, as OneDrive may give
+   * a picture after it reads the photo's metadata (preflight F36).
+   */
+  touchItem(id: string): void;
   /** Test setup: change a file as another app would. */
   setContent(id: string, text: string): void;
   /** Deletes an item and everything under it. */
   remove(id: string): void;
   children(id: string): FakeGraphItem[];
   textOf(id: string): string;
+  /** A file's bytes exactly as stored (a copy). */
+  bytesOf(id: string): Uint8Array;
 }
 
 class HttpError extends Error {
@@ -233,7 +241,9 @@ export function fakeGraph(): FakeGraph {
     };
     if (isFolder(item)) body.folder = { childCount: childrenOf(item.id).length };
     else {
-      body.file = { mimeType: item.name.endsWith('.json') ? 'application/json' : 'text/markdown' };
+      const ext = /\.([a-z]+)$/.exec(item.name)?.[1];
+      const types: Record<string, string> = { json: 'application/json', jpg: 'image/jpeg', png: 'image/png' };
+      body.file = { mimeType: (ext && types[ext]) ?? 'text/markdown' };
       body['@microsoft.graph.downloadUrl'] = `${GRAPH}/__download/${item.id}?v=${item.version}`;
     }
     if (item.id === approot) body.specialFolder = { name: 'approot' };
@@ -510,6 +520,7 @@ export function fakeGraph(): FakeGraph {
         authorization: request.headers.get('authorization'),
         ifMatch: request.headers.get('if-match'),
         contentRange: request.headers.get('content-range'),
+        contentType: request.headers.get('content-type'),
       });
       if (networkFailures > 0) {
         networkFailures--;
@@ -593,8 +604,11 @@ export function fakeGraph(): FakeGraph {
       };
       return stub;
     },
-    addItem(name, parentId, text) {
-      return create(name, parentId, text === undefined ? null : encoder.encode(text));
+    addItem(name, parentId, content) {
+      return create(name, parentId, content === undefined ? null : typeof content === 'string' ? encoder.encode(content) : content.slice());
+    },
+    touchItem(id) {
+      touch(getItem(id));
     },
     setContent(id, text) {
       writeContent(getItem(id), encoder.encode(text));
@@ -607,6 +621,11 @@ export function fakeGraph(): FakeGraph {
       const content = getItem(id).content;
       if (!content) throw new Error('No content');
       return decoder.decode(content);
+    },
+    bytesOf(id) {
+      const content = getItem(id).content;
+      if (!content) throw new Error('No content');
+      return content.slice();
     },
   };
   return graph;

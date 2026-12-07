@@ -1,8 +1,13 @@
 // OneDrive storage over Microsoft Graph v1.0, through fetch. Scope Files.ReadWrite.AppFolder:
 // the app sees only its own folder, `Apps / Inkcomplete` in the writer's OneDrive
 // (`/me/drive/special/approot`, looked up once and then addressed by its item id). Layout inside it: <book folder> / project.json and
-// manuscript|bible|trash|notes/<id>.md. A book folder is identified by its Graph item id
+// manuscript|bible|trash|notes/<id>.md, and the picture files (step 7) in images/ and trash/, each
+// `<id>.jpg` or `<id>.png`. A book folder is identified by its Graph item id
 // (ProjectRef.id), never by its name, so two books with the same title never share a folder.
+//
+// A picture is at most 4,000,000 bytes, under the 4 MiB simple-upload limit, so it always goes up
+// in one PUT (image/jpeg or image/png) with the same conditions as a text; its bytes are never
+// decoded as text.
 //
 // Files are found by path under the book's item id (`/me/drive/items/{book}:/manuscript/x.md`),
 // which is direct: what this provider decides is absent was asked for by name, never inferred
@@ -15,16 +20,20 @@
 // The API details were written from memory of Graph v1.0 (the documentation could not be
 // reached); every one is listed in the Task 12 report (and step 3 Task 4's) for a human to check.
 import { parsePath, safeFolderName } from './gdriveProvider';
-import { PICTURE_FOLDER, SYNCED_FOLDERS, bookExt, isBookFileName } from '../project/paths';
+import { SYNCED_FOLDERS, bookExt, syncedFileKind } from '../project/paths';
 import type { MicrosoftAuth } from './microsoftAuth';
 import type { ProviderId } from '../store/projectStore';
 import {
   AppDataUnavailableError,
   AuthRequiredError,
+  byteTimeoutMs,
   checkAppFileName,
+  checkPictureWrite,
   ConflictError,
   FileMissingError,
+  MAX_PICTURE_BYTES,
   OfflineError,
+  PictureTooLargeError,
   RemoteGoneError,
   type AppDataStore,
   type ProjectRef,
@@ -50,7 +59,10 @@ export type GraphAuth = Pick<MicrosoftAuth, 'getToken' | 'invalidate'> & { hasTo
 export interface OneDriveOptions {
   /** Backoff wait; tests replace it. */
   sleep?: (ms: number) => Promise<void>;
-  /** Per-request timeout, body included (default 30 s); a request that takes longer is OfflineError. */
+  /**
+   * Per-request timeout, body included (default 30 s); a request that takes longer is OfflineError.
+   * A request carrying or fetching a picture's bytes gets this plus 1 s per 20 kB (byteTimeoutMs).
+   */
   timeoutMs?: number;
   /** The folders listed, read and written (default SYNCED_FOLDERS). Tests give an earlier list to stand in for an older build. */
   folders?: readonly string[];
@@ -78,6 +90,21 @@ interface SendInit {
   body?: BodyInit;
   /** false for pre-authenticated URLs (download and upload-session links): no token is sent. */
   auth?: boolean;
+  /** Instead of the provider's timeout (a request carrying or fetching a picture's bytes). */
+  timeoutMs?: number;
+}
+
+/** What an upload sends: the bytes and their media type; `timeoutMs` for a picture's (byteTimeoutMs). */
+interface Content {
+  bytes: Uint8Array;
+  type: string;
+  timeoutMs?: number;
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
 
 /** A 429 or 5xx: worth running the whole operation again after a wait. */
@@ -102,7 +129,7 @@ export class GraphError extends Error {
 
 const encoder = new TextEncoder();
 
-function decode(body: ArrayBuffer): string {
+function decode(body: ArrayBuffer | Uint8Array): string {
   return new TextDecoder('utf-8', { ignoreBOM: true }).decode(body);
 }
 
@@ -146,8 +173,8 @@ export class OneDriveProvider implements StorageProvider {
   private readonly folders = new Map<string, string>();
   /** Book id → paths this provider wrote, read or listed this session. */
   private readonly seen = new Map<string, Set<string>>();
-  /** `<book id>\n<path>` → every text sent by a create whose outcome is unknown. */
-  private readonly pendingCreates = new Map<string, string[]>();
+  /** `<book id>\n<path>` → every content (a text's UTF-8 bytes, or a picture's) sent by a create whose outcome is unknown. */
+  private readonly pendingCreates = new Map<string, Uint8Array[]>();
   /** Folder names of createProject calls whose outcome is unknown. */
   private readonly pendingProjects = new Set<string>();
   /** The app folder's item id, once looked up (see appFolderUrl). */
@@ -170,8 +197,7 @@ export class OneDriveProvider implements StorageProvider {
     this.fetchImpl = fetchImpl ?? ((input, init) => fetch(input, init));
     this.sleep = options.sleep ?? defaultSleep;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    // Pictures (images/) are not carried here until step 7's Task 2b: the folder is neither listed nor written.
-    this.bookFolders = (options.folders ?? SYNCED_FOLDERS).filter((folder) => folder !== PICTURE_FOLDER);
+    this.bookFolders = options.folders ?? SYNCED_FOLDERS;
   }
 
   /** The only place that may show Microsoft's sign-in (it needs the writer's click). */
@@ -240,7 +266,8 @@ export class OneDriveProvider implements StorageProvider {
         if (item.folder && this.bookFolders.includes(item.name)) {
           this.folders.set(`${project.id}/${item.name}`, item.id);
           for (const file of (await this.children(`${itemUrl(item.id)}/children`)) ?? []) {
-            if (file.file && isBookFileName(file.name)) found.set(`${item.name}/${file.name}`, file);
+            const path = `${item.name}/${file.name}`;
+            if (file.file && syncedFileKind(path, this.bookFolders) !== null) found.set(path, file);
           }
         } else if (item.file && item.name === 'project.json') {
           found.set(item.name, item);
@@ -265,16 +292,32 @@ export class OneDriveProvider implements StorageProvider {
 
   /** The metadata is read before the content, so the text is never older than the revision. */
   async read(project: ProjectRef, path: string): Promise<{ text: string; revision: string }> {
-    parsePath(path, this.bookFolders);
+    const { bytes, revision } = await this.readFile(project, path, 'text');
+    return { text: decode(bytes), revision };
+  }
+
+  /**
+   * A picture's bytes as stored, never decoded; the download gets the byte timeout for its size.
+   * A file over MAX_PICTURE_BYTES (put there by hand) is refused by the item's size, unread.
+   */
+  async readBytes(project: ProjectRef, path: string): Promise<{ bytes: Uint8Array; revision: string }> {
+    return this.readFile(project, path, 'picture');
+  }
+
+  private async readFile(project: ProjectRef, path: string, kind: 'text' | 'picture'): Promise<{ bytes: Uint8Array; revision: string }> {
+    parsePath(path, this.bookFolders, kind);
     return this.retrying(async () => {
       const item = await this.locate(project, path);
       if (!item) {
         await this.checkBook(project);
         throw new FileMissingError(`No such file: ${path}`);
       }
-      const text = await this.download(item);
+      const picture = kind === 'picture';
+      if (picture && (item.size ?? 0) > MAX_PICTURE_BYTES) throw new PictureTooLargeError(path, item.size!);
+      const bytes = await this.download(item, picture);
+      if (picture && bytes.byteLength > MAX_PICTURE_BYTES) throw new PictureTooLargeError(path, bytes.byteLength);
       this.seenIn(project.id).add(path);
-      return { text, revision: this.revisionOf(item) };
+      return { bytes, revision: this.revisionOf(item) };
     });
   }
 
@@ -290,8 +333,33 @@ export class OneDriveProvider implements StorageProvider {
     text: string,
     ifRevision: string | null,
   ): Promise<{ revision: string }> {
-    const { dir, name } = parsePath(path, this.bookFolders);
-    const bytes = encoder.encode(text);
+    const { dir, name } = parsePath(path, this.bookFolders, 'text');
+    return this.put(project, path, dir, name, { bytes: encoder.encode(text), type: mediaType(name) }, ifRevision);
+  }
+
+  /** As `write`, for a picture's bytes (`contentType` is the path's), with the byte timeout. */
+  async writeBytes(
+    project: ProjectRef,
+    path: string,
+    bytes: Uint8Array,
+    contentType: string,
+    ifRevision: string | null,
+  ): Promise<{ revision: string }> {
+    checkPictureWrite(path, bytes, contentType);
+    const { dir, name } = parsePath(path, this.bookFolders, 'picture');
+    // A copy: what is sent is what was asked for, whatever the caller does with its buffer meanwhile.
+    const content = { bytes: bytes.slice(), type: contentType, timeoutMs: byteTimeoutMs(bytes.byteLength, this.timeoutMs) };
+    return this.put(project, path, dir, name, content, ifRevision);
+  }
+
+  private async put(
+    project: ProjectRef,
+    path: string,
+    dir: string | null,
+    name: string,
+    content: Content,
+    ifRevision: string | null,
+  ): Promise<{ revision: string }> {
     const key = `${project.id}\n${path}`;
     return this.retrying(async () => {
       let written: GraphItem;
@@ -302,26 +370,16 @@ export class OneDriveProvider implements StorageProvider {
           throw new ConflictError(`Revision mismatch for ${path}`);
         }
         if (this.revisionOf(current) !== ifRevision) throw new ConflictError(`Revision mismatch for ${path}`);
-        const updated = await this.replace(current.id, name, bytes, ifRevision);
+        const updated = await this.replace(current.id, content, ifRevision);
         if (!updated) throw new ConflictError(`Revision mismatch for ${path}`);
         written = updated;
       } else {
-        written = await this.create(project, key, path, dir, name, bytes, text);
+        written = await this.create(project, key, path, dir, name, content);
       }
       this.pendingCreates.delete(key);
       this.seenIn(project.id).add(path);
       return { revision: this.revisionOf(written) };
     });
-  }
-
-  /** Not yet (step 7, Task 2b): refused before any request. */
-  async readBytes(_project: ProjectRef, path: string): Promise<{ bytes: Uint8Array; revision: string }> {
-    throw new Error(`OneDrive does not carry picture files yet: ${JSON.stringify(path)}`);
-  }
-
-  /** Not yet (step 7, Task 2b): refused before any request. */
-  async writeBytes(_project: ProjectRef, path: string): Promise<{ revision: string }> {
-    throw new Error(`OneDrive does not carry picture files yet: ${JSON.stringify(path)}`);
   }
 
   /** Deletes with If-Match (OneDrive keeps it in its recycle bin). A missing path succeeds. */
@@ -349,7 +407,7 @@ export class OneDriveProvider implements StorageProvider {
       this.appFile(async () => {
         const item = await this.inAppFolder((root) => this.item(`${root}:/${encodeURIComponent(name)}`), (r) => r === null);
         if (!item?.file) return null;
-        return { text: await this.download(item), revision: this.revisionOf(item) };
+        return { text: decode(await this.download(item)), revision: this.revisionOf(item) };
       }),
     );
   }
@@ -375,7 +433,7 @@ export class OneDriveProvider implements StorageProvider {
           const current = await this.inAppFolder((root) => this.item(`${root}:/${encodeURIComponent(name)}`), (r) => r === null);
           written =
             current?.file && this.revisionOf(current) === ifRevision
-              ? await this.replace(current.id, name, bytes, ifRevision)
+              ? await this.replace(current.id, { bytes, type: mediaType(name) }, ifRevision)
               : null;
         }
         if (!written) throw new ConflictError(`Revision mismatch for ${name}`);
@@ -402,13 +460,13 @@ export class OneDriveProvider implements StorageProvider {
     path: string,
     dir: string | null,
     name: string,
-    bytes: Uint8Array,
-    text: string,
+    content: Content,
   ): Promise<GraphItem> {
+    const { bytes } = content;
     const earlier = this.pendingCreates.get(key);
-    const texts = earlier ?? [];
-    if (!texts.includes(text)) texts.push(text);
-    this.pendingCreates.set(key, texts);
+    const contents = earlier ?? [];
+    if (!contents.some((c) => sameBytes(c, bytes))) contents.push(bytes);
+    this.pendingCreates.set(key, contents);
     for (let attempt = 0; attempt < 2; attempt++) {
       const parent = dir === null ? project.id : await this.ensureSubFolder(project, dir);
       const target = `${itemUrl(parent)}:/${encodeURIComponent(name)}:`;
@@ -417,7 +475,7 @@ export class OneDriveProvider implements StorageProvider {
           ? await this.send(
               'PUT',
               `${target}/content?${encodeURIComponent('@microsoft.graph.conflictBehavior')}=fail`,
-              { headers: { 'Content-Type': mediaType(name) }, body: chunk(bytes, 0, bytes.length) },
+              { headers: { 'Content-Type': content.type }, body: chunk(bytes, 0, bytes.length), timeoutMs: content.timeoutMs },
               [404, 409],
             )
           : await this.uploadLarge(`${target}/createUploadSession`, 'fail', null, bytes);
@@ -432,26 +490,24 @@ export class OneDriveProvider implements StorageProvider {
         this.pendingCreates.delete(key);
         throw new ConflictError(`Revision mismatch for ${path}`);
       }
-      return this.adopt(project, key, path, name, bytes, text, texts);
+      return this.adopt(project, key, path, content, contents);
     }
     throw new RetryableError('folder keeps disappearing');
   }
 
-  /** The file an earlier create (whose answer was lost) made; see `write`. */
+  /** The file an earlier create (whose answer was lost) made, compared byte for byte; see `write`. */
   private async adopt(
     project: ProjectRef,
     key: string,
     path: string,
-    name: string,
-    bytes: Uint8Array,
-    text: string,
-    texts: string[],
+    content: Content,
+    contents: Uint8Array[],
   ): Promise<GraphItem> {
     const made = await this.locate(project, path);
-    const remote = made ? await this.download(made) : null;
-    if (made && remote === text) return made;
-    if (made && remote !== null && texts.includes(remote)) {
-      const updated = await this.replace(made.id, name, bytes, this.revisionOf(made));
+    const remote = made ? await this.download(made, content.timeoutMs !== undefined) : null;
+    if (made && remote !== null && sameBytes(remote, content.bytes)) return made;
+    if (made && remote !== null && contents.some((c) => sameBytes(c, remote))) {
+      const updated = await this.replace(made.id, content, this.revisionOf(made));
       if (updated) return updated;
     }
     this.pendingCreates.delete(key);
@@ -459,13 +515,14 @@ export class OneDriveProvider implements StorageProvider {
   }
 
   /** New content for an existing file, only if its eTag is still `eTag`; null on 412 or 404. */
-  private async replace(id: string, name: string, bytes: Uint8Array, eTag: string): Promise<GraphItem | null> {
+  private async replace(id: string, content: Content, eTag: string): Promise<GraphItem | null> {
+    const { bytes } = content;
     const result =
       bytes.length <= SIMPLE_UPLOAD_LIMIT
         ? await this.send(
             'PUT',
             `${itemUrl(id)}/content`,
-            { headers: { 'Content-Type': mediaType(name), 'If-Match': eTag }, body: chunk(bytes, 0, bytes.length) },
+            { headers: { 'Content-Type': content.type, 'If-Match': eTag }, body: chunk(bytes, 0, bytes.length), timeoutMs: content.timeoutMs },
             [404, 412],
           )
         : await this.uploadLarge(`${itemUrl(id)}/createUploadSession`, 'replace', eTag, bytes);
@@ -606,18 +663,22 @@ export class OneDriveProvider implements StorageProvider {
     return items;
   }
 
-  /** The file's text, through its pre-authenticated https download URL (no token is sent there), else /content. */
-  private async download(item: GraphItem): Promise<string> {
-    if (item.size === 0) return '';
+  /**
+   * The file's bytes, through its pre-authenticated https download URL (no token is sent there),
+   * else /content. `picture`: the download gets the byte timeout for the item's size (F4).
+   */
+  private async download(item: GraphItem, picture = false): Promise<Uint8Array> {
+    if (item.size === 0) return new Uint8Array();
     const given = item['@microsoft.graph.downloadUrl'];
     // Only an https link is used; anything else is read through Graph itself.
     const link = typeof given === 'string' && given.startsWith('https://') ? given : null;
+    const timeoutMs = picture ? byteTimeoutMs(item.size ?? MAX_PICTURE_BYTES, this.timeoutMs) : undefined;
     const reply = link
-      ? await this.send('GET', link, { auth: false }, [404, 410])
-      : await this.send('GET', `${itemUrl(item.id)}/content`, {}, [404, 410]);
+      ? await this.send('GET', link, { auth: false, timeoutMs }, [404, 410])
+      : await this.send('GET', `${itemUrl(item.id)}/content`, { timeoutMs }, [404, 410]);
     // Changed or removed since its metadata was read: look it up again.
     if (reply.status === 404 || reply.status === 410) throw new RetryableError('download link out of date');
-    return decode(reply.body);
+    return new Uint8Array(reply.body);
   }
 
   private revisionOf(item: GraphItem): string {
@@ -672,7 +733,7 @@ export class OneDriveProvider implements StorageProvider {
     for (let attempt = 0; ; attempt++) {
       const headers = { ...init.headers };
       if (withToken) headers.Authorization = `Bearer ${await this.auth.getToken(false)}`;
-      const reply = await this.fetchWithTimeout(url, { method, headers, body: init.body });
+      const reply = await this.fetchWithTimeout(url, { method, headers, body: init.body }, init.timeoutMs ?? this.timeoutMs);
       if ((reply.status >= 200 && reply.status < 300) || allow.includes(reply.status)) return reply;
       if (reply.status === 401 && withToken) {
         this.auth.invalidate();
@@ -683,14 +744,14 @@ export class OneDriveProvider implements StorageProvider {
     }
   }
 
-  private async fetchWithTimeout(url: string, init: RequestInit): Promise<Reply> {
+  private async fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Reply> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timedOut = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         controller.abort();
         reject(new OfflineError('OneDrive did not answer in time.'));
-      }, this.timeoutMs);
+      }, timeoutMs);
     });
     const request = (async (): Promise<Reply> => {
       const response = await this.fetchImpl(url, { ...init, signal: controller.signal });

@@ -8,6 +8,8 @@ import { LocalProvider, type DirectoryHandleLike } from '../storage/localProvide
 import { S3Provider } from '../storage/s3/s3Provider';
 import { GDriveProvider } from '../storage/gdriveProvider';
 import { fakeDrive } from '../storage/testing/fakeDrive';
+import { OneDriveProvider } from '../storage/onedriveProvider';
+import { fakeGraph } from '../storage/testing/fakeGraph';
 import type { ProjectRef, StorageProvider } from '../storage/types';
 import { createFakeDirectory } from '../storage/testing/fakeDirectory';
 import { createFakeS3, FAKE_S3_BUCKET, FAKE_S3_ENDPOINT, FAKE_S3_KEYS, FAKE_S3_REGION } from '../storage/testing/fakeS3';
@@ -49,6 +51,17 @@ const storages: [string, () => Connect][] = [
       const drive = fakeDrive();
       return async (folders) => {
         const p = new GDriveProvider(drive.auth(), drive.fetch, { sleep: async () => {}, folders });
+        await p.connect();
+        return p;
+      };
+    },
+  ],
+  [
+    'OneDrive',
+    () => {
+      const graph = fakeGraph();
+      return async (folders) => {
+        const p = new OneDriveProvider(graph.auth(), (input, init) => graph.fetch(input, init), { sleep: async () => {}, folders });
         await p.connect();
         return p;
       };
