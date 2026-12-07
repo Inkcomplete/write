@@ -3,7 +3,7 @@ import { SCENE_STATUSES } from '../project/types';
 import type { Label, SceneMeta, SceneStatus } from '../project/types';
 import ModuleName from './ModuleName';
 import { LineTypeGroup, type LineTypeControl } from './LineTypePicker';
-import ScriptHelp, { SCRIPT_FOOTER } from './ScriptHelp';
+import ScriptHelp, { SCRIPT_FOOTER, SCRIPT_FOOTER_STORED } from './ScriptHelp';
 
 export const STATUS_LABELS: Record<SceneStatus, string> = {
   'to-write': 'To write',
@@ -450,7 +450,7 @@ export default function Inspector({
               onManageLabels={onManageLabels}
               script={lineType !== undefined && meta?.page !== 'note'}
             />
-            {lineType && meta && <p className="inspector-footer muted">{SCRIPT_FOOTER}</p>}
+            {lineType && meta && <p className="inspector-footer muted">{meta.page === 'note' ? SCRIPT_FOOTER_STORED : SCRIPT_FOOTER}</p>}
           </>
         )}
       </div>

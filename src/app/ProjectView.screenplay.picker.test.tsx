@@ -175,6 +175,16 @@ describe('the Line type picker', () => {
     expect(inspector().getByLabelText('Synopsis')).toBeTruthy();
   });
 
+  it('a note page’s footer says how it is stored, not that it exports (review M1)', async () => {
+    const pid = (await store.createProject('Harbour Lights', 'screenplay')).id;
+    const note = await store.createScene(pid, null, 'Ideas', 'note');
+    await store.writeScene(pid, note, 'Rain all week.');
+    openApp(bookHref(pid, note.id));
+    await findEditor('Note page text');
+    const footer = document.querySelector('.inspector-footer');
+    expect(footer?.textContent).toBe('Stored as a Fountain text file.');
+  });
+
   it('a novel scene’s inspector is unchanged', async () => {
     const pid = (await store.createProject('Novel', 'novel')).id;
     const id = await addScene(store, pid, null, 'Dock', 'Rain.');
