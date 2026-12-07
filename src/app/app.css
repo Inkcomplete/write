@@ -622,7 +622,8 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 
 /* Editor column: the manuscript measure */
 .editor-pane { min-width: 0; padding: 40px 24px; }
-.scene { max-width: 620px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--gap); }
+/* --page-column is set (on the scene or entry) only when the writer chose a look (look.ts); unset, the page is as it was. */
+.scene { max-width: var(--page-column, 620px); margin: 0 auto; display: flex; flex-direction: column; gap: var(--gap); }
 .scene-header {
   display: flex;
   flex-wrap: wrap;
@@ -632,9 +633,12 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
   font-size: var(--text-sm);
 }
 .manuscript {
-  font-family: var(--serif);
-  font-size: var(--text-prose);
-  line-height: 1.7;
+  /* How the page looks (look.ts): four variables set on the text only, and only once chosen. */
+  font-family: var(--write-font, var(--serif));
+  font-size: var(--write-size, var(--text-prose));
+  line-height: var(--write-leading, 1.7);
+  max-width: var(--write-measure, none);
+  margin-inline: auto;
   min-height: 60vh;
   outline: none;
   color: var(--fg);
@@ -642,6 +646,9 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 }
 .manuscript:focus-visible { outline: none; }
 .manuscript p { margin: 0 0 var(--gap); }
+/* Double: the manuscript look, no gap between paragraphs and an indent instead (F32). */
+.manuscript[data-spacing='double'] p { margin-bottom: 0; }
+.manuscript[data-spacing='double'] p + p { text-indent: 1.5em; }
 /* A screenplay page: one monospace column about 61 characters wide, each line placed by its type. */
 .manuscript.script { font-family: var(--script); font-size: var(--text-xl); line-height: 1.5; width: min(61ch, 100%); margin: 0 auto; }
 .manuscript.script p.line { margin: 0; min-height: 1.5em; white-space: pre-wrap; }
@@ -665,7 +672,7 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .empty-note { max-width: 620px; margin: 0 auto; padding: 24px 0; }
 
 /* Story bible entry editor */
-.bible-entry { display: flex; flex-direction: column; gap: 18px; max-width: 720px; margin: 0 auto; min-width: 0; }
+.bible-entry { display: flex; flex-direction: column; gap: 18px; max-width: max(720px, var(--page-column, 0px)); margin: 0 auto; min-width: 0; }
 .bible-fields { display: flex; flex-direction: column; gap: 14px; }
 .bible-fields .help { font-size: var(--text-sm); margin: 0; }
 .bible-actions { display: flex; justify-content: flex-end; }
@@ -1318,12 +1325,12 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
    editor pane's content is at least 736 px wide; else a panel over the text behind `Notes · <n>`. */
 .notes-bar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .notes-bar button { min-height: 32px; padding: 0 10px; font-size: var(--text-sm); }
-.entry-notes-bar { display: flex; justify-content: flex-end; }
+.entry-notes-bar { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
 .notes-columns { position: relative; min-width: 0; }
-.scene.with-margin { max-width: calc(620px + 256px); }
-.bible-entry.with-margin { max-width: calc(720px + 256px); }
+.scene.with-margin { max-width: calc(var(--page-column, 620px) + 256px); }
+.bible-entry.with-margin { max-width: calc(max(720px, var(--page-column, 0px)) + 256px); }
 .with-margin .notes-columns { display: grid; grid-template-columns: minmax(0, 1fr) 240px; column-gap: 16px; align-items: start; }
-.scene.with-margin .notes-columns { grid-template-columns: minmax(0, min(620px, calc(100% - 256px))) 240px; }
+.scene.with-margin .notes-columns { grid-template-columns: minmax(0, min(var(--page-column, 620px), calc(100% - 256px))) 240px; }
 .notes-margin { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .notes-margin[hidden] { display: none; }
 .notes-margin-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
@@ -1348,3 +1355,43 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
 .attach-kind:has(input:disabled) { color: var(--muted); cursor: default; }
 .attach-field { display: flex; flex-direction: column; gap: 4px; font-weight: 600; min-width: 0; }
 .attach-field select { min-height: var(--control); width: 100%; max-width: 100%; font-weight: 400; }
+
+/* How the page looks (step 7): Aa in a scene's or entry's own line, its popover, and the Settings section. Nothing here moves. */
+.scene-tools { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* The popover hangs from the end of its line (not from the button), so it stays on a narrow screen. */
+.scene-header, .entry-notes-bar { position: relative; }
+.look-menu { display: inline-flex; }
+.look-button { min-height: 32px; min-width: 40px; padding: 0 10px; font-family: var(--serif); font-size: var(--text-lg); font-weight: 600; }
+.look-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  width: min(320px, 100%);
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  color: var(--fg);
+  font-size: var(--text-md);
+  text-align: left;
+}
+.look-controls { display: flex; flex-direction: column; gap: 14px; }
+.look-controls .field > label { font-weight: 600; color: var(--fg); }
+.look-controls select { min-height: 40px; }
+.look-size { display: flex; align-items: center; gap: 12px; }
+.look-size input { flex: 1; min-width: 0; accent-color: var(--accent); }
+.look-size output { min-width: 4.5ch; color: var(--fg-soft); font-variant-numeric: tabular-nums; }
+.look-reset { align-self: flex-start; }
+.look-sample {
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-sunk);
+  font-family: var(--write-font, var(--serif));
+  font-size: var(--write-size, var(--text-prose));
+  line-height: var(--write-leading, 1.7);
+  color: var(--fg);
+  overflow-wrap: break-word;
+}

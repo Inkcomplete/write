@@ -13,6 +13,7 @@ import ConflictView from './ConflictView';
 import { BookStorage } from './StorageView';
 import { useBookSync } from './bookSync';
 import BibleEditor from './BibleEditor';
+import { LookButton, usePageColumn } from './LookSettings';
 import ConfirmDialog from './ConfirmDialog';
 import LabelDialogs, { labelUsage } from './LabelPicker';
 import SceneEditor from '../editor/SceneEditor';
@@ -168,6 +169,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   const [panel, setPanel] = useState<Panel | null>(null);
   // The Line type picker (inspector and, on narrow screens, the scene header) and the open script's editor.
   const [lineType, setLineType] = useState<LineType | null>(null);
+  const columnStyle = usePageColumn();
   const scriptControl = useRef<ScriptControl | null>(null);
   const lineTypeActions = {
     onChange: (t: Exclude<LineType, 'raw'>, toText: boolean) => scriptControl.current?.setType(t, toText),
@@ -535,12 +537,15 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           ) : draft ? (
             <TextNotesHost key={`scene:${draft.meta.id}`} projectId={projectId} kind={isNote ? 'notePage' : 'scene'} id={draft.meta.id} pane={pane}>
               {(notes) => (
-                <article className={notes.beside ? 'scene with-margin' : 'scene'}>
+                <article className={notes.beside ? 'scene with-margin' : 'scene'} style={columnStyle}>
                   <header className="scene-header">
                     {isNote && <span>Note page</span>}
                     {position && <span>{position}</span>}
                     <span>{isNote ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
-                    {notes.bar}
+                    <span className="scene-tools">
+                      <LookButton />
+                      {notes.bar}
+                    </span>
                   </header>
                   <div className="notes-columns">
                     <SceneEditor

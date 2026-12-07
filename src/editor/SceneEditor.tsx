@@ -15,6 +15,8 @@ import { Notes, type NotesOptions } from './notesPlugin';
 import { NoteMarks, type NoteMarksOptions } from './noteMarksPlugin';
 import { FocusedUndo } from './focusedUndo';
 import { getContinueActions, useSceneAssist } from '../assistant/assistantStore';
+import { useSettings } from '../settings/settings';
+import { completeLook, manuscriptAttributes } from '../app/look';
 
 /**
  * The scene schema has no hard break (the Markdown writer keeps only paragraph
@@ -94,12 +96,15 @@ export default function SceneEditor({
   }, [onChange]);
   const [extensions] = useState(() => buildExtensions(assistant, noteMarks));
   const wrap = useRef<HTMLDivElement>(null);
+  // How the page looks (step 7): variables on the text itself, none for the usual look. A change,
+  // here or from another device, reaches the editor as new attributes on the next render.
+  const look = manuscriptAttributes(completeLook(useSettings().look));
 
   const editor = useEditor({
     extensions,
     content: mdToDoc(body),
     editorProps: {
-      attributes: { 'aria-label': label, 'aria-multiline': 'true', class: 'manuscript' },
+      attributes: { 'aria-label': label, 'aria-multiline': 'true', class: 'manuscript', ...look },
     },
     onUpdate: ({ editor: e }) => onChangeRef.current(docToMd(e.getJSON())),
   });

@@ -84,3 +84,30 @@ test('every typeface works with the network off once the app has been opened', a
   );
   expect(fetched).toEqual(fonts.map(() => true));
 });
+
+test('changing the look fetches the chosen face from the app itself and nothing from another origin', async ({ context, page }) => {
+  const foreign: string[] = [];
+  const fonts: string[] = [];
+  context.on('request', (r) => {
+    const url = new URL(r.url());
+    if (url.origin !== 'http://localhost:4173' && url.protocol !== 'data:') foreign.push(r.url());
+    if (url.pathname.endsWith('.woff2')) fonts.push(url.pathname);
+  });
+  await page.goto('./');
+  await page.getByLabel('Book title').fill('The Salt Road');
+  await page.getByRole('button', { name: 'Create book' }).click();
+  await page.getByRole('button', { name: 'Add scene' }).click();
+  await page.getByLabel('Scene text').click();
+  await page.keyboard.type('The river dropped in the night.');
+  await page.getByRole('button', { name: 'How the page looks' }).click();
+  const look = page.getByRole('dialog', { name: 'How the page looks' });
+  await look.getByLabel('Typeface').selectOption({ label: 'Atkinson Hyperlegible' });
+  await look.getByLabel('Text size').fill('22');
+  const text = page.getByLabel('Scene text');
+  await expect(text).toHaveCSS('font-size', '22px');
+  await expect.poll(() => text.evaluate(() => document.fonts.check("22px 'Atkinson Hyperlegible'"))).toBe(true);
+  expect(fonts).toContain('/write/fonts/atkinson-hyperlegible/atkinson-hyperlegible-latin-400-normal.woff2');
+  // The interface keeps its own face.
+  await expect(page.getByRole('button', { name: 'Add a note' })).toHaveCSS('font-family', /^"IBM Plex Sans"/);
+  expect(foreign).toEqual([]);
+});

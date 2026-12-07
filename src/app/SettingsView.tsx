@@ -8,6 +8,7 @@ import { useUsage, useUsageCost } from '../assistant/usage';
 import { saveSettings, useSettings, type DeepPartial, type Settings } from '../settings/settings';
 import ApiKeySection from './ApiKeySection';
 import StorageKeysSection from './StorageKeysSection';
+import LookSettings from './LookSettings';
 import {
   FOLDER_SETTINGS_TEXT,
   REFUSED_TEXT,
@@ -431,6 +432,7 @@ export default function SettingsView({ projectId }: { projectId: string | null }
           onSave={(deep) => void save({ models: { deep } })}
         />
       </section>
+      <LookSettings />
       <NoteNameSection />
       <UsageSection />
     </main>
