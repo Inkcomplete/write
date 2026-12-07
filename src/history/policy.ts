@@ -8,7 +8,7 @@ export const MANIFEST_GAP_MS = 60 * 60_000;
 /** Claude's changes (F11): at most one `assistant` version per item a minute. */
 export const ASSISTANT_GAP_MS = 60_000;
 
-/** A book's history is kept under 50 MB of text, kept versions included (F23). */
+/** A book's history is kept under 50 MB of text, not counting the versions the writer chose to keep (F23). */
 export const HISTORY_CAP_BYTES = 50_000_000;
 
 const HOUR = 60 * 60_000;
@@ -54,9 +54,8 @@ function bucketOf(atMs: number, age: number): string | null {
  * 2. Bands (D4), per item: everything from the last 24 hours; one per hour until 7 days; one per day
  *    until 30 days; one per week after that. The newest in each bucket stays, and the newest
  *    version of each item always stays.
- * 3. Then, while the book's versions (kept ones counted) pass `capBytes`: unmarked versions oldest
- *    first, the newest version of an item only after every older one. When kept versions alone
- *    pass the cap, every unmarked version goes and nothing more.
+ * 3. Then, while the book's unmarked versions pass `capBytes` (kept ones are neither counted nor
+ *    removed): unmarked versions oldest first, the newest version of an item only after every older one.
  */
 export function toThin(versions: readonly ThinCandidate[], now: Date, capBytes: number): string[] {
   const nowMs = now.getTime();
@@ -84,7 +83,7 @@ export function toThin(versions: readonly ThinCandidate[], now: Date, capBytes: 
   gone.reverse();
 
   let total = 0;
-  for (const v of versions) if (!goneSet.has(v.id)) total += v.bytes;
+  for (const v of versions) if (!v.marked && !goneSet.has(v.id)) total += v.bytes;
   if (total <= capBytes) return gone;
   const oldestFirst = byAge.filter((v) => !v.marked && !goneSet.has(v.id)).reverse();
   const order = [...oldestFirst.filter((v) => !newestOfItem.has(v.id)), ...oldestFirst.filter((v) => newestOfItem.has(v.id))];

@@ -158,11 +158,11 @@ export class History {
     const { db } = this;
     const { removed, markedBytes } = await db.transaction('rw', [db.versions, db.texts], async () => {
       const rows = await db.versions.where('projectId').equals(projectId).toArray();
-      let total = 0;
+      let total = 0; // of the versions thinning may remove: the cap is measured on these (F23)
       let markedBytes = 0;
       for (const r of rows) {
-        total += r.bytes;
         if (r.marked) markedBytes += r.bytes;
+        else total += r.bytes;
       }
       const cap = options.refused ? Math.min(this.capBytes, Math.floor(total / 2)) : this.capBytes;
       const gone = toThin(rows, now, cap);

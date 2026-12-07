@@ -113,9 +113,10 @@ describe('toThin: the cap', () => {
     expect(toThin(vs, NOW, 100)).toEqual([vs[0]!.id, vs[1]!.id]);
   });
 
-  it('counts kept versions towards the cap but never removes them', () => {
-    const vs = [v('a', 5 * HOUR, { bytes: 50, marked: true }), v('a', 4 * HOUR, { bytes: 40 }), v('a', 3 * HOUR, { bytes: 40 }), v('a', 0, { bytes: 40 })];
-    expect(toThin(vs, NOW, 100)).toEqual([vs[1]!.id, vs[2]!.id]);
+  it('measures the cap on unmarked text only: kept versions are neither counted nor removed (F23)', () => {
+    const vs = [v('a', 5 * HOUR, { bytes: 500, marked: true }), v('a', 4 * HOUR, { bytes: 40 }), v('a', 3 * HOUR, { bytes: 40 }), v('a', 0, { bytes: 40 })];
+    expect(toThin(vs, NOW, 120)).toEqual([]);
+    expect(toThin(vs, NOW, 100)).toEqual([vs[1]!.id]);
   });
 
   it('removes the newest version of an item only after every older unmarked version', () => {
@@ -125,9 +126,9 @@ describe('toThin: the cap', () => {
     expect(toThin(vs, NOW, 60)).toEqual([vs[1]!.id, vs[0]!.id]);
   });
 
-  it('when kept versions alone pass the cap, every unmarked one goes and nothing more', () => {
+  it('when kept versions alone pass the cap, nothing more is removed for them', () => {
     const vs = [v('a', 2 * HOUR, { bytes: 200, marked: true }), v('a', HOUR, { bytes: 10 }), v('b', 0, { bytes: 10 })];
-    expect(new Set(toThin(vs, NOW, 100))).toEqual(new Set([vs[1]!.id, vs[2]!.id]));
+    expect(toThin(vs, NOW, 100)).toEqual([]);
   });
 
   it('bands and cap together, in one call, never twice the same id', () => {

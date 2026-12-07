@@ -233,8 +233,10 @@ describe('thin', () => {
     const big = (await history.keep(P, PATH, scene('x'.repeat(200)), 'writing', 'Low water', T0))!;
     await history.markVersion(big.id, true);
     await history.keep(P, PATH, scene('newer'), 'writing', 'Low water', at(MIN));
-    await new History(db, { capBytes: 100 }).thin(P, at(2 * MIN));
-    expect((await history.listVersions(P, ITEM)).map((v) => v.id)).toEqual([big.id]);
+    const newer = (await history.newestVersion(P, ITEM))!;
+    expect(big.bytes).toBeGreaterThan(newer.bytes + 10);
+    expect(await new History(db, { capBytes: newer.bytes + 10 }).thin(P, at(2 * MIN))).toEqual({ removed: 0 });
+    expect((await history.listVersions(P, ITEM)).map((v) => v.id)).toEqual([newer.id, big.id]);
     expect(useHistoryNotice.getState().notice).toBe('cannot-keep');
   });
 
