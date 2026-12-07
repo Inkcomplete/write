@@ -9,10 +9,14 @@ import { SceneCard, type CardChange } from './Inspector';
 import { bookHref } from './router';
 import type { Label, SceneMeta } from '../project/types';
 
+/** Said in the card when its scene went while it was open (final review I3). */
+export const SCENE_GONE = 'This scene is not here any more.';
+
 export default function CardDialog({
   projectId,
   sceneId,
   meta,
+  gone = false,
   labels,
   script,
   onChange,
@@ -24,6 +28,8 @@ export default function CardDialog({
   sceneId: string;
   /** The scene's card as its draft holds it; null while the scene is being opened. */
   meta: SceneMeta | null;
+  /** The scene is not here any more (moved to the trash by a sync, or not found). */
+  gone?: boolean;
   labels: readonly Label[];
   /** A screenplay scene: its title is its first scene heading. */
   script: boolean;
@@ -37,15 +43,19 @@ export default function CardDialog({
     <Modal labelledBy={titleId} onClose={onClose} className="dialog card-dialog scroll-dialog" initialFocus="#card-title, #card-synopsis">
       <div className="dialog-head">
         <h2 id={titleId}>Scene card</h2>
-        <a href={bookHref(projectId, sceneId)} onClick={onOpenWrite}>
-          Open in Write
-        </a>
+        {!gone && (
+          <a href={bookHref(projectId, sceneId)} onClick={onOpenWrite}>
+            Open in Write
+          </a>
+        )}
         <button type="button" className="dialog-close" onClick={onClose}>
           Close
         </button>
       </div>
       <div className="dialog-body">
-        {meta ? (
+        {gone ? (
+          <p>{SCENE_GONE}</p>
+        ) : meta ? (
           <SceneCard projectId={projectId} meta={meta} labels={labels} onChange={onChange} onManageLabels={onManageLabels} script={script} />
         ) : (
           <p className="muted">Opening…</p>

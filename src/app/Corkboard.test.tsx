@@ -426,3 +426,42 @@ describe('Corkboard: the scene card in place (owner, step 7)', () => {
     expect(within(card).getByRole('button', { name: 'Add a note' })).toBeVisible();
   });
 });
+
+describe('Corkboard: the scene card is never stuck on “Opening…” (final review I3)', () => {
+  it('Back with the card open closes it; coming forward again shows the board, not the card', async () => {
+    const { a } = await twoChapters();
+    openApp(`#/p/${pid}/s/${a}`);
+    await findEditor();
+    act(() => void (location.hash = `#/p/${pid}/corkboard`));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Mud' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Scene card' }));
+    expect(await dialog.findByLabelText('Scene title')).toHaveValue('Mud');
+    // The browser's Back: the Write page again.
+    act(() => void (location.hash = `#/p/${pid}/s/${a}`));
+    await findEditor();
+    expect(screen.queryByRole('dialog', { name: 'Scene card' })).toBeNull();
+    // Forward: the corkboard, without the card.
+    act(() => void (location.hash = `#/p/${pid}/corkboard`));
+    expect(await screen.findByRole('button', { name: 'Mud' })).toBeVisible();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole('dialog', { name: 'Scene card' })).toBeNull();
+    expect(screen.queryByText('Opening…')).toBeNull();
+  });
+
+  it('a scene moved to the trash by a sync while its card is open: the card says so, and Close closes it', async () => {
+    const { b } = await twoChapters();
+    openApp(`#/p/${pid}/corkboard`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Mud' }));
+    const box = await screen.findByRole('dialog', { name: 'Scene card' });
+    expect(await within(box).findByLabelText('Scene title')).toHaveValue('Mud');
+    // What the sync does when another device trashed the open scene.
+    act(() => useProject.getState().closeScene(pid, b));
+    expect(await within(box).findByText('This scene is not here any more.')).toBeVisible();
+    expect(within(box).queryByText('Opening…')).toBeNull();
+    expect(within(box).queryByRole('link', { name: 'Open in Write' })).toBeNull();
+    await user.click(within(box).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Scene card' })).toBeNull();
+  });
+});

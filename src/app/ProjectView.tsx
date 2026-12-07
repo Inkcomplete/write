@@ -163,6 +163,10 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   const [confirmTrash, setConfirmTrash] = useState(false);
   // The scene whose card is open in place on the corkboard (owner, step 7), through the one scene draft.
   const [cardOf, setCardOf] = useState<string | null>(null);
+  // The card's scene, once asked to open; it is gone when the open scene is no longer it (moved to
+  // the trash by a sync, or not found): the card then says so instead of "Opening…" (final review I3).
+  const cardAsked = useRef<string | null>(null);
+  const [cardGone, setCardGone] = useState(false);
   const [managingLabels, setManagingLabels] = useState(false);
   const bibleMissing = useProject((s) => s.bibleMissing);
   // Said to screen readers when an entry is added or moved to the trash.
@@ -304,12 +308,30 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   };
   const openCard = (id: string) => {
     setCardOf(id);
+    setCardGone(false);
+    cardAsked.current = null;
     // The scene left open is saved first, as when the Write page opens another scene.
-    void flushPendingSave().then(() => useProject.getState().openScene(id));
+    void flushPendingSave().then(() => {
+      const opening = useProject.getState().openScene(id);
+      cardAsked.current = id;
+      return opening;
+    });
   };
+  useEffect(() => {
+    if (cardOf !== null && cardAsked.current === cardOf && openSceneId !== cardOf) setCardGone(true);
+  }, [cardOf, openSceneId]);
+  // Leaving the corkboard (Back, a link, another view) closes the card: it never comes back by itself.
+  useEffect(() => {
+    if (view === 'corkboard') return;
+    cardAsked.current = null;
+    setCardOf(null);
+    setCardGone(false);
+  }, [view]);
   const closeCard = (back = true) => {
     const id = cardOf;
+    cardAsked.current = null;
     setCardOf(null);
+    setCardGone(false);
     if (!back) return;
     void flushPendingSave().then(() => {
       if (useProject.getState().openSceneId === id) void useProject.getState().openScene(null);
@@ -415,6 +437,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
             projectId={projectId}
             sceneId={cardOf}
             meta={anyDraft?.meta.id === cardOf ? anyDraft.meta : null}
+            gone={cardGone}
             labels={labelsOf(manifest)}
             script={index.find((e) => e.id === cardOf)?.ext === 'fountain'}
             onChange={(meta) => changeCard(cardOf, meta)}
