@@ -216,6 +216,44 @@ export default function PostIt({
     back(opener.current);
   };
 
+  /**
+   * Runs an action that may take the post-it out of its list (Resolve, Reopen, Restore, Move to
+   * trash, Make it a loose note). Focus stays where it is while it is still on the page; else it
+   * goes to the same note drawn again elsewhere, the next post-it, the one before, the empty line,
+   * or the screen's `data-postit-fallback` control (final review I4). Never to the page itself.
+   */
+  const leaving = async (action: () => Promise<unknown>, said: string, focusPostIt = false): Promise<boolean> => {
+    const list = article.current?.closest('[data-postit-list]') ?? article.current?.parentElement ?? null;
+    const all = list ? [...list.querySelectorAll<HTMLElement>('article.postit')] : [];
+    const at = all.indexOf(article.current!);
+    const others = [all[at + 1], all[at - 1]].map((a) => a?.dataset.noteId).filter((x): x is string => !!x);
+    const scope = article.current?.closest('main, aside') ?? document.body;
+    const ok = await run(action, said);
+    if (!ok) return false;
+    // The list redraws after the store has the change, perhaps a moment later: look again for a while.
+    let tries = 0;
+    const settle = () => {
+      const active = document.activeElement;
+      const here = article.current;
+      if (here?.isConnected) {
+        if (focusPostIt ? !here.contains(active) : !active || active === document.body) here.focus();
+        if (tries++ < 10) setTimeout(settle, 20);
+        return;
+      }
+      const find = (id: string) => scope.querySelector<HTMLElement>(`article.postit[data-note-id="${id}"]`);
+      const target =
+        find(note.id) ??
+        others.map(find).find((a): a is HTMLElement => !!a) ??
+        (list?.isConnected ? list.querySelector<HTMLElement>('[data-postit-empty]') : null) ??
+        scope.querySelector<HTMLElement>('[data-postit-empty]') ??
+        scope.querySelector<HTMLElement>('[data-postit-fallback]');
+      if (!target && tries++ < 10) return void setTimeout(settle, 20);
+      target?.focus();
+    };
+    setTimeout(settle);
+    return true;
+  };
+
   const trash = async ({ replyId, button }: Asking) => {
     setAsking(null);
     if (replyId) {
@@ -223,17 +261,7 @@ export default function PostIt({
       else back(button);
       return;
     }
-    // Where focus goes once the post-it leaves its list: the next one, else the one before, else the empty line.
-    const list = article.current?.closest('[data-postit-list]') ?? article.current?.parentElement ?? null;
-    const all = list ? [...list.querySelectorAll<HTMLElement>('article.postit')] : [];
-    const at = all.indexOf(article.current!);
-    const next = (all[at + 1] ?? all[at - 1])?.dataset.noteId;
-    if (!(await run(() => store().setTrashed(note.id, true), 'Note moved to the trash.'))) return back(button);
-    setTimeout(() => {
-      if (article.current?.isConnected) return article.current.focus();
-      const sibling = next ? [...(list?.querySelectorAll<HTMLElement>('article.postit') ?? [])].find((a) => a.dataset.noteId === next) : undefined;
-      (sibling ?? list?.querySelector<HTMLElement>('[data-postit-empty]'))?.focus();
-    });
+    if (!(await leaving(() => store().setTrashed(note.id, true), 'Note moved to the trash.', true))) back(button);
   };
 
   const replies = note.replies.filter((r) => !r.trashed).length;
@@ -394,7 +422,7 @@ export default function PostIt({
             <button
               type="button"
               aria-label={`Make it a loose note: ${about}`}
-              onClick={() => void run(() => store().attach(note.id, null, ''), 'Note attached.')}
+              onClick={() => void leaving(() => store().attach(note.id, null, ''), 'Note attached.')}
             >
               Make it a loose note
             </button>
@@ -408,7 +436,7 @@ export default function PostIt({
             <button
               type="button"
               aria-label={`${resolved ? 'Reopen' : 'Resolve'}: ${about}`}
-              onClick={() => void run(() => store().setResolved(note.id, !resolved), resolved ? 'Note reopened.' : 'Note resolved.')}
+              onClick={() => void leaving(() => store().setResolved(note.id, !resolved), resolved ? 'Note reopened.' : 'Note resolved.')}
             >
               {resolved ? 'Reopen' : 'Resolve'}
             </button>
@@ -447,7 +475,7 @@ export default function PostIt({
             <button
               type="button"
               aria-label={`Restore: ${about}`}
-              onClick={() => void run(() => store().setTrashed(note.id, false), 'Note restored.')}
+              onClick={() => void leaving(() => store().setTrashed(note.id, false), 'Note restored.')}
             >
               Restore
             </button>

@@ -197,7 +197,7 @@ export default function ProcrastinoteView() {
         </p>
       )}
       <div className="procrastinote-tools">
-        <button ref={addButton} type="button" className="btn-primary" aria-expanded={adding} onClick={() => setAdding(true)}>
+        <button ref={addButton} type="button" className="btn-primary" aria-expanded={adding} onClick={() => setAdding(true)} data-postit-fallback>
           Add a loose note
         </button>
         <label className="procrastinote-filter">
@@ -246,13 +246,13 @@ export default function ProcrastinoteView() {
       )}
 
       {empty && !adding && (
-        <div className="procrastinote-empty">
+        <div className="procrastinote-empty" data-postit-empty tabIndex={-1}>
           <p className="dry-line">Nothing to procrastinate on yet.</p>
           <p>Add a loose note here, or select some words in a scene and choose Add a note.</p>
         </div>
       )}
       {!empty && !listed && !adding && (
-        <div className="procrastinote-empty">
+        <div className="procrastinote-empty" data-postit-empty tabIndex={-1}>
           <p>No notes match.</p>
           <button type="button" onClick={() => (location.hash = notesHref(projectId))}>
             Show all notes

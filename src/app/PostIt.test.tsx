@@ -566,3 +566,35 @@ describe('PostIt: a failed write (final review I3)', () => {
     expect(screen.getByRole('article')).toHaveTextContent(FAILED);
   });
 });
+
+describe('PostIt: focus after Resolve (final review I4)', () => {
+  it('in a list of open notes, Resolve goes to the next post-it, and the last to the empty line', async () => {
+    const a = await addNote({ text: 'First' });
+    const b = await addNote({ text: 'Second' });
+    function OpenOnly() {
+      const notes = useNotes((x) => x.notes).filter((x) => x.status === 'open' && !x.trashed);
+      const [open, setOpen] = useState<string | null>(a.id);
+      return (
+        <div data-postit-list>
+          {notes.map((note) => (
+            <PostIt key={note.id} context="margin" note={note} open={open === note.id} onOpen={(o) => setOpen(o ? note.id : null)} />
+          ))}
+          {notes.length === 0 && (
+            <p data-postit-empty tabIndex={-1}>
+              No notes on this scene.
+            </p>
+          )}
+        </div>
+      );
+    }
+    render(<OpenOnly />);
+    const user = (await import('@testing-library/user-event')).default.setup();
+    const articles = screen.getAllByRole('article');
+    await user.click(within(articles[0]!).getByRole('button', { name: /^Resolve:/ }));
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1));
+    await waitFor(() => expect(screen.getByRole('article')).toHaveFocus());
+    expect(screen.getByRole('article')).toHaveAttribute('data-note-id', b.id);
+    await user.click(within(screen.getByRole('article')).getByRole('button', { name: /^Resolve:/ }));
+    await waitFor(() => expect(screen.getByText('No notes on this scene.')).toHaveFocus());
+  });
+});

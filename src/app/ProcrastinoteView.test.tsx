@@ -311,3 +311,45 @@ describe('what the page does', () => {
     expect(names).toEqual(['Reply', 'Resolve', 'Edit', 'Colour', 'Attach to…', 'Move to trash', 'Go to']);
   });
 });
+
+describe('focus after a note leaves the list (final review I4)', () => {
+  it('Resolve under Show: Open goes to the next post-it; the last one to the empty block', async () => {
+    await noteOn('a1', null, 'First loose');
+    await noteOn('b2', null, 'Second loose');
+    await openNotes();
+    const user = userEvent.setup();
+    const articles = await screen.findAllByRole('article', { name: /^Loose note/ });
+    expect(articles).toHaveLength(2);
+    await user.click(articles[0]!);
+    await user.click(within(articles[0]!).getByRole('button', { name: /^Resolve:/ }));
+    await waitFor(() => expect(screen.getAllByRole('article', { name: /^Loose note/ })).toHaveLength(1));
+    const left = screen.getByRole('article', { name: /^Loose note/ });
+    await waitFor(() => expect(left).toHaveFocus());
+    await user.click(within(left).getByRole('button', { name: /^Resolve:/ }));
+    await waitFor(() => expect(screen.queryAllByRole('article', { name: /^Loose note/ })).toHaveLength(0));
+    // The note page is still listed, so there is no empty block: focus goes to Add a loose note.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add a loose note' })).toHaveFocus());
+  });
+
+  it('Move to trash on the only listed note leaves focus on the empty block, not the page', async () => {
+    await noteOn('a1', null, 'Only loose');
+    await openNotes();
+    const user = userEvent.setup();
+    const article = await screen.findByRole('article', { name: /^Loose note/ });
+    await user.click(article);
+    await user.click(within(article).getByRole('button', { name: /^Move to trash:/ }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Move to trash' }));
+    await waitFor(() => expect(screen.queryAllByRole('article', { name: /^Loose note/ })).toHaveLength(0));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add a loose note' })).toHaveFocus());
+  });
+
+  it('with nothing else listed, the last note resolved leaves focus on No notes match', async () => {
+    await noteOn('a1', null, 'Only loose');
+    await openNotes({ on: 'loose' });
+    const user = userEvent.setup();
+    const article = await screen.findByRole('article', { name: /^Loose note/ });
+    await user.click(article);
+    await user.click(within(article).getByRole('button', { name: /^Resolve:/ }));
+    await waitFor(() => expect(screen.getByText('No notes match.').closest('[data-postit-empty]')).toHaveFocus());
+  });
+});
