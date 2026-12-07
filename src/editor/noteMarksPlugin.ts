@@ -265,10 +265,15 @@ function mapTracked(tr: Transaction, tracked: Tracked[]): Tracked[] {
 }
 
 /** The notes whose words cover `pos` (inclusive at both ends), the shortest passage first. */
-function notesAt(state: EditorState, pos: number): string[] {
+/**
+ * The notes at `pos`, or over `pos`..`end` when words are selected: a caret or click just after the
+ * last noted word is not in the note (6a M4); words selected up to it are.
+ */
+function notesAt(state: EditorState, pos: number, end = pos): string[] {
   const tracked = noteMarksKey.getState(state)?.tracked ?? [];
+  const inside = (r: { from: number; to: number }) => (end > pos ? pos < r.to && r.from < end : r.from <= pos && pos < r.to);
   return tracked
-    .filter((t) => t.range && t.range.from <= pos && pos <= t.range.to)
+    .filter((t) => t.range && inside(t.range))
     .sort((a, b) => a.range!.to - a.range!.from - (b.range!.to - b.range!.from))
     .map((t) => t.id);
 }
@@ -398,7 +403,8 @@ class NoteMarksView {
   /** The caret entered or left a noted passage; never during a composition (I4). */
   private activateAtCaret(): void {
     if (this.view.composing) return;
-    const caret = notesAt(this.view.state, this.view.state.selection.head)[0] ?? null;
+    const { from, to } = this.view.state.selection;
+    const caret = notesAt(this.view.state, from, to)[0] ?? null;
     if (caret !== this.lastCaretNote) {
       this.lastCaretNote = caret;
       this.opts.onActivate(caret);
@@ -488,7 +494,7 @@ function noteMarksPlugin(opts: NoteMarksOptions): Plugin<MarksState> {
           return true;
         }
         if (chord(e, 'KeyN')) {
-          opts.onJump(notesAt(view.state, view.state.selection.head)[0] ?? null);
+          opts.onJump(notesAt(view.state, view.state.selection.from, view.state.selection.to)[0] ?? null);
           return true;
         }
         return false;

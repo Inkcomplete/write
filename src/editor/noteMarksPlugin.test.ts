@@ -691,6 +691,23 @@ describe('keys and clicks', () => {
   });
 });
 
+describe('the edge just after a passage (6a M4)', () => {
+  it('a caret or a click just after the last noted word is not in the note; words selected up to it are', () => {
+    const m = mount(BODY, [noteOn('a', BODY, 'black water')]);
+    const end = posOf(m.editor, 'black water', 'black water'.length);
+    m.editor.commands.setTextSelection(posOf(m.editor, 'black water', 2));
+    expect(m.opts.onActivate).toHaveBeenLastCalledWith('a');
+    m.editor.commands.setTextSelection(end);
+    expect(m.opts.onActivate).toHaveBeenLastCalledWith(null);
+    const before = vi.mocked(m.opts.onActivate).mock.calls.length;
+    m.editor.view.someProp('handleClick', (f) => f(m.editor.view, end, new MouseEvent('click')));
+    expect(vi.mocked(m.opts.onActivate).mock.calls.length).toBe(before);
+    // The words selected (Go to text does this): the note stays the active one.
+    m.editor.commands.setTextSelection({ from: posOf(m.editor, 'black water'), to: end });
+    expect(m.opts.onActivate).toHaveBeenLastCalledWith('a');
+  });
+});
+
 describe('property: random edits with notes present', () => {
   const WORDS = ['the', 'lamp', 'wind', 'pane', 'cold', 'black', 'water', 'Mara', '“dark”', 'oil', 'é'];
 
