@@ -1604,3 +1604,15 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
 .theme-options label { display: inline-flex; flex: none; align-items: center; gap: 6px; min-height: 36px; white-space: nowrap; cursor: pointer; }
 .theme-options input { flex: none; width: auto; min-height: 0; margin: 0; accent-color: var(--accent); }
 .theme-choice .help { margin: 0; font-size: var(--text-sm); }
+
+/* About the beats: an “i” in a ring beside the Beat template chooser, and its dialog. */
+.beats-help { display: inline-flex; align-items: center; justify-content: center; width: 36px; min-height: 36px; padding: 0; border-radius: 50%; border-color: transparent; background: none; color: var(--fg-soft); }
+.beats-help:hover { color: var(--accent-strong); background: var(--hover); }
+.beats-dialog { max-width: 620px; max-height: calc(100dvh - 32px); overflow-y: auto; }
+.beats-choice { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+.beats-choice button { min-height: 36px; padding: 0 12px; font-size: var(--text-sm); }
+.beats-choice button[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); color: var(--fg); font-weight: 600; }
+.beats-origin { margin: 0 0 12px; color: var(--fg-soft); }
+.beats-list { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.beats-list dt { font-weight: 600; }
+.beats-list dd { margin: 2px 0 0; }
