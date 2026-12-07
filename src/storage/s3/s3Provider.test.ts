@@ -76,6 +76,8 @@ for (const conditionalDelete of [true, false]) {
         deleteProject: async (ref) => {
           for (const key of [...fake.objects.keys()]) if (key.startsWith(`inkcomplete/${ref.id}/`)) fake.objects.delete(key);
         },
+        putRaw: async (ref, path, bytes) =>
+          void fake.objects.set(`inkcomplete/${ref.id}/${path}`, { body: bytes.slice(), etag: `"raw-${crypto.randomUUID()}"`, modified: new Date().toISOString() }),
       };
     },
     { appData: true, contentRevisions: true },

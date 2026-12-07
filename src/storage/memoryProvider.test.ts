@@ -9,6 +9,8 @@ providerContract('MemoryProvider', async () => {
     a: new MemoryProvider(backing),
     b: new MemoryProvider(backing),
     deleteProject: async (ref) => void backing.delete(ref.id),
+    putRaw: async (ref, path, bytes) =>
+      void backing.get(ref.id)!.files.set(path, { text: '', bytes: bytes.slice(), revision: crypto.randomUUID(), modified: new Date().toISOString() }),
   };
 }, { appData: true });
 

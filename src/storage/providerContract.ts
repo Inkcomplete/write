@@ -60,6 +60,11 @@ export interface ProviderPair {
   b: StorageProvider;
   /** Test-only: make the project vanish from the backing storage. */
   deleteProject(ref: ProjectRef): Promise<void>;
+  /**
+   * Test-only: put a file straight into the backing storage at a book path (folders made as
+   * needed), as another tool or the writer by hand would. Needed by the picture cases.
+   */
+  putRaw?(ref: ProjectRef, path: string, bytes: Uint8Array): Promise<void>;
 }
 
 /**
@@ -77,11 +82,11 @@ export function providerContract(
 ): void {
   describe(`${name} storage provider contract`, () => {
     async function fresh() {
-      const { a, b, deleteProject } = await make();
+      const { a, b, deleteProject, putRaw } = await make();
       await a.connect();
       await b.connect();
       const project = await a.createProject('My Book');
-      return { a, b, project, deleteProject };
+      return { a, b, project, deleteProject, putRaw };
     }
 
     it('creates and lists projects', async () => {
@@ -395,6 +400,16 @@ export function providerContract(
           await b.remove(project, JPG, second.revision);
           expect(await a.list(project)).toEqual([]);
           await expect(a.remove(project, PNG, 'anything')).resolves.toBeUndefined();
+        });
+
+        it('a file in images/ or trash/ whose name is off the picture id grammar is neither listed nor read, and stays there', async () => {
+          const { a, b, project, putRaw } = await fresh();
+          expect(putRaw, 'the pair needs putRaw for the picture cases').toBeDefined();
+          const strays = ['images/IMG_2041.jpg', 'images/ABCDEFGHIJKL.jpg', 'images/abcdefghijk.png', 'trash/holiday.png', 'trash/a.b.jpg'];
+          for (const path of strays) await putRaw!(project, path, pictureBytes(64));
+          await a.writeBytes(project, JPG, everyByte(), 'image/jpeg', null);
+          expect((await b.list(project)).map((f) => f.path)).toEqual([JPG]);
+          for (const path of strays) await expectRefusedPlainly(b.readBytes(project, path));
         });
 
         it('a missing picture is FileMissingError; a missing book is RemoteGoneError', async () => {

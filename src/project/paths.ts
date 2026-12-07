@@ -36,7 +36,8 @@ export const SYNCED_FOLDERS: readonly string[] = [...BOOK_FOLDERS, NOTE_FOLDER, 
 const PATH_RE = /^(manuscript|bible|trash)\/([^/]+)\.(md|fountain)$/;
 const NOTE_RE = /^notes\/([^/.~#][^/]*)\.md$/;
 const EXT_RE = /\.(md|fountain)$/;
-const PICTURE_RE = /^(images|trash)\/[^/.~#][^/]*\.(jpg|png)$/;
+/** The binding grammar (constraints.md, F7): `<id>` is exactly 12 characters a-z or 0-9; `<ext>` is jpg or png. */
+const PICTURE_RE = /^(images|trash)\/[a-z0-9]{12}\.(jpg|png)$/;
 
 /** The extension of the scenes a new file of this kind of book gets. */
 export function sceneExt(kind: ProjectKind): SceneExt {
@@ -131,7 +132,7 @@ export function pictureTrashPath(id: string, ext: PictureExt): string {
   return `trash/${id}.${ext}`;
 }
 
-/** The extension of a picture file (images/ or trash/, not a hidden, backup or lock file, not in a sub-folder), or null. */
+/** The extension of a picture file (images/ or trash/, a 12-character a-z0-9 id, not in a sub-folder), or null; any other name there (IMG_2041.jpg, a hidden or backup file) is not a picture. */
 export function pictureExtOf(path: string): PictureExt | null {
   return (PICTURE_RE.exec(path)?.[2] as PictureExt | undefined) ?? null;
 }

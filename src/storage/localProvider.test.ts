@@ -41,6 +41,7 @@ providerContract('local', async () => {
     a: make(),
     b: make(),
     deleteProject: async (ref) => root.removeEntry(ref.id, { recursive: true }),
+    putRaw: async (ref, path, bytes) => (await root.getDirectoryHandle(ref.id)).put(path, bytes),
   };
 });
 

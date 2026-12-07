@@ -149,13 +149,28 @@ describe('paths', () => {
     expect(picturePath('k3v9q2m8x1ab', 'jpg')).toBe('images/k3v9q2m8x1ab.jpg');
     expect(picturePath('k3v9q2m8x1ab', 'png')).toBe('images/k3v9q2m8x1ab.png');
     expect(pictureTrashPath('k3v9q2m8x1ab', 'jpg')).toBe('trash/k3v9q2m8x1ab.jpg');
-    for (const path of ['images/k3v9q2m8x1ab.jpg', 'images/a.png', 'trash/k3v9q2m8x1ab.png', 'trash/a.b.jpg']) {
+    // The binding grammar (constraints.md, F7): an id of exactly 12 characters a-z or 0-9, then .jpg or .png.
+    for (const path of ['images/k3v9q2m8x1ab.jpg', 'images/000000000000.png', 'trash/k3v9q2m8x1ab.png', 'trash/zzzzzzzzzzzz.jpg']) {
       expect(isPicturePath(path), path).toBe(true);
     }
-    expect(pictureExtOf('images/a.jpg')).toBe('jpg');
-    expect(pictureExtOf('trash/a.png')).toBe('png');
+    expect(pictureExtOf('images/k3v9q2m8x1ab.jpg')).toBe('jpg');
+    expect(pictureExtOf('trash/k3v9q2m8x1ab.png')).toBe('png');
     for (const junk of [
       '',
+      'images/a.png',
+      'trash/a.b.jpg',
+      'images/IMG_2041.jpg',
+      'images/Cover.jpg',
+      'images/a b.jpg',
+      'trash/holiday.png',
+      'images/ABCDEFGHIJKL.jpg',
+      'images/k3v9q2m8x1aB.jpg',
+      'images/abcdefghijk.jpg',
+      'images/abcdefghijklm.jpg',
+      'images/k3v9q2m8x1é.jpg',
+      'images/k3v9q2m8x1a-.png',
+      'images/k3v9q2m8x1ab.JPG',
+      'images/k3v9q2m8x1ab.jpg.jpg',
       'images/',
       'images/.jpg',
       'images/.a.jpg',
@@ -183,7 +198,7 @@ describe('paths', () => {
   });
 
   it('F7: no picture path is a scene, entry, note or trash text file', () => {
-    for (const path of ['images/a.jpg', 'trash/a.png']) {
+    for (const path of ['images/k3v9q2m8x1ab.jpg', 'trash/k3v9q2m8x1ab.png']) {
       expect(parsePath(path), path).toBeNull();
       expect(splitBookPath(path), path).toBeNull();
       expect(isNotePath(path), path).toBe(false);
@@ -195,14 +210,14 @@ describe('paths', () => {
   it('F7: syncedFileKind tells a provider what a path is, for a given folder list', () => {
     const text = ['project.json', 'manuscript/a.md', 'manuscript/a.fountain', 'bible/a.md', 'trash/a.md', 'trash/a.fountain', 'notes/a.md'];
     for (const path of text) expect(syncedFileKind(path), path).toBe('text');
-    for (const path of ['images/a.jpg', 'images/a.png', 'trash/a.jpg', 'trash/a.png']) expect(syncedFileKind(path), path).toBe('picture');
-    // Nothing else: text in images/, pictures elsewhere, unknown folders and names, deeper paths.
-    for (const path of ['images/a.md', 'images/a.fountain', 'manuscript/a.jpg', 'notes/a.png', 'bible/a.jpg', 'images/a.webp', 'images/.DS_Store', 'images/a/b.jpg', 'drafts/a.md', 'a.md', 'a.jpg', '']) {
+    for (const path of ['images/k3v9q2m8x1ab.jpg', 'images/k3v9q2m8x1ab.png', 'trash/k3v9q2m8x1ab.jpg', 'trash/k3v9q2m8x1ab.png']) expect(syncedFileKind(path), path).toBe('picture');
+    // Nothing else: text in images/, pictures elsewhere, names off the id grammar, unknown folders and names, deeper paths.
+    for (const path of ['images/a.jpg', 'images/IMG_2041.jpg', 'trash/a.png', 'images/a.md', 'images/a.fountain', 'manuscript/a.jpg', 'notes/a.png', 'bible/a.jpg', 'images/a.webp', 'images/.DS_Store', 'images/a/b.jpg', 'drafts/a.md', 'a.md', 'a.jpg', '']) {
       expect(syncedFileKind(path), path).toBeNull();
     }
     // An older build's folder list (no images/): no picture anywhere, not even in trash/.
     const old = ['manuscript', 'bible', 'trash', 'notes'];
-    for (const path of ['images/a.jpg', 'trash/a.jpg', 'trash/a.png']) expect(syncedFileKind(path, old), path).toBeNull();
+    for (const path of ['images/k3v9q2m8x1ab.jpg', 'trash/k3v9q2m8x1ab.jpg', 'trash/k3v9q2m8x1ab.png']) expect(syncedFileKind(path, old), path).toBeNull();
     for (const path of text) expect(syncedFileKind(path, old), path).toBe('text');
     expect(syncedFileKind('notes/a.md', ['manuscript', 'bible', 'trash'])).toBeNull();
   });

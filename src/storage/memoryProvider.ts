@@ -1,4 +1,5 @@
 import type { ProviderId } from '../store/projectStore';
+import { isPicturePath } from '../project/paths';
 import {
   checkAppFileName,
   checkPicturePath,
@@ -140,9 +141,10 @@ export class MemoryProvider implements StorageProvider {
     return { id, title };
   }
 
+  /** Every file but one with bytes at a path that is not a picture's (a stray file put there by hand is not listed, as on real storage). */
   async list(project: ProjectRef): Promise<RemoteFile[]> {
     this.gate();
-    return [...this.project(project).files].map(([path, f]) => ({
+    return [...this.project(project).files].filter(([path, f]) => !f.bytes || isPicturePath(path)).map(([path, f]) => ({
       path,
       revision: f.revision,
       modified: f.modified,
