@@ -4,6 +4,7 @@ import {
   isPictureLine,
   parsePictureLine,
   pictureLinesIn,
+  pictureExtOfBytes,
   pictureTextForClaude,
   usesPicture,
   writePictureLine,
@@ -147,5 +148,15 @@ describe('picture lines in a text', () => {
     );
     expect(pictureTextForClaude(`![a \\* b](images/${ID}.jpg "secret caption")`)).toBe('[picture: a * b]');
     expect(pictureTextForClaude('Plain text\n\nstays.')).toBe('Plain text\n\nstays.');
+  });
+});
+
+describe('what bytes are', () => {
+  it('tells JPEG and PNG by their first bytes, and nothing else', () => {
+    expect(pictureExtOfBytes(new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0]))).toBe('jpg');
+    expect(pictureExtOfBytes(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]))).toBe('png');
+    for (const b of [[], [0xff, 0xd8], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a], [0x52, 0x49, 0x46, 0x46], [0x47, 0x49, 0x46, 0x38]]) {
+      expect(pictureExtOfBytes(new Uint8Array(b))).toBeNull();
+    }
   });
 });

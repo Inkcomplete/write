@@ -38,6 +38,8 @@ const NOTE_RE = /^notes\/([^/.~#][^/]*)\.md$/;
 const EXT_RE = /\.(md|fountain)$/;
 /** The binding grammar (constraints.md, F7): `<id>` is exactly 12 characters a-z or 0-9; `<ext>` is jpg or png. */
 const PICTURE_RE = /^(images|trash)\/[a-z0-9]{12}\.(jpg|png)$/;
+/** A picture's path in images/ as a regular expression source, capturing its id and extension (for the picture line, src/project/pictures.ts). */
+export const IMAGES_PATH_PATTERN = `${PICTURE_FOLDER}/([a-z0-9]{12})\\.(jpg|png)`;
 
 /** The extension of the scenes a new file of this kind of book gets. */
 export function sceneExt(kind: ProjectKind): SceneExt {

@@ -8,7 +8,7 @@
 // as an ordinary paragraph and writes it back byte for byte. Anything else (a remote URL, another
 // path, a picture inside a sentence, another extension) is literal text and never loaded.
 import { isAppId } from './ids';
-import type { PictureExt } from './paths';
+import { IMAGES_PATH_PATTERN, PICTURE_FOLDER, picturePath, type PictureExt } from './paths';
 
 export interface PictureLine {
   /** As the reader sees it (escapes removed); one line, trimmed. */
@@ -19,7 +19,7 @@ export interface PictureLine {
   caption?: string;
 }
 
-const LINE_RE = /^!\[(.*)\]\(images\/([a-z0-9]{12})\.(jpg|png)(?: "(.*)")?\)$/;
+const LINE_RE = new RegExp(`^!\\[(.*)\\]\\(${IMAGES_PATH_PATTERN}(?: "(.*)")?\\)$`);
 const BLANK = /^[ \t]*$/;
 /** The editor's escapes (markdown.ts): a backslash before any ASCII punctuation. */
 const UNESCAPE_RE = /\\([!-/:-@[-`{-~])/g;
@@ -46,13 +46,13 @@ export function isPictureLine(line: string): boolean {
 export function writePictureLine(p: PictureLine): string {
   if (!isAppId(p.id) || (p.ext !== 'jpg' && p.ext !== 'png')) throw new Error(`Not a picture: ${p.id}.${String(p.ext)}`);
   const description = escape(pictureText(p.description));
-  const caption = pictureText(p.caption ?? '').replaceAll('](images/', '] (images/');
-  return `![${description}](images/${p.id}.${p.ext}${caption ? ` "${escape(caption)}"` : ''})`;
+  const caption = pictureText(p.caption ?? '').replaceAll(`](${PICTURE_FOLDER}/`, `] (${PICTURE_FOLDER}/`);
+  return `![${description}](${picturePath(p.id, p.ext)}${caption ? ` "${escape(caption)}"` : ''})`;
 }
 
-/** A description or caption as stored: one line (any line break or tab is a space), trimmed. */
+/** A description or caption as stored: one line (a line break, with the spaces around it, and a tab are each one space), trimmed. */
 export function pictureText(text: string): string {
-  return text.replace(/[\r\n\t]+/g, ' ').trim();
+  return text.replace(/[ \t]*[\r\n]+[ \t]*/g, ' ').replace(/\t/g, ' ').trim();
 }
 
 /** Every picture line of a Markdown text that is alone in its paragraph, in order. */
@@ -97,4 +97,12 @@ function escape(text: string): string {
 
 function unescape(text: string): string {
   return text.replace(UNESCAPE_RE, '$1');
+}
+
+/** The stored format the bytes are, by their first bytes: JPEG (FF D8 FF) or PNG (its 8-byte signature); null for anything else. */
+export function pictureExtOfBytes(bytes: Uint8Array): PictureExt | null {
+  const starts = (head: number[]) => bytes.length >= head.length && head.every((b, i) => bytes[i] === b);
+  if (starts([0xff, 0xd8, 0xff])) return 'jpg';
+  if (starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'png';
+  return null;
 }
