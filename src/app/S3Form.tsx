@@ -13,11 +13,12 @@ import { useId, useRef, useState, type RefObject } from 'react';
 import Modal from './Modal';
 import { SecretField } from './UnlockDialog';
 import { passphraseProblem } from './ApiKeySection';
-import { S3_TEXT, createS3Client, explainConnectFailure, normaliseEndpoint, probeRefusal, type S3Config } from '../storage/s3/s3Client';
+import { S3Error, S3_TEXT, createS3Client, explainConnectFailure, normaliseEndpoint, probeRefusal, type S3Config } from '../storage/s3/s3Client';
 import {
   NoStorageKeysError,
   StorageKeysChangedError,
   getStorageKeysView,
+  removeStorageKeys,
   saveStorageKeys,
   unlockStorageKeys,
   type S3Connection,
@@ -143,7 +144,9 @@ export function checkS3Fields(
  * Checks the storage with the probe and, only when it passes, saves the connection and the keys
  * (encrypted under `passphrase`) on this device. Resolves to the sentence that says why the
  * storage was refused, or null when it is connected. Throws what the probe throws.
- * `stillWanted` is asked before saving: a dialog closed meanwhile saves nothing.
+ * `stillWanted` is asked before saving and again once the keys are encrypted and after they are
+ * written: a dialog closed at any point meanwhile keeps nothing (review I1), and the result is as if
+ * Connect had never been pressed.
  */
 export async function connectS3(
   config: S3Config,
@@ -158,7 +161,13 @@ export async function connectS3(
   if (opts.stillWanted && !opts.stillWanted()) return { refused: '' };
   opts.onChecked?.();
   const connection: S3Connection = { ...config, endpoint: normaliseEndpoint(config.endpoint), conditionalDelete: result.conditionalDelete };
-  await saveStorageKeys(connection, keys, passphrase);
+  const saved = await saveStorageKeys(connection, keys, passphrase, { stillWanted: opts.stillWanted });
+  if (!saved) return { refused: '' };
+  if (opts.stillWanted && !opts.stillWanted()) {
+    // Closed between the write and now: take the record away again (the form opens only when no keys are saved here).
+    await removeStorageKeys();
+    return { refused: '' };
+  }
   return { connection };
 }
 
@@ -305,6 +314,9 @@ export function S3ConnectDialog({ onConnected, onCancel }: { onConnected(bucket:
       if (!open.current) return;
       console.error('Could not connect the storage.', (err as Error)?.name);
       setBusy(null);
+      // Keys the storage refused are typed again from scratch; after other refusals (address, CORS,
+      // region, clock) they stay, so the writer need not retype them (ruling, review M4).
+      if (err instanceof S3Error && err.message === S3_TEXT.keysRefused) clearSecrets();
       fail(saving ? S3_FORM_TEXT.saveFailed : explainConnectFailure(err, navigator.onLine), null);
     }
   };

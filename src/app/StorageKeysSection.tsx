@@ -26,6 +26,7 @@ export default function StorageKeysSection() {
   const status = useRef<HTMLParagraphElement>(null);
   const removeButton = useRef<HTMLButtonElement>(null);
   const unlockButton = useRef<HTMLButtonElement>(null);
+  const noticeLine = useRef<HTMLParagraphElement>(null);
   const line = storageKeysLine(view);
   if (!line && !notice) return null;
 
@@ -66,7 +67,7 @@ export default function StorageKeysSection() {
         </>
       )}
       {notice && (
-        <p role={notice.error ? 'alert' : 'status'} className={notice.error ? 'error' : 'storage-note'}>
+        <p ref={noticeLine} tabIndex={-1} role={notice.error ? 'alert' : 'status'} className={notice.error ? 'error' : 'storage-note'}>
           {notice.text}
         </p>
       )}
@@ -89,7 +90,8 @@ export default function StorageKeysSection() {
           confirmLabel="Remove these keys"
           onConfirm={() => {
             setRemoving(false);
-            void run(removeStorageKeys, STORAGE_KEYS_TEXT.removed);
+            // The block's buttons go with the keys: focus moves to the sentence that says what happened (review M7).
+            void run(removeStorageKeys, STORAGE_KEYS_TEXT.removed).then(() => setTimeout(() => noticeLine.current?.focus()));
           }}
           onCancel={() => {
             setRemoving(false);

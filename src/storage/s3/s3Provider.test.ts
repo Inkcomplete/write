@@ -286,6 +286,23 @@ describe('S3Provider', () => {
       await expect(provider.list(project)).rejects.toBeInstanceOf(S3Error);
     });
 
+    it('the unreadable-listing count starts afresh when the connection changes (review M10)', async () => {
+      const { fake, make, project, state } = await connected();
+      const provider = make({
+        fetch: async (input, init) => {
+          const answer = await fake.fetch(input, init);
+          if (!String(input).includes('list-type=2')) return answer;
+          return new Response('<?xml version="1.0"?><ListBucketResult><KeyCount>5</KeyCount>', { status: 200 });
+        },
+      });
+      await expect(provider.list(project)).rejects.toBeInstanceOf(OfflineError);
+      await expect(provider.list(project)).rejects.toBeInstanceOf(OfflineError);
+      state.connection = { ...state.connection!, region: 'fake-region-2' };
+      await expect(provider.list(project)).rejects.toBeInstanceOf(OfflineError);
+      await expect(provider.list(project)).rejects.toBeInstanceOf(OfflineError);
+      await expect(provider.list(project)).rejects.toBeInstanceOf(S3Error);
+    });
+
     it('keys that need encoding: a folder in the bucket with spaces, a plus and non-ASCII letters', async () => {
       const prefix = 'My books+ é/2026 drafts';
       const { fake, provider, project } = await connected({ pageSize: 2 }, { prefix });
@@ -358,15 +375,20 @@ describe('S3Provider', () => {
   it('a book linked to another bucket, endpoint or folder says so and makes no request', async () => {
     const { fake, provider, project } = await connected();
     const before = fake.requests.length;
-    for (const other of [{ bucket: 'old-bucket' }, { endpoint: 'https://s3.example.org' }, { prefix: 'books' }]) {
+    const cases: [Partial<S3BookRef>, string][] = [
+      [{ bucket: 'old-bucket' }, 'This book is kept in another bucket (old-bucket). Connect that storage again, or stop syncing. Your copy on this device is safe.'],
+      // Same bucket name, so the bucket alone would name the connected one (review M9): the folder, or the address, is named too.
+      [{ prefix: 'books' }, `This book is kept in another folder (${project.bucket} / books). Connect that storage again, or stop syncing. Your copy on this device is safe.`],
+      [{ prefix: '' }, `This book is kept in another folder (${project.bucket} / the bucket’s top level). Connect that storage again, or stop syncing. Your copy on this device is safe.`],
+      [{ endpoint: 'https://s3.example.org' }, `This book is kept in another storage (s3.example.org / ${project.bucket}). Connect that storage again, or stop syncing. Your copy on this device is safe.`],
+    ];
+    for (const [other, sentence] of cases) {
       const ref = { ...project, ...other };
       for (const call of [() => provider.list(ref), () => provider.read(ref, 'project.json'), () => provider.write(ref, 'project.json', 'x', null), () => provider.remove(ref, 'project.json', 'r')]) {
         const error = await call().catch((e: unknown) => e);
         expect(error).toBeInstanceOf(OtherBucketError);
         expect(error).toBeInstanceOf(S3Error);
-        expect((error as Error).message).toBe(
-          `This book is kept in another bucket (${ref.bucket}). Connect that storage again, or stop syncing. Your copy on this device is safe.`,
-        );
+        expect((error as Error).message).toBe(sentence);
       }
     }
     expect(fake.requests.length).toBe(before);

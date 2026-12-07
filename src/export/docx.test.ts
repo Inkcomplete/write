@@ -333,3 +333,10 @@ describe('round trip: importing the exported file', () => {
     expect(escapeInline('*')).toBe('\\*');
   });
 });
+
+describe('language (review M12)', () => {
+  it('sets no language: a book has none, so the reader’s own Word default applies (no red squiggles on a book in another language)', () => {
+    const bytes = buildDocx([{ kind: 'title', title: 'T' }, { kind: 'para', first: true, runs: [{ text: 'Hej.' }] }], { paper: 'a4', title: 'T' });
+    for (const name of Object.keys(unzip(bytes))) expect(part(bytes, name), name).not.toMatch(/w:lang\b|xml:lang|<dc:language/);
+  });
+});

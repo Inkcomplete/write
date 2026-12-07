@@ -206,20 +206,29 @@ async function changed(): Promise<void> {
 /**
  * Encrypts the keys under `passphrase` (WeakPassphraseError when shorter than 12 characters) and
  * stores them with the connection, remembered on this device. Replaces any earlier record.
+ * `stillWanted` is asked once the (slow) encryption is done: when it says no, nothing is written
+ * and the result is false.
  */
-export function saveStorageKeys(conn: S3Connection, keys: StorageKeys, passphrase: string): Promise<void> {
+export function saveStorageKeys(
+  conn: S3Connection,
+  keys: StorageKeys,
+  passphrase: string,
+  opts: { stillWanted?: () => boolean } = {},
+): Promise<boolean> {
   return serial(async () => {
     const connection = asConnection(conn);
     const pair = asKeys(keys);
     if (!connection || !pair) throw new TypeError('saveStorageKeys needs a connection and both keys.');
     const next = await createVault(JSON.stringify(pair), passphrase);
     const remembered = await nonExtractableCopy(next.dataKey);
+    if (opts.stillWanted && !opts.stillWanted()) return false;
     await settingsDb.vault.bulkPut([
       { id: FILE, value: next.file },
       { id: KEY, value: remembered },
       { id: CONNECTION, value: connection },
     ]);
     await changed();
+    return true;
   });
 }
 

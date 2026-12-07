@@ -76,12 +76,25 @@ const MAX_SUFFIX = 50;
 /** Unreadable listings in a row for one book before it needs the writer's attention (ruling, progress.md). */
 const UNREADABLE_LIMIT = 3;
 
-/** The book is linked to a bucket, address or folder other than the one connected on this device. */
+/**
+ * The book is linked to a bucket, address or folder other than the one connected on this device.
+ * The sentence names what differs: the bucket; or, when the bucket's name is the same, the folder
+ * or the storage's address too, so it never names only the bucket that is connected (review M9).
+ */
 export class OtherBucketError extends S3Error {
-  constructor(readonly bucket: string) {
+  constructor(
+    readonly bucket: string,
+    where: { prefix?: string; host?: string } = {},
+  ) {
     super(0, 'OtherBucket');
     this.name = 'OtherBucketError';
-    this.message = `This book is kept in another bucket (${bucket}). Connect that storage again, or stop syncing. Your copy on this device is safe.`;
+    const place =
+      where.host !== undefined
+        ? `another storage (${where.host} / ${bucket})`
+        : where.prefix !== undefined
+          ? `another folder (${bucket} / ${where.prefix || 'the bucket’s top level'})`
+          : `another bucket (${bucket})`;
+    this.message = `This book is kept in ${place}. Connect that storage again, or stop syncing. Your copy on this device is safe.`;
   }
 }
 
@@ -385,7 +398,9 @@ export class S3Provider implements StorageProvider {
     // Addresses are compared in their one normal form, so `https://S3.Example.com/` is `https://s3.example.com` (review M4a-5).
     const same = (field: 'bucket' | 'endpoint' | 'prefix', a: string, b: string) => (field === 'endpoint' ? sameEndpoint(a, b) : a === b);
     const differs = (field: 'bucket' | 'endpoint' | 'prefix') => ref[field] !== undefined && !same(field, ref[field], s.conn[field]);
-    if (differs('bucket') || differs('endpoint') || differs('prefix')) throw new OtherBucketError(ref.bucket ?? s.conn.bucket);
+    if (differs('bucket')) throw new OtherBucketError(ref.bucket!);
+    if (differs('endpoint')) throw new OtherBucketError(s.conn.bucket, { host: hostOf(ref.endpoint!) });
+    if (differs('prefix')) throw new OtherBucketError(s.conn.bucket, { prefix: ref.prefix! });
     if (!this.validId(project.id)) this.gone(project);
     return `${s.base}${project.id}/`;
   }
@@ -427,6 +442,15 @@ function normalOrAsIs(endpoint: string): string {
     return normaliseEndpoint(endpoint);
   } catch {
     return endpoint; // not an address the client would use: compared as written
+  }
+}
+
+/** The host (and port) of an address, as the writer would recognise it. */
+function hostOf(endpoint: string): string {
+  try {
+    return new URL(normalOrAsIs(endpoint)).host;
+  } catch {
+    return endpoint;
   }
 }
 

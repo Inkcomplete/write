@@ -382,6 +382,82 @@ describe('the S3 card on the book’s storage screen', () => {
     expect(await getS3Connection()).toBeNull();
   });
 
+  describe('Cancel while the keys are being saved keeps nothing (review I1)', () => {
+    for (const how of ['Cancel', 'Escape'] as const) {
+      it(`${how}: no keys, no connection, nothing unlocked, the book not linked`, async () => {
+        // Hold the key derivation, so the press lands while "Saving your keys on this device…" shows.
+        let release!: () => void;
+        const held = new Promise<void>((r) => (release = r));
+        const derive = crypto.subtle.deriveKey.bind(crypto.subtle);
+        vi.spyOn(crypto.subtle, 'deriveKey').mockImplementation(async (...args: Parameters<SubtleCrypto['deriveKey']>) => {
+          await held;
+          return derive(...args);
+        });
+        openApp(`#/p/${pid}/storage`);
+        const dialog = await openForm();
+        await fillForm(dialog);
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Connect' }));
+        await waitFor(() => expect(within(dialog).getByRole('status')).toHaveTextContent(S3_FORM_TEXT.saving), { timeout: 5000 });
+        if (how === 'Cancel') await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+        else await userEvent.keyboard('{Escape}');
+        expect(screen.queryByRole('dialog')).toBeNull();
+        release();
+        // Let the save that was under way finish, then look.
+        await act(async () => {
+          for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 10));
+        });
+        const ids = (await settingsDb.vault.toArray()).map((r) => r.id);
+        expect(ids.filter((id) => String(id).startsWith('storage-'))).toEqual([]);
+        expect(await getS3Connection()).toBeNull();
+        expect(await getStorageKeys()).toBeNull();
+        expect(await store.getBinding(pid)).toBeFalsy();
+        expect(screen.queryByText(/Connected to/)).toBeNull();
+        expect(within(s3Card()).queryByText(/Keys saved for/)).toBeNull();
+      });
+    }
+  });
+
+  it('the secret and passphrase fields are emptied on Cancel and on success, not only when the dialog goes (review M10)', async () => {
+    openApp(`#/p/${pid}/storage`);
+    let dialog = await openForm();
+    await fillForm(dialog);
+    const fields = () => ['Secret access key', 'Passphrase', 'Repeat passphrase'].map((l) => within(dialog).getByLabelText(l) as HTMLInputElement);
+    let held = fields();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(held.map((f) => f.value)).toEqual(['', '', '']);
+    dialog = await openForm();
+    await fillForm(dialog);
+    held = fields();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Connect' }));
+    expect(await screen.findByText(/This book is now saved to S3 storage\./, {}, { timeout: 5000 })).toBeVisible();
+    expect(held.map((f) => f.value)).toEqual(['', '', '']);
+  });
+
+  it('after keys are refused the secret and passphrases are emptied; after other refusals they stay (ruling)', async () => {
+    useFake({ keys: { accessKeyId: 'AKIDEXAMPLEOTHER', secretAccessKey: 'other-test-secret' } });
+    openApp(`#/p/${pid}/storage`);
+    const dialog = await openForm();
+    await fillForm(dialog);
+    const secrets = () => ['Secret access key', 'Passphrase', 'Repeat passphrase'].map((l) => (within(dialog).getByLabelText(l) as HTMLInputElement).value);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Connect' }));
+    expect(await within(dialog).findByRole('alert', {}, { timeout: 5000 })).toHaveTextContent(S3_TEXT.keysRefused);
+    expect(secrets()).toEqual(['', '', '']);
+    expect(within(dialog).getByLabelText('Access key ID')).toHaveValue(FAKE_S3_KEYS.accessKeyId);
+    cleanup();
+
+    useFake({ region: 'other-region-2' });
+    openApp(`#/p/${pid}/storage`);
+    const second = await openForm();
+    await fillForm(second);
+    await userEvent.click(within(second).getByRole('button', { name: 'Connect' }));
+    expect(await within(second).findByRole('alert', {}, { timeout: 5000 })).toHaveTextContent(S3_TEXT.elsewhere);
+    expect(['Secret access key', 'Passphrase', 'Repeat passphrase'].map((l) => (within(second).getByLabelText(l) as HTMLInputElement).value)).toEqual([
+      FAKE_S3_KEYS.secretAccessKey,
+      PASS,
+      PASS,
+    ]);
+  });
+
   it('Tab stays inside the form', async () => {
     openApp(`#/p/${pid}/storage`);
     const dialog = await openForm();
@@ -537,6 +613,8 @@ describe('Storage keys in Settings', () => {
     await userEvent.click(b.getByRole('button', { name: 'Remove these keys' }));
     await userEvent.click(within(await screen.findByRole('dialog', { name: 'Remove your storage keys?' })).getByRole('button', { name: 'Remove these keys' }));
     expect(await screen.findByText(STORAGE_KEYS_TEXT.removed)).toBeVisible();
+    // Focus goes to the sentence that says so, not to the page body (review M7).
+    await waitFor(() => expect(screen.getByText(STORAGE_KEYS_TEXT.removed)).toHaveFocus());
     expect(await getS3Connection()).toBeNull();
     expect(await settingsDb.vault.get('storage-keys')).toBeUndefined();
     expect([...fake.objects.keys()].sort()).toEqual(objects);
