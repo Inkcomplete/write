@@ -134,6 +134,19 @@ describe('Insert picture', () => {
     expect(await savedBody()).toBe(`The lamp was dark.\n\n![](images/${picture!.id}.jpg)`);
   });
 
+  it('a description of only invisible or line-break characters counts as empty (review M3)', async () => {
+    const user = userEvent.setup();
+    await openScene();
+    await chooseFile(user);
+    for (const blank of ['\u0085', '\u2028 \u2029', '\u200b\u2060\ufeff', '\u00a0\u3000', '\u00ad\u200e']) {
+      fireEvent.change(dialog().getByLabelText('Describe the picture'), { target: { value: blank } });
+      await user.click(dialog().getByRole('button', { name: 'Insert' }));
+      expect(dialog().getByRole('alert')).toHaveTextContent('Describe the picture, or tick “This picture is decoration only”.');
+    }
+    expect(await store.listPictures(pid)).toEqual([]);
+    expect(await savedBody()).toBe('The lamp was dark.');
+  });
+
   it('a caption is shown as it is stored', async () => {
     const user = userEvent.setup();
     await openScene();
@@ -212,6 +225,17 @@ describe('a selected picture', () => {
     await user.click(box.getByRole('button', { name: 'Save' }));
     expect(await savedBody()).toBe(`The lamp was dark.\n\n![A grey heron](images/${p.id}.jpg)\n\nAfter.`);
     expect((await store.listPictures(pid))[0]!.picture.description).toBe('The list’s own description');
+  });
+
+  it('Edit description refuses a description of only invisible characters (review M3)', async () => {
+    const user = userEvent.setup();
+    const { line } = await withPicture();
+    await user.click(bar().getByRole('button', { name: 'Edit description' }));
+    const box = within(screen.getByRole('dialog', { name: 'Edit description' }));
+    fireEvent.change(box.getByLabelText('Describe the picture'), { target: { value: '\u0085\u200b' } });
+    await user.click(box.getByRole('button', { name: 'Save' }));
+    expect(box.getByRole('alert')).toHaveTextContent('Describe the picture, or tick “This picture is decoration only”.');
+    expect(await savedBody()).toBe(`The lamp was dark.\n\n${line}\n\nAfter.`);
   });
 
   it('Remove from this scene takes the line out; the picture stays in the book', async () => {

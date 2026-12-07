@@ -19,7 +19,7 @@ import { onPicturesChange, pictureSource, picturesChanged } from './pictureSourc
 import { bookPictures, thumbnail } from './pictureThumbs';
 import { requestSync } from '../sync/syncScheduler';
 import { intake, LOCATION_REMOVED, PictureError, PICTURE_ERROR_SENTENCES, type IntakeResult } from '../project/imageIntake';
-import { parsePictureLine, writePictureLine } from '../project/pictures';
+import { parsePictureLine, pictureText, writePictureLine } from '../project/pictures';
 import { parsePath, type PictureExt } from '../project/paths';
 import { BookPicturesFullError } from '../store/projectStore';
 import type { PictureOptions } from '../editor/pictureNode';
@@ -42,6 +42,15 @@ export const PICTURE_HELP = 'Read aloud by screen readers and shown if the pictu
 
 /** `1 place`, `3 places`. */
 export const places = (n: number) => `${n} ${n === 1 ? 'place' : 'places'}`;
+
+/**
+ * Whether a description says nothing: only spaces, line breaks (U+0085, U+2028, U+2029 included)
+ * and invisible characters (zero-width spaces, joiners, direction marks, soft hyphens, byte order
+ * marks) (4+5 review M3).
+ */
+function isBlankDescription(description: string): boolean {
+  return pictureText(description).replace(/[\s\p{Z}\p{Cc}\p{Cf}]/gu, '') === '';
+}
 
 /** A description and caption as the line will hold them (made one line; a caption holding `](images/` gets a space). */
 function stored(description: string, caption: string, id: string, ext: PictureExt): Pick<PictureAttrs, 'description' | 'caption'> {
@@ -406,7 +415,7 @@ function InsertPictureDialog({
   const insert = async () => {
     if (!chosen || (chosen.kind === 'file' && (chosen.busy || 'error' in chosen))) return setError(NOTHING_CHOSEN);
     const description = fields.decoration ? '' : fields.description;
-    if (!fields.decoration && !description.trim()) return setError(NEEDS_DESCRIPTION);
+    if (!fields.decoration && isBlankDescription(description)) return setError(NEEDS_DESCRIPTION);
     setError(null);
     if (chosen.kind === 'book') {
       const { id, ext } = chosen.picture;
@@ -513,7 +522,7 @@ function EditPictureDialog({ attrs, onSave, onCancel }: { attrs: PictureAttrs; o
   const [error, setError] = useState<string | null>(null);
   const save = () => {
     const description = fields.decoration ? '' : fields.description;
-    if (!fields.decoration && !description.trim()) return setError(NEEDS_DESCRIPTION);
+    if (!fields.decoration && isBlankDescription(description)) return setError(NEEDS_DESCRIPTION);
     onSave(stored(description, fields.caption, attrs.id, attrs.ext));
   };
   return (
