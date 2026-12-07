@@ -1,5 +1,5 @@
 import type { JSONContent } from '@tiptap/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { docToMd, mdToDoc } from './markdown';
 import * as old from './testing/markdownBeforePictures';
 import { parsePictureLine, writePictureLine } from '../project/pictures';
@@ -71,6 +71,22 @@ describe('a picture line in the editor (preflight F3)', () => {
     expect(docToMd(doc(p(t('a')), pic({ id: ID, ext: 'jpg', description: 'd' }), p()))).toBe(`a\n\n![d](images/${ID}.jpg)`);
     expect(docToMd(doc(p(t('a')), p()))).toBe(old.docToMd(doc(p(t('a')), p())));
     expect(docToMd(doc(pic({ id: ID, ext: 'jpg', description: 'd' }), p(), p(t('b'))))).toBe(`![d](images/${ID}.jpg)\n\n\n\nb`);
+  });
+
+  it('never throws on a malformed picture node: the scene keeps saving (review M9)', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const bad = (attrs: Record<string, unknown> | undefined): JSONContent => ({ type: 'picture', ...(attrs ? { attrs } : {}) });
+    const line = `![A heron](images/${ID}.jpg)`;
+    // The line it was read from still names a picture: that line is kept.
+    expect(docToMd(doc(p(t('a')), bad({ id: 'BAD', ext: 'gif', description: 'A heron', line }), p(t('b'))))).toBe(`a\n\n${line}\n\nb`);
+    // No usable line: its words are kept as text, never as a picture line.
+    expect(docToMd(doc(p(t('a')), bad({ id: 'nope', ext: 'jpg', description: 'A *heron*', caption: 'At dawn' }), p(t('b'))))).toBe('a\n\nA \\*heron\\* At dawn\n\nb');
+    expect(docToMd(doc(p(t('a')), bad({ id: ID, ext: 'webp', description: `![x](images/${ID}.jpg)` })))).toBe(`a\n\n\\![x](images/${ID}.jpg)`);
+    // Nothing at all: the node is left out.
+    expect(docToMd(doc(p(t('a')), bad(undefined), p(t('b'))))).toBe('a\n\nb');
+    expect(docToMd(doc(p(t('a')), bad({ id: 7, ext: null, description: null, caption: 3 }), p(t('b'))))).toBe('a\n\nb');
+    expect(errors).toHaveBeenCalled();
+    errors.mockRestore();
   });
 
   it('ends lines where src/project/pictures.ts does: a lone CR too', () => {

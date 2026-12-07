@@ -1,5 +1,6 @@
 import type { JSONContent } from '@tiptap/core';
-import { isPictureLine, parsePictureLine, writePictureLine, type PictureLine } from '../project/pictures';
+import { isPictureLine, parsePictureLine, pictureText, writePictureLine, type PictureLine } from '../project/pictures';
+import { isAppId } from '../project/ids';
 
 // Hand-written converter between scene Markdown and the editor document.
 // Supported: paragraphs, *italic*/_italic_, **bold**/__bold__, backslash escapes, and pictures
@@ -216,18 +217,32 @@ function paragraphToMd(paragraph: JSONContent): string {
   return out;
 }
 
-/** A picture node's line: the line it was read from while that still says the same, else a new one. */
-function pictureToMd(node: JSONContent): string {
-  const a = (node.attrs ?? {}) as Partial<PictureAttrs>;
-  const picture: PictureLine = { description: a.description ?? '', id: a.id ?? '', ext: a.ext ?? 'jpg' };
-  if (a.caption) picture.caption = a.caption;
-  if (a.line) {
-    const read = parsePictureLine(a.line);
-    if (read && read.id === picture.id && read.ext === picture.ext && read.description === picture.description && (read.caption ?? '') === (picture.caption ?? '')) {
-      return a.line;
-    }
+/**
+ * A picture node's line: the line it was read from while that still says the same, else a new one.
+ * Never throws (review M9): a node that does not name a picture (no path makes one today) keeps the
+ * line it was read from if that names one, else its words as text, else nothing; the text saves.
+ */
+function pictureToMd(node: JSONContent): string | null {
+  const a = (node.attrs ?? {}) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  const picture: PictureLine = { description: str(a.description), id: str(a.id), ext: str(a.ext) as PictureLine['ext'] };
+  if (str(a.caption)) picture.caption = str(a.caption);
+  const line = str(a.line);
+  const read = line ? parsePictureLine(line) : null;
+  if (read && read.id === picture.id && read.ext === picture.ext && read.description === picture.description && (read.caption ?? '') === (picture.caption ?? '')) {
+    return line;
   }
-  return writePictureLine(picture);
+  if (isAppId(picture.id) && (picture.ext === 'jpg' || picture.ext === 'png')) return writePictureLine(picture);
+  console.error('A picture with no usable id or extension was written without its picture line', a);
+  if (read) return line;
+  const words = pictureText([picture.description, picture.caption ?? ''].join(' '));
+  return words ? guardedParagraph({ type: 'paragraph', content: [{ type: 'text', text: words }] }) : null;
+}
+
+/** A paragraph's Markdown; typed text in the exact shape of a picture line stays text (preflight F3). */
+function guardedParagraph(n: JSONContent): string {
+  const md = paragraphToMd(n);
+  return md.startsWith('![') && isPictureLine(md) ? `\\${md}` : md;
 }
 
 export function docToMd(doc: JSONContent): string {
@@ -236,11 +251,7 @@ export function docToMd(doc: JSONContent): string {
   const last = nodes[nodes.length - 1];
   if (nodes.length > 1 && nodes[nodes.length - 2]!.type === 'picture' && last!.type === 'paragraph' && paragraphToMd(last!) === '') nodes.pop();
   return nodes
-    .map((n) => {
-      if (n.type === 'picture') return pictureToMd(n);
-      const md = paragraphToMd(n);
-      // Typed text in the exact shape of a picture line stays text (preflight F3).
-      return md.startsWith('![') && isPictureLine(md) ? `\\${md}` : md;
-    })
+    .map((n) => (n.type === 'picture' ? pictureToMd(n) : guardedParagraph(n)))
+    .filter((md): md is string => md !== null)
     .join('\n\n');
 }
