@@ -211,6 +211,19 @@ describe('the Pictures page', () => {
     expect([...(download.mock.calls[0]![0] as Uint8Array)]).toEqual([...JPEG()]);
   });
 
+  it('Download names the file by a description cut to a safe length, without characters a file name refuses (final review M12)', async () => {
+    const user = userEvent.setup();
+    const long = `A heron/on the weir: ${'grey '.repeat(80).trim()}`;
+    await add(long);
+    await openPictures();
+    await user.click((await menuOf(user, long)).getByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(download).toHaveBeenCalled());
+    const name = download.mock.calls[0]![1] as string;
+    expect(name.startsWith('A heron-on the weir- grey grey')).toBe(true);
+    expect(name.endsWith('.jpg')).toBe(true);
+    expect(new TextEncoder().encode(name).length).toBeLessThanOrEqual(204);
+  });
+
   it('Move to trash follows D7: it says where the picture is used, then trashes it; the line stays', async () => {
     const user = userEvent.setup();
     const p = await add('A heron');

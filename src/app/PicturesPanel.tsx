@@ -22,6 +22,7 @@ import { intake, LOCATION_REMOVED, PictureError, PICTURE_ERROR_SENTENCES } from 
 import { parsePath } from '../project/paths';
 import { requestSync } from '../sync/syncScheduler';
 import { BookPicturesFullError, type PictureUse } from '../store/projectStore';
+import { exportFileName } from '../export/fileName';
 
 export const NO_PICTURES = 'No pictures yet. Add cover art or pictures for your scenes.';
 export const NEEDS_A_DESCRIPTION = 'Needs a description';
@@ -167,7 +168,8 @@ export default function PicturesPanel({ projectId }: { projectId: string }) {
   const save = async (p: BookPicture) => {
     try {
       const { bytes } = await getStore().readPicture(projectId, p.picture.id);
-      download(bytes, `${p.picture.description || p.picture.id}.${p.picture.ext}`, p.picture.ext === 'png' ? 'image/png' : 'image/jpeg');
+      // Named by its description, made safe and cut to a sensible length as an export's name is (final review M12).
+      download(bytes, exportFileName(p.picture.description || p.picture.id, p.picture.ext), p.picture.ext === 'png' ? 'image/png' : 'image/jpeg');
     } catch (e) {
       console.error(e);
       setProblem(NOT_CHANGED);
