@@ -4,8 +4,8 @@
 // - never an overwrite of bytes that exist: a picture is written once, with `ifRevision`;
 // - "changed" is decided by the digest alone, never by the revision (OneDrive gives an uploaded
 //   photo a new eTag; S3 can give the same bytes a new ETag; Drive can hold two files of one name);
-// - a local picture the storage lacks is deleted here only when its trash copy, with the same
-//   digest, is in the listing and in step; anything else is pushed again;
+// - a local picture the storage lacks is deleted here only when a trash copy with the same digest,
+//   under any name, is in the listing and in step; anything else is pushed again;
 // - a picture is removed from images/ in the storage only once its trash copy is there;
 // - one picture's failure (offline, sign-in, too large, not an image, no room here) is recorded
 //   for that picture and the phase goes on to the next.
@@ -246,18 +246,16 @@ export class PicturePass {
 
   /**
    * A picture here that the storage does not have. It is deleted here only when another device
-   * trashed it: its trash copy is in the listing, in step, and holds the same bytes. Anything else
-   * (removed by hand, an emptied folder, a new picture) is pushed.
+   * trashed it: a trash copy with the same bytes is in the listing and in step. The copy can have
+   * any name: a picture trashed a second time with other bytes goes in under a new one (review I1).
+   * Anything else (removed by hand, an emptied folder, a new picture) is pushed.
    */
   private async handleRemotelyAbsent(path: string, local: PictureSyncFile): Promise<void> {
-    const trash = trashCopyOf(path);
     const trashedElsewhere =
       !local.dirty &&
       local.remoteRev !== null &&
-      trash !== null &&
-      this.listed.has(trash) &&
-      this.inStep.has(trash) &&
-      this.digests.get(trash) === local.digest;
+      inImages(path) &&
+      [...this.digests].some(([p, d]) => isTrashPath(p) && d === local.digest && this.listed.has(p) && this.inStep.has(p));
     if (!trashedElsewhere) return this.push(path, local, null);
     if (await this.store.applyPictureRemoteDelete(this.projectId, path, local.localRev)) {
       this.result.pulled++;

@@ -1027,7 +1027,14 @@ export class ProjectStore {
         let trash = pictureTrashPath(id, ext);
         let earlier = await pdb.pictures.get([projectId, trash]);
         // Write-once: a trash copy already there is kept. If it holds other bytes (the picture was
-        // trashed before and came back changed), this copy goes into the trash under a new name.
+        // trashed before and came back changed), a trash copy with these bytes under another name
+        // is kept instead (review I1: the trash does not grow), or this copy goes in under a new name.
+        if (earlier && earlier.digest !== row.digest) {
+          const same = (await pdb.pictures.where('projectId').equals(projectId).toArray()).find(
+            (r) => isTrashPath(r.path) && r.digest === row.digest,
+          );
+          if (same) [trash, earlier] = [same.path, same];
+        }
         while (earlier && earlier.digest !== row.digest) {
           trash = pictureTrashPath(newId(), ext);
           earlier = await pdb.pictures.get([projectId, trash]);

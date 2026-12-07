@@ -719,3 +719,63 @@ describe('the picture list and the files', () => {
     expect(picturesOf(parseManifest(remote().get('project.json')!.text))).toEqual([p]);
   });
 });
+
+describe('a picture trashed again after it came back changed (3b review I1)', () => {
+  /** The picture files of one area in the storage. */
+  const inTrash = (pics: Map<string, number[]>) => [...pics.keys()].filter((p) => p.startsWith('trash/'));
+
+  it('three rounds of "changed by hand, trashed again": it stays trashed on both devices each time, one trash copy per change', async () => {
+    const { A, B, id, sync, remote, remotePictures } = await twoDevices();
+    const p = await add(A, id, jpeg(1));
+    const at = picturePath(p.id, 'jpg');
+    await sync(A);
+    await sync(B);
+    await A.store.trashPicture(id, p.id);
+    await sync(A);
+    await sync(B);
+    for (let round = 1; round <= 3; round++) {
+      byHand(remote(), at, jpeg(10 + round)); // other bytes put back at images/<id> by hand
+      await sync(A);
+      await sync(B);
+      expect(await bytesAt(B, id, at)).toEqual([...jpeg(10 + round)]); // came back changed (F20)
+      await A.store.trashPicture(id, p.id);
+      await sync(A);
+      await sync(B);
+      await sync(A);
+      for (const d of [A, B]) {
+        expect((await rows(d, id)).has(at)).toBe(false);
+        expect(await list(d, id)).toEqual([]);
+      }
+      expect(remotePictures().has(at)).toBe(false);
+      expect(inTrash(remotePictures())).toHaveLength(round + 1);
+    }
+  });
+
+  it('convergence: passes in any order after the trashing change nothing, and the trash does not grow', async () => {
+    const { A, B, id, sync, remote, remotePictures } = await twoDevices();
+    const p = await add(A, id, jpeg(1));
+    const at = picturePath(p.id, 'jpg');
+    await sync(A);
+    await sync(B);
+    await A.store.trashPicture(id, p.id);
+    await sync(A);
+    await sync(B);
+    // The same bytes put back twice, and other bytes once.
+    for (const seed of [7, 7, 8]) {
+      byHand(remote(), at, jpeg(seed));
+      await sync(B);
+      await sync(A);
+      await A.store.trashPicture(id, p.id);
+      await sync(A);
+      const before = remotePictures();
+      for (const d of [B, A, B, B, A, A, B]) await sync(d);
+      expect(remotePictures()).toEqual(before);
+      for (const d of [A, B]) {
+        expect([...(await rows(d, id)).keys()].sort()).toEqual(inTrash(before).sort());
+        expect(await list(d, id)).toEqual([]);
+      }
+    }
+    // One trash copy per distinct picture: jpeg(1), jpeg(7), jpeg(8).
+    expect(inTrash(remotePictures())).toHaveLength(3);
+  });
+});
