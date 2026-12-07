@@ -157,6 +157,8 @@ These need your own Claude key, two real devices, real Google Drive, OneDrive an
 - [ ] **Typing with an input method, with notes present.** With a Japanese, Chinese or Korean input method (or dead keys for accents, such as ´ then e), type into a paragraph that has a highlighted note, and next to it. **Should happen:** the characters come out as they should, the cursor does not jump, and the highlight stays on its words.
 - [ ] **On a phone.** Select some words in a scene, choose **Add a note**, and add one. **Should happen:** **Notes · 1** opens the notes over the text, **Close notes** closes them, and the page never scrolls sideways.
 - [ ] **The post-it colours on your own screen.** Look at a yellow, green, blue and pink note in light and in dark. **Should happen:** the text is easy to read on each, and the four colours are told apart.
+- [ ] **A scene added right after Add chapter.** In a new book, choose **Add chapter**, then at once **Add scene**. **Should happen:** look where the scene lands. Today it goes to the top level, not into the new chapter, unless you choose the chapter row first; this is older behaviour, not part of notes, and it is not known whether writers expect otherwise.
+- [ ] **Two devices with clocks that disagree.** On a second computer, set the clock a few minutes ahead. Resolve a note there, let it sync, then choose **Reopen** on the first computer. **Should happen:** the note reopens at once, on both, after they sync. This was checked only with a test clock.
 
 ## Appendix: details written from memory (developer detail)
 

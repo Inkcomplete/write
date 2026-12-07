@@ -57,7 +57,7 @@ The home screen, under the name Inkcomplete and the line "Every book starts unfi
 The screen has three parts.
 
 - **Binder** (left): your book's chapters, sections, scenes and note pages, in order, and under them the story bible (section 24). The book's total word count is at the foot of the binder.
-- **Editor** (middle): the scene you are writing, with its place in the book (for example "Chapter 2 · Scene 3") and its word count above the text. Above the text are also **Add a note** and **Notes · 0** (the number counts the scene's open notes); on a wide window your notes show beside the text (section 35).
+- **Editor** (middle): the scene you are writing, with its place in the book (for example "Chapter 2 · Scene 3") and its word count above the text. Above the text is also **Add a note**, and, once the scene has notes, **Notes · 2** (the number counts the scene's open notes); on a wide window your notes show beside the text (section 35).
 - **Inspector** (right): two tabs, **Scene card** for the open scene and **Assistant** for Claude's help (sections 17 to 23).
 
 The bar at the top shows the book's title, the buttons **Export book**, **Import a manuscript**, **Storage** and **Settings**, and whether your work is saved (see section 11). It also has four views of the book: **Write** (this screen), **Make a Scene · corkboard** (section 25), **Plotris · plot grid** (section 26) and **Procrastinote · notes** (section 35).
@@ -251,7 +251,7 @@ If book details changed on both devices, they are listed at the top of the scree
 
 If the scene changes while you are deciding, the screen says "This scene changed while you were looking. Check it again." and shows the new versions. If it was settled meanwhile (for example by a check with your storage), it says "This was settled meanwhile." If your last typing in the scene could not be saved on this device yet, your choice is refused and the screen says "Nothing was changed for “*title*”: its last changes could not be saved on this device yet. Try again once they are saved."
 
-**A note in Procrastinote.** Inkcomplete never writes over one of your notes (the post-its, section 35), so two devices cannot clash over one. A card titled **A note in Procrastinote** appears only when a note's file in your storage was changed by another program in a way Inkcomplete cannot read. It shows both texts as they are, says "The version you do not keep is saved as a loose note, so nothing is lost.", and has two buttons: **Keep this device** and **Keep other device**. The screen then says, for example, "Kept the version from this device. The other version is now a loose note in Procrastinote." If two devices both settle the same card, you may find two identical loose notes; move one to the trash.
+**A note in Procrastinote.** Inkcomplete never writes over one of your notes (the post-its, section 35), so two devices cannot clash over one. A card titled **A note in Procrastinote**, followed by the note's first words (for example "A note in Procrastinote: “Is this the same night?”"), appears only when a note's file in your storage was changed by another program in a way Inkcomplete cannot read. It shows both texts (for a version that is still a note, the note's text without the details Inkcomplete stores with it), says "The version you do not keep is saved as a loose note, so nothing is lost.", and has two buttons: **Keep this device** and **Keep other device**. The screen then says, for example, "Kept the version from this device. The other version is now a loose note in Procrastinote." If two devices both settle the same card, you may find two identical loose notes; move one to the trash.
 
 A file in your storage that holds text but no scene card (for example one replaced by another program) never replaces a scene on its own: it is shown here as the other device's version, so you choose. An empty file in your storage (for example from a save that was cut off) holds no text; Inkcomplete writes this device's version back over it. When nothing is left, it says "Nothing needs your attention." with a link back to the book.
 
@@ -398,7 +398,7 @@ With **Notes on my scene** On, Claude reads the open scene and leaves notes of t
 - **Show in text**, which finds the passage in the scene;
 - **Apply**, only on a note that suggests a small change to the wording: it makes the change, as one undo step;
 - **Dismiss**;
-- **Keep as a note**, which saves it in your book as one of your own notes (section 35), on the same words (or on the whole scene if the words are gone), marked **From Claude**. If Claude suggested a change, the note ends with "Suggested change: replace “…” with “…”." The row then says "Kept as a note in Procrastinote."
+- **Keep as a note**, which saves it in your book as one of your own notes (section 35), on the same words (or on the whole scene if the words are gone), marked **From Claude**. If Claude suggested a change, the note ends with "Suggested change: replace “…” with “…”." The row then says "Kept as a note in Procrastinote.", and the cursor moves to that line. If it cannot be saved, the row says "Could not save this note. Try again." and **Keep as a note** stays.
 
 Claude's notes are not the same as your notes (the post-its, section 35). Claude's notes live in the Assistant tab and are gone when you leave the scene; yours are saved in the book.
 
@@ -478,7 +478,7 @@ An entry saves as you type, exactly as a scene does: each keystroke is noted dow
 
 **No assistant inside an entry.** Typo fixes, Continue and notes do not run while you write in an entry, and **Ask Claude** says "Open a scene to ask about it."
 
-**Notes on an entry.** Each entry's row in the binder has a **⋯** button ("Actions for …") with **Add a note…** and, once the entry has notes, **See its notes**. Inside an open entry, **Add a note** and **Notes · 0** sit just above **Entry text**, so you can put a note on selected words of the entry too (section 35).
+**Notes on an entry.** Each entry's row in the binder has a **⋯** button ("Actions for …") with **Add a note…** and, once the entry has notes, **See its notes**. Inside an open entry, **Add a note** sits just above **Entry text** (with **Notes · 1** beside it once the entry has notes), so you can put a note on selected words of the entry too (section 35).
 
 **Move an entry to the trash.** Choose **Move to trash** under the entry. Inkcomplete always asks first: "Move “*title*” to the trash?". The entry leaves the binder but stays in the book's files, in the `trash` folder (section 7). If it cannot be moved, a banner says "Could not move this entry to the trash." and the entry stays open with its text.
 
@@ -492,7 +492,7 @@ Make a Scene (the corkboard) shows the book as cards, one per scene, so you can 
 
 **Groups.** Cards are grouped by the folders at the top of the binder, usually chapters, in book order. Scenes that sit at the top level, outside any folder, are in a group called **No chapter**, which comes first. Each group has a heading such as "Chapter 1 · The Longest Winter · 3 scenes · 1,203 words". A group with no words yet says "outline only" instead of a word count. Once at least one scene in the group is marked complete, the heading ends with, for example, "2 of 3 complete"; until then that part is not shown. A chapter's labels show beside its heading. The scenes of a section stay in their chapter's group, each with a caption such as "Section 2.1 · The storm" (section 28).
 
-**Cards.** Each card shows the scene's number (such as 1.2), its status, a tick if it is complete, its title, its labels, its synopsis, its point of view and its word count. Choose the title to open the scene in the writing screen. Note pages have no card (section 29). A scene with open notes (section 35) shows how many at the top of the card, and up to two of them as small post-its (the first 60 characters); choose one to go to it in the scene. More than two adds a link, for example "and 3 more", to the rest on the Procrastinote page. **Add a note…** on each card adds a note on the whole scene.
+**Cards.** Each card shows the scene's number (such as 1.2), its status, a tick if it is complete, its title, its labels, its synopsis, its point of view and its word count. Choose the title to open the scene in the writing screen. Note pages have no card (section 29). A scene with open notes (section 35) shows how many at the top of the card, and up to two of them as small post-its (the first 60 characters); choose one to go to it in the scene. More than two adds a link, for example "and 3 more", to the rest on the Procrastinote page. The small **+** button on each card ("Add a note") adds a note on the whole scene.
 
 **Move a card with the mouse or a finger.** Drag the handle (⠿) on the card. Dropping it on another card puts it before that card, or after it when you drag down within the same group. Dropping it on the empty part of a group puts it at the end of that group. Dropping it anywhere else moves nothing. Moving a card moves the scene in the book: the binder and the numbers change with it.
 
@@ -619,6 +619,7 @@ A note page is kept in the zip export and synced to your storage like a scene. I
 | A screen reader says "This line cannot be Dialogue here" (or another type) | The file could not keep that type in that place, for example Dialogue with no Character above it. Nothing was changed. |
 | No "Page 1 of 3 · about 3 minutes" above the text | It shows for a scene of a screenplay, a moment after you stop typing. A note page shows its word count instead. |
 | A dialog says "2 characters cannot be printed in the PDF’s typeface and will show as “?”: …" | The PDF's typeface lacks those characters. **Export anyway** prints a "?" for each; **Cancel** goes back. The Fountain export keeps them (section 33). |
+| "Could not save this note. Try again." on a note, in **Attach this note**, or beside one of Claude's notes after **Keep as a note** | The browser refused to store the change, so nothing changed. Try again; if it keeps happening, free some space and export the book as a zip. |
 | "Could not export the PDF.", "Could not export the Final Draft file.", "Could not export the Fountain file." or "Could not export the book." | The file was not made. Try again. If it keeps happening, export the book as a zip file and open an issue (below). |
 | "Nothing to import was found in that file." (screenplay) | The Fountain file is empty. |
 | "That file type is not supported. Use .fountain or .txt." | **Import a Fountain file** takes only those two kinds. |
@@ -659,7 +660,7 @@ A note page is kept in the zip export and synced to your storage like a scene. I
 | A note is under "No longer in the book" on the Procrastinote page | Its scene or story bible entry is in the trash, or its chapter, section, plot line or plot grid cell was removed. A note on a trashed scene comes back by itself if the scene does. Otherwise choose **Make it a loose note** or **Attach to…** (section 35). |
 | A conflict card says "A note in Procrastinote" | A note's file in your storage was changed by another program. Choose **Keep this device** or **Keep other device**; the other version becomes a loose note (section 12). |
 | A note shows a version you did not write as a loose note | A note's file was changed outside Inkcomplete, and the version you did not keep on the conflict screen was saved as a loose note so it is not lost. Move it to the trash if you do not need it. |
-| "1 note file could not be read. It is kept as it is." (or "… note files could not be read. They are kept as they are.") on the Procrastinote page | A file in the book's `notes` folder is not a note Inkcomplete can read: changed by another program, or a file of your own put there. It is never changed or deleted (section 35). |
+| "1 note file could not be read. It is kept as it is." (or "… note files could not be read. They are kept as they are.") on the Procrastinote page | A note file in the book's `notes` folder was changed by another program and is no longer a note Inkcomplete can read. It is never changed or deleted (section 35). |
 | A highlight is gone, but the note is still beside the text with its words quoted | See "When the words change" in section 35. |
 | "Your unsaved note is back." | A note you were typing was not added before the tab closed or you left. Its text was kept on this device. Finish it, or choose **Cancel** and **Discard note**. |
 | "This note is too long. Shorten it to 10,000 characters or fewer." | A note or reply can hold up to 10,000 characters. |
@@ -808,18 +809,18 @@ A note is a post-it you stick on your book: on some words, a scene, a chapter or
 - **On a whole scene, note page or entry.** Choose **Add a note** (or press **Ctrl+Alt+M**) with nothing selected. The box is called **Note on the whole scene** (or **… note page**, **… entry**).
 - **On a chapter, section, scene or note page from the binder.** Choose **Add a note…** in its **⋯** menu. For a story bible entry, the **⋯** button on its row ("Actions for …") has the same item.
 - **On a plot grid cell or a plot line.** Open a cell and choose **Add a note on this cell**, or press **Ctrl+Alt+M** on a cell. A plot line's **⋯** menu has **Add a note…** (section 26).
-- **On a scene, from the corkboard.** Choose **Add a note…** on its card (section 25).
+- **On a scene, from the corkboard.** Choose the small **+** button on its card ("Add a note", section 25).
 - **A loose note,** attached to nothing: choose **Add a loose note** on the Procrastinote page.
 
 From a menu or a card, a dialog called **Add a note** opens. It says what the note will be on, for example "On 2.3 Night ferry", and has a **Note** box, a **Colour** choice and **Add note** and **Cancel**. Screen readers hear "Note added." when it is saved.
 
-A note can hold up to 10,000 characters of plain text, with line breaks. If you leave while typing one, the text is kept on this device, and the next time you open the same box it says "Your unsaved note is back." **Cancel** on a box with text asks "Discard this note? It cannot be brought back." first.
+A note can hold up to 10,000 characters of plain text, with line breaks. If you leave while typing one, the text is kept on this device (until you add it, discard it, or delete the book from this device), and the next time you open the same box it says "Your unsaved note is back." **Cancel** on a box with text asks "Discard this note? It cannot be brought back." first.
 
 ### Notes beside the text
 
 When a scene, note page or entry with open notes is open on a wide window, its notes show beside the text, like the comments in a word processor, each lined up with its words where there is room. Notes on the whole scene, and notes whose words were not found, come first. The column is called "Notes on this scene" (or "… note page", "… entry") for screen readers. Choosing highlighted words opens their note; **Ctrl+Alt+N** (Cmd+Option+N on a Mac) moves you from the text to the note at the cursor, or says "No note here." **Tab** from the text reaches the notes. On a note, **Go to text** (or **Escape**) takes you back to its words, selected.
 
-**Notes · 3** above the text says how many notes are open. On a wide window it shows or hides the notes beside the text. They are shown unless you hide them; hiding them is remembered on this device for every book. On a phone or a narrow window there is no room beside the text, so **Notes · 3** opens the notes as a panel over the text, and **Close notes** closes it. With no notes, the panel says, for example, "No notes on this scene. Select some words and choose Add a note, or press Ctrl+Alt+M."
+**Notes · 3** above the text says how many notes are open. It is there once the scene has a note (open or resolved); a scene with no notes shows only **Add a note**. On a wide window it shows or hides the notes beside the text. They are shown unless you hide them; hiding them is remembered on this device for every book. On a phone or a narrow window there is no room beside the text, so **Notes · 3** opens the notes as a panel over the text, and **Close notes** closes it. Once every note there is gone, the panel says, for example, "No notes on this scene. Select some words and choose Add a note, or press Ctrl+Alt+M."
 
 Resolved notes are hidden there; **Show resolved (2)** shows them and **Hide resolved** hides them again.
 
@@ -832,18 +833,20 @@ Choose a note, or move to it with **Tab**, to open it. Its buttons are:
 - **Reply**: adds a reply under it, in the same post-it.
 - **Resolve**: marks it done. It is drawn with a dashed edge and says **Resolved** with the date. **Reopen** undoes it.
 - **Edit**: changes the text. An edited note says "(edited)" after its date. Replies have **Edit** and **Move to trash** too.
-- **Colour**: **Yellow** (the default), **Green**, **Blue** or **Pink**. Colour means whatever you want it to mean; Inkcomplete gives it no meaning.
+- **Colour**: **Yellow** (the default), **Green**, **Blue** or **Pink**; the cursor goes to the colour it has now. Colour means whatever you want it to mean; Inkcomplete gives it no meaning.
 - **Attach to…**: moves the note to something else (below).
 - **Move to trash**: asks first, for example "Move this note and its 2 replies to the trash?". The note disappears from everywhere except the **In the trash** list on the Procrastinote page. There, **Restore** brings it back where it was. A note cannot be deleted for good yet.
 - **Go to text** beside the text, or **Go to** on the Procrastinote page, takes you to its words or to what it is on.
 
-A long note shows its first lines and **Show all**. A note that came from Claude (**Keep as a note**, section 21) says **From Claude**.
+A long note shows its first lines and **Show all**. A note that came from Claude (**Keep as a note**, section 21) says **From Claude** and carries the name Claude.
+
+When a note leaves the list it is in (resolved under **Show: Open**, moved to the trash, or attached elsewhere), the cursor goes to the next note, or the one before, or the line that says the list is empty. If a change to a note cannot be saved (the browser is out of space, say), the note says "Could not save this note. Try again." and nothing has changed; the button works again.
 
 If you edit the same note on two devices before they sync, both wordings are kept: the post-it shows one, then "Another wording, from another device:" and the other, with **Use this wording** and **Keep the one above**.
 
 ### Attach to…
 
-Every note has **Attach to…**, loose notes included. A dialog, **Attach this note**, asks what to attach it to: **A scene or note page**, **A chapter or section**, **A story bible entry**, **A plot line**, **A plot grid cell**, or **Nothing: make it a loose note**. Then pick which one from the list below it, and choose **Attach**. Screen readers hear "Note attached."
+Every note has **Attach to…**, loose notes included. A dialog, **Attach this note**, asks what to attach it to: **A scene or note page**, **A chapter or section**, **A story bible entry**, **A plot line**, **A plot grid cell**, or **Nothing: make it a loose note**. Then pick which one from the list below it, and choose **Attach**. Screen readers hear "Note attached." For a note on highlighted words, the dialog says "The note will leave the words it is on." once you pick anything other than where it is.
 
 A note on words that you attach to something else leaves the words behind: it becomes a note on the whole of its new scene, chapter, entry, line or cell. If you pick the scene it is already on, nothing changes and it keeps its words. To put a note on other words, use **Attach to the selected words** (below).
 
@@ -855,13 +858,13 @@ Inkcomplete looks for a note's words again each time the text is shown, so a not
 - If the words were deleted, or changed so much that Inkcomplete cannot be sure where they are, the highlight goes. The note stays on the scene, at the top of its notes, with the words it was on quoted, and says "The words this note was on have changed or gone." Select the right words and choose **Attach to the selected words**, or choose **Make it a note on the whole scene** (or **… note page**, **… entry**). If you undo the deletion, the highlight comes back.
 - Inkcomplete would rather lose a highlight than put it on the wrong words: a note whose words were deleted is never moved to other words that look like them. A note on a whole paragraph, or on a short line of speech on its own, has no words around it to be found by, so changing a single word in it can lose the highlight, even though the rest is still there. The note itself is never lost.
 
-If the thing a note is on goes away, the note stays. A note on a scene or entry in the trash, or on a chapter, section, plot line or plot grid cell that was removed, is listed under **No longer in the book** on the Procrastinote page, with a sentence such as "The scene this note was on is in the trash." and "It was on: 2.3 Night ferry". If the scene comes back, so does the note. Otherwise choose **Make it a loose note**, or **Attach to…**.
+If the thing a note is on goes away, the note stays. A note on a scene or entry in the trash, or on a chapter, section, plot line or plot grid cell that was removed, is listed under **No longer in the book** on the Procrastinote page, with a sentence such as "The scene this note was on is in the trash." and "It was on: 2.3 Night ferry". A note that was on words keeps them in its line, for example "On “the old lamp” in 2.3 Night ferry". If the scene comes back, so does the note. Otherwise choose **Make it a loose note**, or **Attach to…**.
 
 ### The Procrastinote page
 
 Choose **Procrastinote · notes** in the bar at the top of a book. (On a phone the tab shows only "Procrastinote".) It lists every note in the book and every note page, in book order:
 
-- **Loose notes** first, newest first;
+- **Loose notes** first, newest first (notes made at the same moment on two devices are always shown in the same order);
 - then each chapter (or other top-level folder) as on the corkboard, with **No chapter** for scenes outside any folder: the chapter's own notes, then those on its scenes and sections;
 - **Plotris · plot grid**: notes on plot lines;
 - **Sideworld · story bible**: notes on entries;
@@ -876,13 +879,15 @@ Notes carry no name unless you give one. In **Settings**, under **Your notes**, 
 
 ### Notes and Claude
 
-Your notes are never sent to Claude, unless you tick **Include the notes on this scene** under **Ask Claude** (section 22). Then each question you ask about that book on this device also sends the open notes on the open scene (not resolved notes, not notes in the trash, not notes on anything else), with their replies and the words they are on, up to about 2,000 tokens of them. The box is remembered for each book on this device until you untick it. No other request sends notes. Claude's own notes become yours only if you choose **Keep as a note** (section 21).
+Your notes are never sent to Claude, unless you tick **Include the notes on this scene** under **Ask Claude** (section 22). Then each question you ask about that book on this device also sends the open notes on the open scene (not resolved notes, not notes in the trash, not notes on anything else), with their replies and the words they are on, up to about 2,000 tokens of them. The box is remembered for each book on this device until you untick it, or delete the book from this device. No other request sends notes. Claude's own notes become yours only if you choose **Keep as a note** (section 21).
 
 ### Notes and your storage
 
-Notes are saved in the book, like the rest of it: in your browser, and in your own storage when the book is kept there, in a folder called `notes` inside the book's folder. Each change to a note (adding it, a reply, an edit, resolving, a colour, attaching, moving to the trash, restoring) is a new small file there. Inkcomplete never changes or deletes those files, so two devices never write over each other's notes, and a note added on each of two devices simply arrives on both. (If a note's file is emptied outside Inkcomplete, it writes its own copy back, as with a scene.) The zip export holds the `notes` folder (section 7).
+Notes are saved in the book, like the rest of it: in your browser, and in your own storage when the book is kept there, in a folder called `notes` inside the book's folder. Each change to a note (adding it, a reply, an edit, resolving, a colour, attaching, moving to the trash, restoring) is a new small file there. Inkcomplete never changes or deletes those files, so two devices never write over each other's notes, and a note added on each of two devices simply arrives on both. (If a note's file is emptied outside Inkcomplete, it writes its own copy back, as with a scene.) The zip export holds the `notes` folder (section 7); opening a zip brings in only note files named as Inkcomplete names them (twelve lower-case letters and digits), so a file of your own in `notes` stays out of a book opened from a zip.
 
-Inkcomplete syncs every file in a book's `notes` folder, including files of your own you put there. A file it cannot read as a note is counted on the Procrastinote page ("1 note file could not be read. It is kept as it is.") and is never changed or deleted. If another program changes a note's file so that it cannot be read while this device has its own copy, the **Needs your attention** screen asks which to keep, and the other version becomes a loose note (section 12).
+Each change is stamped with the time, and the newest change wins. If one device's clock is ahead of another's, a change you make is still stamped after every change the book already holds, so **Reopen**, **Restore** and **Attach to…** always take effect, whatever the clocks say.
+
+The `notes` folder in a book belongs to Inkcomplete. It syncs every file there, including files of your own you put there, and never changes or deletes any of them; keep your own files elsewhere. A note file Inkcomplete cannot read (its name is one Inkcomplete gives, but its contents were changed by another program) is counted on the Procrastinote page ("1 note file could not be read. It is kept as it is."). A file of your own with another name is not counted. If another program changes a note's file so that it cannot be read while this device has its own copy, the **Needs your attention** screen asks which to keep; its card is called "A note in Procrastinote" with the note's first words, shows the note's text, and the version you do not keep becomes a loose note with that text (section 12).
 
 An older version of Inkcomplete does not show notes; see section 31, which also explains what a tab of an older version left open does.
 
