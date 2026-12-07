@@ -41,6 +41,8 @@ Last updated: 7 December 2026.
 33. [Export and import a screenplay](#33-export-and-import-a-screenplay)
 34. [The assistant in a screenplay](#34-the-assistant-in-a-screenplay)
 35. [Procrastinote: notes](#35-procrastinote-notes)
+36. [Keep a book in S3-compatible storage](#36-keep-a-book-in-s3-compatible-storage)
+37. [Send your book to someone: Word and Markdown](#37-send-your-book-to-someone-word-and-markdown)
 
 ## 1. Start a book
 
@@ -60,9 +62,9 @@ The screen has three parts.
 - **Editor** (middle): the scene you are writing, with its place in the book (for example "Chapter 2 · Scene 3") and its word count above the text. Above the text is also **Add a note**, and, once the scene has notes, **Notes · 2** (the number counts the scene's open notes); on a wide window your notes show beside the text (section 35).
 - **Inspector** (right): two tabs, **Scene card** for the open scene and **Assistant** for Claude's help (sections 17 to 23).
 
-The bar at the top shows the book's title, the buttons **Export book**, **Import a manuscript**, **Storage** and **Settings**, and whether your work is saved (see section 11). It also has four views of the book: **Write** (this screen), **Make a Scene · corkboard** (section 25), **Plotris · plot grid** (section 26) and **Procrastinote · notes** (section 35).
+The bar at the top shows the book's title, the buttons **Export** (a menu: **Word document (.docx)**, **Markdown (.md)** and **Book as a zip file**; sections 7 and 37), **Import a manuscript**, **Storage** and **Settings**, and whether your work is saved (see section 11). It also has four views of the book: **Write** (this screen), **Make a Scene · corkboard** (section 25), **Plotris · plot grid** (section 26) and **Procrastinote · notes** (section 35).
 
-A screenplay's writing screen is the same with a few differences: the first view is called **Script**, the top bar has **Export** (a menu) and **Import a Fountain file**, and pages are counted in place of words (section 32).
+A screenplay's writing screen is the same with a few differences: the first view is called **Script**, the **Export** menu has the screenplay's own items, the top bar has **Import a Fountain file**, and pages are counted in place of words (section 32).
 
 On a phone or a narrow window the binder and the inspector fold away so the page has room. Open them with the **Binder** and **Scene card** buttons under the top bar.
 
@@ -121,7 +123,7 @@ Paragraphs, bold and italic are kept. Comments, tracked changes, footnotes and p
 
 ## 7. Back up a book or move it with a zip file
 
-Choose **Export book**. You get a zip file holding the whole book. (In a screenplay, choose **Export**, then **Book as a zip file**; section 33.)
+Choose **Export**, then **Book as a zip file**. You get a zip file holding the whole book. A screenplay has the same item in its **Export** menu (section 33). To send a novel to someone to read, use **Word document (.docx)** or **Markdown (.md)** instead (section 37).
 
 To open it elsewhere, go to the home screen on the other device and choose **Open a book from a zip file**.
 
@@ -138,7 +140,7 @@ settings.json    your Inkcomplete settings: the assistant switches and models
 
 Each scene file starts with a few lines between `---` marks that hold the scene card, including its title. The text follows. A story bible entry's file is made the same way, with its title, type and other names at the top.
 
-**Settings in the zip.** The zip also holds your settings (section 18), but never your Claude API key. When you open a zip whose settings are newer than the ones in use, Inkcomplete asks "Use the settings in this zip?". Choose **Use these settings** to take them, or **Cancel** to keep yours. If the assistant was turned off for the book where you exported it, it stays off for the opened book, without asking.
+**Settings in the zip.** The zip also holds your settings (section 18), but never your Claude API key, and never your S3 storage keys or the address of your bucket. When you open a zip whose settings are newer than the ones in use, Inkcomplete asks "Use the settings in this zip?". Choose **Use these settings** to take them, or **Cancel** to keep yours. If the assistant was turned off for the book where you exported it, it stays off for the opened book, without asking.
 
 **Export the books you care about regularly**, unless you keep them in your own storage (section 9). For a book kept on this device only, the zip is the only copy outside your browser.
 
@@ -153,18 +155,19 @@ For a book kept on this device only, that also means:
 - Books are not encrypted in the browser. Anyone who can use your browser on your device can open them. Lock your device.
 - A book made in one browser is not visible in another browser or on another device until you move it with a zip file or keep it in your own storage.
 
-You can also keep a book in a folder on your computer, in your Google Drive or in your OneDrive. A copy always stays on this device as well, so you can write offline. Section 9 explains how.
+You can also keep a book in a folder on your computer, in your Google Drive, in your OneDrive or in S3-compatible storage of your own. A copy always stays on this device as well, so you can write offline. Section 9 explains how.
 
 ## 9. Keep a book in your own storage
 
-Inside a book, choose **Storage** in the top bar. The screen is called **Where this book is kept**. It lists four places:
+Inside a book, choose **Storage** in the top bar. The screen is called **Where this book is kept**. To go back to writing, choose **Back to the book** above the heading, or the book's title in the top bar. It lists five places:
 
 - **Google Drive.** "Inkcomplete can only see the files it creates in your Drive, not your other files."
 - **OneDrive.** "Inkcomplete can only see its own folder in your OneDrive (Apps / Inkcomplete), not your other files."
 - **A folder on this computer.** "Chrome and Edge on a computer only."
+- **S3-compatible storage.** "Amazon S3, Cloudflare R2, MinIO and others. For people who already have a bucket." Section 36 covers it.
 - **This device only.** Marked **In use** while the book is not kept anywhere else.
 
-A book can be kept in one of the first three at a time. While Inkcomplete works, the screen says, for example, "Saving the book to Google Drive…". When it has finished it says "This book is now saved to Google Drive." If some files still have to be sent, it says "Linked. It will be saved to Google Drive in a moment." If you are offline it says "Linked. It will be saved to Google Drive when you are back online."
+A book can be kept in one of the first four at a time. While Inkcomplete works, the screen says, for example, "Saving the book to Google Drive…". When it has finished it says "This book is now saved to Google Drive." If some files still have to be sent, it says "Linked. It will be saved to Google Drive in a moment." If you are offline it says "Linked. It will be saved to Google Drive when you are back online."
 
 If an option is greyed out, the reason is written under it, for example "Your browser cannot save to a folder. Use Chrome or Edge on a computer, or keep using zip export."
 
@@ -205,8 +208,8 @@ To keep a linked book somewhere else instead, stop syncing first, then choose th
 ## 10. Open a book on another device
 
 1. On the other device, open https://inkcomplete.github.io/write/ and choose **Open a book from storage** on the home screen.
-2. Choose **Look in Google Drive**, **Look in OneDrive** or **Choose a folder**, and sign in or pick the folder as in section 9. For a folder, pick the folder you picked on the first device, not the book's own folder inside it. (For this to work the folder has to be reachable from the second computer, for example on a shared or synced drive.)
-3. A list appears, called **Books in Google Drive**, **Books in OneDrive** or **Books in the folder**. Choose **Open** beside the book.
+2. Choose **Look in Google Drive**, **Look in OneDrive**, **Choose a folder** or **Look in S3 storage**, and sign in, pick the folder or fill in the storage form as in sections 9 and 36. For a folder, pick the folder you picked on the first device, not the book's own folder inside it. (For this to work the folder has to be reachable from the second computer, for example on a shared or synced drive.)
+3. A list appears, called **Books in Google Drive**, **Books in OneDrive**, **Books in the folder** or **Books in S3 storage**. Choose **Open** beside the book.
 
 The book is copied to this device and opens, linked to the same storage. From then on, changes made on either device reach the other.
 
@@ -222,9 +225,12 @@ The words at the right of the top bar tell you where your latest changes are.
 | Saved to Google Drive | Everything is saved on this device and in your Google Drive. | Nothing. |
 | Saved to OneDrive | Everything is saved on this device and in your OneDrive. | Nothing. |
 | Saved to folder | Everything is saved on this device and in the folder. | Nothing. |
+| Saved to S3 storage | Everything is saved on this device and in your bucket. | Nothing. |
 | Saving… | Your latest changes are saved on this device and are on their way to your storage. | Nothing. It changes to "Saved to …" once they arrive. |
 | Offline · 1 change waiting (or "Offline · 3 changes waiting") | Inkcomplete cannot reach your storage, usually because you are offline. Your changes are safe on this device. The number counts the scenes and other book files waiting to be sent. | Keep writing. They are sent when you are back online. |
 | Sign in to keep saving | Inkcomplete needs you to sign in again, or, for a folder, to allow it to use the folder again. Your changes are safe on this device meanwhile. | Click the words. A Google or Microsoft window may open, or your browser asks about the folder. Section 15 explains why this happens. |
+| Unlock to keep saving | The book is kept in S3-compatible storage and your storage keys are locked on this device. Your changes are safe on this device meanwhile. | Click the words, choose **Unlock** and type your passphrase (section 36). |
+| Enter your storage keys to keep saving | The book is kept in S3-compatible storage, but this device has no storage keys (they were removed, or this is a new device). Your changes are safe on this device meanwhile. | Click the words, choose **Enter the keys** and fill in the form (section 36). |
 | Needs your attention | Something needs your choice: a scene changed on two devices, book details changed on both, or a problem with the copy in your storage. | Click the words. They take you to the screen that explains what happened (section 12, or the storage screen). |
 | Not saved | Inkcomplete could not save your last changes on this device. A banner says "Could not save your last changes on this device." This status shows even if the book is also kept elsewhere. | Do not close the tab. Free some space on the device, check that you are not in a private window, and export the book as a zip. Your latest typing is held for recovery. |
 
@@ -271,7 +277,7 @@ The app has no screen for the trash yet. To read these copies, export the book (
 
 You can link the book again later. Inkcomplete then saves the whole book again. If you choose the same place, it may find its earlier copy there and show any differences as scenes that need your attention.
 
-**Move a book to another folder.** Stop syncing, then choose **Use a folder** and pick the new place. The old folder is left as it was.
+**Move a book to another folder.** Stop syncing, then choose **Use a folder** and pick the new place. The old folder is left as it was. A book moves to another bucket the same way: stop syncing, then choose **Use S3 storage**. A device holds one S3 connection at a time, so first choose **Remove these keys** in **Settings** and connect the other bucket (section 36). Books still linked to the old bucket then stop syncing on this device and say so.
 
 If Inkcomplete can no longer use a book's folder, the storage screen says "Inkcomplete needs your permission to use the folder again." and shows **Allow access** and **Choose another folder**. **Allow access** asks your browser for permission again. **Choose another folder** saves the book into the folder you pick, in a folder named after the book, unless a different book already has a folder of that name there; then it says "That folder holds a different book." and nothing changes. If the folder there holds an earlier copy of this same book, any differences are shown as scenes that need your attention. Moving forgets scenes that were waiting for your choice, so settle those first: if some are still waiting, Inkcomplete asks before it moves the book, and says that the other version stays in the old folder but the side-by-side view will be gone.
 
@@ -286,6 +292,8 @@ If the move does not work, the screen says why. "The book was not moved." means 
 **A folder.** After a reload, your browser may want your permission again before Inkcomplete can use the folder. The top bar then says **Sign in to keep saving**; click it and allow access when the browser asks. The storage screen says "Inkcomplete needs your permission to use the folder again." and has an **Allow access** button that does the same.
 
 The sign-in is kept in the tab's memory only and is gone when you close the tab, so a new tab may ask once more.
+
+**S3-compatible storage.** There is no sign-in. Your storage keys are kept on this device, encrypted, and stay usable after a reload. After **Forget on this device** the top bar says **Unlock to keep saving**; after **Remove these keys**, or on a new device, it says **Enter your storage keys to keep saving**. Section 36 explains both.
 
 ## 16. Use it offline or install it
 
@@ -316,7 +324,7 @@ Your key is encrypted on your device before it is stored. It is sent only to Ant
 
 **Replace or remove.** **Replace key** saves a different key and passphrase. **Remove key** asks "Remove your API key?" and, once you confirm, the assistant stops until you add a key again.
 
-**A second device.** The encrypted key reaches your other devices only through Google Drive or OneDrive, with your settings. It is never in a zip export and never in a folder on your computer.
+**A second device.** The encrypted key reaches your other devices only through Google Drive, OneDrive or your S3-compatible storage, with your settings. It is never in a zip export and never in a folder on your computer. In S3 storage it is a file in your bucket (`.inkcomplete/vault.json` in your folder there), which anyone who can read the bucket can download; it cannot be opened without your passphrase.
 
 It is sent to your storage while a book kept there is open, and while **Settings** is open: as soon as you save or remove a key there, and when the screen opens. You do not need to go back to the book first. (**Settings** on the home screen uses the storage your books are kept in.) **Settings** does not set out to sign you in: it uses your storage only if this device is already signed in to it. If it is not (for example, after the page was reloaded), the change is sent the next time a book kept there syncs. If Google's permission runs out, or is withdrawn, while Settings is sending, you may be asked to sign in again, as in section 15.
 
@@ -328,7 +336,7 @@ If you remove the key on one device, it is removed on the others too, and they s
 
 If the key in your storage was saved by a newer version of Inkcomplete, Settings says "The Claude key stored for your other devices was saved by a newer version of Inkcomplete, so this device keeps its own. Update the app to use it." (or, on a device with no key of its own, "The Claude key stored for your other devices was saved by a newer version of Inkcomplete. Update the app to use it here."). Reload the page to get the newest version. The newer key is never overwritten.
 
-**Settings travel with you.** For a book kept in Google Drive or OneDrive, Settings says "Settings follow you to your other devices through Google Drive or OneDrive. If you change the same setting on two devices, the latest change wins." A change reaches your other open devices within a few minutes. For a book kept in a folder it says "Settings stay on this device with folder storage."
+**Settings travel with you.** For a book kept in Google Drive, OneDrive or S3-compatible storage, Settings says "Settings follow you to your other devices through Google Drive, OneDrive or your S3 storage. If you change the same setting on two devices, the latest change wins." A change reaches your other open devices within a few minutes. For a book kept in a folder it says "Settings stay on this device with folder storage."
 
 ## 18. The assistant: switches and the Assistant tab
 
@@ -620,14 +628,14 @@ A note page is kept in the zip export and synced to your storage like a scene. I
 | No "Page 1 of 3 · about 3 minutes" above the text | It shows for a scene of a screenplay, a moment after you stop typing. A note page shows its word count instead. |
 | A dialog says "2 characters cannot be printed in the PDF’s typeface and will show as “?”: …" | The PDF's typeface lacks those characters. **Export anyway** prints a "?" for each; **Cancel** goes back. The Fountain export keeps them (section 33). |
 | "Could not save this note. Try again." on a note, in **Attach this note**, or beside one of Claude's notes after **Keep as a note** | The browser refused to store the change, so nothing changed. Try again; if it keeps happening, free some space and export the book as a zip. |
-| "Could not export the PDF.", "Could not export the Final Draft file.", "Could not export the Fountain file." or "Could not export the book." | The file was not made. Try again. If it keeps happening, export the book as a zip file and open an issue (below). |
+| "Could not export the PDF.", "Could not export the Final Draft file.", "Could not export the Fountain file.", "Could not export the Word document.", "Could not export the Markdown file." or "Could not export the book." | The file was not made. Try again. If it keeps happening, export the book as a zip file and open an issue (below). |
 | "Nothing to import was found in that file." (screenplay) | The Fountain file is empty. |
 | "That file type is not supported. Use .fountain or .txt." | **Import a Fountain file** takes only those two kinds. |
 | "Something went wrong, and some scenes may have been added at the end of the book. Check them before you import again." | A Fountain import failed partway, and the scenes it had already added could not be removed. Look at the end of the binder and move any you do not want to the trash. |
 | "The author’s name differs on the other device. This device’s is kept." or "The author’s name was removed on this device and changed on the other. The other device’s is kept." | The screenplay's **Author** was changed on two devices. Change it in **Settings** if you want the other name. |
 | "This book was saved by a newer version of Inkcomplete. Update the app to open it." | Reload the page to get the newest version, then open the book again. A zip of a screenplay gives this message in a copy of Inkcomplete that is older than screenplays (section 31). |
 | "This book was saved by a newer version of Inkcomplete. Update the app on this device." on the storage screen | Another device saved the book with a newer Inkcomplete. Reload the page on this device to get the newest version. A screenplay in your storage gives this message in a copy of Inkcomplete that is older than screenplays (section 31). |
-| "That file is not an Inkcomplete book." | The zip was not made by Export book. To bring in a manuscript, use Import a manuscript inside a book instead. |
+| "That file is not an Inkcomplete book." | The zip was not made by **Export** → **Book as a zip file**. To bring in a manuscript, use Import a manuscript inside a book instead. |
 | "That file type is not supported. Use .md, .markdown, .txt or .docx." | Save the manuscript in one of those formats first. |
 | "This book is not on this device." | The link points to a book that is not in this browser. Open it from a zip file or from your storage. |
 | **Sign in to keep saving** in the top bar | See section 15. Your writing is safe on this device. |
@@ -639,8 +647,9 @@ A note page is kept in the zip export and synced to your storage like a scene. I
 | "Your browser blocked the Google sign-in window. Allow pop-ups for this site and try again." (or the same for Microsoft) | Allow pop-ups for inkcomplete.github.io in your browser's settings, then try again. |
 | "Google sign-in did not finish. Try again." or "Microsoft sign-in did not finish. Try again." | Try again. With Google, make sure you allow Inkcomplete to use its files in your Drive. |
 | "Your Google Drive is full." or "Your OneDrive is full." | Make room in your storage. Your writing keeps saving on this device. |
-| "Google Drive refused the request. Try again later." or "OneDrive refused the request. Try again later." | Try again later. If it keeps happening, open an issue (below). |
-| "OneDrive did not let Inkcomplete use its folder there. Work and school accounts may not allow it; a personal Microsoft account does. Your copy on this device is safe." (on the storage screen, with **Needs your attention** in the top bar) | Signing in again does not help. Ask your administrator, use a personal Microsoft account, or use another storage. |
+| "OneDrive refused the request (accessDenied). A work or school account may not allow apps to keep files in OneDrive; …" (the word in brackets is Microsoft's own name for the refusal) | Signing in again with the same account does not help. A work or school account may need your administrator to allow the app; or use a personal Microsoft account, or another storage. With a personal account, open onedrive.com once and check that your files load, then choose OneDrive again. |
+| "Google Drive refused the request (…). A Google Workspace account may not allow apps to keep files in Drive; …" | Ask your Workspace administrator, or use a personal Google account or another storage. |
+| "OneDrive refused the request (…). Your copy on this device is safe. If it keeps happening, …" or the same for Google Drive | Do what the sentence says. If it keeps happening, open an issue (below) with the word in brackets. |
 | "Your browser cannot save to a folder. Use Chrome or Edge on a computer, or keep using zip export." | Use Google Drive or OneDrive instead, or use Chrome or Edge on a computer. |
 | "That folder holds a different book." | Pick another folder, or rename the book's folder there first. |
 | "Google Drive holds two copies of …" | See section 13. |
@@ -665,15 +674,36 @@ A note page is kept in the zip export and synced to your storage like a scene. I
 | "Your unsaved note is back." | A note you were typing was not added before the tab closed or you left. Its text was kept on this device. Finish it, or choose **Cancel** and **Discard note**. |
 | "This note is too long. Shorten it to 10,000 characters or fewer." | A note or reply can hold up to 10,000 characters. |
 | A tab keeps saying **Saving…**, or that the save failed, in a book with notes | It may be a tab of an older Inkcomplete left open in the same browser. Reload that tab (section 31). |
+| "There is nothing to export yet." | The book, or the chapter chosen under **What to export**, has no scene with text. Note pages and the trash do not count. Choose another chapter, or write something first (section 37). |
+| "Unlock to keep saving" in the top bar, or "Unlock your storage keys to keep saving there." on the storage screen | Your S3 storage keys are locked on this device. Choose **Unlock** and type your passphrase. Your writing is safe on this device (section 36). |
+| "Enter your storage keys to keep saving" in the top bar, or "Enter your storage keys again to keep saving there." on the storage screen | This device has no S3 storage keys. Choose **Enter the keys** and fill in the form again (section 36). |
+| "That passphrase did not unlock your keys." | Check the passphrase for your storage keys. If you have forgotten it, choose **Remove these keys** in **Settings** and enter the keys again with a new passphrase. |
+| "The storage refused these keys. Enter them again. Your copy on this device is safe." | Your S3 storage no longer accepts the keys: they were deleted or deactivated at your provider, or are wrong. Make a new access key there if needed, choose **Remove these keys** in **Settings**, and connect again. |
+| "The storage did not allow this. The access key may not have permission to list, read, write or delete in this bucket. See the setup guide." | The access key's permissions at your provider are too narrow. Check the policy in the [setup guide](s3-setup.md), step 3. |
+| "This device’s clock is wrong, so the storage refused the request. Set the clock and try again." | Turn on automatic date and time on this device. |
+| "The storage has no bucket with that name." | The bucket was deleted or renamed at your provider, or the name was mistyped when you connected. |
+| "The storage says this bucket is somewhere else. Check the endpoint and the region." | The endpoint or region does not match the bucket's region. Remove the keys in **Settings** and connect again with the bucket's own region. |
+| "The storage did not answer the browser. The address may be wrong, or the bucket’s CORS settings do not allow this site. See the setup guide." | Shown when you connect. Check the endpoint, then the bucket's CORS rule ([setup guide](s3-setup.md), step 2). |
+| "If you are online, the storage is not answering this browser. Check the bucket’s CORS settings." on the storage screen, with **Offline** in the top bar | Your changes are waiting safely on this device. If you are online, the bucket's CORS rule may have changed; check it against the setup guide. |
+| "The storage answered, but the browser may not read the ETag header. Add ETag to the exposed headers in the bucket’s CORS settings. See the setup guide." | Add `ETag` to **ExposeHeaders** in the bucket's CORS rule, then connect again. |
+| "This storage cannot refuse a save when the file has changed on another device, so Inkcomplete cannot keep your text safe there. It was not connected." | That storage does not support conditional writes, so it could let two devices save over each other's words. Use another storage. Nothing was stored. |
+| "This storage does not keep a steady version mark on files, so Inkcomplete cannot sync with it safely." | That storage gives one file different version marks. Use another storage. Nothing was stored. |
+| "The storage refused the request. Try again later." | Your S3 storage said no for another reason. Try again later. If it keeps happening, open an issue (below), without your keys. |
+| "The storage keeps sending a listing that cannot be read." | Something between you and your bucket, such as a Wi-Fi sign-in page or a proxy, answers in its place. Your copy on this device is safe. Sign in to the network, or try another one. |
+| "This book is kept in another bucket (…). To keep saving there, remove the storage keys in Settings and enter that storage’s keys, or stop syncing. Your copy on this device is safe." (or "another folder" or "another storage") | This device is now connected to a different bucket, folder or address than the one the book was saved to. In **Settings**, choose **Remove these keys**, then **Enter the keys** of the book's own storage (section 36); or choose **Stop syncing** and link the book to the storage you use now. |
+| "Your S3 storage did not let Inkcomplete keep settings there, so they stay on this device." in **Settings** | The access key may not write in the folder's `.inkcomplete` part. Check the policy in the setup guide. Your books still sync. |
+| "This book is kept in a storage this version of Inkcomplete does not know. Reload the page to update." | The book was linked by a newer Inkcomplete. Reload the page to get the newest version. Nothing is sent or lost meanwhile (section 31). |
+| "Could not save the keys on this device." | The browser refused to store your storage keys. Check that you are not in a private window and that the device has space, then connect again. |
+| The storage screen is blank in a tab of an older Inkcomplete | The book is kept in S3-compatible storage, which that older copy does not know. Reload the page. Nothing is lost (section 31). |
 
 Found a bug or want to ask for something? Open an issue at https://github.com/Inkcomplete/write/issues.
 
 ## 31. Known limits
 
-- **Deleting files by hand in your storage.** If you delete or empty a scene's file yourself in your storage (in Google Drive, OneDrive or the folder), and another device has not synced for a while, that device can put its older text back on top of newer text when it next syncs. Delete scenes inside Inkcomplete instead, where they go to the trash.
-- **A folder on your computer has no bin or version history.** Google Drive and OneDrive keep deleted files in their bin, and earlier versions of files, for a while, so you can get older text back there. A folder on your computer keeps nothing like that: a file overwritten or deleted there is gone. Keep backups: export the book as a zip now and then (section 7).
+- **Deleting files by hand in your storage.** If you delete or empty a scene's file yourself in your storage (in Google Drive, OneDrive, the folder or your bucket), and another device has not synced for a while, that device can put its older text back on top of newer text when it next syncs. Delete scenes inside Inkcomplete instead, where they go to the trash.
+- **A folder on your computer has no bin or version history.** Google Drive and OneDrive keep deleted files in their bin, and earlier versions of files, for a while, so you can get older text back there. A folder on your computer keeps nothing like that: a file overwritten or deleted there is gone. Nor does an S3 bucket, unless you turn on versioning there (the [setup guide](s3-setup.md) recommends it). Keep backups: export the book as a zip now and then (section 7).
 - **The assistant is a helper, not an editor.** Typo fixes miss real-word slips and some British and American spelling pairs (section 19). Notes and answers can be wrong. Nothing the assistant writes is saved except the fixes, continuations and notes you let it apply, which are ordinary edits in your book.
-- **The key and a shared address.** Every site published under the same GitHub account address, `inkcomplete.github.io`, can read this app's browser storage. While your key is remembered on the device (section 17), such a site could also use it. This matters only if someone publishes another site under that account; if you run your own copy, publish it under an account or domain that holds nothing else.
+- **The key and a shared address.** Every site published under the same GitHub account address, `inkcomplete.github.io`, can read this app's browser storage. While your key is remembered on the device (section 17), such a site could also use it. The same goes for your S3 storage keys while they are remembered (section 36), and the address of your bucket is stored in plain form. This matters only if someone publishes another site under that account; if you run your own copy, publish it under an account or domain that holds nothing else.
 - **An older version of Inkcomplete on another device, or in a tab left open.** Reload Inkcomplete on every device, and in every open tab, after an update. An older version knows nothing of what this step added. When it merges the book's details with a change from this device, it leaves out the beats of the plot grid, the book's list of labels, and the labels, label notes and complete marks on chapters and sections. This version notices and keeps them, so with one older copy and one current copy nothing is dropped. With a third device that has not synced since, a beat, a label, or a label or complete mark on a chapter or section can still be lost, or one you removed can come back; check them once every device has reloaded. It can bring back a story bible entry you moved to the trash on this device; move it to the trash again. It shows sections as plain folders, and starts the scene numbers again inside them. It shows note pages as ordinary scenes: it counts them in the word total, numbers them, runs the assistant inside them, and **may send them to Claude** as other scenes and in a whole-book check. With two devices on different versions, that is a privacy point: a note page you never meant for Claude can reach it from the older device. It does not show your notes (the post-its) at all; see below.
 - **A plot note on a scene trashed elsewhere.** If one device moves a scene to the trash while the other writes a plot grid note for it, the note is kept in the book's details but is not shown anywhere, and nothing says so.
 - **A trashed scene or entry can come back.** If its copy in the trash and its removal reach another device in different syncs, a scene or story bible entry you moved to the trash can reappear. No text is lost. Move it to the trash again.
@@ -701,6 +731,16 @@ Found a bug or want to ask for something? Open an issue at https://github.com/In
 - **Two identical loose notes.** When a note's file was changed outside Inkcomplete and two devices both settled it, or Google Drive held two copies of it, the same text can come back as two loose notes. Nothing is lost; move one to the trash.
 - **A highlight can be lost when a word changes.** Inkcomplete would rather lose a note's highlight than put it on the wrong words. A note on a whole paragraph, or on a short line of speech on its own, has no words around it to be found by, so changing a word in it can lose the highlight. The note stays on the scene, with its words quoted (section 35).
 - **Tab does not reach every line type everywhere.** It skips a type the saved file could not keep in that place, for example Dialogue with no Character above it, and a second Parenthetical straight under another cannot be reached with it. Type the brackets yourself, or use **Line type**, which refuses a type the file cannot keep and says so to screen readers.
+- **An older Inkcomplete and a book kept in S3-compatible storage.** A copy of Inkcomplete from before S3 storage does not know it. On another device, nothing happens: it does not sync the book and changes nothing in the bucket. In a tab of an older copy left open in the same browser, the book's text keeps saving on this device, nothing is sent and nothing is lost, but its storage screen goes blank. Reload the page to get the newest version; the book then syncs as before.
+- **A book kept in a storage this version does not know** (from a newer Inkcomplete) says "This book is kept in a storage this version of Inkcomplete does not know. Reload the page to update." and has no **Stop syncing** button until you reload.
+- **S3-compatible storage was tested only against a stand-in.** Amazon S3, Cloudflare R2, Backblaze B2 and MinIO have not yet been tried with real accounts by us. Connect checks what matters before it stores anything, and refuses a storage that could lose words. If yours behaves oddly, tell us in an issue.
+- **Temporary S3 keys do not work.** Keys that come with a session token (from single sign-on or a role) are not supported. Use a long-term access key made for Inkcomplete.
+- **A storage that lists files late.** Some self-hosted storage shows a new or deleted file in its listing only after a while. On such a storage, a scene you moved to the trash can come back on another device. No text is lost. Amazon S3 lists what was written at once.
+- **A renamed book in "Look in S3 storage".** The list of books in your bucket shows each book's title as it was when the book was first saved there. If you stop syncing a renamed book and link it to the same bucket again, Inkcomplete may make a second folder for it there instead of finding the first. Nothing is lost; the old folder stays as it was.
+- **A Word or Markdown file made by Export is for reading.** Importing it again (section 6) gives chapters and scenes, but sections become scenes and the Word file's title page becomes a first chapter. To move a book, use the zip (section 7).
+- **Right-to-left text in Word.** Hebrew or Arabic paragraphs go into the Word file with every character, but are not marked as right-to-left, so Word may set them left to right. The Word file names its fonts (Times New Roman) but does not include them.
+- **The Word file has not been opened in Microsoft Word by us.** It was checked against the file format and in LibreOffice. If Word asks to repair it, please open an issue.
+- **Your S3 storage costs what your provider charges.** Inkcomplete makes small requests every few seconds to minutes while a book is open (the [setup guide](s3-setup.md) has the detail). Your provider bills them, not Inkcomplete.
 
 ## 32. Write a screenplay
 
@@ -711,7 +751,7 @@ A screenplay is written in a script editor, where **Tab** changes a line's type 
 **What is different from a novel.**
 
 - The first view is **Script**, not **Write**. **Make a Scene · corkboard** and **Plotris · plot grid** work as before; **Sideworld · story bible** and **Procrastinote · notes** too. A note page in a screenplay is also written in the script editor, with no assistant, and stays out of the page count and every export.
-- The top bar has **Export**, a menu, in place of **Export book**, and **Import a Fountain file** in place of **Import a manuscript** (section 33).
+- The **Export** menu has the screenplay's own items (PDF, Final Draft, Fountain and the zip) in place of a novel's, and the top bar has **Import a Fountain file** in place of **Import a manuscript** (section 33).
 - The scene's name in the binder, the corkboard and the plot grid is its first scene heading, without a scene number such as `#12#` at its end. A scene with no heading is called "Untitled scene". The scene card has no **Scene title** and no **Word target**; its other fields are the same. A line under the card says the scene is stored as a Fountain text file.
 - Pages are counted in place of words (below).
 - **Settings** has an **Author** field for the book (section 33).
@@ -894,3 +934,72 @@ An older version of Inkcomplete does not show notes; see section 31, which also 
 ### Notes in a screenplay
 
 Notes work the same way in a screenplay: on words in a script line, on a scene, and everywhere else. Changing a line's type does not move a note, and notes typed into the script between `[[` and `]]` are a different thing (section 32).
+
+## 36. Keep a book in S3-compatible storage
+
+S3-compatible storage is a bucket of your own at a storage provider: Amazon S3, or another service that works the same way, such as Cloudflare R2, Backblaze B2 or MinIO. It is for writers who already have one, or want one. Google Drive and OneDrive are easier to set up (section 9). The storage is yours, under your provider's terms, and your provider bills you for it, not Inkcomplete.
+
+**Before you start**, set up the bucket: it needs a CORS rule that lets this site reach it, and an access key for that bucket. The [setup guide](s3-setup.md) gives each step, with the settings to paste. The link **How to set up a bucket** in the form opens it too.
+
+**Connect.**
+
+1. Inside a book, choose **Storage**, then **Use S3 storage** under **S3-compatible storage**.
+2. The form **Connect S3-compatible storage** opens. Fill in **Endpoint** ("The address of your storage, for example https://s3.eu-north-1.amazonaws.com."), **Region** ("Use “auto” for Cloudflare R2."), **Bucket**, **Folder in the bucket** (it starts as `inkcomplete`), **Access key ID** and **Secret access key**. Leave **Use path-style addresses** as it is unless the guide says otherwise.
+3. Choose a passphrase of at least 12 characters and type it in **Passphrase** and **Repeat passphrase**.
+4. Choose **Connect**. The form says "Checking the storage…", then "Saving your keys on this device…".
+
+Before anything is saved, Inkcomplete checks the storage with a small test file in your folder, which it deletes again. It checks that the keys work, that the browser may read the storage's version mark on a file (the ETag), and that the storage **refuses a save when the file has changed on another device**. A storage that cannot do that could let two devices save over each other's words, so it is refused: "This storage cannot refuse a save when the file has changed on another device, so Inkcomplete cannot keep your text safe there. It was not connected." Every refusal leaves nothing stored on this device. Section 30 and the setup guide list each message and what to do.
+
+When it works, the screen says "Connected to *your bucket*." and saves the book there, as for the other places: "This book is now saved to S3 storage." The card shows where: "In your bucket *bucket*: *folder* / *the book's folder*." and "Keys saved for *bucket* · unlocked on this device". The top bar says **Saved to S3 storage**. Syncing, **Sync now**, **Stop syncing** and the **Needs your attention** screen work as for the other places (sections 9 to 14).
+
+**On another device**, choose **Open a book from storage** on the home screen, then **Look in S3 storage**. The same form opens: type the same endpoint, bucket, folder and keys, and a passphrase for that device (it may differ). The list **Books in S3 storage** shows the books in your folder; choose **Open**. Your keys are kept on each device separately: they never travel with the book, your settings or a zip.
+
+**Your keys and the passphrase.** As the form says: "Your keys are encrypted on this device before they are stored, and are sent only to the storage address above." This device then remembers how to open them, so they work after a reload without the passphrase. This means anyone who can use your browser profile on this device, or a script running in this site's address in your browser, can use the keys while they are remembered. Lock your device.
+
+**Settings** has a block called **Storage keys**:
+
+- **Forget on this device** locks the keys here: "Forget on this device locks your storage keys here. Your passphrase unlocks them again." The top bar of a book kept in your bucket then says **Unlock to keep saving**. Your writing keeps saving on this device. Click the words, choose **Unlock**, and type the passphrase in **Unlock your storage keys**. A wrong one says "That passphrase did not unlock your keys."
+- **Remove these keys** asks **Remove your storage keys?**: "The keys and the connection to *bucket* are removed from this device. Books kept in S3 storage stay on this device, but stop syncing until you enter the keys again. Nothing in the bucket is changed." Afterwards it says "Your storage keys were removed from this device.", and those books' top bar says **Enter your storage keys to keep saving**.
+- The passphrase cannot be recovered. If you forget it: "Forgotten your passphrase? Remove the keys in Settings and enter them again."
+
+Neither button changes anything in your bucket. To withdraw access for good, delete or deactivate the access key at your provider.
+
+**One bucket per device.** A device is connected to one bucket, folder and address at a time. A book saved to another one says "This book is kept in another bucket (…). To keep saving there, remove the storage keys in Settings and enter that storage’s keys, or stop syncing. Your copy on this device is safe."
+
+**What is in your bucket.** Inside your folder, each book has its own folder, named after its title when it was first saved there, holding the same plain files as a zip export (section 7). Your folder also holds `.inkcomplete/settings.json`, your settings, so they follow you to your other devices, and, if you have saved a Claude API key, `.inkcomplete/vault.json`, that key in encrypted form (section 17). Anyone who can read the bucket can read your books and download the encrypted key file; the key cannot be opened without its passphrase. Your storage keys are never in the bucket. Settings and the encrypted key follow the bucket this device is connected to now: if you remove the storage keys and enter another bucket's keys, settings are read from and saved to that bucket, and the old bucket's copy is left as it was.
+
+**What leaves your browser.** With a book kept in S3 storage, your browser sends requests only to the endpoint you typed: to list, read, save and delete the book's files, your settings and the encrypted key file. Each request carries your access key ID and a signature made with the secret key; the secret itself is never sent, and never put in a web address, a log or an error message. Nothing passes through Inkcomplete, because there is no Inkcomplete server. See also the [privacy page](../public/privacy.html).
+
+**Costs.** Inkcomplete lists the book's folder each time it checks for changes and uploads each scene you change. A day of writing may come to a few thousand small requests. Your provider's prices apply.
+
+**No bin in a bucket.** A bucket keeps no earlier versions of a file unless you turn on versioning there. The setup guide recommends it.
+
+## 37. Send your book to someone: Word and Markdown
+
+A novel's **Export** menu has three items: **Word document (.docx)**, **Markdown (.md)** and **Book as a zip file**. The zip is the whole book, for a backup or a move (section 7). The other two make one file for someone to read: an editor, an agent, a friend, or another program.
+
+**Export.**
+
+1. Choose **Export**, then **Word document (.docx)** or **Markdown (.md)**. A dialog opens, called **Export as a Word document** or **Export as Markdown**. It says: "For sending to someone to read. Note pages, notes, the story bible and the trash are left out."
+2. Under **What to export**, choose **The whole book**, or one of the book's top-level chapters (or acts or parts). A chapter that holds only note pages is not listed.
+3. Tick **Include scene titles** if you want each scene's title printed as a small heading. It is off at first; then scenes are separated by a break.
+4. For Word only: choose the **Paper size**, **A4** (chosen at first) or **US Letter**, and type an **Author** if you want one on the title page.
+5. Choose **Export**. While the file is made it says "Exporting…". The file downloads, and the line beside **Export** says, for example, "Exported 4,512 words to My Book.docx." The count is the words of the scenes in the file; headings are not counted.
+
+Your latest typing is saved first, so the file has what is on screen. Exporting changes nothing in the book and sends nothing anywhere: the file is made in your browser. If there is nothing to put in the file, the dialog says "There is nothing to export yet." and makes no file.
+
+**What the file holds.** Your scenes' text in the order of the binder, with bold and italic, and the names of your chapters and sections as headings. A scene with no text is left out. A scene outside any chapter is printed where it stands in the binder: after a chapter, it reads as part of that chapter, and a file imported again puts it there.
+
+**What it never holds.** Note pages, your notes (the post-its), Claude's notes, the story bible, scenes in the trash, the scene card (synopsis, status, labels, POV, place, facts), the plot grid, your settings and any key.
+
+**Chapter headings.** A chapter's heading is its title exactly as the binder shows it. Only when the title is empty, or is still "Untitled chapter" (or "Untitled act", "Untitled part", "Untitled section"), the heading is the word and number instead, such as "Chapter 3", "Act 1" or "Section 2.1", numbered as in section 28. A folder that holds only note pages prints nothing and takes no number. An empty chapter prints its heading. No scene numbers are printed.
+
+**The Word file.** A title page with the book's title and, if you typed one, the author. Each top-level folder (a chapter, or an act or part) starts on a new page as a Heading 1; a folder inside it (a section, or a chapter inside an act) is a Heading 2, and anything deeper a Heading 3, so Word's navigation pane shows your structure. With **Include scene titles**, a scene's title is a heading one level below its folder. Scenes are separated by a centred `* * *`. The text is set as a manuscript: Times New Roman 12 point, double-spaced, the first line of each paragraph indented 1.27 cm, except the first paragraph after a heading or a break. Page numbers are at the top right from the second page. A file of one chapter has no title page and starts with the chapter. The file is named after the book, for example "My Book.docx", or "My Book - Chapter 2.docx" for one chapter.
+
+**The Markdown file.** One plain text `.md` file. Top-level folders are `#` headings, folders inside them `##`, deeper ones `###`, and scenes are separated by a line `***`. With **Include scene titles**, a scene's title is a heading one level below its folder. The text of each scene is written as Inkcomplete stores it, with `**bold**` and `*italic*`. There is no title and no author line. One thing is added: a backslash in front of anything a Markdown program would read as something other than your words, so the file shows the same text as the Word file. At the start of a line that is `#`, `>`, a dash, plus or star before a space (dialogue that starts with a dash stays dialogue, not a list), a number before `.` or `)` (`1986. That year`), and a line made only of dashes, `=`, `***` or `___`; anywhere in a line it is `<` (so `<Run>` is not taken for a tag and dropped), a backtick, `[`, `~`, `|`, and an `&` that would start a character such as `&copy;`. Inkcomplete and its own import read `\-` as `-`, so nothing changes in the book. Two things are left out because a Markdown program would not show them anyway: white space at the end of a line, and an indent of four spaces or a tab at the start of one (it would turn the paragraph into code).
+
+**Remembered on this device.** Your choices in the dialog, the author included, are remembered for each book on this device. They are not saved in the book, not synced to your other devices and not in a zip. If a chosen chapter is gone, the dialog goes back to **The whole book**.
+
+**Screenplays** keep their own **Export** menu (PDF, Final Draft, Fountain and the zip; section 33). Word and Markdown are offered for novels only.
+
+Importing a Word or Markdown file made this way gives the chapters and scenes back, but not everything (section 31).

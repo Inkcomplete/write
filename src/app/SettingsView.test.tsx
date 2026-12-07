@@ -430,7 +430,18 @@ describe('settings and other devices', () => {
     ).toBeVisible();
   });
 
-  it('says that settings follow the writer only when the open book is kept in Google Drive or OneDrive', async () => {
+  it('S3 storage that refused its settings folder says settings stay on this device, in its own words', async () => {
+    await getStore().setBinding(pid, 's3', { id: 'the-salt-road-abc123', title: 'The Salt Road' });
+    useSettingsSync.setState({ refused: 's3' });
+    openApp(`#/p/${pid}/settings`);
+    expect(
+      await screen.findByText('Your S3 storage did not let Inkcomplete keep settings there, so they stay on this device.'),
+    ).toBeVisible();
+    expect(screen.queryByText(/Google|OneDrive/)).toBeNull();
+    useSettingsSync.setState({ refused: null });
+  });
+
+  it('says that settings follow the writer only when the open book is kept in Google Drive, OneDrive or S3 storage', async () => {
     openApp('#/settings');
     await screen.findByRole('heading', { name: 'Settings' });
     expect(screen.queryByText(SETTINGS_SYNC_TEXT)).toBeNull();
@@ -440,7 +451,7 @@ describe('settings and other devices', () => {
     await screen.findByText('Settings stay on this device with folder storage.');
     expect(screen.queryByText(SETTINGS_SYNC_TEXT)).toBeNull();
     cleanup();
-    for (const provider of ['gdrive', 'onedrive'] as const) {
+    for (const provider of ['gdrive', 'onedrive', 's3'] as const) {
       await getStore().setBinding(pid, provider, { id: 'folder-1', title: 'The Salt Road' });
       openApp(`#/p/${pid}/settings`);
       expect(await screen.findByText(SETTINGS_SYNC_TEXT)).toBeVisible();
@@ -553,7 +564,7 @@ describe('settings and other devices', () => {
 describe('settings reach storage while the Settings screen is open', () => {
   afterEach(() => setProviders(null));
 
-  async function cloud(provider: 'gdrive' | 'onedrive' = 'gdrive') {
+  async function cloud(provider: 'gdrive' | 'onedrive' | 's3' = 'gdrive') {
     const storage = new MemoryProvider(new Map(), provider);
     setProviders({ [provider]: storage });
     await getStore().setBinding(pid, provider, { id: 'folder-1', title: 'The Salt Road' });
@@ -600,6 +611,16 @@ describe('settings reach storage while the Settings screen is open', () => {
     await waitFor(async () => expect(await remote('settings.json')).not.toBeNull());
     await enterKey(user);
     await waitFor(async () => expect((await remote('vault.json'))?.wraps).toBeDefined());
+  });
+
+  it('a book kept in S3 storage: its Settings sync there too', async () => {
+    const user = userEvent.setup();
+    const remote = await cloud('s3');
+    openApp(`#/p/${pid}/settings`);
+    await waitFor(async () => expect(await remote('settings.json')).not.toBeNull());
+    await enterKey(user);
+    await waitFor(async () => expect((await remote('vault.json'))?.wraps).toBeDefined());
+    expect(JSON.stringify(await remote('vault.json'))).not.toContain(KEY);
   });
 
   it('never asks for a sign-in: with no token held (after a reload), opening Settings, saving and removing a key ask Google for nothing', async () => {

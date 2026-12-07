@@ -1,0 +1,338 @@
+import { describe, expect, it } from 'vitest';
+import { strFromU8, unzipSync } from 'fflate';
+import { buildMarkdown, guardBody } from './markdown';
+import { buildManuscript, type ManuscriptInput } from './manuscript';
+import { buildDocx, xmlSafe } from './docx';
+import { markdownToBlocks } from '../io/importMarkdown';
+import { splitManuscript } from '../io/splitManuscript';
+import { docToMd, mdToDoc } from '../editor/markdown';
+import { Marked } from 'marked';
+import type { JSONContent } from '@tiptap/core';
+import { createManifest } from '../project/manifest';
+import type { BinderNode, FolderLevel, PageKind, SceneMeta } from '../project/types';
+
+const meta = (id: string, title = ''): SceneMeta => ({
+  id,
+  title,
+  synopsis: `synopsis of ${id}`,
+  status: 'first-draft',
+  pov: '',
+  place: '',
+  wordTarget: null,
+  updated: '2026-12-07T00:00:00.000Z',
+  facts: [],
+  factsEdited: [],
+});
+const scene = (id: string): BinderNode => ({ id, type: 'scene' });
+const folder = (id: string, title: string, children: BinderNode[], level: FolderLevel | undefined = 'chapter'): BinderNode =>
+  level ? { id, type: 'folder', title, level, children } : { id, type: 'folder', title, children };
+
+function book(binder: BinderNode[], bodies: Record<string, string>, opts: { titles?: Record<string, string>; pages?: Record<string, PageKind> } = {}): ManuscriptInput {
+  const ids = Object.keys(bodies);
+  return {
+    manifest: { ...createManifest('The Salt Road', 'novel'), binder },
+    index: ids.map((id) => ({ id, page: opts.pages?.[id] ?? 'text' })),
+    scenes: ids.map((id) => ({ meta: meta(id, opts.titles?.[id] ?? `Title ${id}`), body: bodies[id]! })),
+  };
+}
+
+const md = (input: ManuscriptInput, sceneTitles = false, extra: { chapterId?: string } = {}) =>
+  buildMarkdown(buildManuscript(input, { sceneTitles, titleBlock: false, ...extra }), input.scenes);
+
+describe('buildMarkdown (D7)', () => {
+  it('# / ## / ### for folders by depth, *** between scenes, a blank line between blocks, one final newline, no title, no front matter', () => {
+    const input = book(
+      [
+        folder('c1', 'The Crossing', [scene('a'), scene('b')]),
+        folder('c2', 'Untitled chapter', [folder('s1', 'At the Ford', [scene('c')], 'section'), folder('s2', 'Deeper', [folder('x', 'Deepest', [scene('d')], undefined)], 'section')]),
+      ],
+      { a: 'The river *dropped*.', b: 'Nobody spoke.\n\nThen **Mara** did.', c: 'Cold.', d: 'Dark.' },
+    );
+    expect(md(input)).toBe(
+      '# The Crossing\n\nThe river *dropped*.\n\n***\n\nNobody spoke.\n\nThen **Mara** did.\n\n# Chapter 2\n\n## At the Ford\n\nCold.\n\n## Deeper\n\n### Deepest\n\nDark.\n',
+    );
+  });
+
+  it('the title block and author are never printed, even when the model has them', () => {
+    const input = book([scene('a')], { a: 'A.' });
+    expect(buildMarkdown(buildManuscript(input, { sceneTitles: false, author: 'A. Writer' }), input.scenes)).toBe('A.\n');
+  });
+
+  it('scene titles one level below their folder, ## at the top of the binder, escaped like the editor escapes', () => {
+    const input = book(
+      [scene('top'), folder('c1', '*Stars* & #1', [scene('a'), scene('b')]), folder('c2', 'Two', [folder('s', 'S', [scene('c')], 'section')])],
+      { top: 'P.', a: 'A.', b: 'B.', c: 'C.' },
+      { titles: { top: 'Before', a: '#hash_tag', b: '', c: 'Deep' } },
+    );
+    expect(md(input, true)).toBe('## Before\n\nP.\n\n# \\*Stars\\* & #1\n\n## \\#hash\\_tag\n\nA.\n\n***\n\nB.\n\n# Two\n\n## S\n\n### Deep\n\nC.\n');
+  });
+
+  it('the scene text is printed as stored: no re-escaping of what the editor wrote, no re-wrapping or normalising', () => {
+    const body = 'She _ran_ and __shouted__,\nthen  stopped.\n\n\n  Two\tspaces, a lone * star, a \\* kept escape, “curly” — and 🇸🇪.';
+    const input = book([folder('c', 'One', [scene('a')])], { a: body });
+    expect(md(input)).toBe(`# One\n\n${body}\n`);
+    // Only the line ends' white space goes (the editor drops it; two spaces are a line break to a reader).
+    expect(md(book([scene('a')], { a: 'then  stopped.   \nNext.\t' }))).toBe('then  stopped.\nNext.\n');
+  });
+
+  it('a stored line that would read as a heading or a break gets backslashes, so it reads as text', () => {
+    expect(guardBody('# Not a chapter\nok\n  ## nor this\n***\n* * *\n---\n___\n===\nC# is fine\n\\# kept\n****')).toBe(
+      '\\# Not a chapter\nok\n  \\## nor this\n\\*\\*\\*\n\\* * *\n\\---\n\\_\\_\\_\n\\===\nC# is fine\n\\# kept\n\\*\\*\\*\\*',
+    );
+    expect(guardBody('#x\r\n---\r\nend')).toBe('\\#x\r\n\\---\r\nend');
+    // `--` alone under a line is a heading underline to a reader; `-- dash` is text to both.
+    expect(guardBody('**bold**\n--\n-- dash')).toBe('**bold**\n\\--\n-- dash');
+    // the editor reads the guarded text as the same words
+    for (const body of ['# Not a chapter', '***', '* * *', '---', '===', '__ _', 'a ***b\n***\nc*** d']) expect(mdToDoc(guardBody(body))).toEqual(mdToDoc(body));
+  });
+
+  it('a body line "# x" does not come back as a chapter when the file is imported again', () => {
+    const input = book([folder('c', 'One', [scene('a')])], { a: 'Before.\n\n# Not a chapter\n\n***\n\nAfter.' });
+    const chapters = splitManuscript(markdownToBlocks(md(input)));
+    expect(chapters.map((c) => c.title)).toEqual(['One']);
+    expect(chapters[0]!.scenes).toHaveLength(1);
+  });
+
+  it('empty and blank scenes give nothing; a book with no text gives an empty string', () => {
+    const input = book([folder('c', 'One', [scene('a'), scene('e'), scene('b')])], { a: 'A.', e: '  \n\n', b: 'B.' });
+    expect(md(input)).toBe('# One\n\nA.\n\n***\n\nB.\n');
+    expect(buildMarkdown([], [])).toBe('');
+  });
+
+  it('a body ending in newlines is kept as is and not followed by extra blank lines', () => {
+    const input = book([scene('a'), scene('b')], { a: 'A.\n', b: 'B.\n\n' });
+    expect(md(input)).toBe('A.\n\n***\n\nB.\n\n');
+  });
+
+  it('one chapter: that folder only', () => {
+    const input = book([folder('c1', 'One', [scene('a')]), folder('c2', 'Two', [scene('b')])], { a: 'A.', b: 'B.' });
+    expect(md(input, false, { chapterId: 'c2' })).toBe('# Two\n\nB.\n');
+  });
+
+  it('round trip through the step-1 importer: same chapters, scenes and text (scene titles on and off)', () => {
+    const input = book(
+      [folder('c1', 'The Crossing', [scene('a'), scene('b')]), folder('c2', 'The *Far* Bank', [scene('c')])],
+      { a: 'The river *dropped*.\n\nIt was **cold**.', b: 'Nobody spoke.', c: 'Dawn & dusk < noon.' },
+      { titles: { a: 'Dawn', b: 'Ford', c: 'Bank' } },
+    );
+    for (const sceneTitles of [false, true]) {
+      const chapters = splitManuscript(markdownToBlocks(md(input, sceneTitles)));
+      expect(chapters.map((c) => c.title)).toEqual(['The Crossing', 'The *Far* Bank']);
+      expect(chapters.map((c) => c.scenes.map((s) => s.body))).toEqual([['The river *dropped*.\n\nIt was **cold**.', 'Nobody spoke.'], ['Dawn & dusk \\< noon.']]);
+      // `\<` is `<` to the editor: the same words.
+      expect(mdToDoc(chapters[1]!.scenes[0]!.body)).toEqual(mdToDoc('Dawn & dusk < noon.'));
+      if (sceneTitles) expect(chapters.flatMap((c) => c.scenes.map((s) => s.title))).toEqual(['Dawn', 'Ford', 'Bank']);
+    }
+  });
+});
+
+// ---- property: the writer's words exactly, and the same scenes as the Word export ----
+
+function rng(seed: number) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 2 ** 32;
+  };
+}
+const PIECES = [
+  'word', 'naïve', '日本語', 'مرحبا', '😀', '🇸🇪', '“q”', "it's", ' ', '  ', '\t', '&', '<', '*', '**', '_', '__', '\\', '\\*', '#', '# ', '## ',
+  '***', '* * *', '---', '===', '- ', '> ', '1. ', '\r\n', '\n', '\n\n', '\n \n', '—', 'a_b', 'end.',
+];
+const pick = <T,>(next: () => number, xs: readonly T[]) => xs[Math.floor(next() * xs.length)]!;
+const randomBody = (next: () => number) => Array.from({ length: Math.floor(next() * 30) }, () => pick(next, PIECES)).join('');
+
+function randomBinder(next: () => number, bodies: Record<string, string>, pages: Record<string, PageKind>, depth = 1): BinderNode[] {
+  const nodes: BinderNode[] = [];
+  const n = 1 + Math.floor(next() * 3);
+  for (let i = 0; i < n; i++) {
+    const id = `n${Object.keys(bodies).length}x${depth}x${i}x${Math.floor(next() * 1e6)}`;
+    if (depth < 4 && next() < 0.35) {
+      nodes.push(folder(id, next() < 0.3 ? 'Untitled chapter' : `F ${pick(next, PIECES)}`, randomBinder(next, bodies, pages, depth + 1), depth === 1 ? 'chapter' : 'section'));
+    } else {
+      bodies[id] = randomBody(next);
+      if (next() < 0.1) pages[id] = 'note';
+      nodes.push(scene(id));
+    }
+  }
+  return nodes;
+}
+
+/** The text of the Word document's body paragraphs. */
+function docxText(bytes: Uint8Array): string[] {
+  const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const doc = new DOMParser().parseFromString(strFromU8(unzipSync(bytes)['word/document.xml']!), 'application/xml');
+  return Array.from(doc.getElementsByTagNameNS(W, 'p'))
+    .filter((p) => ['Normal', 'FirstParagraph'].includes(p.getElementsByTagNameNS(W, 'pStyle')[0]?.getAttributeNS(W, 'val') ?? ''))
+    .map((p) => Array.from(p.getElementsByTagNameNS(W, 'r')).map((r) => Array.from(r.childNodes).map((c) => ((c as Element).localName === 'tab' ? '\t' : (c as Element).localName === 't' ? c.textContent : '')).join('')).join(''));
+}
+
+const shown = (body: string) => (mdToDoc(body).content ?? []).map((p) => (p.content ?? []).map((n) => n.text ?? '').join('')).filter((t) => !/^[ \t]*$/.test(t));
+/**
+ * Whether guardBody's only changes to `body` are backslashes before ASCII punctuation (or at a line
+ * end), white space dropped at line ends, and indentation of four columns or with a tab dropped.
+ */
+function onlyGuarded(body: string, guarded: string): boolean {
+  const a = body.split(/(\r\n|\r|\n)/);
+  const b = guarded.split(/(\r\n|\r|\n)/);
+  if (a.length !== b.length) return false;
+  return a.every((line, i) => {
+    if (i % 2 === 1 || /^[ \t]*$/.test(line)) return line === b[i];
+    const want = line.replace(/[ \t]+$/, '').replace(/^(?:[ ]{0,3}\t|[ ]{4,})[ \t]*/, '');
+    const got = b[i]!;
+    let k = 0;
+    for (let j = 0; j < got.length; j++) {
+      if (got[j] === want[k]) k++;
+      else if (got[j] !== '\\' || !(j + 1 === got.length || /[!-/:-@[-`{-~]/.test(got[j + 1]!))) return false;
+    }
+    return k === want.length;
+  });
+}
+
+describe('the writer’s words exactly (property, 300 random books)', () => {
+  it('every printed scene body equals the stored body byte for byte, apart from the guard’s backslashes and the white space it drops; nothing else is between them but headings, breaks and blank lines; Word holds the same scenes in the same order', () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      const next = rng(seed);
+      const bodies: Record<string, string> = {};
+      const pages: Record<string, PageKind> = {};
+      const binder = randomBinder(next, bodies, pages);
+      const input = book(binder, bodies, { pages });
+      const sceneTitles = next() < 0.5;
+      const blocks = buildManuscript(input, { sceneTitles, titleBlock: false });
+      const out = buildMarkdown(blocks, input.scenes);
+
+      // the scenes printed: those Word prints, in the same order
+      const order = blocks.flatMap((b, i) => (b.kind === 'para' && b.scene !== (blocks[i - 1] as { scene?: string } | undefined)?.scene ? [b.scene!] : []));
+      expect(new Set(order).size, `seed ${seed}`).toBe(order.length);
+
+      let rest = out;
+      let at = 0;
+      for (const id of order) {
+        const guarded = guardBody(bodies[id]!);
+        expect(onlyGuarded(bodies[id]!, guarded), `seed ${seed} ${id}`).toBe(true);
+        const found = out.indexOf(guarded, at);
+        expect(found, `seed ${seed} ${id}`).toBeGreaterThanOrEqual(at);
+        rest = rest.replace(guarded, '\u0000');
+        at = found + guarded.length;
+      }
+      for (const line of rest.split('\n')) expect(line, `seed ${seed}`).toMatch(/^(\u0000|#{1,3} .*|\*\*\*|)+$/);
+
+      // Word: same scenes, same paragraphs, same order
+      const word = docxText(buildDocx(blocks, { paper: 'a4', title: 'x' }));
+      expect(word, `seed ${seed}`).toEqual(order.flatMap((id) => shown(bodies[id]!)).map(xmlSafe));
+      // and Markdown read back by the editor's parser gives the same paragraphs (apart from white
+      // space at their two ends, which no reader shows)
+      const ends = (t: string) => t.replace(/^[ \t]+|[ \t]+$/g, '');
+      expect(order.flatMap((id) => shown(guardBody(bodies[id]!)).map(ends)), `seed ${seed}`).toEqual(order.flatMap((id) => shown(bodies[id]!).map(ends)));
+    }
+  });
+});
+
+describe('a large book', () => {
+  it('builds 300,000 words of Markdown quickly', () => {
+    const bodies: Record<string, string> = {};
+    const binder: BinderNode[] = [];
+    for (let c = 0; c < 60; c++) {
+      const kids: BinderNode[] = [];
+      for (let s = 0; s < 10; s++) {
+        const id = `c${c}s${s}`;
+        bodies[id] = Array.from({ length: 10 }, () => 'The river dropped and *nobody* spoke for a long while. '.repeat(5)).join('\n\n');
+        kids.push(scene(id));
+      }
+      binder.push(folder(`c${c}`, `Chapter ${c}`, kids));
+    }
+    const input = book(binder, bodies);
+    const t = performance.now();
+    const out = md(input);
+    const ms = performance.now() - t;
+    expect(out.length).toBeGreaterThan(1_500_000);
+    expect(ms).toBeLessThan(2000);
+  });
+});
+
+// ---- what a Markdown reader shows: the editor's text, as the Word export shows it ----
+
+/** The paragraphs a CommonMark/GFM reader (marked) shows for `markdown`, as plain text; anything but a paragraph fails. */
+function renderedParagraphs(markdown: string): string[] {
+  const html = new Marked({ gfm: true }).parse(markdown, { async: false }) as string;
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+  return Array.from(doc.body.children).map((el) => {
+    if (el.tagName !== 'P') return `<${el.tagName.toLowerCase()}> ${el.textContent}`;
+    // A hard line break is a line end to a reader; the editor and Word join the lines with a space.
+    return (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+  });
+}
+/** What the editor shows, paragraph by paragraph, with white space as a browser lays it out. */
+const editorParagraphs = (body: string) => shown(body).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean);
+
+const LITERAL = [
+  '- Hej, sa han.', '+ plus', '  - nested', '* star item', '1. First thing', '2) second', '1986. That year', '> quoted',
+  '    four spaces', '\tA tab', '  \t mixed', 'He said <whatever> to me', 'a<br>b', '<b>x</b>', '<!-- c -->', '<div>',
+  '`code`', '``', '~~strike~~', '~', '[link](http://x.y)', '![img](x)', '[ref]: http://x', '[x]', 'AT&T &amp; co', '&copy; 2020',
+  '&#35; x', '&#x41;', '```', '~~~', '```js', '| a | b |', '|---|---|', 'a | b', '-', '--', '=', '==', '- - -', '+ + +',
+  'end\\', 'two\\\\', '# x', '#x', '***', '* * *', '___', '---', '===', '\\# kept', '\\- kept', 'http://example.org', 'www.example.org',
+];
+
+describe('the Markdown file shows the writer’s literal text in a Markdown reader', () => {
+  it('each shape, alone and as the second line of a paragraph, renders as the editor shows it', () => {
+    for (const text of LITERAL) {
+      for (const body of [text, `Before.\n${text}`, `Before.\n\n${text}\n\nAfter.`]) {
+        expect(renderedParagraphs(guardBody(body)), JSON.stringify(body)).toEqual(editorParagraphs(body));
+        expect(shown(guardBody(body)).map((t) => t.trim()), JSON.stringify(body)).toEqual(shown(body).map((t) => t.trim()));
+      }
+    }
+  });
+
+  it('leaves the bold and italic the editor wrote as they are, and a reader shows them as bold and italic', () => {
+    const body = 'The river *dropped* and **Mara** ran, ***fast***.\n\n- *Hej*, sa han.';
+    expect(guardBody(body)).toBe('The river *dropped* and **Mara** ran, ***fast***.\n\n\\- *Hej*, sa han.');
+    const html = new Marked({ gfm: true }).parse(guardBody(body), { async: false }) as string;
+    expect(html).toContain('<em>dropped</em>');
+    expect(html).toContain('<strong>Mara</strong>');
+    expect(html).toContain('<p>- <em>Hej</em>, sa han.</p>');
+  });
+
+  // Bodies as the editor saves them: literal stars and underscores escaped, emphasis in pairs.
+  const SHAPES = [
+    'word', 'naïve', '日本語', '😀', '“q”', "it's", ' ', '\t', '&', '&amp;', '&#35;', '<', '<x>', '`', '```', '~', '~~', '[', ']', '(', '|',
+    '\\*', '\\_', '\\\\', '\\', '#', '# ', '- ', '+ ', '> ', '1. ', '2) ', '    ', '---', '===', '-', '\\*\\*\\*', '\n', '\n\n', '\n \n', '—', 'end.',
+    ' *it* ', ' **bold** ',
+  ];
+  it('random bodies: a reader shows the editor’s text, and the importer reads the file back as the same text (300 books)', () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      const next = rng(seed);
+      const bodies: Record<string, string> = {};
+      const binder: BinderNode[] = [];
+      for (let c = 0; c < 2; c++) {
+        const kids: BinderNode[] = [];
+        for (let s = 0; s < 3; s++) {
+          const id = `c${c}s${s}`;
+          bodies[id] = `Start ${id}.\n\n${Array.from({ length: Math.floor(next() * 25) }, () => pick(next, SHAPES)).join('')}`;
+          kids.push(scene(id));
+        }
+        binder.push(folder(`c${c}`, `Chapter ${c}`, kids));
+      }
+      const input = book(binder, bodies);
+      const out = md(input);
+      const ids = Object.keys(bodies);
+      // A reader: the chapter headings, the breaks and the scenes' paragraphs, nothing else.
+      const expected = ids.flatMap((id, i) => [...(i % 3 === 0 ? [`<h1> Chapter ${i / 3}`] : ['<hr> ']), ...editorParagraphs(bodies[id]!)]);
+      expect(renderedParagraphs(out), `seed ${seed}`).toEqual(expected);
+      // The importer: the same chapters and scenes, each reading in the editor as the stored body does.
+      const chapters = splitManuscript(markdownToBlocks(out));
+      expect(chapters.map((c) => c.title), `seed ${seed}`).toEqual(['Chapter 0', 'Chapter 1']);
+      const back = chapters.flatMap((c) => c.scenes.map((s) => docToMd(mdToDoc(s.body))));
+      const trimmed = (body: string) => docToMd({ type: 'doc', content: (mdToDoc(body).content ?? []).map(trimParagraph) });
+      expect(back, `seed ${seed}`).toEqual(ids.map((id) => trimmed(bodies[id]!)));
+    }
+  });
+});
+
+/** A paragraph without the white space at its two ends (the importer trims each line, as readers do). */
+function trimParagraph(p: JSONContent): JSONContent {
+  const content = (p.content ?? []).map((n) => ({ ...n }));
+  if (content[0]?.text) content[0].text = content[0].text.replace(/^[ \t]+/, '');
+  const last = content[content.length - 1];
+  if (last?.text) last.text = last.text.replace(/[ \t]+$/, '');
+  return { ...p, content: content.filter((n) => n.text) };
+}

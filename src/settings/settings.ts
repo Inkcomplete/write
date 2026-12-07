@@ -1,6 +1,7 @@
 // The writer's settings, kept on this device in their own small database. The API key is never
-// stored here in plain form: the vault table (src/vault/vault.ts) holds only its encrypted file and
-// a non-extractable key.
+// stored here in plain form: the vault table holds the Claude key's encrypted file and a
+// non-extractable key (src/vault/vault.ts), and the S3 keys' encrypted file, their non-extractable
+// key and the plain storage connection (endpoint, region, bucket, folder; src/vault/storageKeys.ts).
 import Dexie from 'dexie';
 import { create } from 'zustand';
 import { useEffect } from 'react';
@@ -64,7 +65,7 @@ interface Row {
 
 class SettingsDb extends Dexie {
   rows!: Dexie.Table<Row, string>;
-  /** Owned by src/vault/vault.ts. */
+  /** Shared by src/vault/vault.ts (the Claude key) and src/vault/storageKeys.ts (the S3 keys and connection). */
   vault!: Dexie.Table<Row, string>;
   constructor() {
     super('inkcomplete-settings');

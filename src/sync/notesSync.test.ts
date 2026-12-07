@@ -12,6 +12,8 @@ import type { ProjectRef, StorageProvider } from '../storage/types';
 import { createFakeDirectory } from '../storage/testing/fakeDirectory';
 import { fakeDrive } from '../storage/testing/fakeDrive';
 import { fakeGraph } from '../storage/testing/fakeGraph';
+import { createFakeS3, FAKE_S3_BUCKET, FAKE_S3_ENDPOINT, FAKE_S3_KEYS, FAKE_S3_REGION } from '../storage/testing/fakeS3';
+import { S3Provider } from '../storage/s3/s3Provider';
 import { isNotePath, NOTE_FOLDER, noteIdOf, notePath, scenePath, splitBookPath, trashPath } from '../project/paths';
 import { parseNoteFile, serializeNoteFile } from '../notes/noteFile';
 import { foldNotes, type Note } from '../notes/fold';
@@ -21,6 +23,8 @@ import type { DuplicateReport } from '../storage/gdriveProvider';
 import { getProvider, setProviders, useStorageNotices } from '../storage/providers';
 import { setStore } from '../app/store';
 import { linkProject, openRemoteProject, syncOnce } from './syncEngine';
+
+const FAKE_S3_CONNECTION = { endpoint: FAKE_S3_ENDPOINT, region: FAKE_S3_REGION, bucket: FAKE_S3_BUCKET, prefix: 'inkcomplete', pathStyle: true, conditionalDelete: true };
 
 /** The folder list of every build before step 5b (BOOK_FOLDERS before this step). */
 const OLD_FOLDERS = ['manuscript', 'bible', 'trash'] as const;
@@ -72,6 +76,17 @@ const storages: [string, () => Connect][] = [
       const graph = fakeGraph();
       return async (folders) => {
         const p = new OneDriveProvider(graph.auth(), (i, init) => graph.fetch(i, init), { sleep: async () => {}, folders });
+        await p.connect();
+        return p;
+      };
+    },
+  ],
+  [
+    'S3-compatible storage',
+    () => {
+      const s3 = createFakeS3();
+      return async (folders) => {
+        const p = new S3Provider({ connection: async () => FAKE_S3_CONNECTION, keys: async () => FAKE_S3_KEYS, fetch: s3.fetch, sleep: async () => {}, folders });
         await p.connect();
         return p;
       };
@@ -213,7 +228,7 @@ describe('note files in each storage', () => {
           expect(rows.get(notePath(N3))?.dirty).toBe(false);
           expect(rows.get(scenePath('novel', A.s1.id))?.dirty).toBe(false);
         } else {
-          // The old Drive and OneDrive providers refuse a notes/ path with a plain error: the pass
+          // The old Drive and OneDrive providers (and S3 with that folder list) refuse a notes/ path with a plain error: the pass
           // fails at the first note file (the scene, earlier in path order, went), every time.
           expect(outcome).toBe(`failed: Invalid path: ${JSON.stringify(notePath(N1))}`);
           expect(remoteAfter.has(notePath(N3))).toBe(false);

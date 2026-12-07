@@ -15,10 +15,13 @@ import {
   type HandleStore,
 } from './localProvider';
 import { AuthRequiredError, FileMissingError, OfflineError, RemoteGoneError, type StorageProvider } from './types';
+import { S3Error, S3_TEXT } from './s3/s3Client';
+import { S3Provider } from './s3/s3Provider';
+import { getS3Connection, getStorageKeys, subscribeStorageKeys } from '../vault/storageKeys';
 
 /** Shown on the storage screen and on the privacy page, word for word. */
 export const OWNERSHIP_STATEMENT =
-  'Your books are stored in your own storage and nowhere else: in your browser on this device, in a folder on your computer, or in your own Google Drive or OneDrive. Inkcomplete has no server, so nobody but you has access to them.';
+  'Your books are stored in your own storage and nowhere else: in your browser on this device, in a folder on your computer, or in your own Google Drive, OneDrive or S3-compatible storage. Inkcomplete has no server, so nobody but you has access to them.';
 
 export interface StorageOption {
   id: ProviderId;
@@ -40,6 +43,11 @@ export const STORAGE_OPTIONS: StorageOption[] = [
     note: 'Inkcomplete can only see its own folder in your OneDrive (Apps / Inkcomplete), not your other files.',
   },
   { id: 'local', name: 'A folder on this computer', note: 'Chrome and Edge on a computer only.' },
+  {
+    id: 's3',
+    name: 'S3-compatible storage',
+    note: 'Amazon S3, Cloudflare R2, MinIO and others. For people who already have a bucket.',
+  },
 ];
 
 export function storageName(id: ProviderId): string {
@@ -69,6 +77,8 @@ export function unavailableReason(id: ProviderId): string | null {
         : 'Your browser cannot save to a folder. Use Chrome or Edge on a computer, or keep using zip export.';
     case 'onedrive':
       return microsoftClientId() ? null : 'OneDrive is not set up on this copy of Inkcomplete.';
+    case 's3':
+      return null; // the writer brings the storage and the keys
   }
 }
 
@@ -224,6 +234,7 @@ let googleAuth: GoogleAuth | null = null;
 let drive: GDriveProvider | null = null;
 let microsoftAuth: MicrosoftAuth | null = null;
 let onedrive: OneDriveProvider | null = null;
+let s3: S3Provider | null = null;
 const folders = new Map<string, { provider: LocalProvider; handles: BindingHandles }>();
 
 const folderKey = (projectId: string | null) => projectId ?? '';
@@ -274,6 +285,35 @@ export function getMicrosoftAuth(): MicrosoftAuth {
 export function preloadSignIn(id: ProviderId): void {
   if (id === 'gdrive') preloadGoogleSignIn();
   else if (id === 'onedrive' && microsoftClientId()) void getMicrosoftAuth().preload();
+  // S3: nothing to get ready, and no request before the writer acts.
+}
+
+/** A book's binding names a storage this version does not know (linked by a newer version). */
+export class UnknownStorageError extends Error {
+  constructor(readonly id: string) {
+    super(`Unknown storage: ${id}`);
+    this.name = 'UnknownStorageError';
+  }
+}
+
+/** Every storage this version knows. A Record, so a new ProviderId does not compile until it is here (review M4b-1). */
+const KNOWN: Record<ProviderId, true> = { gdrive: true, onedrive: true, local: true, s3: true };
+const PROVIDER_IDS: readonly string[] = Object.keys(KNOWN);
+
+/** Whether this version knows the storage a binding names. */
+export function isKnownProvider(id: string): id is ProviderId {
+  return PROVIDER_IDS.includes(id);
+}
+
+/** Ends the S3 provider's following of the keys, when setProviders drops it (review M4b-2). */
+let stopS3Follow: (() => void) | null = null;
+
+/** One S3 provider for the device's one connection (G7), its keys read from this device's record. */
+function makeS3(): S3Provider {
+  const provider = new S3Provider({ connection: getS3Connection, keys: getStorageKeys });
+  // Locked, unlocked, removed or replaced, here or in another tab: isConnected() follows.
+  stopS3Follow = subscribeStorageKeys(() => void provider.refresh().catch(() => undefined));
+  return provider;
 }
 
 /**
@@ -295,6 +335,14 @@ export function getProvider(id: ProviderId, projectId: string | null = null): St
     case 'onedrive':
       onedrive ??= new OneDriveProvider(getMicrosoftAuth());
       return onedrive;
+    case 's3':
+      s3 ??= makeS3();
+      return s3;
+    default: {
+      // A new ProviderId without a case here does not compile (review M4b-1).
+      const unknown: never = id;
+      throw new UnknownStorageError(String(unknown));
+    }
   }
 }
 
@@ -305,6 +353,9 @@ export function setProviders(map: Partial<Record<ProviderId, StorageProvider>> |
   drive = null;
   microsoftAuth = null;
   onedrive = null;
+  stopS3Follow?.();
+  stopS3Follow = null;
+  s3 = null;
   folders.clear();
 }
 
@@ -345,11 +396,34 @@ export function chooseAnotherFolder(projectId: string | null): Promise<void> {
 
 export const REMOTE_FORMAT_TEXT = 'This book was saved by a newer version of Inkcomplete. Update the app on this device.';
 export const REMOTE_CORRUPT_TEXT = 'The book’s file in storage could not be read. Your copy on this device is safe.';
-export const ONEDRIVE_FORBIDDEN_TEXT =
-  'OneDrive did not let Inkcomplete use its folder there. Work and school accounts may not allow it; a personal Microsoft account does. Your copy on this device is safe.';
+/**
+ * What a cloud storage's refusal is called in its sentence: the storage's own short code (letters,
+ * digits, `_` and `-`, at most 40), or the HTTP status. Never the response's free text.
+ */
+function refusalName(status: number, code: string): string {
+  return /^[A-Za-z0-9_-]{1,40}$/.test(code) ? code : String(status);
+}
+/** OneDrive's 403 (not the full-drive case): most often a work or school account, or a OneDrive never opened. */
+export const onedriveForbiddenText = (status: number, code: string) =>
+  `OneDrive refused the request (${refusalName(status, code)}). A work or school account may not allow apps to keep files in OneDrive; try a personal Microsoft account, or ask your administrator. If it is a personal account, open onedrive.com once and check your files load.`;
+const onedriveRefusedText = (status: number, code: string) =>
+  `OneDrive refused the request (${refusalName(status, code)}). Your copy on this device is safe. If it keeps happening, open onedrive.com once and check your files load, then choose OneDrive again.`;
+const gdriveForbiddenText = (status: number, reason: string) =>
+  `Google Drive refused the request (${refusalName(status, reason)}). A Google Workspace account may not allow apps to keep files in Drive; try a personal Google account, or ask your administrator.`;
+const gdriveRefusedText = (status: number, reason: string) =>
+  `Google Drive refused the request (${refusalName(status, reason)}). Your copy on this device is safe. If it keeps happening, stop syncing and choose Google Drive again.`;
 export const REMOTE_GONE_TEXT = 'The book’s folder is no longer in storage. Your copy on this device is safe.';
+export const UNKNOWN_STORAGE_TEXT = 'This book is kept in a storage this version of Inkcomplete does not know. Reload the page to update.';
 
-/** A plain sentence for a failed storage action. Never shows a raw Google or Microsoft reason code. */
+/** S3 has no sign-in: what to say when its keys are locked on this device, or not saved here. */
+export const S3_AUTH_TEXT = {
+  /** The top bar's status. */
+  label: { locked: 'Unlock to keep saving', none: 'Enter your storage keys to keep saving' },
+  /** The line on the storage card. */
+  again: { locked: 'Unlock your storage keys to keep saving there.', none: 'Enter your storage keys again to keep saving there.' },
+} as const;
+
+/** A plain sentence for a failed storage action. Shows at most a refusal's short code, never its free text. */
 export function explainError(error: unknown, provider: ProviderId): string {
   if (error instanceof MicrosoftAuthRequiredError) {
     if (error.reason === 'popup_blocked') {
@@ -366,8 +440,14 @@ export function explainError(error: unknown, provider: ProviderId): string {
     if (error.reason === 'popup_closed') return 'The sign-in window was closed.';
     return 'Google sign-in did not finish. Try again.';
   }
+  if (error instanceof UnknownStorageError) return UNKNOWN_STORAGE_TEXT;
+  if (error instanceof S3Error) {
+    // While in use (not at Connect): refused keys are to be entered again, and the copy here is safe.
+    return error.message === S3_TEXT.keysRefused ? `${S3_TEXT.keysRefused} Enter them again. Your copy on this device is safe.` : error.message;
+  }
   if (error instanceof AuthRequiredError) {
     if (provider === 'local') return 'Inkcomplete was not allowed to use that folder.';
+    if (provider === 's3') return S3_AUTH_TEXT.again.locked;
     return provider === 'onedrive'
       ? 'Microsoft sign-in did not finish. Try again.'
       : 'Google sign-in did not finish. Try again.';
@@ -378,16 +458,14 @@ export function explainError(error: unknown, provider: ProviderId): string {
   if (error instanceof UnsupportedVersionError) return REMOTE_FORMAT_TEXT;
   if (error instanceof InvalidProjectError) return REMOTE_CORRUPT_TEXT;
   if (error instanceof DifferentBookError) return 'That folder holds a different book.';
+  // A refusal is not a wait: say which one it was (the storage's short code) and what may help.
   if (error instanceof GraphError) {
-    if (error.status === 403) return ONEDRIVE_FORBIDDEN_TEXT;
-    return error.status === 507 || error.code === 'quotaLimitReached'
-      ? 'Your OneDrive is full.'
-      : 'OneDrive refused the request. Try again later.';
+    if (error.status === 507 || error.code === 'quotaLimitReached') return 'Your OneDrive is full.';
+    return error.status === 403 ? onedriveForbiddenText(error.status, error.code) : onedriveRefusedText(error.status, error.code);
   }
   if (error instanceof DriveError) {
-    return error.status === 403 && error.reason === 'storageQuotaExceeded'
-      ? 'Your Google Drive is full.'
-      : 'Google Drive refused the request. Try again later.';
+    if (error.status === 403 && error.reason === 'storageQuotaExceeded') return 'Your Google Drive is full.';
+    return error.status === 403 ? gdriveForbiddenText(error.status, error.reason) : gdriveRefusedText(error.status, error.reason);
   }
   return 'Something went wrong. Try again.';
 }

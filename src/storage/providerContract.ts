@@ -17,11 +17,16 @@ export interface ProviderPair {
   deleteProject(ref: ProjectRef): Promise<void>;
 }
 
-/** `appData`: whether the provider has app files (AppDataStore); the folder provider has none. */
+/**
+ * `appData`: whether the provider has app files (AppDataStore); the folder provider has none.
+ * `contentRevisions`: the revision is a hash of the content (an S3 ETag), so writing the same text
+ * again may keep it; other text always changes it. The sync engine tells lost writes by their text
+ * (pre-flight ruling F2), so nothing relies on a new revision for the same text.
+ */
 export function providerContract(
   name: string,
   make: () => Promise<ProviderPair>,
-  options: { appData: boolean } = { appData: false },
+  options: { appData: boolean; contentRevisions?: boolean } = { appData: false },
 ): void {
   describe(`${name} storage provider contract`, () => {
     async function fresh() {
@@ -105,11 +110,12 @@ export function providerContract(
       expect((await a.list(project)).find((f) => f.path === 'notes/k3v9q2m8x1ab.md')?.revision).toBe(w2.revision);
     });
 
-    it('changes the revision on every write', async () => {
+    it(options.contentRevisions ? 'changes the revision whenever the text changes' : 'changes the revision on every write', async () => {
       const { a, project } = await fresh();
       const first = await a.write(project, 'project.json', 'same', null);
       const second = await a.write(project, 'project.json', 'same', first.revision);
-      expect(second.revision).not.toBe(first.revision);
+      if (options.contentRevisions) expect(await a.read(project, 'project.json')).toEqual({ text: 'same', revision: second.revision });
+      else expect(second.revision).not.toBe(first.revision);
       const third = await a.write(project, 'project.json', 'other', second.revision);
       expect(third.revision).not.toBe(second.revision);
     });

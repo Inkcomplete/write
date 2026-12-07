@@ -7,6 +7,7 @@ import { DEFAULT_DEEP_MODEL, DEFAULT_FAST_MODEL } from '../assistant/defaults';
 import { useUsage, useUsageCost } from '../assistant/usage';
 import { saveSettings, useSettings, type DeepPartial, type Settings } from '../settings/settings';
 import ApiKeySection from './ApiKeySection';
+import StorageKeysSection from './StorageKeysSection';
 import {
   FOLDER_SETTINGS_TEXT,
   REFUSED_TEXT,
@@ -14,7 +15,7 @@ import {
   followSettingsHere,
   useSettingsSync,
 } from '../settings/settingsSync';
-import { getProvider } from '../storage/providers';
+import { getProvider, isKnownProvider } from '../storage/providers';
 import { requestSync } from '../sync/syncScheduler';
 import type { ProviderId } from '../store/projectStore';
 import { authorOf } from '../project/manifest';
@@ -111,8 +112,8 @@ function ModelField({
 }
 
 /**
- * Where the open book's storage keeps settings: that they follow the writer (Google Drive or
- * OneDrive), or why they stay on this device; nothing without a book or for a book on this device.
+ * Where the open book's storage keeps settings: that they follow the writer (Google Drive,
+ * OneDrive or S3), or why they stay on this device; nothing without a book or for a book on this device.
  */
 function SettingsSyncNote({ projectId }: { projectId: string | null }) {
   const refused = useSettingsSync((s) => s.refused);
@@ -134,15 +135,15 @@ function SettingsSyncNote({ projectId }: { projectId: string | null }) {
       ? FOLDER_SETTINGS_TEXT
       : provider && provider === refused
         ? REFUSED_TEXT[provider]
-        : provider === 'gdrive' || provider === 'onedrive'
+        : provider && isKnownProvider(provider) && getProvider(provider).appData
           ? SETTINGS_SYNC_TEXT
           : null;
   return text ? <p className="storage-note">{text}</p> : null;
 }
 
 /**
- * While the screen is open, settings and the encrypted key sync with the Google Drive or OneDrive
- * the book is kept in (from the home screen: those the writer's books are kept in), so a key saved
+ * While the screen is open, settings and the encrypted key sync with the Google Drive, OneDrive or
+ * S3 storage the book is kept in (from the home screen: those the writer's books are kept in), so a key saved
  * or removed here reaches storage without going back to a book.
  */
 function useSettingsFollow(projectId: string | null): void {
@@ -152,10 +153,11 @@ function useSettingsFollow(projectId: string | null): void {
     void (async () => {
       const store = getStore();
       const ids = projectId ? [projectId] : (await store.listProjects()).map((p) => p.id);
-      const clouds = new Set<'gdrive' | 'onedrive'>();
+      const clouds = new Set<ProviderId>();
       for (const id of ids) {
         const provider = (await store.getBinding(id))?.provider;
-        if (provider === 'gdrive' || provider === 'onedrive') clouds.add(provider);
+        // Storage with app files (Google Drive, OneDrive, S3); a folder has none.
+        if (provider && provider !== 'local' && isKnownProvider(provider) && getProvider(provider).appData) clouds.add(provider);
       }
       if (!live) return;
       for (const cloud of clouds) stops.push(followSettingsHere(getProvider(cloud)));
@@ -358,6 +360,7 @@ export default function SettingsView({ projectId }: { projectId: string | null }
       <SettingsSyncNote projectId={projectId} />
       {projectId && <AuthorField projectId={projectId} onError={setError} />}
       <ApiKeySection />
+      <StorageKeysSection />
       <section className="storage-card" aria-labelledby="assistant-title">
         <h2 id="assistant-title">Assistant</h2>
         <Switch

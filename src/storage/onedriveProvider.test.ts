@@ -99,6 +99,39 @@ describe('OneDriveProvider', () => {
     expect(await provider.listProjects()).toEqual([project]);
   });
 
+  it('looks the app folder up once with a plain GET of special/approot, then addresses it by its id', async () => {
+    const { graph, provider, project } = await connected();
+    await provider.listProjects();
+    await provider.createProject('Second');
+    await provider.appData.writeAppFile('settings.json', '{}', null);
+    await provider.appData.readAppFile('settings.json');
+    const special = graph.requests.filter((r) => new URL(r.url).pathname.includes('/special/approot'));
+    // Only GETs of the folder itself, never a path or a POST under it (a personal OneDrive refused that).
+    expect(special.map((r) => `${r.method} ${new URL(r.url).pathname}`)).toEqual(['GET /v1.0/me/drive/special/approot']);
+    const root = graph.approotId();
+    expect(graph.requests.some((r) => r.method === 'POST' && new URL(r.url).pathname === `/v1.0/me/drive/items/${root}/children`)).toBe(true);
+    expect(graph.items.get(project.id)!.parentId).toBe(root);
+  });
+
+  it('a remembered app folder id that is gone is looked up again once', async () => {
+    const { graph, provider } = await connected();
+    graph.remove(graph.approotId()); // the writer deleted Apps / Inkcomplete
+    expect(await provider.listProjects()).toEqual([]);
+    const again = await provider.createProject('Again');
+    expect(graph.items.get(again.id)!.parentId).toBe(graph.approotId());
+    expect(await provider.listProjects()).toEqual([again]);
+  });
+
+  it('a 400 from Graph keeps its code, and nothing else from the answer', async () => {
+    const { graph, provider, project } = await connected();
+    graph.failWith(400, 1, undefined, 'invalidRequest');
+    const error = (await provider.list(project).catch((e: unknown) => e)) as GraphError;
+    expect(error).toBeInstanceOf(GraphError);
+    expect(error.status).toBe(400);
+    expect(error.code).toBe('invalidRequest');
+    expect(error.message).not.toMatch(/request-id|fake-request|Invalid request/);
+  });
+
   it('ignores files in the app folder and lists folders as books', async () => {
     const { graph, provider, project } = await connected();
     graph.addItem('stray.txt', graph.approotId(), 'x');
@@ -124,7 +157,7 @@ describe('OneDriveProvider', () => {
   it('a book folder made but whose answer was lost is adopted, not made twice', async () => {
     const { graph, provider } = setup();
     await provider.connect();
-    loseNextResponse(graph, 'POST', '/special/approot/children');
+    loseNextResponse(graph, 'POST', '/children');
     await expect(provider.createProject('Lost')).rejects.toBeInstanceOf(OfflineError);
     const ref = await provider.createProject('Lost');
     expect(graph.children(graph.approotId()).map((i) => i.name)).toEqual(['Lost']);

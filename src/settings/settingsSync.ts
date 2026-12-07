@@ -41,7 +41,7 @@ const SETTINGS = 'settings.json';
 
 /** On the settings screen, exactly. */
 export const SETTINGS_SYNC_TEXT =
-  'Settings follow you to your other devices through Google Drive or OneDrive. If you change the same setting on two devices, the latest change wins.';
+  'Settings follow you to your other devices through Google Drive, OneDrive or your S3 storage. If you change the same setting on two devices, the latest change wins.';
 export const DAMAGED_TEXT =
   'The Claude key stored for your other devices could not be read, so this device keeps its own.';
 /** With a key on this device, and without one. */
@@ -51,9 +51,10 @@ export const NEWER_TEXT = {
   noKey: 'The Claude key stored for your other devices was saved by a newer version of Inkcomplete. Update the app to use it here.',
 } as const;
 export const FOLDER_SETTINGS_TEXT = 'Settings stay on this device with folder storage.';
-export const REFUSED_TEXT: Record<'gdrive' | 'onedrive', string> = {
+export const REFUSED_TEXT: Record<Exclude<ProviderId, 'local'>, string> = {
   gdrive: 'Google Drive did not let Inkcomplete keep settings there, so they stay on this device.',
   onedrive: 'OneDrive did not let Inkcomplete keep settings there, so they stay on this device.',
+  s3: 'Your S3 storage did not let Inkcomplete keep settings there, so they stay on this device.',
 };
 
 interface SettingsSyncState {

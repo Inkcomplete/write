@@ -1142,7 +1142,7 @@ async function reasonOf(response: Response): Promise<string> {
   try {
     const body = (await response.json()) as { error?: { errors?: Array<{ reason?: unknown }> } };
     const reason = body.error?.errors?.[0]?.reason;
-    return typeof reason === 'string' && /^[A-Za-z]{1,64}$/.test(reason) ? reason : '';
+    return typeof reason === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(reason) ? reason : '';
   } catch {
     return '';
   }

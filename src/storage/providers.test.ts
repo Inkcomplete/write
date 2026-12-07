@@ -19,7 +19,15 @@ import {
   unavailableReason,
   useStorageNotices,
   STORAGE_OPTIONS,
+  isKnownProvider,
+  S3_AUTH_TEXT,
+  UNKNOWN_STORAGE_TEXT,
+  UnknownStorageError,
 } from './providers';
+import { S3Provider } from './s3/s3Provider';
+import { resetStorageKeysForTests } from '../vault/storageKeys';
+import { S3Error } from './s3/s3Client';
+import type { ProviderId } from '../store/db';
 import { DriveError, GDriveProvider } from './gdriveProvider';
 import { GoogleAuth, GoogleAuthRequiredError } from './googleAuth';
 import { MicrosoftAuth, MicrosoftAuthRequiredError } from './microsoftAuth';
@@ -78,12 +86,45 @@ describe('getProvider', () => {
     expect(getProvider('onedrive')).toBe(a);
   });
 
-  it('lists Google Drive, OneDrive and the folder as the storage options, in that order', () => {
+  it('keeps one S3 provider, made again after setProviders(null)', () => {
+    const a = getProvider('s3');
+    expect(a).toBeInstanceOf(S3Provider);
+    expect(a.id).toBe('s3');
+    expect(getProvider('s3', 'book-a')).toBe(a);
+    setProviders(null);
+    expect(getProvider('s3')).not.toBe(a);
+  });
+
+  it('setProviders(null) also stops the old S3 provider following the keys (review M4b-2)', async () => {
+    const refresh = vi.spyOn(S3Provider.prototype, 'refresh').mockResolvedValue(undefined);
+    getProvider('s3');
+    await resetStorageKeysForTests();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    setProviders(null);
+    await resetStorageKeysForTests();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    refresh.mockRestore();
+  });
+
+  it('a storage this version does not know is refused by name, never as another storage (F12)', () => {
+    expect(() => getProvider('dropbox' as ProviderId)).toThrow(UnknownStorageError);
+    expect(isKnownProvider('dropbox')).toBe(false);
+    for (const id of ['gdrive', 'onedrive', 'local', 's3']) expect(isKnownProvider(id)).toBe(true);
+    expect(UNKNOWN_STORAGE_TEXT).toBe(
+      'This book is kept in a storage this version of Inkcomplete does not know. Reload the page to update.',
+    );
+  });
+
+  it('lists Google Drive, OneDrive, the folder and S3-compatible storage as the storage options, in that order', () => {
     expect(STORAGE_OPTIONS.map((o) => [o.id, o.name])).toEqual([
       ['gdrive', 'Google Drive'],
       ['onedrive', 'OneDrive'],
       ['local', 'A folder on this computer'],
+      ['s3', 'S3-compatible storage'],
     ]);
+    expect(STORAGE_OPTIONS.find((o) => o.id === 's3')!.note).toBe(
+      'Amazon S3, Cloudflare R2, MinIO and others. For people who already have a bucket.',
+    );
     expect(STORAGE_OPTIONS.find((o) => o.id === 'onedrive')!.note).toBe(
       'Inkcomplete can only see its own folder in your OneDrive (Apps / Inkcomplete), not your other files.',
     );
@@ -91,7 +132,7 @@ describe('getProvider', () => {
 
   it('the ownership statement names every storage', () => {
     expect(OWNERSHIP_STATEMENT).toBe(
-      'Your books are stored in your own storage and nowhere else: in your browser on this device, in a folder on your computer, or in your own Google Drive or OneDrive. Inkcomplete has no server, so nobody but you has access to them.',
+      'Your books are stored in your own storage and nowhere else: in your browser on this device, in a folder on your computer, or in your own Google Drive, OneDrive or S3-compatible storage. Inkcomplete has no server, so nobody but you has access to them.',
     );
   });
 
@@ -114,6 +155,12 @@ describe('unavailableReason', () => {
     expect(unavailableReason('onedrive')).toBe('OneDrive is not set up on this copy of Inkcomplete.');
     vi.stubEnv('VITE_MICROSOFT_CLIENT_ID', 'test');
     expect(unavailableReason('onedrive')).toBeNull();
+  });
+
+  it('S3 storage needs no set-up in this copy', () => {
+    vi.stubEnv('VITE_GOOGLE_CLIENT_ID', '');
+    vi.stubEnv('VITE_MICROSOFT_CLIENT_ID', '');
+    expect(unavailableReason('s3')).toBeNull();
   });
 
   it('the folder needs the File System Access API', () => {
@@ -152,10 +199,40 @@ describe('explainError', () => {
   it('words OneDrive failures plainly', () => {
     expect(explainError(new AuthRequiredError('x'), 'onedrive')).toBe('Microsoft sign-in did not finish. Try again.');
     expect(explainError(new GraphError(507, 'quotaLimitReached'), 'onedrive')).toBe('Your OneDrive is full.');
-    expect(explainError(new GraphError(403, 'accessDenied'), 'onedrive')).toBe(
-      'OneDrive did not let Inkcomplete use its folder there. Work and school accounts may not allow it; a personal Microsoft account does. Your copy on this device is safe.',
+    const refused403 = (code: string) =>
+      `OneDrive refused the request (${code}). A work or school account may not allow apps to keep files in OneDrive; try a personal Microsoft account, or ask your administrator. If it is a personal account, open onedrive.com once and check your files load.`;
+    expect(explainError(new GraphError(403, 'accessDenied'), 'onedrive')).toBe(refused403('accessDenied'));
+    expect(explainError(new GraphError(403, ''), 'onedrive')).toBe(refused403('403'));
+    expect(explainError(new GraphError(403, 'quotaLimitReached'), 'onedrive')).toBe('Your OneDrive is full.');
+    // A refusal is not a wait: no "try again later", and the code says which refusal it was.
+    expect(explainError(new GraphError(400, 'invalidRequest'), 'onedrive')).toBe(
+      'OneDrive refused the request (invalidRequest). Your copy on this device is safe. If it keeps happening, open onedrive.com once and check your files load, then choose OneDrive again.',
     );
-    expect(explainError(new GraphError(400, 'invalidRequest'), 'onedrive')).toBe('OneDrive refused the request. Try again later.');
+    expect(explainError(new GraphError(404, ''), 'onedrive')).toContain('(404)');
+    for (const e of [new GraphError(403, 'accessDenied'), new GraphError(400, 'x'), new DriveError(403, 'forbidden'), new DriveError(400, 'badRequest')]) {
+      expect(explainError(e, e instanceof GraphError ? 'onedrive' : 'gdrive')).not.toMatch(/try again later/i);
+    }
+  });
+
+  it('shows only a short code from the response, never free text, a URL or a token', () => {
+    for (const code of ['https://graph.microsoft.com/x', 'Bearer EwB-secret', 'a b', 'x'.repeat(41), '<b>', 'déjà']) {
+      const said = explainError(new GraphError(403, code), 'onedrive');
+      expect(said).not.toContain(code);
+      expect(said).toContain('(403)');
+      expect(explainError(new DriveError(403, code), 'gdrive')).not.toContain(code);
+    }
+    expect(explainError(new GraphError(403, 'access_denied-2'), 'onedrive')).toContain('(access_denied-2)');
+  });
+
+  it('words Google Drive refusals with Google’s reason and advice that fits', () => {
+    expect(explainError(new DriveError(403, 'storageQuotaExceeded'), 'gdrive')).toBe('Your Google Drive is full.');
+    expect(explainError(new DriveError(403, 'domainPolicy'), 'gdrive')).toBe(
+      'Google Drive refused the request (domainPolicy). A Google Workspace account may not allow apps to keep files in Drive; try a personal Google account, or ask your administrator.',
+    );
+    expect(explainError(new DriveError(403, ''), 'gdrive')).toContain('Google Drive refused the request (403).');
+    expect(explainError(new DriveError(404, 'notFound'), 'gdrive')).toBe(
+      'Google Drive refused the request (notFound). Your copy on this device is safe. If it keeps happening, stop syncing and choose Google Drive again.',
+    );
   });
 
   it('words the other failures plainly', () => {
@@ -174,8 +251,27 @@ describe('explainError', () => {
     expect(explainError(new Error('socket hang up at 0x1f'), 'gdrive')).toBe('Something went wrong. Try again.');
     expect(explainError(new DriveError(403, 'storageQuotaExceeded'), 'gdrive')).toBe('Your Google Drive is full.');
     expect(explainError(new DriveError(400, 'badRequest'), 'gdrive')).toBe(
-      'Google Drive refused the request. Try again later.',
+      'Google Drive refused the request (badRequest). Your copy on this device is safe. If it keeps happening, stop syncing and choose Google Drive again.',
     );
+  });
+});
+
+describe('explainError for S3 storage', () => {
+  it('says the storage\u2019s own sentence, never a Google or Microsoft one', () => {
+    const denied = new S3Error(403, 'AccessDenied');
+    expect(explainError(denied, 's3')).toBe(denied.message);
+    expect(explainError(new S3Error(403, 'SignatureDoesNotMatch'), 's3')).toBe(
+      'The storage refused these keys. Enter them again. Your copy on this device is safe.',
+    );
+    expect(explainError(new AuthRequiredError('x'), 's3')).toBe('Unlock your storage keys to keep saving there.');
+    expect(S3_AUTH_TEXT.again.none).toBe('Enter your storage keys again to keep saving there.');
+    for (const e of [denied, new S3Error(403, 'InvalidAccessKeyId'), new AuthRequiredError('x')]) {
+      expect(explainError(e, 's3')).not.toMatch(/Google|Microsoft|OneDrive|sign-in/);
+    }
+  });
+
+  it('a storage this version does not know is explained the same everywhere', () => {
+    expect(explainError(new UnknownStorageError('dropbox'), 'gdrive')).toBe(UNKNOWN_STORAGE_TEXT);
   });
 });
 
@@ -341,6 +437,9 @@ describe('fix round 1', () => {
     setProviders(null);
     preloadSignIn('onedrive');
     preloadSignIn('local');
+    const fetch = vi.spyOn(globalThis, 'fetch');
+    preloadSignIn('s3');
+    expect(fetch).not.toHaveBeenCalled();
     expect(preload).toHaveBeenCalledTimes(1);
     expect(google).not.toHaveBeenCalled();
     expect(getMicrosoftAuth().isConfigured()).toBe(true);

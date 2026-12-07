@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { unzipSync, strFromU8, zipSync, strToU8 } from 'fflate';
 import { addScene, findEditor, freshStore, openApp, typeAtEnd } from './testing';
 import { bookHref } from './router';
+import { COFFEE_URL } from './ProjectList';
 import { exportZip } from '../io/zip';
 import { SAVE_DELAY_MS } from './autosave';
 import type { ProjectStore } from '../store/projectStore';
@@ -68,9 +69,30 @@ const upload = (label: string, f: File) => fireEvent.change(screen.getByLabelTex
 describe('home screen', () => {
   it('shows the footer', async () => {
     openApp('#/');
-    expect(await screen.findByRole('contentinfo')).toHaveTextContent(
+    const footer = await screen.findByRole('contentinfo');
+    expect(footer).toHaveTextContent(
       "Claude built most of this... Claude built himself in too. If you don't write, Claude might.",
     );
+    expect(footer).toHaveTextContent(/^By QAnders ?\(opens in a new tab\) · Buy me a coffee/);
+    const qanders = within(footer).getByRole('link', { name: /^QAnders/ });
+    expect(qanders).toHaveAttribute('href', 'https://github.com/QAnders');
+    expect(qanders).toHaveAttribute('target', '_blank');
+    const manual = within(footer).getByRole('link', { name: /^Manual/ });
+    expect(manual).toHaveAttribute('target', '_blank');
+    expect(manual).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('has a quiet coffee link after the author, opening in a new tab', async () => {
+    openApp('#/');
+    const footer = await screen.findByRole('contentinfo');
+    const coffee = within(footer).getByRole('link', { name: /^Buy me a coffee ?\(opens in a new tab\)$/ });
+    expect(coffee).toHaveAttribute('href', COFFEE_URL);
+    expect(COFFEE_URL).toBe('https://paypal.me/awasen');
+    expect(coffee).toHaveAttribute('target', '_blank');
+    expect(coffee).toHaveAttribute('rel', 'noopener noreferrer');
+    // A plain link like the author's: no button, no icon, no class of its own.
+    expect(coffee).not.toHaveAttribute('class');
+    expect(coffee.querySelector('svg, img')).toBeNull();
   });
 
   it('opening a zip, or importing a manuscript, asks the browser to keep this device\'s storage', async () => {
@@ -146,12 +168,18 @@ describe('plain text import', () => {
   });
 });
 
+/** Export → Book as a zip file (the novel's Export book button became this menu item, G6). */
+async function exportZipFromMenu() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Export' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Book as a zip file' }));
+}
+
 describe('book view export', () => {
-  it('Export book downloads <title>.zip and revokes the URL 10 seconds later', async () => {
+  it('Export → Book as a zip file downloads <title>.zip and revokes the URL 10 seconds later', async () => {
     await addScene(store, pid, null, 'One', 'Hello there.');
     const timeouts = vi.spyOn(window, 'setTimeout');
     openApp(bookHref(pid));
-    await userEvent.click(await screen.findByRole('button', { name: 'Export book' }));
+    await exportZipFromMenu();
     await waitFor(() => expect(downloads).toHaveLength(1));
     expect(downloads[0].name).toBe('The Salt Road.zip');
     expect(downloads[0].blob.type).toBe('application/zip');
@@ -167,7 +195,7 @@ describe('book view export', () => {
   it('replaces unsafe characters in the file name', async () => {
     const p = await store.createProject('A/B: "C"?', 'novel');
     openApp(bookHref(p.id));
-    await userEvent.click(await screen.findByRole('button', { name: 'Export book' }));
+    await exportZipFromMenu();
     await waitFor(() => expect(downloads).toHaveLength(1));
     expect(downloads[0].name).toBe('A-B- -C--.zip');
   });
@@ -175,7 +203,7 @@ describe('book view export', () => {
   it('falls back to "book" for an empty name', async () => {
     const p = await store.createProject('  ', 'novel');
     openApp(bookHref(p.id));
-    await userEvent.click(await screen.findByRole('button', { name: 'Export book' }));
+    await exportZipFromMenu();
     await waitFor(() => expect(downloads).toHaveLength(1));
     expect(downloads[0].name).toBe('book.zip');
   });
@@ -184,11 +212,12 @@ describe('book view export', () => {
     const id = await addScene(store, pid, null, 'One', 'Start.');
     openApp(bookHref(pid, id));
     const { editor } = await findEditor();
-    const button = await screen.findByRole('button', { name: 'Export book' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Export' }));
+    const item = screen.getByRole('menuitem', { name: 'Book as a zip file' });
     typeAtEnd(editor, ' Fresh words.');
     expect(SAVE_DELAY_MS).toBe(500);
     await act(async () => {
-      fireEvent.click(button);
+      fireEvent.click(item);
     });
     await waitFor(() => expect(downloads).toHaveLength(1));
     const files = unzipSync(new Uint8Array(await downloads[0].blob.arrayBuffer()));
@@ -199,7 +228,7 @@ describe('book view export', () => {
 describe('manuscript import', () => {
   const open = async () => {
     openApp(bookHref(pid));
-    await screen.findByRole('button', { name: 'Export book' });
+    await screen.findByRole('button', { name: 'Export' });
   };
 
   it('importing a .md file adds chapters and reports the result', async () => {
@@ -311,7 +340,7 @@ describe('settings travel with the zip', () => {
     await setApiKey(TEST_API_KEY, TEST_PASSPHRASE);
     const settings = await saveSettings({ models: { deep: 'my-deep-model' } });
     openApp(bookHref(pid));
-    await userEvent.click(await screen.findByRole('button', { name: 'Export book' }));
+    await exportZipFromMenu();
     await waitFor(() => expect(downloads).toHaveLength(1));
     const files = unzipSync(new Uint8Array(await downloads[0].blob.arrayBuffer()));
     expect(JSON.parse(strFromU8(files['settings.json']))).toEqual(settings);

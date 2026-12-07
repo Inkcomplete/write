@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { flushPendingSave } from './autosave';
 import { askToKeepStorage, getStore } from './store';
@@ -26,34 +26,20 @@ import { markdownToBlocks, textToBlocks } from '../io/importMarkdown';
 import { splitManuscript } from '../io/splitManuscript';
 import type { Dropped } from '../io/importDocx';
 import { InvalidProjectError, UnsupportedVersionError } from '../project/manifest';
+import { exportFileName } from '../export/fileName';
+import type { ProjectKind } from '../project/types';
+import { download } from './download';
+import ExportDialog, { type ManuscriptFormat } from './ExportDialog';
 
 type Message = { kind: 'status' | 'alert'; text: string } | null;
 
 class NotImportable extends Error {}
 class UnreadableDocx extends Error {}
 
-/** Replaces characters that file systems reject, trims, and falls back to "book"; then the extension. */
-function fileNameFor(title: string, extension: string): string {
-  // eslint-disable-next-line no-control-regex
-  const safe = title.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g, '-').trim();
-  return `${safe || 'book'}.${extension}`;
-}
-
-export const zipFileName = (title: string): string => fileNameFor(title, 'zip');
-export const pdfFileName = (title: string): string => fileNameFor(title, 'pdf');
-export const fdxFileName = (title: string): string => fileNameFor(title, 'fdx');
-export const fountainFileName = (title: string): string => fileNameFor(title, 'fountain');
-
-/** Hands the bytes to the browser as a download. */
-function download(bytes: Uint8Array, name: string, type: string): void {
-  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  a.click();
-  // Some browsers start the download after click() returns; revoking now could cancel it.
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
+export const zipFileName = (title: string): string => exportFileName(title, 'zip');
+export const pdfFileName = (title: string): string => exportFileName(title, 'pdf');
+export const fdxFileName = (title: string): string => exportFileName(title, 'fdx');
+export const fountainFileName = (title: string): string => exportFileName(title, 'fountain');
 
 /** The whole book as a zip, with the settings, after the open scene's waiting edit is saved. */
 async function downloadZip(projectId: string, title: string): Promise<void> {
@@ -224,29 +210,6 @@ export function OpenBook({ onAdded }: { onAdded: () => Promise<void> }) {
   );
 }
 
-export function ExportButton({ projectId, title }: { projectId: string; title: string }) {
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const click = async () => {
-    setBusy(true);
-    setFailed(false);
-    try {
-      await downloadZip(projectId, title);
-    } catch (e) {
-      console.error(e);
-      setFailed(true);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <>
-      <button type="button" onClick={click} disabled={busy}>Export book</button>
-      {failed && <p role="alert" className="io-status error">Could not export the book.</p>}
-    </>
-  );
-}
-
 /** A character as the unprintable-characters message lists it: itself, or its code when it would show as blank. */
 function shownChar(char: string): string {
   return /[\p{C}\p{Z}\p{M}]/u.test(char) ? `U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}` : char;
@@ -259,17 +222,30 @@ export function unprintableText(unprintable: readonly Unprintable[]): string {
   return `${n.toLocaleString('en-US')} ${n === 1 ? 'character cannot' : 'characters cannot'} be printed in the PDF’s typeface and will show as “?”: ${list}. The Fountain export keeps them.`;
 }
 
+/** How long the "Exported …" line stays beside the Export menu. */
+export const EXPORTED_LINE_MS = 10_000;
+
 /**
- * A screenplay's export menu. Opens on its button with focus on the first item; arrows, Home and End
+ * A book's export menu. Opens on its button with focus on the first item; arrows, Home and End
  * step through the items; Escape closes and returns to the button, and so does choosing an item.
- * Items are listed in EXPORTS so a new format is one more entry.
+ * Items are listed in EXPORTS so a new format is one more entry. A screenplay offers PDF, Final
+ * Draft, Fountain and the zip; a novel offers Word, Markdown (both through the options dialog,
+ * which hands focus back to the button when it closes) and the zip (G6, G8).
  */
-export function ExportMenu({ projectId, title }: { projectId: string; title: string }) {
+export function ExportMenu({ projectId, title, kind = 'screenplay' }: { projectId: string; title: string; kind?: ProjectKind }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<ManuscriptFormat | null>(null);
+  const [done, setDone] = useState<string | null>(null);
   const [unprintable, setUnprintable] = useState<{ bytes: Uint8Array; list: Unprintable[] } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
+  // "Exported … words to …" has been read out by then; it does not stay in the top bar (review M2).
+  useEffect(() => {
+    if (!done) return;
+    const timer = setTimeout(() => setDone(null), EXPORTED_LINE_MS);
+    return () => clearTimeout(timer);
+  }, [done]);
   const close = () => {
     setOpen(false);
     button.current?.focus();
@@ -284,6 +260,7 @@ export function ExportMenu({ projectId, title }: { projectId: string; title: str
     if (busy) return;
     setBusy(true);
     setFailed(null);
+    setDone(null);
     try {
       await work();
     } catch (e) {
@@ -305,12 +282,26 @@ export function ExportMenu({ projectId, title }: { projectId: string; title: str
       const { manifest, scripts } = await loadBookScripts(projectId);
       download(make(manifest, scripts), name, type);
     });
-  const EXPORTS: { label: string; run: () => Promise<void> }[] = [
-    { label: 'PDF', run: pdf },
-    { label: 'Final Draft (.fdx)', run: () => script('the Final Draft file', fdxFileName(title), 'application/xml', exportFdx) },
-    { label: 'Fountain (.fountain)', run: () => script('the Fountain file', fountainFileName(title), 'text/plain', exportFountain) },
-    { label: 'Book as a zip file', run: () => run('the book', () => downloadZip(projectId, title)) },
-  ];
+  const manuscript = (format: ManuscriptFormat) => async () => {
+    close();
+    setFailed(null);
+    setDone(null);
+    setDialog(format);
+  };
+  const zip = { label: 'Book as a zip file', run: () => run('the book', () => downloadZip(projectId, title)) };
+  const EXPORTS: { label: string; run: () => Promise<void> }[] =
+    kind === 'screenplay'
+      ? [
+          { label: 'PDF', run: pdf },
+          { label: 'Final Draft (.fdx)', run: () => script('the Final Draft file', fdxFileName(title), 'application/xml', exportFdx) },
+          { label: 'Fountain (.fountain)', run: () => script('the Fountain file', fountainFileName(title), 'text/plain', exportFountain) },
+          zip,
+        ]
+      : [
+          { label: 'Word document (.docx)', run: manuscript('docx') },
+          { label: 'Markdown (.md)', run: manuscript('md') },
+          zip,
+        ];
   return (
     <span
       className="export-menu"
@@ -331,7 +322,10 @@ export function ExportMenu({ projectId, title }: { projectId: string; title: str
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? 'export-menu-list' : undefined}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          setDone(null);
+          setOpen((o) => !o);
+        }}
       >
         Export
       </button>
@@ -344,7 +338,23 @@ export function ExportMenu({ projectId, title }: { projectId: string; title: str
           ))}
         </div>
       )}
+      {kind === 'novel' && <p role="status" className="io-status">{done ?? ''}</p>}
       {failed && <p role="alert" className="io-status error">{failed}</p>}
+      {dialog && (
+        <ExportDialog
+          projectId={projectId}
+          format={dialog}
+          onExported={(message) => {
+            setDialog(null);
+            setDone(message);
+            button.current?.focus();
+          }}
+          onClose={() => {
+            setDialog(null);
+            button.current?.focus();
+          }}
+        />
+      )}
       {unprintable && (
         <ConfirmDialog
           text={unprintableText(unprintable.list)}

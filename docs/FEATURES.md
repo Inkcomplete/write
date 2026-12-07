@@ -26,6 +26,7 @@ Last updated: 7 December 2026.
 ### Keeping your work safe
 - **Saved on your device.** Every book lives in your browser's own storage. No account, no server.
 - **Your own storage.** Keep a book in a folder on your computer (Chrome and Edge on a computer), in your own Google Drive or in your own OneDrive as well. Inkcomplete saves it there as you write and the top bar says where it was last saved. Inkcomplete can see only its own files there, not the rest of your files.
+- **S3-compatible storage.** Keep a book in a bucket of your own: Amazon S3, or another storage that works the same way, such as Cloudflare R2, Backblaze B2 or MinIO (only Amazon S3's documentation was checked; none has yet been tried with a real account). Your browser talks straight to the address you type, with an access key you make for the bucket. The keys are encrypted on your device under a passphrase, kept on that device only, and never synced or put in a zip. Before anything is saved, Inkcomplete checks that the storage refuses a save when a file has changed on another device, and will not connect one that cannot. A [setup guide](s3-setup.md) gives the bucket settings to paste. Your provider bills you for the storage.
 - **Syncing between devices.** Open a book from your storage on another computer, phone or tablet and carry on writing. Changes made on one device reach the other within a few minutes while the book is open on both.
 - **Nothing thrown away when two devices disagree.** If the same scene was changed on two devices, a screen shows both versions side by side. You keep one, or for a scene in the book, both. The version you do not keep goes to the book's trash. If you removed a scene on one device and choose to keep it removed, the other device's version goes to the trash too, titled "… (other device)".
 - **Saving waits while you are offline.** Changes wait on the device and are saved to your storage when you are back online. The top bar says how many are waiting.
@@ -45,11 +46,12 @@ Last updated: 7 December 2026.
 
 ### Bringing work in and out
 - **Import a manuscript.** Word (.docx), Markdown or plain text. Headings become chapters and scenes. (A screenplay imports a Fountain file instead.)
+- **Send a novel to someone as Word or Markdown.** Export the whole book or one chapter as a Word document (a title page, chapters on new pages, a manuscript layout, A4 or US Letter) or as one Markdown file. Note pages, notes, Claude's notes, the story bible and the trash are left out. Chapter titles are used as written. Exporting changes nothing in the book.
 - **Export a book as a zip file,** and open a zip on another device. The zip holds the whole book as plain text files you can read without Inkcomplete, and your settings (never your Claude key). A book with the assistant turned off stays off when it is opened from the zip.
 
 ### Claude, with your own key
 Everything here is optional, has its own switch in Settings, and does nothing until you add your own Claude API key. Anthropic bills your key.
-- **Your key, kept safe.** You choose a passphrase when you save the key, and can add a passkey on a device that supports one. The key is encrypted on your device before it is stored. Kept in Google Drive or OneDrive, the encrypted key follows you to your other devices; you type the passphrase once on each. A device remembers how to open the key until you choose Forget on this device. It never goes in a zip export.
+- **Your key, kept safe.** You choose a passphrase when you save the key, and can add a passkey on a device that supports one. The key is encrypted on your device before it is stored. Kept in Google Drive, OneDrive or S3-compatible storage, the encrypted key follows you to your other devices; you type the passphrase once on each. A device remembers how to open the key until you choose Forget on this device. It never goes in a zip export.
 - **Quiet typo fixes.** Once you pause, obvious spelling slips, typos and missing full stops in a paragraph are fixed. It never rewords. Every fix is listed in the Assistant tab with Undo, and Ctrl+Z undoes it too. You can choose to be asked first.
 - **Continue from here.** After a pause at the end of your text, a grey sentence is offered. Tab or the Accept button takes it; any other key, or Dismiss, drops it. Ctrl+Enter asks at once.
 - **Notes on a scene.** Margin notes on continuity, pacing and repetition, each with Show in text and Dismiss, and sometimes an Apply button for a small fix. Notes also keep a short list of facts about the scene on its card, which you can edit. Automatic notes are limited so they stay cheap; Check this scene asks at once.
@@ -61,7 +63,7 @@ Everything here is optional, has its own switch in Settings, and does nothing un
 
 ### Yours
 - **Free and open source** (AGPL-3.0). You can run your own copy.
-- **No tracking.** No analytics and no advertising. The app talks only to its own address, to Google or Microsoft when you use Google Drive or OneDrive, and to Anthropic when you have added a Claude key and switched an assistant feature on.
+- **No tracking.** No analytics and no advertising. The app talks only to its own address, to Google or Microsoft when you use Google Drive or OneDrive, to the storage address you type when you use S3-compatible storage, and to Anthropic when you have added a Claude key and switched an assistant feature on.
 
 ## Planned
 
@@ -69,7 +71,6 @@ In the order they will arrive. Each numbered step has a written plan in `docs/su
 
 | Step | What you get |
 |---|---|
-| 6. More storage and export | Any S3-compatible storage. Export a novel as a Word document or Markdown. Note pages and notes are left out of these exports. |
 | 7. Look and pictures | Choose typeface, text size, line spacing and page width. Pictures in scenes and notes. Cover art. |
 | 8. History and trash | Earlier versions of every scene, kept on your device, with a view of what changed. Restore from the trash, or delete for good (notes included). Search and replace across the book, in a novel and in a screenplay, comes with it. |
 | 9. E-book and print | Export an EPUB e-book with cover and table of contents, and a typeset book interior as PDF in real book sizes. |

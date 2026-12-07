@@ -40,7 +40,7 @@ export interface SceneIndexRow {
   ext?: 'md' | 'fountain';
 }
 
-export type ProviderId = 'gdrive' | 'onedrive' | 'local';
+export type ProviderId = 'gdrive' | 'onedrive' | 'local' | 's3';
 
 /** A synced file that no longer exists locally at its path; the remote copy is still to be deleted. */
 export interface TombstoneRow {

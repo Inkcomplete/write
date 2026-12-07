@@ -3,8 +3,8 @@
 // journal, so sync never runs for a book another tab is editing.
 import { useEffect, useSyncExternalStore } from 'react';
 import { getStore } from './store';
-import { getProvider, preloadSignIn } from '../storage/providers';
-import { startSync, whenSyncIdle } from '../sync/syncScheduler';
+import { getProvider, isKnownProvider, preloadSignIn } from '../storage/providers';
+import { showUnknownStorage, startSync, whenSyncIdle } from '../sync/syncScheduler';
 import { followSettings } from '../settings/settingsSync';
 
 let version = 0;
@@ -30,7 +30,7 @@ const getVersion = () => version;
 /**
  * Keeps a linked book in sync while it is open (`ready`); an unlinked book starts nothing.
  * Re-reads the binding after withSyncPaused, so linking and unlinking take effect at once.
- * For a book in Google Drive or OneDrive, settings and the encrypted API key follow too
+ * For a book in Google Drive, OneDrive or S3 storage, settings and the encrypted API key follow too
  * (settingsSync.followSettings); a book in a folder or on this device asks nothing for them.
  */
 export function useBookSync(projectId: string, ready: boolean): void {
@@ -43,12 +43,19 @@ export function useBookSync(projectId: string, ready: boolean): void {
       .getBinding(projectId)
       .then((binding) => {
         if (!live || !binding || paused.has(projectId) || stopped.has(projectId)) return;
+        if (!isKnownProvider(binding.provider)) {
+          // Linked by a newer version (pre-flight F12): say so, sync nothing, change nothing.
+          const s = showUnknownStorage();
+          stop = s;
+          active = { projectId, stop: s };
+          return;
+        }
         // Ahead of a sign-in click that may come: nothing is asked of a cloud before one of its books is opened.
         preloadSignIn(binding.provider);
         const provider = getProvider(binding.provider, projectId);
         const stopSync = startSync(projectId, provider);
-        const stopSettings =
-          binding.provider === 'gdrive' || binding.provider === 'onedrive' ? followSettings(provider) : null;
+        // Storage with a place for the app's own files (Google Drive, OneDrive, S3); a folder has none.
+        const stopSettings = binding.provider !== 'local' && provider.appData ? followSettings(provider) : null;
         const s = () => {
           stopSettings?.();
           stopSync();

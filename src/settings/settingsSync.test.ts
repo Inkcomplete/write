@@ -260,7 +260,7 @@ describe('syncSettings: settings.json', () => {
 
   it('the settings screen sentence says what happens', () => {
     expect(SETTINGS_SYNC_TEXT).toBe(
-      'Settings follow you to your other devices through Google Drive or OneDrive. If you change the same setting on two devices, the latest change wins.',
+      'Settings follow you to your other devices through Google Drive, OneDrive or your S3 storage. If you change the same setting on two devices, the latest change wins.',
     );
   });
 

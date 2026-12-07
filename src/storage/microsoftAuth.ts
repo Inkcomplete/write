@@ -241,7 +241,9 @@ export class MicrosoftAuth {
       code_challenge: attempt.challenge,
       code_challenge_method: 'S256',
     });
-    if (silent) params.set('prompt', 'none');
+    // Hidden: answer only without showing anything. Visible: always let the writer choose the
+    // account, so a work and a personal account on one device are never picked silently.
+    params.set('prompt', silent ? 'none' : 'select_account');
     return `${AUTHORITY}/authorize?${params.toString()}`;
   }
 

@@ -10,12 +10,18 @@ import { OPEN_FROM_STORAGE_HREF, bookHref, navigate, settingsHref } from './rout
 import type { ProjectSummary, ProviderId } from '../store/projectStore';
 import type { ProjectKind } from '../project/types';
 import { whenSyncIdle } from '../sync/syncScheduler';
+import ExternalLink from './ExternalLink';
+import { forgetExportChoices } from './exportChoicesKey';
+
+/** The owner's support link, as in the README. */
+export const COFFEE_URL = 'https://paypal.me/awasen';
 
 /** Where a linked book's copy is, as the delete dialog names it. */
 const COPY_IN: Record<ProviderId, string> = {
   gdrive: 'Google Drive',
   onedrive: 'OneDrive',
   local: 'the folder on your computer',
+  s3: 'your S3 storage',
 };
 
 const SAVE_FAILED = 'Could not save on this device. Your browser may be out of space or blocking storage.';
@@ -97,6 +103,7 @@ export default function ProjectList() {
       // What this device kept for the book beside it goes too (Task 10 M6, final review M17).
       forgetNoteDrafts(pending.id);
       setAskNotesOn(pending.id, false);
+      forgetExportChoices(pending.id);
     } catch (err) {
       console.error(err);
       setStorageError(SAVE_FAILED);
@@ -190,7 +197,7 @@ export default function ProjectList() {
           text={
             `Delete “${pending.title}”? This removes it from this device and cannot be undone.` +
             (linked[pending.id]
-              ? ` Its copy in ${COPY_IN[linked[pending.id]!]} is left as it is, but changes not yet saved there are lost with the book.`
+              ? ` Its copy in ${COPY_IN[linked[pending.id]!] ?? 'its storage'} is left as it is, but changes not yet saved there are lost with the book.`
               : '')
           }
           confirmLabel="Delete book"
@@ -200,11 +207,13 @@ export default function ProjectList() {
       )}
       <footer className="home-footer">
         <span>
-          By <a href="https://github.com/QAnders">QAnders</a>
+          By <ExternalLink href="https://github.com/QAnders">QAnders</ExternalLink>
+          <span aria-hidden="true"> · </span>
+          <ExternalLink href={COFFEE_URL}>Buy me a coffee</ExternalLink>
           <br />
           Claude built most of this... Claude built himself in too. If you don't write, Claude might.
         </span>
-        <a href={`${import.meta.env.BASE_URL}manual/`}>Manual</a>
+        <ExternalLink href={`${import.meta.env.BASE_URL}manual/`}>Manual</ExternalLink>
       </footer>
     </main>
   );

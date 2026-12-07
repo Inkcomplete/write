@@ -21,7 +21,7 @@ import {
 import { AuthRequiredError, OfflineError, type ProjectRef } from '../storage/types';
 import { serializeManifest } from '../project/manifest';
 import { parseSceneFile, serializeSceneFile } from '../project/sceneFile';
-import { ProjectStore } from '../store/projectStore';
+import { ProjectStore, type ProviderId as ProjectStoreProviderId } from '../store/projectStore';
 
 let store: ProjectStore;
 let pid: string;
@@ -84,6 +84,19 @@ describe('storage routes', () => {
 });
 
 describe('book storage screen', () => {
+  it('leads back to the book: a "Back to the book" link above the heading, and the book title in the header', async () => {
+    openApp(`#/p/${pid}/storage`);
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Where this book is kept' });
+    const back = screen.getByRole('link', { name: 'Back to the book' });
+    expect(back).toHaveAttribute('href', bookHref(pid));
+    expect(back.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const header = screen.getByRole('banner');
+    const title = within(header).getByRole('heading', { level: 1 });
+    expect(within(title).getByRole('link')).toHaveAttribute('href', bookHref(pid));
+    await userEvent.click(back);
+    expect(await screen.findByRole('navigation', { name: 'Binder' })).toBeVisible();
+  });
+
   it('book storage screen offers "Google Drive", "A folder on this computer" and "This device only"', async () => {
     openApp(`#/p/${pid}/storage`);
     const heading = await screen.findByRole('heading', { level: 1, name: 'Where this book is kept' });
@@ -433,10 +446,21 @@ describe('fix round 1', () => {
     await screen.findByRole('button', { name: 'Stop syncing' });
     await act(() => whenSyncIdle());
     const detail =
-      'OneDrive did not let Inkcomplete use its folder there. Work and school accounts may not allow it; a personal Microsoft account does. Your copy on this device is safe.';
+      'OneDrive refused the request (accessDenied). A work or school account may not allow apps to keep files in OneDrive; try a personal Microsoft account, or ask your administrator. If it is a personal account, open onedrive.com once and check your files load.';
     act(() => useSyncStatus.setState({ state: 'attention', problem: 'failed', detail }));
     expect(await screen.findByText(detail)).toBeVisible();
     expect(screen.queryByText(/Inkcomplete will try again/)).toBeNull();
+  });
+
+  it('a book kept in a storage this version does not know says to reload, and syncs nothing (F12)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await store.setBinding(pid, 'dropbox' as ProjectStoreProviderId, { id: 'later', title: 'The Salt Road' });
+    openApp(`#/p/${pid}/storage`);
+    expect(
+      await screen.findByText('This book is kept in a storage this version of Inkcomplete does not know. Reload the page to update.'),
+    ).toBeVisible();
+    await act(() => whenSyncIdle());
+    expect(await store.getBinding(pid)).toMatchObject({ provider: 'dropbox' });
   });
 
   it('choosing another folder with open conflicts first warns that the side-by-side view will be gone', async () => {

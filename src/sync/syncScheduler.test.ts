@@ -7,9 +7,13 @@ import { ProjectStore } from '../store/projectStore';
 import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
 import { AuthRequiredError, type ProjectRef } from '../storage/types';
 import { GraphError } from '../storage/onedriveProvider';
+import { S3Error } from '../storage/s3/s3Client';
+import { OtherBucketError } from '../storage/s3/s3Provider';
 import { BIBLE_JOURNAL_PREFIX, JOURNAL_PREFIX, bibleJournalEntry, journalEntry } from '../app/unsavedJournal';
 import { isBibleText, parseBibleFile } from '../project/bibleFile';
 import type { BibleMeta } from '../project/types';
+import { FAKE_S3_BUCKET, FAKE_S3_ENDPOINT, FAKE_S3_KEYS, FAKE_S3_REGION } from '../storage/testing/fakeS3';
+import { forgetStorageKeysHere, resetStorageKeysForTests, saveStorageKeys, unlockStorageKeys } from '../vault/storageKeys';
 import * as engine from './syncEngine';
 import { linkProject, openRemoteProject, syncOnce } from './syncEngine';
 import { PULL_EVERY_MS, PUSH_IDLE_MS, PUSH_MAX_MS, requestSync, signIn, startSync, useSyncStatus, whenSyncIdle } from './syncScheduler';
@@ -328,8 +332,31 @@ describe('status', () => {
     expect(useSyncStatus.getState()).toMatchObject({
       state: 'attention',
       problem: 'failed',
-      detail: expect.stringContaining('OneDrive did not let Inkcomplete use its folder there.'),
+      detail: expect.stringContaining('OneDrive refused the request (accessDenied). A work or school account'),
     });
+    requestSync('now');
+    await whenSyncIdle();
+    expect(useSyncStatus.getState()).toMatchObject({ state: 'saved', problem: null, detail: null });
+  });
+
+  it('a pass refused by S3 storage needs attention in its own words, never Google\'s or Microsoft\'s (F6)', async () => {
+    await link();
+    await begin();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const [refusal, text] of [
+      [new S3Error(403, 'AccessDenied'), new S3Error(403, 'AccessDenied').message],
+      [new S3Error(403, 'SignatureDoesNotMatch'), 'The storage refused these keys. Enter them again. Your copy on this device is safe.'],
+      [
+        new OtherBucketError('my-old-bucket'),
+        'This book is kept in another bucket (my-old-bucket). To keep saving there, remove the storage keys in Settings and enter that storage’s keys, or stop syncing. Your copy on this device is safe.',
+      ],
+    ] as const) {
+      provider.failNext(refusal);
+      requestSync('now');
+      await whenSyncIdle();
+      expect(useSyncStatus.getState()).toMatchObject({ state: 'attention', problem: 'failed', detail: text });
+      expect(useSyncStatus.getState().detail).not.toMatch(/Google|Microsoft|OneDrive|sign-in/);
+    }
     requestSync('now');
     await whenSyncIdle();
     expect(useSyncStatus.getState()).toMatchObject({ state: 'saved', problem: null, detail: null });
@@ -887,5 +914,36 @@ describe('the open story bible entry', () => {
     await (await otherDevice()).write(sceneId, 'The river rose.');
     await pass();
     expect(useProject.getState().scene?.body).toBe('The river rose.');
+  });
+});
+
+describe('with S3 storage', () => {
+  const connection = { endpoint: FAKE_S3_ENDPOINT, region: FAKE_S3_REGION, bucket: FAKE_S3_BUCKET, prefix: 'inkcomplete', pathStyle: true, conditionalDelete: true };
+  const passphrase = 'correct horse battery staple';
+  afterEach(() => resetStorageKeysForTests());
+
+  it('the keys unlocked (here or in another tab) run a pass at once: the book does not wait for the next edit', async () => {
+    provider = new MemoryProvider(backing, 's3');
+    await link();
+    await saveStorageKeys(connection, FAKE_S3_KEYS, passphrase);
+    await forgetStorageKeysHere();
+    fakeTimers();
+    await begin();
+    vi.mocked(syncOnce).mockClear();
+    await unlockStorageKeys(passphrase);
+    await whenSyncIdle();
+    expect(syncOnce).toHaveBeenCalledTimes(1);
+  });
+
+  it('another storage does not run a pass when S3 keys are unlocked', async () => {
+    await link();
+    await saveStorageKeys(connection, FAKE_S3_KEYS, passphrase);
+    await forgetStorageKeysHere();
+    fakeTimers();
+    await begin();
+    vi.mocked(syncOnce).mockClear();
+    await unlockStorageKeys(passphrase);
+    await whenSyncIdle();
+    expect(syncOnce).not.toHaveBeenCalled();
   });
 });

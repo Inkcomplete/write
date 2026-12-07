@@ -13,6 +13,8 @@ import { GoogleAuth, GoogleAuthRequiredError } from '../storage/googleAuth';
 import { setGoogleAuth } from '../storage/providers';
 import { fakeDrive } from '../storage/testing/fakeDrive';
 import type { ProjectStore } from '../store/projectStore';
+import { resetStorageKeysForTests, saveStorageKeys } from '../vault/storageKeys';
+import { FAKE_S3_BUCKET, FAKE_S3_ENDPOINT, FAKE_S3_KEYS, FAKE_S3_REGION } from '../storage/testing/fakeS3';
 
 let store: ProjectStore;
 let pid: string;
@@ -42,11 +44,12 @@ describe('top-bar save status', () => {
     [{ state: 'saved', provider: 'gdrive' }, 'Saved to Google Drive'],
     [{ state: 'saved', provider: 'onedrive' }, 'Saved to OneDrive'],
     [{ state: 'saved', provider: 'local' }, 'Saved to folder'],
+    [{ state: 'saved', provider: 's3' }, 'Saved to S3 storage'],
     [{ state: 'saving', provider: 'gdrive' }, 'Saving…'],
     [{ state: 'offline', provider: 'gdrive', waiting: 2 }, 'Offline · 2 changes waiting'],
     [{ state: 'auth', provider: 'gdrive' }, 'Sign in to keep saving'],
     [{ state: 'attention', provider: 'gdrive' }, 'Needs your attention'],
-  ])('status shows each of the eight exact strings in the matching state: %o', (status, text) => {
+  ])('status shows each of the exact strings in the matching state: %o', (status, text) => {
     show(status);
     expect(screen.getByText(text, { exact: true })).toBeVisible();
   });
@@ -85,6 +88,29 @@ describe('top-bar save status', () => {
     await whenSyncIdle();
     expect(connect).toHaveBeenCalledTimes(1);
     expect(await screen.findByText('Saved to Google Drive')).toBeVisible();
+  });
+
+  describe('with S3 storage (no sign-in: keys to unlock or enter)', () => {
+    afterEach(() => resetStorageKeysForTests());
+    const connection = { endpoint: FAKE_S3_ENDPOINT, region: FAKE_S3_REGION, bucket: FAKE_S3_BUCKET, prefix: 'inkcomplete', pathStyle: true, conditionalDelete: true };
+
+    it('keys not saved here: "Enter your storage keys to keep saving" goes to the storage screen, never a sign-in', async () => {
+      await resetStorageKeysForTests();
+      const connect = vi.spyOn(MemoryProvider.prototype, 'connect');
+      show({ state: 'auth', provider: 's3' });
+      await userEvent.click(await screen.findByRole('button', { name: 'Enter your storage keys to keep saving' }));
+      expect(location.hash).toBe(`#/p/${pid}/storage`);
+      expect(connect).not.toHaveBeenCalled();
+      expect(screen.queryByText(/Sign in|Google|Microsoft/)).toBeNull();
+    });
+
+    it('keys saved but locked: "Unlock to keep saving" goes to the storage screen', async () => {
+      await saveStorageKeys(connection, FAKE_S3_KEYS, 'correct horse battery staple');
+      await resetStorageKeysForTests({ keepStorage: true });
+      show({ state: 'auth', provider: 's3' });
+      await userEvent.click(await screen.findByRole('button', { name: 'Unlock to keep saving' }));
+      expect(location.hash).toBe(`#/p/${pid}/storage`);
+    });
   });
 
   describe('with Google Drive', () => {

@@ -3,9 +3,11 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { useBookSync } from './bookSync';
 import { addScene, freshStore } from './testing';
 import { linkProject } from '../sync/syncEngine';
-import { requestSync, signIn, useSyncStatus, whenSyncIdle } from '../sync/syncScheduler';
+import { requestSync, signIn, startSync, useSyncStatus, whenSyncIdle } from '../sync/syncScheduler';
 import { MemoryProvider } from '../storage/memoryProvider';
-import { setProviders } from '../storage/providers';
+import { setProviders, UNKNOWN_STORAGE_TEXT } from '../storage/providers';
+import type { StorageProvider } from '../storage/types';
+import type { ProviderId } from '../store/db';
 import { AuthRequiredError, OfflineError } from '../storage/types';
 import { resetSettingsForTests, saveSettings, type Settings } from '../settings/settings';
 import { resetVaultForTests, savedVaultFile, setApiKey } from '../vault/vault';
@@ -78,6 +80,14 @@ describe('settings and the API key follow an open book in Google Drive or OneDri
     await waitFor(async () => expect(await remoteSettings(one)).not.toBeNull());
   });
 
+  it('works the same for S3 storage (through its settings folder, G3)', async () => {
+    const s3 = new MemoryProvider(new Map(), 's3');
+    await openBook(s3);
+    await waitFor(async () => expect(await remoteSettings(s3)).not.toBeNull());
+    await saveSettings({ assistant: { fix: 'ask' } });
+    await waitFor(async () => expect((await remoteSettings(s3))?.assistant.fix).toBe('ask'));
+  });
+
   it('never blocks opening a book or its sync, and never changes the book’s status', async () => {
     const drive = new MemoryProvider(new Map(), 'gdrive');
     let answer: (value: null) => void = () => {};
@@ -113,5 +123,47 @@ describe('settings and the API key follow an open book in Google Drive or OneDri
     await saveSettings({ assistant: { fix: 'on' } });
     await whenSyncIdle();
     expect(read).not.toHaveBeenCalled();
+  });
+});
+
+describe('a book kept in a storage this version does not know (F12)', () => {
+  const dirtyOf = async () => (await store.syncSnapshot(pid)).files.filter((f) => f.dirty).map((f) => f.path).sort();
+
+  it('says so, syncs nothing and changes nothing; leaving the book clears it', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await store.setBinding(pid, 'dropbox' as ProviderId, { id: 'later', title: 'The Salt Road' });
+    const dirty = await dirtyOf();
+    const view = renderHook(() => useBookSync(pid, true));
+    await waitFor(() =>
+      expect(useSyncStatus.getState()).toMatchObject({ state: 'attention', problem: 'failed', detail: UNKNOWN_STORAGE_TEXT }),
+    );
+    await whenSyncIdle();
+    expect(await dirtyOf()).toEqual(dirty);
+    expect(await store.getBinding(pid)).toMatchObject({ provider: 'dropbox', ref: { id: 'later' } });
+    expect(error).not.toHaveBeenCalled();
+    view.unmount();
+    expect(useSyncStatus.getState()).toMatchObject({ state: 'device', detail: null });
+  });
+
+  it('the older build (no S3 in getProvider) meeting an S3-linked book loses nothing and sends nothing', async () => {
+    // What step 5's build does: getProvider('s3') falls out of its switch and returns undefined,
+    // and useBookSync starts sync with it. Measured against 54b8989 itself (task-4b-report.md).
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    await store.setBinding(pid, 's3', { id: 'the-salt-road-abc123', title: 'The Salt Road' });
+    const scene = (await store.listFiles(pid)).find((f) => f.path.startsWith('manuscript/'))!;
+    const dirty = await dirtyOf();
+    const stop = startSync(pid, undefined as unknown as StorageProvider);
+    await whenSyncIdle();
+    requestSync('now');
+    await whenSyncIdle();
+    stop();
+    expect(error).toHaveBeenCalled(); // the pass fails with a TypeError, caught and logged
+    expect(unhandled).not.toHaveBeenCalled();
+    process.off('unhandledRejection', unhandled);
+    expect(await dirtyOf()).toEqual(dirty);
+    expect((await store.listFiles(pid)).find((f) => f.path === scene.path)?.text).toBe(scene.text);
+    expect(await store.getBinding(pid)).toMatchObject({ provider: 's3', ref: { id: 'the-salt-road-abc123' } });
   });
 });

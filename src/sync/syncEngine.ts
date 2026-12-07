@@ -136,7 +136,7 @@ export async function linkProject(
 ): Promise<{ ref: ProjectRef; result: SyncResult }> {
   if (await store.getBinding(projectId)) throw new Error(`Book ${projectId} is already linked to a storage`);
   const manifest = await store.loadManifest(projectId);
-  const ref = (await findFolderOf(provider, manifest)) ?? (await provider.createProject(manifest.title));
+  const ref = (await findFolderOf(provider, manifest)) ?? (await provider.createProject(manifest.title, { bookId: manifest.id }));
   // Revisions from an earlier link mean nothing to this folder; every file is new to it.
   await store.resetSyncState(projectId);
   await store.setBinding(projectId, provider.id, ref);
@@ -341,6 +341,13 @@ class Pass {
     if (local.dirty && open?.remoteRev === remote.revision && open.remoteText !== local.text) return;
     const got = await this.read(path);
     if (!got) return this.handle(path, local, undefined, undefined);
+    if (got.revision === local.remoteRev) {
+      // The listing was late (it named an older version): the file is still the one this device
+      // last saw, so nothing changed there (task-4 review M4a-1).
+      if (local.dirty) await this.push(path, local, local.remoteRev);
+      else this.settled(path, got.revision);
+      return;
+    }
     if (isBlank(got.text) && got.text !== local.text) {
       // A cut-off write (or a file emptied outside the app) holds no text: put the local text back over it.
       await this.push(path, local, got.revision);

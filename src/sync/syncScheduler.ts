@@ -9,9 +9,11 @@ import { parsePath } from '../project/paths';
 import { AuthRequiredError, OfflineError, type StorageProvider } from '../storage/types';
 import { DriveError } from '../storage/gdriveProvider';
 import { GraphError } from '../storage/onedriveProvider';
-import { explainError } from '../storage/providers';
+import { S3Error } from '../storage/s3/s3Client';
+import { UNKNOWN_STORAGE_TEXT, explainError } from '../storage/providers';
 import type { ProjectStore, ProviderId } from '../store/projectStore';
 import { clashesOf, syncOnce, type SyncResult } from './syncEngine';
+import { subscribeStorageKeys } from '../vault/storageKeys';
 
 /** Push once the writer has stopped for this long… */
 export const PUSH_IDLE_MS = 5_000;
@@ -116,10 +118,19 @@ export function startSync(projectId: string, provider: StorageProvider): () => v
     const interval = setInterval(pull, PULL_EVERY_MS);
     window.addEventListener('focus', pull);
     window.addEventListener('online', pull);
+    // S3 keys unlocked here or in another tab: the waiting work goes at once, not at the next
+    // edit, focus or pull (review M6).
+    const stopKeys =
+      provider.id === 's3'
+        ? subscribeStorageKeys((view, before) => {
+            if (view.state === 'unlocked' && before.state !== 'unlocked') pull();
+          })
+        : () => {};
     s.removeListeners = () => {
       clearInterval(interval);
       window.removeEventListener('focus', pull);
       window.removeEventListener('online', pull);
+      stopKeys();
     };
     await passes(s);
   }, s);
@@ -205,6 +216,19 @@ export async function whenSyncIdle(): Promise<void> {
     seen = passChain;
     await seen;
   } while (seen !== passChain);
+}
+
+/**
+ * The open book is kept in a storage this version does not know (a newer version linked it):
+ * nothing syncs and nothing is changed; the top bar says it needs attention and the storage screen
+ * says why. Returns the function that clears it when the book is left.
+ */
+export function showUnknownStorage(): () => void {
+  if (session) stopSession(session);
+  useSyncStatus.setState({ ...unlinked, state: 'attention', problem: 'failed', detail: UNKNOWN_STORAGE_TEXT });
+  return () => {
+    if (!session && useSyncStatus.getState().detail === UNKNOWN_STORAGE_TEXT) useSyncStatus.setState({ ...unlinked });
+  };
 }
 
 function stopSession(s: Session): void {
@@ -461,7 +485,8 @@ async function updateStatus(store: ProjectStore, s: Session, result: SyncResult 
     console.error(failure);
     state = 'attention';
     problem = 'failed';
-    if (failure instanceof GraphError || failure instanceof DriveError) detail = explainError(failure, s.provider.id);
+    // A refusal trying again will not fix, worded for the storage screen (never Google's sign-in words for S3).
+    if (failure instanceof GraphError || failure instanceof DriveError || failure instanceof S3Error) detail = explainError(failure, s.provider.id);
   } else if (result.outcome === 'gone' || result.problem) {
     state = 'attention';
     problem = result.problem ?? 'remote-gone';

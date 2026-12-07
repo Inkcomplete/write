@@ -173,13 +173,16 @@ describe('App', () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
-  it('deleting a book also forgets its note drafts and its Include the notes tick on this device; other books keep theirs (Task 10 M6, final review M17)', async () => {
+  it('deleting a book also forgets its note drafts, its Include the notes tick and its export choices on this device; other books keep theirs (Task 10 M6, final review M17)', async () => {
     const gone = await store.createProject('The Salt Road', 'novel');
     const other = await store.createProject('Other', 'novel');
     localStorage.setItem(`inkcomplete:note-draft:${gone.id}:reply:abc`, 'half a reply');
     localStorage.setItem(`inkcomplete:ask-notes:${gone.id}`, 'on');
     localStorage.setItem(`inkcomplete:note-draft:${other.id}:reply:abc`, 'kept');
     localStorage.setItem(`inkcomplete:ask-notes:${other.id}`, 'on');
+    // The export choices, with the author's name (final review M9).
+    localStorage.setItem(`inkcomplete-export-${gone.id}`, '{"author":"A. Writer"}');
+    localStorage.setItem(`inkcomplete-export-${other.id}`, '{"author":"Kept"}');
     const user = userEvent.setup();
     render(<App />);
     await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
@@ -189,6 +192,8 @@ describe('App', () => {
     expect(localStorage.getItem(`inkcomplete:ask-notes:${gone.id}`)).toBeNull();
     expect(localStorage.getItem(`inkcomplete:note-draft:${other.id}:reply:abc`)).toBe('kept');
     expect(localStorage.getItem(`inkcomplete:ask-notes:${other.id}`)).toBe('on');
+    expect(localStorage.getItem(`inkcomplete-export-${gone.id}`)).toBeNull();
+    expect(localStorage.getItem(`inkcomplete-export-${other.id}`)).toBe('{"author":"Kept"}');
   });
 
   it('the delete dialog of a linked book says the copy in storage stays, and unsaved changes go', async () => {
@@ -200,6 +205,22 @@ describe('App', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent(
       'Delete “The Salt Road”? This removes it from this device and cannot be undone. Its copy in Google Drive is left as it is, but changes not yet saved there are lost with the book.',
     );
+  });
+
+  it('the delete dialog names S3 storage for a book kept there, and a storage this version does not know plainly', async () => {
+    const m = await store.createProject('The Salt Road', 'novel');
+    await linkProject(store, new MemoryProvider(new Map(), 's3'), m.id);
+    const n = await store.createProject('Later Book', 'novel');
+    await store.setBinding(n.id, 'dropbox' as never, { id: 'later', title: 'Later Book' });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'Delete “The Salt Road”? This removes it from this device and cannot be undone. Its copy in your S3 storage is left as it is, but changes not yet saved there are lost with the book.',
+    );
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await user.click(await screen.findByRole('button', { name: 'Delete Later Book' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Its copy in its storage is left as it is');
   });
 
   it('deleting a book while its last sync pass is still running does not bring it back', async () => {
