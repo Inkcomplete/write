@@ -20,6 +20,15 @@ export function trashedIds(paths: readonly string[]): Set<string> {
 const NONE: ReadonlySet<string> = new Set();
 
 /**
+ * The open book's shape as it is this moment, for naming a target (`onText`, `describeTarget`)
+ * when a note is added or attached. Its trash ids are left empty: naming never needs them.
+ */
+export function bookShapeNow(): BookShape {
+  const { manifest, index, bible } = useProject.getState();
+  return { binder: manifest?.binder ?? [], index, bible, plotLines: manifest?.plotLines ?? [], trashed: NONE };
+}
+
+/**
  * The open book's shape. The trash ids are read again from the book's file paths whenever its
  * binder, scene index or story bible change (trashing, restoring and sync all change one of them).
  */

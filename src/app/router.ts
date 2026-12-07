@@ -115,15 +115,22 @@ export function parseTargetParam(s: string): { kind: NoteTarget['kind']; id: str
   return TARGET_KINDS.includes(kind) && id ? { kind, id } : null;
 }
 
+/** The Write view with a binder row focused: `#/p/<id>?row=<rowId>` (a chapter or section, Task 8). */
+export function rowHref(projectId: string, rowId: string): string {
+  return `${bookHref(projectId)}?${new URLSearchParams({ row: rowId }).toString()}`;
+}
+
 /**
- * Where a note's `Go to` leads: its scene or entry, with `?note=<id>` so the editor opens on it.
- * Other targets have no place yet (Tasks 8 and 9 add folders, cells and plot lines); a loose note has none.
+ * Where a note's `Go to` leads: its scene or entry, with `?note=<id>` so the editor opens on it; a
+ * chapter or section's row in the binder (`?row=`). Other targets have no place yet (Task 9 adds
+ * cells and plot lines); a loose note has none.
  */
 export function noteTargetHref(projectId: string, note: Pick<Note, 'id' | 'target'>): string | null {
   const t = note.target;
   const q = `?${new URLSearchParams({ note: note.id }).toString()}`;
   if (t?.kind === 'scene') return `${bookHref(projectId, { sceneId: t.id })}${q}`;
   if (t?.kind === 'entry') return `${bookHref(projectId, { bibleId: t.id })}${q}`;
+  if (t?.kind === 'folder') return rowHref(projectId, t.id);
   return null;
 }
 

@@ -8,13 +8,19 @@ import LabelDialogs, { labelUsage, type LabelTarget } from './LabelPicker';
 import ConfirmDialog from './ConfirmDialog';
 import { flushPendingSave, pendingSaveFor } from './autosave';
 import { formatPages, formatWords } from './format';
-import { bookHref, navigate } from './router';
+import { NoteDialogOn } from './NoteDialog';
+import { useNoteCounts } from './noteCounts';
+import { bookHref, navigate, notesHref, targetParam } from './router';
 import { useProject } from './useProject';
 import { UNTITLED_NOTE, findNode, sceneIds } from '../project/binder';
 import { notePageIds } from '../project/corkboard';
 import { countWords } from '../project/wordCount';
 import type { BibleMeta, BinderNode, Label } from '../project/types';
 import type { SceneIndexEntry } from '../store/projectStore';
+import type { NoteTarget } from '../notes/types';
+
+/** What a note added from a binder row is on: the scene (or note page), or the folder itself. */
+const rowTarget = (node: BinderNode): NoteTarget => (node.type === 'scene' ? { kind: 'scene', id: node.id } : { kind: 'folder', id: node.id });
 
 export default function Binder({
   projectId,
@@ -26,6 +32,7 @@ export default function Binder({
   onBibleAdded = () => {},
   labels = [],
   pages,
+  focusRow = null,
 }: {
   projectId: string;
   binder: BinderNode[];
@@ -38,6 +45,8 @@ export default function Binder({
   onBibleAdded?(id: string, title: string): void;
   /** A screenplay's length in pages, shown in place of the word total (F24); null until laid out. Absent for a novel. */
   pages?: number | null;
+  /** A row to scroll to and focus once it is shown (`?row=`, a chapter or section note's Go to). */
+  focusRow?: string | null;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
@@ -45,6 +54,8 @@ export default function Binder({
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ node: BinderNode; title?: string; text: string } | null>(null);
   const [labelTarget, setLabelTarget] = useState<LabelTarget | null>(null);
+  const [noteOn, setNoteOn] = useState<NoteTarget | null>(null);
+  const counts = useNoteCounts(projectId);
   const [chosenFilter, setFilter] = useState<string | null>(null);
   // A label deleted (here or by a sync) no longer filters.
   const filter = chosenFilter !== null && labels.some((l) => l.id === chosenFilter) ? chosenFilter : null;
@@ -66,6 +77,21 @@ export default function Binder({
   const focusLater = (selector: string, waitForBinder: boolean) => {
     pendingFocus.current = { selector, after: waitForBinder ? binder : null };
   };
+
+  // `?row=<id>`: the row is brought into view and focused, once for each time it is asked for.
+  const rowFocused = useRef<string | null>(null);
+  useEffect(() => {
+    if (!focusRow) {
+      rowFocused.current = null;
+      return;
+    }
+    if (rowFocused.current === focusRow) return;
+    const el = nav.current?.querySelector<HTMLElement>(`[data-row="${focusRow}"]`);
+    if (!el) return;
+    rowFocused.current = focusRow;
+    el.scrollIntoView?.({ block: 'nearest' });
+    el.focus();
+  });
 
   // Close an open row menu on a click outside it.
   useEffect(() => {
@@ -188,6 +214,17 @@ export default function Binder({
       setMenu(null);
       focusLater(`[data-actions="${node.id}"]`, false);
       void actions().setPageKind(node.id, note ? 'note' : 'text');
+    },
+    noteCount: (node) => counts.get(targetParam(rowTarget(node))) ?? 0,
+    addNoteOn: (node) => {
+      // The menu goes: the dialog gives focus back to the row's ⋯ button when it closes.
+      nav.current?.querySelector<HTMLElement>(`[data-actions="${node.id}"]`)?.focus();
+      setMenu(null);
+      setNoteOn(rowTarget(node));
+    },
+    seeNotes: (node) => {
+      setMenu(null);
+      navigate(notesHref(projectId, { target: targetParam(rowTarget(node)) }));
     },
     trash: (node) => {
       setMenu(null);
@@ -334,6 +371,7 @@ export default function Binder({
           }}
         />
       )}
+      {noteOn && <NoteDialogOn target={noteOn} onClose={() => setNoteOn(null)} />}
       {confirm && (
         <ConfirmDialog
           title={confirm.title}

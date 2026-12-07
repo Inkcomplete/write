@@ -37,7 +37,7 @@ import { getStore } from './store';
 import { currentBibleNames, bookContext } from './bookContext';
 import { deletedMachineFacts, mergeFacts } from '../assistant/notes';
 import { deletedFacts, rememberDeletedFacts } from '../editor/notesPlugin';
-import { bookHref, navigate, rememberBookTarget, type BookView } from './router';
+import { bookHref, navigate, rememberBookTarget, useRoute, type BookView } from './router';
 import { scenePositionLabel } from '../project/binder';
 import { notePageIds } from '../project/corkboard';
 import { labelsOf } from '../project/manifest';
@@ -216,6 +216,13 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   });
 
   useFlushOnLeave();
+
+  // `?row=<id>` (a chapter or section note's Go to): the binder shows that row, opened as a panel on a small screen.
+  const route = useRoute();
+  const focusRow = route.name === 'book' && view === 'write' && screen === 'book' ? route.query.get('row') : null;
+  useEffect(() => {
+    if (focusRow && isSmallScreen()) setPanel('binder');
+  }, [focusRow]);
 
   useEffect(() => setTrashFailed(false), [bibleId]);
   // An entry that is gone is not where the Write tab returns to.
@@ -472,6 +479,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           index={index}
           openSceneId={openSceneId}
           pages={screenplay ? (scriptPages?.pages ?? null) : undefined}
+          focusRow={focusRow && (panel === 'binder' || !isSmallScreen()) ? focusRow : null}
           bible={bible}
           labels={labels}
           openBibleId={openBibleId}

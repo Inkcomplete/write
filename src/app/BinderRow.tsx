@@ -3,6 +3,7 @@ import { useDraggable, useDroppable } from '@dnd-kit/core';
 import { bookHref } from './router';
 import { CompleteMark, LabelPills } from './LabelPills';
 import { NoteMark } from './NoteMark';
+import { PostItCount } from './PostItCount';
 import type { BinderNode, Label } from '../project/types';
 
 const levelLabel = (node: Extract<BinderNode, { type: 'folder' }>) =>
@@ -46,6 +47,12 @@ export interface RowContext {
   addNote(parentId: string | null): void;
   /** Turns a scene into a note page or back. */
   setPage(node: BinderNode, note: boolean): void;
+  /** The open notes on a row: a scene's (whole and on its words) or a folder's own (Task 8). */
+  noteCount(node: BinderNode): number;
+  /** Opens the add-a-note dialog for the row. */
+  addNoteOn(node: BinderNode): void;
+  /** Procrastinote, showing only the row's notes. */
+  seeNotes(node: BinderNode): void;
 }
 
 export interface Marks {
@@ -106,12 +113,14 @@ function BinderRow({ node, place, count, ctx }: { node: BinderNode; place: Place
     .join(' ');
   // The title with its marks: a check before it (“Complete”), the labels after it, by name.
   const isNote = ctx.isNote(node);
+  const notes = ctx.noteCount(node);
   const marked = (
     <>
       <NoteMark note={isNote} />
       <CompleteMark done={marks.done} />
       <span className="row-title">{title}</span>
       {node.type === 'folder' && node.level === 'section' && <span className="row-level"> Section</span>}
+      <PostItCount count={notes} before=", " />
       <LabelPills ids={marks.labels} labels={ctx.labels} notes={marks.notes} />
     </>
   );
@@ -232,6 +241,14 @@ function BinderRow({ node, place, count, ctx }: { node: BinderNode; place: Place
             {node.type === 'scene' && (
               <button type="button" onClick={() => ctx.setPage(node, !isNote)}>
                 {isNote ? 'Turn into a scene' : 'Turn into a note page'}
+              </button>
+            )}
+            <button type="button" onClick={() => ctx.addNoteOn(node)}>
+              Add a note…
+            </button>
+            {notes > 0 && (
+              <button type="button" onClick={() => ctx.seeNotes(node)}>
+                See its notes
               </button>
             )}
             <button type="button" onClick={() => ctx.trash(node)}>

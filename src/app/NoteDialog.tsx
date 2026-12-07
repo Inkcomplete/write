@@ -3,6 +3,8 @@ import Modal from './Modal';
 import { NoteBox } from './NoteBox';
 import { ColourChoice } from './PostIt';
 import { announceNote } from './NoteLive';
+import { bookShapeNow } from './bookShape';
+import { describeTarget, onText } from '../notes/place';
 import { useNotes } from '../notes/useNotes';
 import type { NoteTarget, PostitColour } from '../notes/types';
 
@@ -66,4 +68,16 @@ export function NoteDialog({
       </NoteBox>
     </Modal>
   );
+}
+
+/**
+ * The add-a-note dialog for a thing in the book (a binder row, story bible entry, plot line, plot
+ * cell or corkboard card): its line is the target's `describeTarget`, and `on` its name as it is now.
+ */
+export function NoteDialogOn({ target, onClose }: { target: NoteTarget; onClose(added: boolean): void }) {
+  const [named] = useState(() => {
+    const book = bookShapeNow();
+    return { on: onText(target, book), line: describeTarget(target, book) };
+  });
+  return <NoteDialog target={target} on={named.on} line={named.line} onClose={onClose} />;
 }

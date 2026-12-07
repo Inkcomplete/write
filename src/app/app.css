@@ -1057,6 +1057,8 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 /* Sections and note pages */
 .note-mark { display: inline-flex; vertical-align: -2px; color: var(--muted); }
 .binder-row .note-mark { flex: none; }
+/* The number of open notes on a row (Task 8): never shrinks, never pushes the title out; the title gives way. */
+.binder-row .postit-count { flex: none; }
 .row-level { flex: none; font-size: var(--text-xs); color: var(--muted); }
 .binder-row .row-level::before { content: '· '; }
 .binder-reason { margin: 0; padding: 0 10px; font-size: var(--text-sm); color: var(--fg-soft); }

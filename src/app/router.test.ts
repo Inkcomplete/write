@@ -166,9 +166,14 @@ describe('noteTargetHref', () => {
     expect(r).toEqual(book('write', 'a1'));
     expect(r.name === 'book' && r.query.get('note')).toBe('n1');
   });
+  it('goes to a chapter or section’s row in the binder (Task 8)', () => {
+    expect(noteTargetHref('x', note({ kind: 'folder', id: 'f1' }))).toBe('#/p/x?row=f1');
+    const r = parseHash('#/p/x?row=f1');
+    expect(r).toEqual(book('write'));
+    expect(r.name === 'book' && r.query.get('row')).toBe('f1');
+  });
   it('has no place for other targets yet, nor for a loose note', () => {
     expect(noteTargetHref('x', note(null))).toBeNull();
-    expect(noteTargetHref('x', note({ kind: 'folder', id: 'f1' }))).toBeNull();
     expect(noteTargetHref('x', note({ kind: 'plotline', id: 'p1' }))).toBeNull();
     expect(noteTargetHref('x', note({ kind: 'cell', scene: 's1', line: 'p1' }))).toBeNull();
   });
