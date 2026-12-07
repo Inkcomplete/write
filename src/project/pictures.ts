@@ -50,9 +50,14 @@ export function writePictureLine(p: PictureLine): string {
   return `![${description}](${picturePath(p.id, p.ext)}${caption ? ` "${escape(caption)}"` : ''})`;
 }
 
-/** A description or caption as stored: one line (a line break, with the spaces around it, and a tab are each one space), trimmed. */
+/**
+ * A description or caption as stored: one line (a line break, with the spaces around it, and a tab
+ * are each one space), trimmed. A line break is CR, LF, or one of the separators U+0085, U+2028 and
+ * U+2029 (pasted from a layout program or a PDF): the line pattern's `.` stops at the last two, so
+ * a line holding one would not be read back as a picture.
+ */
 export function pictureText(text: string): string {
-  return text.replace(/[ \t]*[\r\n]+[ \t]*/g, ' ').replace(/\t/g, ' ').trim();
+  return text.replace(/[ \t]*[\r\n\u0085\u2028\u2029]+[ \t]*/g, ' ').replace(/\t/g, ' ').trim();
 }
 
 /** Every picture line of a Markdown text that is alone in its paragraph, in order. */

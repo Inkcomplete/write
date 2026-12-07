@@ -5,6 +5,7 @@ import {
   parsePictureLine,
   pictureLinesIn,
   pictureExtOfBytes,
+  pictureText,
   pictureTextForClaude,
   usesPicture,
   writePictureLine,
@@ -98,6 +99,31 @@ describe('the picture line (preflight F3)', () => {
       expect(back, line).not.toBeNull();
       expect(writePictureLine(back!), line).toBe(line);
       expect(docToMd(mdToDoc(line)), line).toBe(line);
+    }
+  });
+
+  it('a line separator in a description or caption (U+2028, U+2029, U+0085, CR, LF) is a line break: one space, and the line still reads', () => {
+    const breaks = ['\u2028', '\u2029', '\u0085', '\r', '\n', '\r\n'];
+    for (const br of breaks) {
+      expect(pictureText(`a ${br} b`), JSON.stringify(br)).toBe('a b');
+      const line = writePictureLine({ description: `a${br}b`, id: ID, ext: 'jpg', caption: `c${br}${br}d` });
+      expect(line).toBe(`![a b](images/${ID}.jpg "c d")`);
+      expect(parsePictureLine(line)).toEqual({ description: 'a b', id: ID, ext: 'jpg', caption: 'c d' });
+    }
+    const alphabet = ['a', ' ', '\\', '*', ']', '"', ...breaks, `](images/${ID2}.jpg`];
+    let seed = 11;
+    const rand = (n: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % n;
+    };
+    const text = () => Array.from({ length: rand(10) }, () => alphabet[rand(alphabet.length)]).join('');
+    for (let i = 0; i < 2000; i++) {
+      const line = writePictureLine({ description: text(), id: ID, ext: 'png', ...(i % 3 ? { caption: text() } : {}) });
+      const back = parsePictureLine(line);
+      expect(back, JSON.stringify(line)).not.toBeNull();
+      expect(writePictureLine(back!), JSON.stringify(line)).toBe(line);
+      expect(docToMd(mdToDoc(line)), JSON.stringify(line)).toBe(line);
+      expect(pictureTextForClaude(line), JSON.stringify(line)).not.toContain(ID);
     }
   });
 });
