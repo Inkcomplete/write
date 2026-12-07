@@ -18,16 +18,18 @@
 //   engine deletes only a file whose trash copy is in step);
 // - listing is complete (every page, a failed page fails it all) and filtered as the other
 //   providers filter (F11): `project.json` and `<folder>/<name>` for the synced folders and book
-//   file names only, and picture files in images/ and trash/ (step 7, F7). Keys this provider wrote or saw this session that a listing leaves out are
-//   asked about with a HEAD before they count as gone (F45: some self-hosted storages may list
-//   late; Amazon S3 is said to be strongly consistent — unverified);
+//   file names only, and picture files in images/ and trash/ (step 7, F7). Keys this provider
+//   wrote or saw this session that a listing leaves out are asked about with a HEAD before they
+//   count as gone (F45: some self-hosted storages may list late; Amazon S3 is said to be strongly
+//   consistent — unverified);
 // - the marker: `list` sees it for free; `read`, `write` and `remove` trust it for 60 s after it was
 //   seen, else ask with a HEAD; a missing file, or a replace refused, looks again at once (F22). A
 //   book removed between a listing and a create can get a stray file without a marker, which no
 //   listing shows: nothing of the writer's is lost, and the next pass finds the book gone;
 // - a picture's bytes go up and come back as they are (never through a text encoding), with the
 //   content type of their extension, under the same conditional PUT and ETag revision as text;
-//   more than MAX_PICTURE_BYTES, a wrong type or a path of the other kind is refused before any request;
+//   more than MAX_PICTURE_BYTES, a wrong type or a path of the other kind is refused before any
+//   request;
 // - one key, one object: there are no duplicates to report (no onDuplicate);
 // - a ref remembers its bucket, endpoint and folder; a book linked to another bucket throws
 //   OtherBucketError and makes no request (F7, G7);
