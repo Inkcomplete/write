@@ -7,6 +7,7 @@ import type { Script } from './fountain';
 import { layoutScript, PAGE_WIDTH, wrapRows, type PlacedLine } from './layout';
 import { buildPdf, CHAR_WIDTH, PAGE_HEIGHT_PT, PAGE_WIDTH_PT, winAnsiByte, type PdfFont, type PdfPage, type PdfText } from './pdf';
 import type { Manifest } from '../project/types';
+import { authorOf } from '../project/manifest';
 
 /** Left text edge, in points (1.5 in). */
 export const LEFT_EDGE = 108;
@@ -89,7 +90,7 @@ export function exportPdf(
 ): { bytes: Uint8Array; unprintable: Unprintable[] } {
   const { pages } = layoutScript(scripts);
   const printed: PdfPage[] = [
-    titlePage(manifest.title, manifest.author),
+    titlePage(manifest.title, authorOf(manifest)),
     ...pages.map((page): PdfPage => {
       const texts: PdfText[] = [];
       if (page.number >= 2) {
@@ -102,6 +103,7 @@ export function exportPdf(
       return { texts };
     }),
   ];
-  const info = manifest.author?.trim() ? { title: manifest.title, author: manifest.author.trim() } : { title: manifest.title };
+  const author = authorOf(manifest)?.trim();
+  const info = author ? { title: manifest.title, author } : { title: manifest.title };
   return { bytes: buildPdf(printed, info), unprintable: unprintableIn(printed) };
 }

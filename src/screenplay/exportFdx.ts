@@ -8,6 +8,7 @@
 import { pageBreaks, type EmphasisRun, type Script } from './fountain';
 import { printedRuns } from './layout';
 import type { Manifest } from '../project/types';
+import { authorOf } from '../project/manifest';
 
 type FdxType = 'Scene Heading' | 'Action' | 'Character' | 'Parenthetical' | 'Dialogue' | 'Transition';
 
@@ -139,7 +140,7 @@ export function fdxXml(manifest: Pick<Manifest, 'title' | 'author'>, scripts: re
     '<?xml version="1.0" encoding="UTF-8" standalone="no" ?>',
     '<FinalDraft DocumentType="Script" Template="No" Version="5">',
     `  <Content>${body ? `\n    ${body}\n  ` : ''}</Content>`,
-    ...(titlePage(manifest.title, manifest.author) ? [`  ${titlePage(manifest.title, manifest.author)}`] : []),
+    ...(titlePage(manifest.title, authorOf(manifest)) ? [`  ${titlePage(manifest.title, authorOf(manifest))}`] : []),
     '</FinalDraft>',
     '',
   ].join('\n');

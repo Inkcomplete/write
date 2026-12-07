@@ -17,6 +17,7 @@ import {
 import { getProvider } from '../storage/providers';
 import { requestSync } from '../sync/syncScheduler';
 import type { ProviderId } from '../store/projectStore';
+import { authorOf } from '../project/manifest';
 
 const SAVE_FAILED = 'Could not save on this device.';
 
@@ -176,8 +177,8 @@ function AuthorField({ projectId, onError }: { projectId: string; onError: (mess
       .loadManifest(projectId)
       .then((m) => {
         if (!live || m.kind !== 'screenplay') return;
-        setSaved(m.author ?? '');
-        setDraft(m.author ?? '');
+        setSaved(authorOf(m) ?? '');
+        setDraft(authorOf(m) ?? '');
       })
       .catch((e: unknown) => console.error(e));
     return () => {

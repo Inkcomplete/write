@@ -70,7 +70,6 @@ export function parseManifest(text: string): Manifest {
     !Array.isArray(m.plotLines) ||
     typeof m.cells !== 'object' || m.cells === null || Array.isArray(m.cells) ||
     !(m.beatTemplate === null || typeof m.beatTemplate === 'string') ||
-    (m.author !== undefined && typeof m.author !== 'string') ||
     (m.beats !== undefined && !isStringMap(m.beats)) ||
     (m.labels !== undefined && !Array.isArray(m.labels))
   ) {
@@ -81,6 +80,14 @@ export function parseManifest(text: string): Manifest {
 
 function isStringMap(v: unknown): v is Record<string, string> {
   return typeof v === 'object' && v !== null && !Array.isArray(v) && Object.values(v).every((x) => typeof x === 'string');
+}
+
+/**
+ * A screenplay's author, or undefined. A value that is not text (a hand-edited project.json) is
+ * ignored rather than refusing the whole book, and stays in the file as it is (Task 6 review M4).
+ */
+export function authorOf(m: Pick<Manifest, 'author'>): string | undefined {
+  return typeof m.author === 'string' ? m.author : undefined;
 }
 
 /** Scene id → beat id. Absent in books that never had a beat set (the key is written only when used). */

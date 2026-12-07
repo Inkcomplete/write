@@ -8,6 +8,7 @@
 // scene as it does in the app. No YAML, no front matter.
 import { endsInOpenBoneyard, lineEnding, serialiseFountain, type Script } from './fountain';
 import type { Manifest } from '../project/types';
+import { authorOf } from '../project/manifest';
 
 const TRAILING = /(?:\r\n|\r|\n)+$/;
 const LAST_ENDING = /(\r\n|\r|\n)$/;
@@ -16,7 +17,7 @@ const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** The text of the .fountain file. */
 export function fountainText(manifest: Pick<Manifest, 'title' | 'author'>, scripts: readonly Script[]): string {
   const title = oneLine(manifest.title);
-  const author = oneLine(manifest.author ?? '');
+  const author = oneLine(authorOf(manifest) ?? '');
   const parts = scripts
     .map((script) => {
       const text = serialiseFountain(script);

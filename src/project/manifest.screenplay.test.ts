@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createManifest, parseManifest, serializeManifest, UnsupportedVersionError } from './manifest';
+import { authorOf, createManifest, parseManifest, serializeManifest, UnsupportedVersionError } from './manifest';
 
 // Preflight F1: a screenplay is written with formatVersion 2, so today's app (which refuses any
 // version above 1 with its "saved by a newer version" messages) never opens, syncs or imports one.
@@ -40,8 +40,14 @@ describe('author', () => {
     expect(serializeManifest(parseManifest(text))).toBe(text);
   });
 
-  it('an author that is not text is refused as not a project', () => {
-    const bad = { ...createManifest('Script', 'screenplay'), author: 7 };
-    expect(() => parseManifest(JSON.stringify(bad))).toThrow();
+  // (Task 6 review M4) an optional field must not make a book unopenable; the value is kept as it is
+  it.each([7, null, { name: 'x' }])('an author that is not text (%j) is ignored, and kept in the file', (value) => {
+    for (const kind of ['screenplay', 'novel'] as const) {
+      const text = serializeManifest({ ...createManifest('Script', kind), author: value });
+      const m = parseManifest(text);
+      expect(authorOf(m)).toBeUndefined();
+      expect(serializeManifest(m)).toBe(text);
+    }
+    expect(authorOf(parseManifest(serializeManifest({ ...createManifest('Script', 'screenplay'), author: 'Mara' })))).toBe('Mara');
   });
 });

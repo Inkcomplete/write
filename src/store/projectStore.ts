@@ -11,6 +11,7 @@ import {
   parseManifest,
   serializeManifest,
   splitCellKey,
+  authorOf,
 } from '../project/manifest';
 import type { BeatTemplate } from '../project/beats';
 import { findNode, insertNode, removeNode, sceneIds, updateFolder } from '../project/binder';
@@ -354,7 +355,7 @@ export class ProjectStore {
   async setAuthor(projectId: string, author: string): Promise<boolean> {
     const next = author.trim();
     return this.updateManifest(projectId, (m) => {
-      if (m.kind !== 'screenplay' || (m.author ?? '') === next) return m;
+      if (m.kind !== 'screenplay' || (authorOf(m) ?? '') === next) return m;
       const { author: _old, ...rest } = m;
       return next === '' ? rest : { ...rest, author: next };
     });

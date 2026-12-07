@@ -8,6 +8,7 @@
 import { parseFountain, parseFountainMidFile, titlePageLines, TITLE_KEY, type Script } from './fountain';
 import type { ProjectStore } from '../store/projectStore';
 import { headingTitle } from '../project/sceneTitle';
+import { authorOf } from '../project/manifest';
 
 export interface FountainImport {
   /** The text of each scene, in file order. Empty when the file holds no text. */
@@ -113,7 +114,7 @@ export async function importScenes(store: ProjectStore, projectId: string, resul
       created.push(meta.id);
       await store.writeScene(projectId, meta, body);
     }
-    if (result.author && !(await store.loadManifest(projectId)).author) await store.setAuthor(projectId, result.author);
+    if (result.author && !authorOf(await store.loadManifest(projectId))) await store.setAuthor(projectId, result.author);
   } catch (err) {
     for (const id of created) await store.trash(projectId, id).catch(() => undefined);
     throw err;
