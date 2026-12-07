@@ -158,3 +158,42 @@ test('a note on a Make a Scene card shows on the card, after a reload; at 390 px
   await card.getByRole('link', { name: 'Darker, and colder.' }).click();
   await expect(page.getByRole('article', { name: 'Note on the whole scene' })).toBeVisible();
 });
+
+test('Attach to…: a loose note onto a scene, then a scene note onto a chapter, each after a reload', async ({ page }) => {
+  await book(page);
+  await page.getByRole('link', { name: 'Procrastinote notes', exact: true }).click();
+  await page.getByRole('button', { name: 'Add a loose note' }).click();
+  await page.getByRole('textbox', { name: 'Loose note' }).fill('Ring the harbour master.');
+  await page.getByRole('button', { name: 'Add note', exact: true }).click();
+  const loose = page.getByRole('article', { name: 'Loose note' });
+  await loose.click();
+  await loose.getByRole('button', { name: /^Attach to…: / }).click();
+  const dialog = page.getByRole('dialog', { name: 'Attach this note' });
+  await expect(dialog.getByRole('radio', { name: 'Nothing: make it a loose note' })).toBeChecked();
+  await dialog.getByRole('radio', { name: 'A scene or note page' }).check();
+  await dialog.getByRole('combobox', { name: 'Scene' }).selectOption({ label: '1.2 Landfall' });
+  await dialog.getByRole('button', { name: 'Attach' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(live(page)).toHaveText('Note attached.');
+  await page.reload();
+  const onScene = page.getByRole('article', { name: 'Note on scene 1.2 Landfall' });
+  await expect(onScene).toContainText('Ring the harbour master.');
+  await expect(page.getByRole('article', { name: 'Loose note' })).toHaveCount(0);
+
+  // Now from the scene's margin onto its chapter.
+  await onScene.click();
+  await onScene.getByRole('button', { name: /^Go to: / }).click();
+  const whole = page.getByRole('article', { name: 'Note on the whole scene' });
+  await expect(whole).toBeVisible();
+  await whole.click();
+  await whole.getByRole('button', { name: /^Attach to…: / }).click();
+  await dialog.getByRole('radio', { name: 'A chapter or section' }).check();
+  await dialog.getByRole('combobox', { name: 'Chapter or section' }).selectOption({ label: 'Chapter 1: The Storm' });
+  await dialog.getByRole('button', { name: 'Attach' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(whole).toHaveCount(0);
+  await page.reload();
+  await expect(binder(page).getByRole('button', { name: named('The Storm', 1) })).toBeVisible();
+  await page.getByRole('link', { name: 'Procrastinote notes', exact: true }).click();
+  await expect(page.getByRole('article', { name: 'Note on The Storm' })).toContainText('Ring the harbour master.');
+});

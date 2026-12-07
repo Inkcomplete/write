@@ -1269,3 +1269,13 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
 .notes-panel { position: absolute; top: 0; left: 0; right: 0; min-height: 100%; z-index: 5; padding: 12px 0 24px; background: var(--bg); }
 .notes-panel-head { display: flex; justify-content: flex-end; }
 /* ---------- End of post-it notes ---------- */
+
+/* Attach to… (Task 9b): what kind of thing, then which one. */
+.attach-dialog { max-width: 480px; }
+.attach-kinds { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.attach-kinds legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+.attach-kind { display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; }
+.attach-kind input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); }
+.attach-kind:has(input:disabled) { color: var(--muted); cursor: default; }
+.attach-field { display: flex; flex-direction: column; gap: 4px; font-weight: 600; min-width: 0; }
+.attach-field select { min-height: var(--control); width: 100%; max-width: 100%; font-weight: 400; }

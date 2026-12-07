@@ -303,10 +303,10 @@ describe('what the page does', () => {
     const postIt = screen.getByRole('article', { name: /^Note on “lamp was dark”/ });
     expect(postIt).toHaveFocus();
     const names: string[] = [];
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 7; i++) {
       await user.tab();
       names.push((document.activeElement as HTMLElement).textContent ?? '');
     }
-    expect(names).toEqual(['Reply', 'Resolve', 'Edit', 'Colour', 'Move to trash', 'Go to']);
+    expect(names).toEqual(['Reply', 'Resolve', 'Edit', 'Colour', 'Attach to…', 'Move to trash', 'Go to']);
   });
 });

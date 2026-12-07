@@ -12,6 +12,7 @@ import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import PostIt from './PostIt';
 import { NoteBox } from './NoteBox';
+import { AttachDialog } from './AttachDialog';
 import { announceNote } from './NoteLive';
 import { layoutMargin } from './marginLayout';
 import { useBookShape } from './bookShape';
@@ -148,6 +149,7 @@ export function TextNotesHost({
   const [active, setActiveNow] = useState<string | null>(null);
   const activeRef = useRef<string | null>(null);
   const [adding, setAdding] = useState<{ anchor: TextAnchor | null } | null>(null);
+  const [attaching, setAttaching] = useState<Note | null>(null);
   const [showResolved, setShowResolved] = useState(false);
   const [hasSelection, setHasSelection] = useState(false);
   const [pref, setPref] = useState<MarginPreference>(marginPreference);
@@ -421,6 +423,7 @@ export function TextNotesHost({
           if (a) void attach(note.id, target(a));
         }}
         onMakeWhole={() => void attach(note.id, target(null))}
+        onAttach={() => setAttaching(note)}
       />
     );
   };
@@ -526,6 +529,7 @@ export function TextNotesHost({
             </div>
           ))}
       </div>
+      {attaching && <AttachDialog note={attaching} onClose={() => setAttaching(null)} />}
     </aside>
   );
 

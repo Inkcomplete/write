@@ -3,6 +3,7 @@ import ModuleName from './ModuleName';
 import PostIt from './PostIt';
 import { NoteBox } from './NoteBox';
 import { announceNote } from './NoteLive';
+import { AttachDialog } from './AttachDialog';
 import { plural } from './format';
 import { getStore } from './store';
 import { useBookShape } from './bookShape';
@@ -13,6 +14,7 @@ import { labelsOf } from '../project/manifest';
 import { notePageIds } from '../project/binder';
 import { describeTarget } from '../notes/place';
 import { useNotes } from '../notes/useNotes';
+import type { Note } from '../notes/fold';
 
 const SHOW: [NotesFilters['show'], string][] = [
   ['open', 'Open'],
@@ -106,6 +108,7 @@ export default function ProcrastinoteView() {
   });
 
   const [openId, setOpenId] = useState<string | null>(null);
+  const [attaching, setAttaching] = useState<Note | null>(null);
   const [adding, setAdding] = useState(false);
   const addButton = useRef<HTMLButtonElement>(null);
   const endAdding = () => {
@@ -131,6 +134,7 @@ export default function ProcrastinoteView() {
         onOpen={(o) => setOpenId(o ? item.note.id : null)}
         onGoTo={href ? () => (location.hash = href) : undefined}
         notePage={item.note.target?.kind === 'scene' && notePages.has(item.note.target.id)}
+        onAttach={() => setAttaching(item.note)}
       />
     );
   };
@@ -272,6 +276,7 @@ export default function ProcrastinoteView() {
           </div>
         </section>
       ))}
+      {attaching && <AttachDialog note={attaching} onClose={() => setAttaching(null)} />}
     </main>
   );
 }
