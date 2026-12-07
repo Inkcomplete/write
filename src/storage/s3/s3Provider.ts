@@ -112,7 +112,7 @@ interface Session {
 }
 
 export class S3Provider implements StorageProvider {
-  readonly id = 's3' as unknown as ProviderId; // cast removed in 4b
+  readonly id: ProviderId = 's3';
   private ready = false;
   private current: { key: string; session: Session } | null = null;
   /** Book id → when its marker was last seen. */

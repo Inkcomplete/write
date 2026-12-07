@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useSaveStatus } from './autosave';
 import { conflictsHref, navigate, storageHref } from './router';
-import { explainError, preloadSignIn } from '../storage/providers';
+import { S3_AUTH_TEXT, explainError, preloadSignIn } from '../storage/providers';
+import { useStorageKeys, type StorageKeysState } from '../vault/storageKeys';
 import { signIn, useSyncStatus, type SyncStatusState } from '../sync/syncScheduler';
 import type { ProviderId } from '../store/projectStore';
 
@@ -9,20 +10,25 @@ const savedTo: Record<ProviderId, string> = {
   gdrive: 'Saved to Google Drive',
   onedrive: 'Saved to OneDrive',
   local: 'Saved to folder',
+  s3: 'Saved to S3 storage',
 };
 
-/** The status words, shared by the top bar and the storage screen. */
-export function syncLabel({ state, waiting, provider }: SyncStatusState): string {
+/**
+ * The status words, shared by the top bar and the storage screen. `keys`: the state of the S3
+ * storage keys on this device, which words `auth` for a book kept in S3 (there is no sign-in).
+ */
+export function syncLabel({ state, waiting, provider }: SyncStatusState, keys?: StorageKeysState): string {
   switch (state) {
     case 'device':
       return 'Saved on this device';
     case 'saved':
-      return provider ? savedTo[provider] : 'Saved on this device';
+      return provider ? (savedTo[provider] ?? 'Saved on this device') : 'Saved on this device';
     case 'saving':
       return 'Saving…';
     case 'offline':
       return `Offline · ${waiting} ${waiting === 1 ? 'change' : 'changes'} waiting`;
     case 'auth':
+      if (provider === 's3') return keys === 'none' ? S3_AUTH_TEXT.label.none : S3_AUTH_TEXT.label.locked;
       return 'Sign in to keep saving';
     case 'attention':
       return 'Needs your attention';
@@ -38,6 +44,7 @@ export default function SyncStatus({ projectId }: { projectId: string }) {
     if (status.state !== 'auth') setSignInFailed(null);
   }, [status.state]);
   if (saveFailed) return <span className="topbar-status">Not saved</span>;
+  if (status.state === 'auth' && status.provider === 's3') return <S3KeysNeeded projectId={projectId} status={status} />;
   if (status.state === 'auth') {
     const provider = status.provider ?? 'gdrive';
     // signIn() connects inside this click (a user gesture), so the sign-in window may open; then it syncs.
@@ -74,4 +81,14 @@ export default function SyncStatus({ projectId }: { projectId: string }) {
     );
   }
   return <span className="topbar-status">{syncLabel(status)}</span>;
+}
+
+/** S3 keys locked or not saved here: nothing to sign in to; the storage screen unlocks or takes them. */
+function S3KeysNeeded({ projectId, status }: { projectId: string; status: SyncStatusState }) {
+  const { state } = useStorageKeys();
+  return (
+    <button type="button" className="topbar-status-action" onClick={() => navigate(storageHref(projectId))}>
+      {syncLabel(status, state)}
+    </button>
+  );
 }

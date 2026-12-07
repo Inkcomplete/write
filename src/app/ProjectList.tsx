@@ -16,6 +16,7 @@ const COPY_IN: Record<ProviderId, string> = {
   gdrive: 'Google Drive',
   onedrive: 'OneDrive',
   local: 'the folder on your computer',
+  s3: 'your S3 storage',
 };
 
 const SAVE_FAILED = 'Could not save on this device. Your browser may be out of space or blocking storage.';
@@ -190,7 +191,7 @@ export default function ProjectList() {
           text={
             `Delete “${pending.title}”? This removes it from this device and cannot be undone.` +
             (linked[pending.id]
-              ? ` Its copy in ${COPY_IN[linked[pending.id]!]} is left as it is, but changes not yet saved there are lost with the book.`
+              ? ` Its copy in ${COPY_IN[linked[pending.id]!] ?? 'its storage'} is left as it is, but changes not yet saved there are lost with the book.`
               : '')
           }
           confirmLabel="Delete book"

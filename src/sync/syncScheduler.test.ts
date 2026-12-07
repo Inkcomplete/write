@@ -7,6 +7,8 @@ import { ProjectStore } from '../store/projectStore';
 import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
 import { AuthRequiredError, type ProjectRef } from '../storage/types';
 import { GraphError } from '../storage/onedriveProvider';
+import { S3Error } from '../storage/s3/s3Client';
+import { OtherBucketError } from '../storage/s3/s3Provider';
 import { BIBLE_JOURNAL_PREFIX, JOURNAL_PREFIX, bibleJournalEntry, journalEntry } from '../app/unsavedJournal';
 import { isBibleText, parseBibleFile } from '../project/bibleFile';
 import type { BibleMeta } from '../project/types';
@@ -330,6 +332,29 @@ describe('status', () => {
       problem: 'failed',
       detail: expect.stringContaining('OneDrive did not let Inkcomplete use its folder there.'),
     });
+    requestSync('now');
+    await whenSyncIdle();
+    expect(useSyncStatus.getState()).toMatchObject({ state: 'saved', problem: null, detail: null });
+  });
+
+  it('a pass refused by S3 storage needs attention in its own words, never Google\'s or Microsoft\'s (F6)', async () => {
+    await link();
+    await begin();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const [refusal, text] of [
+      [new S3Error(403, 'AccessDenied'), new S3Error(403, 'AccessDenied').message],
+      [new S3Error(403, 'SignatureDoesNotMatch'), 'The storage refused these keys. Enter them again. Your copy on this device is safe.'],
+      [
+        new OtherBucketError('my-old-bucket'),
+        'This book is kept in another bucket (my-old-bucket). Connect that storage again, or stop syncing. Your copy on this device is safe.',
+      ],
+    ] as const) {
+      provider.failNext(refusal);
+      requestSync('now');
+      await whenSyncIdle();
+      expect(useSyncStatus.getState()).toMatchObject({ state: 'attention', problem: 'failed', detail: text });
+      expect(useSyncStatus.getState().detail).not.toMatch(/Google|Microsoft|OneDrive|sign-in/);
+    }
     requestSync('now');
     await whenSyncIdle();
     expect(useSyncStatus.getState()).toMatchObject({ state: 'saved', problem: null, detail: null });

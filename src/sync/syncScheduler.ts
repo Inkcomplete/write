@@ -9,7 +9,8 @@ import { parsePath } from '../project/paths';
 import { AuthRequiredError, OfflineError, type StorageProvider } from '../storage/types';
 import { DriveError } from '../storage/gdriveProvider';
 import { GraphError } from '../storage/onedriveProvider';
-import { explainError } from '../storage/providers';
+import { S3Error } from '../storage/s3/s3Client';
+import { UNKNOWN_STORAGE_TEXT, explainError } from '../storage/providers';
 import type { ProjectStore, ProviderId } from '../store/projectStore';
 import { clashesOf, syncOnce, type SyncResult } from './syncEngine';
 
@@ -205,6 +206,19 @@ export async function whenSyncIdle(): Promise<void> {
     seen = passChain;
     await seen;
   } while (seen !== passChain);
+}
+
+/**
+ * The open book is kept in a storage this version does not know (a newer version linked it):
+ * nothing syncs and nothing is changed; the top bar says it needs attention and the storage screen
+ * says why. Returns the function that clears it when the book is left.
+ */
+export function showUnknownStorage(): () => void {
+  if (session) stopSession(session);
+  useSyncStatus.setState({ ...unlinked, state: 'attention', problem: 'failed', detail: UNKNOWN_STORAGE_TEXT });
+  return () => {
+    if (!session && useSyncStatus.getState().detail === UNKNOWN_STORAGE_TEXT) useSyncStatus.setState({ ...unlinked });
+  };
 }
 
 function stopSession(s: Session): void {
@@ -461,7 +475,8 @@ async function updateStatus(store: ProjectStore, s: Session, result: SyncResult 
     console.error(failure);
     state = 'attention';
     problem = 'failed';
-    if (failure instanceof GraphError || failure instanceof DriveError) detail = explainError(failure, s.provider.id);
+    // A refusal trying again will not fix, worded for the storage screen (never Google's sign-in words for S3).
+    if (failure instanceof GraphError || failure instanceof DriveError || failure instanceof S3Error) detail = explainError(failure, s.provider.id);
   } else if (result.outcome === 'gone' || result.problem) {
     state = 'attention';
     problem = result.problem ?? 'remote-gone';

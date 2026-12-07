@@ -15,6 +15,9 @@ import {
   type HandleStore,
 } from './localProvider';
 import { AuthRequiredError, FileMissingError, OfflineError, RemoteGoneError, type StorageProvider } from './types';
+import { S3Error, S3_TEXT } from './s3/s3Client';
+import { S3Provider } from './s3/s3Provider';
+import { getS3Connection, getStorageKeys, subscribeStorageKeys } from '../vault/storageKeys';
 
 /** Shown on the storage screen and on the privacy page, word for word. */
 export const OWNERSHIP_STATEMENT =
@@ -69,6 +72,8 @@ export function unavailableReason(id: ProviderId): string | null {
         : 'Your browser cannot save to a folder. Use Chrome or Edge on a computer, or keep using zip export.';
     case 'onedrive':
       return microsoftClientId() ? null : 'OneDrive is not set up on this copy of Inkcomplete.';
+    case 's3':
+      return null; // the writer brings the storage and the keys
   }
 }
 
@@ -224,6 +229,7 @@ let googleAuth: GoogleAuth | null = null;
 let drive: GDriveProvider | null = null;
 let microsoftAuth: MicrosoftAuth | null = null;
 let onedrive: OneDriveProvider | null = null;
+let s3: S3Provider | null = null;
 const folders = new Map<string, { provider: LocalProvider; handles: BindingHandles }>();
 
 const folderKey = (projectId: string | null) => projectId ?? '';
@@ -274,6 +280,30 @@ export function getMicrosoftAuth(): MicrosoftAuth {
 export function preloadSignIn(id: ProviderId): void {
   if (id === 'gdrive') preloadGoogleSignIn();
   else if (id === 'onedrive' && microsoftClientId()) void getMicrosoftAuth().preload();
+  // S3: nothing to get ready, and no request before the writer acts.
+}
+
+/** A book's binding names a storage this version does not know (linked by a newer version). */
+export class UnknownStorageError extends Error {
+  constructor(readonly id: string) {
+    super(`Unknown storage: ${id}`);
+    this.name = 'UnknownStorageError';
+  }
+}
+
+const PROVIDER_IDS: readonly string[] = ['gdrive', 'onedrive', 'local', 's3'] satisfies ProviderId[];
+
+/** Whether this version knows the storage a binding names. */
+export function isKnownProvider(id: string): id is ProviderId {
+  return PROVIDER_IDS.includes(id);
+}
+
+/** One S3 provider for the device's one connection (G7), its keys read from this device's record. */
+function makeS3(): S3Provider {
+  const provider = new S3Provider({ connection: getS3Connection, keys: getStorageKeys });
+  // Locked, unlocked, removed or replaced, here or in another tab: isConnected() follows.
+  subscribeStorageKeys(() => void provider.refresh().catch(() => undefined));
+  return provider;
 }
 
 /**
@@ -295,6 +325,11 @@ export function getProvider(id: ProviderId, projectId: string | null = null): St
     case 'onedrive':
       onedrive ??= new OneDriveProvider(getMicrosoftAuth());
       return onedrive;
+    case 's3':
+      s3 ??= makeS3();
+      return s3;
+    default:
+      throw new UnknownStorageError(String(id));
   }
 }
 
@@ -305,6 +340,7 @@ export function setProviders(map: Partial<Record<ProviderId, StorageProvider>> |
   drive = null;
   microsoftAuth = null;
   onedrive = null;
+  s3 = null;
   folders.clear();
 }
 
@@ -348,6 +384,15 @@ export const REMOTE_CORRUPT_TEXT = 'The book’s file in storage could not be re
 export const ONEDRIVE_FORBIDDEN_TEXT =
   'OneDrive did not let Inkcomplete use its folder there. Work and school accounts may not allow it; a personal Microsoft account does. Your copy on this device is safe.';
 export const REMOTE_GONE_TEXT = 'The book’s folder is no longer in storage. Your copy on this device is safe.';
+export const UNKNOWN_STORAGE_TEXT = 'This book is kept in a storage this version of Inkcomplete does not know. Reload the page to update.';
+
+/** S3 has no sign-in: what to say when its keys are locked on this device, or not saved here. */
+export const S3_AUTH_TEXT = {
+  /** The top bar's status. */
+  label: { locked: 'Unlock to keep saving', none: 'Enter your storage keys to keep saving' },
+  /** The line on the storage card. */
+  again: { locked: 'Unlock your storage keys to keep saving there.', none: 'Enter your storage keys again to keep saving there.' },
+} as const;
 
 /** A plain sentence for a failed storage action. Never shows a raw Google or Microsoft reason code. */
 export function explainError(error: unknown, provider: ProviderId): string {
@@ -366,8 +411,14 @@ export function explainError(error: unknown, provider: ProviderId): string {
     if (error.reason === 'popup_closed') return 'The sign-in window was closed.';
     return 'Google sign-in did not finish. Try again.';
   }
+  if (error instanceof UnknownStorageError) return UNKNOWN_STORAGE_TEXT;
+  if (error instanceof S3Error) {
+    // While in use (not at Connect): refused keys are to be entered again, and the copy here is safe.
+    return error.message === S3_TEXT.keysRefused ? `${S3_TEXT.keysRefused} Enter them again. Your copy on this device is safe.` : error.message;
+  }
   if (error instanceof AuthRequiredError) {
     if (provider === 'local') return 'Inkcomplete was not allowed to use that folder.';
+    if (provider === 's3') return S3_AUTH_TEXT.again.locked;
     return provider === 'onedrive'
       ? 'Microsoft sign-in did not finish. Try again.'
       : 'Google sign-in did not finish. Try again.';

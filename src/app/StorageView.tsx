@@ -13,7 +13,9 @@ import {
   REMOTE_CORRUPT_TEXT,
   REMOTE_FORMAT_TEXT,
   REMOTE_GONE_TEXT,
+  S3_AUTH_TEXT,
   STORAGE_OPTIONS,
+  UNKNOWN_STORAGE_TEXT,
   DifferentBookError,
   PickCancelledError,
   adoptFolder,
@@ -30,6 +32,7 @@ import {
 } from '../storage/providers';
 import { AuthRequiredError, FileMissingError, type ProjectRef, type StorageProvider } from '../storage/types';
 import type { ProviderId } from '../store/projectStore';
+import type { S3BookRef } from '../storage/s3/s3Provider';
 import { AlreadyHereError, linkProject, openRemoteProject, type SyncResult } from '../sync/syncEngine';
 import { requestSync, signIn, useSyncStatus, type SyncProblem } from '../sync/syncScheduler';
 
@@ -59,12 +62,28 @@ const WORDS: Record<
     listName: 'Books in OneDrive',
     where: (ref) => `In your OneDrive: Apps / Inkcomplete / ${ref.title}.`,
   },
+  s3: {
+    use: 'Use S3 storage',
+    browse: 'Look in S3 storage',
+    place: 'S3 storage',
+    listName: 'Books in S3 storage',
+    where: (ref) => {
+      const { bucket, prefix } = ref as S3BookRef;
+      return `In your bucket ${bucket}: ${prefix} / ${ref.id}.`;
+    },
+  },
 };
+
+/** The words for a binding's storage; a generic place for one this version does not know (F12). */
+const UNKNOWN_WORDS = { use: '', browse: '', place: 'storage', listName: '', where: () => UNKNOWN_STORAGE_TEXT };
+const wordsOf = (id: ProviderId) => WORDS[id] ?? UNKNOWN_WORDS;
 
 const SIGN_IN_AGAIN: Record<ProviderId, string> = {
   gdrive: 'Sign in to Google again to keep saving there.',
   onedrive: 'Sign in to Microsoft again to keep saving there.',
   local: 'Inkcomplete needs your permission to use the folder again.',
+  // With no keys saved here, S3_AUTH_TEXT.again.none (the S3 card, step 6 Task 5a).
+  s3: S3_AUTH_TEXT.again.locked,
 };
 
 const PROBLEM_TEXT: Record<SyncProblem, string> = {
@@ -302,7 +321,7 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
   const stopSyncing = async () => {
     setConfirmStop(false);
     if (!binding) return;
-    const place = WORDS[binding.provider].place;
+    const place = wordsOf(binding.provider).place;
     setFailure(null);
     setDone(null);
     try {
@@ -339,8 +358,8 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
       : '';
   const moveText = `Choose another folder for “${title}”? The book stays on this device and is saved to the folder you choose.${conflictsWarning('the old folder')}`;
   const confirmText = linked
-    ? `Stop syncing “${title}”? The book stays on this device, and its files in ${WORDS[linked.provider].place} are left where they are. New changes are saved on this device only.` +
-      conflictsWarning(WORDS[linked.provider].place)
+    ? `Stop syncing “${title}”? The book stays on this device, and its files in ${wordsOf(linked.provider).place} are left where they are. New changes are saved on this device only.` +
+      conflictsWarning(wordsOf(linked.provider).place)
     : '';
 
   return (

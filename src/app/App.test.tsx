@@ -202,6 +202,22 @@ describe('App', () => {
     );
   });
 
+  it('the delete dialog names S3 storage for a book kept there, and a storage this version does not know plainly', async () => {
+    const m = await store.createProject('The Salt Road', 'novel');
+    await linkProject(store, new MemoryProvider(new Map(), 's3'), m.id);
+    const n = await store.createProject('Later Book', 'novel');
+    await store.setBinding(n.id, 'dropbox' as never, { id: 'later', title: 'Later Book' });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'Delete “The Salt Road”? This removes it from this device and cannot be undone. Its copy in your S3 storage is left as it is, but changes not yet saved there are lost with the book.',
+    );
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await user.click(await screen.findByRole('button', { name: 'Delete Later Book' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Its copy in its storage is left as it is');
+  });
+
   it('deleting a book while its last sync pass is still running does not bring it back', async () => {
     const m = await store.createProject('The Salt Road', 'novel');
     await store.createScene(m.id, null, 'One');

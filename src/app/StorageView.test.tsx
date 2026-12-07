@@ -21,7 +21,7 @@ import {
 import { AuthRequiredError, OfflineError, type ProjectRef } from '../storage/types';
 import { serializeManifest } from '../project/manifest';
 import { parseSceneFile, serializeSceneFile } from '../project/sceneFile';
-import { ProjectStore } from '../store/projectStore';
+import { ProjectStore, type ProviderId as ProjectStoreProviderId } from '../store/projectStore';
 
 let store: ProjectStore;
 let pid: string;
@@ -437,6 +437,17 @@ describe('fix round 1', () => {
     act(() => useSyncStatus.setState({ state: 'attention', problem: 'failed', detail }));
     expect(await screen.findByText(detail)).toBeVisible();
     expect(screen.queryByText(/Inkcomplete will try again/)).toBeNull();
+  });
+
+  it('a book kept in a storage this version does not know says to reload, and syncs nothing (F12)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await store.setBinding(pid, 'dropbox' as ProjectStoreProviderId, { id: 'later', title: 'The Salt Road' });
+    openApp(`#/p/${pid}/storage`);
+    expect(
+      await screen.findByText('This book is kept in a storage this version of Inkcomplete does not know. Reload the page to update.'),
+    ).toBeVisible();
+    await act(() => whenSyncIdle());
+    expect(await store.getBinding(pid)).toMatchObject({ provider: 'dropbox' });
   });
 
   it('choosing another folder with open conflicts first warns that the side-by-side view will be gone', async () => {
