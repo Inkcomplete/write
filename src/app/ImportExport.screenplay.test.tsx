@@ -131,6 +131,23 @@ describe('Export in a screenplay', () => {
     expect(add.mock.calls.filter(([type]) => type === 'pointerdown')).toHaveLength(0);
   });
 
+  it.each([
+    ['PDF', 'Could not export the PDF.'],
+    ['Final Draft (.fdx)', 'Could not export the Final Draft file.'],
+    ['Fountain (.fountain)', 'Could not export the Fountain file.'],
+  ])('a scene that cannot be read stops the %s export with a message and no file (reviews 6-M3, 7A-M9)', async (item, said) => {
+    const user = userEvent.setup();
+    const { pid } = await screenplay();
+    openApp(bookHref(pid));
+    const button = await screen.findByRole('button', { name: 'Export' });
+    vi.spyOn(store, 'readScene').mockRejectedValue(new Error('storage failed'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await user.click(button);
+    await user.click(screen.getByRole('menuitem', { name: item }));
+    expect(await screen.findByText(said)).toBeVisible();
+    expect(downloads).toHaveLength(0);
+  });
+
   it('PDF downloads <title>.pdf with a title page and the scenes, and focus returns to Export', async () => {
     const user = userEvent.setup();
     const { pid } = await screenplay();

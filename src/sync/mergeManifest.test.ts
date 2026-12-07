@@ -1100,8 +1100,10 @@ describe('author (screenplays)', () => {
 
   it('every base, local and remote combination: the sentence is only said when this device’s name is kept', () => {
     const vals = [undefined, 'A', 'B', 'C'];
-    for (const b of vals) for (const l of vals) for (const r of vals) {
-      const res = mergeManifest(b === undefined ? null : sp(b), sp(l), sp(r));
+    // the base is missing (null), or there without an author (sp()), or has one (7A review M7)
+    const bases = [null, ...vals];
+    for (const b of bases) for (const l of vals) for (const r of vals) {
+      const res = mergeManifest(b === null ? null : sp(b), sp(l), sp(r));
       const kept = res.merged.author;
       if (res.clashes.includes(CLASH)) expect(kept, `${b}/${l}/${r}`).toBe(l);
       if (res.clashes.includes(REMOVED_HERE)) {
@@ -1110,6 +1112,12 @@ describe('author (screenplays)', () => {
       }
       expect(res.clashes.length, `${b}/${l}/${r}`).toBeLessThanOrEqual(1);
     }
+  });
+
+  it('a base without an author, and two different names: this device’s is kept and the sentence said', () => {
+    const r = mergeManifest(sp(), sp('A'), sp('B'));
+    expect(r.merged.author).toBe('A');
+    expect(r.clashes).toEqual([CLASH]);
   });
 
   it('no author anywhere writes no key; a novel gains none', () => {

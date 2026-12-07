@@ -137,11 +137,12 @@ function titlePage(title: string, author: string | undefined): string {
 /** The document as XML text. */
 export function fdxXml(manifest: Pick<Manifest, 'title' | 'author'>, scripts: readonly Script[]): string {
   const body = paragraphsOf(scripts).map(paragraph).join('\n    ');
+  const title = titlePage(manifest.title, authorOf(manifest));
   return [
     '<?xml version="1.0" encoding="UTF-8" standalone="no" ?>',
     '<FinalDraft DocumentType="Script" Template="No" Version="5">',
     `  <Content>${body ? `\n    ${body}\n  ` : ''}</Content>`,
-    ...(titlePage(manifest.title, authorOf(manifest)) ? [`  ${titlePage(manifest.title, authorOf(manifest))}`] : []),
+    ...(title ? [`  ${title}`] : []),
     '</FinalDraft>',
     '',
   ].join('\n');
