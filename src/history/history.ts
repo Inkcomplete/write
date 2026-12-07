@@ -37,7 +37,7 @@ export class History {
 
   /**
    * Keeps `text` as the newest version of the item at `path`, unless it equals the item's newest
-   * version (then that version is given back). Resolves to the version that holds the text, or
+   * version (then that version is given back; a `remote-delete` only when that version is one too). Resolves to the version that holds the text, or
    * null when nothing could be kept: a path with no history, or the database refused twice. Never
    * throws: when the browser refuses the write, the book's history is thinned once and the write
    * tried once more; then the space notice is raised and the caller's write goes ahead (F1).
@@ -77,7 +77,10 @@ export class History {
       const newest = await this.newestRow(v.projectId, v.itemId);
       const bytes = utf8Length(text);
       // The one text read: the newest version's, and only when its size says it could be this text.
-      if (newest && newest.bytes === bytes && (await db.texts.get(newest.id))?.text === text) return newest;
+      // A text removed on another device is listed by its reason (`listRemoved`), so it is stored
+      // again unless the version that holds it says so already (T1 review I1).
+      const mayStandIn = newest && newest.bytes === bytes && (v.reason !== 'remote-delete' || newest.reason === 'remote-delete');
+      if (mayStandIn && (await db.texts.get(newest.id))?.text === text) return newest;
       // Strictly after the newest, so that the order of an item's versions is the order they were kept.
       let at = now.toISOString();
       if (newest && newest.at >= at) at = new Date(Date.parse(newest.at) + 1).toISOString();

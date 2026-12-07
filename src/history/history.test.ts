@@ -369,6 +369,20 @@ describe('clearHistory, historySize, deleteBook', () => {
 });
 
 describe('listRemoved', () => {
+  it('lists an item whose text removed on another device equals its newest version (T1 review I1)', async () => {
+    const { history } = fresh();
+    const written = (await history.keep(P, PATH, scene('typed, then undone'), 'writing', 'Low water', T0))!;
+    const removed = (await history.keep(P, 'trash/scene0000001.md', scene('typed, then undone'), 'remote-delete', 'Low water', at(MIN)))!;
+    expect(removed.id).not.toBe(written.id);
+    expect(removed.reason).toBe('remote-delete');
+    expect(await history.listRemoved(P, new Set())).toEqual([removed]);
+    // Kept twice as removed: the second is the same version, not a third.
+    expect(await history.keep(P, 'trash/scene0000001.md', scene('typed, then undone'), 'remote-delete', 'Low water', at(2 * MIN))).toEqual(removed);
+    // Any other reason still gives back the version that already holds the text.
+    expect(await history.keep(P, PATH, scene('typed, then undone'), 'pull', 'Low water', at(3 * MIN))).toEqual(removed);
+    expect(await history.listVersions(P, ITEM)).toHaveLength(2);
+  });
+
   it('lists items with a version kept as removed on another device and no file here, newest version first', async () => {
     const { history } = fresh();
     await history.keep(P, 'trash/gone00000001.md', scene('gone, older'), 'writing', 'Gone', T0);
