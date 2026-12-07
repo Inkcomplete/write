@@ -171,7 +171,8 @@ function jsonOf(m: Manifest | null, key: 'cover' | 'pictures'): string | undefin
  * The picture list merges per id (preflight F17): an entry added on either side lands; one removed
  * on one side goes, unless its file is still in images/ on either side (`hasFile`); each field
  * merges three-way and this device's wins a clash, with no sentence (a description is the writer's
- * label, both versions are still in use). A side whose list is absent or not a list has the base's
+ * label, both versions are still in use); an entry added on both sides with no start in common
+ * takes the other side's description or size where this side's is empty or zero. A side whose list is absent or not a list has the base's
  * (with no base, the other side's), as for labels. Undefined when neither side has a list: the key
  * then stays as this device has it (absent, or a value this version cannot read).
  */
@@ -196,7 +197,11 @@ function mergePictures(base: Manifest | null, local: Manifest, remote: Manifest,
       const out: Entry = { ...re, ...le };
       for (const key of new Set([...Object.keys(le), ...Object.keys(re)])) {
         const json = (e: Entry | undefined) => (e && Object.hasOwn(e, key) ? JSON.stringify(e[key]) : undefined);
-        const res = merge3(be !== undefined, json(be), json(le), json(re));
+        // Added on both sides with no start in common: one of the two was made from the file alone
+        // by the sync engine's mending (no description, sizes unknown). What it does not know
+        // gives way to the other side's value.
+        const unknown = (e: Entry) => (key === 'description' ? e[key] === '' : (key === 'width' || key === 'height') && e[key] === 0);
+        const res = !be && unknown(le) && !unknown(re) ? { value: json(re) } : merge3(be !== undefined, json(be), json(le), json(re));
         if (res.value === undefined) delete out[key];
         else out[key] = JSON.parse(res.value);
       }

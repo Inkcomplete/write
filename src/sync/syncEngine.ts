@@ -1,4 +1,5 @@
 import type { ProjectStore, SyncFile } from '../store/projectStore';
+import { PicturePass, type PictureFailure, type PictureSyncResult } from './syncPictures';
 import {
   AuthRequiredError,
   ConflictError,
@@ -11,7 +12,19 @@ import {
 } from '../storage/types';
 import { InvalidProjectError, UnsupportedVersionError, parseManifest, splitCellKey } from '../project/manifest';
 import { hasFrontMatter } from '../project/sceneFile';
-import { hasBookExtension, isManuscriptPath, isTrashPath, parsePath, scenePaths, trashPathFor, trashPaths } from '../project/paths';
+import {
+  hasBookExtension,
+  isManuscriptPath,
+  isPicturePath,
+  isTrashPath,
+  parsePath,
+  picturePath,
+  pictureTrashPath,
+  scenePaths,
+  syncedFileKind,
+  trashPathFor,
+  trashPaths,
+} from '../project/paths';
 import type { Manifest } from '../project/types';
 import { mergeSceneMarks } from './mergeScene';
 import { mergeManifest, TRASHED_NOTE } from './mergeManifest';
@@ -31,6 +44,22 @@ export interface SyncResult {
    * edits were still pushed), or another book's (nothing was pulled or pushed).
    */
   problem?: 'remote-format' | 'remote-corrupt';
+  /**
+   * Pictures the picture phase could not push or pull, each with its reason (step 7). A picture's
+   * failure is its own: it never changes `outcome` and never undoes the text pass. Absent when none.
+   */
+  pictureFailures?: PictureFailure[];
+}
+
+/** The text pass of a sync pass, and the picture phase that follows it. */
+export interface TextPass {
+  result: SyncResult;
+  /**
+   * Runs the picture phase of this pass: null when the text pass did not end well (offline, a
+   * sign-in needed, the folder gone, a project.json this device refuses). It never throws: what
+   * goes wrong is in its result. `aborted` is asked before each picture; true ends the phase.
+   */
+  pictures: ((options?: { aborted?: () => boolean }) => Promise<PictureSyncResult>) | null;
 }
 
 /** The remote book is already on this device (under the same project id). */
@@ -60,6 +89,13 @@ const trashCopyOf = (path: string): string | null => {
   const p = parsePath(path);
   return p && p.area !== 'trash' ? trashPathFor(path) : null;
 };
+/**
+ * A text file in the trash. Picture files live in trash/ too (trash/<id>.<jpg|png>): the text pass
+ * never orders, reads or keeps one as a trash copy (step 7, preflight F19).
+ */
+const isTextTrash = (path: string): boolean => isTrashPath(path) && !isPicturePath(path);
+/** A listed file the text pass handles: project.json and the book's text files, never a picture. */
+const isTextFile = (f: { path: string }): boolean => syncedFileKind(f.path) === 'text';
 /** Empty or whitespace: a cut-off write holds no text, so it never replaces any. */
 const isBlank = (text: string) => text.trim() === '';
 
@@ -102,13 +138,50 @@ export function clashesOf(e: unknown): string[] {
 }
 
 /**
- * One sync pass. An error that ends the pass is thrown on, carrying the clash sentences already
- * found (a merge saved before its push failed): read them with clashesOf.
+ * One whole sync pass (step 7, preflight F4): the text pass, on text files and project.json, as
+ * it always was; then the picture phase. A picture that fails is named in `pictureFailures` and
+ * the phase goes on; the text pass's outcome stands. When the picture phase changed the picture
+ * list, project.json is synced once more. An error that ends the text pass is thrown on, carrying
+ * the clash sentences already found (a merge saved before its push failed): read them with clashesOf.
+ * (The scheduler runs the two halves apart, syncText then its `pictures`, so that a slow picture
+ * never holds up the next text pass.)
  */
 export async function syncOnce(store: ProjectStore, provider: StorageProvider, projectId: string): Promise<SyncResult> {
+  const { result, pictures } = await syncText(store, provider, projectId);
+  if (!pictures) return result;
+  const done = await pictures();
+  result.pushed += done.pushed;
+  result.pulled += done.pulled;
+  for (const sentence of done.sentences) if (!result.clashes.includes(sentence)) result.clashes.push(sentence);
+  if (done.failures.length) result.pictureFailures = done.failures;
+  if (!done.manifestChanged) return result;
+  let again: SyncResult;
+  try {
+    ({ result: again } = await syncText(store, provider, projectId));
+  } catch (e) {
+    if (result.clashes.length && e instanceof Error) Object.assign(e, { syncClashes: [...new Set([...result.clashes, ...clashesOf(e)])] });
+    throw e;
+  }
+  return {
+    ...result,
+    pushed: result.pushed + again.pushed,
+    pulled: result.pulled + again.pulled,
+    conflicts: result.conflicts + again.conflicts,
+    clashes: [...new Set([...result.clashes, ...again.clashes])],
+    outcome: again.outcome,
+    ...(again.problem ? { problem: again.problem } : {}),
+  };
+}
+
+/**
+ * The text pass alone: text files and project.json, never a picture's bytes. Throws as syncOnce
+ * does. `pictures` runs the picture phase against the listing this pass took.
+ */
+export async function syncText(store: ProjectStore, provider: StorageProvider, projectId: string): Promise<TextPass> {
   const binding = await store.getBinding(projectId);
   if (!binding) throw new Error(`Book ${projectId} is not linked to a storage`);
-  const pass = new Pass(store, provider, projectId, binding.ref as ProjectRef);
+  const ref = binding.ref as ProjectRef;
+  const pass = new Pass(store, provider, projectId, ref);
   try {
     await pass.run();
   } catch (e) {
@@ -120,14 +193,21 @@ export async function syncOnce(store: ProjectStore, provider: StorageProvider, p
     }
     pass.result.outcome = outcome;
   }
-  return pass.result;
+  const { result } = pass;
+  const listing = pass.pictureListing;
+  const pictures =
+    result.outcome === 'ok' && !result.problem && listing
+      ? (options?: { aborted?: () => boolean }) => new PicturePass(store, provider, projectId, ref, listing, options?.aborted).run()
+      : null;
+  return { result, pictures };
 }
 
 /**
  * Binds the book to a remote folder and pushes every file. The folder is created, unless one
  * already holds this book (for example made by an earlier attempt whose response was lost).
- * Throws if the book is already linked. Returns the folder and the first pass's result (which
- * says whether everything was pushed).
+ * Throws if the book is already linked. Returns the folder and the first text pass's result (which
+ * says whether all the text was pushed). The book's pictures follow in the picture phase of the
+ * passes after (step 7, preflight F25): the link never waits for them.
  */
 export async function linkProject(
   store: ProjectStore,
@@ -140,7 +220,7 @@ export async function linkProject(
   // Revisions from an earlier link mean nothing to this folder; every file is new to it.
   await store.resetSyncState(projectId);
   await store.setBinding(projectId, provider.id, ref);
-  const result = await syncOnce(store, provider, projectId);
+  const { result } = await syncText(store, provider, projectId);
   return { ref, result };
 }
 
@@ -160,18 +240,23 @@ async function findFolderOf(provider: StorageProvider, manifest: Manifest): Prom
 }
 
 /**
- * Downloads a remote book into a new local project under the manifest's own id, every
+ * Downloads a remote book into a new local project under the manifest's own id, every text
  * file clean at its remote revision, and binds it. Throws AlreadyHereError if that
  * project exists locally. Binder entries whose file is not in the folder are dropped (a
  * local edit, pushed by the first pass). A failed download leaves nothing behind.
+ * Text only (step 7, preflight F25): the book opens without waiting for its pictures, which
+ * arrive in the picture phase of the passes that follow.
  */
 export async function openRemoteProject(store: ProjectStore, provider: StorageProvider, ref: ProjectRef): Promise<string> {
   // The manifest first: files pushed before it was written are then in the listing.
   const head = await provider.read(ref, MANIFEST);
   const { id } = parseManifest(head.text);
   if ((await store.listProjects()).some((p) => p.id === id)) throw new AlreadyHereError(id);
-  const listed = await provider.list(ref);
+  const listed = (await provider.list(ref)).filter(isTextFile);
   const listedPaths = new Set(listed.map((f) => f.path));
+  // Picture rows and removals left under this id (a book deleted in a tab on a version before
+  // pictures) are not this download's: without this the picture phase would push or remove by them.
+  await store.clearPictures(id);
   try {
     for (const { path } of listed.filter((f) => f.path !== MANIFEST).sort(byPath)) {
       let got: Got;
@@ -194,14 +279,19 @@ export async function openRemoteProject(store: ProjectStore, provider: StoragePr
 }
 
 /**
- * Whether `remote` lacks the label list or the beats that `local` has. This version never removes
- * either key once written (clearing every beat leaves an empty map); an older version of the app
- * drops both when it merges project.json (it does not know them), and the chapter marks with them.
+ * Whether `remote` lacks the label list, the beats or the picture list that `local` has. This
+ * version never removes any of these keys once written (clearing every beat leaves an empty map,
+ * removing every picture an empty list); an older version of the app drops them when it merges
+ * project.json (it does not know them), and the chapter marks and the cover with them.
  */
 function droppedByOlderVersion(local: string, remote: string): boolean {
   try {
     const [l, r] = [parseManifest(local), parseManifest(remote)];
-    return (l.labels !== undefined && r.labels === undefined) || (l.beats !== undefined && r.beats === undefined);
+    return (
+      (l.labels !== undefined && r.labels === undefined) ||
+      (l.beats !== undefined && r.beats === undefined) ||
+      (l.pictures !== undefined && r.pictures === undefined)
+    );
   } catch {
     return false;
   }
@@ -214,6 +304,19 @@ function isForeignManifest(text: string, projectId: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * `remote` as merged with `local`: a remote project.json with no picture list, where this device
+ * has one, was written by a version that does not know pictures. It said nothing about them, so it
+ * counts as holding the list and the cover both sides started from (with no such start, this device's).
+ */
+function withPicturesKept(base: Manifest | null, local: Manifest, remote: Manifest): Manifest {
+  if (local.pictures === undefined || remote.pictures !== undefined) return remote;
+  const from = base && base.pictures !== undefined ? base : local;
+  const out: Manifest = { ...remote, pictures: from.pictures };
+  if (from.cover !== undefined) out.cover = from.cover;
+  return out;
 }
 
 const byPath = (a: { path: string }, b: { path: string }) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
@@ -248,6 +351,8 @@ class Pass {
   private adoptedByOthers = new Set<string>();
   /** Trash copies pulled from remote in this pass. */
   private trashPulled = new Set<string>();
+  /** The picture files in the listing, for the picture phase; null until the folder was listed. */
+  pictureListing: RemoteFile[] | null = null;
 
   constructor(
     private readonly store: ProjectStore,
@@ -257,7 +362,10 @@ class Pass {
   ) {}
 
   async run(): Promise<void> {
-    const listed = await this.provider.list(this.ref);
+    // Text files only: a picture file is never read as text, ordered as a trash copy or pulled here.
+    const all = await this.provider.list(this.ref);
+    this.pictureListing = all.filter((f) => syncedFileKind(f.path) === 'picture');
+    const listed = all.filter(isTextFile);
     for (const f of listed) {
       this.remote.set(f.path, f);
       this.listed.add(f.path);
@@ -285,11 +393,11 @@ class Pass {
     const files = new Map(snap.files.map((f) => [f.path, f]));
     for (const [path, f] of files) {
       this.localPaths.add(path);
-      if (isTrashPath(path)) this.trashText.set(path, f.text);
+      if (isTextTrash(path)) this.trashText.set(path, f.text);
     }
     const tombstones = new Map(snap.tombstones.map((t) => [t.path, t.remoteRev]));
-    const paths = [...new Set([...files.keys(), ...this.remote.keys(), ...tombstones.keys()])].filter((p) => p !== MANIFEST).sort();
-    const ordered = [...paths.filter((p) => isTrashPath(p)), ...paths.filter((p) => !isTrashPath(p))];
+    const paths = [...new Set([...files.keys(), ...this.remote.keys(), ...tombstones.keys()])].filter((p) => p !== MANIFEST && !isPicturePath(p)).sort();
+    const ordered = [...paths.filter((p) => isTextTrash(p)), ...paths.filter((p) => !isTextTrash(p))];
     for (const path of ordered) await this.handle(path, files.get(path), tombstones.get(path), this.remote.get(path));
     for (const { path, revision } of this.removals) await this.removeRemote(path, revision);
 
@@ -484,13 +592,40 @@ class Pass {
     const paths = new Set([...(await this.store.filePaths(this.projectId)), ...this.remote.keys()]);
     const has = (candidates: string[]) => candidates.some((p) => paths.has(p));
     const sceneFile = (id: string) => (has(scenePaths(id)) ? 'manuscript' : has(trashPaths(id)) ? 'trash' : null);
-    const { merged, clashes } = mergeManifest(base, parseManifest(local.text), parseManifest(got.text), { sceneFile });
+    const mine = parseManifest(local.text);
+    const theirs = withPicturesKept(base, mine, parseManifest(got.text));
+    const { merged, clashes } = mergeManifest(base, mine, theirs, { sceneFile, pictureFile: await this.pictureFiles() });
     const remote = { text: got.text, remoteRev: got.revision };
     if (!(await this.store.saveMergedManifest(this.projectId, merged, local.localRev, remote))) return; // edited meanwhile: merge next pass
     this.result.clashes.push(...clashes);
     this.manifestBase = got.revision;
     const saved = await this.manifestRow();
     if (saved) await this.push(MANIFEST, saved, got.revision);
+  }
+
+  /**
+   * Whether a picture's file is in images/, here or in the listing, for the merge of the picture
+   * list (an entry removed on one side stays while its file is there). A picture this device has
+   * trashed does not count, though its file is in the storage until the picture phase removes it:
+   * one with a tombstone, or one whose trash copy is here while its images/ file is not.
+   */
+  private async pictureFiles(): Promise<(pictureId: string) => boolean> {
+    let rows: { path: string }[] = [];
+    let tombstones: { path: string }[] = [];
+    try {
+      ({ files: rows, tombstones } = await this.store.pictureSyncSnapshot(this.projectId));
+    } catch (e) {
+      console.error(e); // the picture database is out of reach: the text goes on by the listing alone
+    }
+    const here = new Set(rows.map((r) => r.path));
+    const gone = new Set(tombstones.map((t) => t.path));
+    const listed = new Set((this.pictureListing ?? []).map((f) => f.path));
+    return (id) =>
+      (['jpg', 'png'] as const).some((ext) => {
+        const path = picturePath(id, ext);
+        if (here.has(path)) return true;
+        return listed.has(path) && !gone.has(path) && !here.has(pictureTrashPath(id, ext));
+      });
   }
 
   /**
@@ -574,7 +709,7 @@ class Pass {
   private pulled(path: string, text?: string): void {
     this.result.pulled++;
     this.inStep.add(path);
-    if (text !== undefined && isTrashPath(path)) {
+    if (text !== undefined && isTextTrash(path)) {
       this.trashPulled.add(path);
       this.trashText.set(path, text);
     }

@@ -1135,6 +1135,21 @@ describe('pictures and cover (step 7, preflight F17)', () => {
     ({ ...manifest([]), ...(pictures === undefined ? {} : { pictures }), ...(cover === undefined ? {} : { cover }) }) as Manifest;
   const COVER_CLASH = 'The cover differs on the other device. This device’s cover is kept.';
 
+  it('an entry both sides added with no start in common: an entry made from the file alone (no description, no size) gives way to the real one', () => {
+    // The sync engine lists a picture file that arrived without its entry; the device that added the picture has the real entry.
+    const real = { id: A, ext: 'jpg', description: 'A lighthouse', width: 40, height: 30, bytes: 99 };
+    const mended = { id: A, ext: 'jpg', description: '', width: 0, height: 0, bytes: 99 };
+    for (const b of [null, withPics([])]) {
+      expect(mergeManifest(b, withPics([mended]), withPics([real])).merged.pictures).toEqual([real]);
+      expect(mergeManifest(b, withPics([real]), withPics([mended])).merged.pictures).toEqual([real]);
+    }
+    // With a start in common an emptied description is a change like any other.
+    expect(mergeManifest(withPics([real]), withPics([mended]), withPics([real])).merged.pictures).toEqual([mended]);
+    // Two real entries with no start in common: this device's values, as before.
+    const other = { ...real, description: 'A beacon' };
+    expect(mergeManifest(null, withPics([other]), withPics([real])).merged.pictures).toEqual([other]);
+  });
+
   it('a book without pictures merges without either key', () => {
     const r = mergeManifest(withPics(), withPics(), withPics());
     expect('pictures' in r.merged).toBe(false);
