@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { notePath } from '../project/paths';
 import { parseNoteFile, serializeNoteFile } from './noteFile';
 import type { NoteEvent, NoteTarget } from './types';
@@ -141,6 +141,19 @@ describe('parseNoteFile', () => {
     expect(serializeNoteFile(parse(shuffled)!)).toBe(file([...base(), 'mood: grim'], 'Hi'));
   });
 
+  it('an unknown YAML tag in a hand-made note prints no warning (Task 1 M5)', () => {
+    const emit = vi.spyOn(process, 'emitWarning').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(parse(file([...base(), 'x: !foo bar']), NOTE)).not.toBeNull();
+      expect(emit).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      emit.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
   it('a CRLF front matter is read', () => {
     const text = file(base()).replace(/\n/g, '\r\n') + 'Body\r\n';
     expect(parse(text)?.text).toBe('Body\r\n');
@@ -202,9 +215,17 @@ describe('parseNoteFile', () => {
       ['a non-ISO at', file(base().map((l) => (l.startsWith('at:') ? 'at: 6 Dec 2026' : l)))],
       ['a date-only at', file(base().map((l) => (l.startsWith('at:') ? 'at: 2026-12-06' : l)))],
       ['an impossible at', file(base().map((l) => (l.startsWith('at:') ? 'at: 2026-13-45T99:00:00Z' : l)))],
+      ['a 30 February at (Task 1 M3)', file(base().map((l) => (l.startsWith('at:') ? 'at: 2026-02-30T00:00:00Z' : l)))],
+      ['a 29 February at in a common year', file(base().map((l) => (l.startsWith('at:') ? 'at: 2025-02-29T10:00:00Z' : l)))],
+      ['an hour 24 at', file(base().map((l) => (l.startsWith('at:') ? 'at: 2026-12-06T24:00:00Z' : l)))],
+      ['a minute 60 at', file(base().map((l) => (l.startsWith('at:') ? 'at: 2026-12-06T10:60:00Z' : l)))],
       ['a numeric at', file(base().map((l) => (l.startsWith('at:') ? 'at: 1765031520000' : l)))],
     ];
     it.each(cases)('%s', (_label, text, id) => expect(parse(text, id ?? NOTE)).toBeNull());
+
+    it('a real 29 February in a leap year is read', () => {
+      expect(parse(file(base().map((l) => (l.startsWith('at:') ? 'at: 2028-02-29T23:59:59.5+01:00' : l))), NOTE)).not.toBeNull();
+    });
 
     it('an id that is not the file name (F28)', () => {
       const text = file(base());

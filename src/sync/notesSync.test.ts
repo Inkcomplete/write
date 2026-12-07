@@ -113,7 +113,7 @@ async function linkedBook(connect: Connect) {
 describe('note files in each storage', () => {
   for (const [name, storage] of storages) {
     describe(`over ${name}`, () => {
-      it('today’s build lists, pushes and pulls notes/; a book without notes makes no notes folder or file', async () => {
+      it('today’s build lists, pushes and pulls notes/; a book without notes puts no file under notes/', async () => {
         const connect = storage();
         const A = await linkedBook(connect);
         const remote = await remoteState(connect, A.ref);

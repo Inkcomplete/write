@@ -1,6 +1,7 @@
 // The note event file (plan D1): YAML front matter like a scene, then the text. Written once by
 // the app and never changed or deleted by it. A file this module cannot read (parseNoteFile
-// returns null) is left exactly as it is; later tasks count it as unreadable.
+// returns null) is left exactly as it is; later tasks count it as unreadable. Parsing is lossy for
+// known keys in the wrong place (a target on a reply, an unknown colour): never write a parsed event back.
 import { parse, stringify } from 'yaml';
 import { noteIdOf } from '../project/paths';
 import { FRONT_MATTER } from '../project/sceneFile';
@@ -12,6 +13,14 @@ const KNOWN_KEYS = ['id', 'kind', 'note', 'about', 'base', 'target', 'on', 'colo
 
 /** An ISO 8601 date and time with seconds optional, fraction optional and a zone (Z or ±hh:mm). */
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/** Whether the date and time fields of an ISO_RE match name a real moment (no 30 February, no hour 24; Task 1 M3). */
+function realDateTime(at: string): boolean {
+  const [y, mo, d, h, mi, se] = [0, 5, 8, 11, 14, 17].map((i) => Number(at.slice(i, i + (i === 0 ? 4 : 2))));
+  const days = new Date(Date.UTC(y!, mo!, 0)).getUTCDate();
+  const seconds = at[16] === ':' ? se! : 0;
+  return mo! >= 1 && mo! <= 12 && d! >= 1 && d! <= days && h! < 24 && mi! < 60 && seconds < 60;
+}
 
 const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v !== '';
 const isMapping = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -59,7 +68,7 @@ export function parseNoteFile(path: string, text: string): NoteEvent | null {
   if (fileId === null || !m) return null;
   let data: unknown;
   try {
-    data = parse(m[1] ?? '');
+    data = parse(m[1] ?? '', { logLevel: 'error' });
   } catch {
     return null;
   }
@@ -68,7 +77,7 @@ export function parseNoteFile(path: string, text: string): NoteEvent | null {
   const kind = d.kind as NoteEventKind;
   if (d.id !== fileId || !NOTE_EVENT_KINDS.includes(kind) || !nonEmpty(d.note)) return null;
   if (kind === 'note' && d.note !== d.id) return null;
-  if (typeof d.at !== 'string' || !ISO_RE.test(d.at) || !Number.isFinite(Date.parse(d.at))) return null;
+  if (typeof d.at !== 'string' || !ISO_RE.test(d.at) || !realDateTime(d.at) || !Number.isFinite(Date.parse(d.at))) return null;
 
   const event: NoteEvent = { id: d.id, kind, note: d.note, source: d.source === 'claude' ? 'claude' : 'writer', at: d.at, text: text.slice(m[0].length) };
   if (typeof d.about === 'string') event.about = d.about;
