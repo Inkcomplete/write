@@ -63,6 +63,18 @@ describe('loadBookScenes', () => {
     expect(plainText(buildManuscript(loaded, { sceneTitles: false }))).toEqual(['First. Typed just now.']);
   });
 
+  it('the waiting save fails: the typed text is still exported (review M14)', async () => {
+    const pid = (await store.createProject('The Salt Road', 'novel')).id;
+    const id = await addScene(store, pid, null, 'Dawn', 'First.');
+    const meta = (await store.readScene(pid, id)).meta;
+    vi.spyOn(store, 'writeScene').mockRejectedValue(new Error('IndexedDB full'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    scheduleSave({ projectId: pid, meta, body: 'First. Typed just now.' });
+    const loaded = await loadBookScenes(pid);
+    expect(plainText(buildManuscript(loaded, { sceneTitles: false }))).toEqual(['First. Typed just now.']);
+    vi.restoreAllMocks();
+  });
+
   it('a scene that cannot be read stops the export; one deleted meanwhile is left out', async () => {
     const pid = (await store.createProject('The Salt Road', 'novel')).id;
     await addScene(store, pid, null, 'a', 'A.');
