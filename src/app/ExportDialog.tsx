@@ -13,12 +13,13 @@ import { buildDocx } from '../export/docx';
 import { buildMarkdown } from '../export/markdown';
 import { exportFileName } from '../export/fileName';
 import { countWords } from '../project/wordCount';
+import { EXPORT_CHOICES_KEY_PREFIX } from './exportChoicesKey';
 
 export type ManuscriptFormat = 'docx' | 'md';
 type Paper = 'a4' | 'letter';
 
 /** `localStorage` key prefix, per book. Never in settings, never synced, never in a zip. */
-export const EXPORT_CHOICES_KEY_PREFIX = 'inkcomplete-export-';
+export { EXPORT_CHOICES_KEY_PREFIX };
 
 interface Choices {
   /** 'book', or the id of a top-level folder. */

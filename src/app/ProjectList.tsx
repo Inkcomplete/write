@@ -11,6 +11,7 @@ import type { ProjectSummary, ProviderId } from '../store/projectStore';
 import type { ProjectKind } from '../project/types';
 import { whenSyncIdle } from '../sync/syncScheduler';
 import ExternalLink from './ExternalLink';
+import { forgetExportChoices } from './exportChoicesKey';
 
 /** The owner's support link, as in the README. */
 export const COFFEE_URL = 'https://paypal.me/awasen';
@@ -102,6 +103,7 @@ export default function ProjectList() {
       // What this device kept for the book beside it goes too (Task 10 M6, final review M17).
       forgetNoteDrafts(pending.id);
       setAskNotesOn(pending.id, false);
+      forgetExportChoices(pending.id);
     } catch (err) {
       console.error(err);
       setStorageError(SAVE_FAILED);
