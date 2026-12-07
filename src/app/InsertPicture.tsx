@@ -15,7 +15,8 @@ import Modal from './Modal';
 import ConfirmDialog from './ConfirmDialog';
 import { getStore } from './store';
 import { pendingBibleSaveFor, pendingSaveFor } from './autosave';
-import { pictureSource, picturesChanged } from './pictureSource';
+import { onPicturesChange, pictureSource, picturesChanged } from './pictureSource';
+import { bookPictures, thumbnail } from './pictureThumbs';
 import { requestSync } from '../sync/syncScheduler';
 import { intake, LOCATION_REMOVED, PictureError, PICTURE_ERROR_SENTENCES, type IntakeResult } from '../project/imageIntake';
 import { parsePictureLine, writePictureLine } from '../project/pictures';
@@ -36,11 +37,11 @@ const REMOVE_LABEL: Record<PictureWhere, string> = {
 export const NEEDS_DESCRIPTION = 'Describe the picture, or tick “This picture is decoration only”.';
 export const NOTHING_CHOSEN = 'Choose a file or a picture in this book.';
 const NOT_ADDED = 'Could not add the picture. Try again.';
-const NOT_TRASHED = 'Could not move this picture to the trash.';
-const PICTURE_HELP = 'Read aloud by screen readers and shown if the picture cannot load.';
+export const NOT_TRASHED = 'Could not move this picture to the trash.';
+export const PICTURE_HELP = 'Read aloud by screen readers and shown if the picture cannot load.';
 
 /** `1 place`, `3 places`. */
-const places = (n: number) => `${n} ${n === 1 ? 'place' : 'places'}`;
+export const places = (n: number) => `${n} ${n === 1 ? 'place' : 'places'}`;
 
 /** A description and caption as the line will hold them (made one line; a caption holding `](images/` gets a space). */
 function stored(description: string, caption: string, id: string, ext: PictureExt): Pick<PictureAttrs, 'description' | 'caption'> {
@@ -65,6 +66,16 @@ type Open =
   | { kind: 'edit'; pos: number; attrs: PictureAttrs }
   | { kind: 'trash'; id: string; uses: number };
 
+/** Text typed and not saved yet, by file path, for `pictureUses`: it counts instead of the stored text. */
+export function typedText(projectId: string): (path: string) => { title: string; body: string } | null {
+  return (path) => {
+    const p = parsePath(path);
+    if (!p) return null;
+    const typed = p.area === 'bible' ? pendingBibleSaveFor(projectId, p.id) : p.area === 'manuscript' ? pendingSaveFor(projectId, p.id) : null;
+    return typed ? { title: typed.meta.title, body: typed.body } : null;
+  };
+}
+
 /** Holds the pictures of one open scene, note page or entry. Give it a `key` per text. */
 export function PictureHostFor({ projectId, where, children }: { projectId: string; where: PictureWhere; children(host: PictureHost): ReactNode }) {
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -82,14 +93,8 @@ export function PictureHostFor({ projectId, where, children }: { projectId: stri
 
   const askTrash = async (id: string, ext: PictureExt) => {
     void ext;
-    const unsaved = (path: string) => {
-      const p = parsePath(path);
-      if (!p) return null;
-      const typed = p.area === 'bible' ? pendingBibleSaveFor(projectId, p.id) : p.area === 'manuscript' ? pendingSaveFor(projectId, p.id) : null;
-      return typed ? { title: typed.meta.title, body: typed.body } : null;
-    };
     const uses = await getStore()
-      .pictureUses(projectId, id, unsaved)
+      .pictureUses(projectId, id, typedText(projectId))
       .catch(() => []);
     // It is used here at least, whatever was saved.
     setOpen({ kind: 'trash', id, uses: Math.max(1, uses.length) });
@@ -107,6 +112,7 @@ export function PictureHostFor({ projectId, where, children }: { projectId: stri
       <>
         {editor && (
           <SelectedPictureBar
+            projectId={projectId}
             editor={editor}
             removeLabel={REMOVE_LABEL[where]}
             problem={problem}
@@ -171,12 +177,14 @@ function selectedPicture(editor: Editor): { pos: number; attrs: PictureAttrs } |
 
 /** Under a selected picture: what can be done with it. Never takes the selection away from it. */
 function SelectedPictureBar({
+  projectId,
   editor,
   removeLabel,
   problem,
   onEdit,
   onTrash,
 }: {
+  projectId: string;
   editor: Editor;
   removeLabel: string;
   problem: string | null;
@@ -187,6 +195,28 @@ function SelectedPictureBar({
   const [top, setTop] = useState<number | null>(null);
   const wrap = editor.view.dom.closest('.scene-text') as HTMLElement | null;
   const bar = useRef<HTMLDivElement>(null);
+  // Move to trash is offered where it can work: a picture in the book's list (here or not yet) or
+  // here. One neither listed nor here (trashed, or pasted from another book) has nothing to trash.
+  const pickedId = picked?.attrs.id ?? null;
+  const [inBook, setInBook] = useState<{ id: string; yes: boolean } | null>(null);
+  useEffect(() => {
+    if (!pickedId) return;
+    let live = true;
+    const check = () =>
+      void getStore()
+        .listPictures(projectId)
+        .then(
+          (all) => live && setInBook({ id: pickedId, yes: all.some((p) => p.picture.id === pickedId) }),
+          () => live && setInBook({ id: pickedId, yes: true }),
+        );
+    check();
+    const off = onPicturesChange((what) => what === 'pictures' && check());
+    return () => {
+      live = false;
+      off();
+    };
+  }, [projectId, pickedId]);
+  const canTrash = inBook?.id === pickedId ? inBook.yes : true;
   useLayoutEffect(() => {
     const follow = () => {
       if (editor.isDestroyed) return;
@@ -235,9 +265,11 @@ function SelectedPictureBar({
           >
             {removeLabel}
           </button>
-          <button type="button" onMouseDown={keep} onClick={() => onTrash(picked.attrs)}>
-            Move to trash
-          </button>
+          {canTrash && (
+            <button type="button" onMouseDown={keep} onClick={() => onTrash(picked.attrs)}>
+              Move to trash
+            </button>
+          )}
         </>
       )}
       {problem && (
@@ -338,14 +370,14 @@ function InsertPictureDialog({
 
   useEffect(() => {
     let live = true;
-    const store = getStore();
     void (async () => {
-      const here = (await store.listPictures(projectId).catch(() => [])).filter((p) => p.here);
+      // The small copies the Pictures page makes, made once per picture (review M7): no full bytes read here.
+      const here = (await bookPictures(projectId).catch(() => ({ pictures: [] }))).pictures.filter((p) => p.digest);
       const shown: { picture: Picture; url: string }[] = [];
-      for (const { picture } of here) {
-        const read = await store.readPicture(projectId, picture.id).catch(() => null);
+      for (const { picture, digest } of here) {
+        const u = await thumbnail(projectId, picture.id, digest!);
         if (!live) return;
-        if (read) shown.push({ picture, url: url(read.bytes, picture.ext) });
+        if (u) shown.push({ picture, url: u });
       }
       if (live) setBook(shown);
     })();

@@ -17,6 +17,8 @@ export type Route =
     }
   | { name: 'conflicts'; projectId: string }
   | { name: 'storage'; projectId: string }
+  /** The book's Pictures page, in the Write view's main pane (step 7, preflight F10). */
+  | { name: 'pictures'; projectId: string }
   | { name: 'settings'; projectId: string | null }
   | { name: 'open' };
 
@@ -29,8 +31,8 @@ export function parseHash(whole: string): Route {
   if (/^#\/settings\/?$/.test(hash)) return { name: 'settings', projectId: null };
   const st = /^#\/p\/([^/]+)\/settings\/?$/.exec(hash);
   if (st) return { name: 'settings', projectId: st[1]! };
-  const c = /^#\/p\/([^/]+)\/(conflicts|storage)\/?$/.exec(hash);
-  if (c) return { name: c[2] === 'storage' ? 'storage' : 'conflicts', projectId: c[1]! };
+  const c = /^#\/p\/([^/]+)\/(conflicts|storage|pictures)\/?$/.exec(hash);
+  if (c) return { name: c[2] as 'conflicts' | 'storage' | 'pictures', projectId: c[1]! };
   const v = /^#\/p\/([^/]+)\/(corkboard|plot|notes)\/?$/.exec(hash);
   if (v) return { name: 'book', projectId: v[1]!, view: v[2] as BookView, sceneId: null, bibleId: null, query };
   const m = /^#\/p\/([^/]+)(?:\/([sb])\/([^/]+))?\/?$/.exec(hash);
@@ -154,6 +156,10 @@ export function conflictsHref(projectId: string): string {
 
 export function storageHref(projectId: string): string {
   return `#/p/${projectId}/storage`;
+}
+
+export function picturesHref(projectId: string): string {
+  return `#/p/${projectId}/pictures`;
 }
 
 export function settingsHref(projectId?: string | null): string {

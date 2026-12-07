@@ -13,6 +13,8 @@ import type { ProjectStore } from '../store/projectStore';
 
 const intake = vi.hoisted(() => vi.fn());
 vi.mock('../project/imageIntake', async (importOriginal) => ({ ...(await importOriginal<typeof import('../project/imageIntake')>()), intake }));
+const requestSync = vi.hoisted(() => vi.fn());
+vi.mock('../sync/syncScheduler', async (importOriginal) => ({ ...(await importOriginal<typeof import('../sync/syncScheduler')>()), requestSync }));
 
 let store: ProjectStore;
 let pid: string;
@@ -27,6 +29,7 @@ beforeEach(async () => {
   store = await freshStore();
   pid = (await store.createProject('The Salt Road', 'novel')).id;
   sceneId = await addScene(store, pid, null, 'Harbour', 'The lamp was dark.');
+  requestSync.mockReset();
   intake.mockReset();
   intake.mockResolvedValue({ bytes: JPEG(), ext: 'jpg', width: 1200, height: 800 });
   let n = 0;
@@ -81,6 +84,8 @@ describe('Insert picture', () => {
 
     const [{ picture }] = await store.listPictures(pid);
     expect(picture).toMatchObject({ description: 'A heron on the weir', ext: 'jpg', width: 1200, height: 800 });
+    // A picture alone asks for no pass: the dialog asks (review M6).
+    expect(requestSync).toHaveBeenCalledWith('edit');
     expect(await savedBody()).toBe(`The lamp was dark.\n\n![A heron on the weir](images/${picture!.id}.jpg "At dawn")`);
     const figure = document.querySelector('figure.picture')!;
     await waitFor(() => expect(figure.querySelector('img')).not.toBeNull());
@@ -218,8 +223,37 @@ describe('a selected picture', () => {
     expect(confirm).toHaveTextContent('This picture is used in 1 place. They will show an empty frame.');
     await user.click(within(confirm).getByRole('button', { name: 'Move to trash' }));
     await waitFor(async () => expect(await store.listPictures(pid)).toEqual([]));
+    await waitFor(() => expect(requestSync).toHaveBeenCalledWith('edit'));
     await waitFor(() => expect(document.querySelector('figure.picture')!.textContent).toContain('This picture is not in the book.'));
     expect(await savedBody()).toBe(`The lamp was dark.\n\n${line}\n\nAfter.`);
+  });
+});
+
+describe('Move to trash on a placeholder (3b note 1, 4+5 review)', () => {
+  async function select(line: string) {
+    await store.writeScene(pid, (await store.readScene(pid, sceneId)).meta, `The lamp was dark.\n\n${line}`);
+    const editor = await openScene();
+    let at = -1;
+    editor.state.doc.forEach((n, pos) => void (n.type.name === 'picture' && (at = pos)));
+    act(() => {
+      editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, at)));
+    });
+    return within(await screen.findByRole('group', { name: 'Picture' }));
+  }
+
+  it('is not offered for a picture neither in the book’s list nor here: there is nothing to trash', async () => {
+    const bar = await select('![Gone](images/zzzzzzzzzzz9.jpg)');
+    expect(bar.getByRole('button', { name: 'Edit description' })).toBeVisible();
+    await waitFor(() => expect(bar.queryByRole('button', { name: 'Move to trash' })).toBeNull());
+  });
+
+  it('is offered for a listed picture whose bytes are not here yet: the only way to drop its entry', async () => {
+    const p = await store.addPicture(pid, { bytes: JPEG(), ext: 'jpg', width: 10, height: 10 }, 'Away');
+    const pdb = (store as unknown as { pictureDb: { pictureBytes: { delete(k: unknown): Promise<void> }; pictures: { delete(k: unknown): Promise<void> } } }).pictureDb;
+    await pdb.pictureBytes.delete([pid, `images/${p.id}.jpg`]);
+    await pdb.pictures.delete([pid, `images/${p.id}.jpg`]);
+    const bar = await select(`![Away](images/${p.id}.jpg)`);
+    expect(await bar.findByRole('button', { name: 'Move to trash' })).toBeVisible();
   });
 });
 

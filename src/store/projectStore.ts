@@ -191,7 +191,7 @@ export const MAX_BOOK_PICTURE_BYTES = 150_000_000;
 /** Adding a picture would take the book's pictures past MAX_BOOK_PICTURE_BYTES. */
 export class BookPicturesFullError extends Error {
   constructor() {
-    super('This book’s pictures have reached 150 MB. Remove some before adding more.');
+    super('This book’s pictures have reached 150 MB, the trash included. No more can be added for now.');
     this.name = 'BookPicturesFullError';
   }
 }

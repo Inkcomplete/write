@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import TopBar from './TopBar';
 import { ExportMenu, ImportFountain, ImportManuscript } from './ImportExport';
 import Binder from './Binder';
+import PicturesPanel from './PicturesPanel';
+import { BinderPictures } from './CoverPicker';
 import Inspector, { editingFacts, rememberTab, rememberedTab, tabPanelId, type InspectorTab } from './Inspector';
 import AssistantPanel, { AssistantGate } from './AssistantPanel';
 import Corkboard from './Corkboard';
@@ -70,7 +72,7 @@ type BookProps = {
   /** The book's own views (the Write, Corkboard, Plot grid and Procrastinote tabs). */
   view?: BookView;
   /** Which screen of the book: the views above, or its conflicts or storage screen. */
-  screen?: 'book' | 'conflicts' | 'storage';
+  screen?: 'book' | 'conflicts' | 'storage' | 'pictures';
 };
 
 /**
@@ -201,9 +203,11 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
     if (panelNow.current !== 'binder') return;
     setPanel(null);
     // Focus was in the binder, which is now hidden: move it somewhere visible.
-    // A new entry's title takes the focus itself.
-    if (isSmallScreen() && !(routedId && routedId === freshRef.current)) focusAfterFold.current = { id: routedId };
-  }, [routedId]);
+    // A new entry's title takes the focus itself; the Pictures page, its heading.
+    if (!isSmallScreen()) return;
+    if (screen === 'pictures') requestAnimationFrame(() => pane.current?.querySelector<HTMLElement>('.pictures-page h1')?.focus());
+    else if (!(routedId && routedId === freshRef.current)) focusAfterFold.current = { id: routedId };
+  }, [routedId, screen]);
   useEffect(() => {
     const target = focusAfterFold.current;
     if (!target) return;
@@ -484,6 +488,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           openSceneId={openSceneId}
           pages={screenplay ? (scriptPages?.pages ?? null) : undefined}
           focusRow={focusRow && (panel === 'binder' || !isSmallScreen()) ? focusRow : null}
+          pictures={<BinderPictures projectId={projectId} title={manifest.title} />}
           bookFiles={
             <>
               <ExportMenu projectId={projectId} title={manifest.title} kind={manifest.kind} />
@@ -501,7 +506,9 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           }}
         />
         <main className="editor-pane" ref={pane}>
-          {draft && isScript ? (
+          {screen === 'pictures' ? (
+            <PicturesPanel projectId={projectId} />
+          ) : draft && isScript ? (
             <TextNotesHost key={`scene:${draft.meta.id}`} projectId={projectId} kind={isNote ? 'notePage' : 'scene'} id={draft.meta.id} pane={pane} script>
               {(notes) => (
                 <article className={notes.beside ? 'scene with-margin' : 'scene'}>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  picturesHref,
   bookHref,
   notesFilters,
   notesHref,
@@ -61,6 +62,10 @@ describe('parseHash', () => {
     expect(parseHash('#/p/x/storage')).toEqual({ name: 'storage', projectId: 'x' });
     expect(parseHash('#/p/x/settings')).toEqual({ name: 'settings', projectId: 'x' });
     expect(parseHash('#/storage')).toEqual({ name: 'open' });
+  });
+  it('reads the Pictures page (step 7, preflight F10)', () => {
+    expect(parseHash('#/p/x/pictures')).toEqual({ name: 'pictures', projectId: 'x' });
+    expect(parseHash(picturesHref('x'))).toEqual({ name: 'pictures', projectId: 'x' });
   });
 });
 
