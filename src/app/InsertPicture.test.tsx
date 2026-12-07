@@ -79,13 +79,17 @@ describe('Insert picture', () => {
 
     await user.type(dialog().getByLabelText('Describe the picture'), 'A heron on the weir');
     await user.type(dialog().getByLabelText('Caption (optional)'), 'At dawn');
+    // Each pass asked for, and whether the picture's line was in the text yet when it was asked.
+    const asked: Array<[string, boolean]> = [];
+    requestSync.mockImplementation((reason: string) => asked.push([reason, !!document.querySelector('figure.picture')]));
     await user.click(dialog().getByRole('button', { name: 'Insert' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
     const [{ picture }] = await store.listPictures(pid);
     expect(picture).toMatchObject({ description: 'A heron on the weir', ext: 'jpg', width: 1200, height: 800 });
-    // A picture alone asks for no pass: the dialog asks (review M6).
-    expect(requestSync).toHaveBeenCalledWith('edit');
+    // A picture alone asks for no pass: the dialog asks, once it is stored and before its line is in
+    // the text (the text's own save asks again later) (review M6).
+    expect(asked[0]).toEqual(['edit', false]);
     expect(await savedBody()).toBe(`The lamp was dark.\n\n![A heron on the weir](images/${picture!.id}.jpg "At dawn")`);
     const figure = document.querySelector('figure.picture')!;
     await waitFor(() => expect(figure.querySelector('img')).not.toBeNull());
