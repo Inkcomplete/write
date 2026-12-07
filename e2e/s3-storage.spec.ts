@@ -63,6 +63,29 @@ class Storage {
     return [...this.fake.objects.keys()].sort();
   }
 
+  /**
+   * The bucket's keys once they have stopped changing for a second: a push still in flight
+   * (a scene, the settings) cannot then land after the snapshot is taken.
+   */
+  async settledKeys(): Promise<string[]> {
+    let last = this.keys();
+    let since = Date.now();
+    await expect
+      .poll(
+        () => {
+          const now = this.keys();
+          if (now.join('\n') !== last.join('\n')) {
+            last = now;
+            since = Date.now();
+          }
+          return Date.now() - since;
+        },
+        { message: 'the bucket keeps changing', timeout: 20_000, intervals: [100] },
+      )
+      .toBeGreaterThanOrEqual(1_000);
+    return last;
+  }
+
   async close(): Promise<void> {
     for (const c of this.contexts) await c.close();
     expect(this.stray, 'requests to hosts other than the app and the storage').toEqual([]);
@@ -211,7 +234,7 @@ test('removing the keys asks first, leaves the bucket and the book, and the book
   const { page } = await storage.device();
   await newBookWithScene(page, 'Harbour', 'Quay', 'Gulls.');
   await linkToS3(page);
-  const before = storage.keys();
+  const before = await storage.settledKeys();
 
   await page.getByRole('link', { name: 'Settings' }).click();
   const block = page.getByRole('region', { name: 'Storage keys' });
@@ -220,7 +243,7 @@ test('removing the keys asks first, leaves the bucket and the book, and the book
   await expect(confirm).toContainText('Nothing in the bucket is changed.');
   await confirm.getByRole('button', { name: 'Remove these keys' }).click();
   await expect(page.getByText('Your storage keys were removed from this device.')).toBeVisible();
-  expect(storage.keys()).toEqual(before);
+  expect(await storage.settledKeys()).toEqual(before);
 
   await page.getByRole('link', { name: 'Back to the book' }).click();
   await binder(page).getByRole('link', { name: 'Quay' }).click();
