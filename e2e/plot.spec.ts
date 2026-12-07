@@ -11,6 +11,9 @@ async function book(page: Page, scenes = true) {
   await page.getByRole('button', { name: 'Create book' }).click();
   await expect(page.getByRole('heading', { name: 'The Salt Road' })).toBeVisible();
   if (scenes) {
+    // Import is in the Write view's binder, a drawer on a phone (step 6b): open it to see the result.
+    const drawer = page.getByRole('button', { name: 'Binder' });
+    if (await drawer.isVisible()) await drawer.click();
     await page.getByLabel('Import a manuscript').setInputFiles({
       name: 'draft.md',
       mimeType: 'text/markdown',
