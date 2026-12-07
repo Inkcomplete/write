@@ -23,7 +23,7 @@ export interface FileLike {
 
 export interface WritableLike {
   /** A string is written as UTF-8; bytes as they are. */
-  write(data: string | Uint8Array): Promise<void>;
+  write(data: string | Uint8Array<ArrayBuffer>): Promise<void>;
   close(): Promise<void>;
   abort(): Promise<void>;
 }
@@ -288,7 +288,7 @@ export class LocalProvider implements StorageProvider {
   private async put(
     project: ProjectRef,
     path: string,
-    data: string | Uint8Array,
+    data: string | Uint8Array<ArrayBuffer>,
     ifRevision: string | null,
   ): Promise<{ revision: string }> {
     return this.guard(async () => {
