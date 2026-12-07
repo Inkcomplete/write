@@ -406,20 +406,29 @@ export function NotesSection({
  */
 async function keepAsNote(projectId: string, sceneId: string, item: NoteItem | undefined): Promise<void> {
   const notes = useNotes.getState();
-  if (!item || item.kept || notes.projectId !== projectId) return;
-  const actions = getNotesActions(sceneId);
-  const anchor = actions?.anchorOf(item.id) ?? null;
-  const target: NoteTarget = anchor ? { kind: 'scene', id: sceneId, anchor } : { kind: 'scene', id: sceneId };
+  if (!item || item.kept || keeping.has(item.id) || notes.projectId !== projectId) return;
+  // Taken before the write, so a second click while it is written keeps nothing more (Task 10 review I1).
+  keeping.add(item.id);
   try {
-    await notes.add({ target, on: onText(target, bookShapeNow()), text: keptNoteText(item), source: 'claude', author: 'Claude' });
-  } catch (e) {
-    // Nothing was written (the book closed, or storage failed): the button stays.
-    console.error(e);
-    return;
+    const actions = getNotesActions(sceneId);
+    const anchor = actions?.anchorOf(item.id) ?? null;
+    const target: NoteTarget = anchor ? { kind: 'scene', id: sceneId, anchor } : { kind: 'scene', id: sceneId };
+    try {
+      await notes.add({ target, on: onText(target, bookShapeNow()), text: keptNoteText(item), source: 'claude', author: 'Claude' });
+    } catch (e) {
+      // Nothing was written (the book closed, or storage failed): the button stays, to try again.
+      console.error(e);
+      return;
+    }
+    actions?.markKept(item.id);
+    announce(KEPT_TEXT);
+  } finally {
+    keeping.delete(item.id);
   }
-  actions?.markKept(item.id);
-  announce(KEPT_TEXT);
 }
+
+/** Claude's notes being kept right now. */
+const keeping = new Set<string>();
 
 const MAY_SUGGEST: ReadonlySet<AssistantStatus> = new Set(['ok', 'overloaded', 'rate-limit']);
 

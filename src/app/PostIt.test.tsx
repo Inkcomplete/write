@@ -427,6 +427,39 @@ describe('PostIt: actions write one note event each', () => {
     await waitFor(async () => expect(await last()).toMatchObject({ kind: 'attach', note: note.id, target: null, on: '' }));
   });
 
+  it('a double click writes once: Resolve, Make it a loose note, Restore (Task 10 review I1)', async () => {
+    const note = await addNote();
+    render(<Live id={note.id} context="list" targetLine="On x" place={{ state: 'trashed', sentence: 'The scene this note was on is in the trash.' }} />);
+    const twice = (name: RegExp) => {
+      const button = screen.getByRole('button', { name });
+      fireEvent.click(button);
+      fireEvent.click(button);
+    };
+    const count = async (kind: string) => (await events()).filter((e) => e.kind === kind).length;
+    twice(/^Resolve:/);
+    await waitFor(() => expect(live()).toHaveTextContent('Note resolved.'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Reopen:/ })).toBeInTheDocument());
+    expect(await count('resolve')).toBe(1);
+    twice(/^Make it a loose note:/);
+    await waitFor(() => expect(s().notes[0]!.target).toBeNull());
+    expect(await count('attach')).toBe(1);
+    await act(() => s().setTrashed(note.id, true));
+    cleanup();
+    function Trashed() {
+      const found = useNotes((x) => x.notes.find((y) => y.id === note.id))!;
+      return (
+        <div data-postit-list>
+          <PostIt note={found} context="list" targetLine="Loose note" open onOpen={() => {}} />
+          <NoteLive />
+        </div>
+      );
+    }
+    render(<Trashed />);
+    twice(/^Restore:/);
+    await waitFor(() => expect(s().notes[0]!.trashed).toBe(false));
+    expect(await count('restore')).toBe(1);
+  });
+
   it('Go to text and Attach to… call back', async () => {
     const note = await addNote();
     const onGoTo = vi.fn();

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import Modal from './Modal';
 import { announceNote } from './NoteLive';
 import { BIBLE_GROUP_LABELS } from './bibleLabels';
@@ -114,6 +114,8 @@ export function AttachDialog({ note, onClose }: { note: Note; onClose(): void })
     return { article: art, opener: active && art?.contains(active) ? active : (button ?? active) };
   });
   const [busy, setBusy] = useState(false);
+  // Set at once, so a second click before the dialog redraws attaches nothing (Task 10 review I1).
+  const sending = useRef(false);
 
   useEffect(
     () => () => {
@@ -144,6 +146,7 @@ export function AttachDialog({ note, onClose }: { note: Note; onClose(): void })
   };
 
   const attach = async () => {
+    if (sending.current) return;
     const to = target();
     if (sameTarget(to, note.target)) return onClose();
     // Where focus goes if the post-it leaves its list: the next one there, else the one before, else the empty line.
@@ -151,12 +154,14 @@ export function AttachDialog({ note, onClose }: { note: Note; onClose(): void })
     const all = list ? [...list.querySelectorAll<HTMLElement>('article.postit')] : [];
     const at = article ? all.indexOf(article) : -1;
     const next = at < 0 ? undefined : (all[at + 1] ?? all[at - 1])?.dataset.noteId;
+    sending.current = true;
     setBusy(true);
     try {
       await useNotes.getState().attach(note.id, to, onText(to, bookShapeNow()));
       announceNote('Note attached.');
     } catch (e) {
       console.error(e);
+      sending.current = false;
       setBusy(false);
       return;
     }

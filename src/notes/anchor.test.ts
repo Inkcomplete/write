@@ -623,6 +623,21 @@ describe('properties', () => {
     expect(findAnchor(after, a)).toBeNull();
   });
 
+  it('words at the very end of the text, deleted, are never placed on the line before (Task 10 review I2)', () => {
+    const cases = [
+      ['Rain.\nShe said, “Tom can’t want the water at all.”\nShe said, “Mara don’t want the light at all.”', 'Mara don’t want the light at all.”'],
+      ['Rain.\nHe said: the boats were in by nine and the nets were dry.\nHe said: the boats were out by ten and the nets were wet.', 'the boats were out by ten and the nets were wet.'],
+    ] as const;
+    for (const [text, quote] of cases) {
+      const at = text.lastIndexOf(quote);
+      const a = makeAnchor(text, at, at + quote.length);
+      expect(a.suffix).toBe('');
+      expect(findAnchor(text, a)).toMatchObject({ from: at, to: text.length, exact: true });
+      const without = text.slice(0, text.lastIndexOf('\n'));
+      expect(findAnchor(without, a)).toBeNull();
+    }
+  });
+
   it('a deleted word is never found again in another letter case without context on either side (6a review R13)', () => {
     const text = 'Hope was all he had.\nHe did not hope for much.';
     const anchor = makeAnchor(text, 0, 4);

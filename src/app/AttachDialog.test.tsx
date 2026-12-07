@@ -189,6 +189,22 @@ describe('attaching writes one attach file and nothing else', () => {
     return parseNoteFile(added[0]!.path, added[0]!.text)!;
   }
 
+  it('two clicks on Attach before it redraws write one attach (Task 10 review I1)', async () => {
+    await noteOn('n1', null, 'Loose thought');
+    await openNotes();
+    const { user, dialog } = await attachDialog('Loose note');
+    await user.click(within(dialog).getByRole('radio', { name: 'A scene or note page' }));
+    const before = (await files()).length;
+    const button = within(dialog).getByRole('button', { name: 'Attach' });
+    act(() => {
+      button.click();
+      button.click();
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(live()).toHaveTextContent('Note attached.'));
+    expect((await files()).length).toBe(before + 1);
+  });
+
   it('a loose note onto a scene', async () => {
     await noteOn('n1', null, 'Loose thought');
     await openNotes();

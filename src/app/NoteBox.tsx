@@ -62,8 +62,11 @@ export function NoteBox({
   };
 
   const over = tooLong(text);
+  // Set at once, so a second click before the box redraws submits nothing (Task 10 review I1).
+  const sending = useRef(false);
   const submit = async () => {
-    if (busy || !text.trim() || over) return;
+    if (busy || sending.current || !text.trim() || over) return;
+    sending.current = true;
     setBusy(true);
     try {
       await onSubmit(text);
@@ -73,6 +76,8 @@ export function NoteBox({
       if (!(e instanceof NoteTooLongError)) console.error(e);
       setFailed(true);
       setBusy(false);
+    } finally {
+      sending.current = false;
     }
   };
 

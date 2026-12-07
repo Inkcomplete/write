@@ -310,7 +310,8 @@ function byContext(n: Normalised, a: TextAnchor): Placement {
 
   // (b) Where the place may start: after the prefix where it holds words; else, for an empty prefix,
   // at a paragraph start (the start of the text included), always under the strict test (6a
-  // re-review 2, O1). A prefix of punctuation alone gives no place (6a re-review N2).
+  // re-review 2, O1); and the same at the end for an empty suffix (Task 10 review I2). A prefix of
+  // punctuation alone gives no place (6a re-review N2).
   const paraStart = (i: number) => i === 0 || text[i - 1] === '\n';
   const paraEnd = (i: number) => i === text.length || text[i] === '\n';
   let starts: Edge[];
@@ -323,7 +324,7 @@ function byContext(n: Normalised, a: TextAnchor): Placement {
   if (after > 0) ends = occurrences(text, suffix).map((i) => ({ at: i, strict: false }));
   else if (!suffix) {
     ends = [];
-    for (let i = 0; i <= text.length; i++) if (paraEnd(i)) ends.push({ at: i, strict: i !== text.length });
+    for (let i = 0; i <= text.length; i++) if (paraEnd(i)) ends.push({ at: i, strict: true });
   } else return null;
 
   const min = Math.ceil(quote.length / 2);

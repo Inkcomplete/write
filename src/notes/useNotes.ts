@@ -54,6 +54,9 @@ let loadToken = 0;
 
 const tooLong = (text: string) => Array.from(text).length > NOTE_MAX_LENGTH;
 
+/** Writes under way, by what they write (ids and times aside). */
+const writing = new Map<string, Promise<void>>();
+
 /** The time of the last event this tab wrote (ms). */
 let lastAt = -Infinity;
 
@@ -136,12 +139,23 @@ export const useNotes: UseBoundStore<StoreApi<NotesState>> = create<NotesState>(
     return { message, note: noteId, ...(messageId === noteId ? {} : { about: messageId }) };
   };
 
-  /** Writes events (each a new file), asks for a sync and folds again. */
-  const write = async (projectId: string, events: NoteEvent[]): Promise<void> => {
-    if (events.length === 0) return;
-    for (const event of events) await getStore().addNoteEvent(projectId, event);
-    requestSync('edit');
-    await load(projectId, true);
+  /**
+   * Writes events (each a new file), asks for a sync and folds again. The same write asked for again
+   * while it is under way (a double click, a key held down: the state it was checked against is not
+   * yet folded) is not written twice; the caller waits for the first (Task 10 review I1).
+   */
+  const write = (projectId: string, events: NoteEvent[]): Promise<void> => {
+    if (events.length === 0) return Promise.resolve();
+    const key = JSON.stringify([projectId, events.map(({ id: _id, at: _at, ...rest }) => (rest.kind === 'note' ? { ...rest, note: '' } : rest))]);
+    const running = writing.get(key);
+    if (running) return running;
+    const done = (async () => {
+      for (const event of events) await getStore().addNoteEvent(projectId, event);
+      requestSync('edit');
+      await load(projectId, true);
+    })().finally(() => writing.delete(key));
+    writing.set(key, done);
+    return done;
   };
 
   /**

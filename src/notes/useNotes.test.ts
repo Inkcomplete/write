@@ -265,6 +265,21 @@ describe('useNotes', () => {
     }
   });
 
+  it('the same action asked for twice while it is written writes once; a different one still writes', async () => {
+    await s().load(pid);
+    const note = await s().add({ target: scene, on: '', text: 'a' });
+    await Promise.all([s().setResolved(note.id, true), s().setResolved(note.id, true), s().setColour(note.id, 'pink'), s().setColour(note.id, 'pink')]);
+    await Promise.all([s().reply(note.id, 'r'), s().reply(note.id, 'r'), s().reply(note.id, 'other')]);
+    const kinds = (await events()).map((e) => e.kind);
+    expect(kinds.filter((k) => k === 'resolve')).toHaveLength(1);
+    expect(kinds.filter((k) => k === 'colour')).toHaveLength(1);
+    expect(kinds.filter((k) => k === 'reply')).toHaveLength(2);
+    // Once written, the same action may be asked for again.
+    await s().setResolved(note.id, false);
+    await s().setResolved(note.id, true);
+    expect((await events()).filter((e) => e.kind === 'resolve')).toHaveLength(2);
+  });
+
   it('an edit or trash of a reply whose note is missing names that note, so it applies when the note arrives', async () => {
     await store.addNoteEvent(pid, { id: 'reply0000000', kind: 'reply', note: 'missing00000', source: 'writer', at: '2026-12-06T09:00:00Z', text: 'A' });
     await s().load(pid);

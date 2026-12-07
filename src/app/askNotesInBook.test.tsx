@@ -375,6 +375,26 @@ describe('Claude’s notes', () => {
     expect((await getStore().listFiles(pid)).filter((f) => !f.path.startsWith('notes/')).map((f) => [f.path, f.text])).toEqual(files);
   });
 
+  it('a double click on “Keep as a note” keeps one note (Task 10 review I1)', async () => {
+    const { user } = await claudeNotes([{ quote: 'the lighthouse was dark', kind: 'pacing', note: 'Slow.' }]);
+    await user.dblClick(notesRegion().getByRole('button', { name: 'Keep as a note: Slow.' }));
+    await notesRegion().findByText('Kept as a note in Procrastinote.');
+    expect(await kept()).toHaveLength(1);
+  });
+
+  it('a keep that fails can be tried again', async () => {
+    const { user } = await claudeNotes([{ quote: 'the lighthouse was dark', kind: 'pacing', note: 'Slow.' }]);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const write = vi.spyOn(getStore(), 'addNoteEvent').mockRejectedValueOnce(new Error('disk full'));
+    await user.click(notesRegion().getByRole('button', { name: 'Keep as a note: Slow.' }));
+    await waitFor(() => expect(error).toHaveBeenCalled());
+    expect(await kept()).toHaveLength(0);
+    write.mockRestore();
+    await user.click(notesRegion().getByRole('button', { name: 'Keep as a note: Slow.' }));
+    await notesRegion().findByText('Kept as a note in Procrastinote.');
+    expect(await kept()).toHaveLength(1);
+  });
+
   it('a note whose words are gone from the text is kept as a note on the whole scene', async () => {
     const { user } = await claudeNotes([{ quote: 'words that are not in the scene', kind: 'pacing', note: 'Slow.' }]);
     await user.click(notesRegion().getByRole('button', { name: 'Keep as a note: Slow.' }));

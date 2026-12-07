@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { NoteBox } from './NoteBox';
 import { NOTE_DRAFT_PREFIX } from '../notes/drafts';
 import { resetNotes, useNotes } from '../notes/useNotes';
@@ -55,6 +55,20 @@ describe('NoteBox', () => {
     expect(localStorage.getItem(`${NOTE_DRAFT_PREFIX}book1:edit:n1`)).toBe('As it was now');
     fireEvent.change(field, { target: { value: 'As it was' } });
     expect(localStorage.getItem(`${NOTE_DRAFT_PREFIX}book1:edit:n1`)).toBeNull();
+  });
+
+  it('two clicks before it redraws submit once (Task 10 review I1)', async () => {
+    let finish = () => {};
+    const onSubmit = vi.fn(() => new Promise<void>((r) => (finish = r)));
+    const { field } = box({ onSubmit });
+    fireEvent.change(field, { target: { value: 'Done' } });
+    const button = screen.getByRole('button', { name: 'Reply' });
+    act(() => {
+      button.click();
+      button.click();
+    });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
   });
 
   it('removes the draft once submitted', async () => {
