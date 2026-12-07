@@ -749,6 +749,12 @@ describe('privacy page', () => {
     expect(para).toContain('Reload Inkcomplete on every device after an update.');
   });
 
+  it('points up to the settings item, and names a book zip as another way a picture arrives unchanged (final review M6)', () => {
+    expect(page).toContain('page width is one of your settings (see above)');
+    expect(page).toContain('is taken as it is, with whatever it holds, and so is a picture inside a book zip you open.');
+    expect(page.indexOf('<strong>Your settings and your Claude API key.</strong>')).toBeLessThan(page.indexOf('<strong>How the page looks.</strong>'));
+  });
+
   it('is a static page: no scripts and nothing loaded from elsewhere', () => {
     expect(page).not.toMatch(/<script/i);
     // Links are fine (nothing loads until clicked); nothing may be fetched from another site.
