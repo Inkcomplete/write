@@ -137,6 +137,17 @@ describe('exportPdf', () => {
     expect(Array.from(bytes).includes(0xe5)).toBe(true);
   });
 
+  // (Task 6 review M1) macOS and some imported files store "é" as "e" plus a combining accent
+  it('prints a decomposed accent as its composed letter, columns and the saved text unchanged', () => {
+    const body = 'Cafe\u0301 au lait.';
+    const script = parseFountain(`MARA\n${body}`);
+    const { unprintable, bytes } = exportPdf({ title: 'Cafe\u0301' }, [script]);
+    expect(unprintable).toEqual([]);
+    expect(shown(parsePdf(bytes).streams[1]!).map((s) => s.text)).toContain('Café au lait.');
+    expect(layoutScript([script]).pages[0]!.lines.some((l) => l?.text === 'Café au lait.')).toBe(true);
+    expect(script.lines[1]!.text).toBe(body);
+  });
+
   it('an empty script is a title page and one empty page', () => {
     expect(parsePdf(exportPdf({ title: 'T' }, []).bytes).streams).toHaveLength(2);
   });

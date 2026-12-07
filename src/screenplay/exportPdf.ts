@@ -57,10 +57,10 @@ function titlePage(title: string, author: string | undefined): PdfPage {
     y -= ROW_HEIGHT;
   };
   if (title.trim() !== '') {
-    centred(title.toUpperCase());
+    centred(title.normalize('NFC').toUpperCase());
     y += 3 * ROW_HEIGHT;
   }
-  const name = author?.trim();
+  const name = author?.trim().normalize('NFC');
   if (name) {
     centred('Written by');
     y += 2 * ROW_HEIGHT;

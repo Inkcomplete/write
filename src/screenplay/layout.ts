@@ -101,7 +101,9 @@ const SCENE_NUMBER = /#[\p{L}\p{N}.-]+#$/u;
 /** The runs of a line that are printed (see the rules above). Empty for a raw line. */
 export function printedRuns(line: ScriptLine): EmphasisRun[] {
   if (line.type === 'raw') return [];
-  const runs = lineRuns(line);
+  // Printed composed (NFC): "e" plus a combining accent, as macOS and some files store "é", is the one
+  // letter the typeface has, and one column wide. Only the printed copy: the saved text is never changed.
+  const runs = lineRuns(line).map((r) => ({ ...r, text: r.text.normalize('NFC') }));
   if (line.type !== 'scene') return runs;
   const text = runs.map((r) => r.text).join('');
   const m = SCENE_NUMBER.exec(text);

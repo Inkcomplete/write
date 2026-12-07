@@ -240,6 +240,8 @@ describe('the wording and the file name', () => {
       '1 character cannot be printed in the PDF’s typeface and will show as “?”: ★ (1). The Fountain export keeps them.',
     );
     expect(unprintableText([{ char: '​', count: 3 }])).toContain('U+200B (3)');
+    // (Task 6 review M2) a combining mark or a variation selector would attach to the punctuation
+    expect(unprintableText([{ char: '\u20DD', count: 1 }, { char: '\uFE0F', count: 2 }])).toContain(': U+20DD (1), U+FE0F (2).');
   });
 
   it('the file name is the title made safe plus .pdf', () => {
