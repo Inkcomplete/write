@@ -1,7 +1,20 @@
 // Pictures in the text, in the built app (step 7, Task 5): a camera photo through `Insert picture`,
-// stored without its location; the keys around a picture; a pasted web picture never fetched.
-import { expect, test, type Page } from '@playwright/test';
+// stored without its location; the keys around a picture; a pasted web picture never fetched; and
+// (Task 9b) the whole journey below.
+import { expect, test as base, type Page } from '@playwright/test';
+import { strFromU8, unzipSync } from 'fflate';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { openStorage } from './helpers/book';
+import { FakeGoogle } from './helpers/fakeGoogle';
+
+const test = base.extend<{ google: FakeGoogle }>({
+  google: async ({ browser }, use) => {
+    const google = new FakeGoogle(browser);
+    await use(google);
+    await google.close();
+  },
+});
 
 const FIXTURE = fileURLToPath(new URL('fixtures/pictures/camera-gps.jpg', import.meta.url));
 
@@ -47,6 +60,8 @@ async function insertFixture(page: Page, description: string, caption = '') {
   if (caption) await dialog.getByLabel('Caption (optional)').fill(caption);
   await dialog.getByRole('button', { name: 'Insert' }).click();
   await expect(dialog).toBeHidden();
+  // Focus goes back to the text a moment after the dialog closes: a key pressed before that is not the text's.
+  await expect(page.getByLabel('Scene text')).toBeFocused();
 }
 
 test('a camera photo goes in turned the right way up, without its location, and stays after a reload', async ({ page }) => {
@@ -157,4 +172,252 @@ test('the Pictures page and the cover: from the left column, never the header; t
 
   await page.getByRole('link', { name: 'All books' }).click();
   await expect(page.getByRole('img', { name: 'Covers' })).toHaveAttribute('src', /^blob:/);
+});
+
+// ---- The whole journey (step 7, Task 9b) -------------------------------------------------------
+// Paste and drop of a picture file, a refused file, the trash with its warning, the book zip there
+// and back byte for byte, the Word and Markdown exports, a second device through Drive, the quota,
+// and the Pictures page at phone width. The real-path intake checks (orientation, scaling, no
+// location or camera details, transparency) are in pictureIntake.spec.ts.
+
+const fixtureBytes = (name: string) => readFileSync(fileURLToPath(new URL(`fixtures/pictures/${name}`, import.meta.url)));
+
+/** Every picture file in this browser's picture database (of every book), with its bytes. */
+async function pictureFiles(page: Page): Promise<Array<[string, Buffer]>> {
+  const rows = await page.evaluate(
+    () =>
+      new Promise<{ path: string; b64: string }[]>((resolve, reject) => {
+        const open = indexedDB.open('inkcomplete-pictures');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const req = open.result.transaction('pictureBytes').objectStore('pictureBytes').getAll();
+          req.onsuccess = () =>
+            resolve(
+              (req.result as { path: string; bytes: Uint8Array }[]).map(({ path, bytes }) => {
+                let s = '';
+                for (const b of bytes) s += String.fromCharCode(b);
+                return { path, b64: btoa(s) };
+              }),
+            );
+        };
+      }),
+  );
+  return rows.map((r) => [r.path, Buffer.from(r.b64, 'base64')]);
+}
+
+/** A file of these bytes, given to the scene text as a paste or a drop. */
+async function giveFile(page: Page, how: 'paste' | 'drop', bytes: Buffer, name: string, type: string) {
+  await page.evaluate(
+    ({ how: h, b64, name: n, type: t }) => {
+      const data = new DataTransfer();
+      data.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], n, { type: t }));
+      const target = document.querySelector('.ProseMirror')!;
+      const box = target.getBoundingClientRect();
+      const event =
+        h === 'paste'
+          ? new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
+          : new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true, clientX: box.left + 10, clientY: box.bottom - 5 });
+      target.dispatchEvent(event);
+    },
+    { how, b64: bytes.toString('base64'), name, type },
+  );
+}
+
+async function describeAndInsert(page: Page, description: string) {
+  const dialog = page.getByRole('dialog', { name: 'Insert a picture' });
+  await expect(dialog.locator('img.picture-preview')).toBeVisible();
+  await dialog.getByLabel('Describe the picture').fill(description);
+  await dialog.getByRole('button', { name: 'Insert' }).click();
+  await expect(dialog).toBeHidden();
+}
+
+test('a picture file pasted or dropped on the text opens the dialog with it; a file that is not a picture is refused with its sentence', async ({ page }) => {
+  await newBookWithScene(page, 'Paste and drop');
+  await page.getByLabel('Scene text').click();
+  await page.keyboard.type('First.');
+  await giveFile(page, 'paste', fixtureBytes('camera-gps.jpg'), 'heron.jpg', 'image/jpeg');
+  await describeAndInsert(page, 'A pasted heron');
+  await expect(page.locator('.manuscript figure.picture img[alt="A pasted heron"]')).toHaveAttribute('src', /^blob:/);
+
+  await giveFile(page, 'drop', fixtureBytes('transparent-gps.png'), 'map.png', 'image/png');
+  await describeAndInsert(page, 'A dropped map');
+  await expect(page.locator('.manuscript figure.picture img[alt="A dropped map"]')).toHaveAttribute('src', /^blob:/);
+  const files = await pictureFiles(page);
+  expect(files.map(([p]) => p.replace(/[a-z0-9]{12}/, 'ID')).sort()).toEqual(['images/ID.jpg', 'images/ID.png']);
+
+  // An SVG named like a PNG: refused, and nothing is stored.
+  await page.getByRole('button', { name: 'Insert picture' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Insert a picture' });
+  await dialog.getByLabel('Choose a file').setInputFiles(fileURLToPath(new URL('fixtures/pictures/drawing.png', import.meta.url)));
+  await expect(dialog.getByText('This file is not a picture Inkcomplete can use. Try a JPEG or PNG.')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(await pictureFiles(page)).toHaveLength(2);
+  await expect(page.locator('.manuscript figure.picture')).toHaveCount(2);
+});
+
+test('with no room left in the browser the picture is refused with its sentence, and no reference is left behind', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.storage, 'estimate', { value: () => Promise.resolve({ quota: 50_000_000, usage: 49_999_000 }) });
+  });
+  await newBookWithScene(page, 'Full');
+  await page.getByLabel('Scene text').click();
+  await page.keyboard.type('No room.');
+  await page.getByRole('button', { name: 'Insert picture' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Insert a picture' });
+  await dialog.getByLabel('Choose a file').setInputFiles(FIXTURE);
+  await expect(dialog.getByText('There is not enough room in this browser’s storage for this picture.')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.locator('.manuscript figure.picture')).toHaveCount(0);
+  expect(await pictureFiles(page)).toEqual([]);
+  await page.waitForTimeout(800);
+  await page.reload();
+  await expect(page.getByLabel('Scene text')).toHaveText('No room.');
+});
+
+test('Move to trash on the Pictures page says where the picture is used; the scene keeps its line and shows an empty frame', async ({ page }) => {
+  await newBookWithScene(page, 'Trash');
+  await page.getByLabel('Scene text').click();
+  await page.keyboard.type('Before.');
+  await insertFixture(page, 'A heron');
+  await expect(page.locator('.topbar-status')).toHaveText('Saved on this device');
+  const binder = page.getByRole('navigation', { name: 'Binder' });
+  await binder.getByRole('link', { name: 'Pictures (1)' }).click();
+  const main = page.locator('main.editor-pane');
+  await main.getByRole('button', { name: /^Actions for / }).click();
+  await main.getByRole('button', { name: 'Move to trash' }).click();
+  const confirm = page.getByRole('dialog');
+  await expect(confirm).toContainText('This picture is used in 1 place. They will show an empty frame.');
+  await confirm.getByRole('button', { name: 'Move to trash' }).click();
+  await expect(main.getByText('No pictures yet. Add cover art or pictures for your scenes.')).toBeVisible();
+  await expect(binder.getByRole('link', { name: 'Pictures', exact: true })).toBeVisible();
+  // The bytes are in the trash, not gone.
+  expect((await pictureFiles(page)).map(([p]) => p)).toEqual([expect.stringMatching(/^trash\/[a-z0-9]{12}\.jpg$/)]);
+  await binder.getByRole('link', { name: 'Untitled scene' }).click();
+  await expect(page.locator('.manuscript figure.picture')).toContainText('This picture is not in the book.');
+  await expect(page.locator('.manuscript figure.picture img')).toHaveCount(0);
+});
+
+/** A book with a picture in a scene (with a caption) and the same picture as its cover. */
+async function bookWithPictureAndCover(page: Page, title: string) {
+  await newBookWithScene(page, title);
+  await page.getByLabel('Scene title').fill('Weir');
+  await page.getByLabel('Scene text').click();
+  await page.keyboard.type('The water ran high.');
+  await insertFixture(page, 'A heron on the weir', 'At dawn');
+  const binder = page.getByRole('navigation', { name: 'Binder' });
+  await binder.getByRole('link', { name: 'Pictures (1)' }).click();
+  const main = page.locator('main.editor-pane');
+  await main.getByRole('button', { name: 'Actions for A heron on the weir' }).click();
+  await main.getByRole('button', { name: 'Use as cover' }).click();
+  await expect(binder.getByRole('button', { name: `Cover of ${title}. Change the cover` }).locator('img')).toHaveAttribute('src', /^blob:/);
+  await binder.getByRole('link', { name: 'Weir' }).click();
+  await expect(page.locator('.topbar-status')).toHaveText('Saved on this device');
+  const files = await pictureFiles(page);
+  expect(files).toHaveLength(1);
+  const [[path, bytes]] = files;
+  return { path: path!, bytes: bytes! };
+}
+
+async function download(page: Page, item: string, dialogName?: string) {
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  const done = page.waitForEvent('download');
+  await page.getByRole('menuitem', { name: item }).click();
+  if (dialogName) await page.getByRole('dialog', { name: dialogName }).getByRole('button', { name: 'Export' }).click();
+  const d = await done;
+  const file = test.info().outputPath(d.suggestedFilename());
+  await d.saveAs(file);
+  return { name: d.suggestedFilename(), file, bytes: new Uint8Array(readFileSync(file)) };
+}
+
+test('the book zip carries the picture byte for byte, and opens again as a new book with the picture and the cover', async ({ page }) => {
+  const { path, bytes } = await bookWithPictureAndCover(page, 'Herons');
+  const zip = await download(page, 'Book as a zip file');
+  const entries = unzipSync(zip.bytes);
+  const inZip = Object.keys(entries).find((n) => n.endsWith(path));
+  expect(inZip).toBeTruthy();
+  expect(Buffer.from(entries[inZip!]!).equals(bytes)).toBe(true);
+  const manifest = JSON.parse(strFromU8(entries[Object.keys(entries).find((n) => n.endsWith('project.json'))!]!));
+  const id = path.slice('images/'.length, -'.jpg'.length);
+  expect(manifest.cover).toBe(id);
+  expect(manifest.pictures).toEqual([expect.objectContaining({ id, ext: 'jpg', description: 'A heron on the weir' })]);
+
+  await page.getByRole('link', { name: 'All books' }).click();
+  await page.getByLabel('Open a book from a zip file').setInputFiles(zip.file);
+  const rows = page.locator('.books li').filter({ hasText: 'Herons' });
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(1).getByRole('img', { name: 'Herons' })).toHaveAttribute('src', /^blob:/);
+  await rows.nth(1).getByRole('link').click();
+  await page.getByRole('navigation', { name: 'Binder' }).getByRole('link', { name: 'Weir' }).click();
+  await expect(page.locator('.manuscript figure.picture img')).toHaveAttribute('alt', 'A heron on the weir');
+  await expect(page.locator('.manuscript figure.picture figcaption')).toHaveText('At dawn');
+  // Both books hold the picture, at the same path, with the same bytes (one copy each).
+  const all = await pictureFiles(page);
+  expect(all.map(([p]) => p)).toEqual([path, path]);
+  for (const [, b] of all) expect(b.equals(bytes)).toBe(true);
+});
+
+test('the Word export holds the picture with its description, its caption and the cover; the Markdown export is a zip with book.md and the picture', async ({ page }) => {
+  const { path, bytes } = await bookWithPictureAndCover(page, 'Herons');
+  const word = await download(page, 'Word document (.docx)', 'Export as a Word document');
+  expect(word.name).toBe('Herons.docx');
+  const docx = unzipSync(word.bytes);
+  const media = Object.keys(docx).filter((n) => n.startsWith('word/media/')).sort();
+  // The cover and the scene's picture are the same picture: one part.
+  expect(media).toEqual(['word/media/image1.jpg']);
+  expect(Buffer.from(docx['word/media/image1.jpg']!).equals(bytes)).toBe(true);
+  const xml = strFromU8(docx['word/document.xml']!);
+  // The cover first, then the scene's picture, each with the description as alt text.
+  expect([...xml.matchAll(/<wp:docPr [^>]*descr="([^"]*)"/g)].map((m) => m[1])).toEqual(['A heron on the weir', 'A heron on the weir']);
+  expect(xml).toContain('>At dawn<');
+  expect(xml.indexOf('<wp:docPr')).toBeLessThan(xml.indexOf('>Herons<'));
+  const id = path.slice('images/'.length, -'.jpg'.length);
+  for (const name of Object.keys(docx)) expect(strFromU8(docx[name]!, true)).not.toContain(id);
+  await expect(page.getByText('Exported 4 words to Herons.docx.')).toBeVisible();
+
+  const md = await download(page, 'Markdown (.md)', 'Export as Markdown');
+  expect(md.name).toBe('Herons.zip');
+  const mdZip = unzipSync(md.bytes);
+  expect(Object.keys(mdZip)).toEqual(['book.md', path]);
+  expect(strFromU8(mdZip['book.md']!)).toContain(`![A heron on the weir](${path} "At dawn")`);
+  expect(Buffer.from(mdZip[path]!).equals(bytes)).toBe(true);
+});
+
+test('a second device opens the book from Google Drive: the text first, then the picture and the cover, byte for byte', async ({ google }) => {
+  const a = await google.device('A');
+  const b = await google.device('B');
+  const { path, bytes } = await bookWithPictureAndCover(a.page, 'Herons');
+  await openStorage(a.page);
+  await a.page.getByRole('button', { name: 'Use Google Drive' }).click();
+  await expect(a.page.getByTestId('storage-status')).toHaveText('This book is now saved to Google Drive.');
+  // The text and the picture reach Drive; the picture as bytes, unchanged.
+  const folder = () => google.bookFolders().find((f) => f.name === 'Herons')!;
+  await expect.poll(() => (google.bookFolders().length ? [...google.bookPictures(folder()).keys()] : [])).toEqual([path]);
+  expect(Buffer.from(google.bookPictures(folder()).get(path)!).equals(bytes)).toBe(true);
+  expect([...google.book('Herons').values()].join('\n')).toContain(`![A heron on the weir](${path} "At dawn")`);
+
+  await b.page.goto('./#/storage');
+  await b.page.getByRole('button', { name: 'Look in Google Drive' }).click();
+  await b.page.getByRole('button', { name: 'Open Herons' }).click();
+  await expect(b.page.getByRole('heading', { name: 'Herons' })).toBeVisible();
+  await b.page.getByRole('navigation', { name: 'Binder' }).getByRole('link', { name: 'Weir' }).click();
+  await expect(b.page.getByLabel('Scene text')).toContainText('The water ran high.');
+  const img = b.page.locator('.manuscript figure.picture img');
+  await expect(img).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+  await expect(img).toHaveAttribute('alt', 'A heron on the weir');
+  const onB = await pictureFiles(b.page);
+  expect(onB.map(([p]) => p)).toEqual([path]);
+  expect(onB[0]![1].equals(bytes)).toBe(true);
+  await expect(b.page.getByRole('navigation', { name: 'Binder' }).getByRole('button', { name: 'Cover of Herons. Change the cover' }).locator('img')).toHaveAttribute('src', /^blob:/);
+  await b.page.getByRole('link', { name: 'All books' }).click();
+  await expect(b.page.getByRole('img', { name: 'Herons' })).toHaveAttribute('src', /^blob:/);
+});
+
+test('at 390 px the Pictures page has no sideways scroll', async ({ page }) => {
+  await newBookWithScene(page, 'Narrow');
+  await page.getByRole('navigation', { name: 'Binder' }).getByRole('link', { name: 'Pictures' }).click();
+  await page.setViewportSize({ width: 390, height: 800 });
+  const main = page.locator('main.editor-pane');
+  await main.getByLabel('Add pictures').setInputFiles([FIXTURE, fileURLToPath(new URL('fixtures/pictures/transparent-gps.png', import.meta.url))]);
+  await expect(main.locator('.picture-tile img')).toHaveCount(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
