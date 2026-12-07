@@ -49,7 +49,7 @@ export const NOT_IN_BOOK = 'This picture is not in the book.';
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
     picture: {
-      /** Inserts a picture in place of the selection (or at `at`), with a paragraph after it if it would end the text. */
+      /** Inserts a picture at the caret, after the selected words' block, or after the block at `at`; with a paragraph after it if it would end the text. */
       insertPicture: (attrs: Omit<PictureAttrs, 'line'>, at?: number | null) => ReturnType;
       /** Changes the description and caption of the picture at `pos` (that use only, F18). */
       updatePicture: (pos: number, change: Pick<PictureAttrs, 'description' | 'caption'>) => ReturnType;
@@ -127,20 +127,22 @@ export const Picture = Node.create<PictureOptions>({
         (attrs, at = null) =>
         ({ state, tr, dispatch }: CommandProps) => {
           const node = state.schema.nodes.picture!.create({ ...attrs, line: null });
-          if (at === null || at === undefined) tr.replaceSelectionWith(node);
+          // At the caret; with words (or a picture) selected, after the block the selection ends in,
+          // so nothing selected is lost (review M1); a drop, after the block it landed on.
+          const after = at ?? (state.selection.empty ? null : state.selection.to);
+          if (after === null) tr.replaceSelectionWith(node);
           else {
-            // A drop: after the block it landed on.
-            const $at = tr.doc.resolve(Math.max(0, Math.min(at, tr.doc.content.size)));
+            const $at = tr.doc.resolve(Math.max(0, Math.min(after, tr.doc.content.size)));
             tr.insert($at.depth === 0 ? $at.pos : $at.after(1), node);
           }
-          let after = -1;
+          let end = -1;
           tr.doc.forEach((n, pos) => {
-            if (n === node) after = pos + n.nodeSize;
+            if (n === node) end = pos + n.nodeSize;
           });
-          if (after < 0) return false;
+          if (end < 0) return false;
           // The writer goes on typing after the picture; a paragraph is added when it ends the text.
-          if (after >= tr.doc.content.size) tr.insert(after, state.schema.nodes.paragraph!.create());
-          tr.setSelection(Selection.near(tr.doc.resolve(after)));
+          if (end >= tr.doc.content.size) tr.insert(end, state.schema.nodes.paragraph!.create());
+          tr.setSelection(Selection.near(tr.doc.resolve(end)));
           if (dispatch) tr.scrollIntoView();
           return true;
         },

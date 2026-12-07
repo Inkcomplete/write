@@ -100,6 +100,21 @@ describe('the picture node in the editor', () => {
     expect(m.updates.at(-1)).toBe('One.\n\nTwo.');
   });
 
+  it('inserting while words are selected keeps them: the picture goes after their paragraph (review M1)', () => {
+    const m = mount('One.\n\nTwo words here.\n\nThree.');
+    m.editor.commands.setTextSelection({ from: 8, to: 17 }); // “wo words ”
+    m.editor.commands.insertPicture({ id: ID, ext: 'jpg', description: 'd', caption: null });
+    expect(m.updates.at(-1)).toBe(`One.\n\nTwo words here.\n\n![d](images/${ID}.jpg)\n\nThree.`);
+    // A selection across paragraphs: after the paragraph it ends in.
+    m.editor.commands.setTextSelection({ from: 2, to: 9 });
+    m.editor.commands.insertPicture({ id: ID2, ext: 'png', description: 'e', caption: null });
+    expect(m.updates.at(-1)).toBe(`One.\n\nTwo words here.\n\n![e](images/${ID2}.png)\n\n![d](images/${ID}.jpg)\n\nThree.`);
+    // A selected picture is kept too.
+    m.editor.commands.setNodeSelection(picturePos(m.editor));
+    m.editor.commands.insertPicture({ id: 'qqqqqqqqqqq1', ext: 'jpg', description: 'f', caption: null });
+    expect(m.updates.at(-1)).toContain(`![e](images/${ID2}.png)\n\n![f](images/qqqqqqqqqqq1.jpg)\n\n![d]`);
+  });
+
   it('a picture at the end gets a paragraph after it to type in, which is not written while empty', () => {
     const m = mount('One.');
     m.editor.commands.setTextSelection(5);
