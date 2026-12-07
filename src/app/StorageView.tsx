@@ -35,7 +35,7 @@ import { AuthRequiredError, FileMissingError, type ProjectRef, type StorageProvi
 import type { ProviderId } from '../store/projectStore';
 import type { S3BookRef } from '../storage/s3/s3Provider';
 import { AlreadyHereError, linkProject, openRemoteProject, type SyncResult } from '../sync/syncEngine';
-import { requestSync, signIn, useSyncStatus, type SyncProblem } from '../sync/syncScheduler';
+import { signIn, syncNow, useSyncStatus, type SyncProblem } from '../sync/syncScheduler';
 import { useStorageKeys, type StorageKeysView } from '../vault/storageKeys';
 import { S3_FORM_TEXT, S3_GUIDE_URL, storageKeysLine, useS3Access } from './S3Form';
 import ExternalLink from './ExternalLink';
@@ -481,7 +481,7 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
                             {option.id === 'local' ? 'Allow access' : 'Sign in'}
                           </button>
                         ) : (
-                          <button type="button" onClick={() => requestSync('now')}>
+                          <button type="button" onClick={syncNow}>
                             Sync now
                           </button>
                         )}

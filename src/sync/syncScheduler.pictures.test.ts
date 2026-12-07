@@ -9,7 +9,7 @@ import { OfflineError, type ProjectRef } from '../storage/types';
 import { isPicturePath, picturePath } from '../project/paths';
 import { linkProject, openRemoteProject, syncOnce } from './syncEngine';
 import { PICTURE_KEPT_BOTH } from './syncPictures';
-import { PULL_EVERY_MS, PUSH_IDLE_MS, requestSync, startSync, useSyncStatus, whenPicturesIdle, whenSyncIdle } from './syncScheduler';
+import { PULL_EVERY_MS, PUSH_IDLE_MS, requestSync, startSync, syncNow, useSyncStatus, whenPicturesIdle, whenSyncIdle } from './syncScheduler';
 
 let store: ProjectStore;
 let backing: MemoryBacking;
@@ -188,5 +188,78 @@ describe('the scheduler and pictures', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(held.spy).toHaveBeenCalledTimes(1);
     expect((await remotePictures()).length).toBe(1);
+  });
+
+  describe('a picture that failed waits before it is tried again (3b review I2)', () => {
+    /** The storage refuses this book's picture uploads (a full Drive); Date.now is moved by hand. */
+    async function refused() {
+      let now = 5_000_000;
+      vi.spyOn(Date, 'now').mockImplementation(() => now);
+      vi.spyOn(console, 'error').mockImplementation(() => {}); // the refusal is logged
+      await begin();
+      const p = await add();
+      const spy = vi.spyOn(provider, 'writeBytes').mockRejectedValue(new Error('The storage is full'));
+      return { p, spy, advance: (minutes: number) => void (now += minutes * 60_000) };
+    }
+    async function passes(n: number) {
+      for (let i = 0; i < n; i++) {
+        const { meta } = await store.readScene(pid, sceneId);
+        await store.writeScene(pid, meta, `Edit ${i}.`);
+        await pass();
+        await whenPicturesIdle();
+        expect((await files()).get(`manuscript/${sceneId}.md`)!.text).toContain(`Edit ${i}.`); // text passes as ever
+      }
+    }
+
+    it('five passes, one upload, the failure still shown; once the wait is over it is tried again', async () => {
+      const { p, spy, advance } = await refused();
+      await passes(5);
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(useSyncStatus.getState().pictureProblems).toEqual([{ path: picturePath(p.id, 'jpg'), reason: 'failed' }]);
+      advance(1);
+      await passes(1);
+      expect(spy).toHaveBeenCalledTimes(2);
+    });
+
+    it('"Sync now" tries it again at once', async () => {
+      const { spy } = await refused();
+      await passes(2);
+      expect(spy).toHaveBeenCalledTimes(1);
+      syncNow();
+      await whenSyncIdle();
+      await whenPicturesIdle();
+      expect(spy).toHaveBeenCalledTimes(2);
+    });
+
+    it('coming back online tries it again at once', async () => {
+      const { spy } = await refused();
+      await passes(2);
+      expect(spy).toHaveBeenCalledTimes(1);
+      window.dispatchEvent(new Event('online'));
+      await whenSyncIdle();
+      await whenPicturesIdle();
+      expect(spy).toHaveBeenCalledTimes(2);
+    });
+
+    it('a pass that reaches the storage after one that found it offline tries it again at once', async () => {
+      const { spy } = await refused();
+      await passes(1);
+      const list = vi.spyOn(provider, 'list').mockRejectedValueOnce(new OfflineError('x'));
+      await pass();
+      expect(useSyncStatus.getState().state).toBe('offline');
+      await pass();
+      await whenPicturesIdle();
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(spy).toHaveBeenCalledTimes(2);
+    });
+
+    it('another session (the book opened again, or another storage) starts with nothing remembered', async () => {
+      const { spy } = await refused();
+      await passes(2);
+      stop!();
+      await whenSyncIdle();
+      await begin();
+      expect(spy).toHaveBeenCalledTimes(2);
+    });
   });
 });

@@ -9,7 +9,7 @@ import { AuthRequiredError, OfflineError, type ProjectRef } from '../storage/typ
 import { coverOf, parseManifest, picturesOf, serializeManifest } from '../project/manifest';
 import { isPicturePath, picturePath, pictureTrashPath } from '../project/paths';
 import { linkProject, openRemoteProject, syncOnce, syncText } from './syncEngine';
-import { PICTURE_KEPT_BOTH } from './syncPictures';
+import { PICTURE_KEPT_BOTH, PICTURE_RETRY_WAITS_MIN, PictureRetries } from './syncPictures';
 
 let n = 0;
 async function newStore(): Promise<ProjectStore> {
@@ -777,5 +777,104 @@ describe('a picture trashed again after it came back changed (3b review I1)', ()
     }
     // One trash copy per distinct picture: jpeg(1), jpeg(7), jpeg(8).
     expect(inTrash(remotePictures())).toHaveLength(3);
+  });
+});
+
+describe('a picture that failed waits before it is tried again (3b review I2)', () => {
+  /** A clock the retry memory reads. */
+  function clock() {
+    let t = 1_000_000;
+    return { now: () => t, advance: (minutes: number) => void (t += minutes * 60_000) };
+  }
+
+  it('a picture that cannot be stored here: five passes read it once; after the wait it is read again, then the wait grows', async () => {
+    const { A, B, id, s1, sync } = await twoDevices();
+    const a = await add(A, id, jpeg(1));
+    const at = picturePath(a.id, 'jpg');
+    await sync(A);
+    const full: ProjectStore = Object.create(B.store);
+    full.applyPicturePull = async () => {
+      throw new Error('QuotaExceededError');
+    };
+    const time = clock();
+    const retries = new PictureRetries(time.now);
+    const passB = () => syncOnce(full, B.provider, id, { pictureRetries: retries });
+    for (let i = 0; i < 5; i++) {
+      await A.store.writeScene(id, s1, `Edit ${i}.`);
+      await sync(A);
+      const result = await passB();
+      expect(result.outcome).toBe('ok');
+      expect(result.pictureFailures).toEqual([{ path: at, reason: 'no-room' }]); // still shown
+      expect((await B.store.readScene(id, s1.id)).body).toBe(`Edit ${i}.`); // the text is untouched
+    }
+    expect(B.provider.count(`readBytes ${at}`)).toBe(1);
+    time.advance(1);
+    await passB();
+    expect(B.provider.count(`readBytes ${at}`)).toBe(2);
+    time.advance(1.5); // the second wait is 2 minutes
+    await passB();
+    expect(B.provider.count(`readBytes ${at}`)).toBe(2);
+    time.advance(0.5);
+    await passB();
+    expect(B.provider.count(`readBytes ${at}`)).toBe(3);
+    // Room again, and the writer asks for a sync: it arrives at once.
+    retries.clear();
+    expect((await syncOnce(B.store, B.provider, id, { pictureRetries: retries })).pictureFailures).toBeUndefined();
+    expect(await bytesAt(B, id, at)).toEqual([...jpeg(1)]);
+  });
+
+  it('the waits are 1, 2, 5, 15 and then 60 minutes', () => {
+    expect(PICTURE_RETRY_WAITS_MIN).toEqual([1, 2, 5, 15, 60]);
+  });
+
+  it('an upload the storage refuses is sent once in five passes', async () => {
+    const { A, id } = await twoDevices();
+    const p = await add(A, id, jpeg(1));
+    const at = picturePath(p.id, 'jpg');
+    A.provider.failBytes = (op, path) => (op === 'writeBytes' && path === at ? new Error('The storage is full') : null);
+    const retries = new PictureRetries(clock().now);
+    for (let i = 0; i < 5; i++) {
+      const result = await syncOnce(A.store, A.provider, id, { pictureRetries: retries });
+      expect(result.pictureFailures).toEqual([{ path: at, reason: 'failed' }]);
+    }
+    expect(A.provider.count(`writeBytes ${at}`)).toBe(1);
+  });
+
+  it('a file that is not a picture is read again at once when it changes in the storage', async () => {
+    const { B, id, remote } = await twoDevices();
+    byHand(remote(), P1, new TextEncoder().encode('not a picture'));
+    const retries = new PictureRetries(clock().now);
+    const passB = () => syncOnce(B.store, B.provider, id, { pictureRetries: retries });
+    await passB();
+    await passB();
+    expect(B.provider.count(`readBytes ${P1}`)).toBe(1);
+    byHand(remote(), P1, jpeg(4)); // a new revision: a picture now
+    expect((await passB()).pictureFailures).toBeUndefined();
+    expect(B.provider.count(`readBytes ${P1}`)).toBe(2);
+    expect(await bytesAt(B, id, P1)).toEqual([...jpeg(4)]);
+  });
+
+  it('a picture changed here is tried again at once: the memory is of the bytes that failed', async () => {
+    const { A, id } = await twoDevices();
+    const p = await add(A, id, jpeg(1));
+    const at = picturePath(p.id, 'jpg');
+    A.provider.failBytes = (op, path) => (op === 'writeBytes' && path === at ? new Error('refused') : null);
+    const retries = new PictureRetries(clock().now);
+    await syncOnce(A.store, A.provider, id, { pictureRetries: retries });
+    A.provider.failBytes = null;
+    // Another picture under the same path, as a keep-both or a re-add would make it.
+    await A.store.pictureDb.pictures.update([id, at], { digest: 'f'.repeat(64) });
+    await syncOnce(A.store, A.provider, id, { pictureRetries: retries });
+    expect(A.provider.count(`writeBytes ${at}`)).toBe(2);
+  });
+
+  it('offline and sign-in failures are not remembered: every pass tries again', async () => {
+    const { A, id } = await twoDevices();
+    const p = await add(A, id, jpeg(1));
+    const at = picturePath(p.id, 'jpg');
+    A.provider.failBytes = () => new OfflineError('x');
+    const retries = new PictureRetries(clock().now);
+    for (let i = 0; i < 3; i++) await syncOnce(A.store, A.provider, id, { pictureRetries: retries });
+    expect(A.provider.count(`writeBytes ${at}`)).toBe(3);
   });
 });

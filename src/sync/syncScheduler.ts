@@ -13,7 +13,7 @@ import { S3Error } from '../storage/s3/s3Client';
 import { UNKNOWN_STORAGE_TEXT, explainError } from '../storage/providers';
 import type { ProjectStore, ProviderId } from '../store/projectStore';
 import { clashesOf, syncOnce, type SyncResult, type TextPass } from './syncEngine';
-import type { PictureFailure, PictureSyncResult } from './syncPictures';
+import { PictureRetries, type PictureFailure, type PictureSyncResult } from './syncPictures';
 import { subscribeStorageKeys } from '../vault/storageKeys';
 
 /** Push once the writer has stopped for this long… */
@@ -84,6 +84,12 @@ interface Session {
   pictures: Promise<void> | null;
   /** The picture phase of a later pass, run when the one running ends (only the newest is kept). */
   picturesNext: PicturePhase | null;
+  /**
+   * The pictures that failed in this session, each waiting a while before it is tried again (3b
+   * review I2). A new session (another book, another storage) starts with none; coming back online,
+   * signing in, unlocking the S3 keys and "Sync now" forget them.
+   */
+  pictureRetries: PictureRetries;
 }
 
 type PicturePhase = NonNullable<TextPass['pictures']>;
@@ -127,6 +133,7 @@ export function startSync(projectId: string, provider: StorageProvider): () => v
     removeListeners: () => {},
     pictures: null,
     picturesNext: null,
+    pictureRetries: new PictureRetries(),
   };
   session = s;
   useSyncStatus.setState({ ...unlinked });
@@ -140,21 +147,26 @@ export function startSync(projectId: string, provider: StorageProvider): () => v
     s.linked = true;
     useSyncStatus.setState({ state: 'saving', provider: provider.id });
     const pull = () => runPass(s);
+    /** The storage may take what it refused: every picture that failed is tried again. */
+    const afresh = () => {
+      s.pictureRetries.clear();
+      pull();
+    };
     const interval = setInterval(pull, PULL_EVERY_MS);
     window.addEventListener('focus', pull);
-    window.addEventListener('online', pull);
+    window.addEventListener('online', afresh);
     // S3 keys unlocked here or in another tab: the waiting work goes at once, not at the next
     // edit, focus or pull (review M6).
     const stopKeys =
       provider.id === 's3'
         ? subscribeStorageKeys((view, before) => {
-            if (view.state === 'unlocked' && before.state !== 'unlocked') pull();
+            if (view.state === 'unlocked' && before.state !== 'unlocked') afresh();
           })
         : () => {};
     s.removeListeners = () => {
       clearInterval(interval);
       window.removeEventListener('focus', pull);
-      window.removeEventListener('online', pull);
+      window.removeEventListener('online', afresh);
       stopKeys();
     };
     await passes(s);
@@ -182,6 +194,15 @@ export function requestSync(reason: 'edit' | 'now'): void {
 }
 
 /**
+ * The writer's "Sync now": a pass at once, and every picture that failed is tried again in it
+ * instead of waiting (3b review I2).
+ */
+export function syncNow(): void {
+  session?.pictureRetries.clear();
+  requestSync('now');
+}
+
+/**
  * Signs in again after `auth`, then syncs at once. Call it from the writer's click: connect()
  * starts at once, inside the click, so a sign-in window or permission prompt may open.
  * Resolves to the error when connecting failed (for the caller to word), else null.
@@ -195,7 +216,7 @@ export async function signIn(): Promise<unknown> {
     console.error(e);
     return e;
   }
-  requestSync('now');
+  syncNow();
   return null;
 }
 
@@ -416,10 +437,13 @@ async function onePass(s: Session): Promise<void> {
       await useProject.getState().refreshBook(projectId);
     }
     if (s.stopped) return;
+    const wasOffline = useSyncStatus.getState().state === 'offline';
     await updateStatus(store, s, result, failure);
     if (s.stopped) return;
-    if (pictures) runPictures(s, pictures);
     const reached = !failure && result?.outcome === 'ok';
+    // Back in reach after being offline (the browser may not have said so): pictures are tried afresh.
+    if (reached && wasOffline) s.pictureRetries.clear();
+    if (pictures) runPictures(s, pictures);
     for (const listener of passListeners) {
       try {
         listener(s.provider, reached);
@@ -449,7 +473,7 @@ function runPictures(s: Session, phase: PicturePhase): void {
     let next: PicturePhase | null = phase;
     while (next && !s.stopped) {
       s.picturesNext = null;
-      const done = await next({ aborted: () => s.stopped });
+      const done = await next({ aborted: () => s.stopped, retries: s.pictureRetries });
       if (!s.stopped) await afterPictures(s, done);
       next = s.picturesNext;
     }

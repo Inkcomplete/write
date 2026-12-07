@@ -83,6 +83,60 @@ const isPictureOf = (path: string, bytes: Uint8Array): boolean => pictureExtOfBy
 /** After this many pictures in a row that could not reach the storage, the rest wait for the next pass. */
 const GIVE_UP_AFTER = 3;
 
+/** How long a picture that failed waits before it is tried again: the wait grows with each failure. */
+export const PICTURE_RETRY_WAITS_MIN = [1, 2, 5, 15, 60] as const;
+/** Failures that trying again at once would repeat. `offline` and `auth` are tried by every pass. */
+const REMEMBERED: readonly PictureFailureReason[] = ['too-large', 'not-a-picture', 'no-room', 'failed'];
+
+/**
+ * What a session remembers of the pictures that failed (3b review I2), so that a picture the
+ * storage refuses, or that does not fit here, is not transferred again in full by every pass. A
+ * failure is remembered for a path in the state it failed in (the storage's revision, this
+ * device's bytes, a trashing): any change to that state tries it again at once. Otherwise it waits
+ * 1, 2, 5, 15 and then every 60 minutes. A failure that waits is still reported by each phase.
+ * Text passes never consult it. `clear` forgets everything: the device came back online, the
+ * storage connection changed, or the writer asked for a sync.
+ */
+export class PictureRetries {
+  private failed = new Map<string, { state: string; reason: PictureFailureReason; tries: number; until: number }>();
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  /** The reason a picture in this state failed, while it is still waiting; null when it is to be tried. */
+  waiting(path: string, state: string): PictureFailureReason | null {
+    const f = this.failed.get(path);
+    if (!f) return null;
+    if (f.state !== state) {
+      this.failed.delete(path);
+      return null;
+    }
+    return this.now() < f.until ? f.reason : null;
+  }
+
+  failure(path: string, state: string, reason: PictureFailureReason): void {
+    if (!REMEMBERED.includes(reason)) {
+      this.failed.delete(path);
+      return;
+    }
+    const earlier = this.failed.get(path);
+    const tries = earlier && earlier.state === state ? earlier.tries + 1 : 1;
+    const wait = PICTURE_RETRY_WAITS_MIN[Math.min(tries, PICTURE_RETRY_WAITS_MIN.length) - 1]!;
+    this.failed.set(path, { state, reason, tries, until: this.now() + wait * 60_000 });
+  }
+
+  succeeded(path: string): void {
+    this.failed.delete(path);
+  }
+
+  clear(): void {
+    this.failed.clear();
+  }
+}
+
+/** The state of a path a failure is remembered in: the storage's revision, this device's bytes, a trashing. */
+const stateOf = (local: PictureSyncFile | undefined, tomb: PictureSyncTombstone | undefined, remote: RemoteFile | undefined): string =>
+  JSON.stringify([remote?.revision ?? null, local ? [local.digest, local.dirty] : null, tomb ? [tomb.remoteRev, tomb.digest ?? null] : null]);
+
 export class PicturePass {
   readonly result: PictureSyncResult = { pushed: 0, pulled: 0, failures: [], sentences: [], manifestChanged: false };
   /** The picture files in the storage as this phase knows them: the listing, updated by every write, remove and read. */
@@ -110,6 +164,7 @@ export class PicturePass {
     private readonly ref: ProjectRef,
     listing: RemoteFile[],
     private readonly aborted: () => boolean = () => false,
+    private readonly retries: PictureRetries | null = null,
   ) {
     for (const f of listing) {
       this.remote.set(f.path, f);
@@ -142,7 +197,20 @@ export class PicturePass {
     const ordered = [...paths.filter(isTrashPath), ...paths.filter((p) => !isTrashPath(p))];
     for (const path of ordered) {
       if (this.over()) return;
-      await this.one(path, () => this.handle(path, files.get(path), tombstones.get(path), this.remote.get(path)));
+      const [local, tomb, remote] = [files.get(path), tombstones.get(path), this.remote.get(path)];
+      const state = stateOf(local, tomb, remote);
+      // Failed in this state a short while ago: left as it is until its wait is over (review I2).
+      // Doing nothing for a picture is always safe: it is what a phase that stopped early does.
+      const waiting = this.retries?.waiting(path, state);
+      if (waiting) {
+        this.result.failures.push({ path, reason: waiting });
+        continue;
+      }
+      const failures = this.result.failures.length;
+      await this.one(path, () => this.handle(path, local, tomb, remote));
+      const failed = this.result.failures.slice(failures).find((f) => f.path === path);
+      if (failed) this.retries?.failure(path, state, failed.reason);
+      else this.retries?.succeeded(path);
     }
     for (const { path, revision, digest } of this.removals) {
       if (this.over()) return;

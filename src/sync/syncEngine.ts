@@ -1,5 +1,5 @@
 import type { ProjectStore, SyncFile } from '../store/projectStore';
-import { PicturePass, type PictureFailure, type PictureSyncResult } from './syncPictures';
+import { PicturePass, type PictureFailure, type PictureRetries, type PictureSyncResult } from './syncPictures';
 import {
   AuthRequiredError,
   ConflictError,
@@ -58,8 +58,9 @@ export interface TextPass {
    * Runs the picture phase of this pass: null when the text pass did not end well (offline, a
    * sign-in needed, the folder gone, a project.json this device refuses). It never throws: what
    * goes wrong is in its result. `aborted` is asked before each picture; true ends the phase.
+   * `retries` is the session's memory of pictures that failed (review I2).
    */
-  pictures: ((options?: { aborted?: () => boolean }) => Promise<PictureSyncResult>) | null;
+  pictures: ((options?: { aborted?: () => boolean; retries?: PictureRetries }) => Promise<PictureSyncResult>) | null;
 }
 
 /** The remote book is already on this device (under the same project id). */
@@ -151,7 +152,7 @@ export async function syncOnce(
   store: ProjectStore,
   provider: StorageProvider,
   projectId: string,
-  options: { deferPictures?: (pictures: NonNullable<TextPass['pictures']>) => void } = {},
+  options: { deferPictures?: (pictures: NonNullable<TextPass['pictures']>) => void; pictureRetries?: PictureRetries } = {},
 ): Promise<SyncResult> {
   const { result, pictures } = await syncText(store, provider, projectId);
   if (!pictures) return result;
@@ -159,7 +160,7 @@ export async function syncOnce(
     options.deferPictures(pictures);
     return result;
   }
-  const done = await pictures();
+  const done = await pictures({ retries: options.pictureRetries });
   result.pushed += done.pushed;
   result.pulled += done.pulled;
   for (const sentence of done.sentences) if (!result.clashes.includes(sentence)) result.clashes.push(sentence);
@@ -207,7 +208,8 @@ export async function syncText(store: ProjectStore, provider: StorageProvider, p
   const listing = pass.pictureListing;
   const pictures =
     result.outcome === 'ok' && !result.problem && listing
-      ? (options?: { aborted?: () => boolean }) => new PicturePass(store, provider, projectId, ref, listing, options?.aborted).run()
+      ? (options?: { aborted?: () => boolean; retries?: PictureRetries }) =>
+          new PicturePass(store, provider, projectId, ref, listing, options?.aborted, options?.retries ?? null).run()
       : null;
   return { result, pictures };
 }
