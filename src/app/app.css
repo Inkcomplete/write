@@ -885,6 +885,11 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .remote-books .book-name { min-width: 0; }
 .remote-here { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
 .storage-live { font-weight: 600; color: var(--accent-strong); }
+/* S3-compatible storage: the saved keys' line on the card, and the connection form (step 6). */
+.storage-keys-line { font-size: var(--text-sm); color: var(--fg-soft); }
+.s3-dialog { max-width: 480px; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; }
+.field-help { font-size: var(--text-sm); color: var(--fg-soft); }
+.s3-dialog .field-check p { margin-top: 2px; }
 @media (max-width: 760px) {
   .storage { padding: 20px 16px 40px; }
   .storage-options { grid-template-columns: minmax(0, 1fr); }

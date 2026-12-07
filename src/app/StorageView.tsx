@@ -35,6 +35,8 @@ import type { ProviderId } from '../store/projectStore';
 import type { S3BookRef } from '../storage/s3/s3Provider';
 import { AlreadyHereError, linkProject, openRemoteProject, type SyncResult } from '../sync/syncEngine';
 import { requestSync, signIn, useSyncStatus, type SyncProblem } from '../sync/syncScheduler';
+import { useStorageKeys, type StorageKeysView } from '../vault/storageKeys';
+import { S3_FORM_TEXT, S3_GUIDE_URL, storageKeysLine, useS3Access } from './S3Form';
 
 /** What the screen says about each option, besides its name and note. */
 const WORDS: Record<
@@ -177,6 +179,27 @@ function OptionHead({ option, inUse }: { option: { id: string; name: string }; i
   );
 }
 
+/** Said on the S3 card while a book waits offline but the browser is online (ruling F25). */
+export const S3_NOT_ANSWERING_TEXT = 'If you are online, the storage is not answering this browser. Check the bucket’s CORS settings.';
+
+/** The S3 card's own lines: the saved keys' bucket and state, and the setup guide. */
+function S3CardLines({ keys }: { keys: StorageKeysView }) {
+  const line = storageKeysLine(keys);
+  return (
+    <>
+      {line && <p className="storage-keys-line">{line}</p>}
+      <p className="storage-more">
+        <a href={S3_GUIDE_URL} target="_blank" rel="noopener noreferrer">
+          {S3_FORM_TEXT.guide}
+        </a>
+      </p>
+    </>
+  );
+}
+
+/** What the S3 card's button does first: unlock, or connect, or nothing (already unlocked). */
+const s3Want = (keys: StorageKeysView) => (keys.state === 'none' ? 'form' : keys.state === 'locked' ? 'unlock' : undefined);
+
 function FailureNote({ failure, onChooseAnother }: { failure: Failure; onChooseAnother(): void }) {
   return (
     <div className="storage-failure">
@@ -204,6 +227,10 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
   const heading = useFocusOnArrival();
   const sync = useSyncStatus();
   const duplicates = useStorageNotices((s) => s.duplicates);
+  const keys = useStorageKeys();
+  const s3 = useS3Access(heading);
+  /** `Connected to <bucket>.` after the S3 form, said before the link's own words. */
+  const [connected, setConnected] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     const b = await getStore().getBinding(projectId);
@@ -269,6 +296,7 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
     setBusy(`Saving the book to ${WORDS[id].place}…`);
     setFailure(null);
     setDone(null);
+    setConnected(null);
     const stage = { unlinked: false };
     void (async () => {
       try {
@@ -324,6 +352,7 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
     const place = wordsOf(binding.provider).place;
     setFailure(null);
     setDone(null);
+    setConnected(null);
     try {
       await withSyncPaused(projectId, async () => {
         await flushPendingSave();
@@ -387,7 +416,7 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
         </p>
       )}
       <p className="storage-status" role="status" data-testid="storage-status">
-        {busy ?? done?.text ?? ''}
+        {[connected, busy ?? done?.text].filter(Boolean).join(' ')}
       </p>
       {!busy && done?.attention && (
         <p className="storage-more">
@@ -406,17 +435,29 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
                 <section className={`storage-card${inUse ? ' in-use' : ''}`} aria-labelledby={`storage-${option.id}`}>
                   <OptionHead option={option} inUse={inUse} />
                   <p className="storage-note">{option.note}</p>
+                  {option.id === 's3' && <S3CardLines keys={keys} />}
                   {inUse && linked ? (
                     <>
-                      <p className="storage-live">{syncLabel(sync)}</p>
+                      <p className="storage-live">{syncLabel(sync, keys.state)}</p>
                       <p>{words.where(linked.ref)}</p>
                       {sync.state === 'auth' && (
                         <p className="storage-warn">
-                          {SIGN_IN_AGAIN[option.id]}
+                          {option.id === 's3' && keys.state === 'none' ? S3_AUTH_TEXT.again.none : SIGN_IN_AGAIN[option.id]}
                         </p>
                       )}
+                      {option.id === 's3' && sync.state === 'offline' && navigator.onLine && (
+                        <p className="storage-warn">{S3_NOT_ANSWERING_TEXT}</p>
+                      )}
                       <div className="storage-actions">
-                        {sync.state === 'auth' ? (
+                        {sync.state === 'auth' && option.id === 's3' ? (
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            onClick={(e) => void s3.ensure(() => void signInAgain(), e.currentTarget, s3Want(keys))}
+                          >
+                            {keys.state === 'none' ? 'Enter the keys' : 'Unlock'}
+                          </button>
+                        ) : sync.state === 'auth' ? (
                           <button
                             type="button"
                             className="btn-primary"
@@ -455,7 +496,14 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
                           className="btn-primary"
                           disabled={reason !== null || linked !== null || busy !== null}
                           aria-describedby={reason ? reasonId : undefined}
-                          onClick={() => link(option)}
+                          onClick={(e) =>
+                            option.id === 's3'
+                              ? void s3.ensure((note) => {
+                                  link(option);
+                                  setConnected(note);
+                                }, e.currentTarget)
+                              : link(option)
+                          }
                           onPointerEnter={() => preloadSignIn(option.id)}
                           onFocus={() => preloadSignIn(option.id)}
                         >
@@ -489,6 +537,7 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
         <a href={`${import.meta.env.BASE_URL}privacy.html`}>Privacy</a>
         <a href={`${import.meta.env.BASE_URL}manual/`}>Manual</a>
       </p>
+      {s3.dialog}
       {confirmMove && linked && (
         <ConfirmDialog
           title="Choose another folder"
@@ -562,6 +611,9 @@ export function OpenFromStorage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const listHeading = useRef<HTMLHeadingElement>(null);
+  const keys = useStorageKeys();
+  const s3 = useS3Access(heading);
+  const [connected, setConnected] = useState<string | null>(null);
 
   const browse = (option: StorageOption, another = false) => {
     const id = option.id;
@@ -570,6 +622,7 @@ export function OpenFromStorage() {
     const connecting = another ? chooseAnotherFolder(null) : provider.connect();
     setBusy(`Looking in ${WORDS[id].place}…`);
     setFailure(null);
+    setConnected(null);
     setBooks(null);
     setSource(id);
     void (async () => {
@@ -628,6 +681,7 @@ export function OpenFromStorage() {
               <section className="storage-card" aria-labelledby={`storage-${option.id}`}>
                 <OptionHead option={option} inUse={false} />
                 <p className="storage-note">{option.note}</p>
+                {option.id === 's3' && <S3CardLines keys={keys} />}
                 {reason && (
                   <p className="storage-unavailable" id={reasonId}>
                     {reason}
@@ -639,7 +693,14 @@ export function OpenFromStorage() {
                     className="btn-primary"
                     disabled={reason !== null || busy !== null}
                     aria-describedby={reason ? reasonId : undefined}
-                    onClick={() => browse(option)}
+                    onClick={(e) =>
+                      option.id === 's3'
+                        ? void s3.ensure((note) => {
+                            browse(option);
+                            setConnected(note);
+                          }, e.currentTarget)
+                        : browse(option)
+                    }
                     onPointerEnter={() => preloadSignIn(option.id)}
                     onFocus={() => preloadSignIn(option.id)}
                   >
@@ -655,7 +716,7 @@ export function OpenFromStorage() {
         })}
       </ul>
       <p className="storage-status" role="status" data-testid="storage-status">
-        {busy ?? ''}
+        {[connected, busy].filter(Boolean).join(' ')}
       </p>
       {books && source && (
         <section className="remote-books" aria-labelledby="remote-books-title">
@@ -698,6 +759,7 @@ export function OpenFromStorage() {
         <a href={`${import.meta.env.BASE_URL}privacy.html`}>Privacy</a>
         <a href={`${import.meta.env.BASE_URL}manual/`}>Manual</a>
       </p>
+      {s3.dialog}
     </main>
   );
 }

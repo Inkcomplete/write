@@ -44,7 +44,7 @@ import {
   type RemoteFile,
   type StorageProvider,
 } from '../types';
-import { S3Error, createS3Client, type S3Client } from './s3Client';
+import { S3Error, UnreadableListingError, createS3Client, type S3Client } from './s3Client';
 
 /** A book in S3 storage: where it is, besides its folder name (`id`) and title. */
 export interface S3BookRef extends ProjectRef {
@@ -73,6 +73,8 @@ const APP_FOLDER = '.inkcomplete';
 /** How long a marker seen is trusted without asking again. */
 const MARKER_TTL_MS = 60_000;
 const MAX_SUFFIX = 50;
+/** Unreadable listings in a row for one book before it needs the writer's attention (ruling, progress.md). */
+const UNREADABLE_LIMIT = 3;
 
 /** The book is linked to a bucket, address or folder other than the one connected on this device. */
 export class OtherBucketError extends S3Error {
@@ -119,6 +121,8 @@ export class S3Provider implements StorageProvider {
   private readonly markers = new Map<string, number>();
   /** Book id → paths this provider wrote or saw this session. */
   private readonly known = new Map<string, Set<string>>();
+  /** Book id → unreadable listings in a row. */
+  private readonly unreadable = new Map<string, number>();
   private readonly folders: readonly string[];
   private readonly now: () => number;
 
@@ -216,7 +220,7 @@ export class S3Provider implements StorageProvider {
   async list(project: ProjectRef): Promise<RemoteFile[]> {
     return this.run(async (s) => {
       const book = this.bookKey(s, project);
-      const { objects } = await s.client.list(book);
+      const { objects } = await this.listBook(s, project.id, book);
       let marked = false;
       const files: RemoteFile[] = [];
       const listed = new Set<string>();
@@ -295,6 +299,25 @@ export class S3Provider implements StorageProvider {
     });
   }
 
+  /**
+   * A one-off unreadable listing is waited out (OfflineError: the pass tries again); the third in a
+   * row for this book is an S3Error, so the book shows that it needs attention. A listing that
+   * can be read starts the count afresh; no answer at all leaves it as it is.
+   */
+  private async listBook(s: Session, id: string, book: string) {
+    try {
+      const listing = await s.client.list(book);
+      this.unreadable.delete(id);
+      return listing;
+    } catch (e) {
+      if (!(e instanceof UnreadableListingError)) throw e;
+      const count = (this.unreadable.get(id) ?? 0) + 1;
+      this.unreadable.set(id, count);
+      if (count >= UNREADABLE_LIMIT) throw new S3Error(0, 'UnreadableListing');
+      throw e;
+    }
+  }
+
   // ---------- app files ----------
 
   private async readAppFile(name: string): Promise<{ text: string; revision: string } | null> {
@@ -342,6 +365,7 @@ export class S3Provider implements StorageProvider {
       this.current = { key, session: { conn, client, base: conn.prefix ? `${conn.prefix}/` : '' } };
       this.markers.clear();
       this.known.clear();
+      this.unreadable.clear();
     }
     this.current.session.conn = conn; // conditionalDelete may have been found again
     return this.current.session;

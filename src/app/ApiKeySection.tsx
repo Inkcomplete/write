@@ -49,7 +49,7 @@ const OLD_COPIES =
   "Older copies of your key file may remain in your storage's version history and still open with the old passphrase. If someone else may know the old passphrase, make a new API key at Anthropic and replace it here.";
 
 /** The new-passphrase checks shared by saving a key and changing the passphrase; null when fine. */
-function passphraseProblem(first: string, second: string): string | null {
+export function passphraseProblem(first: string, second: string): string | null {
   if (!passphraseLongEnough(first)) return `The passphrase must be at least ${MIN_PASSPHRASE_LENGTH} characters.`;
   if (!samePassphrase(first, second)) return 'The two passphrases do not match.';
   return null;

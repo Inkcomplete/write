@@ -85,6 +85,7 @@ export const S3_TEXT = {
   badBucket: 'The bucket name can only hold lower-case letters, digits, hyphens and dots, 3 to 63 characters.',
   badKey: 'That file name cannot be used in the storage.',
   httpsOnly: 'The address must start with https://.',
+  unreadableListing: 'The storage keeps sending a listing that cannot be read.',
 } as const;
 
 const KEY_CODES = ['InvalidAccessKeyId', 'SignatureDoesNotMatch', 'InvalidToken', 'ExpiredToken'];
@@ -101,6 +102,7 @@ function sentenceFor(status: number, code: string): string {
   if (code === 'InvalidBucketName') return S3_TEXT.badBucket;
   if (code === 'InvalidKey') return S3_TEXT.badKey;
   if (code === 'InsecureAddress') return S3_TEXT.httpsOnly;
+  if (code === 'UnreadableListing') return S3_TEXT.unreadableListing;
   return S3_TEXT.refused;
 }
 
@@ -112,6 +114,17 @@ export class S3Error extends Error {
   ) {
     super(sentenceFor(status, code));
     this.name = 'S3Error';
+  }
+}
+
+/**
+ * A listing page arrived but could not be read whole. Once is waited out like being offline; the
+ * provider turns several in a row for one book into an S3Error (ruling, progress.md).
+ */
+export class UnreadableListingError extends OfflineError {
+  constructor() {
+    super('The storage sent a listing that could not be read.');
+    this.name = 'UnreadableListingError';
   }
 }
 
@@ -389,7 +402,7 @@ export function createS3Client(options: S3ClientOptions): S3Client {
       if (unsafeKey(prefix)) throw new S3Error(0, 'InvalidKey');
       const answer = await send('GET', urlOf('', query));
       const page = parseListingPage(new TextDecoder().decode(answer.body));
-      if (!page) throw new OfflineError('The storage sent a listing that could not be read.');
+      if (!page) throw new UnreadableListingError();
       objects.push(...page.objects);
       folders.push(...page.folders);
       token = page.token;

@@ -103,12 +103,16 @@ describe('getProvider', () => {
     );
   });
 
-  it('lists Google Drive, OneDrive and the folder as the storage options, in that order', () => {
+  it('lists Google Drive, OneDrive, the folder and S3-compatible storage as the storage options, in that order', () => {
     expect(STORAGE_OPTIONS.map((o) => [o.id, o.name])).toEqual([
       ['gdrive', 'Google Drive'],
       ['onedrive', 'OneDrive'],
       ['local', 'A folder on this computer'],
+      ['s3', 'S3-compatible storage'],
     ]);
+    expect(STORAGE_OPTIONS.find((o) => o.id === 's3')!.note).toBe(
+      'Amazon S3, Cloudflare R2, MinIO and others. For people who already have a bucket.',
+    );
     expect(STORAGE_OPTIONS.find((o) => o.id === 'onedrive')!.note).toBe(
       'Inkcomplete can only see its own folder in your OneDrive (Apps / Inkcomplete), not your other files.',
     );
@@ -116,7 +120,7 @@ describe('getProvider', () => {
 
   it('the ownership statement names every storage', () => {
     expect(OWNERSHIP_STATEMENT).toBe(
-      'Your books are stored in your own storage and nowhere else: in your browser on this device, in a folder on your computer, or in your own Google Drive or OneDrive. Inkcomplete has no server, so nobody but you has access to them.',
+      'Your books are stored in your own storage and nowhere else: in your browser on this device, in a folder on your computer, or in your own Google Drive, OneDrive or S3-compatible storage. Inkcomplete has no server, so nobody but you has access to them.',
     );
   });
 

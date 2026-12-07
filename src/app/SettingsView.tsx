@@ -7,6 +7,7 @@ import { DEFAULT_DEEP_MODEL, DEFAULT_FAST_MODEL } from '../assistant/defaults';
 import { useUsage, useUsageCost } from '../assistant/usage';
 import { saveSettings, useSettings, type DeepPartial, type Settings } from '../settings/settings';
 import ApiKeySection from './ApiKeySection';
+import StorageKeysSection from './StorageKeysSection';
 import {
   FOLDER_SETTINGS_TEXT,
   REFUSED_TEXT,
@@ -359,6 +360,7 @@ export default function SettingsView({ projectId }: { projectId: string | null }
       <SettingsSyncNote projectId={projectId} />
       {projectId && <AuthorField projectId={projectId} onError={setError} />}
       <ApiKeySection />
+      <StorageKeysSection />
       <section className="storage-card" aria-labelledby="assistant-title">
         <h2 id="assistant-title">Assistant</h2>
         <Switch

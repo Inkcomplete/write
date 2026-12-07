@@ -251,6 +251,41 @@ describe('S3Provider', () => {
       }
     });
 
+    it('an unreadable listing is waited out once or twice; the third in a row for a book needs attention (ruling)', async () => {
+      const { fake, make, project } = await connected();
+      let broken = true;
+      const provider = make({
+        fetch: async (input, init) => {
+          const answer = await fake.fetch(input, init);
+          if (!broken || !String(input).includes('list-type=2')) return answer;
+          return new Response('<?xml version="1.0"?><ListBucketResult><KeyCount>5</KeyCount>', { status: 200 });
+        },
+      });
+      const other = { ...project, id: 'another-book' };
+      await expect(provider.list(project)).rejects.toBeInstanceOf(OfflineError);
+      await expect(provider.list(project)).rejects.toBeInstanceOf(OfflineError);
+      // Another book's count is its own.
+      await expect(provider.list(other)).rejects.toBeInstanceOf(OfflineError);
+      const third = await provider.list(project).catch((e: unknown) => e);
+      expect(third).toBeInstanceOf(S3Error);
+      expect((third as S3Error).message).toBe('The storage keeps sending a listing that cannot be read.');
+      expect((third as S3Error).code).toBe('UnreadableListing');
+      // It stays so until a listing can be read again, which starts the count afresh.
+      await expect(provider.list(project)).rejects.toBeInstanceOf(S3Error);
+      broken = false;
+      await expect(provider.list(project)).resolves.toEqual([]);
+      broken = true;
+      await expect(provider.list(project)).rejects.toBeInstanceOf(OfflineError);
+      // Offline (no answer at all) neither counts nor resets.
+      broken = false;
+      fake.setOffline(true);
+      await expect(provider.list(project)).rejects.toBeInstanceOf(OfflineError);
+      fake.setOffline(false);
+      broken = true;
+      await expect(provider.list(project)).rejects.toBeInstanceOf(OfflineError);
+      await expect(provider.list(project)).rejects.toBeInstanceOf(S3Error);
+    });
+
     it('keys that need encoding: a folder in the bucket with spaces, a plus and non-ASCII letters', async () => {
       const prefix = 'My books+ é/2026 drafts';
       const { fake, provider, project } = await connected({ pageSize: 2 }, { prefix });

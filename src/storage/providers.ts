@@ -21,7 +21,7 @@ import { getS3Connection, getStorageKeys, subscribeStorageKeys } from '../vault/
 
 /** Shown on the storage screen and on the privacy page, word for word. */
 export const OWNERSHIP_STATEMENT =
-  'Your books are stored in your own storage and nowhere else: in your browser on this device, in a folder on your computer, or in your own Google Drive or OneDrive. Inkcomplete has no server, so nobody but you has access to them.';
+  'Your books are stored in your own storage and nowhere else: in your browser on this device, in a folder on your computer, or in your own Google Drive, OneDrive or S3-compatible storage. Inkcomplete has no server, so nobody but you has access to them.';
 
 export interface StorageOption {
   id: ProviderId;
@@ -43,6 +43,11 @@ export const STORAGE_OPTIONS: StorageOption[] = [
     note: 'Inkcomplete can only see its own folder in your OneDrive (Apps / Inkcomplete), not your other files.',
   },
   { id: 'local', name: 'A folder on this computer', note: 'Chrome and Edge on a computer only.' },
+  {
+    id: 's3',
+    name: 'S3-compatible storage',
+    note: 'Amazon S3, Cloudflare R2, MinIO and others. For people who already have a bucket.',
+  },
 ];
 
 export function storageName(id: ProviderId): string {
