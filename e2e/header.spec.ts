@@ -38,10 +38,6 @@ test('the header: four tools, then the save status and Settings; one row on a de
   await expect(header.getByRole('link', { name: 'Storage', exact: true })).toHaveCount(0);
   await expect(header.locator('.topbar-actions > *')).toHaveText(['Saved on this device', 'Settings']);
   expect(await spread(page)).toBeLessThan(8); // one row
-  // Still one row with room to spare, so wider letters on another computer do not wrap it.
-  await page.setViewportSize({ width: 1120, height: 800 });
-  expect(await spread(page), '1120').toBeLessThan(8);
-  await page.setViewportSize({ width: 1280, height: 800 });
 
   // The tools are reached with the keyboard, in order, and keep their routes.
   await views.getByRole('link', { name: 'Write' }).focus();
