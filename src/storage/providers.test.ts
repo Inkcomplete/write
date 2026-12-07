@@ -25,6 +25,7 @@ import {
   UnknownStorageError,
 } from './providers';
 import { S3Provider } from './s3/s3Provider';
+import { resetStorageKeysForTests } from '../vault/storageKeys';
 import { S3Error } from './s3/s3Client';
 import type { ProviderId } from '../store/db';
 import { DriveError, GDriveProvider } from './gdriveProvider';
@@ -92,6 +93,17 @@ describe('getProvider', () => {
     expect(getProvider('s3', 'book-a')).toBe(a);
     setProviders(null);
     expect(getProvider('s3')).not.toBe(a);
+  });
+
+  it('setProviders(null) also stops the old S3 provider following the keys (review M4b-2)', async () => {
+    const refresh = vi.spyOn(S3Provider.prototype, 'refresh').mockResolvedValue(undefined);
+    getProvider('s3');
+    await resetStorageKeysForTests();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    setProviders(null);
+    await resetStorageKeysForTests();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    refresh.mockRestore();
   });
 
   it('a storage this version does not know is refused by name, never as another storage (F12)', () => {

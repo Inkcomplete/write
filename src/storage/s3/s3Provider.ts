@@ -44,7 +44,7 @@ import {
   type RemoteFile,
   type StorageProvider,
 } from '../types';
-import { S3Error, UnreadableListingError, createS3Client, type S3Client } from './s3Client';
+import { S3Error, UnreadableListingError, createS3Client, normaliseEndpoint, type S3Client } from './s3Client';
 
 /** A book in S3 storage: where it is, besides its folder name (`id`) and title. */
 export interface S3BookRef extends ProjectRef {
@@ -382,7 +382,9 @@ export class S3Provider implements StorageProvider {
   /** `<folder>/<id>/` of a book in the connected bucket; OtherBucketError for a book kept elsewhere. */
   private bookKey(s: Session, project: ProjectRef): string {
     const ref = project as Partial<S3BookRef>;
-    const differs = (field: 'bucket' | 'endpoint' | 'prefix') => ref[field] !== undefined && ref[field] !== s.conn[field];
+    // Addresses are compared in their one normal form, so `https://S3.Example.com/` is `https://s3.example.com` (review M4a-5).
+    const same = (field: 'bucket' | 'endpoint' | 'prefix', a: string, b: string) => (field === 'endpoint' ? sameEndpoint(a, b) : a === b);
+    const differs = (field: 'bucket' | 'endpoint' | 'prefix') => ref[field] !== undefined && !same(field, ref[field], s.conn[field]);
     if (differs('bucket') || differs('endpoint') || differs('prefix')) throw new OtherBucketError(ref.bucket ?? s.conn.bucket);
     if (!this.validId(project.id)) this.gone(project);
     return `${s.base}${project.id}/`;
@@ -418,4 +420,16 @@ export class S3Provider implements StorageProvider {
   private checkPath(path: string): void {
     if (!this.isBookPath(path)) throw new Error(`Invalid path: ${JSON.stringify(path)}`);
   }
+}
+
+function normalOrAsIs(endpoint: string): string {
+  try {
+    return normaliseEndpoint(endpoint);
+  } catch {
+    return endpoint; // not an address the client would use: compared as written
+  }
+}
+
+function sameEndpoint(a: string, b: string): boolean {
+  return normalOrAsIs(a) === normalOrAsIs(b);
 }

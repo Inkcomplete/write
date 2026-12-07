@@ -146,8 +146,15 @@ describe('checkS3Fields', () => {
   });
 
   it('refuses a path, a query, a fragment or a user name in the address', () => {
-    for (const endpoint of ['https://s3.example.test/my-book-bucket', 'https://s3.example.test/?x=1', 'https://s3.example.test/#a', 'https://me@s3.example.test']) {
-      expect(problem({ endpoint })).toBe('Enter only the address, without the bucket name.');
+    expect(problem({ endpoint: 'https://s3.example.test/my-book-bucket' })).toBe('Enter only the address, without the bucket name.');
+    for (const endpoint of ['https://s3.example.test/?x=1', 'https://s3.example.test?', 'https://s3.example.test/#a', 'https://me@s3.example.test', 'https://s3.example.com%2f@evil.com', 'https://@s3.example.test']) {
+      expect(problem({ endpoint }), endpoint).toBe('That address is not a storage address. It should look like https://s3.example.com.');
+    }
+  });
+
+  it('saves the address in its one normal form, the form the provider compares (review M4a-5)', () => {
+    for (const endpoint of ['https://S3.Example.test/', 'https://s3.example.test:443', 'https://s3.example.test.']) {
+      expect(checkS3Fields({ ...base, endpoint }), endpoint).toMatchObject({ config: { endpoint: 'https://s3.example.test' } });
     }
   });
 

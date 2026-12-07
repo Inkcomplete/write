@@ -13,7 +13,7 @@ import { useId, useRef, useState, type RefObject } from 'react';
 import Modal from './Modal';
 import { SecretField } from './UnlockDialog';
 import { passphraseProblem } from './ApiKeySection';
-import { S3_TEXT, createS3Client, explainConnectFailure, probeRefusal, type S3Config } from '../storage/s3/s3Client';
+import { S3_TEXT, createS3Client, explainConnectFailure, normaliseEndpoint, probeRefusal, type S3Config } from '../storage/s3/s3Client';
 import {
   NoStorageKeysError,
   StorageKeysChangedError,
@@ -110,8 +110,15 @@ export function checkS3Fields(
   }
   const local = url.protocol === 'http:' && LOOPBACK.includes(url.hostname);
   if ((url.protocol !== 'https:' && !local) || !/^https?:\/\//i.test(endpoint)) return { problem: S3_TEXT.httpsOnly, field: 'endpoint' };
-  if (url.username || url.password || url.pathname.replace(/\/+$/, '') !== '' || url.search || url.hash || endpoint.includes('?') || endpoint.includes('#')) {
-    return { problem: S3_FORM_TEXT.endpointPath, field: 'endpoint' };
+  // The client refuses these too, with the same sentence (review M-P1-c); a path is most often the
+  // bucket name typed into the address, so it gets its own sentence here.
+  const bare = /[@?#\\]/.test(endpoint) || url.username || url.password || url.search || url.hash;
+  if (!bare && url.pathname.replace(/\/+$/, '') !== '') return { problem: S3_FORM_TEXT.endpointPath, field: 'endpoint' };
+  let normal: string;
+  try {
+    normal = normaliseEndpoint(endpoint);
+  } catch {
+    return { problem: S3_TEXT.badAddress, field: 'endpoint' };
   }
   if (!/^[a-z0-9-]{1,64}$/.test(region)) return { problem: S3_FORM_TEXT.badRegion, field: 'region' };
   if (!BUCKET_RE.test(bucket)) return { problem: S3_TEXT.badBucket, field: 'bucket' };
@@ -122,7 +129,7 @@ export function checkS3Fields(
   if (/\s/.test(accessKeyId) || /\s/.test(secretAccessKey)) return { problem: S3_FORM_TEXT.spaceInKeys, field: 'accessKeyId' };
   return {
     config: {
-      endpoint: `${url.protocol}//${url.host}`,
+      endpoint: normal,
       region,
       bucket,
       prefix: folder,
@@ -150,7 +157,7 @@ export async function connectS3(
   if (refused) return { refused };
   if (opts.stillWanted && !opts.stillWanted()) return { refused: '' };
   opts.onChecked?.();
-  const connection: S3Connection = { ...config, conditionalDelete: result.conditionalDelete };
+  const connection: S3Connection = { ...config, endpoint: normaliseEndpoint(config.endpoint), conditionalDelete: result.conditionalDelete };
   await saveStorageKeys(connection, keys, passphrase);
   return { connection };
 }

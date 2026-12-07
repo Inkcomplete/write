@@ -372,6 +372,14 @@ describe('S3Provider', () => {
     expect(fake.requests.length).toBe(before);
   });
 
+  it('the same address written another way is the same storage (review M4a-5)', async () => {
+    const { provider, project } = await connected();
+    const host = new URL(FAKE_S3_ENDPOINT).host;
+    for (const endpoint of [`https://${host.toUpperCase()}/`, `https://${host}:443`, `https://${host}.`]) {
+      await expect(provider.list({ ...project, endpoint } as typeof project), endpoint).resolves.toBeDefined();
+    }
+  });
+
   it('refuses paths outside the book format with a plain error and no request', async () => {
     const { fake, provider, project } = await connected();
     const before = fake.requests.length;

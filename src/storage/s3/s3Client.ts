@@ -86,6 +86,7 @@ export const S3_TEXT = {
   badKey: 'That file name cannot be used in the storage.',
   httpsOnly: 'The address must start with https://.',
   unreadableListing: 'The storage keeps sending a listing that cannot be read.',
+  badAddress: 'That address is not a storage address. It should look like https://s3.example.com.',
 } as const;
 
 const KEY_CODES = ['InvalidAccessKeyId', 'SignatureDoesNotMatch', 'InvalidToken', 'ExpiredToken'];
@@ -103,6 +104,7 @@ function sentenceFor(status: number, code: string): string {
   if (code === 'InvalidKey') return S3_TEXT.badKey;
   if (code === 'InsecureAddress') return S3_TEXT.httpsOnly;
   if (code === 'UnreadableListing') return S3_TEXT.unreadableListing;
+  if (code === 'BadAddress') return S3_TEXT.badAddress;
   return S3_TEXT.refused;
 }
 
@@ -250,16 +252,53 @@ export function parseListingPage(xml: string): {
   return { objects, folders, token };
 }
 
+/**
+ * The one form of a storage address, used wherever it is saved or compared (review M4a-5): the
+ * scheme and the host only, the host in lower case without a trailing dot, the port only when it
+ * is not the default. An address with a user name, a path, a query or a fragment is refused
+ * (S3Error 'BadAddress'): `https://s3.example.com%2f@evil.com` reads as one host but is another.
+ * Plain http is refused (S3Error 'InsecureAddress') except for this computer (review M3-b).
+ */
+export function normaliseEndpoint(typed: string): string {
+  const text = typed.trim();
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new S3Error(0, 'BadAddress');
+  }
+  const authority = text.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+  if (
+    (url.protocol !== 'https:' && url.protocol !== 'http:') ||
+    !/^https?:\/\//i.test(text) ||
+    url.hostname === '' ||
+    /[@?#\\]/.test(authority) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    (url.pathname !== '/' && url.pathname !== '')
+  ) {
+    throw new S3Error(0, 'BadAddress');
+  }
+  if (url.protocol === 'http:' && !LOOPBACK.includes(url.hostname)) throw new S3Error(0, 'InsecureAddress');
+  const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  if (host === '') throw new S3Error(0, 'BadAddress');
+  return `${url.protocol}//${host}${url.port ? `:${url.port}` : ''}`;
+}
+
+/** An IP address has no sub-domains, so a bucket can only be reached by path there (review M-P1-d). */
+function isIpHost(hostname: string): boolean {
+  return hostname.startsWith('[') || /^\d+\.\d+\.\d+\.\d+$/.test(hostname);
+}
+
 export function createS3Client(options: S3ClientOptions): S3Client {
   const { config } = options;
-  const endpoint = new URL(config.endpoint);
-  if ((endpoint.protocol !== 'https:' && endpoint.protocol !== 'http:') || endpoint.pathname.replace(/\/+$/, '') !== '' || endpoint.search) {
-    throw new TypeError('The S3 endpoint must be an address without a path.');
-  }
-  // Checked here too, not only by the form: nothing is ever sent elsewhere or in clear (review M3-a, M3-b).
-  if (endpoint.protocol === 'http:' && !LOOPBACK.includes(endpoint.hostname)) throw new S3Error(0, 'InsecureAddress');
+  // Checked here too, not only by the form: nothing is ever sent elsewhere or in clear (review M3-a, M3-b, M-P1-c).
+  const endpoint = new URL(normaliseEndpoint(config.endpoint));
   if (!BUCKET_RE.test(config.bucket)) throw new S3Error(0, 'InvalidBucketName');
-  const expectedHost = config.pathStyle ? endpoint.host : `${config.bucket}.${endpoint.host}`;
+  const pathStyle = config.pathStyle || isIpHost(endpoint.hostname);
+  const expectedHost = pathStyle ? endpoint.host : `${config.bucket}.${endpoint.host}`;
   const fetchImpl = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const sleep = options.sleep ?? defaultSleep;
@@ -269,7 +308,7 @@ export function createS3Client(options: S3ClientOptions): S3Client {
   function urlOf(key: string, query: [string, string][] = []): URL {
     if (unsafeKey(key)) throw new S3Error(0, 'InvalidKey');
     const path = key === '' ? '' : `/${uriEncode(key, true)}`;
-    const base = config.pathStyle
+    const base = pathStyle
       ? `${endpoint.protocol}//${endpoint.host}/${uriEncode(config.bucket, false)}${path}`
       : `${endpoint.protocol}//${config.bucket}.${endpoint.host}${path || '/'}`;
     const search = query.map(([n, v]) => `${uriEncode(n, false)}=${uriEncode(v, false)}`).join('&');
@@ -469,9 +508,9 @@ export function createS3Client(options: S3ClientOptions): S3Client {
       if (etag.startsWith('W/')) result.conditionalPut = false; // a weak ETag cannot guard a write
       if (!(await refusedWith412(() => put(key, body, { ifNoneMatch: true })))) result.conditionalPut = false;
       try {
-        const again = await put(key, body, { ifMatch: etag });
-        if (again.etag !== etag) result.etagStable = false;
-        etag = again.etag;
+        // A new ETag for the same bytes is fine (Amazon gives one per upload to objects encrypted
+        // with SSE-KMS); only one object whose mark differs between answers is unsteady (review M-P1-a).
+        etag = (await put(key, body, { ifMatch: etag })).etag;
       } catch (e) {
         if (!(e instanceof ConflictError) && !(e instanceof S3Error && (e.status === 400 || e.status === 501))) throw e;
         result.conditionalPut = false; // the right ETag was refused

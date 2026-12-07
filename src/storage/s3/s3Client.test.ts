@@ -5,6 +5,7 @@ import {
   bareEtag,
   createS3Client,
   explainConnectFailure,
+  normaliseEndpoint,
   parseListingPage,
   probeRefusal,
   type S3ClientOptions,
@@ -313,8 +314,57 @@ describe('addresses', () => {
     expect(fake.requests[0].status).toBe(200);
   });
 
-  it('an endpoint with a path is refused', () => {
-    expect(() => createS3Client({ config: { ...CONFIG, endpoint: `${FAKE_S3_ENDPOINT}/bucket` }, keys: async () => null })).toThrow(TypeError);
+  it('an endpoint with a path, a user name, a query or a fragment is refused with a sentence, and nothing is sent (review M-P1-c)', async () => {
+    for (const endpoint of [
+      `${FAKE_S3_ENDPOINT}/bucket`,
+      'https://s3.example.com%2f@evil.com',
+      'https://user:pass@s3.example.com',
+      'https://@s3.example.com',
+      'https://s3.example.com?x=1',
+      'https://s3.example.com?',
+      'https://s3.example.com#top',
+      'https://s3.example.com/#',
+      'not an address',
+    ]) {
+      const fake = createFakeS3();
+      let thrown: unknown;
+      try {
+        const client = createS3Client({ config: { ...CONFIG, endpoint }, keys: async () => FAKE_S3_KEYS, fetch: fake.fetch });
+        await client.list('');
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown, endpoint).toBeInstanceOf(S3Error);
+      expect((thrown as S3Error).message, endpoint).toBe('That address is not a storage address. It should look like https://s3.example.com.');
+      expect(fake.requests, endpoint).toHaveLength(0);
+    }
+  });
+
+  it('an IP address as the endpoint uses path style, even when virtual-hosted style was asked for (review M-P1-d)', async () => {
+    for (const endpoint of ['http://127.0.0.1:9000', 'http://127.1:9000', 'http://[::1]:9000']) {
+      const fake = createFakeS3({ endpoint });
+      const client = createS3Client({ config: { ...CONFIG, endpoint, pathStyle: false }, keys: async () => FAKE_S3_KEYS, fetch: fake.fetch });
+      await client.put('k.md', 'x', { ifNoneMatch: true });
+      expect(new URL(fake.requests[0]!.url).pathname, endpoint).toBe(`/${FAKE_S3_BUCKET}/k.md`);
+      expect(fake.requests[0]!.status, endpoint).toBe(200);
+    }
+  });
+});
+
+describe('normaliseEndpoint (review M4a-5)', () => {
+  it('one form for one address: lower-case host, no default port, no trailing slash or dot', () => {
+    for (const typed of ['https://s3.example.com', 'https://S3.Example.com/', 'https://s3.example.com:443', 'https://s3.example.com./', ' https://s3.example.com ', 'HTTPS://s3.example.COM:443/']) {
+      expect(normaliseEndpoint(typed), typed).toBe('https://s3.example.com');
+    }
+    expect(normaliseEndpoint('https://s3.example.com:9000/')).toBe('https://s3.example.com:9000');
+    expect(normaliseEndpoint('http://LOCALHOST:9000')).toBe('http://localhost:9000');
+    expect(normaliseEndpoint('http://127.1:9000')).toBe('http://127.0.0.1:9000');
+  });
+
+  it('refuses what is not a storage address', () => {
+    for (const typed of ['https://s3.example.com/bucket', 'https://a@s3.example.com', 'https://s3.example.com?x', 'https://s3.example.com#x', 'ftp://s3.example.com', '', 'https://']) {
+      expect(() => normaliseEndpoint(typed), typed).toThrow(S3Error);
+    }
   });
 });
 
@@ -488,6 +538,31 @@ describe('probe', () => {
     });
     expect(steps).toEqual(['list', 'PUT create', 'PUT create', 'PUT if-match 200', 'PUT if-match 412', 'HEAD', 'GET', 'list', 'DELETE 412', 'DELETE 204']);
     expect(fake.requests[2].status).toBe(412);
+  });
+
+  it('a new ETag for each upload of the same bytes is accepted, as long as one object’s ETag agrees everywhere (review M-P1-a)', async () => {
+    const { fake, client } = setup({ etagPerUpload: true });
+    expect(await client.probe()).toEqual({ conditionalPut: true, conditionalDelete: true, etagReadable: true, etagStable: true });
+    expect(fake.objects.size).toBe(0);
+  });
+
+  it('one object whose ETag differs between the PUT answer, HEAD and GET is refused as unsteady', async () => {
+    const fake = createFakeS3();
+    const client = createS3Client({
+      config: CONFIG,
+      keys: async () => FAKE_S3_KEYS,
+      sleep: async () => undefined,
+      fetch: async (input, init) => {
+        const answer = await fake.fetch(input, init);
+        if ((init?.method ?? 'GET') !== 'GET' || String(input).includes('list-type') || answer.status !== 200) return answer;
+        const headers = new Headers(answer.headers);
+        headers.set('etag', '"a-different-mark"');
+        return new Response(await answer.arrayBuffer(), { status: 200, headers });
+      },
+    });
+    const result = await client.probe();
+    expect(result.etagStable).toBe(false);
+    expect(probeRefusal(result)).toBe(S3_TEXT.etagUnsteady);
   });
 
   it('no conditional PUT: conditionalPut false, and nothing left behind', async () => {

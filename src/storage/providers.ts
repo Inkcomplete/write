@@ -303,11 +303,14 @@ export function isKnownProvider(id: string): id is ProviderId {
   return PROVIDER_IDS.includes(id);
 }
 
+/** Ends the S3 provider's following of the keys, when setProviders drops it (review M4b-2). */
+let stopS3Follow: (() => void) | null = null;
+
 /** One S3 provider for the device's one connection (G7), its keys read from this device's record. */
 function makeS3(): S3Provider {
   const provider = new S3Provider({ connection: getS3Connection, keys: getStorageKeys });
   // Locked, unlocked, removed or replaced, here or in another tab: isConnected() follows.
-  subscribeStorageKeys(() => void provider.refresh().catch(() => undefined));
+  stopS3Follow = subscribeStorageKeys(() => void provider.refresh().catch(() => undefined));
   return provider;
 }
 
@@ -345,6 +348,8 @@ export function setProviders(map: Partial<Record<ProviderId, StorageProvider>> |
   drive = null;
   microsoftAuth = null;
   onedrive = null;
+  stopS3Follow?.();
+  stopS3Follow = null;
   s3 = null;
   folders.clear();
 }

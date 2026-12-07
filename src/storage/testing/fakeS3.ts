@@ -68,6 +68,8 @@ export interface FakeS3Options {
   now?: () => Date;
   /** ETags as `W/"…"`. */
   weakEtags?: boolean;
+  /** A new ETag for every upload, even of the same bytes (as Amazon may give objects encrypted with SSE-KMS). */
+  etagPerUpload?: boolean;
   cors?: 'ok' | 'none' | 'no-expose-etag';
 }
 
@@ -144,6 +146,7 @@ export function createFakeS3(opts: FakeS3Options = {}): FakeS3 {
   const after: FakeS3Failure[] = [];
   const objects = new Map<string, FakeS3Object>();
   const requests: FakeS3Request[] = [];
+  let uploads = 0;
 
   async function etagOf(data: string | Uint8Array): Promise<string> {
     const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
@@ -301,7 +304,7 @@ export function createFakeS3(opts: FakeS3Options = {}): FakeS3 {
           if (ifMatch !== null && !current) return reply(404, 'NoSuchKey');
           if (ifMatch !== null && current && ifMatch !== current.etag) return reply(412, 'PreconditionFailed');
         }
-        const etag = await etagOf(body);
+        const etag = opts.etagPerUpload ? await etagOf(`${uploads++}:${await etagOf(body)}`) : await etagOf(body);
         objects.set(key, { body, etag, modified: now().toISOString() });
         return new Response(null, { status: 200, headers: { etag } });
       }
