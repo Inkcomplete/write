@@ -854,6 +854,20 @@ describe('undo and redo touch only the notes they change (6a re-review)', () => 
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
+  it('an undo touching an edited note keeps it where it is: a place found again elsewhere is not taken (the overlap check)', () => {
+    const m = mount(COPIES, [noteOn('n1', COPIES, 'the black water', 1)]);
+    insert(m.editor, 1, 'Dawn. ');
+    close(m.editor);
+    insert(m.editor, posOf(m.editor, 'Later the black water') + 10, 'cold ');
+    close(m.editor);
+    insert(m.editor, posOf(m.editor, 'Later the cold black water') + 26, 'y');
+    close(m.editor);
+    undo(m.editor.state, m.editor.view.dispatch);
+    expect(shown(m.editor, 'n1')).toBe('the cold black water');
+    expect(noteMarkRanges(m.editor.state).get('n1')!.from).toBe(posOf(m.editor, 'Later the cold black water') + 6);
+    expect(pendingAnchorChanges(m.editor.state).map((c) => c.anchor.quote)).toEqual(['the cold black water']);
+  });
+
   it('an unrelated undo leaves a lost note lost: never put on the other copy (C2, E2)', () => {
     const m = mount(COPIES, [noteOn('n1', COPIES, 'the black water', 1)]);
     const at = posOf(m.editor, 'Later the black water') + 6;

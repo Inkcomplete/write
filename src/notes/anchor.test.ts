@@ -612,6 +612,17 @@ describe('properties', () => {
     expect(del(tag, '“You don’t know what you mean?” she said.', 'You don’t know what you mean')).toBeNull();
   });
 
+  it('words at the very start of the text, deleted, are never placed on the next line (6a re-review 2, O1)', () => {
+    const text = '“Mara don’t want the light at all,” she said.\n“Tom can’t want the water at all,” she said.\nRain.';
+    const quote = '“Mara don’t want the light at all';
+    const a = makeAnchor(text, 0, quote.length);
+    expect(a.start).toBe(0);
+    expect(a.prefix).toBe('');
+    expect(findAnchor(text, a)).toMatchObject({ from: 0, to: quote.length, exact: true });
+    const after = text.slice(text.indexOf('\n') + 1);
+    expect(findAnchor(after, a)).toBeNull();
+  });
+
   it('a deleted word is never found again in another letter case without context on either side (6a review R13)', () => {
     const text = 'Hope was all he had.\nHe did not hope for much.';
     const anchor = makeAnchor(text, 0, 4);

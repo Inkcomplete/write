@@ -309,15 +309,15 @@ function byContext(n: Normalised, a: TextAnchor): Placement {
   };
 
   // (b) Where the place may start: after the prefix where it holds words; else, for an empty prefix,
-  // at the edge of the text (a quote that started the text) or at a paragraph start, under the
-  // strict test. A prefix of punctuation alone gives no place (6a re-review N2).
+  // at a paragraph start (the start of the text included), always under the strict test (6a
+  // re-review 2, O1). A prefix of punctuation alone gives no place (6a re-review N2).
   const paraStart = (i: number) => i === 0 || text[i - 1] === '\n';
   const paraEnd = (i: number) => i === text.length || text[i] === '\n';
   let starts: Edge[];
   if (before > 0) starts = occurrences(text, prefix).map((i) => ({ at: i + prefix.length, strict: false }));
   else if (!prefix) {
     starts = [];
-    for (let i = 0; i <= text.length; i++) if (paraStart(i)) starts.push({ at: i, strict: !(i === 0 && a.start === 0) });
+    for (let i = 0; i <= text.length; i++) if (paraStart(i)) starts.push({ at: i, strict: true });
   } else return null;
   let ends: Edge[];
   if (after > 0) ends = occurrences(text, suffix).map((i) => ({ at: i, strict: false }));
