@@ -1,6 +1,7 @@
 // The shared screens in a screenplay (binder, Make a Scene, Plotris, scene card, conflict screen).
 // Set SHOTS_DIR to save screenshots of them.
 import { expect, test as base, type Page } from '@playwright/test';
+import { openStorage } from './helpers/book';
 import { FakeGoogle } from './helpers/fakeGoogle';
 
 const test = base.extend<{ google: FakeGoogle }>({
@@ -88,7 +89,7 @@ test('a conflict on a screenplay scene: plain monospace text; Keep both leaves t
   await newScreenplay(a.page);
   await addScript(a.page, 'INT. DOCK - NIGHT', 'The boats came in.');
   await a.page.waitForTimeout(900);
-  await a.page.getByRole('link', { name: 'Storage' }).click();
+  await openStorage(a.page);
   await a.page.getByRole('button', { name: 'Use Google Drive' }).click();
   await expect(a.page.getByTestId('storage-status')).toHaveText('This book is now saved to Google Drive.');
   await a.page.goBack();

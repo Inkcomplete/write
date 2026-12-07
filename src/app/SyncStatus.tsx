@@ -43,7 +43,13 @@ export default function SyncStatus({ projectId }: { projectId: string }) {
   useEffect(() => {
     if (status.state !== 'auth') setSignInFailed(null);
   }, [status.state]);
-  if (saveFailed) return <span className="topbar-status">Not saved</span>;
+  // A quiet status is a link to the book's storage screen (step 6b); one the writer can act on is a button.
+  const quiet = (text: string) => (
+    <a href={storageHref(projectId)} className="topbar-status">
+      {text}
+    </a>
+  );
+  if (saveFailed) return quiet('Not saved');
   if (status.state === 'auth' && status.provider === 's3') return <S3KeysNeeded projectId={projectId} status={status} />;
   if (status.state === 'auth') {
     const provider = status.provider ?? 'gdrive';
@@ -80,7 +86,7 @@ export default function SyncStatus({ projectId }: { projectId: string }) {
       </button>
     );
   }
-  return <span className="topbar-status">{syncLabel(status)}</span>;
+  return quiet(syncLabel(status));
 }
 
 /** S3 keys locked or not saved here: nothing to sign in to; the storage screen unlocks or takes them. */

@@ -112,7 +112,8 @@ describe('book storage screen', () => {
     ).toBeVisible();
     expect(within(card('A folder on this computer')).getByText('Chrome and Edge on a computer only.')).toBeVisible();
     expect(within(card('This device only')).getByText('In use')).toBeVisible();
-    expect((await topBar()).getByRole('link', { name: 'Storage' })).toHaveAttribute('href', `#/p/${pid}/storage`);
+    // The header's save status leads here (step 6b).
+    expect(await (await topBar()).findByRole('link', { name: 'Saved on this device' })).toHaveAttribute('href', `#/p/${pid}/storage`);
   });
 
   it('linking a book to Drive connects, uploads it and shows "Saved to Google Drive"', async () => {

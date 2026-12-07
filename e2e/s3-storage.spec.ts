@@ -7,6 +7,7 @@
 // other than the app and the fake storage is recorded as stray and fails the test. (Task 9a adds
 // the real HTTP server, CORS preflights included, and the secret-leak search.)
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { openStorage } from './helpers/book';
 import { createFakeS3, FAKE_S3_BUCKET, FAKE_S3_ENDPOINT, FAKE_S3_KEYS, FAKE_S3_REGION, type FakeS3, type FakeS3Options } from '../src/storage/testing/fakeS3';
 
 const APP_ORIGIN = 'http://localhost:4173';
@@ -127,7 +128,7 @@ async function connect(page: Page, opts: { passphrase?: string } = {}) {
 
 /** From the book: Storage → Use S3 storage → the form → linked, then back to the book. */
 async function linkToS3(page: Page) {
-  await page.getByRole('link', { name: 'Storage' }).click();
+  await openStorage(page);
   await page.getByRole('button', { name: 'Use S3 storage' }).click();
   await connect(page);
   await expect(page.getByTestId('storage-status')).toHaveText(`Connected to ${FAKE_S3_BUCKET}. This book is now saved to S3 storage.`, {
@@ -213,7 +214,7 @@ test('a storage that cannot refuse a changed save is not connected, and nothing 
   const storage = new Storage(browser, { conditionalPut: false });
   const { page } = await storage.device();
   await newBookWithScene(page, 'Weir', 'One', 'Text.');
-  await page.getByRole('link', { name: 'Storage' }).click();
+  await openStorage(page);
   await page.getByRole('button', { name: 'Use S3 storage' }).click();
   const dialog = await connect(page);
   await expect(dialog.getByRole('alert')).toHaveText(

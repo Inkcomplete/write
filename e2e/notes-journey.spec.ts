@@ -7,6 +7,7 @@
 // caused by a focus event, as in sync.spec.ts.
 import { readFile } from 'node:fs/promises';
 import { expect, test as base, type Page } from '@playwright/test';
+import { openStorage } from './helpers/book';
 import { FakeClaude, TEST_KEY } from './helpers/fakeClaude';
 import { FakeGoogle } from './helpers/fakeGoogle';
 
@@ -123,7 +124,7 @@ test('a zip carries the notes: export, open the zip as a new book, the note, its
 
 /** From the book: Storage → Use Google Drive, then back to the book. */
 async function linkToDrive(page: Page) {
-  await page.getByRole('link', { name: 'Storage' }).click();
+  await openStorage(page);
   await page.getByRole('button', { name: 'Use Google Drive' }).click();
   await expect(page.getByTestId('storage-status')).toHaveText('This book is now saved to Google Drive.');
   await page.goBack();

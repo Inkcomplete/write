@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { DndContext, PointerSensor, pointerWithin, useSensor, useSensors } from '@dnd-kit/core';
 import type { DragEndEvent } from '@dnd-kit/core';
 import BibleSection from './BibleSection';
@@ -33,6 +33,7 @@ export default function Binder({
   labels = [],
   pages,
   focusRow = null,
+  bookFiles = null,
 }: {
   projectId: string;
   binder: BinderNode[];
@@ -47,6 +48,8 @@ export default function Binder({
   pages?: number | null;
   /** A row to scroll to and focus once it is shown (`?row=`, a chapter or section note's Go to). */
   focusRow?: string | null;
+  /** Export and Import for the Write view, shown under Sideworld (step 6b). */
+  bookFiles?: ReactNode;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
@@ -353,6 +356,7 @@ export default function Binder({
         <BinderList nodes={binder} parentId={null} ctx={ctx} />
       </DndContext>
       <BibleSection projectId={projectId} entries={bible} openBibleId={openBibleId} onAdded={onBibleAdded} />
+      {bookFiles && <div className="binder-files">{bookFiles}</div>}
       <p className="binder-total">{pages === undefined ? formatWords(total) : pages === null ? '' : formatPages(pages)}</p>
       {labelTarget && (
         <LabelDialogs
