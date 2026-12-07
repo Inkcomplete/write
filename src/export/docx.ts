@@ -25,7 +25,7 @@
 // zip times and part order, and no dates in the document properties.
 import { strToU8, zipSync } from 'fflate';
 import type { Block, Inline } from './manuscript';
-import { picturePath } from '../project/paths';
+import { pictureExtOf, picturePath } from '../project/paths';
 
 /** A picture's bytes as stored (JPEG or PNG) and its size in pixels. */
 export interface DocxPicture {
@@ -134,7 +134,7 @@ function mediaOf(blocks: readonly Block[], opts: DocxOptions): Media {
   }
   const rel: Media['rel'] = new Map();
   [...used].forEach(([path, picture], i) => {
-    const ext = path.endsWith('.png') ? 'png' : 'jpg';
+    const ext = pictureExtOf(path) ?? 'jpg';
     rel.set(path, { rId: `rId${4 + i}`, part: `word/media/image${i + 1}.${ext}`, ext, picture });
   });
   return { rel };

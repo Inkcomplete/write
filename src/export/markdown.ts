@@ -31,7 +31,7 @@
 import { strToU8, zipSync } from 'fflate';
 import { escapeInline } from '../editor/markdown';
 import { parsePictureLine, type PictureLine } from '../project/pictures';
-import { picturePath } from '../project/paths';
+import { MARKDOWN_ZIP_TEXT, picturePath } from '../project/paths';
 import { zipTime } from './docx';
 import type { Block } from './manuscript';
 
@@ -165,7 +165,7 @@ export function buildMarkdown(blocks: readonly Block[], scenes: readonly { meta:
  */
 export function buildMarkdownZip(markdown: string, pictures: readonly { path: string; bytes: Uint8Array }[]): Uint8Array {
   const mtime = zipTime();
-  const entries: Record<string, [Uint8Array, { mtime: Date; level?: 0 }]> = { 'book.md': [strToU8(markdown), { mtime }] };
+  const entries: Record<string, [Uint8Array, { mtime: Date; level?: 0 }]> = { [MARKDOWN_ZIP_TEXT]: [strToU8(markdown), { mtime }] };
   for (const { path, bytes } of [...pictures].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
     entries[path] = [bytes, { mtime, level: 0 }];
   }

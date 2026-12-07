@@ -124,6 +124,9 @@ export function inNoteFolder(path: string): boolean {
   return path.startsWith(`${NOTE_FOLDER}/`);
 }
 
+/** The text file inside a Markdown export's zip (a book with pictures, G8): `book.md` beside images/. */
+export const MARKDOWN_ZIP_TEXT = 'book.md';
+
 /** Where a picture lives. */
 export function picturePath(id: string, ext: PictureExt): string {
   return `${PICTURE_FOLDER}/${id}.${ext}`;
