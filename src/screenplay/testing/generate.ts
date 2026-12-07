@@ -48,3 +48,25 @@ export function generate(r: () => number): string {
   }
   return s;
 }
+
+/**
+ * A text like `generate`'s with a few very long lines in it: thousands of spaces, tabs or letters
+ * around a Fountain line's marks, where a regular expression that backtracks would take seconds
+ * (review 2-3 M1, M7). Kept apart from `generate` so the seeds of the other property tests still
+ * make the texts they always made.
+ */
+export function generateLong(r: () => number): string {
+  const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!;
+  const RUNS = [' ', '\t', ' \t', 'a', 'A', '*', '_', '[', '/'];
+  let s = '';
+  for (let i = 1 + Math.floor(r() * 6); i > 0; i--) {
+    let line = pick(LINES);
+    if (r() < 0.6) {
+      const run = pick(RUNS).repeat(1000 + Math.floor(r() * 9000));
+      const at = Math.floor(r() * (line.length + 1));
+      line = line.slice(0, at) + run + line.slice(at);
+    }
+    s += line + pick(ENDINGS);
+  }
+  return s;
+}

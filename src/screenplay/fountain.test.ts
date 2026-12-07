@@ -75,7 +75,7 @@ import {
   type Script,
   type ScriptLine,
 } from './fountain';
-import { generate, rng } from './testing/generate';
+import { generate, generateLong, rng } from './testing/generate';
 import { retype } from './lineTypes';
 import { printedRuns } from './layout';
 
@@ -423,6 +423,21 @@ describe('round trip property', () => {
       s.lines.forEach((l, i) => (joined += l.source! + s.gaps[i + 1]!));
       expect(joined).toBe(text);
       if (serialiseFountain(s) !== text) expect(JSON.stringify(serialiseFountain(s))).toBe(JSON.stringify(text));
+    }
+  });
+
+  it('holds for 150 texts with very long lines, each read, written and printed quickly (review 2-3 M7)', () => {
+    const r = rng(20261207);
+    for (let n = 0; n < 150; n++) {
+      const text = generateLong(r);
+      const t0 = performance.now();
+      const s = parseFountain(text);
+      expect(serialiseFountain(s) === text).toBe(true);
+      s.lines.forEach((l) => {
+        plainText(l);
+        printedRuns(l);
+      });
+      expect(performance.now() - t0).toBeLessThan(500);
     }
   });
 
