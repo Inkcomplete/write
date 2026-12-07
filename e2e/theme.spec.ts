@@ -4,7 +4,8 @@ import { expect, test } from '@playwright/test';
 
 const bg = (page: import('@playwright/test').Page) => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim());
 
-test.use({ colorScheme: 'dark' });
+// No service worker: the app's scripts must come from the network, where the test can hold them back.
+test.use({ colorScheme: 'dark', serviceWorkers: 'block' });
 
 test('a dark device shows the dark theme until Light is chosen; the choice holds from the first paint after a reload', async ({ page }) => {
   await page.goto('./');
@@ -15,14 +16,15 @@ test('a dark device shows the dark theme until Light is chosen; the choice holds
   await group.getByRole('radio', { name: 'Light' }).check();
   expect(await bg(page)).toBe('#f4f6f5');
 
-  // Before any of the app's script runs, the page is already light.
-  const seen: string[] = [];
-  await page.exposeFunction('reportTheme', (v: string) => seen.push(v));
-  await page.addInitScript(() => {
-    document.addEventListener('DOMContentLoaded', () => (window as unknown as { reportTheme(v: string): void }).reportTheme(document.documentElement.dataset.theme ?? 'none'), { once: true });
-  });
+  // Before any of the app's script runs, the page is already light: with the app's scripts kept
+  // from loading, only the page's own inline script can have set it (final review M2).
+  await page.route(/\/assets\/.*\.js$/, (route) => route.abort());
   await page.goto('./');
-  expect(seen[0]).toBe('light');
+  expect(await page.evaluate(() => document.documentElement.dataset.theme ?? 'none')).toBe('light');
+  expect(await bg(page)).toBe('#f4f6f5');
+  await page.unroute(/\/assets\/.*\.js$/);
+  await page.goto('./');
+  await expect(page.getByRole('link', { name: 'Settings' })).toBeVisible();
   expect(await bg(page)).toBe('#f4f6f5');
 
   // Back to the device's own setting.
