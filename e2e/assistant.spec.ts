@@ -376,6 +376,8 @@ test('a scene with a picture: every request carries `[picture: <description>]` a
   await dialog.getByLabel('Caption (optional)').fill('At dawn, by J. Fenn');
   await dialog.getByRole('button', { name: 'Insert' }).click();
   await expect(dialog).toBeHidden();
+  // Focus goes back to the text a moment after the dialog closes: a key pressed before that is lost (final review M1).
+  await expect(page.getByLabel('Scene text')).toBeFocused();
   await page.keyboard.type('Joss watched it go over the far bank and out of sight');
   await expect.poll(() => claude.of('stream').length, { timeout: 10_000 }).toBeGreaterThan(0); // the continuation
   await expect.poll(() => claude.of('fix').length, { timeout: 10_000 }).toBeGreaterThan(0);
