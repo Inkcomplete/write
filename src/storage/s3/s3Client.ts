@@ -1,0 +1,411 @@
+// A small client for S3-compatible storage: HEAD, GET, conditional PUT and DELETE, ListObjectsV2,
+// and the probe that finds out at Connect whether the storage refuses a save when the file has
+// changed. Every request is signed (sigv4.ts) with keys asked for per request and never kept.
+//
+// Rules (pre-flight rulings F3, F6, F16-F21, F44):
+// - every PUT carries `If-None-Match: *` or `If-Match`; there is no unconditional PUT here;
+// - every request: `cache: 'no-store'`, `credentials: 'omit'`, `redirect: 'manual'`,
+//   `referrerPolicy: 'no-referrer'`, a 30 s timeout; it goes only to the endpoint entered (or the
+//   bucket's name in front of it, for virtual-hosted addresses);
+// - an ETag is stored bare (one pair of surrounding quotes removed; a weak `W/…` ETag is kept
+//   whole) and sent back quoted;
+// - 5xx (not 501) and 429 are retried three times with backoff, then OfflineError. A conditional
+//   PUT that did land the first time answers 412 on a retry: that is a ConflictError on purpose,
+//   and the sync engine's lost-answer path takes it from there. No retry on other 4xx;
+// - a listing follows every continuation token; a page that fails fails the whole listing;
+// - errors carry no body, URL, header, key id or signature: S3Error has a plain sentence, the
+//   status and the storage's error code only. Nothing is logged here.
+import { signRequest, uriEncode } from './sigv4';
+import { AuthRequiredError, ConflictError, OfflineError } from '../types';
+import type { S3Connection, StorageKeys } from '../../vault/storageKeys';
+
+export type S3Config = Omit<S3Connection, 'conditionalDelete'>;
+
+export interface S3Object {
+  key: string;
+  /** Bare: without the surrounding quotes. */
+  etag: string;
+  /** ISO 8601 */
+  modified: string;
+}
+
+export interface ProbeResult {
+  /** The storage refused a create over an existing file, and a replace with a wrong ETag, and took one with the right ETag. */
+  conditionalPut: boolean;
+  /** The storage refused a delete with a wrong ETag. */
+  conditionalDelete: boolean;
+  /** The browser could read the ETag header (the bucket's CORS rule exposes it). */
+  etagReadable: boolean;
+  /** The same bytes gave the same ETag twice, and HEAD, GET and the listing gave the ETag the PUT did. */
+  etagStable: boolean;
+}
+
+export interface S3Client {
+  head(key: string): Promise<{ etag: string; modified: string } | null>;
+  get(key: string): Promise<{ text: string; etag: string } | null>;
+  /** ConflictError on 412, on 409, and on a missing key with `ifMatch` (nothing is created). */
+  put(key: string, text: string, cond: { ifNoneMatch: true } | { ifMatch: string }): Promise<{ etag: string }>;
+  /** A missing key counts as deleted; ConflictError on 412. */
+  del(key: string, ifMatch: string): Promise<void>;
+  list(prefix: string, delimiter?: '/'): Promise<{ objects: S3Object[]; folders: string[] }>;
+  probe(): Promise<ProbeResult>;
+}
+
+export interface S3ClientOptions {
+  config: S3Config;
+  /** The keys, asked for on each request; null (locked or none) is AuthRequiredError. */
+  keys(): Promise<StorageKeys | null>;
+  fetch?: typeof fetch;
+  timeoutMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => Date;
+}
+
+// ---- what the writer is told ----
+
+export const S3_TEXT = {
+  keysRefused: 'The storage refused these keys.',
+  clock: 'This device’s clock is wrong, so the storage refused the request. Set the clock and try again.',
+  denied:
+    'The storage did not allow this. The access key may not have permission to list, read, write or delete in this bucket. See the setup guide.',
+  noBucket: 'The storage has no bucket with that name.',
+  elsewhere: 'The storage says this bucket is somewhere else. Check the endpoint and the region.',
+  etagHidden:
+    'The storage answered, but the browser may not read the ETag header. Add ETag to the exposed headers in the bucket’s CORS settings. See the setup guide.',
+  refused: 'The storage refused the request. Try again later.',
+  notAnswering:
+    'The storage did not answer the browser. The address may be wrong, or the bucket’s CORS settings do not allow this site. See the setup guide.',
+  offline: 'You seem to be offline. Try again when you are back online.',
+  noConditionalPut:
+    'This storage cannot refuse a save when the file has changed on another device, so Inkcomplete cannot keep your text safe there. It was not connected.',
+} as const;
+
+const KEY_CODES = ['InvalidAccessKeyId', 'SignatureDoesNotMatch', 'InvalidToken', 'ExpiredToken'];
+const ELSEWHERE_CODES = ['Redirect', 'PermanentRedirect', 'TemporaryRedirect', 'AuthorizationHeaderMalformed', 'IllegalLocationConstraintException'];
+
+function sentenceFor(status: number, code: string): string {
+  if (code === 'RequestTimeTooSkewed') return S3_TEXT.clock;
+  if (KEY_CODES.includes(code) || (status === 401 && !code)) return S3_TEXT.keysRefused;
+  if (code === 'AccessDenied' || (status === 403 && !code)) return S3_TEXT.denied;
+  if (code === 'NoSuchBucket') return S3_TEXT.noBucket;
+  if (ELSEWHERE_CODES.includes(code) || (status >= 300 && status < 400)) return S3_TEXT.elsewhere;
+  if (code === 'EtagHidden') return S3_TEXT.etagHidden;
+  return S3_TEXT.refused;
+}
+
+/** The storage refused a request. Carries only the status and the storage's error code. */
+export class S3Error extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(sentenceFor(status, code));
+    this.name = 'S3Error';
+  }
+}
+
+/** What Connect tells the writer when connecting failed; `online` is navigator.onLine. */
+export function explainConnectFailure(error: unknown, online: boolean): string {
+  if (error instanceof S3Error) return error.message;
+  if (error instanceof OfflineError) return online ? S3_TEXT.notAnswering : S3_TEXT.offline;
+  return S3_TEXT.refused;
+}
+
+/** Why a probe result means the storage is not connected, or null when it may be. */
+export function probeRefusal(result: ProbeResult): string | null {
+  if (!result.etagReadable) return S3_TEXT.etagHidden;
+  if (!result.conditionalPut) return S3_TEXT.noConditionalPut;
+  return null;
+}
+
+// ---- the client ----
+
+const DEFAULT_TIMEOUT_MS = 30_000;
+const RETRIES = 3;
+const utf8 = new TextEncoder();
+const NO_BODY = [101, 103, 204, 205, 304];
+
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** One pair of surrounding quotes removed; a weak ETag is kept whole. */
+export function bareEtag(raw: string): string {
+  const t = raw.trim();
+  return t.length >= 2 && t.startsWith('"') && t.endsWith('"') ? t.slice(1, -1) : t;
+}
+
+const quoted = (etag: string) => (etag.startsWith('W/') ? etag : `"${etag}"`);
+
+/** The `<Code>` of an S3 XML error, when it is a plain word. */
+function codeOf(text: string): string {
+  const m = /<Code>\s*([A-Za-z0-9.]{1,64})\s*<\/Code>/.exec(text);
+  return m ? m[1] : '';
+}
+
+const isoOf = (httpDate: string | null) => {
+  const t = httpDate ? Date.parse(httpDate) : NaN;
+  return Number.isNaN(t) ? '' : new Date(t).toISOString();
+};
+
+interface Answer {
+  status: number;
+  headers: Headers;
+  body: Uint8Array;
+}
+
+export function createS3Client(options: S3ClientOptions): S3Client {
+  const { config } = options;
+  const endpoint = new URL(config.endpoint);
+  if ((endpoint.protocol !== 'https:' && endpoint.protocol !== 'http:') || endpoint.pathname.replace(/\/+$/, '') !== '' || endpoint.search) {
+    throw new TypeError('The S3 endpoint must be an address without a path.');
+  }
+  const fetchImpl = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const sleep = options.sleep ?? defaultSleep;
+  const now = options.now ?? (() => new Date());
+
+  /** The URL of `key` ('' for the bucket), with `query` pairs encoded the way the signature does. */
+  function urlOf(key: string, query: [string, string][] = []): URL {
+    const path = key === '' ? '' : `/${uriEncode(key, true)}`;
+    const base = config.pathStyle
+      ? `${endpoint.protocol}//${endpoint.host}/${uriEncode(config.bucket, false)}${path}`
+      : `${endpoint.protocol}//${config.bucket}.${endpoint.host}${path || '/'}`;
+    const search = query.map(([n, v]) => `${uriEncode(n, false)}=${uriEncode(v, false)}`).join('&');
+    return new URL(search ? `${base}?${search}` : base);
+  }
+
+  async function once(method: string, url: URL, headers: Record<string, string>, body: Uint8Array): Promise<Answer> {
+    const keys = await options.keys();
+    if (!keys) throw new AuthRequiredError('The storage keys are locked or not saved on this device.');
+    const signed = await signRequest({ method, url, headers, body, region: config.region, ...keys, now: now() });
+    delete signed.host; // the browser sets it from the URL, to the same value
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new OfflineError('The storage did not answer in time.'));
+      }, timeoutMs);
+    });
+    const request = (async (): Promise<Answer> => {
+      const response = await fetchImpl(url.href, {
+        method,
+        headers: signed,
+        body: method === 'PUT' ? (body as Uint8Array<ArrayBuffer>) : undefined,
+        cache: 'no-store',
+        credentials: 'omit',
+        redirect: 'manual',
+        referrerPolicy: 'no-referrer',
+        mode: 'cors',
+        signal: controller.signal,
+      });
+      // A redirect seen with redirect: 'manual' is opaque (status 0): the address is not the bucket's.
+      if (response.type === 'opaqueredirect') return { status: 301, headers: new Headers(), body: new Uint8Array() };
+      const buffer = NO_BODY.includes(response.status) || method === 'HEAD' ? new ArrayBuffer(0) : await response.arrayBuffer();
+      return { status: response.status, headers: response.headers, body: new Uint8Array(buffer) };
+    })();
+    request.catch(() => undefined); // its rejection after a timeout is expected
+    try {
+      return await Promise.race([request, timedOut]);
+    } catch (error) {
+      if (error instanceof OfflineError || error instanceof AuthRequiredError) throw error;
+      // fetch failing: offline, the address not answering, or a CORS refusal (the browser
+      // reports them alike), or the body cut off on the way.
+      throw new OfflineError('The storage could not be reached.');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** A request, retried on 5xx (not 501) and 429; answers with a status in `allow` or 2xx are returned. */
+  async function send(
+    method: string,
+    url: URL,
+    opts: { headers?: Record<string, string>; body?: Uint8Array; allow?: number[] } = {},
+  ): Promise<Answer> {
+    for (let attempt = 0; ; attempt++) {
+      const answer = await once(method, url, opts.headers ?? {}, opts.body ?? new Uint8Array());
+      const { status } = answer;
+      if ((status >= 200 && status < 300) || opts.allow?.includes(status)) return answer;
+      const code = codeOf(new TextDecoder().decode(answer.body));
+      const retryable = status === 429 || (status >= 500 && status !== 501);
+      if (!retryable) {
+        if (status === 412 || status === 409) throw new ConflictError(`The storage refused the change (${status}).`);
+        throw new S3Error(status, code);
+      }
+      if (attempt >= RETRIES) throw new OfflineError('The storage is not answering right now.');
+      await sleep(500 * 2 ** attempt + Math.floor(Math.random() * 250));
+    }
+  }
+
+  function etagFrom(answer: Answer): string {
+    const raw = answer.headers.get('etag');
+    if (!raw) throw new S3Error(answer.status, 'EtagHidden');
+    return bareEtag(raw);
+  }
+
+  async function head(key: string) {
+    const answer = await send('HEAD', urlOf(key), { allow: [404] });
+    if (answer.status === 404) return null;
+    return { etag: etagFrom(answer), modified: isoOf(answer.headers.get('last-modified')) };
+  }
+
+  async function get(key: string) {
+    const answer = await send('GET', urlOf(key), { allow: [404] });
+    if (answer.status === 404) {
+      const code = codeOf(new TextDecoder().decode(answer.body));
+      if (code === 'NoSuchBucket') throw new S3Error(404, code);
+      return null;
+    }
+    const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(answer.body);
+    return { text, etag: etagFrom(answer) };
+  }
+
+  async function put(key: string, text: string, cond: { ifNoneMatch: true } | { ifMatch: string }) {
+    const headers: Record<string, string> = { 'content-type': 'text/plain; charset=utf-8' };
+    if ('ifMatch' in cond) headers['if-match'] = quoted(cond.ifMatch);
+    else headers['if-none-match'] = '*';
+    const answer = await send('PUT', urlOf(key), { headers, body: utf8.encode(text), allow: [404] });
+    if (answer.status === 404) {
+      const code = codeOf(new TextDecoder().decode(answer.body));
+      // The file is gone: a replace of a missing file is a conflict, and nothing was created.
+      if ('ifMatch' in cond && code !== 'NoSuchBucket') throw new ConflictError('The file is no longer there.');
+      throw new S3Error(404, code);
+    }
+    return { etag: etagFrom(answer) };
+  }
+
+  async function del(key: string, ifMatch: string) {
+    const answer = await send('DELETE', urlOf(key), { headers: { 'if-match': quoted(ifMatch) }, allow: [404] });
+    if (answer.status === 404 && codeOf(new TextDecoder().decode(answer.body)) === 'NoSuchBucket') {
+      throw new S3Error(404, 'NoSuchBucket');
+    }
+  }
+
+  function textOf(parent: Element, name: string): string | null {
+    for (const child of Array.from(parent.children)) if (child.localName === name) return child.textContent ?? '';
+    return null;
+  }
+
+  async function list(prefix: string, delimiter?: '/') {
+    const objects: S3Object[] = [];
+    const folders: string[] = [];
+    let token: string | null = null;
+    do {
+      const query: [string, string][] = [
+        ['list-type', '2'],
+        ['prefix', prefix],
+        ['max-keys', '1000'],
+        ['encoding-type', 'url'],
+      ];
+      if (delimiter) query.push(['delimiter', delimiter]);
+      if (token !== null) query.push(['continuation-token', token]);
+      const answer = await send('GET', urlOf('', query));
+      const doc = new DOMParser().parseFromString(new TextDecoder().decode(answer.body), 'application/xml');
+      const root = doc.documentElement;
+      if (!root || root.localName !== 'ListBucketResult') throw new OfflineError('The storage sent a listing that could not be read.');
+      const encoded = textOf(root, 'EncodingType') === 'url';
+      const name = (s: string) => (encoded ? decodeURIComponent(s.replace(/\+/g, ' ')) : s);
+      for (const el of Array.from(root.children)) {
+        if (el.localName === 'Contents') {
+          objects.push({
+            key: name(textOf(el, 'Key') ?? ''),
+            etag: bareEtag(textOf(el, 'ETag') ?? ''),
+            modified: isoOf(textOf(el, 'LastModified')),
+          });
+        } else if (el.localName === 'CommonPrefixes') {
+          folders.push(name(textOf(el, 'Prefix') ?? ''));
+        }
+      }
+      const truncated = textOf(root, 'IsTruncated') === 'true';
+      token = truncated ? textOf(root, 'NextContinuationToken') : null;
+      if (truncated && !token) throw new OfflineError('The storage sent a listing that could not be read.');
+    } while (token !== null);
+    return { objects, folders };
+  }
+
+  /**
+   * Deletes the probe's own file (a random name nobody else writes), for cleaning up only: with
+   * its current ETag, or without a condition when the browser may not read the ETag.
+   */
+  async function removeProbe(key: string): Promise<void> {
+    let found: { etag: string } | null;
+    try {
+      found = await head(key);
+    } catch (e) {
+      if (!(e instanceof S3Error && e.code === 'EtagHidden')) throw e;
+      await send('DELETE', urlOf(key), { allow: [404] });
+      return;
+    }
+    if (found) await send('DELETE', urlOf(key), { headers: { 'if-match': quoted(found.etag) }, allow: [404, 412] });
+  }
+
+  /**
+   * Finds out what the storage honours, on a file of its own under `<folder>/.inkcomplete/`:
+   * list (1 key) → create → read the ETag → create again (412 expected) → replace with the same
+   * bytes and the right ETag (200 and the same ETag expected) → replace with a wrong ETag (412)
+   * → HEAD, GET and the listing agree → delete with a wrong ETag (412: conditional delete) →
+   * delete. Leaves nothing behind, also when a step fails (best effort). Failures to reach the
+   * storage at all are thrown (S3Error, OfflineError, AuthRequiredError).
+   */
+  async function probe(): Promise<ProbeResult> {
+    const folder = config.prefix ? `${config.prefix}/` : '';
+    const random = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
+    const key = `${folder}.inkcomplete/probe-${random}`;
+    const body = `Inkcomplete checks this storage. This file can be deleted. ${random}`;
+    const result: ProbeResult = { conditionalPut: true, conditionalDelete: false, etagReadable: true, etagStable: true };
+    let made = false;
+    let gone = false;
+    const refusedWith412 = async (run: () => Promise<unknown>): Promise<boolean> => {
+      try {
+        await run();
+        return false;
+      } catch (e) {
+        if (e instanceof ConflictError) return true;
+        if (e instanceof S3Error && (e.status === 400 || e.status === 501)) return false; // header not supported
+        throw e;
+      }
+    };
+    try {
+      await list(folder, '/');
+      let etag: string;
+      try {
+        made = true; // from here a file may exist, even if the answer is lost
+        etag = (await put(key, body, { ifNoneMatch: true })).etag;
+      } catch (e) {
+        if (e instanceof S3Error && e.code === 'EtagHidden') return { ...result, etagReadable: false, conditionalPut: false, etagStable: false };
+        if (e instanceof S3Error && (e.status === 400 || e.status === 501)) {
+          made = false;
+          return { ...result, conditionalPut: false, etagStable: false };
+        }
+        throw e;
+      }
+      if (etag.startsWith('W/')) result.conditionalPut = false; // a weak ETag cannot guard a write
+      if (!(await refusedWith412(() => put(key, body, { ifNoneMatch: true })))) result.conditionalPut = false;
+      try {
+        const again = await put(key, body, { ifMatch: etag });
+        if (again.etag !== etag) result.etagStable = false;
+        etag = again.etag;
+      } catch (e) {
+        if (!(e instanceof ConflictError) && !(e instanceof S3Error && (e.status === 400 || e.status === 501))) throw e;
+        result.conditionalPut = false; // the right ETag was refused
+      }
+      if (!(await refusedWith412(() => put(key, body, { ifMatch: `${etag}-not-this` })))) result.conditionalPut = false;
+      // Without conditions the last put may have replaced it: read the ETag the storage has now.
+      const [headed, got, listed] = [await head(key), await get(key), await list(key)];
+      const listedEtag = listed.objects.find((o) => o.key === key)?.etag;
+      if (headed?.etag !== etag || got?.etag !== etag || listedEtag !== etag) result.etagStable = false;
+      etag = headed?.etag ?? etag;
+      if (await refusedWith412(() => del(key, `${etag}-not-this`))) result.conditionalDelete = true;
+      else gone = (await head(key)) === null;
+      if (!gone) {
+        await del(key, etag);
+        gone = true;
+      }
+      return result;
+    } finally {
+      if (made && !gone) await removeProbe(key).catch(() => undefined);
+    }
+  }
+
+  return { head, get, put, del, list, probe };
+}
