@@ -1,6 +1,23 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 
-const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+/** Where focus starts when the dialog opens: its first form control (links are not chosen first). */
+const CONTROLS = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+/** Everything Tab can reach in the dialog: links, summaries and editable areas too (final review I2). */
+const FOCUSABLE = [
+  'a[href]',
+  'area[href]',
+  'button:not(:disabled)',
+  'input:not(:disabled):not([type="hidden"])',
+  'select:not(:disabled)',
+  'textarea:not(:disabled)',
+  'summary',
+  'iframe',
+  '[contenteditable]:not([contenteditable="false"])',
+  '[tabindex]',
+]
+  .map((s) => `${s}:not([tabindex="-1"])`)
+  .join(', ');
 
 /**
  * An in-page modal dialog: focus starts on the first control (or `initialFocus`) and stays inside;
@@ -25,7 +42,7 @@ export default function Modal({
   useEffect(() => {
     const box = ref.current;
     if (!box || box.contains(document.activeElement)) return;
-    ((initialFocus && box.querySelector<HTMLElement>(initialFocus)) || box.querySelector<HTMLElement>(FOCUSABLE))?.focus();
+    ((initialFocus && box.querySelector<HTMLElement>(initialFocus)) || box.querySelector<HTMLElement>(CONTROLS) || box.querySelector<HTMLElement>(FOCUSABLE))?.focus();
   }, []); // only when the dialog opens
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {

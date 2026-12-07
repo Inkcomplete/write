@@ -103,7 +103,11 @@ test('a card is edited in place, by keyboard too, and kept', async ({ page }) =>
   // The Write page's Scene card shows the same card, still editable.
   await page.reload();
   await page.getByRole('button', { name: 'Mist on the river', exact: true }).click();
-  await card.getByRole('link', { name: 'Open in Write' }).click();
+  // "Open in Write" is reached by keyboard: Shift+Tab from Close (final review I2).
+  await card.getByRole('button', { name: 'Close' }).focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(card.getByRole('link', { name: 'Open in Write' })).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(page.getByLabel('Synopsis')).toHaveValue('The ford is lost in fog.');
 });
 
