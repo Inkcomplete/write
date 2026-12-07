@@ -145,10 +145,14 @@ test('notes on a Plotris cell and a plot line: counted, the cell text untouched,
 test('a note on a Make a Scene card shows on the card, after a reload; at 390 px nothing scrolls sideways', async ({ page }) => {
   await book(page);
   await page.getByRole('link', { name: /corkboard/i }).click();
-  await page.getByRole('button', { name: 'Add a note on “Night ferry”' }).click();
-  await addInDialog(page, 'On scene 1.1 Night ferry', 'Darker, and colder.');
-  await expect(page.getByRole('button', { name: 'Add a note on “Night ferry”' })).toBeFocused();
   const card = page.locator('.cork-card', { hasText: 'Night ferry' });
+  // The card's buttons stay on one line at 1280 px (ruling 2).
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const tops = await card.locator('.cork-card-actions > button').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+  expect(new Set(tops).size).toBe(1);
+  await card.getByRole('button', { name: 'Add a note' }).click();
+  await addInDialog(page, 'On scene 1.1 Night ferry', 'Darker, and colder.');
+  await expect(card.getByRole('button', { name: 'Add a note' })).toBeFocused();
   await expect(card.locator('.postit-count > [aria-hidden="true"]')).toHaveText('1');
   await expect(card.getByRole('link', { name: 'Darker, and colder.' })).toBeVisible();
   await page.reload();

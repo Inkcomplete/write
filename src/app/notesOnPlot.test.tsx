@@ -256,7 +256,11 @@ describe('Make a Scene: notes on a card', () => {
     const c = card('Low water');
     expect(c.querySelector('.postit-count')).toBeNull();
     expect(c.querySelector('.cork-postits')).toBeNull();
-    expect(within(c).getByRole('button', { name: 'Add a note on “Low water”' })).toBeVisible();
+    // An icon-sized button, so the card's buttons stay on one line (ruling 2).
+    const add = within(c).getByRole('button', { name: 'Add a note' });
+    expect(add).toBeVisible();
+    expect(add).toHaveClass('cork-note-add');
+    expect(add.textContent).toBe('+');
   });
 
   it('shows the two newest open notes on the scene, 60 characters each, in their colours, then and <n> more', async () => {
@@ -282,11 +286,11 @@ describe('Make a Scene: notes on a card', () => {
     expect(screen.queryByText('Not the card’s')).toBeNull();
   });
 
-  it('Add a note… on a card writes one whole-scene note; focus goes back to the button', async () => {
+  it('Add a note on a card writes one whole-scene note; focus goes back to the button', async () => {
     await openCork();
     const user = userEvent.setup();
     const before = await others();
-    await user.click(within(card('Mud')).getByRole('button', { name: 'Add a note on “Mud”' }));
+    await user.click(within(card('Mud')).getByRole('button', { name: 'Add a note' }));
     const dialog = await screen.findByRole('dialog', { name: 'Add a note' });
     expect(dialog).toHaveTextContent('On scene 1.2 Mud');
     await user.type(within(dialog).getByLabelText('Note'), 'Cut?');
@@ -294,7 +298,7 @@ describe('Make a Scene: notes on a card', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(await events()).toEqual([expect.objectContaining({ target: { kind: 'scene', id: mud }, on: '1.2 Mud', text: 'Cut?' })]);
     expect(await others()).toEqual(before);
-    await waitFor(() => expect(within(card('Mud')).getByRole('button', { name: 'Add a note on “Mud”' })).toHaveFocus());
+    await waitFor(() => expect(within(card('Mud')).getByRole('button', { name: 'Add a note' })).toHaveFocus());
     expect(within(card('Mud')).getByRole('link', { name: 'Cut?' })).toBeVisible();
   });
 
@@ -307,6 +311,6 @@ describe('Make a Scene: notes on a card', () => {
     const c = title.closest('li') as HTMLElement;
     expect(await within(c).findByRole('link', { name: 'Wetter.' })).toBeVisible();
     expect(c.querySelector('.postit-count')).toHaveTextContent('1');
-    expect(within(c).getByRole('button', { name: 'Add a note on “INT. DOCK - NIGHT”' })).toBeVisible();
+    expect(within(c).getByRole('button', { name: 'Add a note' })).toBeVisible();
   });
 });

@@ -132,8 +132,9 @@ export default function CorkCard({
           Move…
         </button>
         {onAddNote && (
-          <button type="button" data-card-note={scene.id} aria-label={`Add a note on “${name}”`} onClick={onAddNote}>
-            Add a note…
+          // Icon-sized, so the card's buttons stay on one line (ruling 2).
+          <button type="button" className="cork-note-add" data-card-note={scene.id} aria-label="Add a note" title="Add a note" onClick={onAddNote}>
+            +
           </button>
         )}
       </div>
