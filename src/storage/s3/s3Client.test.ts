@@ -629,6 +629,32 @@ describe('probe', () => {
     }
   });
 
+  it('a file already at the probe name is not its own: it is left as it was (review M3-c)', async () => {
+    const { fake, client } = setup();
+    vi.spyOn(crypto, 'getRandomValues').mockImplementation((a) => a); // all zeros: a known probe name
+    await client.put('inkcomplete/.inkcomplete/probe-0000000000000000', 'Not the probe’s.', { ifNoneMatch: true });
+    const before = [...fake.objects.entries()];
+    await expect(client.probe()).rejects.toBeInstanceOf(ConflictError);
+    expect([...fake.objects.entries()]).toEqual(before);
+    vi.restoreAllMocks();
+  });
+
+  it('the create landed but its answer was lost, then refused on retry: the probe file is still removed', async () => {
+    const { fake } = setup();
+    let n = 0;
+    const probing = createS3Client({
+      config: CONFIG,
+      keys: async () => FAKE_S3_KEYS,
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (++n === 2) fake.failAfterNext({ status: 503, code: 'SlowDown' });
+        return fake.fetch(input, init);
+      }) as typeof fetch,
+      sleep: async () => {},
+    });
+    await expect(probing.probe()).rejects.toBeInstanceOf(ConflictError);
+    expect(fake.objects.size).toBe(0);
+  });
+
   it('a lost answer to the create: the file is still removed', async () => {
     const { fake, client } = setup();
     fake.failAfterNext('network');

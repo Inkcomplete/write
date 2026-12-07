@@ -455,16 +455,15 @@ export function createS3Client(options: S3ClientOptions): S3Client {
    * Deletes the probe's own file (a random name nobody else writes), for cleaning up only: with
    * its current ETag, or without a condition when the browser may not read the ETag.
    */
-  async function removeProbe(key: string): Promise<void> {
-    let found: { etag: string } | null;
-    try {
-      found = await head(key);
-    } catch (e) {
-      if (!(e instanceof S3Error && e.code === 'EtagHidden')) throw e;
-      await send('DELETE', urlOf(key), { allow: [404] });
-      return;
-    }
-    if (found) await send('DELETE', urlOf(key), { headers: { 'if-match': quoted(found.etag) }, allow: [404, 412] });
+  /**
+   * Deletes the probe file, but only if it holds the probe's own text: a file already at that name
+   * is not this probe's (review M3-c). With the ETag hidden the delete has no condition.
+   */
+  async function removeProbe(key: string, body: string): Promise<void> {
+    const answer = await send('GET', urlOf(key), { allow: [404] });
+    if (answer.status === 404 || new TextDecoder().decode(answer.body) !== body) return;
+    const etag = answer.headers.get('etag');
+    await send('DELETE', urlOf(key), etag ? { headers: { 'if-match': quoted(bareEtag(etag)) }, allow: [404, 412] } : { allow: [404] });
   }
 
   /**
@@ -531,7 +530,7 @@ export function createS3Client(options: S3ClientOptions): S3Client {
       }
       return result;
     } finally {
-      if (made && !gone) await removeProbe(key).catch(() => undefined);
+      if (made && !gone) await removeProbe(key, body).catch(() => undefined);
     }
   }
 
