@@ -1,11 +1,13 @@
 // Step 7, Task 2a (preflight F4, F7): picture files in a book's storage, and a device still on the
 // build from before pictures (its providers list manuscript/, bible/, trash/ and notes/ only). Such
 // a device opens and syncs the book's text as before, and neither loses nor changes any picture
-// file, in images/ or in the trash. Run over each storage that carries pictures in this task.
+// file, in images/ or in the trash. Run over every storage that carries pictures (2a and 2b).
 import { describe, expect, it } from 'vitest';
 import { ProjectStore } from '../store/projectStore';
 import { LocalProvider, type DirectoryHandleLike } from '../storage/localProvider';
 import { S3Provider } from '../storage/s3/s3Provider';
+import { GDriveProvider } from '../storage/gdriveProvider';
+import { fakeDrive } from '../storage/testing/fakeDrive';
 import type { ProjectRef, StorageProvider } from '../storage/types';
 import { createFakeDirectory } from '../storage/testing/fakeDirectory';
 import { createFakeS3, FAKE_S3_BUCKET, FAKE_S3_ENDPOINT, FAKE_S3_KEYS, FAKE_S3_REGION } from '../storage/testing/fakeS3';
@@ -36,6 +38,17 @@ const storages: [string, () => Connect][] = [
       const s3 = createFakeS3();
       return async (folders) => {
         const p = new S3Provider({ connection: async () => S3_CONNECTION, keys: async () => FAKE_S3_KEYS, fetch: s3.fetch, sleep: async () => {}, folders });
+        await p.connect();
+        return p;
+      };
+    },
+  ],
+  [
+    'Google Drive',
+    () => {
+      const drive = fakeDrive();
+      return async (folders) => {
+        const p = new GDriveProvider(drive.auth(), drive.fetch, { sleep: async () => {}, folders });
         await p.connect();
         return p;
       };

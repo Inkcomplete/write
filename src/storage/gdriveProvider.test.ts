@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { GDriveProvider, safeFolderName, type DuplicateReport } from './gdriveProvider';
-import { providerContract } from './providerContract';
+import { pictureBytes, providerContract } from './providerContract';
+import { SYNCED_FOLDERS, picturePath, pictureTrashPath } from '../project/paths';
 import { APP_DATA_ID, FOLDER_MIME, MY_DRIVE_ID, fakeDrive, type FakeDrive } from './testing/fakeDrive';
 import {
   AppDataUnavailableError,
@@ -74,13 +75,15 @@ providerContract('gdrive', async () => {
   return {
     a: make(),
     b: make(),
-    deleteProject: async (ref) => {
-      for (const [id, file] of drive.files) {
-        if (id === ref.id || file.parents.includes(ref.id)) drive.files.delete(id);
-      }
+    // Deleted for good, with everything in it (a file in a sub-folder, such as a picture, too).
+    deleteProject: async (ref) => deleteTree(drive, ref.id),
+    putRaw: async (ref, path, bytes) => {
+      const [dir, name] = path.split('/') as [string, string];
+      const folder = childFolder(drive, ref.id, dir) ?? drive.addFile({ name: dir, mimeType: FOLDER_MIME, parents: [ref.id] });
+      drive.addFile({ name, mimeType: 'image/png', parents: [folder.id] }, bytes);
     },
   };
-}, { appData: true, bytes: false }); // pictures: step 7, Task 2b
+}, { appData: true });
 
 describe('GDriveProvider', () => {
   it('has the gdrive id and is connected only after connect()', async () => {
@@ -906,6 +909,212 @@ describe('Drive search lagging behind writes', () => {
     await provider.list(project);
     const byPath = Object.fromEntries(duplicates.map((d) => [d.path, d.differingTexts]));
     expect(byPath).toEqual({ 'manuscript/a.md': ['mine'], 'manuscript/b.md': [] });
+  });
+});
+
+describe('GDriveProvider picture files', () => {
+  const JPG = picturePath('k3v9q2m8x1ab', 'jpg');
+  const PNG = picturePath('p4w8r2n6y0cd', 'png');
+  const TRASHED = pictureTrashPath('t7v3n9q2w4ex', 'jpg');
+  /** The folder list of the build before pictures (SYNCED_FOLDERS before step 7). */
+  const OLD_FOLDERS = ['manuscript', 'bible', 'trash', 'notes'];
+
+  it('creates a picture in one multipart upload with its image type, and updates it with a simple media upload', async () => {
+    const { provider, drive, project } = await connected();
+    const bytes = pictureBytes(70_000);
+    const { revision } = await provider.writeBytes(project, JPG, bytes, 'image/jpeg', null);
+    const file = fileIn(drive, project, JPG)!;
+    expect(file.mimeType).toBe('image/jpeg');
+    expect(drive.bytesOf(file.id)).toEqual(bytes);
+    expect(revision).toBe(file.headRevisionId);
+    const [create] = uploads(drive);
+    expect(create!.method).toBe('POST');
+    expect(new URL(create!.url).searchParams.get('uploadType')).toBe('multipart');
+    expect(uploads(drive).length).toBe(1);
+
+    const next = pictureBytes(5000, 2);
+    await provider.writeBytes(project, JPG, next, 'image/jpeg', revision);
+    const update = uploads(drive)[1]!;
+    expect(update.method).toBe('PATCH');
+    expect(new URL(update.url).searchParams.get('uploadType')).toBe('media');
+    expect(update.contentType).toBe('image/jpeg');
+    expect(drive.bytesOf(file.id)).toEqual(next);
+    // Never the resumable form: a picture is at most 4,000,000 bytes (preflight F5).
+    expect(drive.requests.some((r) => r.url.includes('resumable'))).toBe(false);
+  });
+
+  it('reads a picture’s bytes as stored, never through a text decode', async () => {
+    const { provider, drive, project } = await connected();
+    // Not valid UTF-8: a lone continuation byte, an overlong form, a cut-off sequence, a BOM.
+    const bytes = new Uint8Array([0x80, 0xc0, 0xaf, 0xe2, 0x82, 0xff, 0xfe, 0xef, 0xbb, 0xbf, 0x00]);
+    await provider.writeBytes(project, PNG, bytes, 'image/png', null);
+    const other = drive.addFile({ name: 'q1w2e3r4t5y6.png', mimeType: 'image/png', parents: [childFolder(drive, project.id, 'images')!.id] }, bytes);
+    expect((await provider.readBytes(project, PNG)).bytes).toEqual(bytes);
+    expect((await setup(drive).provider.readBytes(project, picturePath('q1w2e3r4t5y6', 'png'))).bytes).toEqual(drive.bytesOf(other.id));
+  });
+
+  it('refuses a picture too large, of the wrong type or at a text path before any request', async () => {
+    const { provider, drive, project } = await connected();
+    const before = drive.requests.length;
+    await expect(provider.writeBytes(project, JPG, new Uint8Array(4_000_001), 'image/jpeg', null)).rejects.toThrow('at most 4,000,000 bytes');
+    await expect(provider.writeBytes(project, JPG, pictureBytes(10), 'image/png', null)).rejects.toThrow('stored as image/jpeg');
+    await expect(provider.writeBytes(project, 'manuscript/a.md', pictureBytes(10), 'image/jpeg', null)).rejects.toThrow('Not a picture file');
+    await expect(provider.readBytes(project, 'project.json')).rejects.toThrow('Not a picture file');
+    await expect(provider.read(project, JPG)).rejects.toThrow('Not a text file');
+    await expect(provider.write(project, TRASHED, 'text', null)).rejects.toThrow('Not a text file');
+    expect(drive.requests.length).toBe(before);
+  });
+
+  it('a picture file over 4,000,000 bytes is refused by the size Drive gives, without downloading it, and left there', async () => {
+    const { provider, drive, project } = await connected();
+    await provider.writeBytes(project, JPG, pictureBytes(10), 'image/jpeg', null);
+    const big = drive.addFile({ name: 'p4w8r2n6y0cd.png', mimeType: 'image/png', parents: [childFolder(drive, project.id, 'images')!.id] }, new Uint8Array(4_000_001));
+    const downloads = () => count(drive, (u) => u.searchParams.get('alt') === 'media');
+    const before = downloads();
+    await expect(provider.readBytes(project, PNG)).rejects.toMatchObject({ name: 'PictureTooLargeError', path: PNG, size: 4_000_001 });
+    expect(downloads()).toBe(before);
+    expect(drive.isTrashed(big)).toBe(false);
+    expect((await provider.list(project)).map((f) => f.path).sort()).toEqual([JPG, PNG].sort());
+  });
+
+  it('lists picture files in images/ and the trash, and nothing else there', async () => {
+    const { provider, drive, project } = await connected();
+    await provider.writeBytes(project, JPG, pictureBytes(10), 'image/jpeg', null);
+    await provider.writeBytes(project, TRASHED, pictureBytes(10), 'image/jpeg', null);
+    await provider.write(project, 'manuscript/a.md', 'a', null);
+    const images = childFolder(drive, project.id, 'images')!;
+    const manuscript = childFolder(drive, project.id, 'manuscript')!;
+    for (const name of ['.hidden.jpg', '~lock.png', 'a.webp', 'a.jpeg', 'a.JPG', 'a.md', 'a.gif', 'IMG_2041.jpg', 'ABCDEFGHIJKL.png']) {
+      drive.addFile({ name, mimeType: 'image/jpeg', parents: [images.id] }, pictureBytes(3));
+    }
+    drive.addFile({ name: 'doc.png', mimeType: 'application/vnd.google-apps.drawing', parents: [images.id] });
+    const sub = drive.addFile({ name: 'sub', mimeType: FOLDER_MIME, parents: [images.id] });
+    drive.addFile({ name: 'x1x1x1x1x1x1.jpg', mimeType: 'image/jpeg', parents: [sub.id] }, pictureBytes(3));
+    drive.addFile({ name: 'y1y1y1y1y1y1.jpg', mimeType: 'image/jpeg', parents: [manuscript.id] }, pictureBytes(3));
+    drive.addFile({ name: 'z1z1z1z1z1z1.png', mimeType: 'image/png', parents: [project.id] }, pictureBytes(3));
+    expect((await setup(drive).provider.list(project)).map((f) => f.path).sort()).toEqual([TRASHED, JPG, 'manuscript/a.md'].sort());
+  });
+
+  it('a create whose answer was lost is not made twice: the same bytes are adopted, other bytes there are a conflict', async () => {
+    const { provider, drive, project } = await connected();
+    loseNextResponse(drive, 'POST', 'uploadType=multipart');
+    await expect(provider.writeBytes(project, JPG, pictureBytes(100), 'image/jpeg', null)).rejects.toBeInstanceOf(OfflineError);
+    const { revision } = await provider.writeBytes(project, JPG, pictureBytes(100), 'image/jpeg', null);
+    expect(revision).toBe(fileIn(drive, project, JPG)!.headRevisionId);
+
+    loseNextResponse(drive, 'POST', 'uploadType=multipart');
+    await expect(provider.writeBytes(project, PNG, pictureBytes(100), 'image/png', null)).rejects.toBeInstanceOf(OfflineError);
+    drive.setContent(fileIn(drive, project, PNG)!.id, 'changed elsewhere');
+    await expect(provider.writeBytes(project, PNG, pictureBytes(100), 'image/png', null)).rejects.toBeInstanceOf(ConflictError);
+    expect(drive.textOf(fileIn(drive, project, PNG)!.id)).toBe('changed elsewhere');
+    const names = [...drive.files.values()].filter((f) => !drive.isTrashed(f) && f.mimeType !== FOLDER_MIME).map((f) => f.name);
+    expect(names.sort()).toEqual(['k3v9q2m8x1ab.jpg', 'p4w8r2n6y0cd.png']);
+  });
+
+  it('two copies of one picture: the newer is used, the other is reported and left in Drive, and neither is read as text', async () => {
+    const { provider, drive, duplicates, project } = await connected();
+    await provider.writeBytes(project, JPG, pictureBytes(50), 'image/jpeg', null);
+    const images = childFolder(drive, project.id, 'images')!;
+    const newer = drive.addFile({ name: 'k3v9q2m8x1ab.jpg', mimeType: 'image/jpeg', parents: [images.id] }, pictureBytes(60, 7));
+    const downloadsBefore = count(drive, (u) => u.searchParams.get('alt') === 'media');
+    const listed = await provider.list(project);
+    expect(listed.find((f) => f.path === JPG)!.revision).toBe(newer.headRevisionId);
+    expect(count(drive, (u) => u.searchParams.get('alt') === 'media')).toBe(downloadsBefore);
+    expect(duplicates).toEqual([expect.objectContaining({ path: JPG, keptId: newer.id, differingTexts: [] })]);
+    expect((await provider.readBytes(project, JPG)).bytes).toEqual(pictureBytes(60, 7));
+    expect([...drive.files.values()].filter((f) => f.name === 'k3v9q2m8x1ab.jpg' && !drive.isTrashed(f))).toHaveLength(2);
+  });
+
+  it('sends the token only to www.googleapis.com, in the Authorization header', async () => {
+    const seen: Request[] = [];
+    const drive = fakeDrive();
+    const provider = new GDriveProvider(drive.auth(), ((input: RequestInfo | URL, init?: RequestInit) => {
+      seen.push(new Request(input, init));
+      return drive.fetch(input, init);
+    }) as typeof fetch, { sleep: async () => {} });
+    await provider.connect();
+    const project = await provider.createProject('B');
+    const { revision } = await provider.writeBytes(project, JPG, pictureBytes(30), 'image/jpeg', null);
+    await provider.readBytes(project, JPG);
+    await provider.writeBytes(project, JPG, pictureBytes(31), 'image/jpeg', revision);
+    await provider.remove(project, JPG, (await provider.list(project))[0]!.revision);
+    for (const r of seen) {
+      expect(new URL(r.url).origin).toBe('https://www.googleapis.com');
+      expect(r.headers.get('authorization')).toMatch(/^Bearer ya29\.fake-token-\d+$/);
+      expect(r.url).not.toContain('fake-token');
+    }
+  });
+
+  describe('the byte timeout (30 s plus 1 s per 20 kB, preflight F4)', () => {
+    /** Answers every request matching `slow` after `ms`; the rest at once. */
+    function slowDrive(slow: (url: URL, method: string) => boolean, ms: number) {
+      const drive = fakeDrive();
+      const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init);
+        if (slow(new URL(request.url), request.method)) await new Promise((r) => setTimeout(r, ms));
+        return drive.fetch(input, init);
+      }) as typeof fetch;
+      return { drive, provider: new GDriveProvider(drive.auth(), fetchImpl, { sleep: async () => {}, timeoutMs: 30 }) };
+    }
+    const isUpload = (url: URL) => url.pathname.startsWith('/upload/');
+    const isDownload = (url: URL) => url.searchParams.get('alt') === 'media';
+
+    it('an upload or download of a picture gets its own allowance; text keeps the usual one', async () => {
+      const up = slowDrive(isUpload, 300);
+      await up.provider.connect();
+      const project = await up.provider.createProject('B');
+      await expect(up.provider.write(project, 'manuscript/a.md', 'a', null)).rejects.toBeInstanceOf(OfflineError);
+      await expect(up.provider.writeBytes(project, JPG, pictureBytes(10), 'image/jpeg', null)).resolves.toBeDefined();
+
+      const down = slowDrive(isDownload, 300);
+      const ref = await down.provider.createProject('C');
+      down.drive.addFile({ name: 'project.json', parents: [ref.id] }, '{}');
+      const images = down.drive.addFile({ name: 'images', mimeType: FOLDER_MIME, parents: [ref.id] });
+      down.drive.addFile({ name: 'k3v9q2m8x1ab.jpg', mimeType: 'image/jpeg', parents: [images.id] }, pictureBytes(10));
+      await expect(down.provider.read(ref, 'project.json')).rejects.toBeInstanceOf(OfflineError);
+      expect((await down.provider.readBytes(ref, JPG)).bytes).toEqual(pictureBytes(10));
+    });
+
+    it('a picture upload that takes longer than its allowance is OfflineError', async () => {
+      const { provider } = slowDrive(isUpload, 1300); // 10 bytes: 30 ms + 1 s
+      await provider.connect();
+      const project = await provider.createProject('B');
+      await expect(provider.writeBytes(project, JPG, pictureBytes(10), 'image/jpeg', null)).rejects.toBeInstanceOf(OfflineError);
+    });
+  });
+
+  describe('a device on the build before pictures (its folders without images)', () => {
+    it('neither lists nor touches a picture file; its text goes on as before; every picture is left as it was', async () => {
+      const { provider: today, drive, project } = await connected();
+      await today.write(project, 'project.json', '{}', null);
+      await today.writeBytes(project, JPG, pictureBytes(500), 'image/jpeg', null);
+      await today.writeBytes(project, TRASHED, pictureBytes(600), 'image/jpeg', null);
+      const snapshot = () =>
+        [...drive.files.values()]
+          .filter((f) => /\.(jpg|png)$/.test(f.name))
+          .map((f) => ({ id: f.id, rev: f.headRevisionId, trashed: drive.isTrashed(f), bytes: [...drive.bytesOf(f.id)] }));
+      const before = snapshot();
+      expect(before).toHaveLength(2);
+
+      const old = new GDriveProvider(drive.auth(), drive.fetch, { sleep: async () => {}, folders: OLD_FOLDERS });
+      expect(SYNCED_FOLDERS).toContain('images');
+      expect((await old.list(project)).map((f) => f.path)).toEqual(['project.json']);
+      const requests = drive.requests.length;
+      for (const call of [
+        () => old.readBytes(project, JPG),
+        () => old.writeBytes(project, JPG, pictureBytes(1), 'image/jpeg', null),
+        () => old.remove(project, JPG, 'any'),
+        () => old.remove(project, TRASHED, 'any'),
+      ]) {
+        await expect(call()).rejects.toThrow('Invalid path');
+      }
+      expect(drive.requests.length).toBe(requests);
+      const scene = await old.write(project, 'manuscript/s.md', 'scene', null);
+      await old.write(project, 'trash/s.md', 'scene', null);
+      await old.remove(project, 'manuscript/s.md', scene.revision);
+      expect((await old.list(project)).map((f) => f.path).sort()).toEqual(['project.json', 'trash/s.md']);
+      expect(snapshot()).toEqual(before);
+    });
   });
 });
 
