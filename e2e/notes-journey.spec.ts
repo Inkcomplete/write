@@ -210,7 +210,7 @@ test('a note file changed in two places: the conflict card keeps one and saves t
   await a.page.clock.fastForward(5_000);
   await expect(status(a.page)).toHaveText('Needs your attention');
   await status(a.page).click();
-  const card = a.page.getByRole('article', { name: 'A note in Procrastinote' });
+  const card = a.page.getByRole('article', { name: 'A note in Procrastinote: “Written offline.”' });
   await expect(card).toBeVisible();
   await expect(card.getByText('The version you do not keep is saved as a loose note, so nothing is lost.')).toBeVisible();
   await expect(card.getByRole('region', { name: 'Other device' })).toContainText(other);

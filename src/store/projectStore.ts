@@ -1021,11 +1021,13 @@ export class ProjectStore {
   }
 
   /**
-   * Adds `text` as a new loose note written by the writer (no author), unless it holds no words or a
+   * Adds `whole` (or the note's text, when it reads as a note file) as a new loose note written by the writer (no author), unless it holds no words or a
    * note event in another file than `except` already has exactly that text (two devices keeping the
    * same version make one loose note). Runs inside the caller's transaction.
    */
-  private async addLooseNote(projectId: string, text: string, except: string): Promise<void> {
+  private async addLooseNote(projectId: string, whole: string, except: string): Promise<void> {
+    // A version that reads as a note file at that path keeps the note's text, not its front matter; anything else is kept whole (Task 3 M4).
+    const text = parseNoteFile(except, whole)?.text ?? whole;
     if (text.trim() === '') return;
     const files = await this.listNoteFiles(projectId);
     const held = (f: { path: string; text: string }) => {

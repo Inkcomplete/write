@@ -13,6 +13,8 @@ import { scriptSceneTitle } from '../project/sceneTitle';
 import { dismissClash, requestSync, useSyncStatus } from '../sync/syncScheduler';
 import type { Conflict } from '../store/projectStore';
 import type { BibleMeta, BibleType, SceneMeta } from '../project/types';
+import { parseNoteFile } from '../notes/noteFile';
+import { clipQuote } from '../notes/place';
 
 type Choice = 'local' | 'remote' | 'both';
 
@@ -119,22 +121,30 @@ export function differingParagraphs(a: string[], b: string[]): { a: Set<number>;
   return { a: onlyA, b: onlyB };
 }
 
-/** A note file's version: its whole text, as it is, in one plain block. */
-function plainSide(text: string): Side {
-  return { text, paragraphs: text === '' ? [] : [text], words: countWords(text), changed: null };
+/**
+ * A file's version in the notes folder, in one plain block: the note's text when it reads as a
+ * note file, else its whole text as it is (Task 3 M4). `text` stays the whole file.
+ */
+function plainSide(path: string, text: string): Side {
+  const shown = parseNoteFile(path, text)?.text ?? text;
+  return { text, paragraphs: shown === '' ? [] : [shown], words: countWords(shown), changed: null };
 }
 
 function noteCardOf(c: Conflict): Card {
+  const local = plainSide(c.path, c.localText);
+  const remote = plainSide(c.path, c.remoteText);
+  // Named by the note's first words, so two note cards are told apart (Task 3 M5).
+  const words = clipQuote(local.paragraphs[0] ?? remote.paragraphs[0] ?? '', 40);
   return {
     path: c.path,
     note: true,
     entry: false,
     script: false,
-    title: 'A note in Procrastinote',
+    title: words ? `A note in Procrastinote: “${words}”` : 'A note in Procrastinote',
     trashed: false,
     removedHere: false,
-    local: plainSide(c.localText),
-    remote: plainSide(c.remoteText),
+    local,
+    remote,
     localChanged: new Set(),
     remoteChanged: new Set(),
     fields: [],

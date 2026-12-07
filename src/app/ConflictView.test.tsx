@@ -540,15 +540,18 @@ describe('conflict screen for a note (Procrastinote)', () => {
   const looseTexts = async () =>
     (await store.listNoteFiles(pid)).filter((f) => f.path !== notePathOf(NOTE_ID)).map((f) => parseNoteFile(f.path, f.text));
 
-  it('shows the title, help and both texts as plain text, with only two choices and no fields', async () => {
+  it('shows the title with the note’s first words, help and both texts as plain text, with only two choices and no fields', async () => {
     await noteConflict();
     openApp(`#/p/${pid}/conflicts`);
-    const card = await screen.findByRole('article', { name: 'A note in Procrastinote' });
-    expect(within(card).getByRole('heading', { level: 2, name: 'A note in Procrastinote' })).toBeVisible();
+    // Each note card is named by its note's first words (Task 3 M5).
+    const card = await screen.findByRole('article', { name: 'A note in Procrastinote: “Is this the same night?”' });
+    expect(within(card).getByRole('heading', { level: 2, name: 'A note in Procrastinote: “Is this the same night?”' })).toBeVisible();
     expect(within(card).getByText('The version you do not keep is saved as a loose note, so nothing is lost.')).toBeVisible();
     const here = within(card).getByRole('region', { name: 'This device' });
     const there = within(card).getByRole('region', { name: 'Other device' });
-    expect(within(here).getByText((_, el) => el?.tagName === 'P' && el.textContent === noteFile)).toBeVisible();
+    // A version that reads as a note file shows the note's text, not its front matter (Task 3 M4).
+    expect(within(here).getByText((_, el) => el?.tagName === 'P' && el.textContent === 'Is this the same night?')).toBeVisible();
+    expect(within(here).queryByText(/kind: note/)).toBeNull();
     expect(within(there).getByText((_, el) => el?.tagName === 'P' && el.textContent === junk)).toBeVisible();
     expect(within(card).getAllByRole('button').map((b) => b.textContent)).toEqual(['Keep this device', 'Keep other device']);
     expect(within(card).queryByRole('button', { name: 'Keep both' })).toBeNull();
@@ -575,7 +578,8 @@ describe('conflict screen for a note (Procrastinote)', () => {
       await screen.findByText('Kept the version from the other device. The other version is now a loose note in Procrastinote.'),
     ).toBeVisible();
     expect((await store.listFiles(pid)).find((f) => f.path === notePathOf(NOTE_ID))!.text).toBe(junk);
-    expect((await looseTexts()).map((e) => [e?.target, e?.text])).toEqual([[null, noteFile]]);
+    // The loose note holds the note's text, not the file's front matter (Task 3 M4).
+    expect((await looseTexts()).map((e) => [e?.target, e?.text])).toEqual([[null, 'Is this the same night?']]);
     expect((await store.listFiles(pid)).filter((f) => f.path.startsWith('trash/'))).toEqual([]);
   });
 
@@ -585,6 +589,6 @@ describe('conflict screen for a note (Procrastinote)', () => {
     openApp(`#/p/${pid}/conflicts`);
     expect(await screen.findByText('These scenes and notes were changed on this device and on another. Nothing has been lost: choose which text to keep.')).toBeVisible();
     expect(within(screen.getByRole('article', { name: 'Low water' })).getByRole('button', { name: 'Keep both' })).toBeVisible();
-    expect(within(screen.getByRole('article', { name: 'A note in Procrastinote' })).queryByRole('button', { name: 'Keep both' })).toBeNull();
+    expect(within(screen.getByRole('article', { name: /^A note in Procrastinote/ })).queryByRole('button', { name: 'Keep both' })).toBeNull();
   });
 });

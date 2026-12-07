@@ -600,14 +600,17 @@ async function noteConflictCase(devices: () => Promise<{ A: Dev; B: Dev; id: str
       // Nothing outside notes/ came of it: no trash file, no scene.
       expect([...filesA.keys()].filter((p) => p.startsWith('trash/')), label).toEqual([]);
       expect([...filesA.keys()].filter((p) => !isNotePath(p)).sort(), label).toEqual(otherFiles);
-      // Neither version is lost: each is a file's whole text or a note's text, on both devices.
+      // Neither version is lost: each is a file's whole text or, kept as a loose note, a note's text
+      // (a note file's version keeps the note's text, not its front matter: Task 3 M4), on both devices.
       for (const d of [A, B]) {
         const notes = await notesOf(d.store, id);
         const files = [...(await localFiles(d.store, id)).values()];
-        for (const text of [noteFile, junk]) expect(files.includes(text) || notes.some((x) => x.text === text), `${label}: ${text}`).toBe(true);
-        const loose = notes.filter((x) => x.target === null && x.id !== n.id && (x.text === noteFile || x.text === junk));
+        for (const [whole, shown] of [[noteFile, n.text], [junk, junk]] as const) {
+          expect(files.includes(whole) || notes.some((x) => x.id !== n.id && x.text === shown), `${label}: ${shown}`).toBe(true);
+        }
+        const loose = notes.filter((x) => x.target === null && x.id !== n.id && (x.text === n.text || x.text === junk));
         // Two devices making the same choice make one loose note (dedupe); different choices keep both versions.
-        expect(loose.map((x) => x.text).sort(), label).toEqual(onA === onB ? [onA === 'local' ? junk : noteFile] : [junk, noteFile].sort());
+        expect(loose.map((x) => x.text).sort(), label).toEqual(onA === onB ? [onA === 'local' ? junk : n.text] : [junk, n.text].sort());
         expect(loose.every((x) => x.source === 'writer' && x.author === undefined && x.on === '' && x.status === 'open'), label).toBe(true);
       }
     }
@@ -700,13 +703,13 @@ describe('F4: resolving a conflict on a notes/ path in the store', () => {
     expect(await store.listConflicts(id)).toEqual([]);
   });
 
-  it('keep other device: the unreadable text is kept at the path and this device’s whole file is a loose note', async () => {
+  it('keep other device: the unreadable text is kept at the path and this device’s note text is a loose note (Task 3 M4)', async () => {
     const { store, id, path, local } = await bookWithNoteConflict();
     expect(await store.resolveConflict(id, path, 'remote', expected(local))).toBe('resolved');
     const files = await localFiles(store, id);
     expect(files.get(path)).toBe('Hand typed, no front matter');
     const notes = await notesOf(store, id);
-    expect(notes.map((x) => [x.target, x.text])).toEqual([[null, local]]);
+    expect(notes.map((x) => [x.target, x.text])).toEqual([[null, 'Original']]);
   });
 
   it('dedupe: no second loose note when a note with exactly that text already exists elsewhere', async () => {
@@ -759,7 +762,6 @@ describe('F5: a Google Drive duplicate of a note file', () => {
       const mine = [...drive.files.values()].find((f) => f.name === `${n.id}.md`)!;
       const other = serializeNoteFile({ ...n, text: 'Only in the second copy.' });
       drive.addFile({ name: mine.name, parents: [...mine.parents] }, other);
-      const original = (await localFiles(store, m.id)).get(notePath(n.id))!;
 
       await syncOnce(A.store, A.provider, m.id);
       await syncOnce(A.store, A.provider, m.id);
@@ -769,7 +771,8 @@ describe('F5: a Google Drive duplicate of a note file', () => {
         expect([...files.keys()].filter((p) => p.startsWith('trash/'))).toEqual([]);
         expect(files.get(notePath(n.id))).toBe(other);
         const notes = await notesOf(d.store, m.id);
-        expect(notes.filter((x) => x.text === original).map((x) => [x.target, x.on, x.source])).toEqual([[null, '', 'writer']]);
+        // The first copy's note text, not its front matter (Task 3 M4).
+        expect(notes.filter((x) => x.id !== n.id && x.text === 'Only in the first copy.').map((x) => [x.target, x.on, x.source])).toEqual([[null, '', 'writer']]);
         expect(notes.find((x) => x.id === n.id)!.text).toBe('Only in the second copy.');
       }
       expect(useStorageNotices.getState().duplicates[ref.id]).toBe(`Google Drive holds two copies of ${notePath(n.id)}. Inkcomplete uses the newer one.`);
