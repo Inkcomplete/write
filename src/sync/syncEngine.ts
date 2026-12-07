@@ -275,6 +275,13 @@ export async function openRemoteProject(store: ProjectStore, provider: StoragePr
   } catch (e) {
     console.error(e);
   }
+  // Earlier versions left under this id (a book deleted while the history database was out of
+  // reach) are not this download's either. The text does not wait on that database.
+  try {
+    await store.history.deleteBook(id);
+  } catch (e) {
+    console.error(e);
+  }
   try {
     for (const { path } of listed.filter((f) => f.path !== MANIFEST).sort(byPath)) {
       let got: Got;
