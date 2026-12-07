@@ -3,8 +3,9 @@ import TopBar from './TopBar';
 import { ExportMenu, ImportFountain, ImportManuscript } from './ImportExport';
 import Binder from './Binder';
 import PicturesPanel from './PicturesPanel';
+import CardDialog from './CardDialog';
 import { BinderPictures } from './CoverPicker';
-import Inspector, { editingFacts, rememberTab, rememberedTab, tabPanelId, type InspectorTab } from './Inspector';
+import Inspector, { editingFacts, rememberTab, rememberedTab, tabPanelId, type CardChange, type InspectorTab } from './Inspector';
 import AssistantPanel, { AssistantGate } from './AssistantPanel';
 import Corkboard from './Corkboard';
 import PlotGrid from './PlotGrid';
@@ -160,6 +161,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   const [freshEntry, setFreshEntry] = useState<string | null>(null);
   const freshRef = useRef<string | null>(null);
   const [confirmTrash, setConfirmTrash] = useState(false);
+  // The scene whose card is open in place on the corkboard (owner, step 7), through the one scene draft.
+  const [cardOf, setCardOf] = useState<string | null>(null);
   const [managingLabels, setManagingLabels] = useState(false);
   const bibleMissing = useProject((s) => s.bibleMissing);
   // Said to screen readers when an entry is added or moved to the trash.
@@ -293,6 +296,27 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
     );
   };
 
+  /** A card change for scene `id` through its draft; the assistant's facts the writer removed are never added back. */
+  const changeCard = (id: string, meta: CardChange) => {
+    const before = metaOf(id);
+    if (before && meta.facts) rememberDeletedFacts(projectId, id, deletedMachineFacts(before, meta.facts));
+    edit(id, { meta });
+  };
+  const openCard = (id: string) => {
+    setCardOf(id);
+    // The scene left open is saved first, as when the Write page opens another scene.
+    void flushPendingSave().then(() => useProject.getState().openScene(id));
+  };
+  const closeCard = (back = true) => {
+    const id = cardOf;
+    setCardOf(null);
+    if (!back) return;
+    void flushPendingSave().then(() => {
+      if (useProject.getState().openSceneId === id) void useProject.getState().openScene(null);
+    });
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-card-open="${id}"]`)?.focus());
+  };
+
   if (status === 'storage-unavailable') {
     return (
       <main className="home notice">
@@ -381,9 +405,34 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
             index={index}
             labels={labelsOf(manifest)}
             sceneRows={screenplay ? (scriptPages?.rowsOf ?? null) : undefined}
+            onOpenCard={openCard}
           />
         ) : (
           <PlotGrid projectId={projectId} manifest={manifest} index={index} labels={labelsOf(manifest)} />
+        )}
+        {view === 'corkboard' && cardOf && (
+          <CardDialog
+            projectId={projectId}
+            sceneId={cardOf}
+            meta={anyDraft?.meta.id === cardOf ? anyDraft.meta : null}
+            labels={labelsOf(manifest)}
+            script={index.find((e) => e.id === cardOf)?.ext === 'fountain'}
+            onChange={(meta) => changeCard(cardOf, meta)}
+            onManageLabels={() => setManagingLabels(true)}
+            onOpenWrite={() => closeCard(false)}
+            onClose={() => closeCard()}
+          />
+        )}
+        {view === 'corkboard' && managingLabels && (
+          <LabelDialogs
+            target={null}
+            labels={labelsOf(manifest)}
+            usage={(id) => labelUsage(manifest.binder, index, id)}
+            onClose={() => {
+              setManagingLabels(false);
+              document.querySelector<HTMLElement>('[data-card-manage-labels]')?.focus();
+            }}
+          />
         )}
         <NoteLive />
       </div>
@@ -621,11 +670,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           meta={draft?.meta ?? null}
           entry={bibleId !== null}
           onChange={(meta) => {
-            if (!draft) return;
-            // The assistant's facts the writer removed or reworded are never added back.
-            const before = metaOf(draft.meta.id);
-            if (before && meta.facts) rememberDeletedFacts(projectId, draft.meta.id, deletedMachineFacts(before, meta.facts));
-            edit(draft.meta.id, { meta });
+            if (draft) changeCard(draft.meta.id, meta);
           }}
           tab={tab}
           onTab={setTab}

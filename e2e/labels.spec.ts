@@ -65,7 +65,7 @@ test('labels and complete marks, set by keyboard, show in the binder, corkboard 
   await page.getByRole('link', { name: /corkboard/i }).click();
   const river = page.getByRole('region', { name: /River/ });
   await expect(river.getByRole('heading')).toContainText('2 of 2 complete');
-  await expect(river.getByRole('link', { name: 'Complete Dawn' })).toBeVisible();
+  await expect(river.getByRole('button', { name: 'Complete Dawn', exact: true })).toBeVisible();
   await expect(river.locator('.label-pill', { hasText: 'Check facts' })).toHaveClass(/label-violet/);
 
   await page.getByRole('link', { name: /plot grid/i }).click();

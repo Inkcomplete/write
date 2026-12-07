@@ -63,7 +63,7 @@ const openCork = async (hash = `#/p/${pid}/corkboard`) => {
   openApp(hash);
   await screen.findByRole('heading', { name: 'Make a Scene corkboard' });
 };
-const card = (title: string) => screen.getByRole('link', { name: title }).closest('li') as HTMLElement;
+const card = (title: string) => screen.getByRole('button', { name: title }).closest('li') as HTMLElement;
 
 describe('Plotris: notes on a cell', () => {
   it('a grid without notes is as before: no number, names unchanged', async () => {
@@ -332,7 +332,7 @@ describe('Make a Scene: notes on a card', () => {
     const s = await addScene(store, sp, null, '', 'INT. DOCK - NIGHT\n\nRain.\n');
     await store.addNoteEvent(sp, { id: 'k1', kind: 'note', note: 'k1', source: 'writer', at: '2026-12-06T11:00:00Z', target: { kind: 'scene', id: s }, on: '', text: 'Wetter.' });
     openApp(`#/p/${sp}/corkboard`);
-    const title = await screen.findByRole('link', { name: /INT\. DOCK - NIGHT/ });
+    const title = await screen.findByRole('button', { name: /^INT\. DOCK - NIGHT/ });
     const c = title.closest('li') as HTMLElement;
     expect(await within(c).findByRole('link', { name: 'Wetter.' })).toBeVisible();
     expect(c.querySelector('.postit-count')).toHaveTextContent('1');

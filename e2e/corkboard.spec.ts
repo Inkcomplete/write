@@ -81,10 +81,41 @@ test('reorder by mouse, by keyboard menu and by keyboard drag', async ({ page })
 
 test('open a scene from its card and come back', async ({ page }) => {
   await bookWithChapters(page);
-  await page.getByRole('link', { name: 'Mist' }).click();
+  await page.getByRole('button', { name: 'Mist', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Scene card' }).getByRole('link', { name: 'Open in Write' }).click();
   await expect(page.getByLabel('Scene text')).toContainText('D e.');
   await page.getByRole('link', { name: /corkboard/i }).click();
-  await expect(page.getByRole('link', { name: 'Mist' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Mist', exact: true })).toBeVisible();
+});
+
+test('a card is edited in place, by keyboard too, and kept', async ({ page }) => {
+  await bookWithChapters(page);
+  await page.getByRole('button', { name: 'Mist', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  const card = page.getByRole('dialog', { name: 'Scene card' });
+  await expect(card.getByLabel('Scene title')).toHaveValue('Mist');
+  await card.getByLabel('Synopsis').fill('The ford is lost in fog.');
+  await card.getByLabel('Scene title').fill('Mist on the river');
+  await page.keyboard.press('Escape');
+  await expect(card).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Mist on the river', exact: true })).toBeFocused();
+  await expect(page.getByText('The ford is lost in fog.')).toBeVisible();
+  // The Write page's Scene card shows the same card, still editable.
+  await page.reload();
+  await page.getByRole('button', { name: 'Mist on the river', exact: true }).click();
+  await card.getByRole('link', { name: 'Open in Write' }).click();
+  await expect(page.getByLabel('Synopsis')).toHaveValue('The ford is lost in fog.');
+});
+
+test('at 390 px the card is a full-screen sheet', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await bookWithChapters(page);
+  await page.getByRole('button', { name: 'Mist', exact: true }).click();
+  const box = await page.getByRole('dialog', { name: 'Scene card' }).boundingBox();
+  expect(box!.width).toBe(390);
+  expect(box!.height).toBe(800);
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByRole('dialog')).toBeHidden();
 });
 
 test('empty book, add scene, and no sideways scroll at 390 px', async ({ page }) => {
@@ -100,7 +131,7 @@ test('empty book, add scene, and no sideways scroll at 390 px', async ({ page })
   await expect(page.getByText('No drama yet. Give it time.')).toBeVisible();
   await expect(page.getByText('No scenes yet. Add a scene to start your corkboard.')).toBeVisible();
   await page.getByRole('button', { name: 'Add scene' }).click();
-  await expect(page.getByRole('link', { name: 'Untitled scene' })).toBeFocused();
+  await expect(page.getByRole('button', { name: /^Untitled scene/ })).toBeFocused();
   const wide = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
   expect(wide).toBe(false);
 });

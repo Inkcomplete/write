@@ -21,7 +21,7 @@ export interface MoveChoice {
   run(): void;
 }
 
-/** One scene on the corkboard: read it, open it, drag it, or move it from its menu. */
+/** One scene on the corkboard: read it, edit its card, drag it, or move it from its menu. */
 export default function CorkCard({
   projectId,
   scene,
@@ -33,6 +33,7 @@ export default function CorkCard({
   onDismissMenu,
   notes = [],
   onAddNote,
+  onOpen,
 }: {
   projectId: string;
   scene: CorkScene;
@@ -48,6 +49,8 @@ export default function CorkCard({
   notes?: readonly Note[];
   /** Opens the add-a-note dialog on the scene. */
   onAddNote?: () => void;
+  /** Opens the scene's card to edit in place. */
+  onOpen(sceneId: string): void;
 }) {
   // An untitled scene is told apart by its number.
   const name = scene.title === UNTITLED_SCENE ? `${UNTITLED_SCENE} ${scene.number}` : scene.title;
@@ -73,11 +76,12 @@ export default function CorkCard({
         <span className="cork-status">{STATUS_LABELS[scene.status]}</span>
         <PostItCount count={notes.length} before=", " />
       </div>
-      <a className="cork-title" href={bookHref(projectId, scene.id)} data-card-link={scene.id}>
+      {/* Opens the scene card in place (owner, step 7); its dialog links to the scene's text. */}
+      <button type="button" className="cork-title" aria-haspopup="dialog" data-card-open={scene.id} onClick={() => onOpen(scene.id)}>
         <CompleteMark done={scene.done} />
         {scene.title}
         {name !== scene.title && <span className="sr-only">, scene {scene.number}</span>}
-      </a>
+      </button>
       {scene.section && <p className="cork-section">{scene.section}</p>}
       <LabelPills ids={scene.labels} labels={labels} />
       {scene.synopsis && <p className="cork-synopsis">{scene.synopsis}</p>}

@@ -21,7 +21,7 @@ afterEach(() => cleanup());
 
 const binderIds = async () => sceneIds((await store.loadManifest(pid)).binder);
 const group = (name: RegExp) => screen.getByRole('region', { name });
-const cardTitles = (el: HTMLElement) => within(el).getAllByRole('link').map((a) => a.firstChild?.textContent);
+const cardTitles = (el: HTMLElement) => [...el.querySelectorAll('.cork-title')].map((a) => a.firstChild?.textContent);
 
 async function twoChapters() {
   const one = await store.createFolder(pid, null, 'The river', 'chapter');
@@ -59,8 +59,9 @@ describe('Corkboard', () => {
     expect(within(river).getByRole('heading', { level: 3 })).toHaveTextContent(
       'Chapter 1 · The river · 2 scenes · 3 words',
     );
-    const link = within(river).getByRole('link', { name: 'Low water' });
-    expect(link).toHaveAttribute('href', `#/p/${pid}/s/${a}`);
+    const link = within(river).getByRole('button', { name: 'Low water' });
+    expect(link).toHaveAttribute('aria-haspopup', 'dialog');
+    void a;
     const card = link.closest('li')!;
     expect(card).toHaveTextContent('1.1');
     expect(card).toHaveTextContent('Mara walks the dry bank.');
@@ -151,7 +152,7 @@ describe('Corkboard', () => {
     await user.click(await screen.findByRole('button', { name: 'Add scene' }));
     const town = group(/The town/);
     await waitFor(() => expect(cardTitles(town)).toEqual(['Market day', 'Untitled scene']));
-    await waitFor(() => expect(within(town).getByRole('link', { name: /^Untitled scene/ })).toHaveFocus());
+    await waitFor(() => expect(within(town).getByRole('button', { name: /^Untitled scene/ })).toHaveFocus());
     const m = await store.loadManifest(pid);
     const last = (m.binder.find((n) => n.id === two) as Extract<BinderNode, { type: 'folder' }>).children;
     expect(last).toHaveLength(2);
@@ -163,7 +164,7 @@ describe('Corkboard', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Add scene' }));
     await waitFor(async () => expect((await store.loadManifest(pid)).binder).toHaveLength(1));
-    const link = await screen.findByRole('link', { name: /^Untitled scene/ });
+    const link = await screen.findByRole('button', { name: /^Untitled scene/ });
     await waitFor(() => expect(link).toHaveFocus());
   });
 
@@ -196,7 +197,7 @@ describe('Corkboard', () => {
     await addScene(store, pid, null, '');
     await addScene(store, pid, null, '');
     openApp(`#/p/${pid}/corkboard`);
-    expect(await screen.findByRole('link', { name: 'Untitled scene, scene 2' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Untitled scene, scene 2' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Move… Untitled scene 1' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Drag “Untitled scene 2”' })).toBeVisible();
   });
@@ -344,9 +345,10 @@ describe('Corkboard', () => {
     const { editor } = await findEditor();
     typeAtEnd(editor, ' Then it rose.');
     await userEvent.setup().click(screen.getByRole('link', { name: /corkboard/i }));
-    const card = (await screen.findByRole('link', { name: 'Low water' })).closest('li')!;
+    const card = (await screen.findByRole('button', { name: 'Low water' })).closest('li')!;
     await waitFor(() => expect(card).toHaveTextContent('6 words'));
-    await userEvent.setup().click(within(card).getByRole('link', { name: 'Low water' }));
+    await userEvent.setup().click(within(card).getByRole('button', { name: 'Low water' }));
+    await userEvent.setup().click(within(await screen.findByRole('dialog', { name: 'Scene card' })).getByRole('link', { name: 'Open in Write' }));
     expect((await findEditor()).box).toHaveTextContent('The river dropped. Then it rose.');
   });
 
@@ -373,5 +375,54 @@ describe('Corkboard', () => {
       (await provider.read((await store.getBinding(pid))!.ref as never, 'project.json')).text,
     ) as { binder: BinderNode[] };
     expect(sceneIds(remote.binder)).toEqual(ids);
+  });
+});
+
+describe('Corkboard: the scene card in place (owner, step 7)', () => {
+  it('opening a card edits its scene card in a dialog: the Write page’s fields, saved to the scene; the text is untouched', async () => {
+    const { a } = await twoChapters();
+    openApp(`#/p/${pid}/corkboard`);
+    const user = userEvent.setup();
+    const open = await screen.findByRole('button', { name: 'Low water' });
+    await user.click(open);
+    const dialog = within(await screen.findByRole('dialog', { name: 'Scene card' }));
+    expect(await dialog.findByLabelText('Scene title')).toHaveValue('Low water');
+    expect(dialog.getByLabelText('Synopsis')).toHaveValue('Mara walks the dry bank.');
+    expect(dialog.getByLabelText('Status')).toHaveValue('revised');
+    for (const name of ['POV', 'Place', 'Word target', 'Complete']) expect(dialog.getByLabelText(name)).toBeInTheDocument();
+    expect(dialog.getByRole('group', { name: 'Labels' })).toBeInTheDocument();
+    expect(dialog.getByRole('group', { name: 'Facts' })).toBeInTheDocument();
+    expect(dialog.getByRole('link', { name: 'Open in Write' })).toHaveAttribute('href', `#/p/${pid}/s/${a}`);
+
+    await user.clear(dialog.getByLabelText('Synopsis'));
+    await user.type(dialog.getByLabelText('Synopsis'), 'Mara finds the boat.');
+    await user.selectOptions(dialog.getByLabelText('Status'), 'final');
+    await user.clear(dialog.getByLabelText('Scene title'));
+    await user.type(dialog.getByLabelText('Scene title'), 'Dry bank');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(async () => {
+      const saved = await store.readScene(pid, a);
+      expect(saved.meta).toMatchObject({ title: 'Dry bank', synopsis: 'Mara finds the boat.', status: 'final' });
+      expect(saved.body).toBe('The river dropped.');
+    });
+    const card = (await screen.findByRole('button', { name: 'Dry bank' })).closest('li')!;
+    await waitFor(() => expect(card).toHaveTextContent('Mara finds the boat.'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Dry bank' })).toHaveFocus());
+  });
+
+  it('keyboard users open it from the card title; Move… and the note button stay', async () => {
+    await twoChapters();
+    openApp(`#/p/${pid}/corkboard`);
+    const user = userEvent.setup();
+    const open = await screen.findByRole('button', { name: 'Mud' });
+    open.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('dialog', { name: 'Scene card' })).toBeVisible();
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
+    const card = open.closest('li')!;
+    expect(within(card).getByRole('button', { name: 'Move… Mud' })).toBeVisible();
+    expect(within(card).getByRole('button', { name: 'Drag “Mud”' })).toBeVisible();
+    expect(within(card).getByRole('button', { name: 'Add a note' })).toBeVisible();
   });
 });

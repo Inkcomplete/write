@@ -45,8 +45,8 @@ describe('a screenplay on the shared screens', () => {
   it('Make a Scene cards use the heading, with the Untitled scene fallback for display only', async () => {
     const { pid, b } = await screenplay();
     openApp(`#/p/${pid}/corkboard`);
-    expect(await screen.findByRole('link', { name: /INT\. DOCK - NIGHT/ })).toBeVisible();
-    expect(screen.getByRole('link', { name: /Untitled scene/ })).toBeVisible();
+    expect(await screen.findByRole('button', { name: /^INT\. DOCK - NIGHT/ })).toBeVisible();
+    expect(screen.getByRole('button', { name: /^Untitled scene/ })).toBeVisible();
     expect((await store.readScene(pid, b)).meta.title).toBe('');
   });
 
@@ -91,7 +91,7 @@ describe('a novel on the same screens is unchanged', () => {
   it('Make a Scene shows the title', async () => {
     const { pid } = await novel();
     openApp(`#/p/${pid}/corkboard`);
-    expect(await screen.findByRole('link', { name: /Low water/ })).toBeVisible();
+    expect(await screen.findByRole('button', { name: /^Low water/ })).toBeVisible();
   });
 
   it('Plotris shows the title', async () => {
