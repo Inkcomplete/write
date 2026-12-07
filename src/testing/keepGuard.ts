@@ -28,6 +28,8 @@ export interface Unkept {
 const WRITING_GAP_MS = 10 * 60_000;
 const BOOK_FILE = /^(manuscript|bible|trash)\/([^/]+)\.(md|fountain)$/;
 const bodyOf = (text: string) => parseSceneFile(text).body;
+/** The clock the store reads (`new Date()`): a test that moves `Date.now` alone does not move it. */
+const clock = () => new Date().getTime();
 const itemOf = (path: string) => BOOK_FILE.exec(path)?.[2] ?? null;
 
 /** Bodies held by versions, per `<book>/<item>`, with when each was kept (ms; the newest keep of that body). */
@@ -70,7 +72,7 @@ function watchBook(db: Dexie): void {
     if (versions?.has(body)) return;
     // The writer's own write, within ten minutes of a version of the item (F2).
     // (A version stamped by a clock that was ahead says nothing: only times up to now count.)
-    const now = Date.now();
+    const now = clock();
     const newest = Math.max(-Infinity, ...[...(versions?.values() ?? [])].filter((at) => at <= now));
     if (next.dirty === true && now - newest < WRITING_GAP_MS) return;
     // A trash copy written over by trash(): its words were first kept as another trash entry (F13).
@@ -106,7 +108,7 @@ function watchHistory(db: Dexie): void {
     const body = bodyOf(row.text);
     let versions = kept.get(key);
     if (!versions) kept.set(key, (versions = new Map()));
-    versions.set(body, Date.now());
+    versions.set(body, clock());
     keptById.set(row.id, { key, body });
   });
   texts.hook('deleting', (key) => {

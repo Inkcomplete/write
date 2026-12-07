@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { takeUnkept } from '../testing/keepGuard';
 import { ProjectStore } from '../store/projectStore';
 import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
 import { AuthRequiredError, OfflineError, type ProjectRef } from '../storage/types';
@@ -797,6 +798,7 @@ describe('syncEngine', () => {
     await A.store.trash(id, metas[0]!.id);
     await resolve(A.store, id, path, 'local');
     await A.store.db.files.delete([id, `trash/${metas[0]!.id}.md`]);
+    takeUnkept(); // the test takes the trash copy away itself, as no code path does
     await sync(A);
     expect(remoteFiles().has(path)).toBe(false);
     expect((await A.store.syncSnapshot(id)).tombstones).toEqual([]);

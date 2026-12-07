@@ -2,6 +2,7 @@
 // extension). The step 2 trash and deletion scenarios, the round 2 text-loss scenarios, the
 // front-matter guard (preflight F8) and the format 2 guard (F1), each run on a screenplay.
 import { describe, it, expect } from 'vitest';
+import { takeUnkept } from '../testing/keepGuard';
 import { zipSync, strToU8 } from 'fflate';
 import { ProjectStore } from '../store/projectStore';
 import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
@@ -276,6 +277,7 @@ describe('syncEngine with a screenplay', () => {
     await A.store.trash(id, metas[0]!.id);
     await resolve(A.store, id, path, 'local');
     await A.store.db.files.delete([id, trashPath(metas[0]!.id)]);
+    takeUnkept(); // the test takes the trash copy away itself, as no code path does
     await sync(A);
     expect(remoteFiles().has(path)).toBe(false);
     expect((await A.store.syncSnapshot(id)).tombstones).toEqual([]);
