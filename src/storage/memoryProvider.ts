@@ -7,6 +7,8 @@ import {
   checkTextPath,
   ConflictError,
   FileMissingError,
+  MAX_PICTURE_BYTES,
+  PictureTooLargeError,
   OfflineError,
   RemoteGoneError,
   type AppDataStore,
@@ -174,6 +176,7 @@ export class MemoryProvider implements StorageProvider {
     this.gate();
     const file = this.project(project).files.get(path);
     if (!file?.bytes) throw new FileMissingError(`No such file: ${path}`);
+    if (file.bytes.byteLength > MAX_PICTURE_BYTES) throw new PictureTooLargeError(path, file.bytes.byteLength);
     return { bytes: file.bytes.slice(), revision: file.revision };
   }
 

@@ -46,6 +46,7 @@ import {
   checkAppFileName,
   checkPicturePath,
   checkPictureWrite,
+  PictureTooLargeError,
   checkTextPath,
   type AppDataStore,
   type ProjectRef,
@@ -293,7 +294,9 @@ export class S3Provider implements StorageProvider {
     return this.run(async (s) => {
       const book = this.bookKey(s, project);
       await this.checkMarker(s, project);
-      const got = await s.client.getBytes(`${book}${path}`);
+      const got = await s.client.getBytes(`${book}${path}`).catch((e: unknown) => {
+        throw e instanceof PictureTooLargeError ? new PictureTooLargeError(path, e.size) : e;
+      });
       if (!got) {
         await this.checkMarker(s, project, true);
         throw new FileMissingError(`No such file: ${path}`);

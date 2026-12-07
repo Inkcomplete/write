@@ -8,6 +8,7 @@ import {
   FileMissingError,
   MAX_PICTURE_BYTES,
   OfflineError,
+  PictureTooLargeError,
   RemoteGoneError,
   type ProjectRef,
   type StorageProvider,
@@ -411,6 +412,23 @@ export function providerContract(
           expect((await b.list(project)).map((f) => f.path)).toEqual([JPG]);
           for (const path of strays) await expectRefusedPlainly(b.readBytes(project, path));
         });
+
+        it('a picture file larger than the most bytes, put there by hand, is refused with PictureTooLargeError and left there', async () => {
+          const { a, b, project, putRaw } = await fresh();
+          expect(putRaw, 'the pair needs putRaw for the picture cases').toBeDefined();
+          await putRaw!(project, PNG, pictureBytes(MAX_PICTURE_BYTES + 1));
+          await a.writeBytes(project, JPG, everyByte(), 'image/jpeg', null);
+          const error = await b.readBytes(project, PNG).then(
+            () => null,
+            (e: unknown) => e,
+          );
+          expect(error).toBeInstanceOf(PictureTooLargeError);
+          expect((error as PictureTooLargeError).path).toBe(PNG);
+          expect((error as PictureTooLargeError).size).toBeGreaterThan(MAX_PICTURE_BYTES);
+          for (const kind of [ConflictError, FileMissingError, RemoteGoneError, AuthRequiredError, OfflineError]) expect(error).not.toBeInstanceOf(kind);
+          expect((await b.list(project)).map((f) => f.path).sort()).toEqual([JPG, PNG].sort());
+          expectSameBytes((await b.readBytes(project, JPG)).bytes, everyByte());
+        }, 120_000);
 
         it('a missing picture is FileMissingError; a missing book is RemoteGoneError', async () => {
           const { a, project, deleteProject } = await fresh();

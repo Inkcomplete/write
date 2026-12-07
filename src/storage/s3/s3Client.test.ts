@@ -12,7 +12,7 @@ import {
   type S3ClientOptions,
   type S3Config,
 } from './s3Client';
-import { AuthRequiredError, ConflictError, MAX_PICTURE_BYTES, OfflineError } from '../types';
+import { AuthRequiredError, ConflictError, MAX_PICTURE_BYTES, OfflineError, PictureTooLargeError } from '../types';
 import {
   FAKE_S3_BUCKET,
   FAKE_S3_ENDPOINT,
@@ -190,6 +190,57 @@ describe('picture bytes (step 7)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('getBytes refuses more than the most bytes a picture may have (I-2)', () => {
+  /** A fetch that answers every GET with `size` bytes, streamed in 64 kB chunks, counting what was pulled from the body. */
+  function bigAnswer(size: number, contentLength: boolean) {
+    const fake = createFakeS3();
+    const seen = { pulled: 0, cancelled: false };
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') !== 'GET') return fake.fetch(input, init);
+      let sent = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (sent >= size) return controller.close();
+          const n = Math.min(65_536, size - sent);
+          sent += n;
+          seen.pulled = sent;
+          controller.enqueue(new Uint8Array(n));
+        },
+        cancel() {
+          seen.cancelled = true;
+        },
+      });
+      const headers: Record<string, string> = { etag: '"abc"' };
+      if (contentLength) headers['content-length'] = String(size);
+      return new Response(body, { status: 200, headers });
+    }) as typeof fetch;
+    const client = createS3Client({ keys: async () => FAKE_S3_KEYS, fetch: fetchImpl, sleep: async () => {}, config: CONFIG });
+    return { client, seen };
+  }
+
+  it('by Content-Length, before reading the body', async () => {
+    const { client, seen } = bigAnswer(60_000_000, true);
+    const error = await client.getBytes('inkcomplete/b/images/k3v9q2m8x1ab.jpg').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PictureTooLargeError);
+    expect((error as PictureTooLargeError).size).toBe(60_000_000);
+    expect(seen.pulled).toBeLessThan(1_000_000);
+  });
+
+  it('without Content-Length, as soon as the body passes the limit', async () => {
+    const { client, seen } = bigAnswer(60_000_000, false);
+    const error = await client.getBytes('inkcomplete/b/images/k3v9q2m8x1ab.jpg').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PictureTooLargeError);
+    expect((error as PictureTooLargeError).size).toBeGreaterThan(MAX_PICTURE_BYTES);
+    expect(seen.pulled).toBeLessThan(MAX_PICTURE_BYTES + 200_000);
+    expect(seen.cancelled).toBe(true);
+  });
+
+  it('exactly the most bytes are read whole', async () => {
+    const { client } = bigAnswer(MAX_PICTURE_BYTES, false);
+    expect((await client.getBytes('inkcomplete/b/images/k3v9q2m8x1ab.jpg'))!.bytes.byteLength).toBe(MAX_PICTURE_BYTES);
   });
 });
 

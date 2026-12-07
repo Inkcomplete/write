@@ -7,6 +7,8 @@ import {
   checkTextPath,
   ConflictError,
   FileMissingError,
+  MAX_PICTURE_BYTES,
+  PictureTooLargeError,
   RemoteGoneError,
   type ProjectRef,
   type RemoteFile,
@@ -260,7 +262,11 @@ export class LocalProvider implements StorageProvider {
       const handle = await this.findFile(book, parsePath(path));
       if (!handle) throw new FileMissingError(`No such file: ${path}`);
       const file = await this.fileOrMissing(handle, path);
-      return { bytes: new Uint8Array(await file.arrayBuffer()), revision: revisionOf(file) };
+      // Checked before the body is read: a large file put there by hand is never read whole.
+      if (file.size > MAX_PICTURE_BYTES) throw new PictureTooLargeError(path, file.size);
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (bytes.byteLength > MAX_PICTURE_BYTES) throw new PictureTooLargeError(path, bytes.byteLength);
+      return { bytes, revision: revisionOf(file) };
     });
   }
 

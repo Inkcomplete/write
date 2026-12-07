@@ -20,7 +20,7 @@
 // - errors carry no body, URL, header, key id or signature: S3Error has a plain sentence, the
 //   status and the storage's error code only. Nothing is logged here.
 import { signRequest, uriEncode } from './sigv4';
-import { AuthRequiredError, ConflictError, MAX_PICTURE_BYTES, OfflineError, byteTimeoutMs } from '../types';
+import { AuthRequiredError, ConflictError, MAX_PICTURE_BYTES, OfflineError, PictureTooLargeError, byteTimeoutMs } from '../types';
 import type { S3Connection, StorageKeys } from '../../vault/storageKeys';
 
 export type S3Config = Omit<S3Connection, 'conditionalDelete'>;
@@ -185,6 +185,45 @@ interface Answer {
   status: number;
   headers: Headers;
   body: Uint8Array;
+  /** A 2xx body over `maxBody` was not read (or not read to the end): its size, or at least the bytes seen. */
+  tooLarge?: number;
+}
+
+/**
+ * A 2xx body, read only up to `maxBody` bytes: a Content-Length above it stops before reading,
+ * and a body that turns out longer is cancelled as soon as it passes the limit.
+ */
+async function boundedBody(response: Response, maxBody: number, abort: () => void): Promise<{ body: Uint8Array; tooLarge?: number }> {
+  const declared = Number(response.headers.get('content-length') ?? NaN);
+  if (Number.isFinite(declared) && declared > maxBody) {
+    abort();
+    return { body: new Uint8Array(), tooLarge: declared };
+  }
+  if (!response.body) {
+    const all = new Uint8Array(await response.arrayBuffer());
+    return all.byteLength > maxBody ? { body: new Uint8Array(), tooLarge: all.byteLength } : { body: all };
+  }
+  const reader = response.body.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBody) {
+      await reader.cancel().catch(() => undefined);
+      abort();
+      return { body: new Uint8Array(), tooLarge: total };
+    }
+    parts.push(value);
+  }
+  const body = new Uint8Array(total);
+  let at = 0;
+  for (const part of parts) {
+    body.set(part, at);
+    at += part.byteLength;
+  }
+  return { body };
 }
 
 /** S3's bucket naming rules: lower-case letters, digits, hyphens and dots, 3 to 63 characters, a letter or digit at each end. */
@@ -324,7 +363,7 @@ export function createS3Client(options: S3ClientOptions): S3Client {
     return url;
   }
 
-  async function once(method: string, url: URL, headers: Record<string, string>, body: Uint8Array, waitMs: number): Promise<Answer> {
+  async function once(method: string, url: URL, headers: Record<string, string>, body: Uint8Array, waitMs: number, maxBody?: number): Promise<Answer> {
     const keys = await options.keys();
     if (!keys) throw new AuthRequiredError('The storage keys are locked or not saved on this device.');
     const signed = await signRequest({ method, url, headers, body, region: config.region, ...keys, now: now() });
@@ -351,6 +390,9 @@ export function createS3Client(options: S3ClientOptions): S3Client {
       });
       // A redirect seen with redirect: 'manual' is opaque (status 0): the address is not the bucket's.
       if (response.type === 'opaqueredirect') return { status: 301, headers: new Headers(), body: new Uint8Array() };
+      if (maxBody !== undefined && response.status >= 200 && response.status < 300 && method === 'GET') {
+        return { status: response.status, headers: response.headers, ...(await boundedBody(response, maxBody, () => controller.abort())) };
+      }
       const buffer = NO_BODY.includes(response.status) || method === 'HEAD' ? new ArrayBuffer(0) : await response.arrayBuffer();
       return { status: response.status, headers: response.headers, body: new Uint8Array(buffer) };
     })();
@@ -374,10 +416,10 @@ export function createS3Client(options: S3ClientOptions): S3Client {
   async function send(
     method: string,
     url: URL,
-    opts: { headers?: Record<string, string>; body?: Uint8Array; allow?: number[]; waitMs?: number } = {},
+    opts: { headers?: Record<string, string>; body?: Uint8Array; allow?: number[]; waitMs?: number; maxBody?: number } = {},
   ): Promise<Answer> {
     for (let attempt = 0; ; attempt++) {
-      const answer = await once(method, url, opts.headers ?? {}, opts.body ?? new Uint8Array(), opts.waitMs ?? timeoutMs);
+      const answer = await once(method, url, opts.headers ?? {}, opts.body ?? new Uint8Array(), opts.waitMs ?? timeoutMs, opts.maxBody);
       const { status } = answer;
       if ((status >= 200 && status < 300) || opts.allow?.includes(status)) return answer;
       const code = codeOf(new TextDecoder().decode(answer.body));
@@ -403,14 +445,15 @@ export function createS3Client(options: S3ClientOptions): S3Client {
     return { etag: etagFrom(answer), modified: isoOf(answer.headers.get('last-modified')) };
   }
 
-  /** The body of `key` as it came, or null when there is none. */
-  async function getBody(key: string, waitMs: number): Promise<{ body: Uint8Array; etag: string } | null> {
-    const answer = await send('GET', urlOf(key), { allow: [404], waitMs });
+  /** The body of `key` as it came, or null when there is none. `maxBody`: refuse a longer body (PictureTooLargeError). */
+  async function getBody(key: string, waitMs: number, maxBody?: number): Promise<{ body: Uint8Array; etag: string } | null> {
+    const answer = await send('GET', urlOf(key), { allow: [404], waitMs, maxBody });
     if (answer.status === 404) {
       const code = codeOf(new TextDecoder().decode(answer.body));
       if (code === 'NoSuchBucket') throw new S3Error(404, code);
       return null;
     }
+    if (answer.tooLarge !== undefined) throw new PictureTooLargeError(key, answer.tooLarge);
     return { body: answer.body, etag: etagFrom(answer) };
   }
 
@@ -419,9 +462,12 @@ export function createS3Client(options: S3ClientOptions): S3Client {
     return got && { text: new TextDecoder('utf-8', { ignoreBOM: true }).decode(got.body), etag: got.etag };
   }
 
-  /** The size is not known before the answer: the time a picture of the largest size may take. */
+  /**
+   * The size is not known before the answer: the time a picture of the largest size may take.
+   * More than MAX_PICTURE_BYTES is PictureTooLargeError (carrying the key), never read whole.
+   */
   async function getBytes(key: string) {
-    const got = await getBody(key, byteTimeoutMs(MAX_PICTURE_BYTES, timeoutMs));
+    const got = await getBody(key, byteTimeoutMs(MAX_PICTURE_BYTES, timeoutMs), MAX_PICTURE_BYTES);
     return got && { bytes: got.body, etag: got.etag };
   }
 

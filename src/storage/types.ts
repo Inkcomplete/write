@@ -49,6 +49,22 @@ export function checkAppFileName(name: string): void {
 /** The most bytes a stored picture may have (preflight F5); a provider refuses more before any request. */
 export const MAX_PICTURE_BYTES = 4_000_000;
 
+/**
+ * A picture file holds more than MAX_PICTURE_BYTES (put there outside the app): `readBytes`
+ * refuses it before reading the body (or as soon as the body passes the limit) and leaves the
+ * file where it is. Not offline, not a conflict, not missing: the engine records it for that
+ * picture and goes on. `size` is the file's size, or at least the bytes seen before stopping.
+ */
+export class PictureTooLargeError extends Error {
+  constructor(
+    readonly path: string,
+    readonly size: number,
+  ) {
+    super(`${path} has ${size} bytes; a picture can have at most 4,000,000.`);
+    this.name = 'PictureTooLargeError';
+  }
+}
+
 /** The content type of each stored picture format (preflight F9). */
 export const PICTURE_CONTENT_TYPES: Readonly<Record<PictureExt, string>> = { jpg: 'image/jpeg', png: 'image/png' };
 

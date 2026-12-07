@@ -415,6 +415,18 @@ describe('LocalProvider', () => {
       expect((await provider.readBytes(project, JPG)).bytes).toEqual(new Uint8Array([1, 2, 3]));
     });
 
+    it('a picture file over 4,000,000 bytes is refused by its size, without reading it, and left there (I-2)', async () => {
+      const { provider, project, root } = await connected();
+      const book = await root.getDirectoryHandle(project.id);
+      await book.put(JPG, new Uint8Array(4_000_001));
+      const handle = await (await book.getDirectoryHandle('images')).getFileHandle(JPG.split('/')[1]!);
+      const file = await handle.getFile();
+      const read = vi.spyOn(Object.getPrototypeOf(file) as { arrayBuffer: () => Promise<ArrayBuffer> }, 'arrayBuffer');
+      await expect(provider.readBytes(project, JPG)).rejects.toMatchObject({ name: 'PictureTooLargeError', path: JPG, size: 4_000_001 });
+      expect(read).not.toHaveBeenCalled();
+      expect(book.paths()).toEqual([JPG]);
+    });
+
     it('lists only picture files in images/ and the trash: nothing else there, and no picture elsewhere', async () => {
       const { provider, project, root } = await connected();
       await provider.writeBytes(project, JPG, bytes(), 'image/jpeg', null);
