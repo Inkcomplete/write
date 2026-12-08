@@ -164,6 +164,11 @@ export class PicturePass {
   private removals: { path: string; revision: string; digest: string | undefined }[] = [];
   /** Trash paths this device deleted for good whose file may still be in the storage: images/<id> is not pushed meanwhile. */
   private leaving = new Set<string>();
+  /**
+   * Trash paths this device deleted for good, restored or emptied, as this pass found them. A list
+   * entry whose file is nowhere and whose trash copy went this way is not on its way from anywhere.
+   */
+  private deletedHere = new Set<string>();
   /** Pictures in a row that failed as offline or for a sign-in. */
   private unreachable = 0;
   private stopped = false;
@@ -209,7 +214,11 @@ export class PicturePass {
       if (!f.dirty && f.remoteRev !== null) this.cleanAtStart.add(f.path);
     }
     const tombstones = new Map(snap.tombstones.map((t) => [t.path, t]));
-    for (const t of snap.tombstones) if (t.forGood && isTrashPath(t.path)) this.leaving.add(t.path);
+    for (const t of snap.tombstones) {
+      if (!t.forGood || !isTrashPath(t.path)) continue;
+      this.leaving.add(t.path);
+      this.deletedHere.add(t.path);
+    }
     const paths = [...new Set([...files.keys(), ...this.remote.keys(), ...tombstones.keys()])].sort();
     // The trash first: a picture leaves images/ only after its trash copy is in step.
     const ordered = [...paths.filter(isTrashPath), ...paths.filter((p) => !isTrashPath(p))];
@@ -481,7 +490,8 @@ export class PicturePass {
    * Mends the picture list (preflight F17); the files are the truth for existence. A picture file
    * here with no entry gets one, unless it is this device's own new picture (its entry is being
    * written) or arrived in this phase (its entry may be on its way). An entry goes when its file
-   * is in images/ on neither side and in the trash on either: it was trashed. An entry whose file
+   * is in images/ on neither side and in the trash on either, or was in this device's trash until
+   * the writer deleted it for good: it was trashed. An entry whose file
    * is nowhere is kept (its bytes may still be on their way from the device that added it). A
    * cover naming a picture the list lacks goes. Any change is a local edit of project.json.
    */
@@ -503,7 +513,7 @@ export class PicturePass {
         const [file, trash] = [picturePath(p.id, p.ext), pictureTrashPath(p.id, p.ext)];
         const other = picturePath(p.id, p.ext === 'jpg' ? 'png' : 'jpg');
         if (here.has(file) || this.remote.has(file) || here.has(other) || this.remote.has(other)) return false;
-        return here.has(trash) || this.remote.has(trash);
+        return here.has(trash) || this.remote.has(trash) || this.deletedHere.has(trash);
       })
       .map((p) => p.id);
     const cover = coverOf(manifest);

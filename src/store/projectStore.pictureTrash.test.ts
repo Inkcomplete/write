@@ -276,8 +276,8 @@ describe('restoring a picture from the trash (F4, constraint 2)', () => {
     expect((await store.loadManifest(id)).cover).toBeUndefined();
     expect(await trashed(tp(p.id))).toBeUndefined();
     expect(await store.pictureBytesAt(id, tp(p.id))).toBeNull();
-    // Never pushed: nothing in the storage to remove.
-    expect(await tombstones()).toEqual([]);
+    // Never pushed as far as this device knows; the tombstone is left in case the push did land (a lost answer).
+    expect(await tombstones()).toEqual([{ path: tp(p.id), remoteRev: UNSEEN_PICTURE_REV, digest: await pictureDigest(jpeg(1)), forGood: true }]);
     // The restored picture is this device's to push; the scene that shows it was not written.
     expect(await store.pictureDb.pictures.get([id, ip(p.id)])).toMatchObject({
       dirty: true,
@@ -401,7 +401,7 @@ describe('restoring a picture from the trash (F4, constraint 2)', () => {
 });
 
 describe('deleting a picture for good (constraint 4, F4)', () => {
-  it('removes the trash copy and its bytes and record; a pushed one leaves a tombstone marked for good, one never pushed leaves none', async () => {
+  it('removes the trash copy and its bytes and record; each leaves a tombstone marked for good, with the pushed revision when there is one', async () => {
     const { store, id, rows, pushed, tombstones, trashed } = await book();
     const p = await store.addPicture(id, file(jpeg(1)), 'd');
     const q = await store.addPicture(id, file(jpeg(2)), 'e');
@@ -413,14 +413,16 @@ describe('deleting a picture for good (constraint 4, F4)', () => {
     expect(await rows()).toEqual([]);
     expect(await store.pictureBytesAt(id, tp(p.id))).toBeNull();
     expect(await store.pictureBytesAt(id, tp(q.id))).toBeNull();
-    expect(await tombstones()).toEqual([
+    expect(await tombstones()).toEqual(expect.arrayContaining([
       {
         path: tp(p.id),
         remoteRev: 'r3',
         digest: await pictureDigest(jpeg(1)),
         forGood: true,
       },
-    ]);
+      { path: tp(q.id), remoteRev: UNSEEN_PICTURE_REV, digest: await pictureDigest(jpeg(2)), forGood: true },
+    ]));
+    expect(await tombstones()).toHaveLength(2);
     expect(await trashed(tp(p.id))).toBeUndefined();
     expect(await trashed(tp(q.id))).toBeUndefined();
     expect(await store.trashIndex(id)).toEqual([]);
@@ -447,7 +449,7 @@ describe('deleting a picture for good (constraint 4, F4)', () => {
     await pushed(ip(p.id), 'r1');
     await store.trashPicture(id, p.id); // the trash copy is not pushed yet: images/ waits for it
     await store.deleteForGood(id, tp(p.id));
-    expect(await tombstones()).toEqual([
+    expect((await tombstones()).filter((t) => t.path === ip(p.id))).toEqual([
       {
         path: ip(p.id),
         remoteRev: 'r1',
@@ -470,11 +472,11 @@ describe('deleting a picture for good (constraint 4, F4)', () => {
       remoteRev: UNSEEN_PICTURE_REV,
     });
     await store.deleteForGood(id, tp(p.id));
-    expect((await tombstones()).filter((t) => t.forGood)).toEqual([]);
+    expect((await tombstones()).filter((t) => t.forGood && !t.path.startsWith('trash/'))).toEqual([]);
     await store.deleteForGood(id, tp(twin.id));
     expect(
       (await tombstones())
-        .filter((t) => t.forGood)
+        .filter((t) => t.forGood && !t.path.startsWith('trash/'))
         .map((t) => t.path)
         .sort(),
     ).toEqual([ip(p.id), ip(twin.id)].sort());
@@ -534,14 +536,15 @@ describe('emptying the trash (F39): text first, then pictures, then history rows
     expect(await store.trashIndex(id)).toEqual([]);
     expect(await rows()).toEqual([ip(live.id)]);
     expect(await store.pictureBytesAt(id, tp(p.id))).toBeNull();
-    expect(await tombstones()).toEqual([
+    expect((await tombstones()).sort((x, y) => x.path.localeCompare(y.path))).toEqual([
       {
         path: tp(q.id),
         remoteRev: 'r4',
         digest: await pictureDigest(jpeg(2)),
         forGood: true,
       },
-    ]);
+      { path: tp(p.id), remoteRev: UNSEEN_PICTURE_REV, digest: await pictureDigest(jpeg(1)), forGood: true },
+    ].sort((x, y) => x.path.localeCompare(y.path)));
     expect(await store.history.db.trashed.where('projectId').equals(id).count()).toBe(0);
     expect(await store.history.historySize(id, s.id)).toMatchObject({
       versions: 0,

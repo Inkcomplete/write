@@ -1480,7 +1480,7 @@ export class ProjectStore {
       const rows = found.filter((r): r is PictureRow => r !== undefined && isPictureTrash(r.path));
       for (const row of rows) {
         // The tombstone first: it is what carries this device's own deletion to the storage.
-        if (row.remoteRev != null) await pdb.tombstones.put({ projectId, path: row.path, remoteRev: row.remoteRev, digest: row.digest, forGood: true });
+        await pdb.tombstones.put({ projectId, path: row.path, remoteRev: row.remoteRev ?? UNSEEN_PICTURE_REV, digest: row.digest, forGood: true });
         await pdb.pictures.delete([projectId, row.path]);
         await pdb.pictureBytes.delete([projectId, row.path]);
       }
@@ -1561,7 +1561,7 @@ export class ProjectStore {
     await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes, pdb.tombstones], async () => {
       const row = await pdb.pictures.get([projectId, path]);
       if (!row) return;
-      if (row.remoteRev != null) await pdb.tombstones.put({ projectId, path, remoteRev: row.remoteRev, digest: row.digest, forGood: true });
+      await pdb.tombstones.put({ projectId, path, remoteRev: row.remoteRev ?? UNSEEN_PICTURE_REV, digest: row.digest, forGood: true });
       await pdb.pictures.delete([projectId, path]);
       await pdb.pictureBytes.delete([projectId, path]);
       await this.releaseWaitingRemovals(projectId);

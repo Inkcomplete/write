@@ -159,9 +159,11 @@ describe('restoring a picture from the trash, across devices (F4, G9)', () => {
     await settle();
     await A.store.trashPicture(id, p.id);
     await A.store.restoreFromTrash(id, tp(p.id));
-    expect(await tombs(A)).toEqual([]);
+    // The trash copy was never pushed as far as A knows; the tombstone is there in case it was (a lost answer).
+    expect((await tombs(A)).map((t) => t.path)).toEqual([tp(p.id)]);
     A.provider.log = [];
     await sync(A);
+    expect(await tombs(A)).toEqual([]);
     expect(A.provider.log.filter((l) => l.startsWith('remove ') || l.startsWith('writeBytes '))).toEqual([]);
     await settle();
     expect(remote()).toEqual([ip(p.id)]);
@@ -316,6 +318,87 @@ describe('deleting a picture for good and emptying the trash, across devices (co
     await sync(A);
     expect(remote()).toEqual([]);
     expect(await tombs(A)).toEqual([]);
+  });
+});
+
+describe('a trash copy whose push reached the storage unknown to this device (the answer was lost)', () => {
+  /** A trashes a picture every device has live; the push of the trash copy lands in the storage, but A never hears. */
+  const lostPush = async () => {
+    const t = await devices();
+    const { A, id, sync, settle, add, remote } = t;
+    const p = await add(A, jpeg(1));
+    await settle();
+    await A.store.trashPicture(id, p.id);
+    const real = A.provider.writeBytes.bind(A.provider);
+    let lost = false;
+    vi.spyOn(A.provider, 'writeBytes').mockImplementation(async (ref, path, bytes, type, ifRevision) => {
+      const out = await real(ref, path, bytes, type, ifRevision);
+      if (path === tp(p.id) && !lost) {
+        lost = true;
+        throw new OfflineError();
+      }
+      return out;
+    });
+    expect((await sync(A)).pictureFailures).toEqual([{ path: tp(p.id), reason: 'offline' }]);
+    expect(remote()).toEqual([ip(p.id), tp(p.id)]);
+    return { ...t, p };
+  };
+
+  it('restored: the copy in the storage is removed all the same, and the picture is live everywhere and in no trash', async () => {
+    const { A, B, C, id, settle, remote, here, tombs, p } = await lostPush();
+    await A.store.restoreFromTrash(id, tp(p.id));
+    await settle();
+    expect(remote()).toEqual([ip(p.id)]);
+    for (const d of [A, B, C]) {
+      expect(await here(d)).toEqual([ip(p.id)]);
+      expect(await tombs(d)).toEqual([]);
+    }
+  });
+
+  it('deleted for good: the copy in the storage is removed all the same (B and C, which never saw the trashing, keep the picture live)', async () => {
+    const { A, B, C, id, sync, settle, remote, here, tombs, p } = await lostPush();
+    await A.store.deleteForGood(id, tp(p.id));
+    await sync(A);
+    await sync(A);
+    expect(remote()).toEqual([]);
+    await settle();
+    expect(remote()).toEqual([ip(p.id)]);
+    for (const d of [A, B, C]) {
+      expect(await here(d)).toEqual([ip(p.id)]);
+      expect(await tombs(d)).toEqual([]);
+    }
+  });
+});
+
+describe('a picture deleted for good that the list names again (a merge of project.json can bring an entry back)', () => {
+  it('its entry goes with it: no device is left listing a picture whose bytes are nowhere', async () => {
+    const { A, B, C, id, settle, remote, list, tombs, add } = await devices();
+    const p = await add(A, jpeg(1));
+    const entry = picturesOf(await A.store.loadManifest(id))[0];
+    await A.store.trashPicture(id, p.id);
+    // What a merge does when the other side still lists the picture and this side has no start in common.
+    await A.store.mendPictureList(id, [entry], []);
+    await A.store.emptyTrash(id);
+    expect(await list(A)).toEqual([[p.id, 'A lighthouse']]);
+    await settle();
+    expect(remote()).toEqual([]);
+    for (const d of [A, B, C]) {
+      expect(await list(d)).toEqual([]);
+      expect(await tombs(d)).toEqual([]);
+    }
+  });
+
+  it('an entry whose bytes are nowhere and that this device did not delete is kept: they may be on their way', async () => {
+    const { A, B, id, settle, list, add } = await devices();
+    const p = await add(A, jpeg(1));
+    const entry = picturesOf(await A.store.loadManifest(id))[0];
+    await B.store.mendPictureList(id, [entry], []);
+    A.provider.fail = (op) => (op === 'writeBytes' ? new OfflineError() : null);
+    for (let r = 0; r < 2; r++) await syncOnce(B.store, B.provider, id);
+    expect(await list(B)).toEqual([[p.id, 'A lighthouse']]);
+    A.provider.fail = null;
+    await settle();
+    expect(await list(B)).toEqual([[p.id, 'A lighthouse']]);
   });
 });
 
