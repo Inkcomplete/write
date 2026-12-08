@@ -684,6 +684,32 @@ describe('Delete the copy', () => {
     expect(await entry(0).findByText(ONEDRIVE_SHARE_TEXT.stillShared)).toBeVisible();
     expect((await stored(r.id))!.copyDeletedAt).toBeNull();
   });
+
+  it('after that refusal Stop sharing is offered on the entry, not Delete the copy or Remove; once stopped, Delete the copy is back (final review M2)', async () => {
+    const r = rec({ stoppedAt: at(2) });
+    await save(r);
+    await openPage();
+    await waitFor(() => expect(entries()).toHaveLength(1));
+    const refusal = new ShareError('refused', GOOGLE_SHARE_TEXT.stillShared);
+    refusal.linkWorks = true;
+    target('gdocs').deleteCopy.mockRejectedValueOnce(refusal);
+    const user = userEvent.setup();
+    await user.click(entry(0).getByRole('button', { name: 'Delete the copy' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete the copy' }));
+    expect(await entry(0).findByText(GOOGLE_SHARE_TEXT.stillShared)).toBeVisible();
+    // The link works: neither deleting the copy nor removing the entry is offered until it is stopped.
+    await waitFor(() => expect(buttonNames(0)).toEqual(['Stop sharing']));
+    expect(entries()[0]).toHaveTextContent('Link active');
+    expect(entries()[0]).not.toHaveTextContent('Link removed');
+    await user.click(entry(0).getByRole('button', { name: 'Stop sharing' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Stop sharing “The Salt Road”?' })).getByRole('button', { name: 'Stop sharing' }));
+    expect(await entry(0).findByText('Stopped sharing “The Salt Road”. The link no longer works.')).toBeVisible();
+    expect(target('gdocs').deleteCopy).toHaveBeenCalledTimes(1);
+    expect(target('gdocs').calls.at(-1)).toBe('stop');
+    expect((await stored(r.id))!.copyDeletedAt).toBeNull();
+    await waitFor(() => expect(buttonNames(0)).toEqual(['Delete the copy', 'Remove from this list']));
+    expect(entries()[0]).toHaveTextContent('Link removed');
+  });
 });
 
 describe('Remove from this list', () => {

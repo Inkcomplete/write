@@ -198,8 +198,14 @@ interface EntryState {
    * record still names that copy. Never stored: after a reload the writer presses Stop again.
    */
   unfound: { remoteId: string | null; linkCreatedAt: string | null } | null;
+  /**
+   * The copy (as `sameCopy` compares them) that `Delete the copy` was refused for because Google or
+   * Microsoft says its link still works, though the record says stopped (final review M2): `Stop
+   * sharing` is offered, and neither Delete nor Remove, until a stop succeeds. Never stored.
+   */
+  stillLinked: { remoteId: string | null; linkCreatedAt: string | null } | null;
 }
-const IDLE: EntryState = { step: null, done: [], problem: null, accessUnsure: false, copied: null, unfound: null };
+const IDLE: EntryState = { step: null, done: [], problem: null, accessUnsure: false, copied: null, unfound: null, stillLinked: null };
 
 type Dialog =
   | { kind: 'share' }
@@ -211,6 +217,8 @@ type Dialog =
 const freelyRemovable = (r: ShareRecord) => !hasActiveLink(r) && !(isHandedOver(r) && r.copyDeletedAt === null);
 /** An entry that may still have a working link, but whose copy was just answered "cannot find": Remove is offered behind a question. */
 const isUnfound = (r: ShareRecord, state: EntryState) => !freelyRemovable(r) && state.unfound !== null && sameCopy(r, state.unfound);
+/** An entry whose record says stopped, but whose copy Google or Microsoft just said still has a working link. */
+const isStillLinked = (r: ShareRecord, state: EntryState) => !hasActiveLink(r) && state.stillLinked !== null && sameCopy(r, state.stillLinked);
 /** The answer "cannot find" from a target. */
 const isGone = (err: unknown) => err instanceof ShareError && err.code === 'gone';
 
@@ -398,7 +406,7 @@ export default function SharingView({ projectId, targets = LINK_TARGETS }: { pro
       }
       const stopped = await saveChange(projectId, r, (from) => (sameCopy(from, r) ? { ...from, stoppedAt: timeAfter(from, new Date()) } : null));
       const done = [stopped ? SHARING_TEXT.stopped(r.title) : `${SHARING_TEXT.stopped(r.title)} ${SHARING_TEXT.notSaved}`];
-      patch(r.id, { done });
+      patch(r.id, { done, stillLinked: null });
       if (!alsoDelete) return;
       step('delete');
       try {
@@ -425,7 +433,8 @@ export default function SharingView({ projectId, targets = LINK_TARGETS }: { pro
         await signedIn;
         await t.deleteCopy(r);
       } catch (err) {
-        patch(r.id, { problem: plain(err, where), ...(isGone(err) ? { unfound: copyOf(r) } : {}) });
+        const linkWorks = err instanceof ShareError && err.linkWorks === true;
+        patch(r.id, { problem: plain(err, where), ...(isGone(err) ? { unfound: copyOf(r) } : {}), ...(linkWorks ? { stillLinked: copyOf(r) } : {}) });
         return;
       }
       const saved = await saveChange(projectId, r, (from) => (sameCopy(from, r) ? { ...from, copyDeletedAt: timeAfter(from, new Date()) } : null));
@@ -669,12 +678,13 @@ function Entry({
   const busy = state.step !== null;
   const linked = isLink(r.where) ? r.where : null;
   const active = hasActiveLink(r);
+  const stillLinked = isStillLinked(r, state);
   const handedOver = isHandedOver(r);
   const deleted = r.copyDeletedAt !== null;
   const chapterGone = r.what.kind === 'chapter' && chapter === null;
   const prefix = `${bookTitle} - `;
   const chapterTitle = chapter?.title ?? (bookTitle !== '' && r.title.startsWith(prefix) ? r.title.slice(prefix.length) : r.title);
-  const state_ = !linked ? null : handedOver ? (deleted ? SHARING_TEXT.handedOverDeleted : SHARING_TEXT.handedOver) : active ? SHARING_TEXT.active : deleted ? SHARING_TEXT.removedDeleted : SHARING_TEXT.removed;
+  const state_ = !linked ? null : handedOver ? (deleted ? SHARING_TEXT.handedOverDeleted : SHARING_TEXT.handedOver) : active || stillLinked ? SHARING_TEXT.active : deleted ? SHARING_TEXT.removedDeleted : SHARING_TEXT.removed;
   // While one action runs, nothing else can be pressed in this entry (F26).
   const press = (fn: () => void) => () => {
     if (!busy) fn();
@@ -718,7 +728,7 @@ function Entry({
       );
     }
   }
-  if (target && active) {
+  if (target && (active || stillLinked)) {
     buttons.push(
       <button key="stop" type="button" aria-disabled={disabled} onClick={(e) => !busy && onStop(e.currentTarget)}>
         {SHARING_TEXT.stop}
@@ -726,7 +736,7 @@ function Entry({
     );
   }
   // Stop first, then delete (F20): only a copy with no link of the app's.
-  if (target && linked && !active && !deleted) {
+  if (target && linked && !active && !stillLinked && !deleted) {
     buttons.push(
       <button key="delete" type="button" aria-disabled={disabled} onClick={(e) => !busy && onDelete(e.currentTarget)}>
         {SHARING_TEXT.deleteCopy}
@@ -735,7 +745,7 @@ function Entry({
   }
   // Never for a working link (F23, F26), nor for a copy handed over that may carry the writer's own,
   // unless the copy could not be found just now (asked first, in the page).
-  if (freelyRemovable(r) || isUnfound(r, state)) {
+  if ((freelyRemovable(r) && !stillLinked) || isUnfound(r, state)) {
     buttons.push(
       <button key="remove" type="button" aria-disabled={disabled} onClick={(e) => !busy && onRemove(e.currentTarget)}>
         {SHARING_TEXT.remove}

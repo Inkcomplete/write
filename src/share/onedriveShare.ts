@@ -38,7 +38,7 @@ import { MAX_COPIES_FOLDER_NAMES, copiesFolderName, isCopiesFolderName } from '.
 import { AuthRequiredError, OfflineError } from '../storage/types';
 import { OFFLINE_TEXT, ShareHttpError, createShareHttp, type ShareRequest } from './http';
 import { linkOf } from './shareRecord';
-import { ShareError, type LeftCopy, type LinkTarget } from './targets';
+import { ShareError, linkStillWorks, type LeftCopy, type LinkTarget } from './targets';
 import type { ShareRecord } from './types';
 
 const HOST = 'graph.microsoft.com';
@@ -558,7 +558,7 @@ export function onedriveShareTarget(auth: OneDriveShareAuth, options: OneDriveSh
 
     async deleteCopy(r) {
       const file = await owned(r);
-      if (!isHandedOver(r) && stillLinked(await linkPermissionsOf(file.id), recordedPermission(r))) throw new ShareError('refused', ONEDRIVE_SHARE_TEXT.stillShared);
+      if (!isHandedOver(r) && stillLinked(await linkPermissionsOf(file.id), recordedPermission(r))) throw linkStillWorks(ONEDRIVE_SHARE_TEXT.stillShared);
       const response = await send({ method: 'DELETE', url: itemUrl(file.id), allow: [404] });
       if (response.status === 404) throw gone();
       // The copy is deleted; its folder goes with it when that left it empty.

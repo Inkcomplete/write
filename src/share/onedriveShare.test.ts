@@ -910,6 +910,7 @@ describe('deleteCopy', () => {
     const error = await caught(s.target.deleteCopy(record));
     expect(error.code).toBe('refused');
     expect(error.message).toBe(ONEDRIVE_SHARE_TEXT.stillShared);
+    expect(error.linkWorks).toBe(true);
     expect(s.graph.items.has(made.remoteId)).toBe(true);
     expect(s.graph.linksOf(made.remoteId)).toEqual([made.link]);
   });

@@ -841,6 +841,8 @@ describe('deleteCopy', () => {
     const e = await caught(s.target.deleteCopy(record));
     expect(e.code).toBe('refused');
     expect(e.message).toBe(GOOGLE_SHARE_TEXT.stillShared);
+    // Marked, so that the Sharing page offers Stop sharing (final review M2).
+    expect(e.linkWorks).toBe(true);
     expect(s.drive.files.get(made.remoteId)!.trashed).toBe(false);
     expect(s.drive.permissionsOf(made.remoteId)).toHaveLength(1);
   });

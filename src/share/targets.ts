@@ -36,6 +36,11 @@ export class ShareError extends Error {
    * it as stopped (unless `left.linkState` is 'unknown', where the new copy is recorded as shared).
    */
   stopped?: { copyDeleted: boolean };
+  /**
+   * Set by `deleteCopy` only: it refused because the service says a link to the copy still works,
+   * though the record may say it was stopped. The caller offers `Stop sharing` (final review M2).
+   */
+  linkWorks?: boolean;
 
   constructor(
     readonly code: ShareErrorCode,
@@ -44,6 +49,13 @@ export class ShareError extends Error {
     super(message);
     this.name = 'ShareError';
   }
+}
+
+/** `deleteCopy`'s refusal while a link to the copy still works (F20), marked so the caller can offer `Stop sharing`. */
+export function linkStillWorks(message: string): ShareError {
+  const error = new ShareError('refused', message);
+  error.linkWorks = true;
+  return error;
 }
 
 /** A copy behind a link; or, for a OneDrive copy Microsoft would not link (F1.3), the copy alone with the address to open it in OneDrive. */

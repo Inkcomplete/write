@@ -31,7 +31,7 @@ import { isAppId } from '../project/ids';
 import { AuthRequiredError, OfflineError } from '../storage/types';
 import { OFFLINE_TEXT, ShareHttpError, createShareHttp, type ShareRequest } from './http';
 import { linkOf } from './shareRecord';
-import { ShareError, type LeftCopy, type LinkAccess, type LinkTarget } from './targets';
+import { ShareError, linkStillWorks, type LeftCopy, type LinkAccess, type LinkTarget } from './targets';
 import type { ShareRecord } from './types';
 
 const HOST = 'www.googleapis.com';
@@ -545,7 +545,7 @@ export function googleShareTarget(auth: GoogleShareAuth, options: GoogleShareOpt
       const file = await owned(r);
       // Before anything else, also for a copy already in the trash: its link works there too.
       for (const id of await copiesOf(r, file.id)) {
-        if ((await anyoneOf(id)).length > 0) throw new ShareError('refused', GOOGLE_SHARE_TEXT.stillShared);
+        if ((await anyoneOf(id)).length > 0) throw linkStillWorks(GOOGLE_SHARE_TEXT.stillShared);
       }
       if (file.trashed) return;
       await trash(file.id);
