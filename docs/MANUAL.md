@@ -58,6 +58,8 @@ Last updated: 8 December 2026.
 48. [Promise to write](#48-promise-to-write)
 49. [Focus mode](#49-focus-mode)
 50. [Keyboard shortcuts](#50-keyboard-shortcuts)
+51. [Sharing a chapter or the book](#51-sharing-a-chapter-or-the-book)
+52. [Shared copies](#52-shared-copies)
 
 ## 1. Start a book
 
@@ -73,7 +75,7 @@ The home screen, under the name Inkcomplete and the line "Every book starts unfi
 
 The screen has three parts.
 
-- **Binder** (left): your book's chapters, sections, scenes and note pages, in order, and under them the story bible (section 24). Under the story bible are the book's cover and **Pictures** (section 40), then, each with a small icon, **Book details** (section 44), **Find and replace** (section 43), **Export (save a copy)** (a menu: **Word document (.docx)**, **Markdown (.md)**, **E-book (.epub)**, **Printed book (PDF)** and **Book as a zip file**; sections 7, 37, 45 and 46), **Import a manuscript** (section 6) and **Trash** (section 42). Under them is **Wordict · progress** (section 47), with today's words under it, for example "120 of 500 words today". The book's total word count is at the foot of the binder.
+- **Binder** (left): your book's chapters, sections, scenes and note pages, in order, and under them the story bible (section 24). Under the story bible are the book's cover and **Pictures** (section 40), then, each with a small icon, **Book details** (section 44), **Find and replace** (section 43), **Export (save a copy)** (a menu: **Word document (.docx)**, **Markdown (.md)**, **E-book (.epub)**, **Printed book (PDF)** and **Book as a zip file**; sections 7, 37, 45 and 46), **Import a manuscript** (section 6), **Sharing** (in a novel; section 52) and **Trash** (section 42). Under them is **Wordict · progress** (section 47), with today's words under it, for example "120 of 500 words today". The book's total word count is at the foot of the binder.
 - **Editor** (middle): the scene you are writing, with its place in the book (for example "Chapter 2 · Scene 3") and its word count above the text. Above the text are also **Aa** (how the page looks, section 38), **Insert picture** (section 39) and **Add a note**, and, once the scene has notes, **Notes · 2** (the number counts the scene's open notes); on a wide window your notes show beside the text (section 35). Under them, in a line of their own, are **Make a promise** (section 48) and **Focus** (section 49).
 
 ![The writing screen in the dark look: the binder with chapters, scenes and the story bible on the left, a scene in the middle with Aa, Insert picture and Add a note above it and a paused promise and Focus under them, and the scene card on the right](screenshots/write.png)
@@ -156,12 +158,15 @@ images/          your pictures and the cover, as JPEG or PNG files (section 39)
 trash/           scenes, entries and pictures you moved to the trash, and the copies described in section 13
 notes/           your notes (the post-its), one small file for each change (section 35)
 stats/           the word counts, one file for each device that counted words (section 47)
+shares/          the list of what you have shared from the book, with the links (section 52)
 settings.json    your Inkcomplete settings: the assistant switches and models
 ```
 
 Each scene file starts with a few lines between `---` marks that hold the scene card, including its title. The text follows. A story bible entry's file is made the same way, with its title, type and other names at the top.
 
 **Settings in the zip.** The zip also holds your settings (section 18), but never your Claude API key, and never your S3 storage keys or the address of your bucket. When you open a zip whose settings are newer than the ones in use, Inkcomplete asks "Use the settings in this zip?". Choose **Use these settings** to take them, or **Cancel** to keep yours. If the assistant was turned off for the book where you exported it, it stays off for the opened book, without asking.
+
+**Shared links in the zip.** If you have shared anything from the book (section 51), the zip holds the list of what you shared, with each link, and the export says so: "The backup also holds the list of what you have shared from this book, with the links." Anyone you give the zip to can see those links, and open any that still work.
 
 **Export the books you care about regularly**, unless you keep them in your own storage (section 9). For a book kept on this device only, the zip is the only copy outside your browser. The zip holds the book as it is now, its trash included, but not its earlier versions: those stay in this browser only (section 41).
 
@@ -782,6 +787,28 @@ In a novel, a note page has **Aa**, **Insert picture** and the **History** tab, 
 | Focus mode did not use the full screen | Tick **Use the full screen** in **Focus settings** or in **Settings**. Some browsers refuse it, and an iPhone cannot do it; focus mode works without it (section 49). |
 | **Ctrl+Alt+F** (Cmd+Option+F) does nothing | A window, such as a question, is open over the book, or your browser or system took the keys. Use **Focus** above the text instead (section 49). |
 | The promise clock is not running | It runs only while you type in a scene of the book, and stands still a minute after your last key. Typing in a note page or in Sideworld does not run it. With counting switched off on this device, no promise is offered (section 48). |
+| **Sharing** is not at the foot of the binder | It is offered in novels only, not in a screenplay. On a phone or a narrow window the binder is folded away: open it with **Binder** (section 2). |
+| The email has no attachment | Your browser cannot attach a file to an email by itself. The Word file was downloaded when you chose **Share**: attach it to the email yourself, or choose **Download again** (section 51). |
+| **The copy is in your OneDrive** instead of a link | Microsoft did not let Inkcomplete make a link with the narrow access it has, and Inkcomplete does not ask for more. The copy is in your OneDrive: choose **Open in OneDrive**, find the copy and choose Share there (section 51). |
+| "Google did not allow a link that anyone can open. If this is a work or school account, your organisation may have turned such links off. …" (or the same for Microsoft) | Your organisation does not allow links that anyone can open. The copy is in your Drive or OneDrive, not shared. Share by email, or ask your administrator. |
+| "This copy is too large for Google Docs. Share one chapter at a time, or share by email." | Do what it says. Nothing was uploaded. |
+| "The link may have been made" | The connection was lost before Google or Microsoft said whether the link was made. Treat it as working: the copy is on the Sharing page, where **Stop sharing** removes the link if there is one (section 52). |
+| "The link could not be removed, so it still works. Try again." | Stop sharing did not finish, so the link still works. Check that you are online and signed in, and choose **Stop sharing** again. |
+| The shared link still works after **Stop sharing** said it no longer works | The link Inkcomplete made is gone, but the copy can be reached another way: a folder that holds it is shared, someone was added by name, or (OneDrive) you made a link yourself. Check **Manage access** on the copy and its folders in Google Drive or OneDrive (section 52). |
+| "Inkcomplete cannot find this shared copy in the Google Drive you are signed in to. It may have been deleted there, or shared from another account." (or the same for OneDrive) | You may be signed in to another account than the one you shared from: sign in to that account and try again. If the copy was deleted, choose **Remove from this list**; it asks first, because Inkcomplete could not check whether the link still works (section 52). |
+| "Updated “…”, but Google had to make a new copy, so the link has changed. …" | Google could not replace the copy in place, so the old link no longer works. Send the new link to anyone who should still read it. |
+| "The link to this copy still works, so the copy was not deleted. Stop sharing it first." | Google or Microsoft says a link to the copy still works, although the list says it was stopped: someone shared it again in Google Docs or OneDrive, or a link asked for earlier was made late. The entry now says **Link active** and offers **Stop sharing**: choose it, then **Delete the copy** (section 52). |
+| "This copy’s link was changed in Google Docs, so Inkcomplete did not update it. Check its sharing there." | The link's access was changed in Google Docs (to **Editor**, for example), so Inkcomplete leaves the copy as it is. Open it in Google Docs and check who can open it (section 52). |
+| "This copy is not shared by a link any more, so nothing was changed." | The copy has no link any more (it was stopped on another device, or in Google Docs). Nothing was changed. Wait for your devices to sync, then look at the entry again. If it still says **Link active**, choose **Stop sharing**: the list then says the link is removed (section 52). |
+| "Inkcomplete could not check whether this book has shared links that still work. …" when deleting a book | The book's list of shared copies could not be read on this device. Choose **Cancel**, open the book and look at **Sharing** before you delete it (section 52). |
+| "This chapter is no longer in the book, so the shared copy cannot be updated." | The chapter was moved to the trash or removed. The shared copy stays as it was; stop sharing it if you no longer want it read. |
+| "Link: not available" on the Sharing page | The list holds a link that does not look like one Google or Microsoft makes, so it is not shown or opened. Open the copy in your Drive or OneDrive, in **Shared copies**, to see its sharing there. |
+| "This list could not be updated to say so." | What you asked was done at Google or Microsoft, but the book's list could not be saved. Reload the page and look at the entry again; if it still shows the old state, do it again. |
+| A shared copy does not show on your other device | The list syncs with the book. Wait for both devices to sync, then click into the other device's window (section 52). |
+| "The backup also holds the list of what you have shared from this book, with the links." | Nothing is wrong: the zip holds your shared links. Keep it as private as the links (section 7). |
+| "This note is no longer in the trash, so it was not deleted." | Another device restored the note before this one deleted it. It is back among your notes. Move it to the trash and delete it again if you meant to. |
+| "Could not delete this note. Try again." or "Could not delete the notes. Try again." | Nothing was deleted. Try again; if it keeps happening, reload the page. |
+| A note you deleted for good is in the trash again on another device, or its words came back as a loose note | The other device runs an older Inkcomplete, or restored or replied to the note at the same moment (section 31). Reload Inkcomplete there, and delete it for good again. |
 
 Found a bug or want to ask for something? Open an issue at https://github.com/Inkcomplete/write/issues.
 
@@ -821,7 +848,8 @@ Found a bug or want to ask for something? Open an issue at https://github.com/In
 - **Notes in an older version of Inkcomplete.** An older version, on another device, does not show your notes (section 35) at all, but leaves them alone and keeps syncing the book's text. A zip it exports has no notes, and if it moves the book to another folder, the notes stay in the old folder (and on your updated devices). A zip from this version opened in an older version loses its notes there. Update every device and nothing is lost: the notes are still in your storage.
 - **A tab of an older Inkcomplete left open in the same browser.** It does not know notes. In a book that has notes it cannot finish saving to your storage when the book is kept in Google Drive or OneDrive: it says the save failed, every time it tries. (With a folder on your computer it saves as before.) Nothing is lost. Reload that tab.
 - **A book with many notes takes longer to open on a new device the first time.** Each note change is its own small file, and each is fetched once.
-- **Notes cannot be deleted for good yet.** **Move to trash** hides a note everywhere but in the **In the trash** list of the Procrastinote page, where **Restore** brings it back. Its files stay in the book. Notes are not on the Trash screen, and **Empty the trash** does not touch them; "delete for good" for notes is planned.
+- **A note deleted for good, and an older version of Inkcomplete.** A device or tab still running a version from before notes could be deleted for good shows such a note as an ordinary note in the trash, and puts its files back in your storage while it still holds them. Each updated device removes them again on its next sync (with Google Drive or OneDrive, each round puts the files in the storage's bin again). This stops once the older device or tab is reloaded and updated. Reload Inkcomplete on every device after an update.
+- **A note deleted for good while it was restored elsewhere.** Inkcomplete brings the book up to date before it deletes, and does not delete a note that is no longer in the trash. In a rare crossing, when another device restores the note, or adds a reply or an edit, at the very moment it is deleted, those words come back as a loose note (one that has lost its note says "The note this reply belonged to is missing."), sometimes twice, once from each device. Nothing you wrote is lost; delete the loose note for good again if you do not want it.
 - **Two identical loose notes.** When a note's file was changed outside Inkcomplete and two devices both settled it, or Google Drive held two copies of it, the same text can come back as two loose notes. Nothing is lost; move one to the trash.
 - **A highlight can be lost when a word changes.** Inkcomplete would rather lose a note's highlight than put it on the wrong words. A note on a whole paragraph, or on a short line of speech on its own, has no words around it to be found by, so changing a word in it can lose the highlight. The note stays on the scene, with its words quoted (section 35).
 - **Tab does not reach every line type everywhere.** It skips a type the saved file could not keep in that place, for example Dialogue with no Character above it, and a second Parenthetical straight under another cannot be reached with it. Type the brackets yourself, or use **Line type**, which refuses a type the file cannot keep and says so to screen readers.
@@ -862,6 +890,27 @@ Found a bug or want to ask for something? Open an issue at https://github.com/In
 - **Recovered words count on the day they are recovered.** If a tab closed with unsaved words, they are counted once, on the day you open the book again, not on the day you typed them. Words typed in the last moments before a tab closed may not be counted at all.
 - **The word counts cannot be deleted or edited in Inkcomplete.** You can delete a device's file from the book's `stats` folder in your storage, but any device that still holds a copy of it puts it back.
 - **"Saved" means the text.** The day's word count follows with the next sync, up to two minutes later. A tab closed straight after typing keeps its last count on the device until the book is next opened there.
+- **Sharing has not been tried with real accounts yet.** Sharing as a Google Docs or OneDrive link was built and tested against stand-ins for Google and Microsoft, not against real accounts; the owner's checks (docs/manual-checks.md, section 17) list what is still to be tried. In particular, it is not yet known whether Microsoft lets Inkcomplete make a OneDrive link with the narrow access it has (section 51): you may always get **The copy is in your OneDrive** instead, and the Sharing page can then neither show nor stop a link you make there.
+- **Stop sharing cannot take back what has left.** It removes the link Inkcomplete made, and nothing else (section 52): not a copy someone opened, downloaded, printed or copied (a reader of a Google Doc can make their own copy), not an email already sent, not people you added by name in Google Drive or OneDrive, not a link you made yourself in OneDrive on a copy Inkcomplete left there without one, and not access that comes from a shared folder holding the copy. A Google Doc in a folder that is itself shared with anyone who has the link cannot be stopped from Inkcomplete: **Stop sharing** does not say it stopped for as long as the folder's link opens the copy. In OneDrive it is the other way round: **Stop sharing** removes the copy's own link and says the link no longer works, even while a folder you shared with a link still opens the copy. Stop sharing that folder in OneDrive. A folder shared with named people does not prevent stopping the link, but those people keep their access. Nor does it touch what Google's or Microsoft's bin still holds.
+- **Deleting a book, clearing the browser's data or restoring an old zip does not stop a link.** Deleting a book deletes its list of shared copies with it; links you did not stop first keep working, and can then be stopped only in Google Drive or OneDrive, in **Shared copies**. Before you delete a book, stop its links on the Sharing page (the delete question reminds you when the book has links that still work). The reminder counts only what the list says: an entry you removed from the list after "cannot find", and a link you made yourself in OneDrive, are not counted.
+- **A zip holds the list of shared copies, with the links.** Opening that zip makes a new book that holds the same list, from which those links can still be stopped (section 7).
+- **The Sharing page shows what the book's list says.** It asks Google and Microsoft nothing until you press a button, so a change made on another device shows only once that device has synced, and a device whose clock is far wrong can make the list show a link as working after it was stopped (never the other way round). **Stop sharing** always acts on the real copy and says what Google or Microsoft answered.
+- **"Cannot find" is not remembered.** When a copy cannot be found (it is in another account, or was deleted by hand), **Remove from this list** is offered only until you reload the page; press **Stop sharing** again to get it back. A change of access whose answer was lost, and **Stop sharing** offered after "The link to this copy still works, so the copy was not deleted. …", are likewise not remembered after a reload.
+- **Closing the Share dialog while it says "Making the link…" does not stop the link.** The link is made all the same, and the copy is listed on the Sharing page as shared, where you can stop it.
+- **A link whose answer never came is listed as working.** If the connection is lost after the link was asked for, the copy is listed as shared although the link may not have been made, so that you can stop it.
+- **A Google link changed in Google Docs is not followed.** If you change a link's access in Google Docs (to **Editor**, for example), the Sharing page still shows what you chose in Inkcomplete, and **Update the shared copy** leaves such a copy alone when Google would need a new one: "This copy’s link was changed in Google Docs, so Inkcomplete did not update it. Check its sharing there."
+- **Passing over the Google choice loads Google's sign-in code.** In the Share dialog, choosing **As a Google Docs link** loads Google's sign-in code from `accounts.google.com`, so that its window can open when you press **Share**. Moving through the choices with the arrow keys, from **By email** to **As a OneDrive link**, passes over it and loads it too. Nothing else is sent before you press **Share**.
+- **An older version of Inkcomplete and shared copies.** A device or tab still on the version before sharing does not show the Sharing page, and may write an older copy of an entry of the list back until it is reloaded. Reload Inkcomplete on every device after an update.
+- **One sign-in per tab.** A tab has one Google sign-in and one Microsoft sign-in, and Inkcomplete shares into that account. A copy shared from another account cannot be found from this one.
+- **Sharing a Google Doc asks for both of Google's permissions**, as keeping a book in Google Drive does (section 9), even when you only share.
+- **Size.** Google decides how large a file it turns into a Google Doc; a whole long book, or one with many pictures, may be too large ("This copy is too large for Google Docs. Share one chapter at a time, or share by email."). OneDrive takes a copy of up to 250 MB.
+- **Two clicks for the share menu.** On a device whose share menu can take the Word file, **Share** makes the copy and **Send it…** opens the menu: browsers open the menu only straight after a click. On a computer, Chrome and Edge usually cannot pass a Word file to the menu, so the file is downloaded and you attach it yourself.
+- **Open in OneDrive on the Sharing page opens OneDrive's start page**, not the copy, because the list keeps no address for it: go to Apps, then Inkcomplete's folder, then **Shared copies**. It opens `onedrive.live.com`, which is the start page of a personal account; a work or school account has its own.
+- **Each OneDrive copy has a folder of its own**, named with twelve letters and digits, inside **Shared copies**. The name is how Inkcomplete knows the copy is the one it made.
+- **A private copy can be left behind.** If a share stops halfway (the connection drops after the upload, or the link was refused), the copy can stay in **Shared copies** without a link. It is not public; delete it from the Sharing page or in your Drive or OneDrive.
+- **A new OneDrive book called "Shared copies".** A brand new, still empty OneDrive book with that exact title can be hidden from **Open a book from storage** for a moment before its first sync. Give it another title, or wait for it to sync.
+- **An older tab on the same device.** A tab still running the version before sharing cannot finish syncing to Google Drive, OneDrive or S3-compatible storage once this device holds a list of shared copies: scenes still save, but some changes wait in that tab until it is reloaded. Inkcomplete reloads its open tabs by itself when it updates; reload any that did not.
+- **Notes in the Word file.** The comments carry each note's name and date, and the names and dates of its replies; a reply's date follows the time zone of the device that made the file. A note on the whole of a scene that holds only pictures is left out. The comments have been checked against the file format and in tests, not yet in Microsoft Word or Google Docs by us; whether Google Docs keeps them as comments is one of the owner's checks.
 
 ## 32. Write a screenplay
 
@@ -962,7 +1011,7 @@ The assistant works in a screenplay under the same switches, key and limits as i
 
 *Feels like work. Isn’t writing.*
 
-A note is a post-it you stick on your book: on some words, a scene, a chapter or section, a story bible entry, a plot grid cell or a plot line, or on nothing at all (a loose note). Notes are for you: questions, reminders, things to check. They are never part of the text, never counted, never printed or exported (except in the zip), and never sent to Claude unless you ask (below). **Procrastinote · notes** is the page that lists them all.
+A note is a post-it you stick on your book: on some words, a scene, a chapter or section, a story bible entry, a plot grid cell or a plot line, or on nothing at all (a loose note). Notes are for you: questions, reminders, things to check. They are never part of the text, never counted, never printed or exported (except in the zip, and in a Word file when you tick **Include open notes**, sections 37 and 51), and never sent to Claude unless you ask (below). **Procrastinote · notes** is the page that lists them all.
 
 **Not to be confused with** the other things called notes in Inkcomplete: note pages (section 29), which are pages in the binder; **Claude’s notes** in the Assistant tab (section 21); the plot grid's own short texts in its cells (section 26); the **Notes** type in the story bible (section 24); and notes typed into a screenplay between `[[` and `]]` (section 32). In this section, "note" means the post-it.
 
@@ -998,7 +1047,7 @@ Choose a note, or move to it with **Tab**, to open it. Its buttons are:
 - **Edit**: changes the text. An edited note says "(edited)" after its date. Replies have **Edit** and **Move to trash** too.
 - **Colour**: **Yellow** (the default), **Green**, **Blue** or **Pink**; the cursor goes to the colour it has now. Colour means whatever you want it to mean; Inkcomplete gives it no meaning.
 - **Attach to…**: moves the note to something else (below).
-- **Move to trash**: asks first, for example "Move this note and its 2 replies to the trash?". The note disappears from everywhere except the **In the trash** list on the Procrastinote page. There, **Restore** brings it back where it was. A note cannot be deleted for good yet, and notes are not on the book's Trash screen (section 42).
+- **Move to trash**: asks first, for example "Move this note and its 2 replies to the trash?". The note disappears from everywhere except the **In the trash** list on the Procrastinote page. There, **Restore** brings it back where it was, and **Delete for good** removes it for good (below). Notes are not on the book's Trash screen (section 42).
 - **Go to text** beside the text, or **Go to** on the Procrastinote page, takes you to its words or to what it is on.
 
 A long note shows its first lines and **Show all**. A note that came from Claude (**Keep as a note**, section 21) says **From Claude** and carries the name Claude.
@@ -1006,6 +1055,18 @@ A long note shows its first lines and **Show all**. A note that came from Claude
 When a note leaves the list it is in (resolved under **Show: Open**, moved to the trash, or attached elsewhere), the cursor goes to the next note, or the one before, or the line that says the list is empty. If a change to a note cannot be saved (the browser is out of space, say), the note says "Could not save this note. Try again." and nothing has changed; the button works again.
 
 If you edit the same note on two devices before they sync, both wordings are kept: the post-it shows one, then "Another wording, from another device:" and the other, with **Use this wording** and **Keep the one above**.
+
+**Delete a note for good.** Under **Show: In the trash** on the Procrastinote page, open a note: beside **Restore** is **Delete for good**. It asks first: "Delete this note for good? Its replies go too. It is removed from this device, from your storage, and from your other devices when they next sync. This cannot be undone." For a book kept in Google Drive or OneDrive, the question also says that the storage keeps deleted files in its own bin for a while. **Cancel** is chosen at first. Choose **Delete for good**: it says "Deleting…" while it first brings the book up to date with your storage (a few seconds at most), then "Deleted the note for good." The cursor goes to the next note, or the line that says the list is empty.
+
+![Procrastinote with Show set to In the trash: a loose note in the trash, open, with Restore and Delete for good, and above the list the button Delete the 1 note in the trash for good…](screenshots/notes-trash.png)
+
+![The question before a note is deleted for good: Delete this note for good? Its replies go too. It is removed from this device, from your storage, and from your other devices when they next sync. This cannot be undone. With Delete for good and Cancel](screenshots/notes-delete-for-good.png)
+
+Above the list, **Delete all 3 notes in the trash for good…** (or **Delete the 1 note in the trash for good…**) does the same for every note in the trash, after asking "Delete all 3 notes in the trash for good? Their replies go too. They are removed from this device, from your storage, and from your other devices when they next sync. This cannot be undone." It deletes only the notes the question counted (one that reaches the trash while the question is open is not deleted), and says, for example, "Deleted 3 notes for good." A reply in the trash goes with its note; it has no button of its own.
+
+If the note was restored on another device meanwhile, it is not deleted, and the screen says "This note is no longer in the trash, so it was not deleted." (or, after **Delete all …**, how many were not deleted). If something goes wrong, it says "Could not delete this note. Try again." (or "Could not delete the notes. Try again.") and nothing is deleted.
+
+Unlike a scene deleted for good (section 42), a note deleted for good goes from **every** device, not only this one: notes have no **History** to keep them in. There is no way to bring it back in Inkcomplete. Google Drive and OneDrive keep the deleted files in their own bin for a while. A few rare cases, mostly while a device runs an older version of Inkcomplete, are in section 31.
 
 ### Attach to…
 
@@ -1046,11 +1107,11 @@ Your notes are never sent to Claude, unless you tick **Include the notes on this
 
 ### Notes and your storage
 
-Notes are saved in the book, like the rest of it: in your browser, and in your own storage when the book is kept there, in a folder called `notes` inside the book's folder. Each change to a note (adding it, a reply, an edit, resolving, a colour, attaching, moving to the trash, restoring) is a new small file there. Inkcomplete never changes or deletes those files, so two devices never write over each other's notes, and a note added on each of two devices simply arrives on both. (If a note's file is emptied outside Inkcomplete, it writes its own copy back, as with a scene.) The zip export holds the `notes` folder (section 7); opening a zip brings in only note files named as Inkcomplete names them (twelve lower-case letters and digits), so a file of your own in `notes` stays out of a book opened from a zip.
+Notes are saved in the book, like the rest of it: in your browser, and in your own storage when the book is kept there, in a folder called `notes` inside the book's folder. Each change to a note (adding it, a reply, an edit, resolving, a colour, attaching, moving to the trash, restoring) is a new small file there. Inkcomplete never changes those files, and deletes them only when you delete a note for good (above), so two devices never write over each other's notes, and a note added on each of two devices simply arrives on both. Deleting a note for good adds one more small file, which says which files went and holds none of your words. (If a note's file is emptied outside Inkcomplete, it writes its own copy back, as with a scene.) The zip export holds the `notes` folder (section 7); opening a zip brings in only note files named as Inkcomplete names them (twelve lower-case letters and digits), so a file of your own in `notes` stays out of a book opened from a zip.
 
 Each change is stamped with the time, and the newest change wins. If one device's clock is ahead of another's, a change you make is still stamped after every change the book already holds, so **Reopen**, **Restore** and **Attach to…** always take effect, whatever the clocks say.
 
-The `notes` folder in a book belongs to Inkcomplete. It syncs every file there, including files of your own you put there, and never changes or deletes any of them; keep your own files elsewhere. A note file Inkcomplete cannot read (its name is one Inkcomplete gives, but its contents were changed by another program) is counted on the Procrastinote page ("1 note file could not be read. It is kept as it is."). A file of your own with another name is not counted. If another program changes a note's file so that it cannot be read while this device has its own copy, the **Needs your attention** screen asks which to keep; its card is called "A note in Procrastinote" with the note's first words, shows the note's text, and the version you do not keep becomes a loose note with that text (section 12).
+The `notes` folder in a book belongs to Inkcomplete. It syncs every file there, including files of your own you put there, and never changes any of them, nor deletes any but the files of a note you delete for good; keep your own files elsewhere. A note file Inkcomplete cannot read (its name is one Inkcomplete gives, but its contents were changed by another program) is counted on the Procrastinote page ("1 note file could not be read. It is kept as it is."). A file of your own with another name is not counted. If another program changes a note's file so that it cannot be read while this device has its own copy, the **Needs your attention** screen asks which to keep; its card is called "A note in Procrastinote" with the note's first words, shows the note's text, and the version you do not keep becomes a loose note with that text (section 12).
 
 An older version of Inkcomplete does not show notes; see section 31, which also explains what a tab of an older version left open does.
 
@@ -1115,7 +1176,9 @@ Your latest typing is saved first, so the file has what is on screen. Exporting 
 
 **Pictures.** The pictures in the scenes exported go into the file, where they stand in the text (below). A picture not on this device yet, or one the book does not hold, is left out, and the line beside **Export** says so, for example "1 picture not on this device yet was left out." or "2 pictures not in the book were left out." Each picture goes in exactly as it is stored in the book.
 
-**What it never holds.** Note pages, your notes (the post-its), Claude's notes, the story bible, scenes in the trash, the scene card (synopsis, status, labels, POV, place, facts), the plot grid, your settings and any key.
+**Your notes in a Word file.** In the Word dialog, under the author and the cover, is **Include open notes**: "Open notes on the text become Word comments in the margin, with their replies. Resolved notes are left out." It is off each time the dialog opens, and is not among the choices remembered on this device. Ticked, the dialog's first line says "For sending to someone to read. Note pages, the story bible and the trash are left out. Open notes are included as comments." The open notes on words of the scenes in the file, and on whole scenes in the file, become comments: on the words they are on, or, for a note on a whole scene, on that scene. A note whose words were not found starts with "(The words this note was on have changed.)". A note's replies (not those in the trash) follow it in the same comment, each with its date and, if it has one, its name. Each comment carries the note's name, or "Claude" for one of Claude's notes you kept, or else the Word file's author, or else "Note", and the note's date. Notes on a chapter, the story bible, the plot grid, loose notes, resolved notes and notes in the trash never go in. The Markdown file never holds notes. The comments have been checked against the file format, not yet in every version of Word (section 31).
+
+**What it never holds.** Note pages, your notes (unless you tick **Include open notes**, above), Claude's notes, the story bible, scenes in the trash, the scene card (synopsis, status, labels, POV, place, facts), the plot grid, your settings and any key.
 
 **Chapter headings.** A chapter's heading is its title exactly as the binder shows it. Only when the title is empty, or is still "Untitled chapter" (or "Untitled act", "Untitled part", "Untitled section"), the heading is the word and number instead, such as "Chapter 3", "Act 1" or "Section 2.1", numbered as in section 28. A folder that holds only note pages prints nothing and takes no number. An empty chapter prints its heading. No scene numbers are printed.
 
@@ -1236,7 +1299,7 @@ Choose **Trash** in the binder (it says, for example, **Trash · 3** when the tr
 
 The screen lists what is in the book's trash, with its size, for example "3 items · 31 kB", and a table: **Name**, **Kind** (**Scene**, **Note page**, **Story bible entry**, **Picture** or **Extra copy**), **Moved to trash** (when; a thing moved to the trash before this screen existed shows "—", and one that arrived from another device shows when it arrived) and **Size**. A picture shows a small copy of itself and its description. An **Extra copy** is "A second copy that syncing kept so no text was lost." (section 13). With nothing in the trash it says "Nothing regretted. Yet." and "The trash is empty."
 
-Your notes (the post-its) are not here: "Notes you moved to the trash are on the Procrastinote page, under “In the trash”." (section 35).
+Your notes (the post-its) are not here: "Notes you moved to the trash are on the Procrastinote page, under “In the trash”." They are deleted for good there, and differently: from every device (section 35).
 
 **View** shows what is in the trash: the text (or the picture), and, for a text, its **Earlier versions** on this device.
 
@@ -1488,3 +1551,139 @@ On a Mac, use ⌘ for Ctrl and Option for Alt.
 | **Tab** / **Shift+Tab** | In a script: changes the line type | 32 |
 | **Enter** / **Shift+Enter** | In a script: next line / line break in the same block | 32 |
 | **Escape**, then **Tab** | In a script: leaves the script | 32 |
+
+## 51. Sharing a chapter or the book
+
+In a novel you can give someone a copy of one chapter, or of the whole book, as a Word file: by email, or behind a Google Docs or OneDrive link. A shared copy is a copy of the text **as it is now**. What you write afterwards is not in it until you choose **Update the shared copy** (section 52), and an emailed copy never changes. A screenplay cannot be shared this way; export a PDF and send it yourself (section 33).
+
+**Open the Share dialog** in one of two ways:
+
+- In the binder, choose a chapter's **⋯** menu, then **Share this chapter…**. It is in the menu of the book's top-level chapters (or acts or parts), the ones **Export (save a copy)** offers.
+- At the foot of the binder, choose **Sharing**, then **Share…** (section 52).
+
+The dialog is called **Share “…”**, with the book's title, or the book's title and the chapter's, for example "Share “My Book - The Crossing”".
+
+![The Share dialog in the dark look, for one chapter: What to share, How to share with By email, As a Google Docs link (chosen, with Anyone with the link can View or Comment, and the line that comments stay in the Google Doc) and As a OneDrive link, the warning that anyone who has the link can open this copy without signing in, Include scene titles, Include open notes (ticked), the paper size, what is left out, the line that this shares a copy of the text as it is now, and Share and Cancel](screenshots/share-dialog.png)
+
+- **What to share**: **The whole book**, or one chapter.
+- **How to share**:
+  - **By email**, with "A copy sent by email cannot be taken back." under it.
+  - **As a Google Docs link**. Under it, **Anyone with the link can**: **View** or **Comment**, and "Comments stay in the Google Doc. Inkcomplete does not bring them back."
+  - **As a OneDrive link**, with "Anyone with the link can view."
+  - A copy of Inkcomplete that has no Google or Microsoft sign-in set up says, for example, "Google Docs links are not set up on this copy of Inkcomplete." and the choice cannot be picked.
+- Choosing **As a Google Docs link** (or passing over it with the arrow keys) loads Google's sign-in code, so that its window can open when you press **Share**; nothing else is sent before that (section 31).
+- As soon as you choose a link, and before you can press **Share**, the dialog says: **"Anyone who has the link can open this copy without signing in, and can pass the link on."**
+- **Include scene titles**, **Include the cover** (for the whole book, when it has a cover), **Include open notes** ("Open notes on the text become Word comments in the margin, with their replies. Resolved notes are left out.") and **Paper size** (**A4** or **US Letter**), as in the Word export (section 37).
+- Under them it says what is left out: "Note pages, notes, the story bible and the trash are left out." (with the notes ticked, "Note pages, the story bible and the trash are left out. Open notes are included as comments."), and "This shares a copy of the text as it is now. Changes you make later are not sent until you choose “Update the shared copy”." (by email: "… Changes you make later are not in it.").
+
+**Nothing in the dialog is remembered.** Each time it opens, **By email** is chosen, **View** is chosen, **Include open notes** and **Include scene titles** are off, the paper is A4 and the cover is in. So a link is never made, and your notes never go out, unless you choose so that time.
+
+Choose **Share**. While the copy is made it says "Making the Word copy…". **Cancel**, or closing the dialog before the copy has been uploaded, shares nothing. Once it says "Making the link…", closing the dialog no longer stops it: the link is made, and the copy is listed on the Sharing page as shared, where you can stop it (section 52).
+
+**What the copy holds.** It is the same Word file the Word export makes (section 37): the chapter or the book, with its pictures, the cover if chosen, and the author from the Word export on this device or else from **Book details**. Your open notes go in as comments only when **Include open notes** is ticked; the done screen and the Sharing page then say "Includes your open notes". Note pages, the story bible, the trash, the scene cards and the plot grid never go in. If a picture is not on this device yet, the copy is made without it, and the dialog says so.
+
+### By email
+
+Inkcomplete sends nothing over the network for an email: the file goes to your device or its share menu, and you send it.
+
+- **Where your device's share menu can take the file** (on many phones and tablets), the dialog says "The copy is ready." Choose **Send it…** and pick your mail app (or any other) in the menu. If you close the menu, you are back at **Send it…**. When the menu says it went, the dialog says "Shared “…”." Choose **Done**.
+- **Elsewhere** (on a computer, usually), the file is downloaded at once and the dialog **Send it by email** says: "Your browser cannot attach the file to an email by itself. The file “…” has been downloaded. Choose “Write the email”, then attach the file to it yourself." **Write the email** opens your mail program with the title as the subject and one sentence: "I am sending you “…” as a Word document. It is attached to this email." Your text is never put in the email itself. **Download again** downloads the file again.
+
+Either way the copy is listed on the Sharing page as **Email** or **Your device’s share menu**, with "A copy sent by email cannot be taken back." The list says that a copy was handed over; it cannot know whether you sent it.
+
+### As a Google Docs link
+
+Choose **As a Google Docs link**, **View** or **Comment**, and **Share**. If you are not signed in to Google in this tab, Google's sign-in window opens, asking for the same two permissions as keeping a book in Google Drive (section 9). The book itself does not have to be kept in Google Drive; if it is, the copy goes to the same account.
+
+The dialog says "Uploading to your Google Drive…", then "Making the link…". Google turns the Word file into a Google Doc. Then **Shared as a Google Doc**:
+
+![Shared as a Google Doc: the Link field with a docs.google.com address, Copy link and Open, the lines that anyone who has this link can view and comment on this copy and that comments stay in the Google Doc, Includes your open notes, that this shares a copy of the text as it is now, and that it is kept in your Google Drive in Inkcomplete › Shared copies, with Done and See everything you have shared](screenshots/share-google-docs.png)
+
+- **Link**, with **Copy link** ("Copied.") and **Open** (a new tab). If the browser will not copy it, the link is selected for you: "The link could not be copied for you. It is selected: copy it yourself."
+- "Anyone who has this link can view this copy." or "Anyone who has this link can view and comment on this copy."
+- "It is kept in your Google Drive, in Inkcomplete › Shared copies."
+- **Done**, and **See everything you have shared**, which opens the Sharing page.
+
+Send the link to whoever should read the copy. Anyone who has it can open the copy, also people you did not send it to.
+
+Before uploading, Inkcomplete asks Google how large a file it will turn into a Google Doc. If the copy is larger, it says "This copy is too large for Google Docs. Share one chapter at a time, or share by email." and uploads nothing.
+
+### As a OneDrive link
+
+Choose **As a OneDrive link** and **Share**. If you are not signed in to Microsoft in this tab, Microsoft's sign-in window opens. The dialog says "Uploading to your OneDrive…", then "Making the link…".
+
+Inkcomplete keeps to its own folder in your OneDrive, as for your books (section 9), and asks Microsoft once, with that access, for a link anyone can view. Microsoft may or may not make one:
+
+- **If Microsoft makes the link**, the dialog says **Shared as a OneDrive link**, with the link, **Copy link** and **Open** as for Google Docs, "Anyone who has this link can view this copy." and "It is kept in your OneDrive, in Inkcomplete’s own folder in Apps, in Shared copies." A OneDrive link is always view only.
+- **If Microsoft does not**, the dialog says **The copy is in your OneDrive**: "Microsoft does not let Inkcomplete make a sharing link with the access it has, and Inkcomplete will not ask for access to all your files. Open the copy in OneDrive and choose Share there." and "Inkcomplete cannot see or remove a link you make in OneDrive. If you make one, remove it there." **Open in OneDrive** opens the copy in OneDrive in a new tab (or OneDrive's start page, if Inkcomplete has no address for the copy). Nothing is shared until you share it there yourself.
+
+![The copy is in your OneDrive: the sentences that Microsoft does not let Inkcomplete make a sharing link with the access it has, and that Inkcomplete cannot see or remove a link you make in OneDrive, where the copy is kept, and Open in OneDrive and Done](screenshots/share-onedrive.png)
+
+Which of the two you get has not yet been tried with real Microsoft accounts, and it may differ between a personal account and a work or school one (section 31).
+
+In OneDrive, each copy is in a folder of its own inside **Shared copies**, named with twelve letters and digits (for example `k3f9x0a1b2c4`), in Inkcomplete's folder in **Apps**. Leave those folders as they are: the name is how Inkcomplete knows the copy is the one it made.
+
+### When something goes wrong
+
+- "Google did not allow a link that anyone can open. If this is a work or school account, your organisation may have turned such links off. The copy is in your Drive, not shared." (or the same for Microsoft and your OneDrive). Your organisation does not allow such links.
+- "Your Google Drive is full." or "Your OneDrive is full."
+- **The link may have been made**: "The copy is in your Google Drive, but the connection was lost before Google said whether the link was made. Treat the link as working: anyone who has it may be able to open this copy." The copy is on the Sharing page as shared, so that you can stop it.
+- "You seem to be offline. Try again when you are back online."
+- A copy that could not be added to the book's list gets no link: "This copy could not be added to the list of what you have shared from this book, so no link was made."
+
+Section 30 has more.
+
+## 52. Shared copies
+
+Choose **Sharing** at the foot of the binder, under **Import a manuscript** (in a novel). The page **Shared copies** says: "Everything you have shared from this book. This list is saved in the book, so it is the same on all your devices." **Share…** opens the Share dialog (section 51). With nothing shared yet it says "You have not shared anything from this book yet."
+
+![The Shared copies page in the dark look, with four entries: a chapter sent by email; the whole book as a copy in OneDrive to share there, with Open in OneDrive, Update the shared copy and Delete the copy; a chapter on Google Docs with Link removed · copy deleted and Remove from this list; and a chapter on Google Docs that anyone with the link can view and comment on, with its open notes, its link, Link active, and Copy link, Open, Update the shared copy, Change to View and Stop sharing](screenshots/sharing.png)
+
+The newest is first. Each entry says:
+
+- what it is: **The whole book**, or **Chapter: …** with the chapter's title as it is now;
+- **Where:** **Google Docs**, **OneDrive**, **Email** or **Your device’s share menu**;
+- for a working link, **Anyone with the link can:** **View** or **View and comment**;
+- "Includes your open notes", if they went in;
+- **Shared:** and, for a link, **Last updated:** with the date of the last update of the copy;
+- for a working link, the **Link** itself;
+- its state: **Link active**, **Link removed**, **Link removed · copy deleted**, or, for a OneDrive copy Inkcomplete could not make a link for, **Copy in OneDrive · share it there** with "If you made a link in OneDrive, remove it there." (and **Copy deleted** once it is deleted);
+- where the copy is kept, or, for an email, "A copy sent by email cannot be taken back."
+
+If the list holds a link that does not look like one Google or Microsoft makes (it was changed outside Inkcomplete), the entry says "Link: not available" and does not open it.
+
+**Opening this page asks Google and Microsoft nothing.** Only a button on an entry does, when you press it; if you need to sign in, the sign-in window opens then. While one button of an entry works, its other buttons wait, and the entry says what is happening.
+
+**The buttons.** An entry shows only those that apply.
+
+- **Copy link** and **Open**, for a working link.
+- **Open in OneDrive**, for a OneDrive copy Inkcomplete could not make a link for. It opens OneDrive's start page, not the copy itself: go to **Apps**, Inkcomplete's folder, **Shared copies** (section 31).
+- **Update the shared copy** makes the Word copy again, from the text as it is now, with the choices you made when you shared it (notes included, if you ticked them then), and puts it in place of the old one. It says "Updated the shared copy of “…”. The link is the same." or, with notes, "Updated the shared copy of “…”, with your open notes as they are now. The link is the same." For a OneDrive copy without a link of Inkcomplete's, "Updated the copy of “…” in your OneDrive." If Google cannot replace a Google Doc in place, Inkcomplete makes a new copy, gives it a link, and removes the old link and copy: "Updated “…”, but Google had to make a new copy, so the link has changed. Send the new link to anyone who should still read it. The old link no longer works." If the link was changed in Google Docs (made **Editor**, for example) and Google would need a new copy, Inkcomplete leaves it alone: "This copy’s link was changed in Google Docs, so Inkcomplete did not update it. Check its sharing there." If the copy has no link any more: "This copy is not shared by a link any more, so nothing was changed." If the chapter has gone from the book: "This chapter is no longer in the book, so the shared copy cannot be updated."
+- **Change to View** or **Change to Comment**, for a Google Docs link. It says, for example, "Anyone who has this link can view this copy." If Google's answer is lost, the entry says it cannot tell which applies, and offers both.
+- **Stop sharing**, for a working link (and for a copy Google or Microsoft says still has one, see **Delete the copy**). It asks **Stop sharing “…”?**: "The link will stop working for everyone. Anyone who has already opened or downloaded the copy may still have it." Tick **Also delete the shared copy from your Google Drive** (or **… from your OneDrive**) to delete the copy too. **Cancel** is chosen at first. Choose **Stop sharing**: the entry says "Removing the link…", then "Stopped sharing “…”. The link no longer works." and, with the box ticked, "The copy was moved to your Google Drive trash." (or "… to your OneDrive recycle bin."). If the link could not be removed, it says "The link could not be removed, so it still works. Try again.", and the copy is not deleted.
+- **Delete the copy**, only for a copy whose link is already removed, or a OneDrive copy Inkcomplete never made a link for. It asks **Delete the shared copy of “…”?**: "The copy will be moved to your Google Drive trash." (or "… to your OneDrive recycle bin."), and for a OneDrive copy without a link of Inkcomplete's also "If you made a link in OneDrive, it stops working when the copy is deleted." (what Microsoft is expected to do; not yet tried with a real account). A copy whose link still works is never deleted: stop sharing first. If Google or Microsoft says a link to it still works (it was shared again in Google Docs or OneDrive, say), Inkcomplete says "The link to this copy still works, so the copy was not deleted. Stop sharing it first.", and the entry says **Link active** and offers **Stop sharing** instead of **Delete the copy** and **Remove from this list**.
+- **Remove from this list**, for an entry with no working link: an email, a stopped link, a deleted copy. It takes the entry off the list on all your devices and changes nothing else. It is not offered for a link that works, nor for a OneDrive copy that still exists without a link of Inkcomplete's (you may have shared it yourself).
+
+![The question Stop sharing “…”?, saying that the link will stop working for everyone and that anyone who has already opened or downloaded the copy may still have it, with Also delete the shared copy from your Google Drive ticked, and Stop sharing and Cancel](screenshots/stop-sharing.png)
+
+**A copy that cannot be found.** If **Stop sharing** or **Delete the copy** says "Inkcomplete cannot find this shared copy in the Google Drive you are signed in to. It may have been deleted there, or shared from another account." (or the same for OneDrive), nothing was changed and the entry does not say stopped. You may be signed in to another account than the one you shared from (a tab has one Google and one Microsoft sign-in); sign in to the right one and try again. If the copy is truly gone, the entry now offers **Remove from this list**, which asks first: **Remove from this list?** "Inkcomplete could not find this copy, so it could not check whether the link still works. If it does, removing it here does not stop it." After a reload, press **Stop sharing** again to get the offer back.
+
+### What Stop sharing can and cannot do
+
+**It can** remove the link that anyone could open, the one Inkcomplete made, at Google or Microsoft. The entry says it is stopped only once Google or Microsoft has answered that the link is gone. With the box ticked, it then moves the copy to your Google Drive trash or OneDrive recycle bin.
+
+**It cannot**:
+
+- take back a copy someone has already opened, downloaded, printed or copied (a reader of a Google Doc can make their own copy), or an email you already sent;
+- remove access you gave another way: people you added by name in Google Drive or OneDrive, a link you made yourself in OneDrive on a copy Inkcomplete left there without one, or a folder you shared that holds the copy. If you shared such a folder, people it is shared with can still open what is in it: check **Manage access** on the folder in Google Drive or OneDrive. A Google Doc in a folder that is itself shared with anyone who has the link cannot be stopped from Inkcomplete at all: **Stop sharing** does not say it stopped while the folder's link opens the copy. In OneDrive it is the other way round: **Stop sharing** removes the copy's own link and says the link no longer works, even while a folder you shared with a link still opens the copy. Stop sharing that folder in OneDrive. A folder shared with named people does not prevent stopping the link, but those people keep their access;
+- act without a sign-in to the account that holds the copy;
+- know about a change another device made that has not synced yet;
+- remove what Google's or Microsoft's own bin still holds.
+
+Deleting the book, clearing the browser's data or restoring an old zip stops nothing. The copies and their links stay in your own Google Drive or OneDrive, in **Shared copies**, where you can always find them and stop sharing them yourself.
+
+### Where the list is kept
+
+The list is part of the book, in a folder called `shares` (section 7): in your browser, in your own storage when the book is kept there, and so on your other devices once they sync, and in a zip export, links included (the export says so). It holds what was shared, when, how, and the link, never a sign-in or your text. Another device shows a change once both have synced; click into its window to make it look.
+
+**Deleting a book with working links.** On the home screen, the question before deleting a book adds, when the book has links that still work, for example: "This book has 1 shared link that still works. Deleting the book does not remove it. To remove it first, choose Cancel, open the book and choose Sharing." It is there as soon as the question opens, and **Cancel** is chosen at first, so pressing Enter keeps the book. If the list could not be read, the question says instead: "Inkcomplete could not check whether this book has shared links that still work. If it has any, deleting the book does not remove them." Deleting the book deletes its list too: a link you did not stop first can then be stopped only in Google Drive or OneDrive.

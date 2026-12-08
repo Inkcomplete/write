@@ -6,7 +6,7 @@ import { bibleJournalEntry, journalDrop, journalEntry, journalHas, type DraftKin
 import { useProject } from '../app/useProject';
 import { parseSceneFile } from '../project/sceneFile';
 import { parseBibleFile } from '../project/bibleFile';
-import { isStatsPath, parsePath } from '../project/paths';
+import { isSharePath, isStatsPath, parsePath } from '../project/paths';
 import { AuthRequiredError, OfflineError, type StorageProvider } from '../storage/types';
 import { DriveError } from '../storage/gdriveProvider';
 import { GraphError } from '../storage/onedriveProvider';
@@ -271,6 +271,29 @@ export async function whenSyncIdle(): Promise<void> {
     seen = passChain;
     await seen;
   } while (seen !== passChain);
+}
+
+/** How long syncFirst waits for its pass at most. */
+export const SYNC_FIRST_MS = 4_000;
+
+/**
+ * One pass now, waited for: for an act that should see what the storage holds before it goes
+ * ahead (a note deleted for good: it may have been restored on another device, step 11 T2 review
+ * I2). Best effort only. It resolves at once, having asked for nothing, when this book is not the
+ * linked book that is open, or is offline or signed out; and after SYNC_FIRST_MS at the latest,
+ * whatever the pass is doing (it goes on by itself). It never rejects.
+ */
+export async function syncFirst(projectId: string): Promise<void> {
+  const s = session;
+  if (!s || s.stopped || s.linked === false || s.projectId !== projectId) return;
+  const { state } = useSyncStatus.getState();
+  if (state === 'device' || state === 'offline' || state === 'auth') return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  requestSync('now');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, SYNC_FIRST_MS)));
+  await Promise.race([whenSyncIdle(), late]).catch((e: unknown) => console.error(e));
+  clearTimeout(timer);
 }
 
 /**
@@ -552,11 +575,13 @@ function sameFailures(a: readonly PictureFailure[], b: readonly PictureFailure[]
  * What waits to reach the storage: text files changed or deleted here, and pictures alike. A word
  * record (step 10) is never counted: it is not the writer's text, and one the storage cannot take
  * must neither keep the book "saving" nor ask for a pass every few seconds (T2 review I1); it goes
- * with the next ordinary pass (an edit, the window's focus, the two-minute pull).
+ * with the next ordinary pass (an edit, the window's focus, the two-minute pull). A share record
+ * (step 11) is left out in the same way and for the same reason (T1 review I1).
  */
 async function countWaiting(store: ProjectStore, projectId: string): Promise<{ waiting: number; text: number }> {
   const snap = await store.syncSnapshot(projectId);
-  const text = snap.files.filter((f) => f.dirty && !isStatsPath(f.path)).length + snap.tombstones.filter((t) => !isStatsPath(t.path)).length;
+  const record = (path: string): boolean => isStatsPath(path) || isSharePath(path);
+  const text = snap.files.filter((f) => f.dirty && !record(f.path)).length + snap.tombstones.filter((t) => !record(t.path)).length;
   let pictures = 0;
   try {
     const p = await store.pictureSyncSnapshot(projectId);

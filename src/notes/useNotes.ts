@@ -1,13 +1,14 @@
 // The open book's notes (plan D10): read from its notes/ files, parsed and folded. Every action
 // writes exactly one new note event file (constraint 2), asks for a sync as any other change of
-// the book does, and folds again. Nothing here changes or deletes a note file (constraint 1).
+// the book does, and folds again. Nothing here changes a note file, and one thing only deletes
+// any: a note in the trash deleted for good (step 11, preflight section E), through the store.
 import { create } from 'zustand';
 import type { StoreApi, UseBoundStore } from 'zustand';
 import { getStore } from '../app/store';
 import { NotFoundError } from '../store/projectStore';
 import { isAppId, newId } from '../project/ids';
 import { noteIdOf } from '../project/paths';
-import { requestSync } from '../sync/syncScheduler';
+import { requestSync, syncFirst } from '../sync/syncScheduler';
 import { foldNotes } from './fold';
 import type { Message, Note } from './fold';
 import { parseNoteFile } from './noteFile';
@@ -47,6 +48,20 @@ export interface NotesState {
   setColour(noteId: string, colour: PostitColour): Promise<void>;
   /** D5: one refresh event per note (the last change given for it), keeping its `on`; unknown notes are skipped. */
   refreshAnchors(changes: { noteId: string; target: NoteTarget }[]): Promise<void>;
+  /**
+   * Deletes a note in the trash for good, its replies with it (section E): from this device now,
+   * from the storage and the writer's other devices by the sync it asks for. It cannot be undone.
+   * Rejects with NotInTrashError, changing nothing, for a note that is not in the trash. It syncs
+   * once first when it can (syncFirst), so that also holds for a note another device has restored
+   * and pushed; the notes are read again either way.
+   */
+  deleteForGood(noteId: string): Promise<void>;
+  /**
+   * Deletes for good those of `noteIds` (the notes the writer was asked about) that are still in
+   * the trash after the same sync; resolves how many went. No other note goes, whatever came into
+   * the trash meanwhile. Nothing is written, and nothing synced, when there is none.
+   */
+  deleteAllForGood(noteIds: readonly string[]): Promise<number>;
 }
 
 /** The parsed events of the loaded book, by path, with the text they were parsed from. */
@@ -184,11 +199,47 @@ export const useNotes: UseBoundStore<StoreApi<NotesState>> = create<NotesState>(
     return { id: newId(), source: 'writer', at, text: '', ...(author ? { author } : {}), ...fields };
   };
 
+  /** A deletion for good under way, by what it deletes: asked for again meanwhile, the caller waits for the first. */
+  const deleting = new Map<string, Promise<number>>();
+  const forGood = (projectId: string, noteId: string | readonly string[]): Promise<number> => {
+    if (typeof noteId !== 'string' && noteId.length === 0) return Promise.resolve(0);
+    const key = JSON.stringify([projectId, typeof noteId === 'string' ? noteId : [...noteId].sort()]);
+    const running = deleting.get(key);
+    if (running) return running;
+    const done = (async () => {
+      const store = getStore();
+      // One sync pass first, when the book is linked and online: a note restored on another
+      // device is then out of the trash here too, and is not deleted (the store refuses it; with
+      // several, it is not among them). The pass may also bring notes into the trash: none of
+      // those goes, only what was asked about. Best effort: bounded, and a failure changes nothing.
+      await syncFirst(projectId).catch((e: unknown) => console.error(e));
+      try {
+        const removed = typeof noteId === 'string' ? (await store.deleteNoteForGood(projectId, noteId), 1) : (await store.deleteTrashedNotesForGood(projectId, noteId)).removed;
+        if (removed > 0) requestSync('edit');
+        return removed;
+      } finally {
+        // Read again whatever happened: the notes are gone, or the refused one is shown where it now is.
+        // A failure to read is not a failure to delete.
+        await load(projectId, true).catch((e: unknown) => console.error(e));
+      }
+    })().finally(() => deleting.delete(key));
+    deleting.set(key, done);
+    return done;
+  };
+
   return {
     projectId: null,
     notes: [],
     unreadable: 0,
     load: (projectId) => load(projectId),
+
+    async deleteForGood(noteId) {
+      await forGood(book(), noteId);
+    },
+
+    async deleteAllForGood(noteIds) {
+      return forGood(book(), noteIds);
+    },
 
     async add({ target, on, text, colour, source, author }) {
       const projectId = book();

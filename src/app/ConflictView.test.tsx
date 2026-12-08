@@ -69,6 +69,22 @@ describe('conflict screen', () => {
     expect(document.body.textContent).not.toContain('stats');
   });
 
+  it('never lists a share record (shares/<id>.md): it is merged by rule, not the writer’s text, and its link is shown here nowhere', async () => {
+    const record = 'shares/k3j4h5g6f7d8.md';
+    const text = '---\nid: k3j4h5g6f7d8\nwhere: gdocs\nlink: https://docs.google.com/document/d/fake-doc-1/edit\n---\nShared copy of “The Salt Road” on Google Docs, made on 5 December 2026.\n';
+    await store.writeRawFile(pid, record, text);
+    await store.recordConflict(pid, record, text.replace('fake-doc-1', 'fake-doc-2'), 'rev-9');
+    // Even a row put in the table by something other than the app is not shown.
+    await store.db.conflicts.put({ projectId: pid, path: record, remoteText: text.replace('fake-doc-1', 'fake-doc-3'), remoteRev: 'rev-9', detectedAt: '2026-12-08T10:00:00.000Z' });
+    await conflict('The river rose.\n\nShe waited.\n\nNight came.');
+    openApp(`#/p/${pid}/conflicts`);
+    await screen.findByRole('article', { name: 'Low water' });
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+    expect(document.body.textContent).not.toContain('k3j4h5g6f7d8');
+    expect(document.body.textContent).not.toContain('fake-doc');
+    expect(document.body.textContent).not.toContain('Shared copy');
+  });
+
   it('lists each conflicting scene by title with both versions side by side, labelled "This device" and "Other device"', async () => {
     await conflict('The river rose.\n\nShe waited.\n\nNight came.');
     openApp(`#/p/${pid}/conflicts`);

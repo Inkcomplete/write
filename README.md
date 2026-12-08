@@ -60,7 +60,11 @@ I'm sure the writing will get done as soon as the tool is perfected.
 
 ![Focus mode: the text alone in the middle of the screen, the earlier paragraph faded, and a bar at the foot with the promise clock, the words of this session, Focus settings and Leave focus mode](docs/screenshots/focus.png)
 
-![Export as a Word document: the dialog with What to export set to The whole book, Include scene titles, the paper size A4 or US Letter, the author's name, Include the cover, and the note that note pages, notes, the story bible and the trash are left out](docs/screenshots/export.png)
+![Export as a Word document: the dialog with What to export set to The whole book, Include scene titles, Include open notes (ticked), the paper size A4 or US Letter, the author's name, Include the cover, and the note that note pages, the story bible and the trash are left out and open notes are included as comments](docs/screenshots/export.png)
+
+![The Share dialog for one chapter: By email, As a Google Docs link (chosen, with View or Comment) and As a OneDrive link, the warning that anyone who has the link can open this copy without signing in, Include open notes, and Share and Cancel](docs/screenshots/share-dialog.png)
+
+![The Shared copies page: a chapter sent by email, the whole book as a copy in OneDrive to share there, a stopped Google Docs link whose copy was deleted, and a working Google Docs link with Copy link, Open, Update the shared copy, Change to View and Stop sharing](docs/screenshots/sharing.png)
 
 ![Connect S3-compatible storage: the form with the endpoint, region, bucket, folder in the bucket, the path-style box, the access key ID, the secret access key shown as dots, and the passphrase, filled in with Amazon's documentation example key](docs/screenshots/s3-storage.png)
 
@@ -82,11 +86,11 @@ If you have your own Claude API key, Inkcomplete can also help as you write: it 
 
 ## Your books are yours
 
-Your books are stored in your own storage and nowhere else. Every book is kept in your browser on your own device. If you choose, a book is also kept in a folder on your computer, or in your own Google Drive, OneDrive or S3-compatible storage. You choose which, book by book.
+Your books are stored in your own storage and nowhere else, unless you share a copy. Every book is kept in your browser on your own device. If you choose, a book is also kept in a folder on your computer, or in your own Google Drive, OneDrive or S3-compatible storage. You choose which, book by book.
 
-Inkcomplete has no server and no accounts of its own, so nobody but you has access to your books through Inkcomplete. We cannot read them, because they never reach us. If you keep a book in Google Drive or OneDrive, it sits in your account there, under that company's terms, like any other file of yours. In S3-compatible storage it sits in your own bucket, under your provider's terms, reached with keys that stay encrypted on your device.
+Inkcomplete has no server and no accounts of its own, so nobody but you has access to your books through Inkcomplete, unless you share them. We cannot read them, because they never reach us. If you keep a book in Google Drive or OneDrive, it sits in your account there, under that company's terms, like any other file of yours. In S3-compatible storage it sits in your own bucket, under your provider's terms, reached with keys that stay encrypted on your device.
 
-If you add a Claude API key and switch the assistant on, the text it works on is sent from your browser straight to Anthropic, under Anthropic's terms. That is the only time text from your book leaves your own storage for anyone else, and it never passes through anything of ours. What is sent, and when, is in the [privacy page](public/privacy.html) and in the [manual](docs/MANUAL.md).
+If you add a Claude API key and switch the assistant on, the text it works on is sent from your browser straight to Anthropic, under Anthropic's terms. Apart from a copy you share yourself, that is the only time text from your book leaves your own storage for anyone else, and it never passes through anything of ours. What is sent, and when, is in the [privacy page](public/privacy.html) and in the [manual](docs/MANUAL.md).
 
 Earlier versions of your scenes (the History tab) are kept in your browser on this device only. They are not encrypted there, never synced, never put in a zip and never sent to Claude, and clearing the browser's data removes them.
 
@@ -95,6 +99,8 @@ Pictures are part of the book and are kept where it is kept. When you add one, i
 Book details and the word counts of Wordict are part of the book and are kept where it is kept; the counts are never sent to Claude. An e-book or a printed book is made on your device and goes nowhere until you send it. Promises and excuses, how the printed book is set, and the focus mode and counting switches are kept in this browser only.
 
 Your notes are saved in the book, in your own storage, like the rest of it. They are sent to Claude only if you tick “Include the notes on this scene” when you ask a question; the box is remembered for each book on the device where you ticked it.
+
+When you share a chapter or a book, Inkcomplete makes a Word copy of it. By email, the copy goes wherever you send it, and it cannot be taken back. As a Google Docs or OneDrive link, the copy is kept in your own Google Drive or OneDrive, and anyone who has the link can open that copy, whoever gave it to them. Sharing asks for no access beyond what keeping a book there asks for; if Microsoft will not make a link with that, the copy waits in your OneDrive for you to share it there yourself. Stop sharing removes the link Inkcomplete made, but it cannot take back a copy someone has already opened or downloaded. Notes stay in your book and go into a Word copy only if you tick “Include open notes”. The list of what you have shared is kept in the book, links included.
 
 How your books and your Claude key are protected, and what Inkcomplete does not protect against, is in [the security notes](SECURITY.md).
 
@@ -115,7 +121,7 @@ If something does not work, or you are missing something, please [open an issue]
 - **Sideworld (story bible).** Under the chapters in the binder, choose Add to story bible and pick Character, Place, Note or Research. Give the entry a title, other names it goes by, and as much text as you like. It saves as you type, like a scene.
 - **Make a Scene (corkboard).** Choose Make a Scene · corkboard at the top of a book to see a card for every scene, grouped by chapter. Drag a card, or use its Move… button, to move the scene; the binder follows.
 - **Plotris (plot grid).** Choose Plotris · plot grid to see your scenes as rows. Add a plot line for each thread you follow, such as a debt or a romance, and write a short note where it touches a scene. Pick a beat template to give each scene a beat. Under the grid, Noticed points out where a thread is missing for three scenes or more.
-- **Procrastinote (notes).** Stick a post-it note on words, a scene, a chapter, a story bible entry, a plot grid cell or a plot line, or keep loose notes. Select words and choose Add a note, or use Add a note… in a menu. A scene's notes show beside its text; reply, resolve, recolour, attach them to something else, or move them to the trash. See them all on the Procrastinote · notes page, with filters and search.
+- **Procrastinote (notes).** Stick a post-it note on words, a scene, a chapter, a story bible entry, a plot grid cell or a plot line, or keep loose notes. Select words and choose Add a note, or use Add a note… in a menu. A scene's notes show beside its text; reply, resolve, recolour, attach them to something else, or move them to the trash, and delete them for good from there. See them all on the Procrastinote · notes page, with filters and search.
 
 ### Make it look your way, and add pictures
 
@@ -141,7 +147,7 @@ Open a scene, note page or story bible entry and choose the History tab. Inkcomp
 
 ### The trash
 
-Choose Trash in the binder to see the scenes, note pages, story bible entries and pictures you moved to the trash. Restore puts one back (a scene where it was, if this device knows the place), and Delete for good or Empty the trash removes them for good, after asking. Nothing is emptied by itself. Another device keeps the text of what you delete for good in its own history until you delete it there too. Notes have their own trash, on the Procrastinote page, and cannot be deleted for good yet.
+Choose Trash in the binder to see the scenes, note pages, story bible entries and pictures you moved to the trash. Restore puts one back (a scene where it was, if this device knows the place), and Delete for good or Empty the trash removes them for good, after asking. Nothing is emptied by itself. Another device keeps the text of what you delete for good in its own history until you delete it there too. Notes have their own trash, on the Procrastinote page; a note deleted for good there is removed from every device and cannot be restored.
 
 ### Find and replace
 
@@ -169,7 +175,9 @@ Inside a book, choose the save status at the top right (or Settings, then Where 
 
 ### Send your book to someone
 
-Choose Export (save a copy) in the binder, then Word document (.docx) or Markdown (.md), to make one file of the whole book or of one chapter for someone to read. The Word file has a title page, each chapter on a new page and a manuscript layout, on A4 or US Letter. The pictures go in with their descriptions and captions, and the cover can be the first page. A Markdown export of a part with pictures is a zip with the pictures beside the text. Note pages, notes, Claude's notes, the story bible and the trash are left out, and the book itself is not changed. A screenplay keeps its own Export (save a copy) menu.
+Choose Export (save a copy) in the binder, then Word document (.docx) or Markdown (.md), to make one file of the whole book or of one chapter for someone to read. The Word file has a title page, each chapter on a new page and a manuscript layout, on A4 or US Letter. The pictures go in with their descriptions and captions, and the cover can be the first page. A Markdown export of a part with pictures is a zip with the pictures beside the text. Note pages, Claude's notes, the story bible and the trash are left out, and so are your notes, unless you tick Include open notes: then your open notes on the text go into the Word file as comments in the margin, with their replies. The book itself is not changed. A screenplay keeps its own Export (save a copy) menu.
+
+In a novel you can also share a copy. Choose Share this chapter… in a chapter's ⋯ menu, or choose Sharing at the foot of the binder and then Share…, and send the Word file by email, or share it as a Google Docs link (anyone with the link can view, or comment) or a OneDrive link (view only). The dialog says before you share that anyone who has the link can open the copy without signing in. The Sharing page lists everything you have shared from the book, on all your devices; from there you can update a shared copy with the text as it is now, keeping the link where Google or Microsoft allows, or stop sharing. Sharing has not yet been tried with real Google or Microsoft accounts.
 
 ### Use Claude (optional)
 
@@ -184,7 +192,7 @@ Cost: fixes and continuations use a small, cheap model and cost very little. Not
 
 ### Back up or move devices
 
-Choose Export (save a copy), then Book as a zip file, to download the book as a zip file. On the other device, choose Open a book from a zip file on the home screen. For a book kept only in the browser, the zip is the only backup: clearing your browser's data deletes it, and a browser may also clear it by itself if you have not visited for a while or the device runs low on space (Inkcomplete asks the browser to keep your books, but the browser decides). Export the ones you care about, or keep them in your own storage. The zip holds the book's pictures and its trash, but not its earlier versions: History stays in the browser it was made in, so it is no backup. A book can be open for editing in one tab at a time.
+Choose Export (save a copy), then Book as a zip file, to download the book as a zip file. On the other device, choose Open a book from a zip file on the home screen. For a book kept only in the browser, the zip is the only backup: clearing your browser's data deletes it, and a browser may also clear it by itself if you have not visited for a while or the device runs low on space (Inkcomplete asks the browser to keep your books, but the browser decides). Export the ones you care about, or keep them in your own storage. The zip holds the book's pictures, its trash and the list of what you have shared, links included, but not its earlier versions: History stays in the browser it was made in, so it is no backup. A book can be open for editing in one tab at a time.
 
 <!-- about:skip -->
 
@@ -200,12 +208,6 @@ Fork this repository, enable GitHub Pages with the source set to "GitHub Actions
 <!-- about:end -->
 
 See [the user manual](https://inkcomplete.github.io/write/manual/) (its source is [docs/MANUAL.md](docs/MANUAL.md)) for the full guide and [the feature list](docs/FEATURES.md) for what is available and what is planned.
-
-## What's next
-
-Planned, not available yet:
-
-- Sharing a chapter or a book
 
 ## Typefaces
 

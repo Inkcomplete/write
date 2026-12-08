@@ -207,6 +207,102 @@ describe('App', () => {
     );
   });
 
+  it('the delete dialog of a book with shared links that still work says deleting does not remove them (preflight F23)', async () => {
+    const m = await store.createProject('The Salt Road', 'novel');
+    const at = '2026-12-01T10:00:00.000Z';
+    const link = (n: number, over: Record<string, unknown> = {}) => ({
+      id: `share000000${n}`,
+      what: { kind: 'book' as const },
+      title: 'The Salt Road',
+      where: 'gdocs' as const,
+      access: 'view' as const,
+      link: `https://docs.google.com/document/d/doc${n}/edit`,
+      remoteId: `doc${n}`,
+      permissionId: 'anyoneWithLink',
+      fileName: 'The Salt Road.docx',
+      options: { sceneTitles: false, notes: false, paper: 'a4' as const, cover: false },
+      sharedAt: at,
+      updatedAt: at,
+      linkCreatedAt: at,
+      accessChangedAt: at,
+      stoppedAt: null,
+      copyDeletedAt: null,
+      removedAt: null,
+      ...over,
+    });
+    await store.saveShare(m.id, link(1));
+    // A stopped link is not counted.
+    await store.saveShare(m.id, link(2, { stoppedAt: '2026-12-02T10:00:00.000Z' }));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
+    // Final review I1: the sentence is there from the dialog's first render, describes it, and focus starts on Cancel.
+    const one = 'This book has 1 shared link that still works. Deleting the book does not remove it. To remove it first, choose Cancel, open the book and choose Sharing.';
+    const ask = await screen.findByRole('dialog', { name: 'Delete “The Salt Road”? This removes it from this device and cannot be undone.' });
+    expect(ask).toHaveAccessibleDescription(one);
+    expect(within(ask).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await user.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    await store.saveShare(m.id, link(3));
+    await user.click(screen.getByRole('button', { name: 'Delete The Salt Road' }));
+    expect(await screen.findByRole('dialog')).toHaveAccessibleDescription(
+      'This book has 2 shared links that still work. Deleting the book does not remove them. To remove them first, choose Cancel, open the book and choose Sharing.',
+    );
+  });
+
+  it('the delete question of a book whose links work: Enter pressed the moment it opens does not delete the book (final review I1)', async () => {
+    const m = await store.createProject('The Salt Road', 'novel');
+    const at = '2026-12-01T10:00:00.000Z';
+    await store.saveShare(m.id, {
+      id: 'share0000001',
+      what: { kind: 'book' },
+      title: 'The Salt Road',
+      where: 'gdocs',
+      access: 'view',
+      link: 'https://docs.google.com/document/d/doc1/edit',
+      remoteId: 'doc1',
+      permissionId: 'anyoneWithLink',
+      fileName: 'The Salt Road.docx',
+      options: { sceneTitles: false, notes: false, paper: 'a4', cover: false },
+      sharedAt: at,
+      updatedAt: at,
+      linkCreatedAt: at,
+      accessChangedAt: at,
+      stoppedAt: null,
+      copyDeletedAt: null,
+      removedAt: null,
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
+    await screen.findByRole('dialog');
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Delete The Salt Road' })).toBeInTheDocument();
+    expect((await store.listProjects()).map((p) => p.title)).toEqual(['The Salt Road']);
+  });
+
+  it('the delete question says so when the list of shared links could not be read, and starts on Cancel (final review I1)', async () => {
+    await store.createProject('The Salt Road', 'novel');
+    vi.spyOn(store, 'listShares').mockRejectedValueOnce(new Error('unreadable'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
+    const ask = await screen.findByRole('dialog');
+    expect(ask).toHaveAccessibleDescription(
+      'Inkcomplete could not check whether this book has shared links that still work. If it has any, deleting the book does not remove them.',
+    );
+    expect(within(ask).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+  });
+
+  it('the delete dialog of a book with no working link says nothing of sharing', async () => {
+    await store.createProject('The Salt Road', 'novel');
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('shared link');
+  });
+
   it('the delete dialog names S3 storage for a book kept there, and a storage this version does not know plainly', async () => {
     const m = await store.createProject('The Salt Road', 'novel');
     await linkProject(store, new MemoryProvider(new Map(), 's3'), m.id);

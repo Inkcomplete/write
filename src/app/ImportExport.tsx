@@ -5,6 +5,8 @@ import { askToKeepStorage, getStore } from './store';
 import { requestSync } from '../sync/syncScheduler';
 import { useProject } from './useProject';
 import { bookIdInZip, exportZipWithReport, importZip, settingsInZip } from '../io/zip';
+import { unzipSync } from 'fflate';
+import { isSharePath } from '../project/paths';
 import ConfirmDialog from './ConfirmDialog';
 import { useDismissOutside, useMenu } from './useMenu';
 import { loadBookScripts } from './bookScripts';
@@ -43,18 +45,23 @@ export const pdfFileName = (title: string): string => exportFileName(title, 'pdf
 export const fdxFileName = (title: string): string => exportFileName(title, 'fdx');
 export const fountainFileName = (title: string): string => exportFileName(title, 'fountain');
 
+/** Said after a zip of a book that has shared something: the backup holds the share records, links and all (preflight F13). */
+export const ZIP_HOLDS_SHARES = 'The backup also holds the list of what you have shared from this book, with the links.';
+
 /** Said when the book zip had to be made without the pictures (final review I5). */
 export const ZIP_WITHOUT_PICTURES = 'The zip holds the book’s text but not its pictures: they could not be read on this device.';
 
 /**
  * The whole book as a zip, with the settings, after the open scene's waiting edit is saved;
- * true when its pictures had to be left out (the picture database could not be read).
+ * with whether its pictures had to be left out (the picture database could not be read) and
+ * whether it holds share records (each with its link, F13).
  */
-async function downloadZip(projectId: string, title: string): Promise<boolean> {
+async function downloadZip(projectId: string, title: string): Promise<{ picturesLeftOut: boolean; shares: boolean }> {
   await flushPendingSave();
   const { bytes, picturesLeftOut } = await exportZipWithReport(getStore(), projectId, JSON.stringify(settingsFile(await loadSettings())));
   download(bytes, zipFileName(title), 'application/zip');
-  return picturesLeftOut;
+  const shares = Object.keys(unzipSync(bytes, { filter: (f) => isSharePath(f.name) })).length > 0;
+  return { picturesLeftOut, shares };
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
@@ -305,8 +312,10 @@ export function ExportMenu({ projectId, title, kind = 'screenplay' }: { projectI
     label: 'Book as a zip file',
     run: () =>
       run('the book', async () => {
+        const made = await downloadZip(projectId, title);
         // The text is out; that the pictures are not is said as plainly as a failure would be.
-        if (await downloadZip(projectId, title)) setFailed(ZIP_WITHOUT_PICTURES);
+        if (made.picturesLeftOut) setFailed(ZIP_WITHOUT_PICTURES);
+        if (made.shares) setDone(ZIP_HOLDS_SHARES);
       }),
   };
   const EXPORTS: { label: string; run: () => Promise<void> }[] =

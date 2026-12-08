@@ -10,12 +10,12 @@ export function binder(page: Page) {
 
 /**
  * A scene's (or entry's) link in the left column. A short title must not match the book's own
- * links there: `Book details`, `Find and replace`, `Pictures`, `Trash`, `Wordict · progress`.
+ * links there: `Book details`, `Find and replace`, `Pictures`, `Sharing`, `Trash`, `Wordict · progress`.
  */
 export function itemLink(page: Page, title: string) {
   return binder(page)
     .getByRole('link', { name: title, exact: true })
-    .filter({ hasNotText: /^(Book details|Find and replace|Pictures( \(\d+\))?|Trash( · \d+)?|Wordict · progress)$/ });
+    .filter({ hasNotText: /^(Book details|Find and replace|Pictures( \(\d+\))?|Sharing|Trash( · \d+)?|Wordict · progress)$/ });
 }
 
 export async function newBook(page: Page, title: string, kind: 'novel' | 'screenplay' = 'novel') {

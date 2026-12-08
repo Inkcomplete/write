@@ -62,12 +62,20 @@ import {
   isStatsPath,
   pictureExtOf,
   STATS_FOLDER,
+  isSharePath,
+  SHARE_FOLDER,
+  shareIdOf,
+  sharePath,
   type PictureExt,
   type SceneExt,
 } from '../project/paths';
 import { newId } from '../project/ids';
+import { wordsSum, filesOfNote, foldNotes, isForGood } from '../notes/fold';
 import { parseNoteFile, serializeNoteFile } from '../notes/noteFile';
 import type { NoteEvent } from '../notes/types';
+import { latestTimeOf, parseShareFile, serializeShareRecord } from '../share/shareRecord';
+import type { ShareRecord } from '../share/types';
+import { mergeShareRecord } from '../sync/mergeShare';
 import { BIBLE_TYPES, LABEL_COLOURS } from '../project/types';
 import type {
   BibleMeta,
@@ -176,6 +184,18 @@ export class NotFoundError extends Error {
   constructor(message = 'Not found') {
     super(message);
     this.name = 'NotFoundError';
+  }
+}
+
+/**
+ * saveShare could not store a record's link, or that link's access, as the record's own: the
+ * stored record holds another that the merge takes for the newer one. Nothing was written. The caller reads the list
+ * again and tells the writer; its message names no link and nothing of the record.
+ */
+export class ShareNotSavedError extends Error {
+  constructor() {
+    super('The share record changed meanwhile and was not saved');
+    this.name = 'ShareNotSavedError';
   }
 }
 
@@ -1085,6 +1105,102 @@ export class ProjectStore {
     });
   }
 
+  /**
+   * The book's shared copies (step 11, preflight F3, F8): every shares/<id>.md this device holds
+   * that reads as a record at its own path, newest first; a record removed from the list
+   * (`removedAt`) is left out, and stays in the book. Each has been through parseShareFile, the
+   * records' only reader, so no link or id is in it that the app could not have written. A file
+   * that cannot be read is left out and never changed. Reads only, never throws for a bad record;
+   * a book that has shared nothing has none and gains no file.
+   */
+  async listShares(projectId: string): Promise<ShareRecord[]> {
+    const rows = await this.db.files
+      .where('[projectId+path]')
+      .between([projectId, `${SHARE_FOLDER}/`], [projectId, `${SHARE_FOLDER}/\uffff`])
+      .toArray();
+    const records = rows.flatMap(({ path, text }) => parseShareFile(path, text) ?? []).filter((r) => r.removedAt === null);
+    const at = (r: ShareRecord) => Date.parse(r.sharedAt);
+    return records.sort((a, b) => at(b) - at(a) || (a.id < b.id ? -1 : 1));
+  }
+
+  /**
+   * Saves a share record (preflight F4): shares/<id>.md, written like any local change (dirty, to
+   * be pushed), in one transaction that reads the stored record again and merges with it
+   * (mergeShareRecord, this call's record as "this device"), so a change made meanwhile in another
+   * tab or pulled by a sync pass is not lost. Resolves the record as stored. A record is not the
+   * writer's text: nothing of it is kept in History, and it is never deleted ("Remove from this
+   * list" saves it with `removedAt`). A stored file that is not a readable record is written
+   * over. Nothing is written when the merged record is what is stored already.
+   *
+   * The merge decides by times, and the stored record may come from a device whose clock runs
+   * ahead of this one's. A stop or a new public link must never be dropped for that without a
+   * word (T1 review I3), so before the merge:
+   * - with `newLink` (the caller has just made a new link or a new copy, and the record holds
+   *   it): a `linkCreatedAt` not later than every time the stored record holds is moved to one
+   *   millisecond after the latest of them, and `accessChangedAt` and `updatedAt` are moved with
+   *   it when they are earlier, so the new link, its access and its choices are the stored ones;
+   * - a `stoppedAt`, `copyDeletedAt` or `removedAt` the record sets for the link the stored
+   *   record holds, at a time not later than that link's, is moved to one millisecond after it.
+   * And after it: a record with a link whose link is not the merged one is refused with
+   * ShareNotSavedError (without `newLink`, the caller's record is older than the stored one, or
+   * its clock is behind: it reads the list again). So is a record that holds the stored link
+   * and whose access is not the merged one (T1 re-review N1): an access change stamped behind the stored
+   * `accessChangedAt` is never merged away in silence. Screens avoid both by stamping every
+   * change with `timeAfter(recordAsRead)`.
+   *
+   * Throws, writing nothing: ShareNotSavedError as above; for an id the app could not have made;
+   * for a record that would not read back as itself, before or after the merge (a link or an id
+   * the reader refuses, an impossible time, a file too long); and NotFoundError when the book is
+   * not here. No scene, note or project.json is touched.
+   */
+  async saveShare(projectId: string, record: ShareRecord, options: { newLink?: boolean } = {}): Promise<ShareRecord> {
+    const { db } = this;
+    const path = sharePath(record.id);
+    const readsBack = (r: ShareRecord): boolean => {
+      const text = serializeShareRecord(r);
+      const back = parseShareFile(path, text);
+      return back !== null && serializeShareRecord(back) === text;
+    };
+    const at = (time: string | null): number => (time === null ? NaN : Date.parse(time));
+    if (shareIdOf(path) !== record.id || !readsBack(record)) throw new Error('Not a share record that can be written');
+    return this.tx('rw', [db.files, db.sceneIndex], async () => {
+      if (!(await db.files.get([projectId, MANIFEST_PATH]))) throw new NotFoundError(`Project ${projectId} not found`);
+      const row = await db.files.get([projectId, path]);
+      const stored = row ? parseShareFile(path, row.text) : null;
+      let mine = record;
+      if (stored && mine.linkCreatedAt !== null) {
+        if (options.newLink && at(mine.linkCreatedAt) <= latestTimeOf(stored)) {
+          const lifted = new Date(latestTimeOf(stored) + 1).toISOString();
+          const later = (time: string | null): string | null => (time !== null && at(time) < at(lifted) ? lifted : time);
+          mine = { ...mine, linkCreatedAt: lifted, accessChangedAt: later(mine.accessChangedAt), updatedAt: later(mine.updatedAt)! };
+        }
+        if (at(mine.linkCreatedAt) === at(stored.linkCreatedAt)) {
+          const link = at(mine.linkCreatedAt);
+          const afterLink = new Date(link + 1).toISOString();
+          for (const key of ['stoppedAt', 'copyDeletedAt', 'removedAt'] as const) {
+            if (mine[key] !== null && at(mine[key]) <= link) mine = { ...mine, [key]: afterLink };
+          }
+        }
+      }
+      const next = stored ? mergeShareRecord(mine, stored) : mine;
+      if (stored && mine.linkCreatedAt !== null && (at(next.linkCreatedAt) !== at(mine.linkCreatedAt) || next.remoteId !== mine.remoteId || next.link !== mine.link)) {
+        throw new ShareNotSavedError();
+      }
+      // The same for the access of the stored link (T1 re-review N1): the caller says who may do
+      // what with the copy as Google now has it; a stored access with a later time (a fast clock
+      // elsewhere) would win the merge, and the list would say "view" of a copy that takes comments.
+      if (stored && mine.linkCreatedAt !== null && at(mine.linkCreatedAt) === at(stored.linkCreatedAt) && next.access !== mine.access) {
+        throw new ShareNotSavedError();
+      }
+      if (!readsBack(next)) throw new Error('Not a share record that can be written');
+      const text = serializeShareRecord(next);
+      // The stored record already says all of it: its file is left as it is, byte for byte.
+      if (stored && serializeShareRecord(stored) === text) return stored;
+      await this.putFile(projectId, path, text);
+      return next;
+    });
+  }
+
   /** The words of the story bible's entries as they stand (the lore ratio, step 10); the trash left out. */
   async bibleWordCount(projectId: string): Promise<number> {
     const rows = await this.db.files
@@ -1108,6 +1224,92 @@ export class ProjectStore {
       if (!(await db.files.get([projectId, MANIFEST_PATH]))) throw new NotFoundError(`Project ${projectId} not found`);
       if (await db.files.get([projectId, path])) throw new NoteExistsError();
       await this.putFile(projectId, path, serializeNoteFile(event));
+    });
+  }
+
+  /**
+   * Deletes a note in the trash for good (step 11, preflight section E): the one act that removes
+   * note files, and one that cannot be undone. In one transaction: the note must be in the trash as
+   * the files here fold (NotInTrashError otherwise, nothing changed); a marker is written, a
+   * `trash` event of the note with `forGood: true` and `gone`, the ids of every event file of the
+   * note this device holds (to be pushed: it is what removes those files from the storage and
+   * from the writer's other devices, and stops any of them pushing the note back); then exactly
+   * the files it names are removed here, each leaving a tombstone when it was ever pushed. No
+   * scene, no other note, no file that is not a readable event of this note is touched, and the
+   * marker itself is never deleted. Notes have no History: nothing is kept.
+   *
+   * `noteId` is the note as the fold shows it. Words of a note already deleted for good that
+   * arrived later (a reply the deleting device had not seen, shown as a loose note) are deleted
+   * the same way, by one more marker of that note. A reply whose note has only not arrived yet is
+   * refused: its note may still come.
+   */
+  async deleteNoteForGood(projectId: string, noteId: string): Promise<void> {
+    await this.removeNotesForGood(projectId, [noteId]);
+  }
+
+  /**
+   * Deletes notes in the trash for good, as deleteNoteForGood, in one transaction. Resolves how
+   * many notes went. With `only` (the notes the writer was asked about): those of them that are
+   * in the trash now, and no other; one that is not in the trash any more, or not here, is left
+   * alone and not counted. Without it: every note in the trash.
+   */
+  async deleteTrashedNotesForGood(projectId: string, only?: readonly string[]): Promise<{ removed: number }> {
+    return { removed: await this.removeNotesForGood(projectId, null, only) };
+  }
+
+  /** `noteIds`, or every note in the trash that can be deleted for good. Resolves how many notes went. */
+  private async removeNotesForGood(projectId: string, noteIds: string[] | null, only?: readonly string[]): Promise<number> {
+    const { db } = this;
+    return this.tx('rw', [db.files, db.sceneIndex, db.tombstones], async () => {
+      if (!(await db.files.get([projectId, MANIFEST_PATH]))) throw new NotFoundError(`Project ${projectId} not found`);
+      const events = (await this.listNoteFiles(projectId)).flatMap((f) => parseNoteFile(f.path, f.text) ?? []);
+      const notes = foldNotes(events);
+      const asked = only ? new Set(only) : null;
+      const chosen = noteIds ?? notes.filter((n) => n.trashed && filesOfNote(events, n.id) && (!asked || asked.has(n.id))).map((n) => n.id);
+      // Everything is checked before anything is written.
+      const plans = chosen.map((noteId) => {
+        const note = notes.find((n) => n.id === noteId);
+        const files = note?.trashed ? filesOfNote(events, noteId) : null;
+        if (!files) throw new NotInTrashError(notePath(noteId));
+        return files;
+      });
+      const latest = events.reduce((t, e) => Math.max(t, Date.parse(e.at) || 0), 0);
+      const at = new Date(Math.max(Date.now(), latest + 1)).toISOString();
+      for (const { note, ids } of plans) {
+        // A marker is never named: it is what keeps the note deleted.
+        const gone = ids.filter((id) => !events.some((e) => e.id === id && isForGood(e)));
+        // With each id, a sum of the words its file held here: another device tells other words at that path by it.
+        const sums = gone.map((id) => wordsSum(events.find((e) => e.id === id)?.text ?? ''));
+        await this.addNoteEvent(projectId, { id: newId(), kind: 'trash', note, source: 'writer', at, text: '', extra: { forGood: true, gone, sums } });
+        for (const id of gone) {
+          const row = await db.files.get([projectId, notePath(id)]);
+          if (!row) continue;
+          // The tombstone first: it is what carries this device's own deletion to the storage.
+          if (row.remoteRev != null) await db.tombstones.put({ projectId, path: row.path, remoteRev: row.remoteRev });
+          await db.files.delete([projectId, row.path]);
+        }
+      }
+      return plans.length;
+    });
+  }
+
+  /**
+   * For the sync engine (section E): removes this device's copy of a note file that a marker of a
+   * note deleted for good names, or that is a leftover of such a note, only while it is the row
+   * the engine saw (`expectedLocalRev`). `remoteRev` is the revision the storage still holds, to
+   * be removed there by a tombstone; null when the storage has none (a tombstone left earlier is
+   * dropped). True when the file is gone from this device. Only ever a file under notes/.
+   */
+  async applyNoteGone(projectId: string, path: string, expectedLocalRev: number, remoteRev: string | null): Promise<boolean> {
+    const { db } = this;
+    if (noteIdOf(path) === null) throw new Error(`Not a note file: ${JSON.stringify(path)}`);
+    return this.tx('rw', [db.files, db.tombstones], async () => {
+      const row = await db.files.get([projectId, path]);
+      if (row && row.localRev !== expectedLocalRev) return false;
+      if (remoteRev !== null) await db.tombstones.put({ projectId, path, remoteRev });
+      else await db.tombstones.delete([projectId, path]);
+      if (row) await db.files.delete([projectId, path]);
+      return true;
     });
   }
 
@@ -2559,11 +2761,18 @@ export class ProjectStore {
   }
 
   /**
-   * The sync snapshot of the word records alone (stats/…), by key range: the record phase of a
-   * pass looks at a few small rows, not at every text of the book again (T2 review M3).
+   * The sync snapshot of the word records (stats/…) and the share records (shares/…) alone, by key
+   * range: the record phase of a pass looks at a few small rows, not at every text of the book
+   * again (T2 review M3).
    */
   async recordsSnapshot(projectId: string): Promise<{ files: SyncFile[]; tombstones: { path: string; remoteRev: string }[] }> {
-    return this.snapshotOf(projectId, STATS_FOLDER);
+    const [stats, shares] = await Promise.all([this.snapshotOf(projectId, STATS_FOLDER), this.snapshotOf(projectId, SHARE_FOLDER)]);
+    return { files: [...stats.files, ...shares.files], tombstones: [...stats.tombstones, ...shares.tombstones] };
+  }
+
+  /** The sync snapshot of the files under notes/ alone, by key range (step 11, section E: the engine's second look at the notes when one was deleted for good). */
+  async notesSnapshot(projectId: string): Promise<{ files: SyncFile[]; tombstones: { path: string; remoteRev: string }[] }> {
+    return this.snapshotOf(projectId, NOTE_FOLDER);
   }
 
   private async snapshotOf(projectId: string, folder: string | null): Promise<{ files: SyncFile[]; tombstones: { path: string; remoteRev: string }[] }> {
@@ -2716,6 +2925,25 @@ export class ProjectStore {
   }
 
   /**
+   * Saves a share record merged from this device's copy and the storage's copy at
+   * `remote.remoteRev` (step 11, preflight F14), or the storage's own text where this device's copy
+   * could not be read: an edit over that revision, to be pushed; clean when the text is the
+   * storage's own. Refuses (false) if the row changed since `expectedLocalRev` (the record was
+   * saved meanwhile: the next pass looks again) or is gone. No version is kept (F4): a record is
+   * not the writer's text.
+   */
+  async saveMergedShare(projectId: string, path: string, text: string, expectedLocalRev: number, remote: { text: string; remoteRev: string }): Promise<boolean> {
+    if (!isSharePath(path)) throw new Error(`Not a share record: ${JSON.stringify(path)}`);
+    const { db } = this;
+    return this.tx('rw', [db.files], async () => {
+      const row = await db.files.get([projectId, path]);
+      if (row?.localRev !== expectedLocalRev) return false;
+      await db.files.put({ ...row, text, localRev: row.localRev + 1, remoteRev: remote.remoteRev, dirty: text !== remote.text, pushing: null, at: this.stamp() });
+      return true;
+    });
+  }
+
+  /**
    * Pulls back a file deleted here but changed remotely since: written clean at `remoteRev`,
    * appended to the binder root if a scene not in it, tombstone cleared. Refuses (false) if a
    * file exists at the path again.
@@ -2824,8 +3052,9 @@ export class ProjectStore {
     const { db } = this;
     // Keep before you replace (constraint 1): the clean text the pull writes over is kept first.
     // The write below goes ahead only over the row that was kept (`expectedLocalRev`).
-    // A word record is counts, not text (step 10, F11): nothing of it is kept.
-    const seen = expectedLocalRev === null || isStatsPath(path) ? undefined : await db.files.get([projectId, path]);
+    // A word record is counts, not text (step 10, F11): nothing of it is kept. Nor of a share
+    // record (step 11, F4): a kept version would hold a working link outside the list.
+    const seen = expectedLocalRev === null || isStatsPath(path) || isSharePath(path) ? undefined : await db.files.get([projectId, path]);
     if (seen && !seen.dirty && seen.localRev === expectedLocalRev) {
       if (path === MANIFEST_PATH) {
         if (seen.text !== text) await this.keepManifest(projectId, 'pull');
@@ -2839,9 +3068,13 @@ export class ProjectStore {
     });
   }
 
-  /** Removes a file deleted remotely, unless it is dirty or changed since the snapshot. Returns whether it is gone. */
+  /**
+   * Removes a file deleted remotely, unless it is dirty or changed since the snapshot. Returns
+   * whether it is gone. Never a share record (step 11, D12): one is never deleted, so it stays (false).
+   */
   async applyRemoteDelete(projectId: string, path: string, expectedLocalRev: number): Promise<boolean> {
     const { db } = this;
+    if (isSharePath(path)) return false;
     // Kept first; the delete below goes ahead only for the row that was kept (`expectedLocalRev`).
     const seen = isStatsPath(path) ? undefined : await db.files.get([projectId, path]);
     if (seen && !seen.dirty && seen.localRev === expectedLocalRev) await this.keepText(projectId, seen, 'remote-delete');
@@ -2860,17 +3093,17 @@ export class ProjectStore {
     await this.db.tombstones.delete([projectId, path]);
   }
 
-  /** Records a conflict for the writer to settle. Never for a word record (step 10, F12): that is merged by rule, and nothing is recorded. */
+  /** Records a conflict for the writer to settle. Never for a word record (step 10, F12) or a share record (step 11, F4): those are merged by rule, and nothing is recorded. */
   async recordConflict(projectId: string, path: string, remoteText: string, remoteRev: string): Promise<void> {
-    if (isStatsPath(path)) return;
+    if (isStatsPath(path) || isSharePath(path)) return;
     await this.db.conflicts.put({ projectId, path, remoteText, remoteRev, detectedAt: now() });
   }
 
-  /** The local side is read live from the file row (empty if the file is gone). A word record is never listed (step 10, constraint 5). */
+  /** The local side is read live from the file row (empty if the file is gone). A word record is never listed (step 10, constraint 5), nor a share record (step 11, F4). */
   async listConflicts(projectId: string): Promise<Conflict[]> {
     const { db } = this;
     return this.tx('r', [db.files, db.conflicts], async () => {
-      const rows = (await db.conflicts.where('projectId').equals(projectId).toArray()).filter((c) => !isStatsPath(c.path));
+      const rows = (await db.conflicts.where('projectId').equals(projectId).toArray()).filter((c) => !isStatsPath(c.path) && !isSharePath(c.path));
       return Promise.all(
         rows.map(async ({ path, remoteText, remoteRev, detectedAt }) => ({
           path,

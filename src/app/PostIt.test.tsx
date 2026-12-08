@@ -6,7 +6,7 @@ import { PostItCount } from './PostItCount';
 import { NoteLive } from './NoteLive';
 import { formatNoteDate } from './format';
 import { setStore } from './store';
-import { ProjectStore } from '../store/projectStore';
+import { NotInTrashError, ProjectStore } from '../store/projectStore';
 import { resetNotes, useNotes } from '../notes/useNotes';
 import { parseNoteFile } from '../notes/noteFile';
 import { notePath } from '../project/paths';
@@ -46,6 +46,8 @@ async function events(): Promise<NoteEvent[]> {
   return (await store.listNoteFiles(pid)).map((f) => parseNoteFile(f.path, f.text)!).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : 1));
 }
 const last = async () => (await events()).at(-1)!;
+/** A time after every event in the book (the hook's clock only goes forward, across tests too). */
+const later = async () => new Date(Math.max(...(await events()).map((e) => Date.parse(e.at))) + 60_000).toISOString();
 
 /** A note written straight into the book with fixed times, then loaded. */
 async function put(e: Partial<NoteEvent> & Pick<NoteEvent, 'id' | 'kind' | 'note'>): Promise<void> {
@@ -211,9 +213,25 @@ describe('PostIt: names and looks', () => {
     expect(screen.queryByRole('button', { name: /^Attach to…/ })).toBeNull();
   });
 
-  it('a trashed note offers only Restore; a reply whose note is missing only Edit and Move to trash', () => {
+  it('a trashed note offers only Restore and Delete for good; a reply whose note is missing only Edit and Move to trash', () => {
     show({ trashed: true }, { open: true, onGoTo: () => {}, onAttach: () => {} });
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Restore', 'Delete for good']);
+    expect(screen.getByRole('button', { name: `Delete for good: note on “${QUOTE30}”` })).toBeInTheDocument();
+    cleanup();
+    // Not in the trash: no way to delete for good, open, resolved or closed.
+    show({}, { open: true });
+    expect(screen.queryByRole('button', { name: /^Delete for good/ })).toBeNull();
+    cleanup();
+    show({ status: 'resolved' }, { open: true });
+    expect(screen.queryByRole('button', { name: /^Delete for good/ })).toBeNull();
+    cleanup();
+    // In the trash, a reply whose note has only not arrived: Restore alone (its note may still come).
+    show({ trashed: true, missingNote: true, target: null, on: '' }, { open: true, context: 'list', targetLine: 'Loose note' });
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Restore']);
+    cleanup();
+    // Words left of a note that was deleted for good: they can go for good too.
+    show({ trashed: true, missingNote: true, noteDeleted: true, target: null, on: '' }, { open: true, context: 'list', targetLine: 'Loose note' });
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Restore', 'Delete for good']);
     cleanup();
     show({ missingNote: true, target: null, on: '' }, { open: true, context: 'list', targetLine: 'Loose note', onAttach: () => {}, place: { state: 'gone', sentence: 'The note this reply belonged to is missing.' } });
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Edit', 'Move to trash']);
@@ -600,3 +618,180 @@ describe('PostIt: focus after Resolve (final review I4)', () => {
     await waitFor(() => expect(screen.getByText('No notes on this scene.')).toHaveFocus());
   });
 });
+
+// Step 11, preflight section E: the one irreversible act of the notes.
+describe('PostIt: Delete for good', () => {
+  const ASK = 'Delete this note for good? Its replies go too. It is removed from this device, from your storage, and from your other devices when they next sync. This cannot be undone.';
+
+  /** The trash as the Procrastinote page lists it: trashed notes only. */
+  function Trash({ bin }: { bin?: string }) {
+    const notes = useNotes((x) => x.notes).filter((x) => x.trashed);
+    const [open, setOpen] = useState<string | null>(null);
+    return (
+      <main>
+        <button type="button" data-postit-fallback>
+          Add a loose note
+        </button>
+        <div data-postit-list>
+          {notes.map((note) => (
+            <PostIt key={note.id} context="list" targetLine="Loose note" note={note} open={open === note.id} onOpen={(o) => setOpen(o ? note.id : null)} binSentence={bin} />
+          ))}
+        </div>
+        {notes.length === 0 && (
+          <div data-postit-empty tabIndex={-1}>
+            <p>No notes match.</p>
+          </div>
+        )}
+        <NoteLive />
+      </main>
+    );
+  }
+  async function trashed(text: string): Promise<Note> {
+    const note = await s().add({ target: null, on: '', text });
+    await s().setTrashed(note.id, true);
+    return note;
+  }
+
+  it('asks first, starting on Cancel, with the whole truth; Cancel and Escape write nothing and give focus back to the button', async () => {
+    const note = await trashed('Check the tide tables.');
+    await s().reply(note.id, 'A reply').catch(() => undefined);
+    render(<Trash />);
+    const user = (await import('@testing-library/user-event')).default.setup();
+    await user.click(screen.getByRole('article'));
+    const count = (await events()).length;
+    const button = () => screen.getByRole('button', { name: /^Delete for good:/ });
+    await user.click(button());
+    const dialog = screen.getByRole('dialog', { name: ASK });
+    expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(['Delete for good', 'Cancel']);
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    expect(within(dialog).getByRole('button', { name: 'Delete for good' })).toHaveClass('btn-danger');
+    // Enter on the default button cancels.
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(button()).toHaveFocus());
+    await user.click(button());
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(button()).toHaveFocus());
+    expect(await events()).toHaveLength(count);
+    expect(screen.getByRole('article')).toHaveTextContent('Check the tide tables.');
+  });
+
+  it('confirmed, the note is gone for good and said so; focus goes to the next post-it, then to the empty line', async () => {
+    const a = await trashed('First');
+    const b = await trashed('Second');
+    render(<Trash />);
+    const user = (await import('@testing-library/user-event')).default.setup();
+    const first = screen.getAllByRole('article').find((x) => x.dataset.noteId === a.id)!;
+    await user.click(first);
+    await user.click(within(first).getByRole('button', { name: /^Delete for good:/ }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete for good' }));
+    await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1));
+    expect(live()).toHaveTextContent('Deleted the note for good.');
+    await waitFor(() => expect(screen.getByRole('article')).toHaveFocus());
+    expect(screen.getByRole('article')).toHaveAttribute('data-note-id', b.id);
+    expect((await events()).some((e) => e.id === a.id)).toBe(false);
+    expect((await events()).filter((e) => e.extra?.forGood === true)).toMatchObject([{ kind: 'trash', note: a.id }]);
+    // The keyboard alone for the last one: Tab to the button, Enter, Tab back to the red button, Enter.
+    const lastOne = screen.getByRole('article');
+    within(lastOne).getByRole('button', { name: /^Delete for good:/ }).focus();
+    await user.keyboard('{Enter}');
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await user.keyboard('{Shift>}{Tab}{/Shift}');
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete for good' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.queryAllByRole('article')).toHaveLength(0));
+    await waitFor(() => expect(screen.getByText('No notes match.').closest('[data-postit-empty]')).toHaveFocus());
+    expect(s().notes).toEqual([]);
+  });
+
+  it('says where the storage keeps deleted files, when the list knows (step 8’s sentence)', async () => {
+    await trashed('Only');
+    render(<Trash bin="Google Drive keeps deleted files in its own bin for a while." />);
+    fireEvent.click(screen.getByRole('article'));
+    fireEvent.click(screen.getByRole('button', { name: /^Delete for good:/ }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('This cannot be undone.Google Drive keeps deleted files in its own bin for a while.');
+  });
+
+  it('a note that is no longer in the trash (restored elsewhere, seen by the sync first) is not deleted: said so, told to the list, focus moves on', async () => {
+    const note = await trashed('Restored elsewhere');
+    const told: string[] = [];
+    function List() {
+      const notes = useNotes((x) => x.notes).filter((x) => x.trashed);
+      return (
+        <main>
+          <button type="button" data-postit-fallback>
+            Add a loose note
+          </button>
+          <div data-postit-list>
+            {notes.map((n) => (
+              <PostIt key={n.id} context="list" targetLine="Loose note" note={n} open onOpen={() => {}} onNotDeleted={(said) => told.push(said)} />
+            ))}
+          </div>
+          {notes.length === 0 && (
+            <div data-postit-empty tabIndex={-1}>
+              <p>No notes match.</p>
+            </div>
+          )}
+          <NoteLive />
+        </main>
+      );
+    }
+    render(<List />);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'deleteNoteForGood').mockImplementation(async () => {
+      await store.addNoteEvent(pid, { id: 'elsewhere000', kind: 'restore', note: note.id, source: 'writer', at: await later(), text: '' });
+      throw new NotInTrashError(notePath(note.id));
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Delete for good:/ }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete for good' }));
+    const SAID = 'This note is no longer in the trash, so it was not deleted.';
+    await waitFor(() => expect(live()).toHaveTextContent(SAID));
+    expect(told).toEqual([SAID]);
+    expect(s().notes.map((x) => [x.id, x.trashed])).toEqual([[note.id, false]]);
+    await waitFor(() => expect(screen.getByText('No notes match.').closest('[data-postit-empty]')).toHaveFocus());
+  });
+
+  it('while the deletion runs it says Deleting…, and neither Restore nor Delete for good can be pressed (re-review N3)', async () => {
+    const note = await trashed('Slow storage');
+    render(<Trash />);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const real = store.deleteNoteForGood.bind(store);
+    const spy = vi.spyOn(store, 'deleteNoteForGood').mockImplementation(async (projectId, noteId) => {
+      await held;
+      return real(projectId, noteId);
+    });
+    fireEvent.click(screen.getByRole('article'));
+    fireEvent.click(screen.getByRole('button', { name: /^Delete for good:/ }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete for good' }));
+    await waitFor(() => expect(live()).toHaveTextContent('Deleting…'));
+    const busy = screen.getByRole('button', { name: /^Deleting…/ });
+    expect(busy).toHaveAttribute('aria-disabled', 'true');
+    const restore = screen.getByRole('button', { name: /^Restore/ });
+    expect(restore).toHaveAttribute('aria-disabled', 'true');
+    const count = (await events()).length;
+    fireEvent.click(restore);
+    fireEvent.click(busy);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(await events()).toHaveLength(count);
+    expect(spy).toHaveBeenCalledTimes(1);
+    release();
+    await waitFor(() => expect(live()).toHaveTextContent('Deleted the note for good.'));
+    expect(s().notes.find((x) => x.id === note.id)).toBeUndefined();
+  });
+
+  it('a deletion that fails says so on the post-it, and the note stays in the trash', async () => {
+    const note = await trashed('Stays');
+    render(<Trash />);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'deleteNoteForGood').mockRejectedValue(new Error('disk'));
+    fireEvent.click(screen.getByRole('article'));
+    fireEvent.click(screen.getByRole('button', { name: /^Delete for good:/ }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete for good' }));
+    expect(await screen.findByText('Could not delete this note. Try again.', { selector: '.postit-error' })).toBeVisible();
+    expect(live()).toHaveTextContent('Could not delete this note. Try again.');
+    expect(s().notes.map((x) => [x.id, x.trashed])).toEqual([[note.id, true]]);
+  });
+});
+

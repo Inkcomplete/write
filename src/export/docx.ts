@@ -23,8 +23,15 @@
 // U+FFFE/U+FFFF) are removed. Right-to-left paragraphs are not marked as such (w:bidi): a known
 // limit. Fonts are named, not embedded. Two exports of the same book are byte-identical: fixed
 // zip times and part order, and no dates in the document properties.
+//
+// Open notes (step 11, D11, F25 4), only when the writer ticked `Include open notes`: each is a
+// comment, `word/comments.xml` (added after the parts above, only with comments), with its content
+// type and a relationship of the fixed id `rIdComments`, which no picture's `rId<n>` can be; in
+// document.xml a commentRangeStart before its words and a commentRangeEnd and reference run after
+// them. Only comments whose range is in the document are written, and only ranges whose comment is
+// given: without comments the file is byte for byte as before.
 import { strToU8, zipSync } from 'fflate';
-import type { Block, Inline } from './manuscript';
+import type { Block, ExportComment, Inline } from './manuscript';
 import { pictureExtOf, picturePath } from '../project/paths';
 
 /** A picture's bytes as stored (JPEG or PNG) and its size in pixels. */
@@ -45,6 +52,8 @@ export interface DocxOptions {
   pictures?: ReadonlyMap<string, DocxPicture>;
   /** The cover: the first page, in a section of its own before the title page. Alt text: its description. */
   cover?: DocxPicture & { path: string; description: string };
+  /** Open notes as comments (exportNotes), only when the writer asked for them. */
+  comments?: readonly ExportComment[];
 }
 
 /** The parts of the package, in the order they are zipped. */
@@ -85,7 +94,16 @@ export function xmlEscape(text: string): string {
   return xmlSafe(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 }
 
-function runXml(run: Inline): string {
+const NONE: ReadonlySet<number> = new Set();
+
+/** A run, with the comment ranges that start before it and end after it: only those in `written`, the comments this file holds. */
+function runXml(run: Inline, written: ReadonlySet<number> = NONE): string {
+  const starts = (run.startComments ?? []).filter((n) => written.has(n)).map((n) => `<w:commentRangeStart w:id="${n}"/>`).join('');
+  const ends = (run.endComments ?? []).filter((n) => written.has(n)).map((n) => `<w:commentRangeEnd w:id="${n}"/><w:r><w:commentReference w:id="${n}"/></w:r>`).join('');
+  return starts + textRunXml(run) + ends;
+}
+
+function textRunXml(run: Inline): string {
   const props = `${run.bold ? '<w:b/><w:bCs/>' : ''}${run.italic ? '<w:i/><w:iCs/>' : ''}`;
   const rPr = props ? `<w:rPr>${props}</w:rPr>` : '';
   // Tabs and line ends are their own elements; the rest is text.
@@ -96,8 +114,8 @@ function runXml(run: Inline): string {
   return inner ? `<w:r>${rPr}${inner}</w:r>` : '';
 }
 
-function paragraph(style: string, runs: Inline[], extra = ''): string {
-  return `<w:p><w:pPr><w:pStyle w:val="${style}"/>${extra}</w:pPr>${runs.map(runXml).join('')}</w:p>`;
+function paragraph(style: string, runs: Inline[], extra = '', written: ReadonlySet<number> = NONE): string {
+  return `<w:p><w:pPr><w:pStyle w:val="${style}"/>${extra}</w:pPr>${runs.map((r) => runXml(r, written)).join('')}</w:p>`;
 }
 
 /** EMU (English Metric Units) per pixel at 96 dpi, and per twip. */
@@ -168,7 +186,7 @@ function drawingXml(n: number, rId: string, size: { cx: number; cy: number }, de
 /** Centred, with no first-line indent: a picture's paragraph and its caption. */
 const CENTRED = '<w:ind w:firstLine="0"/><w:jc w:val="center"/>';
 
-function documentXml(blocks: readonly Block[], opts: DocxOptions, media: Media): string {
+function documentXml(blocks: readonly Block[], opts: DocxOptions, media: Media, written: ReadonlySet<number>): string {
   const { paper } = opts;
   const { w, h } = PAPER[paper];
   const maxW = (w - 2 * MARGIN) * EMU_PER_TWIP;
@@ -206,7 +224,7 @@ function documentXml(blocks: readonly Block[], opts: DocxOptions, media: Media):
         out.push(paragraph('SceneBreak', [{ text: '* * *' }], breakBefore));
         break;
       case 'para':
-        out.push(paragraph(b.first ? 'FirstParagraph' : 'Normal', b.runs, breakBefore));
+        out.push(paragraph(b.first ? 'FirstParagraph' : 'Normal', b.runs, breakBefore, written));
         break;
       case 'picture': {
         const m = media.rel.get(picturePath(b.id, b.ext));
@@ -285,6 +303,12 @@ const PACKAGE_RELS =
   `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>` +
   `</Relationships>`;
 
+const COMMENTS_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml';
+const COMMENTS_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments';
+/** The comments part's relationship id: fixed, and never one a picture gets (`rId<n>`, F25 4). */
+export const COMMENTS_REL_ID = 'rIdComments';
+export const COMMENTS_PART = 'word/comments.xml';
+
 const DOCUMENT_RELS =
   `${XML_HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
   `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
@@ -300,6 +324,45 @@ function coreXml(title: string, author?: string): string {
     `<dc:title>${xmlEscape(title)}</dc:title>${author ? `<dc:creator>${xmlEscape(author)}</dc:creator>` : ''}` +
     `</cp:coreProperties>`
   );
+}
+
+/** Up to three initials of a name: `A. Writer` → `AW`. */
+function initialsOf(name: string): string {
+  return name
+    .split(/\s+/)
+    .flatMap((w) => {
+      const c = Array.from(w.replace(/^[^\p{L}\p{N}]+/u, ''))[0];
+      return c ? [c.toUpperCase()] : [];
+    })
+    .slice(0, 3)
+    .join('');
+}
+
+/** A comment's date as Word writes it (whole seconds, UTC), or nothing for one that cannot be read. */
+function commentDate(at: string): string {
+  const t = Date.parse(at);
+  return Number.isNaN(t) ? '' : ` w:date="${new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z')}"`;
+}
+
+/** word/comments.xml: each comment's paragraphs, the first holding the comment's mark. */
+function commentsXml(comments: readonly ExportComment[]): string {
+  const body = comments
+    .map((c) => {
+      const initials = initialsOf(c.author);
+      const paras = (c.paragraphs.length ? c.paragraphs : ['']).map(
+        (text, i) => `<w:p>${i === 0 ? '<w:r><w:annotationRef/></w:r>' : ''}${textRunXml({ text })}</w:p>`,
+      );
+      return `<w:comment w:id="${c.n}" w:author="${xmlEscape(c.author)}"${commentDate(c.at)}${initials ? ` w:initials="${xmlEscape(initials)}"` : ''}>${paras.join('')}</w:comment>`;
+    })
+    .join('');
+  return `${XML_HEAD}<w:comments xmlns:w="${W}">${body}</w:comments>`;
+}
+
+/** `xml` with `entry` put before its closing tag `close`, when there are comments; else `xml` as it is. */
+function withComments(xml: string, comments: readonly ExportComment[], entry: string, close: string): string {
+  if (comments.length === 0) return xml;
+  const at = xml.lastIndexOf(close);
+  return xml.slice(0, at) + entry + xml.slice(at);
 }
 
 /** The content types: a default for each picture extension used, after the two there always are. */
@@ -322,21 +385,39 @@ function documentRels(media: Media): string {
   return DOCUMENT_RELS.slice(0, at) + images + DOCUMENT_RELS.slice(at);
 }
 
+/** The comments given whose range starts and ends in the blocks, in the order given. */
+function commentsIn(blocks: readonly Block[], comments: readonly ExportComment[]): ExportComment[] {
+  const starts = new Set<number>();
+  const ends = new Set<number>();
+  for (const b of blocks) {
+    if (b.kind !== 'para') continue;
+    for (const r of b.runs) {
+      r.startComments?.forEach((n) => starts.add(n));
+      r.endComments?.forEach((n) => ends.add(n));
+    }
+  }
+  const seen = new Set<number>();
+  return comments.filter((c) => starts.has(c.n) && ends.has(c.n) && !seen.has(c.n) && seen.add(c.n));
+}
+
 export function buildDocx(blocks: readonly Block[], opts: DocxOptions): Uint8Array {
   const media = mediaOf(blocks, opts);
+  const comments = commentsIn(blocks, opts.comments ?? []);
+  const document = documentXml(blocks, opts, media, new Set(comments.map((c) => c.n)));
   const parts: Record<(typeof DOCX_PARTS)[number], string> = {
-    '[Content_Types].xml': contentTypes(media),
+    '[Content_Types].xml': withComments(contentTypes(media), comments, `<Override PartName="/${COMMENTS_PART}" ContentType="${COMMENTS_TYPE}"/>`, '</Types>'),
     '_rels/.rels': PACKAGE_RELS,
-    'word/document.xml': documentXml(blocks, opts, media),
+    'word/document.xml': document,
     'word/styles.xml': STYLES,
     'word/settings.xml': SETTINGS,
     'word/header1.xml': HEADER,
-    'word/_rels/document.xml.rels': documentRels(media),
+    'word/_rels/document.xml.rels': withComments(documentRels(media), comments, `<Relationship Id="${COMMENTS_REL_ID}" Type="${COMMENTS_REL}" Target="comments.xml"/>`, '</Relationships>'),
     'docProps/core.xml': coreXml(opts.title, opts.author?.trim() || undefined),
   };
   const mtime = zipTime();
   const entries: Record<string, [Uint8Array, { mtime: Date; level?: 0 }]> = {};
   for (const name of DOCX_PARTS) entries[name] = [strToU8(parts[name]), { mtime }];
+  if (comments.length) entries[COMMENTS_PART] = [strToU8(commentsXml(comments)), { mtime }];
   // Pictures are JPEG or PNG, already compressed: stored as they are.
   for (const m of media.rel.values()) entries[m.part] = [m.picture.bytes, { mtime, level: 0 }];
   return zipSync(entries, { level: 6, mtime });

@@ -15,6 +15,10 @@
 // of a book with a cover; on by default). With pictures, the Markdown export is a zip of book.md and
 // images/. A picture whose bytes are not on this device is left out, and the result line says how
 // many were left out and why. Bytes are read from this device's store only.
+//
+// The Word file is made by makeWordFile (wordFile.ts, step 11 F10), the one builder sharing uses
+// too. `Include open notes` (Word only, step 11 D11, F24, F25) is off each time the dialog opens and
+// is not among the remembered choices: open notes leave the device only when the writer ticks it.
 import { useEffect, useId, useRef, useState } from 'react';
 import Modal from './Modal';
 import ConfirmDialog from './ConfirmDialog';
@@ -25,7 +29,7 @@ import { useProject } from './useProject';
 import { loadBookScenes } from './bookScenes';
 import { download } from './download';
 import { buildManuscript, chapterChoices } from '../export/manuscript';
-import { buildDocx } from '../export/docx';
+import { makeWordFile } from './wordFile';
 import { buildMarkdown, buildMarkdownZip } from '../export/markdown';
 import { coverOf } from '../project/manifest';
 import { exportFileName } from '../export/fileName';
@@ -62,7 +66,10 @@ export const EXPORT_TEXT = {
   letter: 'US Letter',
   author: 'Author',
   cover: 'Include the cover',
+  notes: 'Include open notes',
+  notesHelp: 'Open notes on the text become Word comments in the margin, with their replies. Resolved notes are left out.',
   help: 'For sending to someone to read. Note pages, notes, the story bible and the trash are left out.',
+  helpWithNotes: 'For sending to someone to read. Note pages, the story bible and the trash are left out. Open notes are included as comments.',
   epubHelp: 'For e-readers, phones and e-book shops. The reader chooses the typeface and size. Note pages, notes, the story bible and the trash are left out.',
   checklist: 'Before you publish',
   openDetails: 'Open Book details',
@@ -73,10 +80,7 @@ export const EXPORT_TEXT = {
   failed: { docx: 'Could not export the Word document.', md: 'Could not export the Markdown file.', epub: 'Could not export the e-book.' },
 } as const;
 
-const TYPE: Record<'docx' | 'md', string> = {
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  md: 'text/markdown;charset=utf-8',
-};
+const MD_TYPE = 'text/markdown;charset=utf-8';
 const ZIP_TYPE = 'application/zip';
 
 function loadChoices(projectId: string): Choices {
@@ -114,39 +118,22 @@ export function exportedText(words: number, fileName: string): string {
   return `Exported ${words.toLocaleString('en-US')} ${words === 1 ? 'word' : 'words'} to ${fileName}.`;
 }
 
-/** Builds the file. Returns null when there is no text to export. */
-async function makeFile(projectId: string, format: 'docx' | 'md', choices: Choices, chapter: { id: string; title: string } | null) {
+/** Builds the Markdown file (the Word file is makeWordFile's). Returns null when there is no text to export. */
+async function makeMarkdown(projectId: string, choices: Choices, chapter: { id: string; title: string } | null) {
   const loaded = await loadBookScenes(projectId);
   // Let the page paint the busy line before the (synchronous) build of a long book.
   await new Promise((resolve) => setTimeout(resolve, 0));
-  const author = format === 'docx' ? choices.author : undefined;
-  const blocks = buildManuscript(loaded, {
-    sceneTitles: choices.sceneTitles,
-    chapterId: chapter?.id,
-    author,
-    titleBlock: format === 'docx',
-  });
+  const blocks = buildManuscript(loaded, { sceneTitles: choices.sceneTitles, chapterId: chapter?.id, titleBlock: false });
   const printed = new Set(blocks.flatMap((b) => ((b.kind === 'para' || b.kind === 'picture') && b.scene ? [b.scene] : [])));
   if (printed.size === 0) return null;
   const words = loaded.scenes.reduce((n, s) => (printed.has(s.meta.id) ? n + countWords(s.body) : n), 0);
   const title = loaded.manifest.title;
-  const withCover = format === 'docx' && chapter === null && choices.cover;
-  const pictures = await gatherPictures(projectId, loaded.manifest, blocks, withCover);
+  const pictures = await gatherPictures(projectId, loaded.manifest, blocks, false);
   const leftOut = leftOutText(pictures.away, pictures.notInBook);
-  if (format === 'docx') {
-    const bytes = buildDocx(blocks, {
-      paper: choices.paper,
-      title,
-      author: author?.trim() || undefined,
-      ...(pictures.here.size ? { pictures: pictures.here } : {}),
-      ...(pictures.cover ? { cover: pictures.cover } : {}),
-    });
-    return { bytes, name: exportFileName(title, 'docx', chapter?.title), type: TYPE.docx, words, leftOut };
-  }
   const markdown = buildMarkdown(blocks, loaded.scenes);
   // Without pictures in the part exported: the single .md file, exactly as before (G8).
   if (!blocks.some((b) => b.kind === 'picture')) {
-    return { bytes: new TextEncoder().encode(markdown), name: exportFileName(title, 'md', chapter?.title), type: TYPE.md, words, leftOut };
+    return { bytes: new TextEncoder().encode(markdown), name: exportFileName(title, 'md', chapter?.title), type: MD_TYPE, words, leftOut };
   }
   const files = [...pictures.here].map(([path, p]) => ({ path, bytes: p.bytes }));
   return { bytes: buildMarkdownZip(markdown, files), name: exportFileName(title, 'zip', chapter?.title), type: ZIP_TYPE, words, leftOut };
@@ -178,6 +165,9 @@ export default function ExportDialog({
     const withAuthor = format === 'docx' && c.author.trim() === '' && details.author ? { ...c, author: details.author } : c;
     return withAuthor.what === 'book' || chapters.some((ch) => ch.id === withAuthor.what) ? withAuthor : { ...withAuthor, what: 'book' };
   });
+  /** `Include open notes`: off each time, never remembered (F24). */
+  const [notes, setNotes] = useState(false);
+  const notesHelpId = useId();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   /** An e-book made, waiting for the writer's answer about the pictures it leaves out (F11). */
@@ -221,7 +211,10 @@ export default function ExportDialog({
     const chapter = choices.what === 'book' ? null : (chapters.find((c) => c.id === choices.what) ?? null);
     if (format === 'epub') return exportEpub();
     try {
-      const file = await makeFile(projectId, format, choices, chapter);
+      const file =
+        format === 'docx'
+          ? await makeWordFile(projectId, { what: chapter?.id ?? 'book', sceneTitles: choices.sceneTitles, paper: choices.paper, cover: choices.cover, author: choices.author, notes })
+          : await makeMarkdown(projectId, choices, chapter);
       if (!open.current) return;
       if (!file) {
         setProblem(EXPORT_TEXT.nothing);
@@ -349,10 +342,19 @@ export default function ExportDialog({
                 </label>
               </div>
             )}
+            <div className="field-check">
+              <label>
+                <input type="checkbox" checked={notes} aria-describedby={notesHelpId} onChange={(e) => setNotes(e.target.checked)} />
+                {EXPORT_TEXT.notes}
+              </label>
+              <p id={notesHelpId} className="field-help">
+                {EXPORT_TEXT.notesHelp}
+              </p>
+            </div>
           </>
         )}
         <p id={helpId} className="field-help">
-          {epub ? EXPORT_TEXT.epubHelp : EXPORT_TEXT.help}
+          {epub ? EXPORT_TEXT.epubHelp : format === 'docx' && notes ? EXPORT_TEXT.helpWithNotes : EXPORT_TEXT.help}
         </p>
         {epub && (
           <div className="export-checklist">

@@ -10,6 +10,8 @@ import ConfirmDialog from './ConfirmDialog';
 import { flushPendingSave, pendingSaveFor } from './autosave';
 import { formatPages, formatWords } from './format';
 import { NoteDialogOn } from './NoteDialog';
+import ShareDialog from './ShareDialog';
+import { chapterChoices } from '../export/manuscript';
 import { useNoteCounts } from './noteCounts';
 import { bookHref, navigate, notesHref, targetParam } from './router';
 import { useProject } from './useProject';
@@ -65,6 +67,9 @@ export default function Binder({
   const [confirm, setConfirm] = useState<{ node: BinderNode; title?: string; text: string } | null>(null);
   const [labelTarget, setLabelTarget] = useState<LabelTarget | null>(null);
   const [noteOn, setNoteOn] = useState<NoteTarget | null>(null);
+  /** The chapter a Share dialog was opened from (step 11). */
+  const [sharing, setSharing] = useState<string | null>(null);
+  const manifest = useProject((s) => (s.manifest?.id === projectId ? s.manifest : null));
   const counts = useNoteCounts(projectId);
   const [chosenFilter, setFilter] = useState<string | null>(null);
   // A label deleted (here or by a sync) no longer filters.
@@ -124,6 +129,8 @@ export default function Binder({
       : // A note page is not part of the book: a complete mark left on it is not shown (the file keeps it).
         { labels: rows.get(node.id)?.labels ?? NONE, done: !notes.has(node.id) && rows.get(node.id)?.done === true };
   const usage = (labelId: string) => labelUsage(binder, index, labelId);
+  // Sharing is for novels (step 11, F6): the chapters the Word export offers, nothing in a screenplay.
+  const shareable = new Set(manifest?.kind === 'novel' ? chapterChoices({ manifest, index }).map((c) => c.id) : []);
 
   const trashNode = async (node: BinderNode) => {
     const ids = node.type === 'scene' ? [node.id] : sceneIds(node.children);
@@ -239,6 +246,15 @@ export default function Binder({
       setMenu(null);
       setNoteOn(rowTarget(node));
     },
+    ...(manifest?.kind === 'novel' && {
+      canShare: (node: BinderNode) => shareable.has(node.id),
+      share: (node: BinderNode) => {
+        // The menu goes: the dialog gives focus back to the row's ⋯ button when it closes.
+        nav.current?.querySelector<HTMLElement>(`[data-actions="${node.id}"]`)?.focus();
+        setMenu(null);
+        setSharing(node.id);
+      },
+    }),
     seeNotes: (node) => {
       setMenu(null);
       navigate(notesHref(projectId, { target: targetParam(rowTarget(node)) }));
@@ -396,6 +412,17 @@ export default function Binder({
         />
       )}
       {noteOn && <NoteDialogOn target={noteOn} onClose={() => setNoteOn(null)} />}
+      {sharing && (
+        <ShareDialog
+          projectId={projectId}
+          chapterId={sharing}
+          onClose={() => {
+            const id = sharing;
+            setSharing(null);
+            nav.current?.querySelector<HTMLElement>(`[data-actions="${id}"]`)?.focus();
+          }}
+        />
+      )}
       {confirm && (
         <ConfirmDialog
           title={confirm.title}

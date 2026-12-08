@@ -9,6 +9,7 @@ import FindReplace, { FindLink } from './FindReplace';
 import BookDetails, { DetailsLink } from './BookDetails';
 import PrintView from './PrintView';
 import WordictView from './WordictView';
+import SharingView, { SharingLink } from './SharingView';
 import FocusBar from './FocusBar';
 import WritingTools from './WritingTools';
 import PromiseChip from './PromiseChip';
@@ -90,7 +91,7 @@ type BookProps = {
   /** The book's own views (the Write, Corkboard, Plot grid and Procrastinote tabs). */
   view?: BookView;
   /** Which screen of the book: the views above, or its conflicts or storage screen. */
-  screen?: 'book' | 'conflicts' | 'storage' | 'pictures' | 'trash' | 'find' | 'details' | 'print' | 'progress';
+  screen?: 'book' | 'conflicts' | 'storage' | 'pictures' | 'trash' | 'find' | 'details' | 'print' | 'progress' | 'sharing';
 };
 
 /**
@@ -229,7 +230,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
     // Focus was in the binder, which is now hidden: move it somewhere visible.
     // A new entry's title takes the focus itself; the Pictures page, its heading.
     if (!isSmallScreen()) return;
-    if (screen === 'pictures' || screen === 'trash' || screen === 'find' || screen === 'details' || screen === 'print' || screen === 'progress')
+    if (screen === 'pictures' || screen === 'trash' || screen === 'find' || screen === 'details' || screen === 'print' || screen === 'progress' || screen === 'sharing')
       requestAnimationFrame(() =>
         pane.current
           ?.querySelector<HTMLElement>(
@@ -243,7 +244,9 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                     ? '.print-page h1'
                     : screen === 'progress'
                       ? '.wordict-page h1'
-                      : '.pictures-page h1',
+                      : screen === 'sharing'
+                        ? '.sharing-page h1'
+                        : '.pictures-page h1',
           )
           ?.focus(),
       );
@@ -755,6 +758,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
               <ExportMenu projectId={projectId} title={manifest.title} kind={manifest.kind} />
               {/* Markdown and Word files are prose: they are not imported into a screenplay (D10). */}
               {screenplay ? <ImportFountain projectId={projectId} /> : <ImportManuscript projectId={projectId} />}
+              {/* Sharing is for novels (preflight F2, F6): under Export and Import. */}
+              {!screenplay && <SharingLink projectId={projectId} />}
               <TrashLink projectId={projectId} />
             </>
           }
@@ -778,6 +783,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
             <PrintView projectId={projectId} />
           ) : screen === 'progress' ? (
             <WordictView projectId={projectId} />
+          ) : screen === 'sharing' && !screenplay ? (
+            <SharingView projectId={projectId} />
           ) : screen === 'find' ? (
             <FindReplace projectId={projectId} from={route.name === 'find' ? route.scene : null} />
           ) : draft && isScript ? (

@@ -534,3 +534,90 @@ describe('the result line for pictures left out (final fix wave)', () => {
     expect(leftOutText(0, 0)).toBe('');
   });
 });
+
+describe('Include open notes (step 11, plan Task 8; F24, F25)', () => {
+  const NOTES_BOX = 'Include open notes';
+  const NOTES_HELP = 'Open notes on the text become Word comments in the margin, with their replies. Resolved notes are left out.';
+  const parts = async (blob: Blob) => unzipSync(new Uint8Array(await blob.arrayBuffer()));
+
+  it('Word only: the box, off, described by its help; not in the Markdown or e-book dialog', async () => {
+    await salt();
+    const { user, dialog } = await openDialog('Word document (.docx)');
+    const box = within(dialog).getByRole('checkbox', { name: NOTES_BOX });
+    expect(box).not.toBeChecked();
+    expect(box).toHaveAccessibleDescription(NOTES_HELP);
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'Export (save a copy)' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Markdown (.md)' }));
+    expect(within(await screen.findByRole('dialog', { name: 'Export as Markdown' })).queryByRole('checkbox', { name: NOTES_BOX })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'Export (save a copy)' }));
+    await user.click(screen.getByRole('menuitem', { name: 'E-book (.epub)' }));
+    expect(within(await screen.findByRole('dialog', { name: 'Export as an e-book' })).queryByRole('checkbox', { name: NOTES_BOX })).toBeNull();
+  });
+
+  it('ticked: the open note is a Word comment; off again each time the dialog opens, and never remembered', async () => {
+    await salt();
+    const { user, dialog } = await openDialog('Word document (.docx)');
+    await user.click(within(dialog).getByRole('checkbox', { name: NOTES_BOX }));
+    await user.click(within(dialog).getByRole('button', { name: 'Export' }));
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    const files = await parts(downloads[0]!.blob);
+    expect(strFromU8(files['word/comments.xml']!)).toContain('A post-it note.');
+    expect(strFromU8(files['word/document.xml']!)).not.toContain('A post-it note.');
+    expect(localStorage.getItem(`${EXPORT_CHOICES_KEY_PREFIX}${pid}`)).not.toContain('notes');
+
+    await user.click(screen.getByRole('button', { name: 'Export (save a copy)' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Word document (.docx)' }));
+    const again = await screen.findByRole('dialog');
+    expect(within(again).getByRole('checkbox', { name: NOTES_BOX })).not.toBeChecked();
+  });
+
+  it('the general help is true either way: notes left out unticked, included as comments ticked (T3 owed)', async () => {
+    await salt();
+    const { user, dialog } = await openDialog('Word document (.docx)');
+    const exportButton = within(dialog).getByRole('button', { name: 'Export' });
+    expect(exportButton).toHaveAccessibleDescription('For sending to someone to read. Note pages, notes, the story bible and the trash are left out.');
+    await user.click(within(dialog).getByRole('checkbox', { name: NOTES_BOX }));
+    expect(exportButton).toHaveAccessibleDescription(
+      'For sending to someone to read. Note pages, the story bible and the trash are left out. Open notes are included as comments.',
+    );
+    await user.click(within(dialog).getByRole('checkbox', { name: NOTES_BOX }));
+    expect(exportButton).toHaveAccessibleDescription('For sending to someone to read. Note pages, notes, the story bible and the trash are left out.');
+  });
+
+  it('a stored choice that says notes is ignored: the box starts off', async () => {
+    await salt();
+    localStorage.setItem(`${EXPORT_CHOICES_KEY_PREFIX}${pid}`, JSON.stringify({ what: 'book', sceneTitles: false, paper: 'a4', author: '', cover: true, notes: true }));
+    const { dialog } = await openDialog('Word document (.docx)');
+    expect(within(dialog).getByRole('checkbox', { name: NOTES_BOX })).not.toBeChecked();
+  });
+
+  it('not ticked: no comments part and no note text; the file is the one makeWordFile makes without notes', async () => {
+    await salt();
+    const { user, dialog } = await openDialog('Word document (.docx)');
+    await user.click(within(dialog).getByRole('button', { name: 'Export' }));
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    const files = await parts(downloads[0]!.blob);
+    expect(Object.keys(files)).not.toContain('word/comments.xml');
+    for (const name of Object.keys(files)) expect(strFromU8(files[name]!)).not.toContain('A post-it note.');
+  });
+
+  it('Markdown never holds a note; the zip holds notes/ whatever the box said', async () => {
+    await salt();
+    const { user, dialog } = await openDialog('Word document (.docx)');
+    await user.click(within(dialog).getByRole('checkbox', { name: NOTES_BOX }));
+    await user.click(within(dialog).getByRole('button', { name: 'Export' }));
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    await user.click(screen.getByRole('button', { name: 'Export (save a copy)' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Markdown (.md)' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Export' }));
+    await waitFor(() => expect(downloads).toHaveLength(2));
+    expect(await text(downloads[1]!.blob)).not.toContain('A post-it note.');
+    await user.click(screen.getByRole('button', { name: 'Export (save a copy)' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Book as a zip file' }));
+    await waitFor(() => expect(downloads).toHaveLength(3));
+    const zip = await parts(downloads[2]!.blob);
+    expect(Object.keys(zip).filter((n) => n.startsWith('notes/'))).toEqual(['notes/postit000001.md']);
+  });
+});

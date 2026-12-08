@@ -29,6 +29,8 @@ export type Route =
   | { name: 'print'; projectId: string }
   /** Wordict, the book's progress page (step 10, preflight F1), in the Write view's main pane. */
   | { name: 'progress'; projectId: string }
+  /** The book's Sharing page, everything shared from it (step 11, plan Task 12; preflight F2), in the Write view's main pane; novels only. */
+  | { name: 'sharing'; projectId: string }
   | { name: 'settings'; projectId: string | null }
   | { name: 'open' };
 
@@ -43,8 +45,8 @@ export function parseHash(whole: string): Route {
   if (st) return { name: 'settings', projectId: st[1]! };
   const f = /^#\/p\/([^/]+)\/find\/?$/.exec(hash);
   if (f) return { name: 'find', projectId: f[1]!, scene: query.get('scene') || null };
-  const c = /^#\/p\/([^/]+)\/(conflicts|storage|pictures|trash|details|print|progress)\/?$/.exec(hash);
-  if (c) return { name: c[2] as 'conflicts' | 'storage' | 'pictures' | 'trash' | 'details' | 'print' | 'progress', projectId: c[1]! };
+  const c = /^#\/p\/([^/]+)\/(conflicts|storage|pictures|trash|details|print|progress|sharing)\/?$/.exec(hash);
+  if (c) return { name: c[2] as 'conflicts' | 'storage' | 'pictures' | 'trash' | 'details' | 'print' | 'progress' | 'sharing', projectId: c[1]! };
   const v = /^#\/p\/([^/]+)\/(corkboard|plot|notes)\/?$/.exec(hash);
   if (v) return { name: 'book', projectId: v[1]!, view: v[2] as BookView, sceneId: null, bibleId: null, query };
   const m = /^#\/p\/([^/]+)(?:\/([sb])\/([^/]+))?\/?$/.exec(hash);
@@ -191,6 +193,11 @@ export function printHref(projectId: string): string {
 /** Wordict: the book's goals, words written each day, the un-progress numbers and the promise log (step 10). */
 export function progressHref(projectId: string): string {
   return `#/p/${projectId}/progress`;
+}
+
+/** The Sharing page: everything the writer has shared from this book, with what can be done to each (step 11). */
+export function sharingHref(projectId: string): string {
+  return `#/p/${projectId}/sharing`;
 }
 
 /** The Find and replace page; `itemId` is the scene, note page or entry open when it was opened. */

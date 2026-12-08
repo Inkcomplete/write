@@ -9,15 +9,17 @@ import { labelsOf } from '../../project/manifest';
 import type { StorageProvider } from '../../storage/types';
 import * as before from './engineBeforePictures';
 import { syncOnceBeforeTrash } from './picturePhaseBeforeTrash';
-import { foldNotes } from '../../notes/fold';
+import { filesOfNote, foldNotes, goneOf, isForGood } from '../../notes/fold';
 import { parseNoteFile } from '../../notes/noteFile';
 import { POSTIT_COLOURS, type NoteEvent, type NoteTarget } from '../../notes/types';
-import { isNotePath, isPicturePath, picturePath, pictureTrashPath } from '../../project/paths';
+import { isNotePath, isPicturePath, noteIdOf, picturePath, pictureTrashPath } from '../../project/paths';
 import { picturesOf } from '../../project/manifest';
 import { detailsOf, type DetailKey } from '../../project/details';
 import { pictureDigest } from '../../store/picturesDb';
 import { parseStats, statsPath, type StatsFile } from '../../goals/stats';
-import { isStatsPath } from '../../project/paths';
+import { isSharePath, isStatsPath, sharePath } from '../../project/paths';
+import { hasActiveLink, parseShareFile } from '../../share/shareRecord';
+import type { ShareRecord } from '../../share/types';
 import { countWords } from './countWords';
 import { resolve, TestProvider, type Hooked, type RemotePictures, type RemoteFiles, type ConvergeStorage, TestS3Provider, twoDevicesOn, sorted, row, binderScenes } from './syncHarness';
 
@@ -469,9 +471,86 @@ async function run(
       else if (p < 0.9) event = { ...base, kind: 'attach', note: note.id, target: target(), on: '' };
       else event = { ...base, kind: 'colour', note: note.id, colour: npick([...POSTIT_COLOURS]) };
     }
+    if (event.kind === 'restore') {
+      // The words of the note as this device holds them: owed for as long as no marker names this restore (see the oracle).
+      const held = (await d.store.listNoteFiles(id)).flatMap((f) => parseNoteFile(f.path, f.text) ?? []);
+      restores.set(event.id, { note: event.note, texts: held.filter((e) => e.note === event.note && e.text !== '').map((e) => e.text) });
+    }
     await d.store.addNoteEvent(id, event);
     if (event.text) noteTexts.add(event.text);
+    written.set(event.id, event);
     log.push(`${name(d)} note ${event.kind} ${event.note} ${event.id}`);
+  };
+
+  /**
+   * A note in the trash deleted for good (step 11, preflight section E), from its own generator:
+   * on a device on this build, a note that is in the trash, or one moved there for it; also the
+   * loose note left of a deleted note (words the deleting device had not seen). What each marker
+   * names is remembered for the oracle. Not with a device on the build before pictures: such a
+   * device pushes the files back for as long as it runs (src/sync/notesForGoodOlderBuild.test.ts).
+   */
+  const grand = prng(seed + 8_000_003);
+  const forGoodDevices = olderB === true ? [] : [A, B];
+  /** Every note event written in this run, by id. */
+  const written = new Map<string, NoteEvent>();
+  /** Every event id a marker names, and every note deleted for good. */
+  const namedIds = new Set<string>();
+  const deletedNotes = new Set<string>();
+  /** Every note a marker is about (the note of a loose note left of a deleted note included). */
+  const markedNotes = new Set<string>();
+  /**
+   * Each restore of a note written in this run: the note, and the words of it the restoring device
+   * held then. When the note is deleted for good by a marker that does not name the restore (the
+   * deleting device had not seen it), those words must be kept (fix round 1, I2).
+   */
+  const restores = new Map<string, { note: string; texts: string[] }>();
+  /** Words a device deleted for good on purpose after they were kept: a loose note the engine made, or words left of a deleted note. No longer owed. */
+  const keptThenDeleted = new Set<string>();
+  const forGoodOp = async (d: Device, tag = '') => {
+    const events = async () => (await d.store.listNoteFiles(id)).flatMap((f) => parseNoteFile(f.path, f.text) ?? []);
+    let held = await events();
+    const can = foldNotes(held).filter((x) => filesOfNote(held, x.id));
+    if (!can.length) return;
+    const trashed = can.filter((x) => x.trashed);
+    const note = trashed.length && grand() < 0.7 ? trashed[Math.floor(grand() * trashed.length)]! : can[Math.floor(grand() * can.length)]!;
+    const owner = filesOfNote(held, note.id)!.note;
+    if (!note.trashed) {
+      // The writer moves it to the trash first: nothing else can be deleted for good.
+      const eventId = `g${seed.toString(36).padStart(4, '0')}${(noteUid++).toString(36).padStart(7, '0')}`;
+      const event: NoteEvent = { id: eventId, kind: 'trash', note: owner, ...(note.missingNote ? { about: note.id } : {}), source: 'writer', at: new Date(Date.now() + noteUid).toISOString(), text: '' };
+      await d.store.addNoteEvent(id, event);
+      written.set(event.id, event);
+      // Another device's later restore may still win: then it is not in the trash, and stays.
+      held = await events();
+      if (!foldNotes(held).find((x) => x.id === note.id)?.trashed) return;
+    }
+    // Now and then the other device restores the same note first, unseen here (fix round 1, I2):
+    // the deletion still goes through, and the words that device held must be kept.
+    const other = d === A ? B : A;
+    if (!note.missingNote && grand() < 0.35) {
+      const theirs = (await other.store.listNoteFiles(id)).flatMap((f) => parseNoteFile(f.path, f.text) ?? []);
+      if (foldNotes(theirs).find((x) => x.id === note.id && !x.missingNote)?.trashed) {
+        const eventId = `g${seed.toString(36).padStart(4, '0')}${(noteUid++).toString(36).padStart(7, '0')}`;
+        const event: NoteEvent = { id: eventId, kind: 'restore', note: note.id, source: 'writer', at: new Date(Date.now() + noteUid).toISOString(), text: '' };
+        restores.set(event.id, { note: note.id, texts: theirs.filter((e) => e.note === note.id && e.text !== '').map((e) => e.text) });
+        await other.store.addNoteEvent(id, event);
+        written.set(event.id, event);
+        log.push(`${tag}${name(other)} note restore ${note.id} ${event.id} (unseen by ${name(d)})`);
+      }
+    }
+    const before = new Set(held.filter(isForGood).map((e) => e.id));
+    await d.store.deleteNoteForGood(id, note.id);
+    const marker = (await events()).find((e) => isForGood(e) && !before.has(e.id))!;
+    written.set(marker.id, marker);
+    for (const gone of goneOf(marker)) {
+      namedIds.add(gone);
+      const event = held.find((e) => e.id === gone);
+      // Deleted on purpose: a loose note the engine kept, or words left of a note already deleted for good.
+      if (event && event.text !== '' && (!written.has(gone) || note.noteDeleted)) keptThenDeleted.add(event.text);
+    }
+    markedNotes.add(marker.note);
+    if (!note.missingNote) deletedNotes.add(note.id);
+    log.push(`${tag}${name(d)} note for good ${note.id} (${goneOf(marker).length} files) marker ${marker.id}`);
   };
 
   /**
@@ -760,6 +839,117 @@ async function run(
     return null;
   };
 
+  /**
+   * Share records (step 11, T1; preflight F14, F32): each device shares, and updates, stops, makes
+   * a new link for, deletes the copy of, changes the access of and removes from its list the
+   * records it holds, before and during a pass; now and then a record is removed from the storage
+   * by hand. They have their own generator, so the run above is drawn as before. A device on the
+   * build before the word records shares nothing (its engine carries a record as any text file).
+   * The devices' clocks agree (one clock for the run). The oracle: no record ever reaches the
+   * conflict screen, the history or the trash; no record is ever lost; and at the end both devices
+   * and the storage hold, for each share, the record the rules give: the newest link, stopped,
+   * deleted or removed only by a device that held that link when it said so.
+   */
+  const shrand = prng(seed + 7_000_003);
+  const shareDevices = olderB === true ? [A] : [A, B];
+  let shareClock = 0;
+  const shareTime = () => new Date(Date.UTC(2026, 11, 5, 10, 0, 0) + ++shareClock * 1000).toISOString();
+  interface ShareOps {
+    where: ShareRecord['where'];
+    /** Every link made for it: when, and the copy's id. */
+    links: { at: string; remoteId: string }[];
+    /** Each stop, deletion and removal: the link the device held when it said so (null: none), and when. */
+    stops: { held: string | null; at: string }[];
+    deletes: { held: string | null; at: string }[];
+    removes: { held: string | null; at: string }[];
+    access: { at: string; access: ShareRecord['access'] };
+    last: string;
+  }
+  const shareOps = new Map<string, ShareOps>();
+  let sharesMade = 0;
+  const heldShares = async (d: Device): Promise<ShareRecord[]> =>
+    (await d.store.listFiles(id)).flatMap((f) => (isSharePath(f.path) ? (parseShareFile(f.path, f.text) ?? []) : []));
+  const shareOp = async (d: Device, tag = '') => {
+    const held = await heldShares(d);
+    const at = shareTime();
+    const p = shrand();
+    if (!held.length || (p < 0.2 && sharesMade < 4)) {
+      const shareId = `sh${name(d).toLowerCase()}${String(++sharesMade).padStart(9, '0')}`;
+      const where: ShareRecord['where'] = shrand() < 0.25 ? 'email' : 'gdocs';
+      const linked = where === 'gdocs';
+      const remoteId = `fake-share-${shareId}-1`;
+      await d.store.saveShare(id, {
+        id: shareId,
+        what: { kind: 'book' },
+        title: 'The Salt Road',
+        where,
+        access: linked ? 'view' : null,
+        link: linked ? `https://docs.google.com/document/d/${remoteId}/edit` : null,
+        remoteId: linked ? remoteId : null,
+        permissionId: linked ? 'fake-perm-1' : null,
+        fileName: 'The Salt Road.docx',
+        options: { sceneTitles: true, notes: false, paper: 'a4', cover: false },
+        sharedAt: at,
+        updatedAt: at,
+        linkCreatedAt: linked ? at : null,
+        accessChangedAt: linked ? at : null,
+        stoppedAt: null,
+        copyDeletedAt: null,
+        removedAt: null,
+      });
+      shareOps.set(shareId, { where, links: linked ? [{ at, remoteId }] : [], stops: [], deletes: [], removes: [], access: { at, access: linked ? 'view' : null }, last: at });
+      log.push(`${tag}${name(d)} share ${shareId} ${where}`);
+      return;
+    }
+    const r = held[Math.floor(shrand() * held.length)]!;
+    const ops = shareOps.get(r.id)!;
+    const active = hasActiveLink(r);
+    const q = shrand();
+    let next: ShareRecord;
+    let what: string;
+    if (r.where === 'gdocs' && q < 0.2) {
+      // A new copy with a new link (D16), whatever became of the old one.
+      const remoteId = `fake-share-${r.id}-${ops.links.length + 1}`;
+      next = { ...r, link: `https://docs.google.com/document/d/${remoteId}/edit`, remoteId, linkCreatedAt: at, stoppedAt: null, copyDeletedAt: null, removedAt: null };
+      ops.links.push({ at, remoteId });
+      what = 'relink';
+    } else if (active && q < 0.5) {
+      next = { ...r, stoppedAt: at };
+      ops.stops.push({ held: r.linkCreatedAt, at });
+      what = 'stop';
+    } else if (active && q < 0.65) {
+      next = { ...r, access: r.access === 'view' ? 'comment' : 'view', accessChangedAt: at };
+      if (Date.parse(at) > Date.parse(ops.access.at)) ops.access = { at, access: next.access };
+      what = 'access';
+    } else if (!active && r.where === 'gdocs' && r.copyDeletedAt === null && q < 0.6) {
+      next = { ...r, copyDeletedAt: at };
+      ops.deletes.push({ held: r.linkCreatedAt, at });
+      what = 'delete copy';
+    } else if (!active && r.removedAt === null && q < 0.85) {
+      // "Remove from this list" is offered only for an entry with no active link (F23).
+      next = { ...r, removedAt: at };
+      ops.removes.push({ held: r.linkCreatedAt, at });
+      what = 'remove';
+    } else {
+      next = { ...r };
+      what = 'update';
+    }
+    ops.last = at;
+    await d.store.saveShare(id, { ...next, updatedAt: at });
+    log.push(`${tag}${name(d)} share ${what} ${r.id}`);
+  };
+  /** What a device holds of the share records must never be less than it held: a record is never deleted. */
+  const heldShareIds = new Map<string, Set<string>>();
+  const shareLost = async (): Promise<string | null> => {
+    for (const d of [A, B]) {
+      const paths = new Set((await d.store.filePaths(id)).filter(isSharePath));
+      const was = heldShareIds.get(name(d)) ?? new Set<string>();
+      for (const path of was) if (!paths.has(path)) return `${name(d)} lost the share record ${path}`;
+      heldShareIds.set(name(d), paths);
+    }
+    return null;
+  };
+
   for (let round = 0; round < 12; round++) {
     for (const d of [A, B]) {
       const ops = Math.floor(rand() * 3);
@@ -767,8 +957,10 @@ async function run(
       if (trashDevices.includes(d) && trand() < 0.3) await trashOp(d);
       if (kind === 'novel' && drand() < 0.35) await detailOp(d);
       if (countDevices.includes(d) && srand() < 0.5) await countOp(d);
+      if (shareDevices.includes(d) && shrand() < 0.45) await shareOp(d);
       const notes = Math.floor(nrand() * 3);
       for (let i = 0; i < notes; i++) await noteOp(d);
+      if (forGoodDevices.includes(d) && grand() < 0.3) await forGoodOp(d);
       if (withPictures) {
         const pictures = Math.floor(prand() * 2.4);
         for (let i = 0; i < pictures; i++) await pictureOp(d);
@@ -850,10 +1042,21 @@ async function run(
         log.push(`HAND remove ${gone}`);
       }
     }
+    if (shrand() < 0.08) {
+      // Someone removes a share record from the storage by hand: a device that holds it puts it back.
+      const records = [...remoteFiles().keys()].filter(isSharePath);
+      if (records.length) {
+        const gone = records[Math.floor(shrand() * records.length)]!;
+        remoteFiles().delete(gone);
+        log.push(`HAND remove ${gone}`);
+      }
+    }
     for (const d of rand() < 0.5 ? [A, B] : [B, A]) {
       d.provider.calls = 0;
+      const shareAt = shareDevices.includes(d) && shrand() < 0.3 ? 1 + Math.floor(shrand() * 14) : -1;
       const countAt = countDevices.includes(d) && srand() < 0.3 ? 1 + Math.floor(srand() * 12) : -1;
       const trashAt = trashDevices.includes(d) && trand() < 0.15 ? 1 + Math.floor(trand() * 8) : -1;
+      const forGoodAt = forGoodDevices.includes(d) && grand() < 0.2 ? 1 + Math.floor(grand() * 14) : -1;
       const failAt = rand() < 0.4 ? 1 + Math.floor(rand() * 8) : -1;
       const failErr = rand() < 0.8 ? new OfflineError('x') : new AuthRequiredError('x');
       const failAfter = rand() < 0.5;
@@ -861,7 +1064,9 @@ async function run(
       d.provider.hook = async (op, path) => {
         if (d.provider.calls === editAt) await randomOp(d, 'MID ');
         if (d.provider.calls === countAt) await countOp(d, 'MID ');
+        if (d.provider.calls === shareAt) await shareOp(d, 'MID ');
         if (d.provider.calls === trashAt) await trashOp(d, 'MID ');
+        if (d.provider.calls === forGoodAt) await forGoodOp(d, 'MID ');
         if (d.provider.calls === failAt) {
           if (failAfter && (op === 'write' || op === 'remove')) {
             d.provider.failAfterNext(failErr);
@@ -904,6 +1109,8 @@ async function run(
       if (typeof result === 'string') return fail(`sync threw ${result}`);
       const down = await statsWentDown();
       if (down) return fail(down);
+      const lostShare = await shareLost();
+      if (lostShare) return fail(lostShare);
       await disarm(d);
     }
   }
@@ -974,8 +1181,45 @@ async function run(
   const fold = (files: { path: string; text: string }[]) => JSON.stringify(foldNotes(files.flatMap((f) => parseNoteFile(f.path, f.text) ?? [])));
   if (fold(notesA) !== fold(notesB)) return fail('A and B fold their notes differently');
   const eventTexts = new Set(notesA.flatMap((f) => parseNoteFile(f.path, f.text)?.text ?? []));
-  for (const t of noteTexts) if (!eventTexts.has(t)) return fail(`note text lost: ${t}`);
+  // Every text written is in some event file, but for the events a marker of a note deleted for good names.
+  const namedTexts = new Set([...namedIds].flatMap((gone) => written.get(gone)?.text || []));
+  for (const t of noteTexts) if (!eventTexts.has(t) && !namedTexts.has(t)) return fail(`note text lost: ${t}`);
   if (notesA.some((f) => !isNotePath(f.path) || parseNoteFile(f.path, f.text) === null)) return fail('an unreadable note file');
+  // A note deleted for good (section E). No file a marker names is left on a device or in the storage.
+  const heldNotes = new Set(notesA.flatMap((f) => noteIdOf(f.path) ?? []));
+  const storedNotes = new Set([...remoteFiles().keys()].flatMap((p) => noteIdOf(p) ?? []));
+  for (const gone of namedIds) {
+    if (heldNotes.has(gone)) return fail(`a file of a note deleted for good is still on the devices: ${gone}`);
+    if (storedNotes.has(gone)) return fail(`a file of a note deleted for good is still in the storage: ${gone}`);
+  }
+  // No deleted note is in the fold, and nothing a marker names is shown.
+  const eventsA = notesA.flatMap((f) => parseNoteFile(f.path, f.text) ?? []);
+  const foldedA = foldNotes(eventsA);
+  for (const note of foldedA) if (deletedNotes.has(note.id) || namedIds.has(note.id)) return fail(`a note deleted for good is shown: ${note.id}`);
+  // Every event with text that no marker names is still there and still shown: in its own note
+  // when that note lives, or as a loose note when its note was deleted for good.
+  const shownIds = new Set(foldedA.flatMap((note) => filesOfNote(eventsA, note.id)?.ids ?? [note.id]));
+  for (const [eventId, e] of written) {
+    if (namedIds.has(eventId)) continue;
+    if (isForGood(e)) {
+      if (!heldNotes.has(eventId)) return fail(`a marker of a note deleted for good is gone: ${eventId}`);
+      continue;
+    }
+    if (e.text !== '') {
+      if (!heldNotes.has(eventId)) return fail(`note text lost, though no marker names it: ${eventId} ${e.text}`);
+      if (deletedNotes.has(e.note) && !shownIds.has(eventId)) return fail(`words of a deleted note that no marker names are not shown: ${eventId} ${e.text}`);
+      continue;
+    }
+    // Nothing else is gone: an event without text goes only as a leftover of a note deleted for good.
+    if (!heldNotes.has(eventId) && !deletedNotes.has(e.note)) return fail(`a note event went though its note was not deleted for good: ${eventId} (${e.kind} of ${e.note})`);
+  }
+  // A note restored where the deleting device had not seen it (a restore no marker names, of a note
+  // a marker is about): the words the restoring device held are not lost. Each is in some note file
+  // still (kept as a loose note, or never named), unless a device then deleted that kept note for good.
+  for (const [restoreId, { note, texts }] of restores) {
+    if (namedIds.has(restoreId) || !markedNotes.has(note)) continue;
+    for (const t of texts) if (!eventTexts.has(t) && !keptThenDeleted.has(t)) return fail(`words of a note restored before it was deleted for good are lost: ${t} (restore ${restoreId} of ${note})`);
+  }
   // Constraint 6: a text is in a live file, a trash file or a version on a device (no conflict
   // record is left by now), unless a device deleted that item for good.
   const versions: string[] = [];
@@ -1192,6 +1436,46 @@ async function run(
       const held = (await row(d, id, path))?.text;
       if (held !== inStorage) return fail(`${name(d)} and the storage hold different copies of ${path}: ${daysOf(held)}`);
     }
+  }
+  // Share records: never on the conflict screen, in the history or in the trash; none lost; and
+  // each is, on both devices and in the storage, the record the rules give.
+  if ([...conflicted].some(isSharePath)) return fail('a share record went to the conflict screen');
+  const lostShare = await shareLost();
+  if (lostShare) return fail(lostShare);
+  for (const d of [A, B]) {
+    if ((await d.store.db.conflicts.toArray()).some((c) => isSharePath(c.path))) return fail(`${name(d)} holds a conflict for a share record`);
+    const kept = JSON.stringify([await d.store.history.db.versions.toArray(), await d.store.history.db.texts.toArray()]);
+    if (/fake-share|fake-perm/.test(kept)) return fail(`${name(d)} keeps a share record in its history`);
+    if ((await d.store.listFiles(id)).some((f) => !isSharePath(f.path) && /fake-share|fake-perm/.test(f.text))) return fail(`${name(d)} holds a share record’s text outside its own file`);
+  }
+  for (const [shareId, ops] of shareOps) {
+    const path = sharePath(shareId);
+    const inStorage = remoteFiles().get(path)?.text;
+    if (inStorage === undefined) return fail(`the storage does not hold ${path}`);
+    for (const d of [A, B]) {
+      if ((await row(d, id, path))?.text !== inStorage) return fail(`${name(d)} and the storage hold different copies of ${path}`);
+    }
+    const r = parseShareFile(path, inStorage);
+    if (!r) return fail(`${path} cannot be read`);
+    const newest = ops.links.reduce<{ at: string; remoteId: string } | null>((best, l) => (!best || Date.parse(l.at) > Date.parse(best.at) ? l : best), null);
+    const heldNewest = (list: { held: string | null; at: string }[]) => list.filter((x) => x.held === (newest?.at ?? null)).map((x) => x.at).sort()[0] ?? null;
+    const want = {
+      where: ops.where,
+      remoteId: newest?.remoteId ?? null,
+      linkCreatedAt: newest?.at ?? null,
+      stoppedAt: heldNewest(ops.stops),
+      copyDeletedAt: heldNewest(ops.deletes),
+      removedAt: heldNewest(ops.removes),
+      access: ops.access.access,
+      updatedAt: ops.last,
+    };
+    const got = { where: r.where, remoteId: r.remoteId, linkCreatedAt: r.linkCreatedAt, stoppedAt: r.stoppedAt, copyDeletedAt: r.copyDeletedAt, removedAt: r.removedAt, access: r.access, updatedAt: r.updatedAt };
+    if (JSON.stringify(got) !== JSON.stringify(want)) return fail(`share ${shareId} is ${JSON.stringify(got)}; the rules give ${JSON.stringify(want)}`);
+    // F14: a record whose newest link is newer than every stop (and every deletion of a copy) is active.
+    const after = (list: { at: string }[]) => list.some((x) => newest !== null && Date.parse(x.at) > Date.parse(newest.at));
+    if (newest && !after(ops.stops) && !after(ops.deletes) && !hasActiveLink(r)) return fail(`share ${shareId} has a link newer than every stop and does not show as active`);
+    // F32: an active link is never out of the list.
+    if (hasActiveLink(r) && r.removedAt !== null) return fail(`share ${shareId} is active and removed from the list`);
   }
   const broken = over?.check();
   if (broken) return fail(broken);

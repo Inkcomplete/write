@@ -18,6 +18,11 @@
 //   here they are on graph.microsoft.com under /v1.0/__download and /v1.0/__upload);
 // - errors carry `{ error: { code, message } }`; the token endpoint answers
 //   `{ error, error_description }` with 400.
+// For sharing (step 11 T6; preflight F1, F8, F21): `$select` on an item, `webUrl`,
+// conflictBehavior=rename, `createLink` (only a view link anyone can open; refused with 403
+// accessDenied unless `appFolderMayCreateLinks`, because whether the app-folder permission may
+// make a link is not known), a copy's permissions (list, delete; one that is inherited cannot be
+// deleted). Deleting an item takes its links with it.
 // It runs in Node and in the browser (no Node-only APIs), so Playwright can use it too.
 
 export const GRAPH = 'https://graph.microsoft.com/v1.0';
@@ -37,6 +42,18 @@ export interface FakeGraphItem {
   version: number;
   createdDateTime: string;
   lastModifiedDateTime: string;
+}
+
+/** A sharing link on an item. */
+export interface FakeGraphLink {
+  id: string;
+  webUrl: string;
+  /** It comes from the folder the item is in: listed with `inheritedFrom`, and it cannot be deleted on the item. */
+  inherited: boolean;
+  /** `link.scope` as listed: 'anonymous' unless a test says otherwise; null leaves the field out. */
+  scope: string | null;
+  /** A link of the item's own that is listed with `"inheritedFrom": {}`. */
+  emptyInheritedFrom: boolean;
 }
 
 export interface GraphRequest {
@@ -86,6 +103,23 @@ export interface FakeGraph {
   grantedScopes: string;
   /** Lifetime of new access tokens, in seconds. */
   expiresIn: number;
+  /**
+   * Whether Microsoft lets the app-folder sign-in make a sharing link. Not known for the real
+   * service (preflight C); false here, so the hand-over is the path a test gets unless it asks.
+   */
+  appFolderMayCreateLinks: boolean;
+  /** An organisation that forbids links anyone can open: createLink answers 403 invalidRequest. */
+  blockAnonymousLinks: boolean;
+  /** Test setup: deleting a permission answers 204 and removes nothing. */
+  deleteLeavesPermissions: boolean;
+  /** The addresses of the links anyone can open on an item (scope anonymous, or none named), its own and inherited. */
+  linksOf(itemId: string): string[];
+  /**
+   * Test setup: a link the writer made in OneDrive itself, or (inherited) one that comes from the
+   * folder. `scope` is how it is listed (null: without the field); `emptyInheritedFrom`: a link
+   * of the item's own listed with `"inheritedFrom": {}`.
+   */
+  addLink(itemId: string, options?: { inherited?: boolean; scope?: string | null; emptyInheritedFrom?: boolean }): FakeGraphLink;
   /**
    * The sign-in page: given the authorize URL the app opened, where it sends the browser
    * (the redirect URI with `code` and `state`, or with `error` and `state`).
@@ -155,8 +189,11 @@ export function fakeGraph(): FakeGraph {
   const validTokens = new Set<string>();
   const refreshTokens = new Set<string>();
   const codes = new Map<string, { challenge: string; redirectUri: string; clientId: string }>();
-  const sessions = new Map<string, { parentId: string; name: string; targetId: string | null; ifMatch: string | null; fail: boolean; total: number | null; received: Uint8Array[]; next: number }>();
+  const sessions = new Map<string, { parentId: string; name: string; targetId: string | null; ifMatch: string | null; behaviour: 'fail' | 'rename' | 'replace'; total: number | null; received: Uint8Array[]; next: number }>();
   const hooks: Array<{ method: string; urlPart: string; hook: () => void }> = [];
+  const links = new Map<string, FakeGraphLink[]>();
+  /** The ids of the links createLink made (the app's own), as against one the writer made in OneDrive. */
+  const appLinks = new Set<string>();
   let failures: { status: number; times: number; retryAfter?: number; code?: string } | null = null;
   let networkFailures = 0;
   let counter = 0;
@@ -226,6 +263,21 @@ export function fakeGraph(): FakeGraph {
   function removeTree(id: string): void {
     for (const child of childrenOf(id)) removeTree(child.id);
     items.delete(id);
+    links.delete(id);
+  }
+
+  function newLink(itemId: string, inherited: boolean, scope: string | null = 'anonymous', emptyInheritedFrom = false): FakeGraphLink {
+    const n = ++counter;
+    const link: FakeGraphLink = { id: `PERM${String(n).padStart(6, '0')}`, webUrl: `https://1drv.ms/w/s!fake-link-${n}`, inherited, scope, emptyInheritedFrom };
+    links.set(itemId, [...(links.get(itemId) ?? []), link]);
+    return link;
+  }
+
+  function permissionView(item: FakeGraphItem, link: FakeGraphLink): Record<string, unknown> {
+    const body: Record<string, unknown> = { id: link.id, roles: ['read'], link: { type: 'view', ...(link.scope === null ? {} : { scope: link.scope }), webUrl: link.webUrl } };
+    if (link.inherited) body.inheritedFrom = { driveId: 'drive1', id: item.parentId };
+    else if (link.emptyInheritedFrom) body.inheritedFrom = {};
+    return body;
   }
 
   function view(item: FakeGraphItem): Record<string, unknown> {
@@ -242,11 +294,32 @@ export function fakeGraph(): FakeGraph {
     if (isFolder(item)) body.folder = { childCount: childrenOf(item.id).length };
     else {
       const ext = /\.([a-z]+)$/.exec(item.name)?.[1];
-      const types: Record<string, string> = { json: 'application/json', jpg: 'image/jpeg', png: 'image/png' };
+      const types: Record<string, string> = {
+        json: 'application/json',
+        jpg: 'image/jpeg',
+        png: 'image/png',
+        docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      };
       body.file = { mimeType: (ext && types[ext]) ?? 'text/markdown' };
       body['@microsoft.graph.downloadUrl'] = `${GRAPH}/__download/${item.id}?v=${item.version}`;
     }
     if (item.id === approot) body.specialFolder = { name: 'approot' };
+    body.webUrl = `https://onedrive.live.com/?id=${encodeURIComponent(item.id)}`;
+    return body;
+  }
+
+  /** The item as `$select` asks for it: only the named fields, and only fields the fake knows. */
+  function selected(url: URL, item: FakeGraphItem): Record<string, unknown> {
+    allowParams(url, ['$select']);
+    const all = view(item);
+    const select = url.searchParams.get('$select');
+    if (select === null) return all;
+    const known = ['id', 'name', 'eTag', 'cTag', 'size', 'parentReference', 'webUrl', 'file', 'folder', 'createdDateTime', 'lastModifiedDateTime'];
+    const body: Record<string, unknown> = {};
+    for (const field of select.split(',')) {
+      if (!known.includes(field)) throw new HttpError(400, 'invalidRequest', `Unknown field ${field}`);
+      if (field in all) body[field] = all[field];
+    }
     return body;
   }
 
@@ -301,9 +374,26 @@ export function fakeGraph(): FakeGraph {
     touch(item);
   }
 
-  function putNew(parentId: string, name: string, bytes: Uint8Array, fail: boolean): Response {
+  /** `name`, or with conflictBehavior=rename and the name taken, "name 1.ext", "name 2.ext", … */
+  function freeName(parentId: string, name: string): string {
+    const dot = name.lastIndexOf('.');
+    const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+    let free = name;
+    for (let n = 1; childNamed(parentId, free); n++) free = `${stem} ${n}${ext}`;
+    return free;
+  }
+
+  function behaviourOf(value: unknown): 'fail' | 'rename' | 'replace' {
+    if (value === undefined || value === null || value === 'replace') return 'replace';
+    if (value === 'fail' || value === 'rename') return value;
+    throw new HttpError(400, 'invalidRequest', 'Unknown conflictBehavior');
+  }
+
+  function putNew(parentId: string, wanted: string, bytes: Uint8Array, behaviour: 'fail' | 'rename' | 'replace'): Response {
     const parent = getItem(parentId);
     if (isFolder(parent) === false) throw new HttpError(400, 'invalidRequest', 'Parent is a file');
+    const fail = behaviour === 'fail';
+    const name = behaviour === 'rename' ? freeName(parentId, wanted) : wanted;
     const existing = childNamed(parentId, name);
     if (existing) {
       if (fail) throw new HttpError(409, 'nameAlreadyExists', 'Name already exists');
@@ -406,9 +496,39 @@ export function fakeGraph(): FakeGraph {
     const pp = pathPart;
     target = () => (pp === null ? getItem(sid) : resolvePath(sid, pp));
 
-    if (method === 'GET' && rest === '') {
+    if (method === 'GET' && rest === '') return json(selected(url, target()));
+    if (method === 'POST' && rest === '/createLink' && pp === null) {
       allowParams(url, []);
-      return json(view(target()));
+      const item = target();
+      const body = await bodyJson(request);
+      // Only what sharing asks for: a view link that anyone who has it can open.
+      if (Object.keys(body).sort().join() !== 'scope,type' || body.type !== 'view' || body.scope !== 'anonymous') {
+        throw new HttpError(400, 'invalidRequest', 'The app only asks for a view link with scope anonymous');
+      }
+      if (!graph.appFolderMayCreateLinks) throw new HttpError(403, 'accessDenied', 'Access denied');
+      if (graph.blockAnonymousLinks) throw new HttpError(403, 'invalidRequest', 'Anonymous links are disabled');
+      // The link the app already made for this item is returned again, not a second one.
+      const existing = (links.get(item.id) ?? []).find((l) => !l.inherited && appLinks.has(l.id));
+      if (existing) return json(permissionView(item, existing));
+      const made = newLink(item.id, false);
+      appLinks.add(made.id);
+      return json(permissionView(item, made), 201);
+    }
+    if (method === 'GET' && rest === '/permissions' && pp === null) {
+      allowParams(url, []);
+      const item = target();
+      return json({ value: (links.get(item.id) ?? []).map((l) => permissionView(item, l)) });
+    }
+    const permission = pp === null ? /^\/permissions\/([^/]+)$/.exec(rest) : null;
+    if (method === 'DELETE' && permission) {
+      allowParams(url, []);
+      const item = target();
+      const held = links.get(item.id) ?? [];
+      const link = held.find((l) => l.id === decodeURIComponent(permission[1]!));
+      if (!link) throw new HttpError(404, 'itemNotFound', 'Permission not found');
+      if (link.inherited) throw new HttpError(403, 'accessDenied', 'Only sharing permissions that are not inherited can be deleted');
+      if (!graph.deleteLeavesPermissions) links.set(item.id, held.filter((l) => l !== link));
+      return json(null, 204);
     }
     if (method === 'GET' && rest === '/children') {
       const item = target();
@@ -440,9 +560,9 @@ export function fakeGraph(): FakeGraph {
       const segments = pp.split('/');
       const name = decodeURIComponent(segments.pop()!);
       const parent = segments.length === 0 ? getItem(sid) : resolvePath(sid, segments.join('/'));
-      const behaviour = url.searchParams.get('@microsoft.graph.conflictBehavior');
+      const behaviour = behaviourOf(url.searchParams.get('@microsoft.graph.conflictBehavior'));
       if (request.headers.get('if-match')) throw new HttpError(400, 'invalidRequest', 'The app sends If-Match only by id');
-      return putNew(parent.id, name, bytes, behaviour === 'fail');
+      return putNew(parent.id, name, bytes, behaviour);
     }
     if (method === 'DELETE' && rest === '') {
       allowParams(url, []);
@@ -454,18 +574,18 @@ export function fakeGraph(): FakeGraph {
     if (method === 'POST' && rest === '/createUploadSession') {
       allowParams(url, []);
       const body = await bodyJson(request);
-      const behaviour = (body.item as Record<string, unknown> | undefined)?.['@microsoft.graph.conflictBehavior'];
+      const behaviour = behaviourOf((body.item as Record<string, unknown> | undefined)?.['@microsoft.graph.conflictBehavior']);
       const id = `S${++counter}`;
       if (pp === null) {
         const item = getItem(sid);
         checkIfMatch(request, item);
-        sessions.set(id, { parentId: item.parentId!, name: item.name, targetId: item.id, ifMatch: request.headers.get('if-match'), fail: false, total: null, received: [], next: 0 });
+        sessions.set(id, { parentId: item.parentId!, name: item.name, targetId: item.id, ifMatch: request.headers.get('if-match'), behaviour: 'replace', total: null, received: [], next: 0 });
       } else {
         const segments = pp.split('/');
         const name = decodeURIComponent(segments.pop()!);
         const parent = segments.length === 0 ? getItem(sid) : resolvePath(sid, segments.join('/'));
         if (behaviour === 'fail' && childNamed(parent.id, name)) throw new HttpError(409, 'nameAlreadyExists', 'Name already exists');
-        sessions.set(id, { parentId: parent.id, name, targetId: null, ifMatch: null, fail: behaviour === 'fail', total: null, received: [], next: 0 });
+        sessions.set(id, { parentId: parent.id, name, targetId: null, ifMatch: null, behaviour, total: null, received: [], next: 0 });
       }
       return json({ uploadUrl: `${GRAPH}/__upload/${id}`, expirationDateTime: new Date(clock + 3600_000).toISOString() });
     }
@@ -499,7 +619,7 @@ export function fakeGraph(): FakeGraph {
       writeContent(item, all);
       return json(view(item));
     }
-    return putNew(session.parentId, session.name, all, session.fail);
+    return putNew(session.parentId, session.name, all, session.behaviour);
   }
 
   const graph: FakeGraph = {
@@ -511,6 +631,13 @@ export function fakeGraph(): FakeGraph {
     silentMode: 'login_required',
     grantedScopes: APP_SCOPES,
     expiresIn: 3599,
+    appFolderMayCreateLinks: false,
+    blockAnonymousLinks: false,
+    deleteLeavesPermissions: false,
+    linksOf: (itemId) => (links.get(itemId) ?? []).filter((l) => l.scope === null || l.scope === 'anonymous').map((l) => l.webUrl),
+    addLink(itemId, options = {}) {
+      return newLink(getItem(itemId).id, options.inherited === true, options.scope === undefined ? 'anonymous' : options.scope, options.emptyInheritedFrom === true);
+    },
     approotId,
     async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
       const request = new Request(input, init);

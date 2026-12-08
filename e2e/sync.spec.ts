@@ -60,11 +60,11 @@ async function addScene(page: Page, title: string, text: string) {
   await expect(sceneLink(page, title)).toBeVisible();
 }
 
-/** A scene's link in the left column; a one-letter title must not match the Book details, Pictures, Trash or Wordict link there. */
+/** A scene's link in the left column; a one-letter title must not match the Book details, Pictures, Sharing, Trash or Wordict link there. */
 function sceneLink(page: Page, title: string) {
   return binder(page)
     .getByRole('link', { name: title })
-    .filter({ hasNotText: /^(Book details|Pictures|Trash( · \d+)?|Wordict · progress)$/ });
+    .filter({ hasNotText: /^(Book details|Pictures|Sharing|Trash( · \d+)?|Wordict · progress)$/ });
 }
 
 async function openScene(page: Page, title: string) {
@@ -737,7 +737,9 @@ test('the sign-in box on the storage screen is one short line until Read more, l
       await expect(full).toBeVisible();
       await expect(a.page.getByRole('region', { name: 'Google Drive' }).getByRole('button', { name: 'Read more' })).toHaveAttribute('aria-expanded', 'false');
       expect(await a.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `no sideways scroll at ${width} px, ${scheme}`).toBe(true);
-      await less.click();
+      // By the keyboard: a click would leave the mouse where the Google Drive card can slide under
+      // it once the box closes, and pointing at that card loads Google's sign-in script.
+      await a.page.keyboard.press('Enter');
       await expect(full).toBeHidden();
     }
   }

@@ -11,6 +11,10 @@
 // A word record (step 10, preflight F10) is stats/<device id>.json: counts, never the writer's text.
 // Its grammar is STATS_PATH_RE of src/goals/stats.ts, read here only by isStatsPath; parsePath,
 // splitBookPath, isNotePath and isPicturePath say no to it.
+// A share record (step 11, preflight F12) is shares/<id>.md, the id 12 characters a-z or 0-9: the
+// record of one shared copy (its link, never the writer's text), never deleted by the app. It is
+// built and read only by sharePath, shareIdOf and isSharePath; parsePath, splitBookPath, isNotePath,
+// isPicturePath and isStatsPath say no to it, and nothing else under shares/ is the app's.
 import type { ProjectKind } from './types';
 import { STATS_PATH_RE } from '../goals/stats';
 
@@ -42,12 +46,17 @@ export type PictureExt = 'jpg' | 'png';
 /** The folder of the word records (step 10): stats/<device id>.json, one per device, each written by its device alone. */
 export const STATS_FOLDER = 'stats';
 
-/** The folders a storage provider lists and syncs: the book folders, notes, pictures and the word records. */
-export const SYNCED_FOLDERS: readonly string[] = [...BOOK_FOLDERS, NOTE_FOLDER, PICTURE_FOLDER, STATS_FOLDER];
+/** The folder of the share records (step 11): shares/<id>.md, one per shared copy, never deleted by the app. */
+export const SHARE_FOLDER = 'shares';
+
+/** The folders a storage provider lists and syncs: the book folders, notes, pictures, the word records and the share records. */
+export const SYNCED_FOLDERS: readonly string[] = [...BOOK_FOLDERS, NOTE_FOLDER, PICTURE_FOLDER, STATS_FOLDER, SHARE_FOLDER];
 
 const PATH_RE = /^(manuscript|bible|trash)\/([^/]+)\.(md|fountain)$/;
 const NOTE_RE = /^notes\/([^/.~#][^/]*)\.md$/;
 const EXT_RE = /\.(md|fountain)$/;
+/** The one grammar of a share record's path (step 11, F12); the group is the share's id. */
+const SHARE_RE = /^shares\/([a-z0-9]{12})\.md$/;
 /** The binding grammar (constraints.md, F7): `<id>` is exactly 12 characters a-z or 0-9; `<ext>` is jpg or png. */
 const PICTURE_RE = /^(images|trash)\/[a-z0-9]{12}\.(jpg|png)$/;
 /** A picture's path in images/ as a regular expression source, capturing its id and extension (for the picture line, src/project/pictures.ts). */
@@ -169,18 +178,41 @@ export function isStatsPath(path: string): boolean {
   return STATS_PATH_RE.test(path);
 }
 
+/** Where a share record lives. */
+export function sharePath(id: string): string {
+  return `${SHARE_FOLDER}/${id}.md`;
+}
+
+/** The id of a share record (shares/<id>.md with a 12-character a-z0-9 id, not in a sub-folder), or null for any other path. */
+export function shareIdOf(path: string): string | null {
+  return SHARE_RE.exec(path)?.[1] ?? null;
+}
+
+/** Whether the path is a share record's. Nothing else under shares/ is the app's. */
+export function isSharePath(path: string): boolean {
+  return shareIdOf(path) !== null;
+}
+
+/** Whether the path is in the shares folder, a share record or not: nothing there is ever a scene, an entry, a note or a trash file. */
+export function inShareFolder(path: string): boolean {
+  return path.startsWith(`${SHARE_FOLDER}/`);
+}
+
 /**
  * What a storage provider takes a path for, given the folders it lists: `project.json` or a book
  * file name in one of `folders` (but never in images/ or stats/) is text; a picture path is a
  * picture only when `folders` holds images/ (an older build's list has none: it sees no picture,
  * not even in the trash); a word record is text only when `folders` holds stats/ (a build before
- * step 10 sees none); anything else is null, and the provider neither lists nor touches it.
+ * step 10 sees none); a share record is text only when `folders` holds shares/ (a build before
+ * step 11 sees none), and nothing else under shares/ is anything; anything else is null, and the
+ * provider neither lists nor touches it.
  */
 export function syncedFileKind(path: string, folders: readonly string[] = SYNCED_FOLDERS): 'text' | 'picture' | null {
   if (path === 'project.json') return 'text';
   if (isPicturePath(path)) return folders.includes(PICTURE_FOLDER) ? 'picture' : null;
   const segments = path.split('/');
   if (segments[0] === STATS_FOLDER) return isStatsPath(path) && folders.includes(STATS_FOLDER) ? 'text' : null;
+  if (segments[0] === SHARE_FOLDER) return isSharePath(path) && folders.includes(SHARE_FOLDER) ? 'text' : null;
   if (segments.length !== 2 || segments[0] === PICTURE_FOLDER || !folders.includes(segments[0]!)) return null;
   return isBookFileName(segments[1]!) ? 'text' : null;
 }

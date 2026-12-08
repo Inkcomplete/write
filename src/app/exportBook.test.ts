@@ -43,6 +43,18 @@ async function salt() {
 }
 
 describe('makeEpub', () => {
+  it('never reads notes: an open note on a scene is not in the e-book (step 11 constraint 5)', async () => {
+    const { ch } = await salt();
+    const s = await addScene(store, pid, ch, 'Tide', 'The tide turned.');
+    await store.addNoteEvent(pid, { id: 'opennote0001', kind: 'note', note: 'opennote0001', target: { kind: 'scene', id: s }, on: 'Tide', text: 'Check the tide tables.', source: 'writer', at: '2026-12-07T10:00:00.000Z' });
+    const list = vi.spyOn(store, 'listNoteFiles');
+    const made = (await makeEpub(pid, WHOLE))!;
+    const all = Object.values(files(made.bytes)).map((b) => strFromU8(b)).join('');
+    expect(all).toContain('The tide turned.');
+    expect(all).not.toContain('Check the tide tables.');
+    expect(list).not.toHaveBeenCalled();
+  });
+
   it('the whole book: a valid e-book named after the title, its word count, its identifier and modified time', async () => {
     await salt();
     const made = (await makeEpub(pid, WHOLE))!;

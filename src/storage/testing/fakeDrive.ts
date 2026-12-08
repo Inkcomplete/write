@@ -16,9 +16,30 @@
 //   `parents`; files.list sees only one space, `spaces=drive` (the default) or
 //   `spaces=appDataFolder`; without the drive.appdata scope (`appDataAllowed = false`) every
 //   request that touches it answers 403 insufficientPermissions.
+//
+// For sharing (step 11, plan Task 10, preflight F18), still strict:
+// - a create whose metadata `mimeType` is the Google Docs type and whose media is a Word file is
+//   stored as a Google Doc (no content to download; what it was made from is kept for tests);
+//   any other conversion is still refused, so the sync provider's tests keep guarding against a
+//   book file being converted; a client-chosen id is not taken for a Google Doc;
+// - such a create is multipart up to 5,000,000 bytes of media, or resumable: a first request
+//   with the metadata and `X-Upload-Content-Type` / `X-Upload-Content-Length` answers a session
+//   address in `Location`, and one PUT of the bytes to it makes the file;
+// - `about?fields=importFormats,maxImportSizes` (fields is required, as in Drive);
+// - `webViewLink` is a known field; uploads may carry `appProperties`;
+// - permissions: only "anyone with the link" as reader or commenter, not discoverable, can be
+//   made (its id is `anyoneWithLink`), changed between those two roles, deleted and listed;
+// - a Word file sent onto a Google Doc (media or resumable) replaces what it was made from.
 // It runs in Node and in the browser (no Node-only APIs), so Playwright can use it too.
 
 export const FOLDER_MIME = 'application/vnd.google-apps.folder';
+export const DOC_MIME = 'application/vnd.google-apps.document';
+export const WORD_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+/** Media larger than this is not taken in a multipart upload of a copy to convert (Google's guide: 5 MB, from memory). */
+export const MULTIPART_LIMIT = 5_000_000;
+/** The id Drive gives the "anyone with the link" permission (from memory). */
+export const ANYONE_PERMISSION_ID = 'anyoneWithLink';
+const OWNER_PERMISSION_ID = 'fake-owner-permission';
 /** The real id of "My Drive"; `'root'` is accepted as its alias in `q` and in `parents`. */
 export const MY_DRIVE_ID = 'my-drive-root';
 /** The real id of the hidden app-data folder; `'appDataFolder'` is its alias. */
@@ -36,6 +57,15 @@ export interface FakeDriveFile {
   createdTime: string;
   trashed: boolean;
   appProperties: Record<string, string>;
+  /** A Google Doc only: the Word bytes it was made from (it has no content of its own to download). */
+  importedFrom?: Uint8Array;
+}
+
+export interface FakePermission {
+  id: string;
+  type: 'anyone';
+  role: 'reader' | 'commenter';
+  allowFileDiscovery: boolean;
 }
 
 export interface RecordedRequest {
@@ -51,6 +81,7 @@ export interface FakeDriveAuth {
 }
 
 const API = 'https://www.googleapis.com/drive/v3/files';
+const ABOUT = 'https://www.googleapis.com/drive/v3/about';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
 const PAGE_LIMIT = 100;
 const FILE_FIELDS = new Set([
@@ -66,6 +97,7 @@ const FILE_FIELDS = new Set([
   'size',
   'md5Checksum',
   'appProperties',
+  'webViewLink',
 ]);
 
 class HttpError extends Error {
@@ -385,6 +417,20 @@ export interface FakeDrive {
   rejectClientIds: boolean;
   /** When false (the drive.appdata scope was not granted), the app-data folder answers 403. */
   appDataAllowed: boolean;
+  /** What `about` answers; a test may change it. */
+  about: { importFormats: Record<string, string[]>; maxImportSizes: Record<string, string> };
+  /** When true, making an "anyone with the link" permission answers 403 publishOutNotPermitted (a domain that forbids it). */
+  blockAnyoneLinks: boolean;
+  /** When true, a Word file sent onto a Google Doc answers 400 (Drive would not replace it in place). */
+  refuseDocUpdate: boolean;
+  /** When true, a Word upload to convert answers 400 (Google could not import it). */
+  refuseImport: boolean;
+  /** The permissions made on a file through the API (the owner's own is not among them). */
+  permissionsOf(id: string): FakePermission[];
+  /** A Google Doc's Word bytes as last uploaded (a copy). */
+  importedBytesOf(id: string): Uint8Array;
+  /** Test setup: `count` people the owner shared the file with by name; permissions.list gives 100 a page, the "anyone" one last. */
+  addReaders(id: string, count: number): void;
   /** Test reading: whether the file is in the app-data folder. */
   inAppData(file: FakeDriveFile): boolean;
   /** Ends the search lag: every file becomes visible to files.list. */
@@ -420,6 +466,18 @@ export function fakeDrive(): FakeDrive {
   const hiddenFromSearch = new Set<string>();
   let networkFailures = 0;
   const hooks: Array<{ method: string; urlPart: string; hook: () => void }> = [];
+  const permissions = new Map<string, FakePermission[]>();
+  const readers = new Map<string, number>();
+  interface UploadSession {
+    type: string;
+    length: number;
+    fields: Set<string> | null;
+    /** A new Google Doc with this metadata, or new bytes for the Doc with this id. */
+    create?: { name: string; parents: string[]; appProperties: Record<string, string> };
+    update?: string;
+  }
+  const sessions = new Map<string, UploadSession>();
+  let sessionCounter = 0;
 
   const now = () => new Date((clock += 1)).toISOString();
   const newId = () => `f${(++idCounter).toString(36).padStart(6, '0')}x`;
@@ -484,6 +542,11 @@ export function fakeDrive(): FakeDrive {
     const isFolder = file.mimeType === FOLDER_MIME;
     const all: Record<string, unknown> = {
       kind: 'drive#file',
+      webViewLink: isFolder
+        ? `https://drive.google.com/drive/folders/${file.id}`
+        : file.mimeType === DOC_MIME
+          ? `https://docs.google.com/document/d/${file.id}/edit?usp=drivesdk`
+          : `https://drive.google.com/file/d/${file.id}/view?usp=drivesdk`,
       id: file.id,
       name: file.name,
       mimeType: file.mimeType,
@@ -573,6 +636,123 @@ export function fakeDrive(): FakeDrive {
     return file;
   }
 
+  /** The metadata of a Word upload that becomes a Google Doc, checked. */
+  function docMetadata(raw: unknown, mediaType: string, length: number): { name: string; parents: string[]; appProperties: Record<string, string> } {
+    const meta = checkMetadata(raw, ['id', 'name', 'mimeType', 'parents', 'appProperties']);
+    if (meta.mimeType !== DOC_MIME || mediaType !== WORD_MIME) bad('Uploads must not convert to Google formats');
+    if ('id' in meta) bad('Generated IDs are not supported for Docs Editors formats');
+    if (typeof meta.name !== 'string') bad('name is required');
+    if (!meta.parents) bad('This fake requires parents for uploads');
+    if (!(drive.about.importFormats[WORD_MIME] ?? []).includes(DOC_MIME)) bad('This format cannot be imported');
+    const limit = Number(drive.about.maxImportSizes[DOC_MIME] ?? Infinity);
+    if (length > limit) bad('The file is too large to import');
+    if (drive.refuseImport) bad('The file could not be imported');
+    return { name: meta.name, parents: meta.parents as string[], appProperties: (meta.appProperties as Record<string, string> | undefined) ?? {} };
+  }
+
+  function makeDoc(meta: { name: string; parents: string[]; appProperties: Record<string, string> }, media: Uint8Array): FakeDriveFile {
+    const file = created(addFile({ name: meta.name, mimeType: DOC_MIME, parents: meta.parents, appProperties: { ...meta.appProperties } }));
+    file.content = null;
+    file.headRevisionId = null;
+    file.importedFrom = media.slice();
+    return file;
+  }
+
+  function replaceDoc(file: FakeDriveFile, media: Uint8Array): void {
+    file.importedFrom = media.slice();
+    file.modifiedTime = now();
+  }
+
+  /** The declared type and length of a resumable upload, checked. */
+  function uploadHeaders(request: Request): { type: string; length: number } {
+    const type = request.headers.get('x-upload-content-type');
+    const length = Number(request.headers.get('x-upload-content-length') ?? 'none');
+    if (!type) bad('A resumable upload needs X-Upload-Content-Type');
+    if (!Number.isInteger(length) || length < 0) bad('A resumable upload needs X-Upload-Content-Length');
+    return { type, length };
+  }
+
+  function startSession(session: UploadSession): Response {
+    const id = `fake-upload-session-${++sessionCounter}`;
+    sessions.set(id, session);
+    return new Response(null, { status: 200, headers: { Location: `${UPLOAD}?uploadType=resumable&upload_id=${id}` } });
+  }
+
+  async function jsonBody(request: Request): Promise<unknown> {
+    checkContentType(request, /^application\/json(;\s*charset=utf-8)?$/i, 'application/json');
+    try {
+      return JSON.parse(decoder.decode(await bytesOf(request)));
+    } catch {
+      bad('Body is not JSON');
+    }
+  }
+
+  const ROLES = ['reader', 'commenter'];
+
+  /** permissions.create / list / update / delete, for "anyone with the link" only. */
+  async function permissionRoute(request: Request, url: URL, fileId: string, permissionId: string | null): Promise<Response> {
+    const method = request.method;
+    const file = getFile(fileId);
+    checkAppData(inAppData(file));
+    const held = permissions.get(file.id) ?? [];
+    const fieldsOf = (known: string[]): Set<string> => {
+      const raw = url.searchParams.get('fields');
+      const chosen = new Set((raw ?? 'id,type,role').split(',').map((f) => f.trim()));
+      for (const f of chosen) if (!known.includes(f)) bad(`Invalid field selection ${f}`);
+      return chosen;
+    };
+    const pick = (p: Record<string, unknown>, chosen: Set<string>) => Object.fromEntries(Object.entries(p).filter(([k]) => chosen.has(k)));
+    if (permissionId === null && method === 'GET') {
+      allowParams(url, ['fields', 'pageToken']);
+      const match = /^(?:nextPageToken,)?permissions\(([^()]*)\)$/.exec(url.searchParams.get('fields') ?? '');
+      if (!match) bad('This fake requires fields=permissions(...) for permissions.list');
+      const chosen = new Set(match[1]!.split(',').map((f) => f.trim()));
+      for (const f of chosen) if (!['id', 'type', 'role', 'allowFileDiscovery'].includes(f)) bad(`Invalid field selection ${f}`);
+      const people = Array.from({ length: readers.get(file.id) ?? 0 }, (_, i) => ({ id: `fake-reader-${i + 1}`, type: 'user', role: 'reader' }));
+      const all: Array<Record<string, unknown>> = [{ id: OWNER_PERMISSION_ID, type: 'user', role: 'owner' }, ...people, ...held.map((p) => ({ ...p }))];
+      const token = url.searchParams.get('pageToken');
+      const offset = token === null ? 0 : Number(/^fake-permissions-page-(\d+)$/.exec(token)?.[1] ?? NaN);
+      if (!Number.isInteger(offset)) bad('Invalid pageToken');
+      const end = offset + PAGE_LIMIT;
+      return json({ permissions: all.slice(offset, end).map((p) => pick(p, chosen)), ...(end < all.length ? { nextPageToken: `fake-permissions-page-${end}` } : {}) });
+    }
+    if (permissionId === null && method === 'POST') {
+      allowParams(url, ['fields']);
+      const chosen = fieldsOf(['id', 'type', 'role']);
+      const body = await jsonBody(request);
+      if (typeof body !== 'object' || body === null || Array.isArray(body)) bad('A permission must be an object');
+      const p = body as Record<string, unknown>;
+      for (const key of Object.keys(p)) if (!['type', 'role', 'allowFileDiscovery'].includes(key)) bad(`Unknown permission field ${key}`);
+      if (p.type !== 'anyone') bad('This fake makes only permissions of type anyone');
+      if (typeof p.role !== 'string' || !ROLES.includes(p.role)) bad('role must be reader or commenter');
+      if (p.allowFileDiscovery !== false) bad('allowFileDiscovery must be false');
+      if (drive.blockAnyoneLinks) throw new HttpError(403, 'publishOutNotPermitted', 'Publishing out is not permitted.');
+      const made: FakePermission = { id: ANYONE_PERMISSION_ID, type: 'anyone', role: p.role as FakePermission['role'], allowFileDiscovery: false };
+      permissions.set(file.id, [made]);
+      return json(pick({ ...made }, chosen));
+    }
+    if (permissionId !== null && (method === 'PATCH' || method === 'DELETE')) {
+      if (permissionId === OWNER_PERMISSION_ID) throw new HttpError(403, 'cannotModifyOwnerPermission', 'The owner of a file cannot be removed.');
+      const found = held.find((p) => p.id === permissionId);
+      if (method === 'DELETE') {
+        allowParams(url, []);
+        if (!found) throw new HttpError(404, 'notFound', `Permission not found: ${permissionId}.`);
+        permissions.set(file.id, held.filter((p) => p !== found));
+        return new Response(null, { status: 204 });
+      }
+      allowParams(url, ['fields']);
+      const chosen = fieldsOf(['id', 'type', 'role']);
+      const body = await jsonBody(request);
+      if (typeof body !== 'object' || body === null || Array.isArray(body)) bad('A permission must be an object');
+      const p = body as Record<string, unknown>;
+      if (Object.keys(p).length !== 1 || typeof p.role !== 'string' || !ROLES.includes(p.role)) bad('Only role, reader or commenter, can be changed');
+      if (!found) throw new HttpError(404, 'notFound', `Permission not found: ${permissionId}.`);
+      found.role = p.role as FakePermission['role'];
+      return json(pick({ ...found }, chosen));
+    }
+    throw new HttpError(404, 'notFound', `No route for ${method} ${url.pathname}`);
+  }
+
   function list(url: URL): Response {
     allowParams(url, ['q', 'fields', 'pageSize', 'pageToken', 'spaces']);
     const q = url.searchParams.get('q');
@@ -654,6 +834,39 @@ export function fakeDrive(): FakeDrive {
       return id.includes('/') ? null : id;
     };
 
+    // about (fields is required, as in Drive)
+    if (method === 'GET' && href === ABOUT) {
+      allowParams(url, ['fields']);
+      const raw = url.searchParams.get('fields');
+      if (raw === null) bad('The fields parameter is required for this method.');
+      const chosen = raw.split(',').map((f) => f.trim());
+      for (const f of chosen) if (f !== 'importFormats' && f !== 'maxImportSizes') bad(`Invalid field selection ${f}`);
+      return json(Object.fromEntries(chosen.map((f) => [f, structuredClone(drive.about[f as 'importFormats' | 'maxImportSizes'])])));
+    }
+
+    // permissions
+    const permissionPath = new RegExp(`^${API.replace(/[.]/g, '\\.')}/([^/]+)/permissions(?:/([^/]+))?$`).exec(href);
+    if (permissionPath) {
+      return permissionRoute(request, url, decodeURIComponent(permissionPath[1]!), permissionPath[2] ? decodeURIComponent(permissionPath[2]) : null);
+    }
+
+    // The second request of a resumable upload: the bytes, to the session's address.
+    if (method === 'PUT' && href === UPLOAD) {
+      allowParams(url, ['uploadType', 'upload_id']);
+      if (url.searchParams.get('uploadType') !== 'resumable') bad('uploadType must be resumable');
+      const sessionId = url.searchParams.get('upload_id') ?? '';
+      const session = sessions.get(sessionId);
+      if (!session) throw new HttpError(404, 'notFound', 'Upload session not found.');
+      const type = request.headers.get('content-type') ?? '';
+      const media = await bytesOf(request);
+      if (type !== session.type) bad('Content-Type is not the one the session was started with');
+      if (media.byteLength !== session.length) bad('The bytes sent are not the length the session was started with');
+      sessions.delete(sessionId);
+      const file = session.create ? makeDoc(session.create, media) : getFile(session.update!);
+      if (session.update) replaceDoc(file, media);
+      return json(project(file, session.fields));
+    }
+
     // files.list
     if (method === 'GET' && href === API) return list(url);
 
@@ -726,10 +939,22 @@ export function fakeDrive(): FakeDrive {
     // files.create with media (multipart upload)
     if (method === 'POST' && href === UPLOAD) {
       allowParams(url, ['uploadType', 'fields']);
+      if (url.searchParams.get('uploadType') === 'resumable') {
+        const declared = uploadHeaders(request);
+        const fields = parseFields(url.searchParams.get('fields'), false)?.top ?? null;
+        const create = docMetadata(await jsonBody(request), declared.type, declared.length);
+        return startSession({ ...declared, fields, create });
+      }
       if (url.searchParams.get('uploadType') !== 'multipart') bad('uploadType must be multipart');
       const type = checkContentType(request, /^multipart\/related;/i, 'multipart/related');
       const { metadata, media, mediaType } = parseMultipart(await bytesOf(request), type);
-      const meta = checkMetadata(metadata, ['id', 'name', 'mimeType', 'parents']);
+      if (typeof metadata === 'object' && metadata !== null && (metadata as { mimeType?: unknown }).mimeType === DOC_MIME) {
+        const fields = parseFields(url.searchParams.get('fields'), false)?.top ?? null;
+        const doc = docMetadata(metadata, mediaType, media.byteLength);
+        if (media.byteLength > MULTIPART_LIMIT) throw new HttpError(413, 'uploadTooLarge', 'The upload is too large for a multipart request.');
+        return json(project(makeDoc(doc, media), fields));
+      }
+      const meta = checkMetadata(metadata, ['id', 'name', 'mimeType', 'parents', 'appProperties']);
       if (typeof meta.name !== 'string') bad('name is required');
       if (!meta.parents) bad('This fake requires parents for uploads');
       const id = clientId(meta);
@@ -742,6 +967,7 @@ export function fakeDrive(): FakeDrive {
           name: meta.name,
           mimeType,
           parents: meta.parents as string[],
+          appProperties: (meta.appProperties as Record<string, string> | undefined) ?? {},
         }),
       );
       setBytes(file, media);
@@ -754,6 +980,24 @@ export function fakeDrive(): FakeDrive {
 
     // files.update with media (simple upload)
     const uploadId = fileId(UPLOAD);
+    if (method === 'PATCH' && uploadId !== null && files.get(uploadId)?.mimeType === DOC_MIME) {
+      // A Word file onto a Google Doc (sharing's update in place): media, or the start of a resumable upload.
+      allowParams(url, ['uploadType', 'fields']);
+      const doc = getFile(uploadId);
+      const fields = parseFields(url.searchParams.get('fields'), false)?.top ?? null;
+      const uploadType = url.searchParams.get('uploadType');
+      if (uploadType === 'resumable') {
+        const declared = uploadHeaders(request);
+        if (declared.type !== WORD_MIME) bad('Only a Word file can replace a Google Doc here');
+        if (drive.refuseDocUpdate) bad('A Google Doc cannot be replaced by an upload');
+        return startSession({ ...declared, fields, update: doc.id });
+      }
+      if (uploadType !== 'media') bad('uploadType must be media or resumable');
+      if ((request.headers.get('content-type') ?? '') !== WORD_MIME) bad('Only a Word file can replace a Google Doc here');
+      if (drive.refuseDocUpdate) bad('A Google Doc cannot be replaced by an upload');
+      replaceDoc(doc, await bytesOf(request));
+      return json(project(doc, fields));
+    }
     if (method === 'PATCH' && uploadId !== null) {
       allowParams(url, ['uploadType', 'fields']);
       if (url.searchParams.get('uploadType') !== 'media') bad('uploadType must be media');
@@ -802,6 +1046,24 @@ export function fakeDrive(): FakeDrive {
     generateIdsStatus: null,
     rejectClientIds: false,
     appDataAllowed: true,
+    about: {
+      importFormats: { [WORD_MIME]: [DOC_MIME], 'text/plain': [DOC_MIME] },
+      maxImportSizes: { [DOC_MIME]: '52428800' },
+    },
+    blockAnyoneLinks: false,
+    refuseDocUpdate: false,
+    refuseImport: false,
+    permissionsOf(id) {
+      return (permissions.get(id) ?? []).map((p) => ({ ...p }));
+    },
+    addReaders(id, count) {
+      readers.set(getFile(id).id, count);
+    },
+    importedBytesOf(id) {
+      const from = getFile(id).importedFrom;
+      if (!from) throw new Error('Not a Google Doc');
+      return from.slice();
+    },
     inAppData,
     catchUpSearch() {
       hiddenFromSearch.clear();

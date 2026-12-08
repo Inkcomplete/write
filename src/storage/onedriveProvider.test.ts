@@ -160,6 +160,44 @@ describe('OneDriveProvider', () => {
     expect(await provider.listProjects()).toEqual([project]);
   });
 
+  it('the folder of shared copies is never a book; a book called “Shared copies” still is (step 11, F21)', async () => {
+    const { graph, provider, project } = await connected();
+    const root = graph.approotId();
+    // Sharing's folder: Word copies, no project.json. And the name it takes when a book has the first.
+    graph.addItem('The Salt Road.docx', graph.addItem('Shared copies', root).id, 'docx');
+    expect(await provider.listProjects()).toEqual([project]);
+    const book = await provider.createProject('Shared copies');
+    expect(graph.items.get(book.id)!.name).toBe('Shared copies (2)');
+    await provider.write(book, 'project.json', '{}', null);
+    graph.addItem('Other.docx', graph.addItem('Shared copies (3)', root).id, 'docx');
+    graph.addItem('Shared copies (4)', root); // empty: made by sharing, nothing in it yet
+    graph.addItem('SHARED COPIES (20)', root); // OneDrive does not tell capitals from small letters
+    expect(await provider.listProjects()).toEqual([project, { id: book.id, title: 'Shared copies (2)' }]);
+    // The book is used as any other.
+    await provider.write(book, 'manuscript/a.md', 'Text', null);
+    expect((await provider.list(book)).map((f) => f.path).sort()).toEqual(['manuscript/a.md', 'project.json']);
+  });
+
+  it('only a folder named as the copies folder is looked into: one request more for each, none for any other book', async () => {
+    const { graph, provider } = await connected();
+    await provider.createProject('Second');
+    graph.addItem('Shared copies', graph.approotId());
+    const before = graph.requests.length;
+    await provider.listProjects();
+    const sent = graph.requests.slice(before).map((r) => `${r.method} ${decodeURIComponent(new URL(r.url).pathname)}`);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatch(/^GET \/v1\.0\/me\/drive\/items\/[^/]+:\/project\.json$/);
+  });
+
+  it('a book whose title only starts like the copies folder is a book without being looked into', async () => {
+    const { graph, provider, project } = await connected();
+    const names = ['Shared copies of mine', 'Shared copies (x)', 'Shared copies (1)', 'Shared copies (21)', 'My Shared copies'];
+    const made = names.map((name) => ({ id: graph.addItem(name, graph.approotId()).id, title: name }));
+    const before = graph.requests.length;
+    expect(await provider.listProjects()).toEqual([project, ...made]);
+    expect(graph.requests.length - before).toBe(1);
+  });
+
   it('gives a second book with the same title its own folder', async () => {
     const { graph, provider, project } = await connected();
     const twin = await provider.createProject('My Book');

@@ -55,6 +55,9 @@ export interface RowContext {
   addNoteOn(node: BinderNode): void;
   /** Procrastinote, showing only the row's notes. */
   seeNotes(node: BinderNode): void;
+  /** `Share this chapter…`: a chapter of a novel (a top-level folder the export offers) only; absent in a screenplay (step 11, F2, F6). */
+  canShare?(node: BinderNode): boolean;
+  share?(node: BinderNode): void;
 }
 
 export interface Marks {
@@ -248,6 +251,11 @@ function BinderRow({ node, place, count, ctx }: { node: BinderNode; place: Place
             {node.type === 'scene' && (
               <button type="button" onClick={() => ctx.setPage(node, !isNote)}>
                 {isNote ? 'Turn into a scene' : 'Turn into a note page'}
+              </button>
+            )}
+            {ctx.canShare?.(node) && (
+              <button type="button" onClick={() => ctx.share?.(node)}>
+                Share this chapter…
               </button>
             )}
             <button type="button" onClick={() => ctx.addNoteOn(node)}>

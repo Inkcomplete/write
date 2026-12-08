@@ -27,6 +27,10 @@ import {
   syncedFileKind,
   isStatsPath,
   STATS_FOLDER,
+  SHARE_FOLDER,
+  sharePath,
+  shareIdOf,
+  isSharePath,
   scenePath,
   scenePaths,
   splitBookPath,
@@ -149,8 +153,8 @@ describe('paths', () => {
     }
   });
 
-  it('SYNCED_FOLDERS is the book folders, notes, images and stats; BOOK_FOLDERS is unchanged', () => {
-    expect(SYNCED_FOLDERS).toEqual(['manuscript', 'bible', 'trash', 'notes', 'images', 'stats']);
+  it('SYNCED_FOLDERS is the book folders, notes, images, stats and shares; BOOK_FOLDERS is unchanged', () => {
+    expect(SYNCED_FOLDERS).toEqual(['manuscript', 'bible', 'trash', 'notes', 'images', 'stats', 'shares']);
     expect(BOOK_FOLDERS).toEqual(['manuscript', 'bible', 'trash']);
   });
 
@@ -235,7 +239,6 @@ describe('paths', () => {
   it('F10: a word record is stats/<12 a-z0-9>.json and nothing else under stats/; it is text to a provider that lists stats/', () => {
     const record = 'stats/k3j4h5g6f7d8.json';
     expect(STATS_FOLDER).toBe('stats');
-    expect(SYNCED_FOLDERS).toEqual(['manuscript', 'bible', 'trash', 'notes', 'images', 'stats']);
     expect(isStatsPath(record)).toBe(true);
     expect(syncedFileKind(record)).toBe('text');
     const strays = [
@@ -258,6 +261,41 @@ describe('paths', () => {
     const old = ['manuscript', 'bible', 'trash', 'notes', 'images'];
     expect(syncedFileKind(record, old)).toBeNull();
     for (const path of ['project.json', 'manuscript/a.md', 'notes/a.md', 'trash/a.fountain']) expect(syncedFileKind(path, old), path).toBe('text');
+    expect(syncedFileKind('images/k3v9q2m8x1ab.jpg', old)).toBe('picture');
+  });
+
+  it('step 11 F12: a share record is shares/<12 a-z0-9>.md and nothing else under shares/; it is text to a provider that lists shares/', () => {
+    const record = 'shares/k3j4h5g6f7d8.md';
+    expect(SHARE_FOLDER).toBe('shares');
+    expect(sharePath('k3j4h5g6f7d8')).toBe(record);
+    expect(shareIdOf(record)).toBe('k3j4h5g6f7d8');
+    expect(isSharePath(record)).toBe(true);
+    expect(syncedFileKind(record)).toBe('text');
+    const strays = [
+      'shares/notes.txt', 'shares/.DS_Store', 'shares/k3j4h5g6f7d8.md~', 'shares/a/b.md', 'shares/k3j4h5g6f7d8/x.md', 'shares/K3J4H5G6F7D8.md',
+      'shares/k3j4h5g6f7d.md', 'shares/k3j4h5g6f7d8x.md', 'shares/k3j4h5g6f7d8.fountain', 'shares/k3j4h5g6f7d8.json', 'shares/a.md', 'shares/.md',
+      'shares/k3j4h5g6f7d8.jpg', 'shares', 'shares/', 'share/k3j4h5g6f7d8.md', 'xshares/k3j4h5g6f7d8.md', 'k3j4h5g6f7d8.md', '',
+    ];
+    for (const path of strays) {
+      expect(isSharePath(path), path).toBe(false);
+      expect(shareIdOf(path), path).toBeNull();
+      expect(syncedFileKind(path), path).toBeNull();
+    }
+    // The same name in another folder is that folder's file, not a share record.
+    for (const path of ['manuscript/k3j4h5g6f7d8.md', 'notes/k3j4h5g6f7d8.md', 'trash/k3j4h5g6f7d8.md']) expect(isSharePath(path), path).toBe(false);
+    // Never a scene, an entry, a trash file, a note, a picture or a word record.
+    expect(parsePath(record)).toBeNull();
+    expect(splitBookPath(record)).toBeNull();
+    expect(isNotePath(record)).toBe(false);
+    expect(noteIdOf(record)).toBeNull();
+    expect(isPicturePath(record)).toBe(false);
+    expect(isStatsPath(record)).toBe(false);
+    expect(isManuscriptPath(record) || isBiblePath(record) || isTrashPath(record)).toBe(false);
+    expect(() => trashPathFor(record)).toThrow();
+    // A build before this step has no shares/ in its list: it sees no record, and everything else as before.
+    const old = ['manuscript', 'bible', 'trash', 'notes', 'images', 'stats'];
+    expect(syncedFileKind(record, old)).toBeNull();
+    for (const path of ['project.json', 'manuscript/a.md', 'notes/a.md', 'trash/a.fountain', 'stats/k3j4h5g6f7d8.json']) expect(syncedFileKind(path, old), path).toBe('text');
     expect(syncedFileKind('images/k3v9q2m8x1ab.jpg', old)).toBe('picture');
   });
 
@@ -304,6 +342,7 @@ describe('one module builds book paths', () => {
     ['a trash/ literal', /['"`]trash\//],
     ['a bible/ literal', /['"`]bible\//],
     ['a notes/ literal', /['"`]notes\//],
+    ['a shares/ literal', /['"`]shares\//],
     ['a template or string ending .md', /\.md['"`]/],
     ['a template or string ending .fountain', /\.fountain['"`]/],
     ['a regex holding \\.md', /\\\.md/],

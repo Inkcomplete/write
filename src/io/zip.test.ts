@@ -6,7 +6,10 @@ import { serializeSceneFile } from '../project/sceneFile';
 import { parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { exportZip, importZip, settingsInZip } from './zip';
 import { isNotePath, isPicturePath, noteIdOf, notePath, splitBookPath } from '../project/paths';
-import { serializeNoteFile } from '../notes/noteFile';
+import { parseNoteFile, serializeNoteFile } from '../notes/noteFile';
+import { foldNotes } from '../notes/fold';
+import { serializeShareRecord } from '../share/shareRecord';
+import type { ShareRecord } from '../share/types';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -398,6 +401,64 @@ describe('note files in the zip (step 5b)', () => {
     }
   });
 
+  // Step 11, preflight section E (point 5): a note deleted for good, and backups.
+  it('a zip made after a note was deleted for good holds the marker and not the note; imported, the note is in no list', async () => {
+    const store = await fresh();
+    const { id } = await build(store);
+    await store.writeRawFile(id, notePath(N1), note(N1, 'Deleted for good later.'));
+    await store.writeRawFile(id, notePath(N2), note(N2, 'Kept.'));
+    const T3 = 't3cccccccccc';
+    await store.writeRawFile(id, notePath(T3), serializeNoteFile({ id: T3, kind: 'trash', note: N1, source: 'writer', at: '2026-12-06T14:33:00.000Z', text: '' }));
+    await store.deleteNoteForGood(id, N1);
+    const files = unzipSync(await exportZip(store, id));
+    const inZip = Object.keys(files).filter(isNotePath);
+    expect(inZip).toHaveLength(2);
+    expect(inZip).toContain(notePath(N2));
+    const marker = strFromU8(files[inZip.find((p) => p !== notePath(N2))!]!);
+    expect(marker).toContain('forGood: true');
+    expect(Object.values(files).map((f) => strFromU8(f)).join('\n')).not.toContain('Deleted for good later.');
+    const copy = await importZip(store, await exportZip(store, id));
+    const events = (await store.listNoteFiles(copy)).flatMap((f) => parseNoteFile(f.path, f.text) ?? []);
+    expect(foldNotes(events).map((x) => x.text)).toEqual(['Kept.']);
+  });
+
+  it('a zip that holds both a marker and the files it names (made on a device that had not finished) imports as it is; the note is in no list', async () => {
+    const store = await fresh();
+    const T3 = 't3cccccccccc';
+    const M4 = 'm4dddddddddd';
+    const marker = serializeNoteFile({ id: M4, kind: 'trash', note: N1, source: 'writer', at: '2026-12-06T14:34:00.000Z', text: '', extra: { forGood: true, gone: [N1, T3] } });
+    const bytes = zipSync({
+      'project.json': strToU8(manifestText()),
+      [notePath(N1)]: strToU8(note(N1, 'Deleted for good.')),
+      [notePath(T3)]: strToU8(serializeNoteFile({ id: T3, kind: 'trash', note: N1, source: 'writer', at: '2026-12-06T14:33:00.000Z', text: '' })),
+      [notePath(M4)]: strToU8(marker),
+      [notePath(N2)]: strToU8(note(N2, 'Kept.')),
+    });
+    const id = await importZip(store, bytes);
+    // A note file is never rewritten or dropped by an import: the marker decides what is shown, and
+    // the first sync pass removes what it names (src/sync/notesForGoodSync.test.ts).
+    expect((await store.listNoteFiles(id)).map((f) => f.path).sort()).toEqual([notePath(M4), notePath(N1), notePath(N2), notePath(T3)].sort());
+    expect((await store.listNoteFiles(id)).find((f) => f.path === notePath(M4))!.text).toBe(marker);
+    const events = (await store.listNoteFiles(id)).flatMap((f) => parseNoteFile(f.path, f.text) ?? []);
+    expect(foldNotes(events).map((x) => x.text)).toEqual(['Kept.']);
+  });
+
+  it('a zip made before the deletion still holds the note: imported, it is a book of its own with the note in it', async () => {
+    const store = await fresh();
+    const { id } = await build(store);
+    await store.writeRawFile(id, notePath(N1), note(N1, 'In the backup.'));
+    const T3 = 't3cccccccccc';
+    await store.writeRawFile(id, notePath(T3), serializeNoteFile({ id: T3, kind: 'trash', note: N1, source: 'writer', at: '2026-12-06T14:33:00.000Z', text: '' }));
+    const older = await exportZip(store, id);
+    await store.deleteNoteForGood(id, N1);
+    const copy = await importZip(store, older);
+    expect(copy).not.toBe(id);
+    const fold = async (book: string) => foldNotes((await store.listNoteFiles(book)).flatMap((f) => parseNoteFile(f.path, f.text) ?? [])).map((x) => [x.text, x.trashed]);
+    expect(await fold(copy)).toEqual([['In the backup.', true]]);
+    // The book the note was deleted from is not touched by the import.
+    expect(await fold(id)).toEqual([]);
+  });
+
   it('a zip from before this step (no notes/) imports unchanged, with no note file', async () => {
     const store = await fresh();
     const { id } = await build(store);
@@ -616,5 +677,113 @@ describe('word records in a zip', () => {
     const id = await importZip(store, bytes);
     expect((await store.listFiles(id)).map((f) => f.path).sort()).toEqual([`manuscript/${ID_A}.md`, 'project.json', `stats/${DB}.json`]);
     expect((await store.readScene(id, ID_A)).body).toBe('The words.');
+  });
+});
+
+// Step 11, T1 (preflight F13): the share records, shares/<id>.md, are in the zip because the zip
+// holds everything; import takes only a record this app can read, at its own path.
+describe('share records in a zip', () => {
+  const S1 = 'k3j4h5g6f7d8';
+  const S2 = 'zz9yy8xx7ww6';
+  const share = (id: string, over: Partial<ShareRecord> = {}): ShareRecord => ({
+    id,
+    what: { kind: 'book' },
+    title: 'The Crossing',
+    where: 'gdocs',
+    access: 'view',
+    link: `https://docs.google.com/document/d/fake-doc-${id}/edit`,
+    remoteId: `fake-doc-${id}`,
+    permissionId: 'anyoneWithLink',
+    fileName: 'The Crossing.docx',
+    options: { sceneTitles: true, notes: false, paper: 'a4', cover: false },
+    sharedAt: '2026-12-05T10:00:00.000Z',
+    updatedAt: '2026-12-05T10:00:00.000Z',
+    linkCreatedAt: '2026-12-05T10:00:00.000Z',
+    accessChangedAt: '2026-12-05T10:00:00.000Z',
+    stoppedAt: null,
+    copyDeletedAt: null,
+    removedAt: null,
+    ...over,
+  });
+
+  it('a book that has shared nothing zips exactly as before: no shares entry, and none is made by importing', async () => {
+    const store = await fresh();
+    const { id } = await build(store);
+    const names = Object.keys(unzipSync(await exportZip(store, id)));
+    expect(names.filter((p) => p.startsWith('shares'))).toEqual([]);
+    const id2 = await importZip(store, await exportZip(store, id));
+    expect((await store.filePaths(id2)).filter((p) => p.startsWith('shares'))).toEqual([]);
+    expect(await store.listShares(id2)).toEqual([]);
+  });
+
+  it('a zip from step 10 (scenes, notes, a word record; no shares/) imports unchanged', async () => {
+    const store = await fresh();
+    const stats = `{\n  "formatVersion": 1,\n  "device": "${S2}",\n  "days": {\n    "2026-12-07": { "added": 9, "removed": 2 }\n  }\n}\n`;
+    const note = serializeNoteFile({ id: ID_B, kind: 'note', note: ID_B, target: null, on: '', source: 'writer', at: '2026-12-06T10:00:00.000Z', text: 'Check the tide.' });
+    const entries = {
+      'project.json': manifestText({ binder: [{ type: 'scene', id: ID_A }] }),
+      [`manuscript/${ID_A}.md`]: sceneText(ID_A, 'The ferry left.'),
+      [notePath(ID_B)]: note,
+      [`stats/${S2}.json`]: stats,
+    };
+    const id = await importZip(store, zipSync(Object.fromEntries(Object.entries(entries).map(([k, v]) => [k, strToU8(v)]))));
+    const files = new Map((await store.listFiles(id)).map((f) => [f.path, f.text]));
+    expect([...files.keys()].sort()).toEqual(Object.keys(entries).sort());
+    for (const [path, text] of Object.entries(entries)) if (path !== 'project.json') expect(files.get(path), path).toBe(text);
+    expect(await store.listShares(id)).toEqual([]);
+  });
+
+  it('export holds every shares/<id>.md, links and all; import brings each back byte for byte, and keeps no version of one', async () => {
+    const store = await fresh();
+    const { id } = await build(store);
+    // One as this build writes it, one with a key from a later build and other words under it.
+    const texts: Record<string, string> = {
+      [S1]: serializeShareRecord(share(S1)),
+      [S2]: serializeShareRecord(share(S2, { where: 'onedrive', link: 'https://1drv.ms/w/s!FakeFakeFake', remoteId: 'FAKE1234!123', stoppedAt: '2026-12-06T09:00:00.000Z' })).replace('---\nShared', 'expires: never\n---\nA later build’s words. Shared'),
+    };
+    for (const [share, text] of Object.entries(texts)) await store.writeRawFile(id, `shares/${share}.md`, text);
+    const files = unzipSync(await exportZip(store, id));
+    for (const [share, text] of Object.entries(texts)) expect(strFromU8(files[`shares/${share}.md`]!)).toBe(text);
+    const id2 = await importZip(store, await exportZip(store, id));
+    const imported = new Map((await store.listFiles(id2)).map((f) => [f.path, f.text]));
+    for (const [share, text] of Object.entries(texts)) expect(imported.get(`shares/${share}.md`)).toBe(text);
+    const listed = await store.listShares(id2);
+    expect(listed.map((r) => r.id).sort()).toEqual([S1, S2]);
+    expect(listed.find((r) => r.id === S2)!.extra).toEqual({ expires: 'never' });
+    expect(await store.history.db.versions.filter((v) => v.path.startsWith('shares/')).count()).toBe(0);
+    expect(await store.listConflicts(id2)).toEqual([]);
+  });
+
+  it('skips anything under shares/ that is not a record this app can read at its own path; the book still imports', async () => {
+    const store = await fresh();
+    const good = serializeShareRecord(share(S2));
+    const id = await importZip(
+      store,
+      zipSync({
+        'project.json': strToU8(manifestText({ binder: [{ type: 'scene', id: ID_A }] })),
+        [`manuscript/${ID_A}.md`]: strToU8(sceneText(ID_A)),
+        'shares/notes.txt': strToU8('mine'),
+        'shares/.DS_Store': strToU8('x'),
+        'shares/readme.md': strToU8(good),
+        [`shares/${S1}.md~`]: strToU8(good),
+        [`shares/a/${S1}.md`]: strToU8(serializeShareRecord(share(S1))),
+        [`shares/${S1}.fountain`]: strToU8(serializeShareRecord(share(S1))),
+        // Not a record: plain words, a record of another id, bytes that are not text.
+        [`shares/${S1}.md`]: strToU8('Just some words about sharing.'),
+        [`shares/${ID_B}.md`]: strToU8(good),
+        [`shares/${ID_F}.md`]: new Uint8Array([0xff, 0xfe, 0x00, 0x80]),
+        [`shares/${S2}.md`]: strToU8(good),
+      }),
+    );
+    expect((await store.listFiles(id)).map((f) => f.path).sort()).toEqual([`manuscript/${ID_A}.md`, 'project.json', `shares/${S2}.md`]);
+    expect((await store.listShares(id)).map((r) => r.id)).toEqual([S2]);
+  });
+
+  it('a record with a link no place of its kind could have made is imported as it is, and read without the link', async () => {
+    const store = await fresh();
+    const crafted = serializeShareRecord(share(S1)).replace(/^link: .*$/m, 'link: "javascript:alert(1)"').replace(/^remoteId: .*$/m, 'remoteId: "../../other-file"');
+    const id = await importZip(store, zipSync({ 'project.json': strToU8(manifestText()), [`shares/${S1}.md`]: strToU8(crafted) }));
+    const [r] = await store.listShares(id);
+    expect([r!.id, r!.link, r!.remoteId]).toEqual([S1, null, null]);
   });
 });
