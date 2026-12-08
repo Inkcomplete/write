@@ -16,6 +16,7 @@ import { Continue, continueShown } from './continuePlugin';
 import { Notes } from './notesPlugin';
 import { NoteMarks, WORDS_KEPT_META, type NoteMarksOptions } from './noteMarksPlugin';
 import { FocusedUndo } from './focusedUndo';
+import { FocusExtension } from './focusExtension';
 import {
   blankLineTransaction,
   caretLineType,
@@ -158,15 +159,15 @@ const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'C
  * after every change. Escape then Tab leaves the editor (Tab is the browser's own
  * again for that one key press), so keyboard users are never trapped.
  */
-const ScriptKeys = Extension.create<{ emptyType: LineType }>({
+const ScriptKeys = Extension.create<{ emptyType: LineType; escapeLeaves: () => boolean }>({
   name: 'scriptKeys',
   priority: 1000,
   addOptions() {
-    return { emptyType: 'scene' };
+    return { emptyType: 'scene', escapeLeaves: () => true };
   },
   addProseMirrorPlugins() {
     let leaving = false;
-    const { emptyType } = this.options;
+    const { emptyType, escapeLeaves } = this.options;
     return [
       new Plugin({
         key: scriptKey,
@@ -186,7 +187,8 @@ const ScriptKeys = Extension.create<{ emptyType: LineType }>({
             const leave = leaving;
             leaving = false;
             if (event.key === 'Escape') {
-              leaving = true;
+              // In focus mode Escape is focus mode's (it leaves it): the next Tab stays the editor's (F28).
+              leaving = escapeLeaves();
               return false;
             }
             if (event.ctrlKey || event.metaKey || event.altKey) return false;
@@ -280,11 +282,14 @@ export default function ScriptEditor({
   assistant,
   noteMarks,
   onEditor,
+  escapeLeaves = true,
 }: {
   body: string;
   onChange(body: string): void;
   /** The text box's name for screen readers. */
   label?: string;
+  /** Whether Escape, then Tab, leaves the editor (read at each key); false in focus mode, whose Escape it is (F28). */
+  escapeLeaves?: boolean;
   /** The type of the one line of an empty script. */
   emptyType?: LineType;
   /** Told the type of the line the caret is in, whenever it changes (for the Line type picker). */
@@ -307,6 +312,10 @@ export default function ScriptEditor({
     onLineTypeRef.current = onLineType;
   }, [onLineType]);
   const last = useRef(body);
+  const escapeRef = useRef(escapeLeaves);
+  useEffect(() => {
+    escapeRef.current = escapeLeaves;
+  }, [escapeLeaves]);
   // Each announcement is a new node in the live region, so the same words said twice are read twice
   // (final review M5).
   const [announcement, setSaid] = useState({ text: '', n: 0 });
@@ -322,7 +331,9 @@ export default function ScriptEditor({
     History,
     FocusedUndo,
     Placeholder.configure({ placeholder: 'Start writing…' }),
-    ScriptKeys.configure({ emptyType }),
+    ScriptKeys.configure({ emptyType, escapeLeaves: () => escapeRef.current }),
+    // Focus mode's typewriter scrolling and fading by line: reads and scrolls, never edits (step 10, F30).
+    FocusExtension,
     ...assistantExtensions(assistant),
     ...(noteMarks ? [NoteMarks.configure(noteMarks)] : []),
   ]);

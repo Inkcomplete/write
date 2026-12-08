@@ -20,6 +20,8 @@
   --fg-row: #2b363b;
   --fg-soft: #46535a;
   --muted: #56636a;
+  /* Focus mode's faded text (step 10): at least 3:1 on --surface, fainter than --muted (focusExtension.test.tsx). */
+  --focus-faded: #8a979c;
   --hover: #eef2f1;
   --accent: #0f6b6b;
   --accent-strong: #0a4f4f;
@@ -110,6 +112,7 @@
     --fg-row: #d3dbda;
     --fg-soft: #b4c0bf;
     --muted: #96a3a5;
+    --focus-faded: #66767a;
     --hover: #222c2f;
     --accent: #5ec4bb;
     --accent-strong: #8fdad3;
@@ -169,6 +172,7 @@
   --fg-row: #d3dbda;
   --fg-soft: #b4c0bf;
   --muted: #96a3a5;
+  --focus-faded: #66767a;
   --hover: #222c2f;
   --accent: #5ec4bb;
   --accent-strong: #8fdad3;
@@ -1915,4 +1919,73 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
   .chart-bar { fill: CanvasText; }
   .chart-goal { stroke: CanvasText; }
   .chart-label { fill: CanvasText; }
+}
+
+/* ---------- Focus mode (step 10, preflight F26, F30, F31) ---------- */
+/* `hidden` hides, even where a rule gives the element a display of its own (.binder, .inspector). */
+.book [hidden] { display: none !important; }
+.focus-hide { display: contents; }
+.writing-tools { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.focus-button { min-height: 32px; padding: 0 10px; font-size: var(--text-sm); }
+/* Only the text: one column on the page colour, the look kept (the text's own variables are untouched). */
+.book.focus-on { background: var(--surface); }
+.book.focus-on .book-body { display: block; }
+.book.focus-on .with-margin .notes-columns { display: block; }
+/* The first and last lines can reach the middle of the screen. */
+.book.focus-on.typewriter .editor-pane { padding-block: 50vh; padding-block: 50dvh; }
+/* Fading: every block but the one holding the caret, in both editors. */
+.manuscript.focus-fade > :not(.is-current),
+.manuscript.focus-fade > :not(.is-current) figcaption { color: var(--focus-faded); }
+@media (prefers-reduced-motion: no-preference) {
+  .manuscript.focus-fade > * { transition: color 120ms ease-out; }
+}
+.focus-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0 12px;
+  min-height: 36px;
+  padding: 2px 16px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.focus-bar-promise:empty, .focus-bar-status:empty { display: none; }
+.focus-bar-promise { margin-right: auto; }
+.focus-bar-words { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.focus-bar button { min-height: 32px; padding: 0 8px; border-color: transparent; background: transparent; color: var(--muted); font-size: var(--text-sm); }
+.focus-bar button:hover:not(:disabled) { background: var(--hover); color: var(--fg); }
+.focus-bar .topbar-status, .focus-bar a.topbar-status { min-height: 32px; }
+.focus-bar button.topbar-status-action { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent-strong); }
+.focus-settings { position: relative; display: inline-flex; }
+.focus-settings-pop {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(340px, calc(100vw - 32px));
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  color: var(--fg);
+  font-size: var(--text-md);
+  text-align: left;
+}
+.focus-settings-pop h2 { font-size: var(--text-lg); }
+@media (max-width: 760px) {
+  .focus-bar { justify-content: center; padding: 2px 8px; gap: 0 6px; }
+  .focus-bar-promise { flex-basis: 100%; margin-right: 0; text-align: center; }
+  .focus-bar-promise:empty { display: none; }
+  .focus-settings { position: static; }
+  .focus-settings-pop { right: 16px; }
 }

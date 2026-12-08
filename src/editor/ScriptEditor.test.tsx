@@ -279,6 +279,21 @@ describe('ScriptEditor: Tab, Shift+Tab, Enter and Shift+Enter (Task 3, F19)', ()
     expect(press(box, 'Tab')).toBe(false);
   });
 
+  it('with escapeLeaves false (focus mode), Escape does not arm leaving: the next Tab is the editor’s; true again, it leaves', async () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<ScriptEditor body={'He waits.\n'} onChange={onChange} escapeLeaves={false} />);
+    const box = await screen.findByRole('textbox', { name: 'Scene text' });
+    const editor = editorOf(box);
+    caret(editor, 0);
+    expect(press(box, 'Escape')).toBe(true); // left to the page: focus mode takes it
+    expect(press(box, 'Tab')).toBe(false);
+    expect(shown(box)[0]![0]).not.toBe('action');
+    rerender(<ScriptEditor body={'He waits.\n'} onChange={onChange} escapeLeaves />);
+    expect(editorOf(screen.getByRole('textbox', { name: 'Scene text' }))).toBe(editor);
+    press(box, 'Escape');
+    expect(press(box, 'Tab')).toBe(true);
+  });
+
   it('a scene, action, character and dialogue typed with Enter and Tab write the gaps F19 gives', async () => {
     const { editor, box, onChange } = await setup('');
     typeText(editor, 'INT. DOCK - NIGHT');

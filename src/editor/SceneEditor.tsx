@@ -15,6 +15,7 @@ import { Notes, type NotesOptions } from './notesPlugin';
 import { NoteMarks, type NoteMarksOptions } from './noteMarksPlugin';
 import { FocusedUndo } from './focusedUndo';
 import { Picture, type PictureOptions } from './pictureNode';
+import { FocusExtension } from './focusExtension';
 import { getContinueActions, useSceneAssist } from '../assistant/assistantStore';
 import { useSettings } from '../settings/settings';
 import { completeLook, manuscriptAttributes } from '../app/look';
@@ -56,6 +57,8 @@ function buildExtensions(assistant: EditorAssistant | undefined, noteMarks: Note
     LineBreaks,
     // Always in the schema, so that a picture line is a picture wherever the text is opened (step 7).
     Picture.configure({ source: pictures?.source ?? null, onFile: pictures?.onFile ?? null }),
+    // Focus mode's typewriter scrolling and fading: reads and scrolls, never edits (step 10).
+    FocusExtension,
   ];
   if (assistant) extensions.push(FixAsYouType.configure({ projectId: assistant.projectId, sceneId: assistant.sceneId, names: assistant.names }));
   if (assistant?.loadContext) extensions.push(Continue.configure({ ...assistant, loadContext: assistant.loadContext }));
