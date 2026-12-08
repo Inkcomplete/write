@@ -26,7 +26,8 @@ import {
 import { bookLanguage, cleanDetail, detailsRecord, type DetailKey } from '../project/details';
 import { GOAL_KEYS, goalsRecord, isGoalValue, type GoalsChange } from '../goals/goals';
 import { isDay, localDay, type Day } from '../goals/days';
-import { deviceOfStatsPath, parseStats, type StatsFile } from '../goals/stats';
+import { deviceOfStatsPath, emptyStats, parseStats, recordDelta, serializeStats, statsPath, type StatsFile } from '../goals/stats';
+import { clearBook, WordictDb } from '../goals/wordictDb';
 import type { BeatTemplate } from '../project/beats';
 import { findNode, insertNode, removeNode, sceneIds, updateFolder } from '../project/binder';
 import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
@@ -310,6 +311,18 @@ function withoutLabel(f: FolderNode, id: string): FolderNode {
  * last ten minutes (F2). `assistant` (Claude's change): whatever the ten minutes say, but at most
  * one such version of the item a minute (F11). `restore` and `replace`: always.
  */
+/** Words counted on one day, to add to this device's record (addCounted). */
+export interface CountedDay {
+  day: Day;
+  /** Words put in, edit by edit (≥ 0). */
+  added: number;
+  /** Words taken out, edit by edit (≥ 0). */
+  removed: number;
+}
+
+/** What addCounted did: wrote the record (as it now stands), found nothing to add, found the record unreadable, or found no book. */
+export type AddCountedResult = { status: 'written'; file: StatsFile } | { status: 'nothing' } | { status: 'blocked' } | { status: 'gone' };
+
 export interface WriteOptions {
   keep?: Extract<KeepReason, 'assistant' | 'restore' | 'replace'>;
 }
@@ -423,6 +436,11 @@ export class ProjectStore {
   /** Earlier versions of the book's texts, on this device only (step 8, preflight F1): its own database, opened on first use. */
   readonly history: History;
   /**
+   * Wordict's device-only database (step 10, preflight F3): the device id, promises and time by
+   * place. Its own database, opened on first use, never synced or zipped.
+   */
+  readonly wordict: WordictDb;
+  /**
    * Records for the device-only `trashed` table (F3, F17), per transaction of the main database
    * that put the file in trash/: written once that transaction has committed, never inside it
    * (they are another database's).
@@ -434,6 +452,7 @@ export class ProjectStore {
     this.db = new InkDb(dbName);
     this.pictureDb = new PicturesDb(`${dbName}-pictures`);
     this.history = new History(new HistoryDb(`${dbName}-history`));
+    this.wordict = new WordictDb(`${dbName}-wordict`);
   }
 
   /** Runs a transaction; Dexie wraps errors thrown inside it, so unwrap our own errors. */
@@ -541,6 +560,12 @@ export class ProjectStore {
     // Then its history, the same way: the book is deleted whether or not that database can be reached.
     try {
       await this.history.deleteBook(projectId);
+    } catch (e) {
+      console.error(e);
+    }
+    // Then what Wordict kept about it on this device (promises, excuses, time), the same way.
+    try {
+      await clearBook(this.wordict, projectId);
     } catch (e) {
       console.error(e);
     }
@@ -1006,6 +1031,45 @@ export class ProjectStore {
       }
     }
     return { files, unreadable };
+  }
+
+  /**
+   * Adds words counted on this device (step 10, preflight F4) to its own record, stats/<device>.json,
+   * in a small transaction of its own, never inside a scene's save: each count is applied with
+   * recordDelta, the file written like any local change (dirty, to be pushed) and never kept in
+   * History. The record is made at the first counted word. `blocked`: this device's record exists
+   * and cannot be read (or names another device, or is a newer format), so it is left byte for
+   * byte and nothing is counted. `gone`: the book is not here. Another device's record is never
+   * touched.
+   */
+  async addCounted(projectId: string, device: string, counts: readonly CountedDay[]): Promise<AddCountedResult> {
+    const path = statsPath(device);
+    if (deviceOfStatsPath(path) !== device) throw new Error(`Not a device id: ${device}`);
+    if (!counts.some((c) => c.added !== 0 || c.removed !== 0)) return { status: 'nothing' };
+    const { db } = this;
+    return this.tx('rw', [db.files, db.sceneIndex], async (): Promise<AddCountedResult> => {
+      if (!(await db.files.get([projectId, MANIFEST_PATH]))) return { status: 'gone' };
+      const row = await db.files.get([projectId, path]);
+      let file: StatsFile;
+      try {
+        file = row ? parseStats(row.text) : emptyStats(device);
+      } catch {
+        return { status: 'blocked' };
+      }
+      if (file.device !== device) return { status: 'blocked' };
+      for (const { day, added, removed } of counts) file = recordDelta(recordDelta(file, day, added), day, -removed);
+      await this.putFile(projectId, path, serializeStats(file));
+      return { status: 'written', file };
+    });
+  }
+
+  /** The words of the story bible's entries as they stand (the lore ratio, step 10); the trash left out. */
+  async bibleWordCount(projectId: string): Promise<number> {
+    const rows = await this.db.files
+      .where('[projectId+path]')
+      .between([projectId, 'bible/'], [projectId, 'bible/\uffff'])
+      .toArray();
+    return rows.reduce((sum, r) => sum + (parsePath(r.path)?.area === 'bible' ? countWords(parseBibleFile(r.text).body) : 0), 0);
   }
 
   /**
