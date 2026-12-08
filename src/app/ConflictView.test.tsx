@@ -161,7 +161,7 @@ describe('conflict screen', () => {
     await userEvent.click(within(first).getByRole('button', { name: 'Keep this device' }));
     const remaining = await screen.findByRole('article');
     expect(within(remaining).getByRole('heading', { level: 2 })).not.toHaveTextContent(firstTitle!);
-    expect(within(remaining).getByRole('heading', { level: 2 })).toHaveFocus();
+    await waitFor(() => expect(within(remaining).getByRole('heading', { level: 2 })).toHaveFocus());
     await userEvent.click(within(remaining).getByRole('button', { name: 'Keep this device' }));
     await screen.findByText('Nothing needs your attention.');
     await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Needs your attention' })).toHaveFocus());
