@@ -127,6 +127,20 @@ describe('createShareHttp', () => {
     expect(s.sleeps).toEqual([7000, 60_000]);
   });
 
+  it('a request marked `once` is sent one time only: a 401 does not forget the sign-in, and a 401, a 429 or a 503 is thrown as it is', async () => {
+    for (const status of [401, 429, 503]) {
+      const s = setup([answer(status, { error: { code: 'accessDenied' } }), answer(200)]);
+      const error = await s.http.send({ method: 'POST', url: URL_OK, once: true }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ShareHttpError);
+      expect((error as ShareHttpError).status).toBe(status);
+      expect((error as ShareHttpError).reason).toBe('accessDenied');
+      expect(s.calls).toHaveLength(1);
+      expect(s.invalidations()).toBe(0);
+      expect(s.sleeps).toEqual([]);
+      expect(s.calls[0]!.headers.Authorization).toBe(`Bearer ${TOKEN}`);
+    }
+  });
+
   it('any other refusal is thrown at once with its status and short reason, and none of the answer’s words', async () => {
     const s = setup([googleError(403, 'publishOutNotPermitted')]);
     const error = (await s.http.send({ method: 'POST', url: URL_OK, body: '{}' }).catch((e: unknown) => e)) as ShareHttpError;

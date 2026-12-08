@@ -10,6 +10,7 @@
 // - 401: the token is forgotten and the request tried once more with a fresh one.
 // - 429, 5xx and a rate-limit 403: tried again up to three times, waiting as Retry-After says
 //   (at most a minute) or else 1, 2 and 4 seconds.
+// - A request marked `once` is the exception to both: sent one time, its refusal thrown as it is.
 // - Any other refusal is thrown as ShareHttpError: the status and the service's short code, never
 //   its words. A failed sign-in is thrown as the sign-in threw it.
 // - Nothing is logged, and no error holds a token, an address or an answer's text.
@@ -36,6 +37,12 @@ export interface ShareRequest {
   upload?: boolean;
   /** Sent without Authorization and without asking for a token, to any https host: an upload address the service itself named. */
   anonymous?: boolean;
+  /**
+   * Sent one time only: whatever the refusal (a 401 too) it is thrown as it is, the sign-in is not
+   * forgotten and nothing is tried again. For a request whose refusal is itself the answer
+   * (OneDrive's link, preflight F1).
+   */
+  once?: boolean;
 }
 
 /** A refusal: the status and the service's short machine code ('' when it gave none that is a plain word). */
@@ -123,6 +130,7 @@ export function createShareHttp(getToken: (interactive: boolean) => Promise<stri
         const response = await once(request, token);
         if (response.ok || request.allow?.includes(response.status)) return response;
         const reason = await reasonOf(response);
+        if (request.once) throw new ShareHttpError(response.status, reason);
         if (response.status === 401 && token !== null) {
           invalidate();
           if (!fresh) {
