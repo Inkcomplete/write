@@ -97,9 +97,13 @@ If you serve your own copy of Inkcomplete from another address:
   calls the Drive API at `https://www.googleapis.com`, only once the writer points at or chooses
   Google Drive, or opens a book kept there. The script is loaded ahead of the click (on pointing at
   the button) so that the sign-in pop-up opens inside the click and is not blocked.
-- The access token is kept in memory only and is gone when the tab closes. It lasts about an
-  hour; the token model has no silent refresh, so the writer may be asked to press "Sign in to
-  keep saving" now and then. Books keep saving on the device meanwhile.
+- The access token and the time it ends are kept in memory and in the tab's `sessionStorage`
+  (one key, `inkcomplete.gdrive.signin`, with the client id and the scopes), so a reload in the
+  same tab stays signed in, no other tab sees it, and it is gone when the tab closes. It lasts as
+  long as Google's `expires_in` says (about an hour); the token model has no silent refresh and no
+  refresh token, so the writer may be asked to press "Sign in to keep saving" now and then. A
+  token that has ended, or that Drive refuses, is removed. Books keep saving on the device
+  meanwhile.
 - Books live in a folder called `Inkcomplete` in the writer's own My Drive, one folder per book.
 - Settings and the encrypted Claude key live in the hidden app-data folder, as `settings.json`
   and `vault.json`. Google can see the file (it is in the writer's Drive account) but the key
