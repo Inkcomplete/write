@@ -1,3 +1,5 @@
+import type { HTMLAttributes } from 'react';
+
 /**
  * The modules' names (docs/brand/BRANDING.md), shown wherever a module is named as a destination:
  * the module name, then the plain word in quieter text. The separator is for the eye only, so a
@@ -13,11 +15,18 @@ export const MODULES = {
   wordict: { name: 'Wordict', plain: 'progress' },
 } as const;
 
-export default function ModuleName({ module }: { module: keyof typeof MODULES }) {
+export default function ModuleName({
+  module,
+  nameProps,
+}: {
+  module: keyof typeof MODULES;
+  /** Handlers on the module name alone (the plot grid's hidden game); the name then sits in a plain span. */
+  nameProps?: HTMLAttributes<HTMLSpanElement>;
+}) {
   const { name, plain } = MODULES[module];
   return (
     <>
-      {name}{' '}
+      {nameProps ? <span {...nameProps}>{name}</span> : name}{' '}
       <span className="module-plain">
         <span aria-hidden="true">· </span>
         {plain}

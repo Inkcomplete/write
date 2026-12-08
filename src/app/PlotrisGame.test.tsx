@@ -1,0 +1,321 @@
+// Plotris, the game, as a dialog: start screen, play by keys and buttons, what is said, the best
+// score, the loose ends and the owed time. The game's hooks into the promise are mocked here (they
+// have their own tests in src/goals/plotris.test.ts); the fall runs on fake timers and a fake clock.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
+import PlotrisGame, { GAME_TEXT } from './PlotrisGame';
+import { BEST_KEY } from '../plotris/best';
+
+const hooks = vi.hoisted(() => ({
+  addOwedTime: vi.fn<(projectId: string, ms: number) => Promise<number | null>>(),
+  plotrisHandicap: vi.fn<(projectId: string) => Promise<0 | 1 | 2 | 3>>(),
+}));
+vi.mock('../goals/plotris', () => hooks);
+
+const zero = () => 0;
+const PID = 'book-1';
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  vi.setSystemTime(new Date(2026, 11, 8, 10, 0, 0));
+  hooks.addOwedTime.mockReset().mockResolvedValue(null);
+  hooks.plotrisHandicap.mockReset().mockResolvedValue(0);
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  localStorage.clear();
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+});
+
+/** The dialog in a page that unmounts it on close, as the plot grid does. */
+function Host({ rng = zero }: { rng?: () => number }) {
+  const [open, setOpen] = useState(true);
+  return open ? <PlotrisGame projectId={PID} onClose={() => setOpen(false)} rng={rng} /> : <p>closed</p>;
+}
+
+const settle = () => act(async () => {});
+const isOver = () => !!dialog().querySelector('.plotris-big')?.textContent?.includes('got away');
+const later = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+const dialog = () => screen.getByRole('dialog', { name: 'Plotris, the game' });
+const board = () => screen.getByRole('img', { name: 'Game board' });
+const key = (k: string) => fireEvent.keyDown(document.activeElement!, { key: k });
+const said = () => dialog().querySelector('[role="status"]')!.textContent;
+
+async function started(rng?: () => number) {
+  render(<Host rng={rng} />);
+  await settle();
+  fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+  await settle();
+}
+
+/** The row and column of each square of the falling piece, from the board's classes. */
+const cards = () =>
+  [...board().children].flatMap((el, i) => (el.classList.contains('plotris-card') ? [[Math.floor(i / 8), i % 8]] : []));
+
+describe('opening', () => {
+  it('starts paused on a start screen: the title, one sentence, the keys and Start', async () => {
+    render(<Host />);
+    await settle();
+    expect(dialog()).toBeVisible();
+    expect(within(dialog()).getByRole('heading', { name: 'Plotris, the game' })).toBeVisible();
+    expect(screen.getByText('Scene cards are falling. Fill a row to tie up a plot line.')).toBeVisible();
+    for (const k of ['Left and Right arrows', 'Up arrow', 'Down arrow', 'Space', 'P', 'Escape']) expect(screen.getByText(k)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Start' })).toHaveFocus();
+    expect(screen.queryByRole('img', { name: 'Game board' })).toBeNull();
+    expect(hooks.plotrisHandicap).toHaveBeenCalledWith(PID);
+    // Nothing falls while it waits, and no time is counted.
+    await later(10_000);
+    expect(hooks.addOwedTime).not.toHaveBeenCalled();
+    expect(screen.queryByText(GAME_TEXT.loose)).toBeNull();
+  });
+
+  it('Escape closes it', async () => {
+    render(<Host />);
+    await settle();
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Start' }), { key: 'Escape' });
+    expect(screen.getByText('closed')).toBeInTheDocument();
+  });
+});
+
+describe('playing', () => {
+  it('Start shows the board (one image, not 112 cells), Words and Lines tied up, the next piece, and the on-screen buttons', async () => {
+    await started();
+    expect(board()).toHaveFocus();
+    expect(screen.getAllByRole('img')).toHaveLength(1);
+    expect(screen.getByText('Words: 0')).toBeVisible();
+    expect(screen.getByText('Lines tied up: 0')).toBeVisible();
+    expect(screen.getByText('Next')).toBeVisible();
+    const pad = screen.getByRole('group', { name: 'Game controls' });
+    expect(within(pad).getAllByRole('button').map((b) => b.textContent)).toEqual(['Left', 'Rotate', 'Right', 'Down', 'Drop', 'Pause']);
+  });
+
+  it('falls a row every 800 ms; the keys move, turn and drop', async () => {
+    // With these numbers the first piece is the two, flat, in columns 3 and 4.
+    await started();
+    expect(cards()).toEqual([
+      [0, 3],
+      [0, 4],
+    ]);
+    await later(799);
+    expect(cards()[0]).toEqual([0, 3]);
+    await later(1);
+    expect(cards()[0]).toEqual([1, 3]);
+    key('ArrowLeft');
+    expect(cards()[0]).toEqual([1, 2]);
+    key('ArrowRight');
+    key('ArrowRight');
+    expect(cards()[0]).toEqual([1, 4]);
+    key('ArrowUp');
+    expect(cards()).toEqual([
+      [1, 4],
+      [2, 4],
+    ]);
+    key('ArrowDown');
+    expect(cards()[0]).toEqual([2, 4]);
+    fireEvent.keyUp(board(), { key: 'ArrowDown' });
+    key(' ');
+    // Landed at the bottom (10 rows down: 10 words), the next piece at the top.
+    expect(screen.getByText('Words: 10')).toBeVisible();
+    expect(cards()).toContainEqual([13, 4]);
+    expect(cards()).toContainEqual([12, 4]);
+  });
+
+  it('holding Down drops a row every 50 ms until it is let go', async () => {
+    await started();
+    key('ArrowDown');
+    expect(cards()[0]).toEqual([1, 3]);
+    await later(50);
+    expect(cards()[0]).toEqual([2, 3]);
+    await later(50); // (one row per step: each row's wait starts once the row has been drawn)
+    await later(50);
+    expect(cards()[0]).toEqual([4, 3]);
+    fireEvent.keyUp(board(), { key: 'ArrowDown' });
+    await later(799);
+    expect(cards()[0]).toEqual([4, 3]);
+    await later(1);
+    expect(cards()[0]).toEqual([5, 3]);
+  });
+
+  it('the on-screen buttons do what the keys do', async () => {
+    await started();
+    const pad = screen.getByRole('group', { name: 'Game controls' });
+    fireEvent.click(within(pad).getByRole('button', { name: 'Left' }));
+    expect(cards()[0]).toEqual([0, 2]);
+    fireEvent.click(within(pad).getByRole('button', { name: 'Right' }));
+    fireEvent.click(within(pad).getByRole('button', { name: 'Down' }));
+    expect(cards()[0]).toEqual([1, 3]);
+    fireEvent.click(within(pad).getByRole('button', { name: 'Rotate' }));
+    expect(cards()).toEqual([
+      [1, 3],
+      [2, 3],
+    ]);
+    fireEvent.click(within(pad).getByRole('button', { name: 'Drop' }));
+    expect(screen.getByText('Words: 11')).toBeVisible();
+    fireEvent.click(within(pad).getByRole('button', { name: 'Pause' }));
+    expect(screen.getByText('Paused')).toBeVisible();
+    fireEvent.click(within(pad).getByRole('button', { name: 'Pause' }));
+    expect(screen.queryByText('Paused')).toBeNull();
+  });
+
+  it('P pauses: nothing falls, the keys are listed, P (or Resume) goes on; the pause is said', async () => {
+    await started();
+    key('p');
+    expect(screen.getByText('Paused')).toBeVisible();
+    expect(screen.getByText('Up arrow')).toBeVisible();
+    expect(said()).toBe('Paused.');
+    await later(5000);
+    expect(cards()[0]).toEqual([0, 3]);
+    key('ArrowLeft');
+    expect(cards()[0]).toEqual([0, 3]);
+    key('P');
+    expect(screen.queryByText('Paused')).toBeNull();
+    expect(said()).toBe('');
+    await later(800);
+    expect(cards()[0]).toEqual([1, 3]);
+    key('p');
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+    expect(board()).toHaveFocus();
+  });
+
+  it('a line tied up is said, with its words; moves are not', async () => {
+    // One row of loose ends, its gaps in columns 0 and 1: the flat two fills them.
+    hooks.plotrisHandicap.mockResolvedValue(1);
+    await started();
+    expect(dialog().querySelectorAll('.plotris-loose')).toHaveLength(6);
+    key('ArrowLeft');
+    key('ArrowLeft');
+    key('ArrowLeft');
+    expect(said()).toBe('');
+    key(' ');
+    expect(said()).toBe('Tied up 1 plot line. 100 words.');
+    expect(screen.getByText('Words: 113')).toBeVisible();
+    expect(screen.getByText('Lines tied up: 1')).toBeVisible();
+    expect(dialog().querySelectorAll('.plotris-loose')).toHaveLength(0);
+  });
+
+  it('game over: the sentence, Play again and Back to the plot grid; the best is kept on this device', async () => {
+    await started();
+    for (let i = 0; i < 40 && !isOver(); i++) key(' ');
+    const over = screen.getByText(/^The plot got away from you\. [\d,]+ words\.$/, { selector: '.plotris-big' });
+    const words = Number(/([\d,]+) words/.exec(over.textContent!)![1]!.replace(/,/g, ''));
+    expect(said()).toBe(over.textContent);
+    expect(screen.getByRole('button', { name: 'Play again' })).toHaveFocus();
+    expect(localStorage.getItem(BEST_KEY)).toBe(String(words));
+    expect(screen.getByText(`Best on this device: ${words.toLocaleString('en-US')} words`)).toBeVisible();
+    // Nothing moves any more.
+    await later(5000);
+    fireEvent.click(screen.getByRole('button', { name: 'Play again' }));
+    await settle();
+    expect(screen.getByText('Words: 0')).toBeVisible();
+    expect(board()).toHaveFocus();
+    for (let i = 0; i < 40 && !isOver(); i++) key(' ');
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the plot grid' }));
+    expect(screen.getByText('closed')).toBeInTheDocument();
+  });
+
+  it('a best from before shows on the start screen; none shows nothing', async () => {
+    localStorage.setItem(BEST_KEY, '1200');
+    render(<Host />);
+    await settle();
+    expect(screen.getByText('Best on this device: 1,200 words')).toBeVisible();
+    cleanup();
+    localStorage.clear();
+    render(<Host />);
+    await settle();
+    expect(screen.queryByText(/Best on this device/)).toBeNull();
+  });
+
+  it('a best that cannot be stored (private mode) does not stop the game', async () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    await started();
+    for (let i = 0; i < 40 && !isOver(); i++) key(' ');
+    expect(screen.getByRole('button', { name: 'Play again' })).toBeVisible();
+    setItem.mockRestore();
+  });
+});
+
+describe('loose ends', () => {
+  it.each([1, 2, 3] as const)('level %i: that many rows of loose ends and one line saying so, with no number and no promise', async (n) => {
+    hooks.plotrisHandicap.mockResolvedValue(n);
+    render(<Host rng={Math.random} />);
+    await settle(); // (fake timers: the mocked handicap resolves in this flush)
+    expect(screen.getByText('Loose ends from this week are already on the board.')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+    await settle();
+    expect(dialog().querySelectorAll('.plotris-loose')).toHaveLength(6 * n);
+    expect(dialog().textContent).not.toMatch(/promise/i);
+  });
+
+  it('level 0: no loose ends and no line', async () => {
+    await started();
+    expect(dialog().querySelectorAll('.plotris-loose')).toHaveLength(0);
+    expect(screen.queryByText(GAME_TEXT.loose)).toBeNull();
+  });
+});
+
+describe('time in the game', () => {
+  it('counts only while running and hands each ms over once: on pause, on game over, on close', async () => {
+    await started();
+    await later(5000);
+    key('p');
+    expect(hooks.addOwedTime).toHaveBeenLastCalledWith(PID, 5000);
+    await later(60_000); // paused: not counted
+    key('p');
+    await later(2000);
+    fireEvent.keyDown(board(), { key: 'Escape' });
+    expect(hooks.addOwedTime).toHaveBeenLastCalledWith(PID, 2000);
+    expect(hooks.addOwedTime).toHaveBeenCalledTimes(2);
+  });
+
+  it('game over hands over the time; nothing counts after it', async () => {
+    await started();
+    await later(1600);
+    for (let i = 0; i < 40 && !isOver(); i++) key(' ');
+    expect(hooks.addOwedTime).toHaveBeenCalledTimes(1);
+    expect(hooks.addOwedTime).toHaveBeenLastCalledWith(PID, 1600);
+    await later(30_000);
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the plot grid' }));
+    expect(hooks.addOwedTime).toHaveBeenCalledTimes(1);
+  });
+
+  it('a hidden page pauses the game and stops the count; pagehide and a lost window focus pause it too', async () => {
+    await started();
+    await later(3000);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    expect(hooks.addOwedTime).toHaveBeenLastCalledWith(PID, 3000);
+    expect(screen.getByText('Paused')).toBeVisible();
+    await later(20_000);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    key('p');
+    await later(1000);
+    act(() => void window.dispatchEvent(new Event('pagehide')));
+    expect(hooks.addOwedTime).toHaveBeenLastCalledWith(PID, 1000);
+    key('p');
+    await later(500);
+    act(() => void window.dispatchEvent(new Event('blur')));
+    expect(hooks.addOwedTime).toHaveBeenLastCalledWith(PID, 500);
+    expect(screen.getByText('Paused')).toBeVisible();
+    expect(hooks.addOwedTime).toHaveBeenCalledTimes(3);
+  });
+
+  it('with an open promise the time is said to be added to it; without one nothing is said about it', async () => {
+    await started();
+    await later(1000);
+    key('p');
+    await settle();
+    expect(screen.queryByText(/today’s promise/)).toBeNull();
+    hooks.addOwedTime.mockResolvedValue(61_000);
+    key('p');
+    await later(1000);
+    key('p');
+    await settle();
+    expect(screen.getByText('Time in here is added to today’s promise.')).toBeVisible();
+  });
+});

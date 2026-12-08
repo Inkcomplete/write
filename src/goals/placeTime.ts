@@ -65,6 +65,25 @@ interface Recorder {
 let recorder: Recorder | null = null;
 let writes: Promise<void> = Promise.resolve();
 
+// The Plotris game holds the recorder while its dialog is open: its time goes to `game` through
+// addOwedTime (src/goals/plotris.ts), so no press in it is credited here, and neither is the time
+// up to the first press after it (decisions/plotris-game.md).
+let holds = 0;
+/** Counts holds ever taken, so a recorder can tell one came and went between two presses. */
+let holdsTaken = 0;
+
+/** Stops crediting presses until the returned release is called (once; later calls do nothing). */
+export function holdPlaceTime(): () => void {
+  holds++;
+  holdsTaken++;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    holds--;
+  };
+}
+
 /**
  * Starts recording for a book: `place` says where the writer is at each press (null: nowhere that
  * is timed). Returns the recorder; `stop` writes what waits and stops listening. One at a time.
@@ -72,12 +91,15 @@ let writes: Promise<void> = Promise.resolve();
 export function recordPlaceTime(projectId: string, place: () => Place | null, store: ProjectStore = getStore()): Recorder {
   void recorder?.stop();
   let lastAt: number | null = null;
+  let holdsSeen = holdsTaken;
   const waiting: Recorder['waiting'] = [];
 
   const onPress = () => {
     try {
       const now = Date.now();
-      if (document.visibilityState === 'hidden' || !countingOn()) {
+      if (holdsSeen !== holdsTaken) lastAt = null; // a hold came (and maybe went) since the last press
+      holdsSeen = holdsTaken;
+      if (holds > 0 || document.visibilityState === 'hidden' || !countingOn()) {
         lastAt = null;
         return;
       }
