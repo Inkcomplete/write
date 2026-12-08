@@ -204,9 +204,10 @@ test('at 390 px the print view does not scroll sideways, and says a computer is 
   // The frame is drawn at the sheet's real width and scaled to fit, not cut: it is laid out wider
   // than the screen (5.5 in is 528 px, plus the ground), drawn smaller, and the sheet inside it
   // keeps its whole width, so no line of the book is cut or scrolls sideways.
+  // The scale follows a measurement of the pane, which arrives a moment after the screen narrows.
+  await expect.poll(async () => { const b = (await frame(page).boundingBox())!; return b.x + b.width; }).toBeLessThanOrEqual(390);
   const drawn = (await frame(page).boundingBox())!;
   expect(drawn.x).toBeGreaterThanOrEqual(0);
-  expect(drawn.x + drawn.width).toBeLessThanOrEqual(390);
   const laidOut = await frame(page).evaluate((el: HTMLIFrameElement) => {
     const inner = el.contentDocument!.documentElement;
     return { width: el.offsetWidth, transform: getComputedStyle(el).transform, innerScroll: inner.scrollWidth, innerWidth: inner.clientWidth };
