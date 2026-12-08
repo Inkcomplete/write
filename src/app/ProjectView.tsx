@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { Editor } from '@tiptap/core';
 import TopBar from './TopBar';
 import { ExportMenu, ImportFountain, ImportManuscript } from './ImportExport';
 import Binder from './Binder';
@@ -289,11 +290,28 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   const typewriter = usePrefs((s) => s.focus.typewriter);
   const canFocus = useRef(false);
   canFocus.current = screen === 'book' && view === 'write' && draft !== null;
-  /** The text gets the focus back, at its own caret (the editor keeps its selection). */
+  // Editors the writer has been in (a click, a key, Tab): their caret is where the writer put it.
+  const visited = useRef(new WeakSet<Element>());
+  useEffect(() => {
+    const onFocusIn = (e: FocusEvent) => {
+      const text = (e.target as Element | null)?.closest?.('.manuscript');
+      if (text) visited.current.add(text);
+    };
+    document.addEventListener('focusin', onFocusIn);
+    return () => document.removeEventListener('focusin', onFocusIn);
+  }, []);
+  /**
+   * The text gets the focus back, at its own caret (the editor keeps its selection). A text the
+   * writer has not been in yet has no caret of theirs: it goes to the end, where typing carries on,
+   * not to the top of the scene (T8).
+   */
   const focusText = () => {
-    const text = pane.current?.querySelector<HTMLElement & { editor?: { view: { focus(): void } } }>('.manuscript');
-    if (text?.editor) text.editor.view.focus();
-    else text?.focus();
+    const text = pane.current?.querySelector<HTMLElement & { editor?: Editor }>('.manuscript');
+    if (text?.editor) {
+      // Not `commands.focus('end')`: that focuses a frame later, and a key typed at once would be lost.
+      if (!visited.current.has(text)) text.editor.chain().setTextSelection(text.editor.state.doc.content.size).scrollIntoView().run();
+      text.editor.view.focus();
+    } else text?.focus();
   };
   const enterFocus = () => {
     // A panel open over the text on a small screen folds away: the text is what focus mode shows.

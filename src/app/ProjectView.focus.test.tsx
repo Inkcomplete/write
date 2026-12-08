@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { flushPendingSave } from './ProjectView';
-import { addScene, findEditor, freshStore, openApp, typeAtEnd } from './testing';
+import { addScene, findEditor, freshStore, openApp, typeAtEnd, typeText } from './testing';
 import { bookHref } from './router';
 import { useSaveStatus } from './autosave';
 import { useFocus } from '../focus/useFocus';
@@ -364,12 +364,54 @@ describe('the promise in the scene’s line and in the focus bar (T7)', () => {
     await user.click(await screen.findByRole('button', { name: 'Make a promise' }));
     await user.type(screen.getByLabelText('Words'), '3');
     await user.keyboard('{Enter}');
-    expect(box).toHaveFocus();
+    // The promise is written before the dialog closes: wait for it.
+    await waitFor(() => expect(box).toHaveFocus());
     typeAtEnd(editor, ' It rose again.');
     const chip = chipIn(document.querySelector<HTMLElement>('.scene-header')!)!;
     // Kept at that edit; while the writer is still typing the chip shows the overtime (T4's rule).
     await waitFor(() => expect(document.querySelector('.scene-header .promise-chip [role="status"]')).toHaveTextContent('Promise kept. You may now procrastinate with a clear conscience.'));
     expect(chip.querySelector('svg')).toHaveAttribute('data-icon', 'kept');
+  });
+});
+
+describe('after Promise the caret is where typing will go (T8)', () => {
+  const promiseWords = async (user: ReturnType<typeof userEvent.setup>, n: string) => {
+    await user.click(await screen.findByRole('button', { name: 'Make a promise' }));
+    await user.type(screen.getByLabelText('Words'), n);
+    await user.keyboard('{Enter}');
+  };
+
+  it('a scene never clicked into: the caret goes to the end of the text, and what is typed lands there', async () => {
+    const user = userEvent.setup();
+    const { box, editor } = await openScene('The river dropped.\n\nThe boats sat in the mud.');
+    await promiseWords(user, '30');
+    await waitFor(() => expect(box).toHaveFocus());
+    expect(editor.state.selection.empty).toBe(true);
+    expect(editor.state.selection.to).toBe(editor.state.doc.content.size - 1);
+    typeText(editor, ' Then rain.');
+    expect(editor.getText()).toMatch(/The boats sat in the mud\. Then rain\.$/);
+  });
+
+  it('a scene the writer was typing in: the caret stays where they left it', async () => {
+    const user = userEvent.setup();
+    const { box, editor } = await openScene('The river dropped.\n\nThe boats sat in the mud.');
+    act(() => {
+      editor.commands.focus();
+      editor.commands.setTextSelection(4);
+    });
+    await promiseWords(user, '30');
+    await waitFor(() => expect(box).toHaveFocus());
+    expect(editor.state.selection.from).toBe(4);
+    typeText(editor, ' old');
+    expect(editor.getText()).toMatch(/^The old river dropped\./);
+  });
+
+  it('Focus in a scene never clicked into puts the caret at the end too', async () => {
+    const user = userEvent.setup();
+    const { box, editor } = await openScene('The river dropped.');
+    await user.click(focusButton());
+    expect(box).toHaveFocus();
+    expect(editor.state.selection.to).toBe(editor.state.doc.content.size - 1);
   });
 });
 
