@@ -30,6 +30,7 @@ import { exportFileName } from '../export/fileName';
 import type { ProjectKind } from '../project/types';
 import { download } from './download';
 import ExportDialog, { type ManuscriptFormat } from './ExportDialog';
+import { navigate, printHref } from './router';
 
 type Message = { kind: 'status' | 'alert'; text: string } | null;
 
@@ -236,8 +237,9 @@ export const EXPORTED_LINE_MS = 10_000;
  * A book's export menu. Opens on its button with focus on the first item; arrows, Home and End
  * step through the items; Escape closes and returns to the button, and so does choosing an item.
  * Items are listed in EXPORTS so a new format is one more entry. A screenplay offers PDF, Final
- * Draft, Fountain and the zip; a novel offers Word, Markdown (both through the options dialog,
- * which hands focus back to the button when it closes) and the zip (G6, G8).
+ * Draft, Fountain and the zip; a novel offers Word, Markdown, the e-book (each through the options
+ * dialog, which hands focus back to the button when it closes), the printed book (the print view)
+ * and the zip (G6, G8; step 9 F23).
  */
 export function ExportMenu({ projectId, title, kind = 'screenplay' }: { projectId: string; title: string; kind?: ProjectKind }) {
   const [open, setOpen] = useState(false);
@@ -314,6 +316,17 @@ export function ExportMenu({ projectId, title, kind = 'screenplay' }: { projectI
       : [
           { label: 'Word document (.docx)', run: manuscript('docx') },
           { label: 'Markdown (.md)', run: manuscript('md') },
+          { label: 'E-book (.epub)', run: manuscript('epub') },
+          {
+            label: 'Printed book (PDF)',
+            // The print view, in the Write view's main pane (step 9, F23): no dialog.
+            run: async () => {
+              close();
+              setFailed(null);
+              setDone(null);
+              navigate(printHref(projectId));
+            },
+          },
           zip,
         ];
   return (

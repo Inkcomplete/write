@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { strFromU8, unzipSync } from 'fflate';
 import { addScene, freshStore } from './testing';
-import { makeEpub } from './exportBook';
+import { decorativePictures, makeEpub } from './exportBook';
 import { bookIdentifier } from '../export/epub';
 import { checkEpub } from '../export/testing/epubCheck';
 import { ProjectStore } from '../store/projectStore';
@@ -102,6 +102,18 @@ describe('makeEpub', () => {
     expect(opf(made.bytes)).not.toContain('notyethere01');
     expect(checkEpub((await makeEpub(pid, { ...WHOLE, cover: false }))!.bytes, { cover: false })).toEqual([]);
     expect(checkEpub((await makeEpub(pid, { ...WHOLE, what: ch }))!.bytes, { cover: true })).toEqual([]);
+  });
+
+  it('decorativePictures counts the picture lines marked as decoration in what would be exported, writing nothing (F13)', async () => {
+    const { ch, ch2 } = await salt();
+    await addScene(store, pid, ch, 'Pics', [line('decor0000001', 'jpg', ''), 'Words.', line('described001', 'jpg', 'A map')].join('\n\n'));
+    await addScene(store, pid, ch2, 'More', [line('decor0000002', 'png', ''), line('decor0000001', 'jpg', '')].join('\n\n'));
+    const before = await updated();
+    expect(await decorativePictures(pid, 'book')).toBe(3);
+    expect(await decorativePictures(pid, ch)).toBe(1);
+    expect(await decorativePictures(pid, 'nosuchfolder')).toBe(0);
+    expect(await updated()).toBe(before);
+    expect(requestSync).not.toHaveBeenCalled();
   });
 
   it('no language chosen: the browser’s, said in the result; a chosen one is the book’s', async () => {

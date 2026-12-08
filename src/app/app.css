@@ -1788,3 +1788,15 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
 .details-notice > button, .details-suggestion button { min-height: 36px; padding: 0 12px; font-size: var(--text-sm); }
 .details-suggestion { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; border-radius: var(--radius); background: var(--accent-soft); color: var(--fg); overflow-wrap: anywhere; }
 .details-code { margin-top: -6px; }
+
+/* The e-book dialog's checklist (step 9, T5): each line says in words what is set or missing; the mark only repeats it. */
+.export-checklist { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.export-checklist h3 { margin: 0; font-size: var(--text-sm); font-weight: 600; }
+.export-checklist ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.export-checklist li { display: flex; gap: 8px; font-size: var(--text-sm); overflow-wrap: anywhere; }
+.export-checklist li::before { flex: none; width: 1.1em; text-align: center; font-weight: 700; }
+.export-checklist li.done::before { content: '✓'; color: var(--accent-strong); }
+.export-checklist li.missing { color: var(--fg-soft); }
+.export-checklist li.missing::before { content: '–'; color: var(--muted); }
+.export-checklist a { font-size: var(--text-sm); min-height: 32px; display: inline-flex; align-items: center; }
+.export-checklist .field-help { margin: 0; }

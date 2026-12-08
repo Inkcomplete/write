@@ -83,3 +83,14 @@ export async function makeEpub(projectId: string, choices: EpubChoices): Promise
     languageChosen: book.languageChosen,
   };
 }
+
+/**
+ * How many picture lines in what an e-book of `what` would hold are marked as decoration only (an
+ * empty description, F13), for the dialog's checklist. Reads only; 0 for a part not in the book.
+ */
+export async function decorativePictures(projectId: string, what: string): Promise<number> {
+  const loaded = await loadBookScenes(projectId);
+  if (what !== 'book' && !chapterChoices(loaded).some((c) => c.id === what)) return 0;
+  const book = buildBook(loaded, { sceneTitles: false, fallbackLanguage: 'en', ...(what !== 'book' ? { chapterId: what } : {}) });
+  return book.chapters.reduce((n, c) => n + c.blocks.filter((b) => b.kind === 'picture' && b.description === '').length, 0);
+}

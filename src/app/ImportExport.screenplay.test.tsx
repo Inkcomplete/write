@@ -68,11 +68,14 @@ describe('Export in a screenplay', () => {
     expect(button).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('menu', { name: 'Export' })).toBeInTheDocument();
     expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['PDF', 'Final Draft (.fdx)', 'Fountain (.fountain)', 'Book as a zip file']);
+    // Step 9 adds nothing to a screenplay: no e-book, no printed book, no Book details (F35).
+    expect(screen.queryByRole('menuitem', { name: /E-book|Printed book/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Book details' })).toBeNull();
     cleanup();
     const novel = (await store.createProject('The Salt Road', 'novel')).id;
     openApp(bookHref(novel));
     await user.click(await screen.findByRole('button', { name: 'Export' }));
-    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Word document (.docx)', 'Markdown (.md)', 'Book as a zip file']);
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Word document (.docx)', 'Markdown (.md)', 'E-book (.epub)', 'Printed book (PDF)', 'Book as a zip file']);
   });
 
   it('works from the keyboard: Enter opens with focus on PDF, arrows move, Escape closes and returns focus', async () => {

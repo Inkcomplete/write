@@ -98,13 +98,19 @@ async function openDialog(item: 'Word document (.docx)' | 'Markdown (.md)') {
 }
 
 describe('the novel’s Export menu (G6)', () => {
-  it('is a menu button with exactly Word document, Markdown and Book as a zip file; there is no Export book', async () => {
+  it('is a menu button with exactly Word document, Markdown, E-book, Printed book and Book as a zip file; there is no Export book', async () => {
     const { button } = await openMenu();
     expect(screen.queryByRole('button', { name: 'Export book' })).toBeNull();
     expect(button).toHaveAttribute('aria-haspopup', 'menu');
     expect(button).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('menu', { name: 'Export' })).toBeInTheDocument();
-    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Word document (.docx)', 'Markdown (.md)', 'Book as a zip file']);
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
+      'Word document (.docx)',
+      'Markdown (.md)',
+      'E-book (.epub)',
+      'Printed book (PDF)',
+      'Book as a zip file',
+    ]);
   });
 
   it('works from the keyboard: Enter opens on the first item, arrows move, Escape closes and returns focus', async () => {

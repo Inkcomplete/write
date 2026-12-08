@@ -1,8 +1,14 @@
-// The options dialog for a novel's Word and Markdown exports (step 6, Task 8; F30, F36, F37, F51, G5).
+// The options dialog for a novel's Word, Markdown and e-book exports (step 6, Task 8; F30, F36, F37,
+// F51, G5; the e-book from step 9, F11, F13, F15, F23, F33, F34).
 // Opened from the novel's Export menu. It reads the book (loadBookScenes flushes the waiting save
 // first) and hands the file to the browser: it writes nothing to the book, asks for no sync and
 // sends nothing anywhere. The choices are remembered per book on this device only (localStorage,
-// never in settings, never in the book); the author too (G5: project.json is unchanged).
+// never in settings, never in the book); the author too (G5: project.json is unchanged). Step 9: the
+// Word dialog's author starts with the book's own (Book details) when this device remembers none.
+//
+// The e-book (step 9): made by makeEpub (exportBook.ts), which decides what goes in; the dialog shows
+// a checklist of the book's details, asks before a download that would leave pictures out, and
+// hands the file to the browser.
 //
 // Pictures (step 7, F8, F27, G8): the pictures a part of the book uses go in the Word file, and
 // the cover as its first page when `Include the cover` is ticked (shown for a whole-book Word export
@@ -11,6 +17,11 @@
 // many were left out and why. Bytes are read from this device's store only.
 import { useEffect, useId, useRef, useState } from 'react';
 import Modal from './Modal';
+import ConfirmDialog from './ConfirmDialog';
+import { detailsHref } from './router';
+import { decorativePictures, makeEpub, type MadeEpub } from './exportBook';
+import { detailsOf, languageName } from '../project/details';
+import { languageTag } from '../export/book';
 import { useProject } from './useProject';
 import { loadBookScenes } from './bookScenes';
 import { download } from './download';
@@ -21,9 +32,9 @@ import { coverOf } from '../project/manifest';
 import { exportFileName } from '../export/fileName';
 import { countWords } from '../project/wordCount';
 import { EXPORT_CHOICES_KEY_PREFIX } from './exportChoicesKey';
-import { gatherPictures, leftOutText } from './exportPictures';
+import { gatherPictures, leftOutText, willLeaveOutText } from './exportPictures';
 
-export type ManuscriptFormat = 'docx' | 'md';
+export type ManuscriptFormat = 'docx' | 'md' | 'epub';
 type Paper = 'a4' | 'letter';
 
 /** `localStorage` key prefix, per book. Never in settings, never synced, never in a zip. */
@@ -43,7 +54,7 @@ interface Choices {
 const DEFAULTS: Choices = { what: 'book', sceneTitles: false, paper: 'a4', author: '', cover: true };
 
 export const EXPORT_TEXT = {
-  title: { docx: 'Export as a Word document', md: 'Export as Markdown' },
+  title: { docx: 'Export as a Word document', md: 'Export as Markdown', epub: 'Export as an e-book' },
   what: 'What to export',
   wholeBook: 'The whole book',
   sceneTitles: 'Include scene titles',
@@ -53,12 +64,17 @@ export const EXPORT_TEXT = {
   author: 'Author',
   cover: 'Include the cover',
   help: 'For sending to someone to read. Note pages, notes, the story bible and the trash are left out.',
+  epubHelp: 'For e-readers, phones and e-book shops. The reader chooses the typeface and size. Note pages, notes, the story bible and the trash are left out.',
+  checklist: 'Before you publish',
+  openDetails: 'Open Book details',
+  kindle: 'Amazon Kindle accepts EPUB files when you upload a book for sale. To read it on your own Kindle, use Send to Kindle.',
+  exportAnyway: 'Export anyway',
   busy: 'Exporting…',
   nothing: 'There is nothing to export yet.',
-  failed: { docx: 'Could not export the Word document.', md: 'Could not export the Markdown file.' },
+  failed: { docx: 'Could not export the Word document.', md: 'Could not export the Markdown file.', epub: 'Could not export the e-book.' },
 } as const;
 
-const TYPE: Record<ManuscriptFormat, string> = {
+const TYPE: Record<'docx' | 'md', string> = {
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   md: 'text/markdown;charset=utf-8',
 };
@@ -100,7 +116,7 @@ export function exportedText(words: number, fileName: string): string {
 }
 
 /** Builds the file. Returns null when there is no text to export. */
-async function makeFile(projectId: string, format: ManuscriptFormat, choices: Choices, chapter: { id: string; title: string } | null) {
+async function makeFile(projectId: string, format: 'docx' | 'md', choices: Choices, chapter: { id: string; title: string } | null) {
   const loaded = await loadBookScenes(projectId);
   // Let the page paint the busy line before the (synchronous) build of a long book.
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -151,16 +167,35 @@ export default function ExportDialog({
 }) {
   const titleId = useId();
   const helpId = useId();
+  const checkId = useId();
   const manifest = useProject((s) => (s.manifest?.id === projectId ? s.manifest : null));
   const index = useProject((s) => s.index);
   const chapters = manifest ? chapterChoices({ manifest, index }) : [];
   const hasCover = manifest ? coverOf(manifest) !== undefined : false;
+  const details = manifest ? detailsOf(manifest) : {};
   const [choices, setChoices] = useState<Choices>(() => {
     const c = loadChoices(projectId);
-    return c.what === 'book' || chapters.some((ch) => ch.id === c.what) ? c : { ...c, what: 'book' };
+    // The Word dialog's author: the one this device remembers, else the book's own (F1, F23).
+    const withAuthor = format === 'docx' && c.author.trim() === '' && details.author ? { ...c, author: details.author } : c;
+    return withAuthor.what === 'book' || chapters.some((ch) => ch.id === withAuthor.what) ? withAuthor : { ...withAuthor, what: 'book' };
   });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  /** An e-book made, waiting for the writer's answer about the pictures it leaves out (F11). */
+  const [ask, setAsk] = useState<MadeEpub | null>(null);
+  /** Picture lines marked as decoration only in what the e-book would hold (F13). */
+  const [decorative, setDecorative] = useState(0);
+  useEffect(() => {
+    if (format !== 'epub') return;
+    let live = true;
+    void decorativePictures(projectId, choices.what).then(
+      (n) => live && setDecorative(n),
+      (e: unknown) => console.error(e),
+    );
+    return () => {
+      live = false;
+    };
+  }, [format, projectId, choices.what, index]);
   const open = useRef(true);
   // Leaving the screen (Back, a link) unmounts the dialog: that is a cancel, so a file still being
   // made is not downloaded afterwards (review M4).
@@ -182,8 +217,10 @@ export default function ExportDialog({
     if (busy) return;
     setBusy(true);
     setProblem(null);
-    saveChoices(projectId, choices);
+    // A Word author that is the book's own is not remembered as the device's (F1).
+    saveChoices(projectId, format === 'docx' && choices.author.trim() === (details.author ?? '') ? { ...choices, author: '' } : choices);
     const chapter = choices.what === 'book' ? null : (chapters.find((c) => c.id === choices.what) ?? null);
+    if (format === 'epub') return exportEpub();
     try {
       const file = await makeFile(projectId, format, choices, chapter);
       if (!open.current) return;
@@ -201,6 +238,66 @@ export default function ExportDialog({
       if (open.current) setBusy(false);
     }
   };
+
+  const exportEpub = async () => {
+    try {
+      const made = await makeEpub(projectId, { what: choices.what, sceneTitles: choices.sceneTitles, cover: choices.cover });
+      if (!open.current) return;
+      if (!made) {
+        setProblem(EXPORT_TEXT.nothing);
+        return;
+      }
+      if (made.away || made.notInBook) setAsk(made);
+      else deliver(made);
+    } catch (err) {
+      console.error(err);
+      if (open.current) setProblem(EXPORT_TEXT.failed.epub);
+    } finally {
+      if (open.current) setBusy(false);
+    }
+  };
+  const deliver = (made: MadeEpub) => {
+    download(made.bytes, made.name, made.type);
+    open.current = false;
+    const leftOut = leftOutText(made.away, made.notInBook);
+    onExported(leftOut ? `${exportedText(made.words, made.name)} ${leftOut}` : exportedText(made.words, made.name));
+  };
+
+  if (ask) {
+    return (
+      <ConfirmDialog
+        text={willLeaveOutText(ask.away, ask.notInBook)}
+        confirmLabel={EXPORT_TEXT.exportAnyway}
+        onConfirm={() => deliver(ask)}
+        onCancel={() => setAsk(null)}
+      />
+    );
+  }
+
+  const epub = format === 'epub';
+  const browserLanguage = languageTag(navigator.language) ?? 'en';
+  const language = details.language ? languageTag(details.language) : null;
+  const checks: { done: boolean; text: string }[] = epub
+    ? [
+        details.author ? { done: true, text: `Author: ${details.author}` } : { done: false, text: 'No author yet.' },
+        language
+          ? { done: true, text: `Language: ${languageName(language)}` }
+          : { done: false, text: `No language chosen. This export will say ${languageName(browserLanguage)}.` },
+        details.copyright ? { done: true, text: 'Copyright notice' } : { done: false, text: 'No copyright notice yet.' },
+        hasCover ? { done: true, text: 'Cover' } : { done: false, text: 'No cover yet. Choose one with the cover button in the left column.' },
+        ...(decorative > 0
+          ? [
+              {
+                done: true,
+                text:
+                  decorative === 1
+                    ? '1 picture is marked as decoration only. A screen reader will skip it.'
+                    : `${decorative.toLocaleString('en-US')} pictures are marked as decoration only. A screen reader will skip them.`,
+              },
+            ]
+          : []),
+      ]
+    : [];
 
   return (
     <Modal labelledBy={titleId} onClose={close} className="dialog export-dialog">
@@ -223,6 +320,14 @@ export default function ExportDialog({
             {EXPORT_TEXT.sceneTitles}
           </label>
         </div>
+        {epub && hasCover && (
+          <div className="field-check">
+            <label>
+              <input type="checkbox" checked={choices.cover} onChange={(e) => set('cover', e.target.checked)} />
+              {EXPORT_TEXT.cover}
+            </label>
+          </div>
+        )}
         {format === 'docx' && (
           <>
             <fieldset className="export-paper">
@@ -249,8 +354,24 @@ export default function ExportDialog({
           </>
         )}
         <p id={helpId} className="field-help">
-          {EXPORT_TEXT.help}
+          {epub ? EXPORT_TEXT.epubHelp : EXPORT_TEXT.help}
         </p>
+        {epub && (
+          <div className="export-checklist">
+            <h3 id={checkId}>{EXPORT_TEXT.checklist}</h3>
+            <ul aria-labelledby={checkId}>
+              {checks.map((c) => (
+                <li key={c.text} className={c.done ? 'done' : 'missing'}>
+                  {c.text}
+                </li>
+              ))}
+            </ul>
+            <a href={detailsHref(projectId)} onClick={close}>
+              {EXPORT_TEXT.openDetails}
+            </a>
+            <p className="field-help">{EXPORT_TEXT.kindle}</p>
+          </div>
+        )}
         <p role="status" className="field-help">
           {busy ? EXPORT_TEXT.busy : ''}
         </p>

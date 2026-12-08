@@ -72,12 +72,14 @@ describe('Export and Import in the Write left column (step 6b)', () => {
     const importInput = within(binder).getByLabelText('Import a manuscript');
     expect(sideworld.compareDocumentPosition(exportButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(exportButton.compareDocumentPosition(importInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // The same menu as before: Word, Markdown and the zip.
+    // Word, Markdown, the e-book, the printed book (step 9) and the zip.
     await userEvent.click(exportButton);
     const menu = screen.getByRole('menu', { name: 'Export' });
     expect(within(menu).getAllByRole('menuitem').map((b) => b.textContent)).toEqual([
       'Word document (.docx)',
       'Markdown (.md)',
+      'E-book (.epub)',
+      'Printed book (PDF)',
       'Book as a zip file',
     ]);
     // Only one of each on the page.

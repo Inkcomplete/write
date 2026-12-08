@@ -20,6 +20,17 @@ export function leftOutText(away: number, notInBook: number): string {
   return out.join(' ');
 }
 
+/**
+ * Said before a download that would leave pictures out (step 9, F11), and in the print view:
+ * "1 picture is not on this device yet and will be left out." and the like; empty when none would be.
+ */
+export function willLeaveOutText(away: number, notInBook: number): string {
+  const out: string[] = [];
+  if (away) out.push(`${count(away, 'picture is', 'pictures are')} not on this device yet and will be left out.`);
+  if (notInBook) out.push(`${count(notInBook, 'picture is', 'pictures are')} not in the book and will be left out.`);
+  return out.join(' ');
+}
+
 export interface Gathered {
   /** By path (`images/<id>.<ext>`): the bytes on this device and the size in pixels. */
   here: Map<string, DocxPicture>;
