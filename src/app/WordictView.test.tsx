@@ -13,7 +13,7 @@ import { addDays, localDay } from '../goals/days';
 import { setWordictPrefs, usePrefs } from '../goals/prefs';
 import { serializeStats, type StatsFile } from '../goals/stats';
 import { useProgress } from '../goals/useProgress';
-import { usePromise } from '../goals/usePromise';
+import { promiseSettled, usePromise } from '../goals/usePromise';
 import { goalsOf } from '../goals/goals';
 import type { ProjectStore } from '../store/projectStore';
 
@@ -60,6 +60,16 @@ async function otherDevice(days: Record<number, [number, number]>) {
   const file: StatsFile = { formatVersion: 1, device: OTHER, days: {} };
   for (const [back, [added, removed]] of Object.entries(days)) file.days[addDays(today(), -Number(back))] = { added, removed };
   await store.writeRawFile(pid, `stats/${OTHER}.json`, serializeStats(file));
+}
+
+/** Everything the progress and promise stores have started has finished, and React has drawn it. */
+async function settled() {
+  await act(async () => {
+    await useProgress.getState().refresh(pid);
+    await countsSettled();
+    await promiseSettled();
+    await countsSettled();
+  });
 }
 
 const binder = () => within(screen.getByRole('navigation', { name: /binder/i }));
@@ -118,7 +128,9 @@ describe('Wordict in the left column', () => {
     await findEditor();
     await waitFor(() => expect(useProgress.getState().projectId).toBe(pid));
     await waitFor(() => expect(usePromise.getState().projectId).toBe(pid));
-    await act(() => new Promise((r) => setTimeout(r, 50)));
+    // What the two stores read when the book opened has landed and been drawn (no sleep: a slow
+    // machine would let a late render through after it).
+    await settled();
     const before = { ...renders };
     act(() => {
       useProgress.setState({ totals: new Map([[today(), 42]]), sessionWords: 42 });
@@ -140,7 +152,8 @@ describe('Wordict in the left column', () => {
       const before = { ...renders };
       typeAtEnd(editor, text);
       await act(() => flushPendingSave());
-      await act(() => new Promise((r) => setTimeout(r, 30)));
+      // The count the save wrote and the promise's own write have landed and been drawn.
+      await settled();
       return { book: renders.book - before.book, editor: renders.editor - before.editor };
     };
     const withoutPromise = await key(' a');

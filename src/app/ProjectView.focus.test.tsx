@@ -209,10 +209,13 @@ describe('focus mode', () => {
     const { id } = await openScene();
     const other = await addScene(store, pid, null, 'High water', 'Rain.');
     await user.click(focusButton());
+    // The route change itself is waited for (not a sleep): the app has heard it, and its effects have run.
+    const heard = new Promise((r) => window.addEventListener('hashchange', r, { once: true }));
     act(() => {
       location.hash = `${bookHref(pid, id)}?note=aaaaaaaaaaa1`;
     });
-    await act(() => new Promise((r) => setTimeout(r, 20)));
+    await act(async () => void (await heard));
+    expect(location.hash).toContain('?note=aaaaaaaaaaa1');
     expect(useFocus.getState().on).toBe(true);
     act(() => {
       location.hash = bookHref(pid, other);
@@ -360,7 +363,8 @@ describe('the promise in the scene’s line and in the focus bar (T7)', () => {
     await user.type(screen.getByLabelText('Time'), '25');
     await user.keyboard('{Enter}');
     await waitFor(() => expect(chipIn(slot)).toHaveTextContent('Promise: Paused at 0:25:00. It runs when you type.'));
-    expect(box).toHaveFocus();
+    // The dialog closes once the promise is written: the focus comes back then.
+    await waitFor(() => expect(box).toHaveFocus());
     expect(useFocus.getState().on).toBe(true);
     // The popover: its Escape closes it and gives the chip the focus; focus mode stays.
     await user.click(chipIn(slot)!);
