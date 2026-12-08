@@ -37,6 +37,10 @@ export function liveLinksText(n: number): string {
     : `This book has ${n.toLocaleString('en-US')} shared links that still work. Deleting the book does not remove them. To remove them first, choose Cancel, open the book and choose Sharing.`;
 }
 
+/** Final review I1: the book's records could not be read, so whether a link still works is not known. */
+export const LINKS_UNKNOWN_TEXT =
+  'Inkcomplete could not check whether this book has shared links that still work. If it has any, deleting the book does not remove them.';
+
 const SAVE_FAILED = 'Could not save on this device. Your browser may be out of space or blocking storage.';
 const READ_FAILED = 'Could not read your books from this device.';
 
@@ -60,9 +64,14 @@ export default function ProjectList() {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<ProjectSummary | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
-  /** The working shared links of the book asked about (F23); read from its records when the question opens. */
-  const [liveLinks, setLiveLinks] = useState<{ id: string; n: number } | null>(null);
+  /**
+   * The working shared links of the book asked about (F23), read from its records in the click,
+   * before the question opens (final review I1); null when they could not be read.
+   */
+  const [liveLinks, setLiveLinks] = useState<number | null>(0);
   const trigger = useRef<HTMLElement | null>(null);
+  /** The book whose Delete was pressed last: a slower read for an earlier one does not open its question. */
+  const asking = useRef<string | null>(null);
 
   /** Reads the list; on failure shows why instead of an empty or stale list. */
   const load = useCallback(async (isLive: () => boolean = () => true) => {
@@ -134,20 +143,28 @@ export default function ProjectList() {
     }
   };
 
-  // The book asked about: how many of its shared links still work, as its records say (a read; nothing asked of Google or Microsoft).
-  useEffect(() => {
-    if (!pending) return;
-    let live = true;
-    getStore()
-      .listShares(pending.id)
-      .then((records) => live && setLiveLinks({ id: pending.id, n: records.filter(hasActiveLink).length }))
-      .catch((e: unknown) => console.error(e));
-    return () => {
-      live = false;
-    };
-  }, [pending]);
+  /**
+   * Opens the delete question once it is known how many of the book's shared links still work, as
+   * its records say (a read; nothing asked of Google or Microsoft), so that the warning is in the
+   * question from its first paint (F23, final review I1).
+   */
+  const askDelete = async (p: ProjectSummary, from: HTMLElement) => {
+    trigger.current = from;
+    asking.current = p.id;
+    let n: number | null;
+    try {
+      n = (await getStore().listShares(p.id)).filter(hasActiveLink).length;
+    } catch (e) {
+      console.error('Could not read the shared links of a book.', e instanceof Error ? e.name : typeof e);
+      n = null;
+    }
+    if (asking.current !== p.id) return;
+    setLiveLinks(n);
+    setPending(p);
+  };
 
   const closeDialog = () => {
+    asking.current = null;
     setPending(null);
     trigger.current?.focus();
   };
@@ -170,6 +187,7 @@ export default function ProjectList() {
       closeDialog();
       return;
     }
+    asking.current = null;
     setPending(null);
     await load();
     document.getElementById('book-title')?.focus();
@@ -208,10 +226,7 @@ export default function ProjectList() {
               <button
                 type="button"
                 aria-label={`Delete ${p.title}`}
-                onClick={(e) => {
-                  trigger.current = e.currentTarget;
-                  setPending(p);
-                }}
+                onClick={(e) => void askDelete(p, e.currentTarget)}
               >
                 Delete
               </button>
@@ -270,9 +285,10 @@ export default function ProjectList() {
             `Delete “${pending.title}”? This removes it from this device and cannot be undone.` +
             (linked[pending.id]
               ? ` Its copy in ${COPY_IN[linked[pending.id]!] ?? 'its storage'} is left as it is, but changes not yet saved there are lost with the book.`
-              : '') +
-            (liveLinks?.id === pending.id && liveLinks.n > 0 ? ` ${liveLinksText(liveLinks.n)}` : '')
+              : '')
           }
+          note={liveLinks === null ? LINKS_UNKNOWN_TEXT : liveLinksText(liveLinks) || undefined}
+          cancelFirst={liveLinks !== 0}
           confirmLabel="Delete book"
           onConfirm={confirmDelete}
           onCancel={closeDialog}
