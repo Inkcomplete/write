@@ -3,7 +3,7 @@
 // full-screen sheet at phone width; `Open in Write` goes to the scene's text. The heading and Close
 // stay at the top while the fields scroll under them. The Book holds the
 // scene's one draft, so the card is saved, journalled and synced exactly as from the Write page.
-import { useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import Modal from './Modal';
 import { SceneCard, type CardChange } from './Inspector';
 import { bookHref } from './router';
@@ -39,6 +39,11 @@ export default function CardDialog({
   onClose(): void;
 }) {
   const titleId = useId();
+  const close = useRef<HTMLButtonElement>(null);
+  // The fields go when the scene does: focus would drop to the page, so it goes to Close (step 7 N8).
+  useEffect(() => {
+    if (gone) close.current?.focus();
+  }, [gone]);
   return (
     <Modal labelledBy={titleId} onClose={onClose} className="dialog card-dialog scroll-dialog" initialFocus="#card-title, #card-synopsis">
       <div className="dialog-head">
@@ -48,13 +53,13 @@ export default function CardDialog({
             Open in Write
           </a>
         )}
-        <button type="button" className="dialog-close" onClick={onClose}>
+        <button type="button" ref={close} className="dialog-close" onClick={onClose}>
           Close
         </button>
       </div>
       <div className="dialog-body">
         {gone ? (
-          <p>{SCENE_GONE}</p>
+          <p role="status">{SCENE_GONE}</p>
         ) : meta ? (
           <SceneCard projectId={projectId} meta={meta} labels={labels} onChange={onChange} onManageLabels={onManageLabels} script={script} />
         ) : (

@@ -459,6 +459,9 @@ describe('Corkboard: the scene card is never stuck on “Opening…” (final re
     // What the sync does when another device trashed the open scene.
     act(() => useProject.getState().closeScene(pid, b));
     expect(await within(box).findByText('This scene is not here any more.')).toBeVisible();
+    // Said to a screen reader, and focus stays in the dialog, on Close (step 7 N8).
+    expect(within(box).getByRole('status')).toHaveTextContent('This scene is not here any more.');
+    await waitFor(() => expect(within(box).getByRole('button', { name: 'Close' })).toHaveFocus());
     expect(within(box).queryByText('Opening…')).toBeNull();
     expect(within(box).queryByRole('link', { name: 'Open in Write' })).toBeNull();
     await user.click(within(box).getByRole('button', { name: 'Close' }));
