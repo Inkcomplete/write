@@ -101,6 +101,41 @@ describe('useProgress', () => {
     expect(todayWords(state())).toBe(2);
   });
 
+  it('an edit on a new day moves today at once, without waiting for the minute check', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    vi.setSystemTime(new Date(2026, 11, 8, 23, 59, 50));
+    await state().load(pid);
+    countedEdit(pid, 's1', 0, 7, 1);
+    vi.setSystemTime(new Date(2026, 11, 9, 0, 0, 5)); // midnight passed; no timer has run
+    expect(state().today).toBe('2026-12-08');
+    countedEdit(pid, 's1', 7, 10, 2);
+    expect(state().today).toBe('2026-12-09');
+    expect(todayWords(state())).toBe(3);
+    expect(state().totals.get('2026-12-08')).toBe(7);
+    // An edit stamped with an earlier day (the device's clock set back) does not move today back.
+    vi.setSystemTime(new Date(2026, 11, 8, 23, 0, 0));
+    countedEdit(pid, 's1', 10, 11, 3);
+    expect(state().today).toBe('2026-12-09');
+  });
+
+  it('coming back to the tab checks the day (a tab asleep or in the background misses its minute checks)', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    vi.setSystemTime(new Date(2026, 11, 8, 22, 0, 0));
+    await state().load(pid);
+    vi.setSystemTime(new Date(2026, 11, 9, 7, 0, 0)); // the laptop slept: no timer ran
+    expect(state().today).toBe('2026-12-08');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(state().today).toBe('2026-12-09');
+    window.dispatchEvent(new Event('focus'));
+    expect(state().today).toBe('2026-12-09');
+    // After the book is left nothing listens.
+    state().close(pid);
+    vi.setSystemTime(new Date(2026, 11, 10, 7, 0, 0));
+    const left = state().today;
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(state().today).toBe(left);
+  });
+
   it('close stops listening and the minute check', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     await state().load(pid);

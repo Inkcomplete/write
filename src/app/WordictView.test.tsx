@@ -156,6 +156,26 @@ describe('Wordict in the left column', () => {
     expect(renders).toEqual(before);
   }, 15_000);
 
+  it('follows the day when it changes, without a reload: the line and the page (fake clock)', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 8, 23, 59, 30));
+      await store.writeRawFile(pid, `stats/${OTHER}.json`, serializeStats({ formatVersion: 1, device: OTHER, days: { '2026-12-08': { added: 30, removed: 0 } } }));
+      await openPage();
+      expect(await binder().findByText('30 words today')).toBeVisible();
+      expect(within(page().getByRole('region', { name: 'Today' })).getByText('30 words today.')).toBeVisible();
+      // Midnight passes; the minute check runs.
+      await act(async () => void vi.advanceTimersByTime(60_000));
+      expect(useProgress.getState().today).toBe('2026-12-09');
+      expect(binder().getByText('0 words today')).toBeVisible();
+      expect(within(page().getByRole('region', { name: 'Today' })).getByText('0 words today.')).toBeVisible();
+      // Yesterday's words are still in the table's first-shown range as yesterday's.
+      expect(page().queryByText('30 words today.')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('is marked as the current page on the Wordict page', async () => {
     await openPage();
     expect(binder().getByRole('link', { name: 'Wordict progress' })).toHaveAttribute('aria-current', 'page');

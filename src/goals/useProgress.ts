@@ -9,8 +9,9 @@ import { dailyTotals, statsPath, type StatsFile } from './stats';
 // What the screens know of the open book's words (step 10, preflight F16): every device's record
 // as last read, this device's as last written, and the words counted here and not yet written, so
 // today and the session move at the edit, not at the save. `load` runs when a book is open in this
-// tab (the session starts then); `refresh` after a sync pass that changed the book; a one-minute
-// check moves `today` at local midnight. Nothing here writes anything.
+// tab (the session starts then); `refresh` after a sync pass that changed the book; `today` moves at
+// local midnight by a one-minute check, at once at an edit on the new day, and when the writer comes
+// back to the tab. Nothing here writes anything.
 
 export const MINUTE_MS = 60_000;
 
@@ -96,7 +97,8 @@ export const useProgress = create<ProgressState>()((set, get) => {
       stops.push(
         onCounted((c) => {
           if (c.projectId !== get().projectId) return;
-          set({ sessionWords: get().sessionWords + c.delta, totals: totalsOf(c.projectId, get().files) });
+          // An edit on a later day moves today with it (as the promise does), not a minute later.
+          set({ sessionWords: get().sessionWords + c.delta, totals: totalsOf(c.projectId, get().files), ...(c.day > get().today ? { today: c.day } : {}) });
         }),
         onRecord((id, result) => {
           if (id !== get().projectId) return;
@@ -107,11 +109,19 @@ export const useProgress = create<ProgressState>()((set, get) => {
           } else set({ totals: totalsOf(id, get().files) });
         }),
       );
-      const tick = setInterval(() => {
+      const checkDay = () => {
         const day = localDay(new Date());
         if (day !== get().today) set({ today: day });
-      }, MINUTE_MS);
-      stops.push(() => clearInterval(tick));
+      };
+      const tick = setInterval(checkDay, MINUTE_MS);
+      // A tab asleep or in the background misses its minute checks: look again when the writer is back.
+      document.addEventListener('visibilitychange', checkDay);
+      window.addEventListener('focus', checkDay);
+      stops.push(() => {
+        clearInterval(tick);
+        document.removeEventListener('visibilitychange', checkDay);
+        window.removeEventListener('focus', checkDay);
+      });
       await read(projectId);
     },
 
