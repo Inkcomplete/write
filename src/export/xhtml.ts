@@ -125,9 +125,11 @@ export function renderPage(page: BookPage, ctx: Pick<RenderContext, 'headingBase
  * The contents: a nav holding the heading and one list, nested one level for chapters inside a
  * part, every entry a link with text (contentsOf gives the entries; `href` where each one is).
  */
-export function renderContents(heading: string, entries: readonly ContentsEntry[], ctx: { href(id: string): string; headingBase: 1 | 2; epubTypes: boolean }): string {
+/** The contents page. Without `href` the entries are plain text (print: a srcdoc frame cannot link inside itself, T4 review I2). */
+export function renderContents(heading: string, entries: readonly ContentsEntry[], ctx: { href?(id: string): string; headingBase: 1 | 2; epubTypes: boolean }): string {
+  const entry = (e: ContentsEntry) => (ctx.href ? `<a href="${esc(ctx.href(e.id))}">${esc(e.label)}</a>` : `<span>${esc(e.label)}</span>`);
   const list = (items: readonly ContentsEntry[]): string =>
-    `<ol>\n${items.map((e) => `<li><a href="${esc(ctx.href(e.id))}">${esc(e.label)}</a>${e.children.length ? `\n${list(e.children)}` : ''}</li>\n`).join('')}</ol>\n`;
+    `<ol>\n${items.map((e) => `<li>${entry(e)}${e.children.length ? `\n${list(e.children)}` : ''}</li>\n`).join('')}</ol>\n`;
   const h = ctx.headingBase;
   return `<nav id="toc" class="contents"${types(ctx, 'toc', 'doc-toc')} aria-labelledby="toc-heading">\n<h${h} id="toc-heading">${esc(heading)}</h${h}>\n${list(entries)}</nav>\n`;
 }

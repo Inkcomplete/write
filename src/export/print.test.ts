@@ -379,13 +379,15 @@ describe('printDocument', () => {
     expect(d.querySelectorAll('hr.scene-break')).toHaveLength(1);
   });
 
-  it('contents only with Table of contents: after the front pages, without page numbers, every link to a section here', () => {
+  it('contents only with Table of contents: after the front pages, without page numbers, and without links (T4 review I2)', () => {
     expect(parsed(html()).querySelector('nav')).toBeNull();
     const d = parsed(html({ contents: true }));
     expect([...d.body.children].map((e) => e.id).slice(0, 4)).toEqual(['front-title', 'front-copyright', 'front-dedication', 'toc']);
-    const links = [...d.querySelectorAll('nav a')];
-    expect(links.map((a) => a.textContent)).toEqual(['First words', 'Part One', 'The Crossing']);
-    for (const a of links) expect(d.getElementById(a.getAttribute('href')!.slice(1))).not.toBeNull();
+    expect([...d.querySelectorAll('nav li')].map((li) => li.firstChild!.textContent)).toEqual(['First words', 'Part One', 'The Crossing']);
+    // A srcdoc frame resolves "#id" against the app's address: a link would load the app into the
+    // frame. A printed contents needs none, so the frame has no link at all.
+    expect(d.querySelectorAll('a')).toHaveLength(0);
+    expect(html({ contents: true })).not.toContain('href');
     expect(d.querySelector('nav')!.textContent).not.toMatch(/\d/);
   });
 

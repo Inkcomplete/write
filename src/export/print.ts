@@ -272,7 +272,8 @@ export function* printDocumentPieces(book: BookParts, opts: PrintDocumentOptions
     picture: (id, ext) => opts.pictures.get(picturePath(id, ext)) ?? null,
   };
   for (const page of book.front) yield renderPage(page, pages);
-  if (opts.contents) yield renderContents(book.contentsHeading, contentsOf(book), { ...pages, href: (id) => `#${id}` });
+  // No links: in a srcdoc frame `#id` resolves against the app's address and would load the app into the frame (T4 review I2).
+  if (opts.contents) yield renderContents(book.contentsHeading, contentsOf(book), pages);
   for (const chapter of book.chapters) yield renderChapter(chapter, ctx);
   for (const page of book.back) yield renderPage(page, pages);
   yield '</body>\n</html>\n';
