@@ -1328,6 +1328,10 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
 .share-dialog .dialog-actions .button-link.btn-primary { background: var(--primary-fill); border-color: var(--primary-fill); color: var(--on-primary); }
 .share-dialog .dialog-actions .button-link.btn-primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); color: var(--on-primary); }
 .share-dialog .dialog-actions .button-link { white-space: normal; text-align: center; }
+/* The done screen of a link: the link in a field that can be selected, its two actions, and what happened to a copy. */
+.share-dialog input[readonly] { width: 100%; min-width: 0; text-overflow: ellipsis; }
+.share-link-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.share-link-actions [role='status'] { color: var(--muted); font-size: var(--text-sm); }
 
 /* ---------- Post-it notes ---------- */
 /*

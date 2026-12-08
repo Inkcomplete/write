@@ -14,13 +14,25 @@
 // `Send it by email` offers a mail link with the title only (F30); the record (where: email) is
 // written when the file was downloaded: it says a copy was handed over, not that it was sent.
 //
-// Link choices (Google Docs, OneDrive) come from targets.ts, empty until T5 and T6 add theirs; the
-// dialog already shows such a choice, its access and the link warning before `Share` (F24).
+// Link choices (Google Docs; OneDrive comes in T6) are the targets of shareTargets.ts; the dialog
+// shows such a choice, its access and the link warning before `Share` (F24). Choosing one loads
+// its sign-in script and nothing more (F16). `Share` then, inside that click, asks the target to
+// sign in (the only moment a sign-in window may open), makes the Word copy, and hands it to the
+// target, which uploads it and makes the link. The done screen shows the link, who can open it and
+// where the copy is kept.
 //
-// Nothing here makes a request. Sharing writes only its share record (constraint 3), through the
-// store's saveShare, and asks for a sync of it.
+// A link is public, so it is never lost track of: once the target has made it (or may have: the
+// answer was lost), the record is written even if the dialog was closed meanwhile; if the record
+// cannot be written, the screen still shows the link and says it is not in the list. Closing the
+// dialog before the link is made means no link is made. Nothing about a link, a copy's name or the
+// text is logged.
+//
+// The email path makes no request. Requests on a link path are the target's own, from the click
+// on `Share`. Sharing writes only its share record (constraint 3), through the store's saveShare,
+// and asks for a sync of it.
 import { useEffect, useId, useRef, useState } from 'react';
 import Modal from './Modal';
+import ExternalLink from './ExternalLink';
 import { useProject } from './useProject';
 import { getStore } from './store';
 import { download } from './download';
@@ -32,9 +44,9 @@ import { detailsOf } from '../project/details';
 import { newId } from '../project/ids';
 import { requestSync } from '../sync/syncScheduler';
 import { canShare, emailFallbackLink, sendWithShareMenu } from '../share/emailShare';
-import { linkChoiceText, type LinkAccess, type LinkTarget, type LinkWhere } from '../share/targets';
+import { ShareError, linkChoiceText, type LinkAccess, type LinkTarget, type LinkWhere } from '../share/targets';
 import { LINK_TARGETS } from './shareTargets';
-import { timeAfter } from '../share/shareRecord';
+import { linkOf, timeAfter } from '../share/shareRecord';
 import type { ShareRecord } from '../share/types';
 
 const q = (title: string) => `“${title}”`;
@@ -51,6 +63,8 @@ export const SHARE_TEXT = {
   view: 'View',
   comment: 'Comment',
   onedriveAccess: 'Anyone with the link can view.',
+  /** Preflight N1, section F 5. */
+  commentHelp: 'Comments stay in the Google Doc. Inkcomplete does not bring them back.',
   linkWarning: 'Anyone who has the link can open this copy without signing in, and can pass the link on.',
   sceneTitles: 'Include scene titles',
   cover: EXPORT_TEXT.cover,
@@ -79,7 +93,40 @@ export const SHARE_TEXT = {
   nothing: 'There is nothing to share yet.',
   failed: 'Could not make the Word copy.',
   notListed: 'This copy could not be added to the list of what you have shared from this book.',
+  makingLink: 'Making the link…',
+  linkLabel: 'Link',
+  copyLink: 'Copy link',
+  copied: 'Copied.',
+  copyFailed: 'The link could not be copied for you. It is selected: copy it yourself.',
+  open: 'Open',
+  canView: 'Anyone who has this link can view this copy.',
+  canComment: 'Anyone who has this link can view and comment on this copy.',
+  /** F24, section F 3: said wherever a copy made with notes is shown. */
+  withNotes: 'Includes your open notes',
+  failedLink: 'Something went wrong. Try again.',
+  /** The link request was sent and its answer never came: the copy may be open to anyone with the link. */
+  unsureHeading: 'The link may have been made',
 } as const;
+
+/** The words of each link target's own screens. */
+export const LINK_TEXT: Record<LinkWhere, { uploading: string; doneHeading: string; kept: string; leftPrivate: string; unsure: string }> = {
+  gdocs: {
+    uploading: 'Uploading to your Google Drive…',
+    doneHeading: 'Shared as a Google Doc',
+    kept: 'It is kept in your Google Drive, in Inkcomplete › Shared copies.',
+    leftPrivate: 'The copy is in your Drive, not shared.',
+    unsure:
+      'The copy is in your Google Drive, but the connection was lost before Google said whether the link was made. Treat the link as working: anyone who has it may be able to open this copy.',
+  },
+  onedrive: {
+    uploading: 'Uploading to your OneDrive…',
+    doneHeading: 'Shared as a OneDrive link',
+    kept: 'It is kept in your OneDrive, in Inkcomplete’s own folder in Apps, in Shared copies.',
+    leftPrivate: 'The copy is in your OneDrive, not shared.',
+    unsure:
+      'The copy is in your OneDrive, but the connection was lost before Microsoft said whether the link was made. Treat the link as working: anyone who has it may be able to open this copy.',
+  },
+};
 
 type How = 'email' | LinkWhere;
 
@@ -107,30 +154,53 @@ type Stage =
   | { kind: 'choose' }
   | { kind: 'ready'; made: Made; sending: boolean }
   | { kind: 'done'; made: Made; listed: boolean }
-  | { kind: 'fallback'; made: Made; listed: boolean | null };
+  | { kind: 'fallback'; made: Made; listed: boolean | null }
+  /** A copy behind a link. `unsure`: the link may have been made (the answer was lost). `link` is null when it cannot be shown. */
+  | { kind: 'linked'; made: Made; where: LinkWhere; access: LinkAccess; link: string | null; unsure: boolean; listed: boolean };
+
+/** What the status line says while `Share` works. */
+type Progress = 'making' | 'upload' | 'link';
+
+/** Where a copy went, for its record: handed over on this device, or put behind a link. */
+type Placed =
+  | { where: 'email' | 'device' }
+  | {
+      where: LinkWhere;
+      id: string;
+      access: LinkAccess;
+      remoteId: string;
+      permissionId: string | null;
+      /** As it can be shown and stored, or null. */
+      link: string | null;
+      /** Whether a link was made, or may have been: the record then counts as an active link. */
+      shared: boolean;
+    };
 
 /**
- * Writes the record of a copy handed over (where: email or device). A save can fail after the copy
- * left (a storage refusal, a record changed meanwhile): the list is read again and the save tried
- * once more before the writer is told. Resolves whether the record is in the book.
+ * Writes the record of a copy: handed over (where: email or device), or behind a link. A save can
+ * fail after the copy left or the link was made (a storage refusal, a record changed meanwhile:
+ * ShareNotSavedError): the list is read again and the save tried once more before the writer is
+ * told. Resolves whether the record is in the book.
  */
-async function recordShare(projectId: string, made: Made, where: 'email' | 'device'): Promise<boolean> {
+async function recordShare(projectId: string, made: Made, placed: Placed): Promise<boolean> {
   const at = timeAfter(null, new Date());
+  const linked = 'id' in placed ? placed : null;
+  const hasLink = linked !== null && linked.shared;
   const record: ShareRecord = {
-    id: newId(),
+    id: linked?.id ?? newId(),
     what: made.what,
     title: made.title,
-    where,
-    access: null,
-    link: null,
-    remoteId: null,
-    permissionId: null,
+    where: placed.where,
+    access: hasLink ? linked.access : null,
+    link: linked?.link ?? null,
+    remoteId: linked?.remoteId ?? null,
+    permissionId: linked?.permissionId ?? null,
     fileName: made.file.name,
     options: made.options,
     sharedAt: at,
     updatedAt: at,
-    linkCreatedAt: null,
-    accessChangedAt: null,
+    linkCreatedAt: hasLink ? at : null,
+    accessChangedAt: hasLink ? at : null,
     stoppedAt: null,
     copyDeletedAt: null,
     removedAt: null,
@@ -144,13 +214,14 @@ async function recordShare(projectId: string, made: Made, where: 'email' | 'devi
     await save();
     return true;
   } catch (first) {
-    console.error(first);
+    // Only what kind of error it was: a record holds a link, and nothing of one goes into a log.
+    console.error('The share record was not saved.', first instanceof Error ? first.name : typeof first);
     try {
       if ((await store.listShares(projectId)).some((r) => r.id === record.id)) return true;
       await save();
       return true;
     } catch (second) {
-      console.error(second);
+      console.error('The share record was not saved.', second instanceof Error ? second.name : typeof second);
       return false;
     }
   }
@@ -194,7 +265,11 @@ export default function ShareDialog({
   }));
   const [stage, setStage] = useState<Stage>({ kind: 'choose' });
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<Progress>('making');
   const [problem, setProblem] = useState<string | null>(null);
+  const [copied, setCopied] = useState<'no' | 'yes' | 'failed'>('no');
+  const linkId = useId();
+  const linkField = useRef<HTMLInputElement | null>(null);
   const set = <K extends keyof Choices>(key: K, value: Choices[K]) => setChoices((c) => ({ ...c, [key]: value }));
 
   // Closing (Cancel, Escape, leaving the screen) while the copy is made: nothing is shared afterwards.
@@ -225,35 +300,108 @@ export default function ShareDialog({
   const fallBack = (made: Made) => {
     download(made.file.bytes, made.file.name, made.file.type);
     setStage({ kind: 'fallback', made, listed: null });
-    void recordShare(projectId, made, 'email').then((listed) => {
+    void recordShare(projectId, made, { where: 'email' }).then((listed) => {
       if (open.current) setStage((s) => (s.kind === 'fallback' && s.made === made ? { ...s, listed } : s));
     });
+  };
+
+  /**
+   * Hands the copy to a link target and records what came of it. A link that was made, or may have
+   * been, is recorded whether or not the dialog is still open; only the screen depends on that.
+   */
+  const shareByLink = async (target: LinkTarget, made: Made) => {
+    const id = newId();
+    const access: LinkAccess = target.where === 'gdocs' ? choices.access : 'view';
+    const show = (copy: { remoteId: string; permissionId: string | null; link: string | null }, unsure: boolean) => {
+      // Only a link the record can hold and the screen can show (https, on the target's own hosts).
+      const link = linkOf(target.where, copy.link);
+      return recordShare(projectId, made, { where: target.where, id, access, remoteId: copy.remoteId, permissionId: copy.permissionId, link, shared: unsure || copy.link !== null }).then((listed) => {
+        if (open.current) setStage({ kind: 'linked', made, where: target.where, access, link, unsure, listed });
+      });
+    };
+    try {
+      const copy = await target.create(
+        // Closed before the link is made: no link is made.
+        { shareId: id, bookId: projectId, name: made.file.name.replace(/\.docx$/i, ''), docx: made.file.bytes, access, cancelled: () => !open.current },
+        (step) => {
+          if (open.current) setProgress(step);
+        },
+      );
+      await show(copy, false);
+    } catch (err) {
+      const left = err instanceof ShareError ? err.left : undefined;
+      // Sent, and no answer: the copy may be open to anyone who has the link. It is listed as shared, so that it can be stopped.
+      if (left?.linkState === 'unknown') {
+        await show({ remoteId: left.remoteId, permissionId: null, link: left.link }, true);
+        return;
+      }
+      if (!open.current) return;
+      if (!(err instanceof ShareError)) {
+        // Only what kind of error: its text is not logged.
+        console.error('Sharing by link failed.', err instanceof Error ? err.name : typeof err);
+        setProblem(SHARE_TEXT.failedLink);
+      } else if (left && err.code !== 'not-allowed') {
+        // A private copy was left behind: say where it is.
+        setProblem(`${err.message} ${LINK_TEXT[target.where].leftPrivate}`);
+      } else {
+        setProblem(err.message);
+      }
+    }
   };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    // A link choice is made by its target (T5, T6); none is offered yet.
-    if (choices.how !== 'email') return;
+    const target = choices.how === 'email' ? null : (targets.find((t) => t.where === choices.how) ?? null);
+    if (choices.how !== 'email' && !target?.isConfigured()) return;
+    // Inside the click, before any awaited work: the only moment a sign-in window may open.
+    const signedIn = target?.signIn ? target.signIn() : Promise.resolve();
+    signedIn.catch(() => undefined);
     setBusy(true);
+    setProgress('making');
     setProblem(null);
     const author = rememberedAuthor(projectId) || (manifest ? (detailsOf(manifest).author ?? '') : '');
     const options: ShareRecord['options'] = { sceneTitles: choices.sceneTitles, notes: choices.notes, paper: choices.paper, cover: withCover && choices.cover };
     try {
-      const file = await makeWordFile(projectId, { what: chapter?.id ?? 'book', ...options, author });
+      let file: WordFile | null;
+      try {
+        file = await makeWordFile(projectId, { what: chapter?.id ?? 'book', ...options, author });
+      } catch (err) {
+        console.error(err);
+        if (open.current) setProblem(SHARE_TEXT.failed);
+        return;
+      }
       if (!open.current) return;
       if (!file) {
         setProblem(SHARE_TEXT.nothing);
         return;
       }
       const made: Made = { file, title: shareTitle, what: chapter ? { kind: 'chapter', chapterId: chapter.id } : { kind: 'book' }, options };
-      if (canShare(fileOf(file))) setStage({ kind: 'ready', made, sending: false });
+      if (target) {
+        try {
+          await signedIn;
+        } catch (err) {
+          if (open.current) setProblem(err instanceof ShareError ? err.message : SHARE_TEXT.failedLink);
+          return;
+        }
+        if (!open.current) return;
+        await shareByLink(target, made);
+      } else if (canShare(fileOf(file))) setStage({ kind: 'ready', made, sending: false });
       else fallBack(made);
-    } catch (err) {
-      console.error(err);
-      if (open.current) setProblem(SHARE_TEXT.failed);
     } finally {
       if (open.current) setBusy(false);
+    }
+  };
+
+  /** `Copy link`: the Clipboard API; where the browser refuses it, the link is selected in its field to copy by hand. */
+  const copyLink = async (link: string) => {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied('yes');
+    } catch {
+      linkField.current?.focus();
+      linkField.current?.select();
+      setCopied('failed');
     }
   };
 
@@ -267,7 +415,7 @@ export default function ShareDialog({
       else if (result === 'refused') fallBack(made);
       else {
         setStage({ kind: 'done', made, listed: true });
-        const listed = await recordShare(projectId, made, 'device');
+        const listed = await recordShare(projectId, made, { where: 'device' });
         if (open.current && !listed) setStage({ kind: 'done', made, listed });
       }
     });
@@ -293,6 +441,54 @@ export default function ShareDialog({
             {SHARE_TEXT.downloadAgain}
           </button>
           <button type="button" onClick={close}>
+            {SHARE_TEXT.done}
+          </button>
+        </div>
+      </Modal>
+    );
+  }
+
+  if (stage.kind === 'linked') {
+    const { made, link } = stage;
+    const text = LINK_TEXT[stage.where];
+    return (
+      <Modal labelledBy={titleId} onClose={close} className="dialog export-dialog share-dialog">
+        <h2 id={titleId}>{stage.unsure ? SHARE_TEXT.unsureHeading : text.doneHeading}</h2>
+        {stage.unsure && (
+          <p role="alert" className="share-warning">
+            {text.unsure}
+          </p>
+        )}
+        {link !== null && (
+          <>
+            <div className="field">
+              <label htmlFor={linkId}>{SHARE_TEXT.linkLabel}</label>
+              <input id={linkId} ref={linkField} type="text" readOnly value={link} onFocus={(e) => e.currentTarget.select()} />
+            </div>
+            <div className="share-link-actions">
+              <button ref={(el) => void (firstAction.current = el)} type="button" onClick={() => void copyLink(link)}>
+                {SHARE_TEXT.copyLink}
+              </button>
+              <ExternalLink href={link} className="button-link">
+                {SHARE_TEXT.open}
+              </ExternalLink>
+              <span role="status">{copied === 'yes' ? SHARE_TEXT.copied : copied === 'failed' ? SHARE_TEXT.copyFailed : ''}</span>
+            </div>
+          </>
+        )}
+        {!stage.unsure && <p>{stage.access === 'comment' ? SHARE_TEXT.canComment : SHARE_TEXT.canView}</p>}
+        {stage.access === 'comment' && <p className="field-help">{SHARE_TEXT.commentHelp}</p>}
+        {made.options.notes && <p>{SHARE_TEXT.withNotes}</p>}
+        <p className="field-help">{SHARE_TEXT.snapshotLink}</p>
+        <p className="field-help">{text.kept}</p>
+        {made.file.leftOut && <p className="field-help">{made.file.leftOut}</p>}
+        {!stage.listed && (
+          <p role="alert" className="error">
+            {SHARE_TEXT.notListed}
+          </p>
+        )}
+        <div className="dialog-actions">
+          <button ref={link === null ? (el) => void (firstAction.current = el) : undefined} type="button" className="btn-primary" onClick={close}>
             {SHARE_TEXT.done}
           </button>
         </div>
@@ -370,7 +566,11 @@ export default function ShareDialog({
               key={t.where}
               target={t}
               chosen={choices.how === t.where}
-              onChoose={() => set('how', t.where)}
+              onChoose={() => {
+                set('how', t.where);
+                // F16: so that the sign-in window can open inside the click on Share. Nothing else is asked for before that click.
+                t.preload?.();
+              }}
               access={choices.access}
               onAccess={(a) => set('access', a)}
               accessId={accessId}
@@ -421,7 +621,7 @@ export default function ShareDialog({
           {link ? SHARE_TEXT.snapshotLink : SHARE_TEXT.snapshotEmail}
         </p>
         <p role="status" className="field-help">
-          {busy ? SHARE_TEXT.making : ''}
+          {!busy ? '' : progress === 'making' || !link ? SHARE_TEXT.making : progress === 'upload' ? LINK_TEXT[link].uploading : SHARE_TEXT.makingLink}
         </p>
         {problem && (
           <p role="alert" className="error">
@@ -458,6 +658,7 @@ function LinkChoice({
   accessId: string;
 }) {
   const helpId = useId();
+  const commentHelpId = useId();
   const text = linkChoiceText[target.where];
   const configured = target.isConfigured();
   return (
@@ -476,10 +677,13 @@ function LinkChoice({
           <legend id={accessId}>{SHARE_TEXT.access}</legend>
           {(['view', 'comment'] as const).map((a) => (
             <label key={a}>
-              <input type="radio" name="share-access" checked={access === a} onChange={() => onAccess(a)} />
+              <input type="radio" name="share-access" checked={access === a} aria-describedby={a === 'comment' ? commentHelpId : undefined} onChange={() => onAccess(a)} />
               {SHARE_TEXT[a]}
             </label>
           ))}
+          <p id={commentHelpId} className="field-help">
+            {SHARE_TEXT.commentHelp}
+          </p>
         </fieldset>
       )}
       {chosen && target.where === 'onedrive' && <p className="field-help">{SHARE_TEXT.onedriveAccess}</p>}
