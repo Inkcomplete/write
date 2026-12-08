@@ -1,8 +1,10 @@
-// The small icons of the foot links in the Write left column (Find and replace, Export, Trash),
-// drawn like the one `Import a manuscript` has from the stylesheet (.file-button::before): a
-// 16-unit grid shown at 14 px, solid shapes in the text's colour, no stroke. Decoration only: the
-// link's words carry the meaning, so each is hidden from screen readers.
+// The small icons of the foot links in the Write left column (Book details, Find and replace,
+// Export, Trash), drawn like the one `Import a manuscript` has from the stylesheet
+// (.file-button::before): a 16-unit grid shown at 14 px, solid shapes in the text's colour, no
+// stroke. Decoration only: the link's words carry the meaning, so each is hidden from screen readers.
 const SHAPES = {
+  // A page with a turned-down corner and three lines of writing cut out of it.
+  details: 'M3 1h6.5L13 4.5V15H3z M5 6.25h6v1.5H5z M5 9h6v1.5H5z M5 11.75h4v1.5H5z',
   // A lens and its handle.
   find: 'M6.75 1.5a5.25 5.25 0 1 0 0 10.5 5.25 5.25 0 0 0 0-10.5zm0 2.5a2.75 2.75 0 1 1 0 5.5 2.75 2.75 0 0 1 0-5.5z M10.2 11.95l1.75-1.75 3.05 3.05-1.75 1.75z',
   // Import's mirror: its arrow points up from the tray, this one down into it.
