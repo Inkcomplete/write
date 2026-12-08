@@ -441,7 +441,8 @@ export default function ShareDialog({
       try {
         file = await makeWordFile(projectId, { what: chapter?.id ?? 'book', ...options, author });
       } catch (err) {
-        console.error(err);
+        // Only what kind of error: its text could quote the book (final review M7).
+        console.error('The Word copy could not be made.', err instanceof Error ? err.name : typeof err);
         if (open.current) setProblem(SHARE_TEXT.failed);
         return;
       }

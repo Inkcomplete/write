@@ -22,6 +22,19 @@ import { GoogleAuthRequiredError } from '../storage/googleAuth';
 import { explainError } from '../storage/providers';
 
 vi.mock('../sync/syncScheduler', async (original) => ({ ...(await original<typeof import('../sync/syncScheduler')>()), requestSync: vi.fn() }));
+/** The Word copy last asked for, as made by the real builder: a test can wait for it to be done (final review M6). */
+const wordFiles = vi.hoisted(() => ({ last: null as Promise<unknown> | null }));
+vi.mock('./wordFile', async (original) => {
+  const real = await original<typeof import('./wordFile')>();
+  return {
+    ...real,
+    makeWordFile: (...args: Parameters<typeof real.makeWordFile>) => {
+      const made = real.makeWordFile(...args);
+      wordFiles.last = made;
+      return made;
+    },
+  };
+});
 
 let store: ProjectStore;
 let pid: string;
@@ -398,13 +411,20 @@ describe('By email, where the browser cannot share a Word file (the fallback, D1
   it('a failure to make the copy says so; nothing is downloaded or recorded', async () => {
     const { a } = await salt();
     const read = store.readScene.bind(store);
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.spyOn(store, 'readScene').mockImplementation((p, id) => (id === a ? Promise.reject(new Error('IndexedDB broke')) : read(p, id)));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // An error whose words could hold the writer's text: only its kind is logged (final review M7).
+    const broke = new Error('IndexedDB broke on “It was a dark night”');
+    vi.spyOn(store, 'readScene').mockImplementation((p, id) => (id === a ? Promise.reject(broke) : read(p, id)));
     const { user, dialog } = await openFromChapter();
     await user.click(within(dialog).getByRole('button', { name: 'Share' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Could not make the Word copy.');
     expect(downloads).toHaveLength(0);
     expect(await shares()).toEqual([]);
+    expect(logged).toHaveBeenCalled();
+    for (const args of logged.mock.calls) {
+      expect(args).not.toContain(broke);
+      expect(args.map(String).join(' ')).not.toContain('dark night');
+    }
   });
 
   it('Cancel while the copy is being made: nothing is downloaded or recorded afterwards', async () => {
@@ -417,11 +437,17 @@ describe('By email, where the browser cannot share a Word file (the fallback, D1
       await held;
       return load(p);
     });
+    wordFiles.last = null;
     await user.click(within(dialog).getByRole('button', { name: 'Share' }));
     expect(within(dialog).getByRole('status')).toHaveTextContent('Making the Word copy…');
+    await expect.poll(() => wordFiles.last !== null).toBe(true);
+    const making = wordFiles.last!;
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
     release();
-    await new Promise((r) => setTimeout(r, 50));
+    // The copy is made after all (a positive signal that the work reached its end), and then dropped:
+    // the dialog's own wait on it was registered first, so it has run by the time this one resumes.
+    expect(await making).toMatchObject({ name: 'The Salt Road - The Crossing.docx' });
     expect(downloads).toHaveLength(0);
     expect(await shares()).toEqual([]);
   });
