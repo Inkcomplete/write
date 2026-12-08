@@ -52,6 +52,7 @@ import {
   trashPath,
   trashPathFor,
   trashPaths,
+  BIBLE_FOLDER,
   TRASH_FOLDER,
   manuscriptPath,
   PICTURE_FOLDER,
@@ -1088,7 +1089,7 @@ export class ProjectStore {
   async bibleWordCount(projectId: string): Promise<number> {
     const rows = await this.db.files
       .where('[projectId+path]')
-      .between([projectId, 'bible/'], [projectId, 'bible/\uffff'])
+      .between([projectId, `${BIBLE_FOLDER}/`], [projectId, `${BIBLE_FOLDER}/\uffff`])
       .toArray();
     return rows.reduce((sum, r) => sum + (parsePath(r.path)?.area === 'bible' ? countWords(parseBibleFile(r.text).body) : 0), 0);
   }

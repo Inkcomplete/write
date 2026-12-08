@@ -27,6 +27,8 @@ export const BOOK_FOLDERS: readonly BookArea[] = ['manuscript', 'bible', 'trash'
 
 /** The trash folder: trash/<id>.<ext> for text, trash/<id>.<jpg|png> for pictures. */
 export const TRASH_FOLDER: BookArea = 'trash';
+/** The folder of the story bible's entries. */
+export const BIBLE_FOLDER: BookArea = 'bible';
 
 /** The folder of note event files (step 5b): notes/<id>.md, written once, never changed by the app. */
 export const NOTE_FOLDER = 'notes';
