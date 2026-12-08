@@ -47,6 +47,7 @@ The last planned piece of Inkcomplete: a small hidden game opened from the Plotr
 - **D18. The apostrophe in `Time in here is added to today’s promise.`** is the typographic one (’), as the app's newer strings have it (`Claude’s notes`, `This copy’s link …`). The brief wrote a straight one. Cost: an e2e or doc search for the straight form finds nothing; one character.
 - **D19. The board's size** is `clamp(14px, min((100vw − 190px) / 8, (100dvh − 330px) / 14), 28px)` a square, so the whole board shows at once on a 360 × 740 phone and on a laptop. Cost: on a very short window (under about 530 px high) the squares are 14 px and the dialog scrolls up and down (never sideways).
 - **D20. README, FEATURES and the manual name it**, as the brief asks, so it is less hidden than an easter egg usually is. Cost: the owner may prefer it unnamed in README.
+- **D21. The same sentence twice in a row is said again:** a second `Tied up 1 plot line. 100 words.` gets a trailing no-break space, so the live region's text changes. Cost: none heard; verified only in code (manual-checks section 18, item 4).
 
 ## On-screen strings
 
