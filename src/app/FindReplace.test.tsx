@@ -25,6 +25,13 @@ vi.mock('./replaceInBook', async (importOriginal) => {
   };
 });
 
+const rowRenders = vi.hoisted(() => ({ n: 0 }));
+vi.mock('./router', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./router')>();
+  // Each found item's row calls findAtHref when it renders: a count of row renders.
+  return { ...real, findAtHref: (...args: Parameters<typeof real.findAtHref>) => (rowRenders.n++, real.findAtHref(...args)) };
+});
+
 let store: ProjectStore;
 let pid: string;
 let low: string;
@@ -164,6 +171,20 @@ describe('the Find and replace page', () => {
     expect(region().queryByText(/unsettled conflict were? left alone/)).toBeNull();
     expect(await body(low)).toBe('Nell waited. Then Nell slept.');
     expect(await body(high)).toBe('The tide rose for *Mara*.');
+  });
+
+  it('typing in Replace with or Find re-renders no found row (M1)', async () => {
+    const user = await openFind();
+    await find(user, 'mara');
+    const before = rowRenders.n;
+    expect(before).toBeGreaterThan(0);
+    await user.type(region().getByRole('textbox', { name: 'Replace with' }), 'Nell');
+    expect(rowRenders.n).toBe(before);
+    // The first key in Find makes the rows wait for a new Find (one render each); the next keys render nothing.
+    await user.type(region().getByRole('textbox', { name: 'Find' }), 'x');
+    const stale = rowRenders.n;
+    await user.type(region().getByRole('textbox', { name: 'Find' }), 'yz');
+    expect(rowRenders.n).toBe(stale);
   });
 
   it('says “with nothing” for an empty replacement, and Cancel changes nothing', async () => {

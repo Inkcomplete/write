@@ -3,7 +3,7 @@
 // (./replaceInBook.ts): the counts shown are the find's, the replace takes exactly what the find
 // listed, and after a replace or an undo the page finds again, as revisions have moved on. Not
 // offered in a screenplay.
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { memo, useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import ConfirmModal from './ConfirmModal';
 import { getStore } from './store';
 import { useLive } from './useLive';
@@ -181,6 +181,11 @@ export default function FindReplace({ projectId, from }: { projectId: string; fr
     await after(lines, undoable && outcome.status === 'done' ? outcome.result.batchId : null, found);
   };
 
+  // One callback for every row, the same across renders, so that typing in the form re-renders no row (M1).
+  const replaceNow = useRef(replace);
+  replaceNow.current = replace;
+  const replaceIn = useCallback((scene: FoundScene, which: 'all' | number[]) => void replaceNow.current([{ itemId: scene.itemId, localRev: scene.localRev, which }]), []);
+
   const undo = async (batchId: string) => {
     if (busy) return;
     setBusy(true);
@@ -287,7 +292,7 @@ export default function FindReplace({ projectId, from }: { projectId: string; fr
           )}
           {stale && result.matches > 0 && <p className="find-stale">{FIND_AGAIN}</p>}
           {result.scenes.map((s) => (
-            <FoundItem key={s.itemId} projectId={projectId} scene={s} disabled={!canAct} onReplace={(which) => void replace([{ itemId: s.itemId, localRev: s.localRev, which }])} />
+            <FoundItem key={s.itemId} projectId={projectId} scene={s} disabled={!canAct} onReplace={replaceIn} />
           ))}
         </div>
       )}
@@ -342,7 +347,8 @@ export default function FindReplace({ projectId, from }: { projectId: string; fr
   );
 }
 
-function FoundItem({
+/** One found item and its matches; memoised, as a find can list thousands of rows (M1). */
+const FoundItem = memo(function FoundItem({
   projectId,
   scene,
   disabled,
@@ -351,7 +357,7 @@ function FoundItem({
   projectId: string;
   scene: FoundScene;
   disabled: boolean;
-  onReplace(which: 'all' | number[]): void;
+  onReplace(scene: FoundScene, which: 'all' | number[]): void;
 }) {
   const headingId = useId();
   const name = nameOf(scene);
@@ -371,7 +377,7 @@ function FoundItem({
               Open
             </a>
           )}
-          <button type="button" disabled={disabled || scene.conflict} aria-label={`Replace in ${name}`} onClick={() => onReplace('all')}>
+          <button type="button" disabled={disabled || scene.conflict} aria-label={`Replace in ${name}`} onClick={() => onReplace(scene, 'all')}>
             Replace in this scene
           </button>
         </span>
@@ -390,7 +396,7 @@ function FoundItem({
                 <a href={findAtHref(projectId, scene, m)} aria-label={`Open match ${i + 1} in ${name}`}>
                   Open
                 </a>
-                <button type="button" disabled={disabled || scene.conflict} aria-label={`Replace match ${i + 1} in ${name}`} onClick={() => onReplace([i])}>
+                <button type="button" disabled={disabled || scene.conflict} aria-label={`Replace match ${i + 1} in ${name}`} onClick={() => onReplace(scene, [i])}>
                   Replace
                 </button>
               </span>
@@ -400,7 +406,7 @@ function FoundItem({
       )}
     </section>
   );
-}
+});
 
 /** `Find and replace` in the left column of a novel (F10, F9): it carries the open item along, for `This scene`. */
 export function FindLink({ projectId, itemId }: { projectId: string; itemId: string | null }) {
