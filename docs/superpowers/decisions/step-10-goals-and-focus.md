@@ -128,13 +128,14 @@ Everything else on screen is pre-flight section F, verbatim. These were **invent
 The Wordict page:
 
 - `Nothing has been written for <n> days.` — under `At this pace: never.`, when the mean over the window is exactly 0 (ruling of 8 December; `<n>` is the number of days averaged, 30 once counting is a month old).
-- `At this pace: never. The last <n> days add up to nothing.` — ruled for the fix wave for a window whose words were written and cut back to a net 0; not built yet.
+- `The last <n> days add up to nothing.` — under `At this pace: never.`, when the mean is exactly 0 but words were put in on those days and cut back again (ruling of 8 December, built in the fix wave). `Nothing has been written for <n> days.` is then said only when no word was put in on any device on those days.
 - `<date>: promised <what>, wrote nothing on this device. Excuse: “<text>”.` — a skipped day that has an excuse (section F gives no case for both).
+- `<date>: promised <what>, wrote nothing after promising.` — a promise made by hand and never typed for (fix wave, final review Minor 8): the writer may have written that morning before promising, so `wrote nothing on this device` would be untrue. A day of the standing promise keeps section F's `wrote nothing on this device`: its promise began with the day.
 - The excuse dialog: title `Add an excuse` or `Change the excuse` (the buttons' own words), the day's log sentence as its text, buttons `Save` and `Cancel`.
 - `—` as the figure where section F gives only a line: `Days since last sentence` with nothing counted; `Lore-to-story ratio` with no Sideworld words, or with no words in the book (then with the line `<lore> words in Sideworld, 0 in the book.`); `Projected finish date` with no target; `Procrastinote time` with nothing timed; `Word debt` with no daily goal. `…` while Sideworld's words and the time are being read.
 - `Declare bankruptcy` that cannot save says the goals dialog's `Could not save the goals. Try again.`
 - The ratio is shown to one decimal at most (`3.7 : 1`, `1 : 4`); time always with both parts (`0 h 40 min`).
-- A day that got away shows what was done as the chip's own words: `8 December 2026: 0 minutes and 1 word of 2 h 30 min and 500 words. Excuse: “The cat”.` (less than a minute of typing reads `0 minutes`).
+- A day that got away shows what was done as the chip's own words. Of a promise of both a time and words, a part of which nothing whole was done is left out when the other has something (ruling for the fix wave): `8 December 2026: 1 word of 2 h 30 min and 500 words. Excuse: “The cat”.`, not `0 minutes and 1 word of …`. With nothing whole of either it still reads `0 minutes and 0 words of …`, and a promise of time alone `0 minutes of 25 minutes`.
 
 Focus mode:
 

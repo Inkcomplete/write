@@ -234,7 +234,7 @@ describe('The promise, on the page', () => {
       .map((li) => li.querySelector('p')!.textContent);
     expect(days).toEqual([
       expect.stringMatching(/^\d+ \w+ \d{4}: 12 minutes of 30 minutes\. Excuse: “The cat”\.$/),
-      expect.stringMatching(/^\d+ \w+ \d{4}: 5 minutes and 0 words of 30 minutes and 500 words\. Excuse: “The cat”\.$/),
+      expect.stringMatching(/^\d+ \w+ \d{4}: 5 minutes of 30 minutes and 500 words\. Excuse: “The cat”\.$/),
       expect.stringMatching(/^\d+ \w+ \d{4}: 0 words of 500 words\. No excuse given\.$/),
       expect.stringMatching(/^\d+ \w+ \d{4}: promised 1 hour, wrote nothing on this device\.$/),
     ]);
@@ -326,7 +326,28 @@ describe('The promise, on the page', () => {
   });
 
   it('a skipped day with an excuse keeps both facts', () => {
-    const row = { ...makePromise(pid, '2026-12-01', null, 300, 0), state: 'skipped' as const, excuse: 'Research' };
+    const row = { ...makePromise(pid, '2026-12-01', null, 300, 0, true), state: 'skipped' as const, excuse: 'Research' };
     expect(gotAwaySentence(row)).toBe('1 December 2026: promised 300 words, wrote nothing on this device. Excuse: “Research”.');
+  });
+
+  it('a promise made by hand and never typed for says only that: the writer may have written before promising', () => {
+    const row = { ...makePromise(pid, '2026-12-01', 25, null, 0), state: 'skipped' as const };
+    expect(gotAwaySentence(row)).toBe('1 December 2026: promised 25 minutes, wrote nothing after promising.');
+    expect(gotAwaySentence({ ...row, excuse: 'The cat' })).toBe('1 December 2026: promised 25 minutes, wrote nothing after promising. Excuse: “The cat”.');
+  });
+
+  it('a part of which nothing was done is left out when the other part has something (T8)', () => {
+    const both = { ...makePromise(pid, '2026-12-01', 25, 500, 0), state: 'broken' as const };
+    // Under a minute of typing and one word: not “0 minutes and 1 word”.
+    expect(gotAwaySentence({ ...both, typedMs: 20_000, wordsDone: 1 })).toBe('1 December 2026: 1 word of 25 minutes and 500 words. No excuse given.');
+    expect(gotAwaySentence({ ...both, typedMs: 5 * 60_000, wordsDone: 0 })).toBe('1 December 2026: 5 minutes of 25 minutes and 500 words. No excuse given.');
+    expect(gotAwaySentence({ ...both, typedMs: 5 * 60_000, wordsDone: -3 })).toBe('1 December 2026: 5 minutes of 25 minutes and 500 words. No excuse given.');
+    expect(gotAwaySentence({ ...both, typedMs: 5 * 60_000, wordsDone: 40 })).toBe('1 December 2026: 5 minutes and 40 words of 25 minutes and 500 words. No excuse given.');
+    // Nothing whole of either: both are said, as before.
+    expect(gotAwaySentence({ ...both, typedMs: 20_000, wordsDone: 0 })).toBe('1 December 2026: 0 minutes and 0 words of 25 minutes and 500 words. No excuse given.');
+    // One part promised: it is said even at nothing.
+    expect(gotAwaySentence({ ...makePromise(pid, '2026-12-01', 25, null, 0), state: 'broken' as const, typedMs: 20_000 })).toBe(
+      '1 December 2026: 0 minutes of 25 minutes. No excuse given.',
+    );
   });
 });

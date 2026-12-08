@@ -22,9 +22,17 @@ export const PROMISE_TEXT = {
   failed: 'Could not save the promise on this device.',
 } as const;
 
-/** What was done of a promise, in its own terms: `12 minutes`, `340 words`, or both. */
+/**
+ * What was done of a promise, in its own terms: `12 minutes`, `340 words`, or both. Of a promise of
+ * both, a part of which nothing whole was done is left out when the other has something: `1 word`,
+ * not `0 minutes and 1 word` (T8).
+ */
 function doneOf(row: PromiseRow): string {
-  return describePromise(row.minutes !== null ? Math.floor(row.typedMs / 60_000) : null, row.words !== null ? Math.max(0, row.wordsDone) : null);
+  const minutes = row.minutes !== null ? Math.floor(row.typedMs / 60_000) : null;
+  const words = row.words !== null ? Math.max(0, row.wordsDone) : null;
+  if (minutes === 0 && words) return describePromise(null, words);
+  if (words === 0 && minutes) return describePromise(minutes, null);
+  return describePromise(minutes, words);
 }
 
 /** A day that got away, as the log says it (section F). */
@@ -32,7 +40,9 @@ export function gotAwaySentence(row: PromiseRow): string {
   const what = describePromise(row.minutes, row.words);
   const date = formatDay(row.day);
   const excuse = row.excuse === null ? null : `Excuse: “${row.excuse}”.`;
-  if (row.state === 'skipped') return `${date}: promised ${what}, wrote nothing on this device.${excuse ? ` ${excuse}` : ''}`;
+  // A day of the standing promise began with it, so nothing typed for it is nothing written here that
+  // day. A promise made by hand may follow a morning's writing: it says only what it knows.
+  if (row.state === 'skipped') return `${date}: promised ${what}, wrote nothing ${row.standing ? 'on this device' : 'after promising'}.${excuse ? ` ${excuse}` : ''}`;
   return `${date}: ${doneOf(row)} of ${what}. ${excuse ?? 'No excuse given.'}`;
 }
 
