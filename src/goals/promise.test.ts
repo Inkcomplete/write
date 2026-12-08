@@ -456,6 +456,12 @@ describe('shown: the chip’s sentence (section F)', () => {
     expect(shown(r.row, r.clock, T0 + 60 * MIN)).toBe('Promise kept. You may now procrastinate with a clear conscience.');
   });
 
+  it('overtime shows from its first whole second, never as 00:00:00 (T7)', () => {
+    const r = typeAt(make(1, null), [[0, 0], [60 * S, 0]]);
+    expect(shown(r.row, r.clock, T0 + 60 * S + 400)).toBe('Promise kept. You may now procrastinate with a clear conscience.');
+    expect(shown(r.row, r.clock, T0 + 61 * S)).toBe('Unpaid overtime: 00:00:01');
+  });
+
   it('stopped early, with and without an excuse; nothing for a day that got away', () => {
     expect(shown(stopEarly(make(5, null), 'The cat', T0), STOPPED, T0)).toBe('Stopped early. On file: “The cat”.');
     expect(shown(stopEarly(make(5, null), null, T0), STOPPED, T0)).toBe('Stopped early. No excuse given.');

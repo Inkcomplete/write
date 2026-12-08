@@ -194,7 +194,8 @@ export const KEPT_SENTENCE = 'Promise kept. You may now procrastinate with a cle
 export function shown(row: PromiseRow, clock: Clock, now: number): string {
   const s = settle(row, clock, now).row;
   const running = isRunning(clock.lastInputAt, now);
-  if (s.state === 'kept') return running && s.overtimeMs > 0 ? `Unpaid overtime: ${formatOvertime(s.overtimeMs)}` : KEPT_SENTENCE;
+  // Overtime from its first whole second: never `00:00:00` over the kept sentence.
+  if (s.state === 'kept') return running && s.overtimeMs >= 1000 ? `Unpaid overtime: ${formatOvertime(s.overtimeMs)}` : KEPT_SENTENCE;
   if (s.state === 'broken') {
     if (s.endedAt === null) return '';
     return s.excuse === null ? 'Stopped early. No excuse given.' : `Stopped early. On file: “${s.excuse}”.`;
