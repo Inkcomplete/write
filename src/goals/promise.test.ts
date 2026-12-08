@@ -6,6 +6,7 @@ import type { PromiseRow } from './wordictDb';
 import {
   EXCUSES,
   IDLE_MS,
+  KEPT_HOLD_MS,
   STOPPED,
   addOwed,
   currentRow,
@@ -456,10 +457,38 @@ describe('shown: the chip’s sentence (section F)', () => {
     expect(shown(r.row, r.clock, T0 + 60 * MIN)).toBe('Promise kept. You may now procrastinate with a clear conscience.');
   });
 
-  it('overtime shows from its first whole second, never as 00:00:00 (T7)', () => {
-    const r = typeAt(make(1, null), [[0, 0], [60 * S, 0]]);
-    expect(shown(r.row, r.clock, T0 + 60 * S + 400)).toBe('Promise kept. You may now procrastinate with a clear conscience.');
-    expect(shown(r.row, r.clock, T0 + 61 * S)).toBe('Unpaid overtime: 00:00:01');
+  it('the kept sentence stays for ten seconds while the writer types on; overtime still counts from the line', () => {
+    // Kept at T0 + 60 s; a key a second after it.
+    let r = typeAt(make(1, null), [[0, 0], [60 * S, 0]]);
+    const KEPT = 'Promise kept. You may now procrastinate with a clear conscience.';
+    for (let i = 1; i <= 12; i++) {
+      r = typeAt(r.row, [[60 * S + i * S, 0]], r.clock);
+      expect(r.row.overtimeMs).toBe(i * S);
+      expect(shown(r.row, r.clock, T0 + 60 * S + i * S)).toBe(i < 10 ? KEPT : `Unpaid overtime: 00:00:${i}`);
+    }
+    // The hold is counted from the moment it was kept, not from the last key.
+    expect(shown(r.row, r.clock, T0 + 60 * S + KEPT_HOLD_MS - 1)).toBe(KEPT);
+    expect(KEPT_HOLD_MS).toBe(10 * S);
+  });
+
+  it('kept by its words: the hold runs from the edit that brought them', () => {
+    let r = typeAt(make(null, 3), [[0, 3]]);
+    expect(r.row.state).toBe('kept');
+    r = typeAt(r.row, [[5 * S, 1], [9 * S, 1]], r.clock);
+    expect(shown(r.row, r.clock, T0 + 9 * S)).toBe('Promise kept. You may now procrastinate with a clear conscience.');
+    r = typeAt(r.row, [[10 * S, 1]], r.clock);
+    expect(shown(r.row, r.clock, T0 + 10 * S)).toBe('Unpaid overtime: 00:00:10');
+  });
+
+  it('a pause, then typing again long after: overtime shows at once; a clock set back before the promise was kept holds nothing', () => {
+    const kept = typeAt(make(1, null), [[0, 0], [60 * S, 0]]);
+    // The minute after the last key was credited as overtime; the writer comes back a quarter of an hour later.
+    let r = typeAt(kept.row, [[900 * S, 0]], kept.clock);
+    expect(r.row.overtimeMs).toBe(60 * S);
+    expect(shown(r.row, r.clock, T0 + 900 * S)).toBe('Unpaid overtime: 00:01:00');
+    // The device's clock set to before the moment it was kept: the ten seconds are not waited out again.
+    r = typeAt(r.row, [[30 * S, 0], [32 * S, 0]], r.clock);
+    expect(shown(r.row, r.clock, T0 + 32 * S)).toBe('Unpaid overtime: 00:01:02');
   });
 
   it('stopped early, with and without an excuse; nothing for a day that got away', () => {

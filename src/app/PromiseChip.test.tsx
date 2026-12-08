@@ -221,20 +221,24 @@ describe('the clock on the chip', () => {
     expect(current()!.state).toBe('kept');
     expect(chipText()).toBe('Promise: Promise kept. You may now procrastinate with a clear conscience.');
     expect(said()).toBe('Promise kept. You may now procrastinate with a clear conscience.');
-    // Typing on in the same stretch: overtime shows, and is not said on top of the kept sentence.
-    await typeFor(5);
-    expect(chipText()).toBe('Promise: Unpaid overtime: 00:00:05');
+    // Typing on in the same stretch: the kept sentence stays for ten seconds, so it can be read…
+    await typeFor(9);
+    expect(chipText()).toBe('Promise: Promise kept. You may now procrastinate with a clear conscience.');
+    expect(chip().querySelector('svg')).toHaveAttribute('data-icon', 'kept');
+    // …then overtime shows, counted from the line, and is not said on top of the kept sentence.
+    await typeFor(1);
+    expect(chipText()).toBe('Promise: Unpaid overtime: 00:00:10');
     expect(said()).toBe('Promise kept. You may now procrastinate with a clear conscience.');
     // A pause: back to the kept sentence, not said again.
     await pass(70 * S);
     expect(chipText()).toBe('Promise: Promise kept. You may now procrastinate with a clear conscience.');
     // Back to typing after the pause: overtime begins, said once.
     await typeFor(2);
-    expect(chipText()).toBe('Promise: Unpaid overtime: 00:01:06');
-    expect(said()).toBe('Unpaid overtime: 00:01:05');
+    expect(chipText()).toBe('Promise: Unpaid overtime: 00:01:11');
+    expect(said()).toBe('Unpaid overtime: 00:01:10');
     await pass(70 * S);
     await typeFor(2);
-    expect(said()).toBe('Unpaid overtime: 00:01:05');
+    expect(said()).toBe('Unpaid overtime: 00:01:10');
   });
 
   it('kept by the pause itself, with nothing else happening: the sentence, said once; no dialog, no focus change', async () => {
@@ -252,10 +256,10 @@ describe('the clock on the chip', () => {
   it('a chip that opens on a promise already kept says nothing', async () => {
     await mount();
     await promise('1');
-    await typeFor(62);
+    await typeFor(72);
     cleanup();
     render(<PromiseChip projectId={pid} onDone={onDone} />);
-    expect(chipText()).toBe('Promise: Unpaid overtime: 00:00:01');
+    expect(chipText()).toBe('Promise: Unpaid overtime: 00:00:11');
     expect(said()).toBe('');
   });
 

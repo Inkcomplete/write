@@ -185,6 +185,15 @@ export function describePromise(minutes: number | null, words: number | null): s
 }
 
 export const KEPT_SENTENCE = 'Promise kept. You may now procrastinate with a clear conscience.';
+/** The kept sentence stays on the chip this long after the promise is kept, also while the writer types on. */
+export const KEPT_HOLD_MS = 10_000;
+
+/** Kept within the last ten seconds at `now` (and not after `now`: a clock set back holds nothing). */
+function keptJustNow(row: PromiseRow, now: number): boolean {
+  if (row.state !== 'kept' || row.endedAt === null) return false;
+  const since = now - Date.parse(row.endedAt);
+  return since >= 0 && since < KEPT_HOLD_MS;
+}
 
 /**
  * The chip's sentence at `now` (section F), from the row as it would stand then: the countdown
@@ -194,8 +203,10 @@ export const KEPT_SENTENCE = 'Promise kept. You may now procrastinate with a cle
 export function shown(row: PromiseRow, clock: Clock, now: number): string {
   const s = settle(row, clock, now).row;
   const running = isRunning(clock.lastInputAt, now);
-  // Overtime from its first whole second: never `00:00:00` over the kept sentence.
-  if (s.state === 'kept') return running && s.overtimeMs >= 1000 ? `Unpaid overtime: ${formatOvertime(s.overtimeMs)}` : KEPT_SENTENCE;
+  // Overtime from its first whole second: never `00:00:00` over the kept sentence. And not for the
+  // first ten seconds after the promise was kept: the writer who types on gets to read the sentence.
+  // Overtime is counted from the line all the same; only what is shown is held.
+  if (s.state === 'kept') return running && s.overtimeMs >= 1000 && !keptJustNow(s, now) ? `Unpaid overtime: ${formatOvertime(s.overtimeMs)}` : KEPT_SENTENCE;
   if (s.state === 'broken') {
     if (s.endedAt === null) return '';
     return s.excuse === null ? 'Stopped early. No excuse given.' : `Stopped early. On file: “${s.excuse}”.`;
