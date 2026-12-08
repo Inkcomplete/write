@@ -792,4 +792,16 @@ describe('review round 1 (T4 review C1, I1, M1, M2)', () => {
     expect((await sync(A)).pictureFailures).toEqual([{ path: tp(p.id), reason: 'not-a-picture' }]);
     expect(remote()).toEqual([ip(p.id), tp(p.id)]);
   });
+
+  it('M2: the trash copy was replaced by hand with a file too large to be a picture: the restored picture is pushed all the same (T4 re-review)', async () => {
+    const { A, id, sync, remote, files, trashedEverywhere } = await devices();
+    const p = await trashedEverywhere();
+    const big = new Uint8Array(4_000_001).fill(7);
+    big.set([0xff, 0xd8, 0xff, 0xe0]);
+    // By hand: the app's own writes refuse a file this large.
+    files().set(tp(p.id), { text: '', bytes: big, revision: crypto.randomUUID(), modified: new Date().toISOString() });
+    await A.store.restoreFromTrash(id, tp(p.id));
+    expect((await sync(A)).pictureFailures).toEqual([{ path: tp(p.id), reason: 'too-large' }]);
+    expect(remote()).toEqual([ip(p.id), tp(p.id)]);
+  });
 });
