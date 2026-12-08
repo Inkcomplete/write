@@ -22,6 +22,7 @@
 import { parsePath, safeFolderName } from './gdriveProvider';
 import { SYNCED_FOLDERS, bookExt, syncedFileKind } from '../project/paths';
 import type { MicrosoftAuth } from './microsoftAuth';
+import { isCopiesFolderName } from '../share/copiesFolder';
 import type { ProviderId } from '../store/projectStore';
 import {
   AppDataUnavailableError,
@@ -226,11 +227,21 @@ export class OneDriveProvider implements StorageProvider {
     return this.auth.hasToken?.() ?? false;
   }
 
-  /** Every folder in the app folder is a book (the app folder is Inkcomplete's alone). */
+  /**
+   * Every folder in the app folder is a book (the app folder is Inkcomplete's alone), but for the
+   * folder sharing keeps its Word copies in (step 11, F21): a folder named as that one is
+   * ("Shared copies", "Shared copies (2)", …) that holds no project.json is not a book. A book of
+   * such a name holds one and is listed; only folders so named cost a request more.
+   */
   async listProjects(): Promise<ProjectRef[]> {
     return this.retrying(async () => {
       const items = (await this.inAppFolder((root) => this.children(`${root}/children`), (r) => r === null)) ?? [];
-      return items.filter((i) => i.folder).map((i) => ({ id: i.id, title: i.name }));
+      const books: ProjectRef[] = [];
+      for (const folder of items.filter((i) => i.folder)) {
+        if (isCopiesFolderName(folder.name) && !(await this.item(`${itemUrl(folder.id)}:/project.json`))) continue;
+        books.push({ id: folder.id, title: folder.name });
+      }
+      return books;
     });
   }
 

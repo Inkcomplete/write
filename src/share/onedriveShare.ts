@@ -28,6 +28,7 @@
 //   exception is a copy that was handed over: the app made no link for it and cannot be relied on
 //   to see one the writer made in OneDrive; deleting the copy ends any such link.
 import { isAppId } from '../project/ids';
+import { MAX_COPIES_FOLDER_NAMES, copiesFolderName, isCopiesFolderName } from './copiesFolder';
 import { AuthRequiredError, OfflineError } from '../storage/types';
 import { OFFLINE_TEXT, ShareHttpError, createShareHttp, type ShareRequest } from './http';
 import { linkOf } from './shareRecord';
@@ -39,11 +40,6 @@ const GRAPH = `https://${HOST}/v1.0`;
 const DRIVE = `${GRAPH}/me/drive`;
 const WORD_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const JSON_TYPE = 'application/json';
-const COPIES_NAME = 'Shared copies';
-/** "Shared copies" or "Shared copies (n)": the names the copies folder can have (F21). */
-const COPIES_RE = /^Shared copies(?: \((?:[2-9]|1\d|20)\))?$/;
-/** How many names are tried for the copies folder: one more than the books that can be called "Shared copies". */
-const MAX_FOLDER_NAMES = 20;
 /** What marks a folder of that name as a book, not the copies folder. */
 const BOOK_FILE = 'project.json';
 /** One request up to this many bytes, an upload session above (F18). */
@@ -208,8 +204,8 @@ export function onedriveShareTarget(auth: OneDriveShareAuth, options: OneDriveSh
    */
   async function ensureCopiesFolder(): Promise<string> {
     const root = await appFolder();
-    for (let n = 1; n <= MAX_FOLDER_NAMES; n++) {
-      const name = n === 1 ? COPIES_NAME : `${COPIES_NAME} (${n})`;
+    for (let n = 1; n <= MAX_COPIES_FOLDER_NAMES; n++) {
+      const name = copiesFolderName(n);
       const at = `${itemUrl(root)}:/${encodeURIComponent(name)}?$select=id,folder`;
       let found = await send({ method: 'GET', url: at, allow: [404] });
       if (found.status === 404) {
@@ -423,7 +419,7 @@ export function onedriveShareTarget(auth: OneDriveShareAuth, options: OneDriveSh
     const folderId = parentOf(item);
     if (item.id !== r.remoteId || !isMapping(item.file) || typeof item.name !== 'string' || !/\.docx$/i.test(item.name) || folderId === null) throw gone();
     const folder = await read(folderId, 'id,name,parentReference,folder');
-    if (folder.id !== folderId || !isMapping(folder.folder) || typeof folder.name !== 'string' || !COPIES_RE.test(folder.name) || parentOf(folder) !== root) throw gone();
+    if (folder.id !== folderId || !isMapping(folder.folder) || typeof folder.name !== 'string' || !isCopiesFolderName(folder.name) || parentOf(folder) !== root) throw gone();
     if (await isBook(folderId)) throw gone();
     return { id: r.remoteId, webUrl: linkOf('onedrive', item.webUrl) };
   }
