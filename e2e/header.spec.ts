@@ -88,7 +88,7 @@ test('Storage is reached from the save status and from Settings; both lead back 
   await expect(page.getByRole('navigation', { name: 'Binder' })).toBeVisible();
 });
 
-// The five foot links of the Write left column and the Wordict link under them (owner, 8 Dec): each has an icon of one size, their
+// The six foot links of the Write left column (Sharing added in step 11, preflight F2) and the Wordict link under them (owner, 8 Dec): each has an icon of one size, their
 // texts start at the same place, and none of them wraps, on a desktop and on a phone, light and dark.
 for (const scheme of ['light', 'dark'] as const) {
   for (const width of [1280, 390]) {
@@ -118,7 +118,7 @@ for (const scheme of ['light', 'dark'] as const) {
           };
         });
       });
-      expect(all.map((r) => r.text)).toEqual(['Book details', 'Find and replace', 'Export (save a copy)', 'Import a manuscript', 'Trash', 'Wordict · progress']);
+      expect(all.map((r) => r.text)).toEqual(['Book details', 'Find and replace', 'Export (save a copy)', 'Import a manuscript', 'Sharing', 'Trash', 'Wordict · progress']);
       const rows = all;
       for (const row of rows) {
         expect(row.lines, row.text ?? '').toBe(1);
