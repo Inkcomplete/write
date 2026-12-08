@@ -25,8 +25,9 @@ import type { Version } from '../history/historyDb';
 /** How many versions are shown at first, and added by `Show older versions` (F29). */
 export const VERSIONS_PAGE = 50;
 
-/** What a restore that did not happen says; `restored` has its own sentence, `typed` and `same` say nothing. */
+/** What a restore that did not happen says; `restored` has its own sentence, `same` says nothing. */
 const NOT_RESTORED: Partial<Record<RestoreResult, string>> = {
+  typed: 'Nothing was restored, because you were typing in it. Stop typing and try again.',
   gone: 'This version is no longer on this device.',
   unsaved: 'Your latest changes are still being saved. Try again in a moment.',
   'another-tab': 'This book is open in another tab. Close it there to restore a version here.',

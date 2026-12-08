@@ -10,6 +10,13 @@ import { serializeSceneFile, parseSceneFile } from '../project/sceneFile';
 import { makeAnchor } from '../notes/anchor';
 import type { Version } from '../history/historyDb';
 import type { ProjectStore } from '../store/projectStore';
+import * as restoring from './restoreVersion';
+
+// The real restore, wrapped so one test can make it answer `typed`.
+vi.mock('./restoreVersion', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./restoreVersion')>();
+  return { ...real, restoreVersion: vi.fn(real.restoreVersion) };
+});
 
 let store: ProjectStore;
 let pid: string;
@@ -117,6 +124,17 @@ describe('the History tab', () => {
     const after = await findEditor();
     await waitFor(() => expect(after.box).toHaveFocus());
     expect(after.editor.getText()).toBe('The tide was low.');
+  });
+
+  it('says nothing was restored when the writer was typing in it at that instant', async () => {
+    await keepText('The tide was low.');
+    const user = await openHistory();
+    vi.mocked(restoring.restoreVersion).mockResolvedValueOnce('typed');
+    await user.click(await panel().findByRole('button', { name: 'View' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Restore this version' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Restore this version' }));
+    expect(await panel().findByText('Nothing was restored, because you were typing in it. Stop typing and try again.')).toBeVisible();
+    expect(panel().queryByText(/^Restored the version/)).toBeNull();
   });
 
   it('says that notes on words stay when the scene has notes on selected words', async () => {
