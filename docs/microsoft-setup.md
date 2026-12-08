@@ -135,10 +135,14 @@ answer is shown.
   Microsoft file server. Likewise, a file larger than 4 MB is uploaded through an upload session,
   whose upload address Graph names and which is also on a Microsoft file server. No token is sent
   to either kind of address. Files of 4 MB or less are uploaded to `graph.microsoft.com`.
-- The access token and the refresh token are kept in memory only and are gone when the tab
-  closes. While the tab is open the access token is renewed silently. After a reload the app asks
-  Microsoft once in a hidden frame (`prompt=none`), which can never show a window; if that does not
-  sign the writer in, the top bar says "Sign in to keep saving" and the writer clicks it.
+- The access token is kept in memory only. The refresh token is kept in memory and in the tab's
+  `sessionStorage` (one key, `inkcomplete.onedrive.signin`, with the client id it was issued to),
+  so it is gone when the tab closes and no other tab sees it. While the tab is open the access
+  token is renewed silently; after a reload the stored refresh token is redeemed and replaced by
+  the new one Microsoft sends. With no refresh token, or one Microsoft refuses (it is then
+  removed), the app asks Microsoft once in a hidden frame (`prompt=none`), which can never show a
+  window; if that does not sign the writer in, the top bar says "Sign in to keep saving" and the
+  writer clicks it.
 - Books live in `Apps / Inkcomplete` in the writer's own OneDrive, one folder per book.
 - A writer can withdraw access at any time from their Microsoft account's list of apps (personal
   accounts: account.microsoft.com → Privacy → Apps and services; work or school: My Apps).
