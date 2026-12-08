@@ -19,6 +19,7 @@ import { memoryLocks } from './testing';
 import type { BibleMeta, SceneMeta } from '../project/types';
 import { stringify } from 'yaml';
 import { parseSceneFile } from '../project/sceneFile';
+import { countsSettled, resetCounter } from '../goals/counter';
 import { deviceId } from '../goals/device';
 import { localDay } from '../goals/days';
 import { setWordictPrefs } from '../goals/prefs';
@@ -561,6 +562,7 @@ async function olderVersionRecoverUnsaved(s: ProjectStore): Promise<void> {
 
 describe('unsaved journal: words recovered after a crash are counted once (step 10, F15)', () => {
   const ownRecord = async () => {
+    await countsSettled(); // the count follows the recovery, never waited for by it
     const row = await store.db.files.get([pid, statsPath(await deviceId(store))]);
     return row ? parseStats(row.text).days : null;
   };
@@ -598,6 +600,24 @@ describe('unsaved journal: words recovered after a crash are counted once (step 
     expect((await store.readScene(pid, meta.id)).body).toBe('Stored. Recovered all the same.');
     expect(entry(meta.id)).toBeNull();
   });
+
+  for (const what of ['addCounted', 'the Wordict database'] as const) {
+    it(`recovery never waits for the count: ${what} never answering, every entry is still recovered`, async () => {
+      if (what === 'addCounted') vi.spyOn(store, 'addCounted').mockReturnValue(new Promise(() => {}));
+      else vi.spyOn(store.wordict, 'transaction').mockReturnValue(new Promise(() => {}) as never);
+      const two = await store.createScene(pid, null, 'B');
+      await store.writeScene(pid, two, 'Stored.');
+      journalEdit(pid, meta, 'Stored. Typed in one.', 1);
+      journalEdit(pid, (await store.readScene(pid, two.id)).meta, 'Stored. Typed in two.', 2);
+      const done = await Promise.race([recoverUnsaved(store), new Promise((r) => setTimeout(() => r('waiting'), 1000))]);
+      expect(done).toBe(2);
+      expect((await store.readScene(pid, meta.id)).body).toBe('Stored. Typed in one.');
+      expect((await store.readScene(pid, two.id)).body).toBe('Stored. Typed in two.');
+      expect(entry(meta.id)).toBeNull();
+      expect(entry(two.id)).toBeNull();
+      resetCounter(); // the hung count is forgotten, so the test can end
+    });
+  }
 
   it('a story bible entry recovered is not counted', async () => {
     const created = await store.createBibleEntry(pid, 'character', 'Mara');

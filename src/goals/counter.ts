@@ -172,7 +172,20 @@ async function writeCounts(store: ProjectStore, projectId: string, taken: Waitin
  * for an entry that carried a change that is not typing (Claude's, a restore, a replace), nor
  * while counting is off. Never rejects.
  */
-export async function countRecovered(
+export function countRecovered(
+  store: ProjectStore,
+  projectId: string,
+  meta: { page?: string },
+  storedBody: string,
+  body: string,
+  keep: WriteOptions['keep'],
+): Promise<void> {
+  const done = recovered(store, projectId, meta, storedBody, body, keep).finally(() => flushes.delete(done));
+  flushes.add(done);
+  return done;
+}
+
+async function recovered(
   store: ProjectStore,
   projectId: string,
   meta: { page?: string },

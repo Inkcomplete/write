@@ -17,6 +17,7 @@ import {
 import { ProjectStore } from '../store/projectStore';
 import { setBookLocks } from './bookLock';
 import type { SceneMeta } from '../project/types';
+import { countsSettled } from '../goals/counter';
 import { deviceId } from '../goals/device';
 import { localDay } from '../goals/days';
 import { parseStats, statsPath } from '../goals/stats';
@@ -131,6 +132,7 @@ describe('screenplay journal: recovered words are counted like a scene’s (step
   it('counts the words of a recovered script scene once', async () => {
     journalScriptEdit(pid, meta, 'Stored.\n\nMARA\nLate again.\n', 1);
     expect(await recoverUnsaved(store)).toBe(1);
+    await countsSettled(); // the count follows the recovery, never waited for by it
     const row = await store.db.files.get([pid, statsPath(await deviceId(store))]);
     expect(parseStats(row!.text).days).toEqual({ [localDay(new Date())]: { added: 3, removed: 0 } });
   });
