@@ -68,9 +68,16 @@ describe('top-bar save status', () => {
       useSyncStatus.setState({ state: 'device', waiting: 0, provider: null, clashes: [], ...status });
       return render(<SyncStatus projectId={pid} compact />).container;
     };
-    expect(compact({ state: 'device' })).toBeEmptyDOMElement();
-    expect(compact({ state: 'saved', provider: 'gdrive' })).toBeEmptyDOMElement();
-    expect(compact({ state: 'saving', provider: 'gdrive', waiting: 1 })).toBeEmptyDOMElement();
+    // Nothing to see or hear: only the empty live region the not-signed-in warning would arrive in.
+    const quiet = (c: HTMLElement) => {
+      expect(c).toHaveTextContent('');
+      expect(c.querySelectorAll('a, button')).toHaveLength(0);
+    };
+    quiet(compact({ state: 'device' }));
+    quiet(compact({ state: 'saved', provider: 'gdrive' }));
+    quiet(compact({ state: 'saving', provider: 'gdrive', waiting: 1 }));
+    compact({ state: 'auth', provider: 'onedrive' });
+    expect(screen.getByText('Not signed in to OneDrive. Your work is saved on this device.')).toBeVisible();
     compact({ state: 'offline', provider: 'gdrive', waiting: 2 });
     expect(screen.getByText('Offline · 2 changes waiting', { exact: true })).toBeVisible();
     compact({ state: 'attention', provider: 'gdrive' });
