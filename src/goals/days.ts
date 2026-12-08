@@ -44,19 +44,28 @@ export function isDay(s: string): boolean {
   return parts(s) !== null;
 }
 
+const DAY_PARTS = { calendar: 'gregory', numberingSystem: 'latn', year: 'numeric', month: '2-digit', day: '2-digit' } as const;
+/** Formatters for named zones only. */
 const formatters = new Map<string, Intl.DateTimeFormat>();
+
+function formatterFor(timeZone: string | undefined): Intl.DateTimeFormat {
+  // The device's own zone is asked for afresh each time: a formatter keeps the zone it was made
+  // in, and a writer who travels with the tab open would have days cut at the old zone's midnight.
+  if (timeZone === undefined) return new Intl.DateTimeFormat('en-US', DAY_PARTS);
+  let f = formatters.get(timeZone);
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-US', { ...DAY_PARTS, timeZone });
+    formatters.set(timeZone, f);
+  }
+  return f;
+}
 
 /**
  * The day `at` falls on in `timeZone` (this device's zone when left out). Built from the
  * formatter's parts by their type, so no locale's order of fields is relied on.
  */
 export function localDay(at: Date, timeZone?: string): Day {
-  const key = timeZone ?? '';
-  let f = formatters.get(key);
-  if (!f) {
-    f = new Intl.DateTimeFormat('en-US', { timeZone, calendar: 'gregory', numberingSystem: 'latn', year: 'numeric', month: '2-digit', day: '2-digit' });
-    formatters.set(key, f);
-  }
+  const f = formatterFor(timeZone);
   const got: Partial<Record<Intl.DateTimeFormatPartTypes, string>> = {};
   for (const p of f.formatToParts(at)) got[p.type] = p.value;
   return `${(got.year ?? '').padStart(4, '0')}-${(got.month ?? '').padStart(2, '0')}-${(got.day ?? '').padStart(2, '0')}`;

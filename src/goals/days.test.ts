@@ -33,6 +33,20 @@ describe('localDay', () => {
     expect(localDay(early, 'Pacific/Auckland')).toBe('2026-12-05');
   });
 
+  it('follows the device’s zone when it changes while the tab is open (a writer who travels)', () => {
+    const before = process.env.TZ;
+    try {
+      const at = new Date(Date.UTC(2026, 11, 8, 2, 0)); // 02:00 in London, 21:00 the evening before in New York
+      process.env.TZ = 'Europe/London';
+      expect(localDay(at)).toBe('2026-12-08');
+      process.env.TZ = 'America/New_York';
+      expect(localDay(at)).toBe('2026-12-07');
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
+  });
+
   it('puts 23:59:59 and 00:00:00 local on different days', () => {
     // Kolkata is UTC+5:30 all year.
     expect(localDay(new Date(Date.UTC(2026, 11, 5, 18, 29, 59)), 'Asia/Kolkata')).toBe('2026-12-05');
