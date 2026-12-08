@@ -56,7 +56,7 @@ export function isSearchable(query: Query): boolean {
 /** The query as a regular expression (global, Unicode), the text escaped so that it is literal. */
 function matcher(query: Query): RegExp {
   const literal = query.text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
-  const source = query.wholeWords ? `(?<![\\p{L}\\p{N}_])${literal}(?![\\p{L}\\p{N}_])` : literal;
+  const source = query.wholeWords ? `(?<![\\p{L}\\p{M}\\p{N}_])${literal}(?![\\p{L}\\p{M}\\p{N}_])` : literal;
   return new RegExp(source, query.matchCase ? 'gu' : 'giu');
 }
 

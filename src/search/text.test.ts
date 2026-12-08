@@ -32,6 +32,12 @@ describe('findInText', () => {
     expect(findInText(body, q('cat'))).toHaveLength(10);
   });
 
+  it('Whole words only: a combining mark is part of the word (a decomposed “é”) (T5 M1)', () => {
+    const body = 'cafe\u0301 cafe \u0301cafe';
+    expect(findInText(body, q('cafe', { wholeWords: true })).map((m) => m.from)).toEqual([6]);
+    expect(findInText(body, q('cafe\u0301', { wholeWords: true })).map((m) => m.from)).toEqual([0]);
+  });
+
   it('offsets are plain-text offsets, the ones note anchors use; the paragraph counts text paragraphs only', () => {
     const body = `First *dark* line.\n\n![A dark heron](images/${ID}.jpg "dark water")\n\nThe **dark** sea\nwent on.`;
     const plain = plainTextOfMarkdown(body);
