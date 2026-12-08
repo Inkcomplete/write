@@ -19,7 +19,7 @@ const TOKEN = new RegExp(
     String.raw`[\p{L}\p{N}\p{M}_]+(?:['’][\p{L}\p{N}\p{M}_]+)*`,
     String.raw`\s+`,
     String.raw`\p{RI}\p{RI}`,
-    String.raw`[^\s\p{L}\p{N}\p{M}_](?:[\p{M}\p{Emoji_Modifier}\u{FE0F}\u{E0020}-\u{E007F}]|‍[^\s][\p{M}\p{Emoji_Modifier}\u{FE0F}]*)*`,
+    String.raw`[^\s\p{L}\p{N}\p{M}_](?:[\p{M}\p{Emoji_Modifier}\u{FE0F}\u{E0020}-\u{E007F}]|\u{200D}[^\s][\p{M}\p{Emoji_Modifier}\u{FE0F}]*)*`,
     String.raw`[\s\S]`,
   ].join('|'),
   'gu',
