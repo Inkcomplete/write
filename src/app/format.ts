@@ -20,6 +20,16 @@ export function formatNoteDate(iso: string): string {
   return Number.isNaN(d.getTime()) ? '' : `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 }
 
+const FULL_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** An ISO day (`2026-12-08`) as “8 December 2026”, read as written (no time zone); nothing for one that cannot be read. */
+export function formatDay(isoDay: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDay);
+  const month = m ? FULL_MONTHS[Number(m[2]) - 1] : undefined;
+  const day = m ? Number(m[3]) : 0;
+  return m && month && day >= 1 && day <= 31 ? `${day} ${month} ${m[1]}` : '';
+}
+
 /** `340 kB`, `8.4 MB`: decimal units, as the storage counts them. */
 export function formatSize(bytes: number): string {
   if (bytes === 0) return '0 kB';

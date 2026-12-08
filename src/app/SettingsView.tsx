@@ -22,6 +22,9 @@ import { requestSync } from '../sync/syncScheduler';
 import type { ProviderId } from '../store/projectStore';
 import { authorOf } from '../project/manifest';
 import { getNoteName, setNoteName } from '../notes/noteName';
+import { APP_VERSION } from './appVersion';
+import { checkForNewVersion, type CheckResult } from './appUpdate';
+import { formatDay } from './format';
 
 const SAVE_FAILED = 'Could not save on this device.';
 
@@ -313,6 +316,38 @@ function UsageSection() {
   );
 }
 
+const CHECK_TEXT: Record<CheckResult, string> = {
+  newest: 'This is the newest version.',
+  // The plugin (registerType 'autoUpdate') installs it and reloads the page.
+  newer: 'A newer version is ready. The page reloads in a moment.',
+  failed: 'Could not check right now. Reload the page to get the newest version.',
+};
+
+/** The foot of Settings: which copy of the app is running, and a check for a newer one. */
+function AppVersionLine() {
+  const [checking, setChecking] = useState(false);
+  const [result, setResult] = useState<CheckResult | null>(null);
+  const check = async () => {
+    setChecking(true);
+    setResult(null);
+    setResult(await checkForNewVersion());
+    setChecking(false);
+  };
+  return (
+    <div className="settings-version">
+      <p className="storage-note">
+        Inkcomplete, version of {formatDay(APP_VERSION.day) || APP_VERSION.day} ({APP_VERSION.commit})
+      </p>
+      <button type="button" disabled={checking} onClick={() => void check()}>
+        Check for a newer version
+      </button>
+      <p role="status" className="storage-note">
+        {result && CHECK_TEXT[result]}
+      </p>
+    </div>
+  );
+}
+
 export default function SettingsView({ projectId }: { projectId: string | null }) {
   const settings = useSettings();
   const [error, setError] = useState<string | null>(null);
@@ -437,6 +472,7 @@ export default function SettingsView({ projectId }: { projectId: string | null }
       <LookSettings />
       <NoteNameSection />
       <UsageSection />
+      <AppVersionLine />
     </main>
   );
 }

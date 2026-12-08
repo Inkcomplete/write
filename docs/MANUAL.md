@@ -311,6 +311,8 @@ After its first visit, Inkcomplete works without an internet connection. Books k
 
 You can install it so it opens in its own window: in Chrome or Edge, use the install icon in the address bar; on an iPhone or iPad, use Share, then "Add to Home Screen".
 
+**Getting the newest version.** Inkcomplete looks for a newer version when you open it, and again when you come back to a tab or window that has been open a while (at most every half hour). When it finds one, the page reloads by itself, and nothing you typed is lost. To see which copy you are running, open **Settings**: at the foot it says, for example, "Inkcomplete, version of 8 December 2026 (c0689b2)". Choose **Check for a newer version** to look now. It says "This is the newest version.", or "A newer version is ready. The page reloads in a moment.", or, offline, "Could not check right now. Reload the page to get the newest version." If something works in a private window but not in your usual one, that tab is running an older copy: reload it.
+
 ## 17. Add your Claude API key
 
 Inkcomplete can use Claude, an AI made by Anthropic, to help as you write. It needs your own Claude API key. You get one from Anthropic: in Settings, under **Your Claude API key**, choose **Get your key at Anthropic**. It opens Anthropic's site in a new tab, where you sign in or create an account, make an API key, and set how much you are willing to spend. Anthropic bills your key; Inkcomplete does not, and has no way to see it. Everything in sections 17 to 23 is optional. With no key, nothing is sent anywhere and the Assistant tab says "Add your Claude API key in Settings to switch the assistant on."
