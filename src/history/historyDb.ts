@@ -74,6 +74,8 @@ export interface BatchItem {
   itemId: string;
   versionId: string;
   afterDigest: string;
+  /** Set once the scene has been put back by `Undo this replace` (non-indexed: no database version). */
+  undone?: boolean;
 }
 
 /** One find-and-replace over a book, so that it can be undone as a whole (F43). Written by T5. */
