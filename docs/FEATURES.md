@@ -2,7 +2,7 @@
 
 What Inkcomplete does today and what is planned. This file is kept up to date with every release: a feature moves from "Planned" to "Available" only when it is live at https://inkcomplete.github.io/write/.
 
-Last updated: 7 December 2026.
+Last updated: 8 December 2026.
 
 ## Available now
 
@@ -12,13 +12,19 @@ Last updated: 7 December 2026.
 - **The editor.** A clean page for the scene's text, with bold and italic. It saves as you type.
 - **The scene card.** For each scene: title, synopsis, status (To write, Outline, First draft, Revised, Final), a complete mark, labels, point of view, place and a word target.
 - **Word counts.** For the open scene, above its text, and for the whole book, at the foot of the binder. Note pages are not counted in the book's total.
-- **Light and dark.** The app follows your device's light or dark setting.
+- **Light and dark.** The app follows your device's light or dark setting, or you choose Light or Dark in Settings for this device.
 - **One bar for the book.** The four views (Write, Make a Scene · corkboard, Plotris · plot grid, Procrastinote · notes) are large tabs at the top; beside them only whether your work is saved, which opens the book's storage screen, and Settings. Export and Import are in the binder under the story bible.
+- **Find and replace.** In a novel, find a word or phrase across the book, with Match case and Whole words only, and look in note pages and the story bible too if you tick them. Open each match in its scene, replace one, one scene's or all of them, and undo a whole replace afterwards (the last five, on this device). Every scene a replace changes keeps its earlier text first. Not in a screenplay.
+
+### How it looks, and pictures
+- **How the page looks.** Choose the typeface (seven that come with the app, such as Literata, EB Garamond, Atkinson Hyperlegible and OpenDyslexic, or your device's own), the text size, the line spacing (up to double, with indented paragraphs like a manuscript) and the page width, from the Aa button above the text or in Settings. The look follows you to your other devices. The typefaces work offline.
+- **Pictures.** Put pictures in scenes, note pages and story bible entries: insert, paste or drop one, with a description for screen readers and an optional caption. Location and camera details are removed when a picture comes in. Pictures sync with the book, go into the zip and the Word export, and are never sent to Claude: Claude gets only the picture's description.
+- **A cover and a Pictures page.** Give the book a cover, shown on the home screen and, if you like, as the first page of the Word export. The Pictures page lists every picture in the book, where each is used, and lets you describe, download or trash it.
 
 ### Planning
-- **Sideworld (story bible).** Characters, places, notes and research, kept in the binder under the chapters. Each entry has a title, other names it goes by and its own text, saved as you type like a scene. An entry moved to the trash stays in the book's files.
-- **Make a Scene (corkboard).** A card for every scene, grouped by chapter, showing its number, status, synopsis, point of view, word count, labels and complete mark. Drag a card, or use its Move… button with the keyboard, to move the scene; the binder changes with it.
-- **Plotris (plot grid).** Scenes down the side, plot lines across the top, and a short note in each cell where a thread touches a scene. Choose a beat template (Three acts, Save the Cat or Hero’s journey) to give each scene a beat. Under the grid, Noticed points out where a thread is missing for three scenes or more, or ends early.
+- **Sideworld (story bible).** Characters, places, notes and research, kept in the binder under the chapters. Each entry has a title, other names it goes by and its own text, saved as you type like a scene. An entry moved to the trash can be restored from the Trash screen.
+- **Make a Scene (corkboard).** A card for every scene, grouped by chapter, showing its number, status, synopsis, point of view, word count, labels and complete mark. Drag a card, or use its Move… button with the keyboard, to move the scene; the binder changes with it. Choose a card's title to edit its scene card right there.
+- **Plotris (plot grid).** Scenes down the side, plot lines across the top, and a short note in each cell where a thread touches a scene. Choose a beat template (Three acts, Save the Cat or Hero’s journey) to give each scene a beat. About the beats explains each template and beat in a sentence. Under the grid, Noticed points out where a thread is missing for three scenes or more, or ends early.
 - **Labels and complete marks.** Put labels such as “Needs review”, “Rework” and “Sent for proofreading” on scenes and chapters, make your own, and dim the binder rows that do not have a chosen label. A complete mark is your own tick for a scene or chapter, beside its status.
 - **Sections.** A chapter can hold sections, numbered like 2.1, with their scenes numbered like 2.1.3.
 - **Procrastinote (notes).** Post-it notes on selected words, a scene, a chapter or section, a story bible entry, a plot grid cell or a whole plot line, shown beside the text like a review pane and on corkboard cards. Reply, resolve, recolour, attach to something else, or move a note to the trash and back. The Procrastinote page lists every note, your loose notes and your note pages, with filters and search. Notes are saved in the book and sync like it; the app never changes or deletes a note's file, and a change made on one device is never undone by another device's fast clock. A book without notes shows only Add a note: no counts, no empty panels. They work in screenplays too.
@@ -32,6 +38,8 @@ Last updated: 7 December 2026.
 - **Nothing thrown away when two devices disagree.** If the same scene was changed on two devices, a screen shows both versions side by side. You keep one, or for a scene in the book, both. The version you do not keep goes to the book's trash. If you removed a scene on one device and choose to keep it removed, the other device's version goes to the trash too, titled "… (other device)".
 - **Saving waits while you are offline.** Changes wait on the device and are saved to your storage when you are back online. The top bar says how many are waiting.
 - **Stop syncing at any time.** The book stays on your device, and its copy in your storage is left as it was.
+- **Earlier versions.** The History tab keeps earlier versions of every scene, note page and story bible entry: one every ten minutes while you write, and one before anything else replaces the text, such as a change from another device, Claude or a replace. See what changed since, copy the text, or restore it (the text only; the scene card stays as it is). Mark versions to keep; the rest thin out over time. History is kept on this device only: not synced, not in the zip, and gone if the browser's data is cleared.
+- **The trash, with a screen of its own.** Scenes, note pages, story bible entries and pictures you move to the trash stay there until you delete them for good. Restore puts a scene back where it was when this device knows the place, otherwise at the end of the book. The trash is never emptied by itself. Notes (the post-its) have their own trash on the Procrastinote page.
 - **Nothing typed is lost.** Text is noted down the instant you type it, so a closed tab, a crash or a full disk does not lose the last sentence; it is recovered the next time you open the book.
 - **One tab per book.** A book opens for editing in one tab at a time, so two tabs cannot overwrite each other.
 - **Works offline.** Once loaded, the app works without a connection and can be installed like an app.
@@ -47,8 +55,8 @@ Last updated: 7 December 2026.
 
 ### Bringing work in and out
 - **Import a manuscript.** In the binder, under the story bible: Word (.docx), Markdown or plain text. Headings become chapters and scenes. (A screenplay imports a Fountain file instead.)
-- **Send a novel to someone as Word or Markdown.** Export the whole book or one chapter as a Word document (a title page, chapters on new pages, a manuscript layout, A4 or US Letter) or as one Markdown file. Note pages, notes, Claude's notes, the story bible and the trash are left out. Chapter titles are used as written. Exporting changes nothing in the book.
-- **Export a book as a zip file,** and open a zip on another device. The zip holds the whole book as plain text files you can read without Inkcomplete, and your settings (never your Claude key). A book with the assistant turned off stays off when it is opened from the zip.
+- **Send a novel to someone as Word or Markdown.** Export the whole book or one chapter as a Word document (a title page, chapters on new pages, a manuscript layout, A4 or US Letter, pictures with their descriptions and captions, and the cover if you like) or as one Markdown file (a zip with the pictures when the part has any). Note pages, notes, Claude's notes, the story bible and the trash are left out. Chapter titles are used as written. Exporting changes nothing in the book.
+- **Export a book as a zip file,** and open a zip on another device. The zip holds the whole book as plain text files you can read without Inkcomplete, its pictures, its trash, and your settings (never your Claude key). A book with the assistant turned off stays off when it is opened from the zip.
 
 ### Claude, with your own key
 Everything here is optional, has its own switch in Settings, and does nothing until you add your own Claude API key. Anthropic bills your key.
@@ -72,11 +80,9 @@ In the order they will arrive. Each numbered step has a written plan in `docs/su
 
 | Step | What you get |
 |---|---|
-| 7. Look and pictures | Choose typeface, text size, line spacing and page width. Pictures in scenes and notes. Cover art. |
-| 8. History and trash | Earlier versions of every scene, kept on your device, with a view of what changed. Restore from the trash, or delete for good (notes included). Search and replace across the book, in a novel and in a screenplay, comes with it. |
 | 9. E-book and print | Export an EPUB e-book with cover and table of contents, and a typeset book interior as PDF in real book sizes. |
 | 10. Goals and focus | Daily and per-book word goals, writing statistics and a distraction-free mode. |
-| 11. Sharing | Share a chapter or the whole book by email, or as a Google Docs or OneDrive link, optionally with your open notes in the Word copy. |
+| 11. Sharing | Share a chapter or the whole book by email, or as a Google Docs or OneDrive link, optionally with your open notes in the Word copy. Notes (the post-its) in the trash can be deleted for good. |
 
 ## Not planned
 
@@ -84,3 +90,5 @@ In the order they will arrive. Each numbered step has a written plan in `docs/su
 - An Inkcomplete account or an Inkcomplete server holding your books.
 - A paid tier.
 - Bringing a reader's comments back into the book from a Word file.
+- Find and replace in a screenplay, for now. Use your browser's own find (Ctrl+F) on the script.
+- Syncing earlier versions between devices. Each device keeps its own.
