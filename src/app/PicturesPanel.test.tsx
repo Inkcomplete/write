@@ -121,7 +121,7 @@ describe('the cover picker', () => {
     const [{ picture }] = await store.listPictures(pid);
     expect(picture!.description).toBe('Cover of The Salt Road');
     expect((await store.loadManifest(pid)).cover).toBe(picture!.id);
-    expect(requestSync).toHaveBeenCalledWith('edit');
+    await waitFor(() => expect(requestSync).toHaveBeenCalledWith('edit'));
 
     await user.click(await binder().findByRole('button', { name: 'Cover of The Salt Road. Change the cover' }));
     await user.click(await within(screen.getByRole('dialog', { name: 'Cover' })).findByRole('button', { name: 'No cover' }));
@@ -192,7 +192,7 @@ describe('the Pictures page', () => {
     await user.click(dialog.getByRole('button', { name: 'Save' }));
     await waitFor(async () => expect((await store.listPictures(pid))[0]!.picture.description).toBe('A grey heron'));
     expect((await store.readScene(pid, sceneId)).body).toBe(`The lamp.\n\n${line}`);
-    expect(requestSync).toHaveBeenCalledWith('edit');
+    await waitFor(() => expect(requestSync).toHaveBeenCalledWith('edit'));
     expect(await page().findByRole('img', { name: 'A grey heron' })).toBeVisible();
   });
 
@@ -239,7 +239,7 @@ describe('the Pictures page', () => {
     const dialog = await screen.findByRole('dialog', { name: 'This picture is used in 2 places. They will show an empty frame.' });
     await user.click(within(dialog).getByRole('button', { name: 'Move to trash' }));
     await waitFor(async () => expect(await store.listPictures(pid)).toEqual([]));
-    expect(requestSync).toHaveBeenCalledWith('edit');
+    await waitFor(() => expect(requestSync).toHaveBeenCalledWith('edit'));
     expect((await store.readScene(pid, sceneId)).body).toBe(line);
     expect(await page().findByText('No pictures yet. Add cover art or pictures for your scenes.')).toBeVisible();
   });
