@@ -462,7 +462,7 @@ describe('mergeManifest', () => {
 
     // F31: the merge keeps this device's side on a real clash, so it is not commutative by design.
     // What sync needs is convergence: one device merges and pushes, the other pulls those bytes
-    // (syncEngine.test.ts "converges"). Here: changes to different keys give the same result
+    // (syncEngine.converge.test.ts "converges"). Here: changes to different keys give the same result
     // whichever device merges, with no clash.
     it('changes to different plot lines, notes and beats give the same result whichever side merges', () => {
       for (let seed = 1; seed <= 300; seed++) {
