@@ -5,7 +5,7 @@ Step 10 added **Wordict** (shown `Wordict · progress`): a target, a deadline an
 ## How these were decided
 
 - **Every pre-flight ruling (F1–F37, N1–N12) and every owner default (G1–G17) was adopted as written**, the owner being away and the standing instruction being to go on. Cost: each one listed below says its own.
-- **Three defaults were put to the owner** and the owner did not change them (below, "The three defaults the owner was told").
+- **Three defaults were put to the owner** (told in the session of 8 December) and the owner did not change them (below, "The three defaults the owner was told").
 - **The name** was decided by the owner, knowing of a trade mark (below).
 - **The plan was written before steps 4 to 9 were built**, so much of it was stale. Where the pre-flight differs from the plan, the pre-flight was followed; the places are listed under each heading.
 - **Task order:** days and the record's format; goals and the record in the book and through sync; counting where the writer types; the promise's rules and store; the Wordict page, the left-column line, the goals dialog and Settings; focus mode; the promise on screen; these tests and notes. The documents for steps 9 and 10 (MANUAL, FEATURES, README, the privacy page, screenshots) are the next task; the last section of this file lists what they owe.
@@ -54,11 +54,11 @@ Each with why, and what it costs if wrong.
 - **The promise's words are net.** Words taken out after a promise was made are owed again. Why: it matches the kept rule and the net daily goal. Cost: a writer who cuts while keeping a word promise sees the words to go rise.
 - **The promise at midnight.** An open promise whose day has ended is closed as it stood at its last edit (plus any pause already credited); the new day's time never goes to the old day. The day only moves forward: a clock set backwards keeps the day and credits nothing for the jump. A day that ended with the promise unmet is marked without a word. Cost: a writer writing through midnight has yesterday's promise closed and none for today until they make one (or the standing promise makes it).
 - **The promise in two tabs.** Only the tab that holds the book (the one with its lock) runs the promise. Where the browser has no such locks, every write is checked against the row as this tab last saw it; if another tab changed or removed it, the stored row wins, this tab's clock restarts, and at most ten seconds of its unwritten credit are dropped. Credit is never summed across tabs and a removed row is never brought back. The open row is written at most every ten seconds while typing, when the page is hidden, and at every change of state. Cost: a crash loses at most ten seconds of credit.
-- **A promise is kept the moment the line is crossed**; time after that is overtime, shown (`Unpaid overtime: <hh:mm:ss>`) only while the writer types, from its first whole second. At rest the chip shows the kept sentence again. Cost: typing straight past the line shows the kept sentence for about a second (listed under open points, with the owner's ruling).
+- **A promise is kept the moment the line is crossed**; time after that is overtime, shown (`Unpaid overtime: <hh:mm:ss>`) only while the writer types, and not in the first ten seconds after the line (the fix wave: typing straight past the line used to show the kept sentence for about a second). At rest the chip shows the kept sentence again.
 - **A new promise is refused while today's is open.** Once it is kept or stopped, a new one may be made and becomes the current one.
 - **With counting off on a device** nothing is counted or timed there, no promise is offered (the `Make a promise` button is not shown), the left-column line goes (the link stays), and the page shows what other devices counted with `This device is not counting words.` and the link `Turn counting on in Settings`. A standing promise's marking moves on meanwhile, so turning counting on later does not mark the days it was off. Files in `stats/` are kept.
 - **The excuse dialog's `Save` with an empty field removes an excuse** a day already had (it then reads `No excuse given.`). Accepted as the way to withdraw an excuse.
-- **Projected finish when the mean is exactly 0.** The pre-flight's sentence (`The last <n> days took out more words than they put in.`) is false for a mean of 0. Ruled: the figure is `At this pace: never.` with `Nothing has been written for <n> days.`; and, in the fix wave, that line only when no words were added in the window; when words were written and cut back to a net 0: `At this pace: never. The last <n> days add up to nothing.` (the second part is not built yet; see open points). Cost: one string.
+- **Projected finish when the mean is exactly 0.** The pre-flight's sentence (`The last <n> days took out more words than they put in.`) is false for a mean of 0. Ruled: the figure is `At this pace: never.` with `Nothing has been written for <n> days.`; and, in the fix wave, that line only when no words were added in the window; when words were written and cut back to a net 0: `At this pace: never. The last <n> days add up to nothing.` (built in the fix wave). Cost: one string.
 - **Time by place (for `Procrastinote time`)** counts only active time on this device: each key or click in a book credits the time since the one before, up to a minute, to the place the writer is in (`book`, `notes`, `sideworld`, `planning`; `game` later). No key is recorded, only that one was pressed. Written at most once a minute. Off when counting is off.
 - **Focus mode leaves on Escape** only when nothing else took the Escape (a dialog, a popover, a continuation, an input method's composition). Because the editor marks every Escape as handled, the editor's own last-asked plugin marks an Escape nothing else took, and focus mode trusts that mark. It also leaves on the shortcut, `Leave focus mode`, the browser leaving full screen, and a change of scene, screen or view; a change of the address's `?note=` alone (opening a post-it) does not end it. In the script editor, Escape in focus mode only leaves focus mode; the next Escape and Tab leave the script as before.
 - **Full screen** is asked for inside the writer's click or key press, only when `Use the full screen` is ticked and the browser allows it; a refusal is ignored and focus mode carries on. Leaving exits only a full screen that focus mode asked for. On an iPhone a page cannot go full screen; focus mode works without it.
@@ -89,7 +89,7 @@ Every row is said on the Wordict page (`What these numbers are`) or is owed to M
 | This device's file unreadable | Nothing is counted here and the file is left alone | the notice |
 | The browser's data cleared | A new device id; the old file stays in the book and still counts; promises, excuses and timed minutes are gone | MANUAL |
 | One browser profile copied to two machines | Two writers of one file: per day the larger count is kept, not the sum | MANUAL, known limits |
-| The device's clock or time zone changes | Words go to the day the device believes it is (a tab open across a change of time zone keeps the old zone until it is reloaded) | MANUAL |
+| The device's clock or time zone changes | Words go to the day the device believes it is (a tab open across a change of time zone follows the new zone from the next word typed; fix wave) | MANUAL |
 | Days before counting began | Unknown: no bar, `—`, left out of averages, the streak and the debt | "Earlier days are unknown, not zero." |
 | A changed daily goal | The streak and "reached" use today's goal for every day; the debt counts from the day it was set | the help texts |
 | Time in notes and in the book | Time in use on this device since step 10, pauses over a minute left out; other devices unknown | under `Procrastinote time` |
@@ -148,6 +148,8 @@ The promise chip:
 - The live region says the chip's own `Unpaid overtime: <hh:mm:ss>` once when overtime begins after a pause (section F gives the live region only for the kept sentence; typing straight on past the line is one stretch, and only the kept sentence is said).
 - The popover of a running promise is named by its first sentence, `You promised <what> today.`, and repeats the chip's sentence under it (for a chip cut short on a phone); for a promise already kept or stopped it offers `Make a promise` instead of `Stop early…`.
 - `Log it and stop` with no choice and an empty field stops with no excuse (`Stopped early. No excuse given.`).
+- **The kept sentence is held for ten seconds** (ruling for the fix wave): when a promise is kept while the writer types on, the chip goes on reading `Promise kept. You may now procrastinate with a clear conscience.` for ten seconds from the moment it was kept, and only then `Unpaid overtime: <hh:mm:ss>`. Overtime is counted from the line all the same, so the first overtime shown is `00:00:10` or more. No new sentence. A pure rule (`shown` in `src/goals/promise.ts`, with the time as an argument; `KEPT_HOLD_MS`).
+- **No chip on a note page** (ruling for the fix wave): the scene line of a note page, and the focus bar while a note page is open, show neither `Make a promise` nor a running promise, because typing there does not run the clock. A running promise is untouched and is back in the line of the next scene opened. No new sentence.
 - `Could not save the promise on this device.` is also shown inside `A promise` when the promise cannot be made or saved.
 - The three excuse buttons are a group named by the "still owed" sentence (for screen readers only).
 
@@ -158,20 +160,43 @@ The storage screen (fix wave, ruling of 8 December):
 
 Sync: no new sentence. The three goal clash sentences are section F's (`The book’s target was changed on both devices. It keeps this device’s target.`, and the same with `deadline` and `daily goal`). The goals-and-sync report misquoted the first as "word target"; the code is right.
 
+## The fix wave (8 December)
+
+After the final review of the step. Each item has a test that failed first; the list with commits is in `.superpowers/sdd/2026-12-05-inkcomplete-goals-and-focus/fix-wave-report.md`.
+
+Rulings built (the controller's, on the owner's behalf; the sentences are in the list above):
+
+- **The finish line at a mean of exactly 0**: `Nothing has been written for <n> days.` only when no word was put in on those days; `The last <n> days add up to nothing.` when words were written and cut back. Cost if wrong: one string.
+- **The kept sentence stays ten seconds** before overtime shows. Cost if wrong: one constant.
+- **No promise chip on a note page**, in its line or in the focus bar. Cost if wrong: a writer on a note page cannot see or stop a running promise without opening a scene; small to put back.
+- **One chip in focus mode**: the bar's. The scene line's is not mounted while its line is hidden, so only one ticks.
+- **After `Promise`, and after `Focus`, the caret of a text the writer has not been in goes to its end**, at once (not a frame later), so the first key typed lands there; a text the writer has clicked or typed in keeps its caret. Cost if wrong: a writer who wanted to promise and then write at the top of an unvisited scene must click there.
+- **A day that got away leaves out the part with nothing done** (`1 word of …`, never `0 minutes and 1 word of …`); and a promise made by hand and never typed for says `wrote nothing after promising`.
+- **Today follows the day at once**: at an edit on the new day and when the writer comes back to the tab, as well as by the minute check. Checked with a fake clock: the left column and the Wordict page follow without a reload.
+- **OneDrive's folder is not named on screen** (above, "The storage screen").
+
+Also fixed:
+
+- **Deleting a book no longer waits for ever on the Wordict database.** The book is deleted regardless; the Wordict rows are cleared best-effort and the call waits at most three seconds for that (the clearing goes on by itself if the database answers later).
+- **Days follow a change of time zone** with the tab open (the formatter for the device's own zone is no longer kept).
+- **The record through sync**: a record far larger than any record can be (over a million characters) is treated as unreadable; the record phase reads only the records, not every text of the book again; a copy on this device that cannot be read is not pushed to a storage that has none; the convergence tests no longer print the failures they inject.
+- **Counts are not lost** when the store cannot be had at the moment of a flush.
+- **A promise's last seconds of credit survive** leaving one book for another in the same moment; a write that fails for a book already left does not mark the next book.
+- **The link screen** does not say a book "will be saved … in a moment" because a word record is still to go up.
+- **Focus mode**: selecting everything with the keyboard no longer jumps to the end of the scene (a selection stretched with the keyboard is not centred; typing is); `Ctrl+Alt+M` and `Ctrl+Alt+N` leave focus mode, because the margin they open is hidden there; `Sign in to keep saving` keeps its warning colours in the focus bar; a chosen excuse is shown by weight and a ring as well as colour.
+- **Tests**: the two-device journey waits 30 seconds on each sync; the promise journeys pause the page's clock, so real time cannot reach the readings; three sleeps in the unit tests became waits on the thing waited for.
+
 ## Known open points
 
-For step 10's fix wave or the final review; none of them can lose or change the writer's text.
+None of them can lose or change the writer's text.
 
-- **The kept sentence is barely seen while typing.** Typing straight past the line shows `Promise kept…` for about a second, then `Unpaid overtime`. Owner's ruling: keep `Promise kept` visible for 10 seconds before overtime shows (small).
-- **Two chips tick in focus mode** (the hidden one in the scene's line and the bar's): two one-second intervals; the hidden one is not announced.
-- **The chip on a note page reads `Paused at …`** because typing a note does not run the clock; ruled: hide the chip on note pages.
-- **`useProgress.today` moves only on its one-minute check**: the left-column line and the page can show the earlier day for up to a minute after midnight (longer after sleep or in a background tab), while new words already go to the new day.
-- **The mean-0 sentence** for a window written and cut back to nothing (above).
-- **Deleting a book waits for the Wordict database**: if that database never answers, the book is deleted but the call never returns.
-- **The storage screen says OneDrive's folder is `Apps / Inkcomplete`**; the owner's OneDrive shows the folder as `Inkcomplete app`. The sentence (and MANUAL) must say what OneDrive really shows.
-- **Minor points from the two task reviews** (nine from the goals-and-sync review, nine left from the counting review), among them: no size limit on a record read from a zip or the storage; one more full read of the book's files per sync pass for a book with a record; a newer-format record in the storage read again on every pass; an unreadable local record pushed when the storage has none; the record's error lines printed during the sync tests; counts waiting for a scene removed by sync stay in today's figure for the life of the tab and never reach the record; a doc comment split from its type; and the millisecond window in which a crash during the save of Claude's change lets the recovery count Claude's words.
-- **Found by these tests, small, for the owner's eye:** after `Promise` the caret goes back to the text where the editor had it; a scene opened from the left column and never clicked has its caret at the start, so a writer who makes a promise straight away and types at once types at the top of the scene. And a day that got away after less than a minute of typing reads `0 minutes and 1 word of …`.
-- **Whatever the final review of the step finds.**
+- **Counts waiting for a save that is never written** (a scene removed by sync, a book deleted while open) stay in today's figure for the life of the tab and never reach the record: under, never over. Left: mending it changes how the counter keeps its waiting edits, which is where "a word is counted once" lives.
+- **A crash in the milliseconds while Claude's change is being saved**, with the writer typing on: the edit after it is journalled with no mark that the text holds Claude's words, so the recovery counts them. This is one of the "under, never over" exceptions: it can count over, by Claude's words, once. Left: milliseconds wide; closing it means a change to what a save hands to the journal, which this step may not touch.
+- **A record in a newer format in the storage is read again on every pass** (one request a pass) until this version is updated; said in the code.
+- **A blocked record makes the left line rise and fall**: when this device's record cannot be written, the line rises while typing and drops at each save. Only with a failing book database, where the save banner already shows.
+- **Opening a book from the storage under an id this device once had** clears pictures and history left under that id but not Wordict's rows. Ids are random; harmless.
+- **In a screenplay the focus bar cannot be reached by keyboard** without leaving focus mode (Tab is the script's). Said in MANUAL's known limits.
+- **`open-from-storage.png`** (the owner's own picture in MANUAL §10) was taken before the sign-in note and before the OneDrive sentence was reworded.
 
 ## Owed to the documents task
 
@@ -192,7 +217,7 @@ Pre-flight section K for step 10, in full, plus the documents notes of the ledge
   - `google-drive-folder.png`: in MANUAL's Google Drive storage section.
   - `open-from-storage.png`: in MANUAL's section on opening a book from storage.
 - **The OneDrive "Shared" sentence, in MANUAL and in the README:** OneDrive's Sharing column may read "Shared" on the app's folder although nobody else has access, and how to check (**Manage access**: the owner found only themself listed, "not been shared with anyone yet"). Do not say why OneDrive shows it; that is not known.
-- **The OneDrive folder's name:** the storage screen says `In your OneDrive: Apps / Inkcomplete / <book>.`, but the owner's OneDrive shows the folder as `Inkcomplete app`. The screen (a small fix) and MANUAL must say what OneDrive really shows, and match `open-from-storage.png`.
+- **The OneDrive folder's name:** the storage screen said `In your OneDrive: Apps / Inkcomplete / <book>.`, but the owner's OneDrive shows the folder as `Inkcomplete app`. Done in the fix wave: the screen, MANUAL §9, the privacy page and the hand checks no longer give the folder a name (above, "The storage screen").
 - **The old Export label:** the binder's control is now `Export (save a copy)`; MANUAL lines 67, 73, 132, 658, 807, 863, 1033, 1037 and 1059 and README lines 51, 130, 146 and 161 still name it **Export**, and `docs/screenshots/import-export.png` shows the old label (step 9's list; the line numbers are from step 9 and may have moved).
 - **The sign-in warning of 8 December** (`hotfix-2026-12-08-onedrive-sign-out.md`): MANUAL §13 (a row, and the text near line 661), §15, and the lines of FEATURES on storage, with the screen's sentences verbatim: "Not signed in to OneDrive. Your work is saved on this device.", "Not signed in to Google Drive. Your work is saved on this device.", and the two boxes on the storage cards ("A sign-in to OneDrive from a web app does not last. …", "A sign-in to Google Drive from a web app does not last. …"). The button still says "Sign in to keep saving".
 - **`docs/brand/BRANDING.md`** was changed in this step; the documents only check that README and MANUAL say Wordict, never Wordn't.

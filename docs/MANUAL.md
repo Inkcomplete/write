@@ -854,6 +854,7 @@ Found a bug or want to ask for something? Open an issue at https://github.com/In
 - **A large e-book is made in memory**, like the Word export. Near the 150 MB limit for pictures, a phone browser may run out of memory and say only "Could not export the e-book."
 - **Goals and an older version of Inkcomplete.** A device still on the version before Wordict counts nothing, and its words are missing from the sums until it is updated. When it saves the book it keeps the goals as one whole, so in a rare case a goal you changed on an updated device can go back to what it was, without a message. Your text and counts are not affected.
 - **An older version open in another tab.** A tab of an older Inkcomplete left open in the same browser cannot finish syncing a book that has word counts until it is reloaded. Nothing is lost. Inkcomplete reloads its open tabs by itself when it updates; reload any that did not.
+- **The focus bar in a screenplay, with the keyboard.** In a script Tab changes the line type, so in focus mode the bar at the foot (the promise, **Focus settings**, a sign-in button) cannot be reached with the keyboard alone. Press **Escape** to leave focus mode first.
 - **One browser profile on two computers.** If a browser profile is copied to a second computer, the two count words as one device. For each day the larger of the two counts is kept, not their sum.
 - **Undoing Claude's change counts as words taken out**, although Claude's words were never counted as written (section 47).
 - **Recovered words count on the day they are recovered.** If a tab closed with unsaved words, they are counted once, on the day you open the book again, not on the day you typed them. Words typed in the last moments before a tab closed may not be counted at all.
@@ -1435,9 +1436,11 @@ Above the text, choose **Make a promise**. The window **A promise** says: "Say h
 
 ![The promise above the text: You can pause in 0:44:50, 290 words to go](screenshots/promise.png)
 
-**Make a promise** becomes the promise itself, for example "You can pause in: 0:44:53 · 284 words to go". The clock runs while you type. If you stop typing for a minute, it waits: "Paused at 0:44:50. It runs when you type." Words count as in Wordict (section 47).
+**Make a promise** becomes the promise itself, for example "You can pause in: 0:44:53 · 284 words to go". The clock runs while you type. If you stop typing for a minute, it waits: "Paused at 0:44:50. It runs when you type." Words count as in Wordict (section 47). After **Promise** the cursor is back in the text: where you left it, or at the end of the text if you had not clicked in it yet.
 
-When you have done it, it says "Promise kept. You may now procrastinate with a clear conscience." If you keep typing, it counts "Unpaid overtime".
+A note page has no **Make a promise** above it, and does not show a running promise: typing there does not run the clock.
+
+When you have done it, it says "Promise kept. You may now procrastinate with a clear conscience." If you keep typing, that stays for ten seconds, and then it counts "Unpaid overtime" (from the moment the promise was kept).
 
 **Stop early.** Choose the promise, then **Stop early…**. **Stopping early** says what is still owed and asks "An excuse, for the record?" Choose **Research**, **The cat** or **Needed a snack**, or type your own under **Or your own** and choose **Log it and stop**. Or choose **Stop without an excuse**, or **Keep writing**.
 
@@ -1451,7 +1454,7 @@ While today's promise is still running, you cannot make another. With counting t
 
 *Just the text.*
 
-Above the text of a scene or note page, choose **Focus**, or press **Ctrl+Alt+F** (Cmd+Option+F on a Mac). The binder, the tabs and the rest of the page go away; the text keeps its look. A bar at the foot shows your promise (section 48), the words of this session (for example "19 words this session"), whether the book is saved, **Focus settings** and **Leave focus mode**.
+Above the text of a scene or note page, choose **Focus**, or press **Ctrl+Alt+F** (Cmd+Option+F on a Mac). The binder, the tabs and the rest of the page go away; the text keeps its look. A bar at the foot shows your promise (section 48; not on a note page), the words of this session (for example "19 words this session"), whether the book is saved, **Focus settings** and **Leave focus mode**.
 
 ![Focus mode: the text alone, with the earlier paragraph faded and a bar at the foot](screenshots/focus.png)
 
@@ -1463,7 +1466,7 @@ Above the text of a scene or note page, choose **Focus**, or press **Ctrl+Alt+F*
 
 They are kept on this device.
 
-To leave, press **Escape**, press **Ctrl+Alt+F** again, choose **Leave focus mode**, or leave the full screen. Opening another scene or view also leaves it. Focus mode is not offered for a story bible entry.
+To leave, press **Escape**, press **Ctrl+Alt+F** again, choose **Leave focus mode**, or leave the full screen. Opening another scene or view also leaves it, and so does adding a note with **Ctrl+Alt+M** or going to one with **Ctrl+Alt+N** (section 35), so that you can see the note. Focus mode is not offered for a story bible entry.
 
 ## 50. Keyboard shortcuts
 
@@ -1476,8 +1479,8 @@ On a Mac, use ⌘ for Ctrl and Option for Alt.
 | **Ctrl+Alt+F** | Focus mode on and off | 49 |
 | **Escape** | Leaves focus mode | 49 |
 | **Ctrl+Shift+F** | Find and replace (in a novel) | 43 |
-| **Ctrl+Alt+M** | Add a note | 35 |
-| **Ctrl+Alt+N** | Go to the note at the cursor | 35 |
+| **Ctrl+Alt+M** | Add a note (leaves focus mode) | 35 |
+| **Ctrl+Alt+N** | Go to the note at the cursor (leaves focus mode) | 35 |
 | **Tab** | Accepts a grey continuation | 20 |
 | **Ctrl+Enter** | Asks for a continuation now | 20 |
 | **Tab** / **Shift+Tab** | In a script: changes the line type | 32 |

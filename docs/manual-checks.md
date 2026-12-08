@@ -351,7 +351,7 @@ These need two devices with a book on Google Drive (section 3), Chrome or Edge, 
 
 **Midnight.**
 
-- [ ] **Words either side of midnight.** With a daily goal set, type a sentence at about 23:55 by the device's clock, stop, and type another just after midnight. **Should happen:** within a minute after midnight the left column starts again from the new day ("0 of … words today" or a small number), and the Wordict page's table (**Show these days as a table**) shows the first sentence's words on the old day and the second's on the new one.
+- [ ] **Words either side of midnight.** With a daily goal set, type a sentence at about 23:55 by the device's clock, stop, and type another just after midnight. **Should happen:** the left column starts again from the new day ("0 of … words today" or a small number) within a minute after midnight, and at once when you type the second sentence, and the Wordict page's table (**Show these days as a table**) shows the first sentence's words on the old day and the second's on the new one.
 - [ ] **A promise across midnight.** At about 23:50 choose **Make a promise**, promise 30 minutes, and type for five minutes, then stop for the night with the tab open. **Should happen:** nothing opens and nothing is said at midnight. The next morning the chip says **Make a promise** (a new day has no promise), and the Wordict page under **Days that got away** lists the old day as "<date>: 5 minutes of 30 minutes. No excuse given." (or close: the minutes you typed), with **Add an excuse** and **Remove from the log**. No count of kept or broken promises appears anywhere.
 
 **Full screen and the shortcut, in real browsers.**
@@ -364,6 +364,15 @@ These need two devices with a book on Google Drive (section 3), Chrome or Edge, 
 **Typewriter scrolling on a phone.**
 
 - [ ] **An iPhone keyboard and the line in the middle.** On an iPhone (and on an Android phone if you have one), open a long scene, choose **Focus** and type ten lines at the end of it with the on-screen keyboard. **Should happen:** the line you are typing stays in the middle of the part of the screen the keyboard leaves free, and never slides under the keyboard; the page never jumps while you select text with your finger. Note the phone and browser.
+
+**After the fix wave (8 December).**
+
+- [ ] **A change of time zone with the tab open.** With a book open, change the computer's time zone to one where it is already tomorrow (or still yesterday), without reloading, and type a few words in a scene. **Should happen:** the left column's line starts again for the new day at the first word typed, and the Wordict page's table shows those words on that zone's date. (Before the fix a tab kept the old zone until it was reloaded.)
+- [ ] **The sign-in warning inside focus mode.** With a book kept in OneDrive or Google Drive and the sign-in ended (section 15), choose **Focus**. **Should happen:** the bar at the foot shows the warning and **Sign in to keep saving** in the same amber as in the top bar, in the light and the dark look.
+- [ ] **A note's shortcut in focus mode.** In focus mode, select a few words and press Ctrl+Alt+M (⌘⌥M on a Mac). **Should happen:** focus mode ends (the full screen too) and the box for the new note is open beside the text, with the cursor in it. With AltGr and M on a European keyboard nothing of the kind happens.
+- [ ] **Select all with the line in the middle.** In focus mode, with **Keep the line you are typing in the middle of the screen** ticked, press Ctrl+A in a long scene, then Shift and an arrow key a few times. **Should happen:** the page does not jump to the end of the scene. Typing a letter then puts the line being typed in the middle again.
+- [ ] **A promise kept while you type.** Promise 1 minute and type without stopping for a minute and a half. **Should happen:** "Promise kept. You may now procrastinate with a clear conscience." stays for about ten seconds while you type, then "Unpaid overtime: 00:00:10" and counting.
+- [ ] **OneDrive's folder name.** On the storage screen of a book kept in OneDrive, read the sentence under OneDrive. **Should happen:** "In your OneDrive: Apps / Inkcomplete’s own folder / *the book*." It names no folder that your OneDrive does not show.
 
 **The name.**
 
