@@ -175,11 +175,15 @@ describe('the Book details page', () => {
     await user.type(code, 'PT-BR');
     await waitFor(async () => expect((await details()).language).toBe('pt-BR'));
     await user.clear(code);
+    await user.type(code, 'zh-hant-tw');
+    await waitFor(async () => expect((await details()).language).toBe('zh-Hant-TW'));
+    expect(code).toHaveValue('zh-hant-tw');
+    await user.clear(code);
     await user.type(code, 'en-12');
     expect(await page().findByText('This does not look like a language code. Use one such as en-GB or sv.')).toBeVisible();
     expect(code).toHaveAttribute('aria-invalid', 'true');
     await new Promise((r) => setTimeout(r, 600));
-    expect((await details()).language).toBe('pt-BR');
+    expect((await details()).language).toBe('zh-Hant-TW');
   });
 
   it('a stored code that is not in the list shows under Other…', async () => {
@@ -198,6 +202,10 @@ describe('the Book details page', () => {
     await user.clear(page().getByLabelText('ISBN'));
     await user.type(page().getByLabelText('ISBN'), '978-0-306-40615-7');
     await waitFor(() => expect(page().queryByText('This does not look like an ISBN. Check the digits.')).toBeNull());
+    // Thirteen digits that check out but do not start 978 or 979: a barcode, said as any other wrong number.
+    await user.clear(page().getByLabelText('ISBN'));
+    await user.type(page().getByLabelText('ISBN'), '4006381333931');
+    expect(await page().findByText('This does not look like an ISBN. Check the digits.')).toBeVisible();
   });
 
   it('Use the usual wording fills the notice with the year and the author, or the year alone', async () => {

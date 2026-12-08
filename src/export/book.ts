@@ -19,7 +19,7 @@
 //
 // Novels only: buildManuscript refuses a screenplay, and so does this (F35).
 import { buildManuscript, findFolder, LEVEL_WORD, NotANovelError, type Block, type ManuscriptInput } from './manuscript';
-import { detailsOf } from '../project/details';
+import { detailsOf, languageTag } from '../project/details';
 import { xmlSafe } from './docx';
 import type { BinderNode, FolderLevel } from '../project/types';
 import type { PictureExt } from '../project/paths';
@@ -143,7 +143,6 @@ function labelFromBlocks(blocks: readonly Block[]): string {
 }
 
 const STARTS_AT_DEPTH_2: ReadonlySet<FolderLevel> = new Set<FolderLevel>(['act', 'part', 'chapter']);
-
 
 interface Place {
   /** The chapter-starting folder a node is in (itself for one), or '' for a top-level scene. */
@@ -308,51 +307,6 @@ function pagesOf(input: ManuscriptInput): { front: BookPage[]; back: BookPage[] 
     back.push({ role: 'about', id: 'back-about', heading: d.aboutHeading?.trim() || 'About the author', paragraphs });
   }
   return { front, back };
-}
-
-/**
- * A language tag in its canonical case (`en-GB`, `zh-Hant-TW`) when it is well-formed by BCP 47's
- * grammar (language, extended language, script, region, variants, extensions, private use), else
- * null. What goes into dc:language, xml:lang and the print document's lang must be well-formed
- * (EPUBCheck); buildBook applies it, so the e-book and print get the same language.
- */
-export function languageTag(text: string): string | null {
-  const tags = text.split('-');
-  const out: string[] = [];
-  let i = 0;
-  const alpha = (s: string | undefined, min: number, max: number) => s !== undefined && s.length >= min && s.length <= max && /^[A-Za-z]+$/.test(s);
-  const alnum = (s: string | undefined, min: number, max: number) => s !== undefined && s.length >= min && s.length <= max && /^[A-Za-z0-9]+$/.test(s);
-  if (alpha(tags[0], 2, 3)) {
-    out.push(tags[i++]!.toLowerCase());
-    for (let n = 0; n < 3 && alpha(tags[i], 3, 3); n++) out.push(tags[i++]!.toLowerCase());
-  } else if (alpha(tags[0], 4, 8)) out.push(tags[i++]!.toLowerCase());
-  else return null;
-  if (alpha(tags[i], 4, 4)) {
-    const s = tags[i++]!;
-    out.push(s[0]!.toUpperCase() + s.slice(1).toLowerCase());
-  }
-  if (alpha(tags[i], 2, 2) || (tags[i] !== undefined && /^\d{3}$/.test(tags[i]!))) out.push(tags[i++]!.toUpperCase());
-  const variants = new Set<string>();
-  while (alnum(tags[i], 5, 8) || (tags[i] !== undefined && /^\d[A-Za-z0-9]{3}$/.test(tags[i]!))) {
-    const v = tags[i++]!.toLowerCase();
-    if (variants.has(v)) return null;
-    variants.add(v);
-    out.push(v);
-  }
-  const singletons = new Set<string>();
-  while (tags[i] !== undefined && /^[0-9A-WY-Za-wy-z]$/.test(tags[i]!)) {
-    const s = tags[i++]!.toLowerCase();
-    if (singletons.has(s) || !alnum(tags[i], 2, 8)) return null;
-    singletons.add(s);
-    out.push(s);
-    while (alnum(tags[i], 2, 8)) out.push(tags[i++]!.toLowerCase());
-  }
-  if (tags[i] !== undefined && /^[xX]$/.test(tags[i]!)) {
-    out.push(tags[i++]!.toLowerCase());
-    if (!alnum(tags[i], 1, 8)) return null;
-    while (alnum(tags[i], 1, 8)) out.push(tags[i++]!.toLowerCase());
-  }
-  return i === tags.length ? out.join('-') : null;
 }
 
 /**

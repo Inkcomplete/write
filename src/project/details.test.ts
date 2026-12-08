@@ -7,6 +7,7 @@ import {
   detailsOf,
   isIsbn,
   isLanguageTag,
+  bookLanguage,
   isbnDigits,
   languageName,
 } from './details';
@@ -93,7 +94,7 @@ describe('isIsbn', () => {
     (text) => expect(isIsbn(text)).toBe(true),
   );
 
-  it.each(['', '0-306-40615-3', '978-0-306-40615-8', '12345', '03064061521', 'X306406152', '97803064O6157', '978-0-306-40615-X', '９７８０３０６４０６１５７'])(
+  it.each(['4006381333931', '', '0-306-40615-3', '978-0-306-40615-8', '12345', '03064061521', 'X306406152', '97803064O6157', '978-0-306-40615-X', '９７８０３０６４０６１５７'])(
     'refuses %j',
     (text) => expect(isIsbn(text)).toBe(false),
   );
@@ -102,6 +103,9 @@ describe('isIsbn', () => {
     expect(isbnDigits(' 978-0-306-40615-7 ')).toBe('9780306406157');
     expect(isbnDigits('0-8044-2957-x')).toBe('080442957X');
     expect(isbnDigits('978-0-306-40615-8')).toBeUndefined();
+    // Thirteen digits with a right check digit that do not start 978 or 979 are a product barcode, not an ISBN (T1 review m3).
+    expect(isbnDigits('4006381333931')).toBeUndefined();
+    expect(isbnDigits('979-10-90636-07-1')).toBe('9791090636071');
   });
 });
 
@@ -109,8 +113,40 @@ describe('language', () => {
   it.each(['en', 'en-GB', 'sv', 'nb', 'pt-BR', 'is', 'zh-Hant-TW', 'fil', 'de-1996'])('%s has the shape of a language code', (tag) =>
     expect(isLanguageTag(tag)).toBe(true));
 
-  it.each(['', 'English', 'EN', 'e', 'en_GB', 'en-', '-en', 'en-G', 'en GB', ' en', 'abcd', 'en-abcdefghi'])('%j has not', (tag) =>
+  it.each(['', 'English', 'e', 'en_GB', 'en-', '-en', 'en-G', 'en GB', ' en', 'abcd', 'en-abcdefghi'])('%j has not', (tag) =>
     expect(isLanguageTag(tag)).toBe(false));
+
+  // Checked more tightly (T1 review m4): the shape alone let these through, and an e-book
+  // validator calls each of them a language that is not well-formed.
+  it.each(['en-12', 'en-ab-cd-ef', 'en-GB-x', 'en--GB', 'en-1', 'de-19', 'en-GB-GB', 'x-klingon'])('%j is not well-formed', (tag) =>
+    expect(isLanguageTag(tag)).toBe(false));
+
+  it('bookLanguage gives a code in its usual case, whatever case it was typed in, and null for what is no code', () => {
+    expect(bookLanguage('EN')).toBe('en');
+    expect(bookLanguage('en-gb')).toBe('en-GB');
+    expect(bookLanguage('PT-br')).toBe('pt-BR');
+    expect(bookLanguage('zh-hant-tw')).toBe('zh-Hant-TW');
+    expect(bookLanguage('DE-ch-1901')).toBe('de-CH-1901');
+    expect(bookLanguage('es-419')).toBe('es-419');
+    expect(bookLanguage('sv')).toBe('sv');
+    for (const bad of ['English', 'en-12', '', 'en_GB']) expect(bookLanguage(bad), bad).toBeNull();
+    expect(isLanguageTag('EN')).toBe(true);
+  });
+
+  it('detailsOf reads a language in its usual case; one that is not well-formed is left out', () => {
+    expect(detailsOf({ details: { language: 'en-gb' } })).toEqual({ language: 'en-GB' });
+    expect(detailsOf({ details: { language: 'en-12' } })).toEqual({});
+  });
+
+  it('names a language outside the list by its English name, with the code for a regional form (final review m12)', () => {
+    expect(languageName('ja')).toBe('Japanese');
+    expect(languageName('is')).toBe('Icelandic');
+    expect(languageName('ja-JP')).toBe('Japanese (ja-JP)');
+    expect(languageName('el')).toBe('Greek');
+    // A code no list knows stays as it is.
+    expect(languageName('qqq')).toBe('qqq');
+    expect(languageName('not a code')).toBe('not a code');
+  });
 
   it('the list: fourteen languages, in the order of the form', () => {
     expect(LANGUAGES.map((l) => `${l.name} ${l.code}`)).toEqual([
@@ -140,6 +176,5 @@ describe('language', () => {
     expect(languageName('en-AU')).toBe('English (en-AU)');
     expect(languageName('pt-BR')).toBe('Portuguese (pt-BR)');
     expect(languageName('sv-FI')).toBe('Swedish (sv-FI)');
-    expect(languageName('is')).toBe('is');
   });
 });

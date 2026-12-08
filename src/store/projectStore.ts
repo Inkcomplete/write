@@ -23,7 +23,7 @@ import {
   coverOf,
   picturesOf,
 } from '../project/manifest';
-import { cleanDetail, detailsRecord, isLanguageTag, type DetailKey } from '../project/details';
+import { bookLanguage, cleanDetail, detailsRecord, type DetailKey } from '../project/details';
 import type { BeatTemplate } from '../project/beats';
 import { findNode, insertNode, removeNode, sceneIds, updateFolder } from '../project/binder';
 import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
@@ -676,12 +676,18 @@ export class ProjectStore {
    * Sets one of a novel's details (step 9, preflight F14): an ordinary edit of project.json. The
    * value is stored as cleanDetail gives it; an empty one removes the key, and removes `details`
    * when that leaves nothing in it (a book that never filled a detail in is never written). A
-   * language that is not a language code is not saved (F15); an ISBN is saved as typed (F36). Other
+   * language that is not a well-formed language code is not saved (F15), and one that is, is saved in
+   * its usual case (en-GB); an ISBN is saved as typed (F36). Other
    * keys of `details` are kept. A screenplay has no details. Resolves whether it wrote.
    */
   async setDetail(projectId: string, key: DetailKey, value: string): Promise<boolean> {
-    const next = cleanDetail(key, value);
-    if (key === 'language' && next !== '' && !isLanguageTag(next)) return false;
+    let next = cleanDetail(key, value);
+    if (key === 'language' && next !== '') {
+      // Only a well-formed code, kept in its usual case (en-GB) however it was typed.
+      const tag = bookLanguage(next);
+      if (tag === null) return false;
+      next = tag;
+    }
     return this.updateManifest(projectId, (m) => {
       if (m.kind !== 'novel') return m;
       const old = detailsRecord(m) ?? {};

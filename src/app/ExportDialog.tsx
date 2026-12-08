@@ -19,9 +19,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 import Modal from './Modal';
 import ConfirmDialog from './ConfirmDialog';
 import { detailsHref, focusHeadingOnArrival } from './router';
-import { decorativePictures, makeEpub, type MadeEpub } from './exportBook';
+import { browserLanguage, decorativePictures, makeEpub, type MadeEpub } from './exportBook';
 import { detailsOf, languageName } from '../project/details';
-import { languageTag } from '../export/book';
 import { useProject } from './useProject';
 import { loadBookScenes } from './bookScenes';
 import { download } from './download';
@@ -275,14 +274,13 @@ export default function ExportDialog({
   }
 
   const epub = format === 'epub';
-  const browserLanguage = languageTag(navigator.language) ?? 'en';
-  const language = details.language ? languageTag(details.language) : null;
+  const language = details.language ?? null;
   const checks: { done: boolean; text: string }[] = epub
     ? [
         details.author ? { done: true, text: `Author: ${details.author}` } : { done: false, text: 'No author yet.' },
         language
           ? { done: true, text: `Language: ${languageName(language)}` }
-          : { done: false, text: `No language chosen. This export will say ${languageName(browserLanguage)}.` },
+          : { done: false, text: `No language chosen. This export will say ${languageName(browserLanguage())}.` },
         details.copyright ? { done: true, text: 'Copyright notice' } : { done: false, text: 'No copyright notice yet.' },
         hasCover ? { done: true, text: 'Cover' } : { done: false, text: 'No cover yet. Choose one with the cover button in the left column.' },
         ...(decorative > 0

@@ -5,11 +5,11 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import { strFromU8, unzipSync } from 'fflate';
 import { buildBook, type BookParts } from './book';
-import { bookIdentifier, buildEpub, EPUB_CSS, isbnIdentifier, languageTag, type EpubPicture } from './epub';
+import { bookIdentifier, buildEpub, EPUB_CSS, isbnIdentifier, type EpubPicture } from './epub';
 import { checkEpub } from './testing/epubCheck';
 import type { ManuscriptInput } from './manuscript';
 import { createManifest } from '../project/manifest';
-import { detailsOf, type BookDetails } from '../project/details';
+import { detailsOf, languageTag, type BookDetails } from '../project/details';
 import type { BinderNode, FolderLevel, SceneMeta } from '../project/types';
 
 const meta = (id: string, title = ''): SceneMeta => ({

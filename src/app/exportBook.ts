@@ -8,11 +8,11 @@ import { getStore } from './store';
 import { loadBookScenes } from './bookScenes';
 import { gatherPictures } from './exportPictures';
 import { buildBook } from '../export/book';
-import { bookIdentifier, buildEpub, languageTag } from '../export/epub';
+import { bookIdentifier, buildEpub } from '../export/epub';
 import { exportFileName } from '../export/fileName';
 import { chapterChoices } from '../export/manuscript';
 import { isDecoration } from '../export/xhtml';
-import { detailsOf } from '../project/details';
+import { detailsOf, languageTag } from '../project/details';
 import { countWords } from '../project/wordCount';
 
 export const EPUB_TYPE = 'application/epub+zip';
@@ -40,6 +40,11 @@ export interface MadeEpub {
   languageChosen: boolean;
 }
 
+/** The browser's language as a well-formed code, or `en`: what an export says when the book has none chosen (F15). */
+export function browserLanguage(): string {
+  return languageTag(navigator.language) ?? 'en';
+}
+
 /** dcterms:modified from the book row's `updated` (F21): whole seconds, UTC. */
 function modifiedOf(updated: string | undefined): string {
   const t = updated === undefined ? NaN : Date.parse(updated);
@@ -56,9 +61,8 @@ export async function makeEpub(projectId: string, choices: EpubChoices): Promise
     chapter = chapterChoices(loaded).find((c) => c.id === choices.what) ?? null;
     if (!chapter) throw new Error('That folder is not in the book.');
   }
-  const browser = languageTag(navigator.language) ?? 'en';
   // buildBook keeps the book's language only when well-formed (en-12 gives way to the browser's).
-  const book = buildBook(loaded, { sceneTitles: choices.sceneTitles, fallbackLanguage: browser, ...(chapter ? { chapterId: chapter.id } : {}) });
+  const book = buildBook(loaded, { sceneTitles: choices.sceneTitles, fallbackLanguage: browserLanguage(), ...(chapter ? { chapterId: chapter.id } : {}) });
 
   const blocks = book.chapters.flatMap((c) => c.blocks);
   const printed = new Set(blocks.flatMap((b) => ((b.kind === 'para' || b.kind === 'picture') && b.scene ? [b.scene] : [])));

@@ -6,7 +6,8 @@
 // methods it calls read. Pictures stay on the device as `blob:` URLs.
 import { loadBookScenes, type BookScenes } from './bookScenes';
 import { gatherPictures } from './exportPictures';
-import { buildBook, languageTag, type BookParts } from '../export/book';
+import { buildBook, type BookParts } from '../export/book';
+import { browserLanguage } from './exportBook';
 import type { PrintPicture } from '../export/print';
 import { pictureExtOf } from '../project/paths';
 
@@ -31,7 +32,7 @@ const textOf = (loaded: BookScenes): string => JSON.stringify(loaded.scenes.map(
 
 function bookOf(loaded: BookScenes, sceneTitles: boolean): BookParts {
   // The browser's language when the book has none (F15); buildBook keeps the book's own only when well-formed.
-  return buildBook(loaded, { sceneTitles, fallbackLanguage: languageTag(navigator.language) ?? 'en' });
+  return buildBook(loaded, { sceneTitles, fallbackLanguage: browserLanguage() });
 }
 
 /**

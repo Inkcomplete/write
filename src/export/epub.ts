@@ -14,13 +14,10 @@
 // only date is dcterms:modified, given by the caller (F21), and the identifier is given too
 // (bookIdentifier, F5). No clock and no random value here.
 import { strToU8, zipSync } from 'fflate';
-import { contentsOf, languageTag, type BookPage, type BookParts, type ContentsEntry } from './book';
-
-// languageTag lives with the book model (which applies it for both formats); kept here for callers.
-export { languageTag };
+import { contentsOf, type BookPage, type BookParts, type ContentsEntry } from './book';
 import { xmlEscape, zipTime } from './docx';
 import { isDecoration, renderChapter, renderContents, renderPage, wrapDocument } from './xhtml';
-import { isbnDigits, type BookDetails } from '../project/details';
+import { isbnDigits, languageTag, type BookDetails } from '../project/details';
 import { pictureExtOf, picturePath } from '../project/paths';
 
 /** A picture's bytes as stored (JPEG or PNG) and its size in pixels when known. */
@@ -91,11 +88,10 @@ export async function bookIdentifier(bookId: string, chapterId: string | null): 
   return `urn:uuid:${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-/** `urn:isbn:<digits>` for a valid ISBN (F36); a 13-digit one must start 978 or 979. Undefined otherwise. */
+/** `urn:isbn:<digits>` for a valid ISBN (F36; isbnDigits is the one rule). Undefined otherwise. */
 export function isbnIdentifier(isbn: string | undefined): string | undefined {
   const digits = isbn === undefined ? undefined : isbnDigits(isbn);
-  if (digits === undefined || (digits.length === 13 && !/^97[89]/.test(digits))) return undefined;
-  return `urn:isbn:${digits}`;
+  return digits === undefined ? undefined : `urn:isbn:${digits}`;
 }
 
 /** A picture's manifest id from its path: `img-<id>` (ids are an app's twelve letters and digits). */

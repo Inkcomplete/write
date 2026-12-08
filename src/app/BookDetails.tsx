@@ -10,8 +10,7 @@ import { arrivedForHeading, detailsHref, useRoute } from './router';
 import { useProject } from './useProject';
 import { rememberedAuthor } from './ExportDialog';
 import { requestSync } from '../sync/syncScheduler';
-import { DETAIL_KEYS, LANGUAGES, cleanDetail, detailsOf, isIsbn, isLanguageTag, type DetailKey } from '../project/details';
-import { languageTag } from '../export/book';
+import { DETAIL_KEYS, LANGUAGES, bookLanguage, cleanDetail, detailsOf, isIsbn, isLanguageTag, type DetailKey } from '../project/details';
 import { EmptyTitleError } from '../store/projectStore';
 
 export const DETAILS_TEXT = {
@@ -40,15 +39,14 @@ export function usualNotice(year: number, author: string): string {
   return author ? `© ${year} ${author}. All rights reserved.` : `© ${year}. All rights reserved.`;
 }
 
-/** A code typed under Other…, with its first part lower-cased (T1 review Minor 4). */
+/** A code typed under Other…, as the book would keep it (its usual case: pt-BR); one that is no code yet, trimmed. */
 export function typedLanguage(text: string): string {
   const s = text.trim();
-  const at = s.indexOf('-');
-  return at < 0 ? s.toLowerCase() : `${s.slice(0, at).toLowerCase()}${s.slice(at)}`;
+  return bookLanguage(s) ?? s;
 }
 
-/** Whether a typed code may be saved: the shape the book accepts, and well-formed for the e-book. */
-const goodLanguage = (code: string) => isLanguageTag(code) && languageTag(code) !== null;
+/** Whether a typed code may be saved: a well-formed language code (the store's own rule). */
+const goodLanguage = isLanguageTag;
 
 /** What a field's text is stored as: the heading equal to its default is not stored (F16). */
 function stored(field: Field, text: string): string {

@@ -95,6 +95,19 @@ describe('setDetail', () => {
     expect(Object.hasOwn(await store.loadManifest(id), 'details')).toBe(false);
   });
 
+  it('a language is stored in its usual case, and one that only has the shape of a code is not saved (T1 review m4)', async () => {
+    const { store, id, file } = await fresh();
+    expect(await store.setDetail(id, 'language', 'EN-gb')).toBe(true);
+    expect(JSON.parse((await file()).text).details).toEqual({ language: 'en-GB' });
+    const rev = (await file()).localRev;
+    // The same code in another case is the same code: nothing is written.
+    expect(await store.setDetail(id, 'language', 'en-gb')).toBe(false);
+    expect(await store.setDetail(id, 'language', 'en-12')).toBe(false);
+    expect(await file()).toMatchObject({ localRev: rev });
+    expect(await store.setDetail(id, 'language', 'zh-hant-tw')).toBe(true);
+    expect(JSON.parse((await file()).text).details).toEqual({ language: 'zh-Hant-TW' });
+  });
+
   it('keeps what else is in `details`: keys of a newer version, and a value this version cannot read under another key', async () => {
     const { store, id } = await fresh();
     const m = await store.loadManifest(id);
