@@ -56,7 +56,7 @@ export default function SyncStatus({ projectId, compact = false }: { projectId: 
           </>
         )}
       </span>
-      <Status projectId={projectId} saveFailed={saveFailed} status={status} warn={signedOut !== null} />
+      <Status projectId={projectId} saveFailed={saveFailed} status={status} warn={signedOut !== null} compact={compact} />
     </>
   );
 }
@@ -72,7 +72,7 @@ function WarningIcon() {
   );
 }
 
-function Status({ projectId, saveFailed, status, warn }: { projectId: string; saveFailed: boolean; status: SyncStatusState; warn: boolean }) {
+function Status({ projectId, saveFailed, status, warn, compact }: { projectId: string; saveFailed: boolean; status: SyncStatusState; warn: boolean; compact: boolean }) {
   const [signInFailed, setSignInFailed] = useState<string | null>(null);
   useEffect(() => {
     if (status.state !== 'auth') setSignInFailed(null);
