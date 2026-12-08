@@ -1983,9 +1983,7 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
 }
 .focus-settings-pop h2 { font-size: var(--text-lg); }
 /* ---------- The promise (step 10, T7, section H) ---------- */
-/* The chip: quiet, the same colours in every state (the words and a shape say which). In the
-   scene's line it keeps one width whatever it says, so the line never reflows as the clock runs;
-   the whole sentence is in its name, its tooltip and the popover. */
+/* The chip: quiet, the same colours in every state (the words and a shape say which). */
 .promise-chip { display: inline-flex; min-width: 0; max-width: 100%; }
 .promise-chip-button {
   display: inline-flex;
@@ -1997,7 +1995,13 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
   padding: 0 10px;
   font-size: var(--text-sm);
 }
-.scene-header .promise-chip-button.has-promise { width: 24em; justify-content: flex-start; }
+/* In the scene's line the tools take a line of their own, and a running chip keeps one width,
+   whatever it says, so the line never reflows as the clock runs; the whole sentence is in its
+   name, its tooltip and the popover. */
+.scene-header .scene-tools:has(.promise-chip) { flex: 1 1 100%; min-width: 0; }
+.scene-header .writing-tools:has(.promise-chip) { flex: 1 1 100%; flex-wrap: nowrap; min-width: 0; }
+.scene-header .promise-chip:has(.has-promise) { flex: 0 1 33em; }
+.scene-header .promise-chip-button.has-promise { width: 100%; justify-content: flex-start; }
 .promise-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .promise-icon { flex: none; }
 .promise-pop {
@@ -2025,6 +2029,12 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
 .focus-bar .promise-chip-button { max-width: 100%; }
 .focus-bar .promise-pop { top: auto; bottom: calc(100% + 6px); left: 16px; right: auto; width: min(340px, calc(100vw - 32px)); }
 .focus-bar .promise-pop button { min-height: var(--control); padding: 0 14px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--fg); font-size: var(--text-md); }
+/* On a narrow screen the chip fills what Focus leaves of its line. */
+@media (max-width: 760px) {
+  .scene-header .promise-chip, .scene-header .promise-chip:has(.has-promise) { flex: 1 1 auto; }
+  .scene-header .promise-chip-button { width: 100%; justify-content: flex-start; }
+}
+.promise-pop-now { color: var(--fg-soft); font-variant-numeric: tabular-nums; }
 @media (max-width: 760px) {
   .focus-bar { justify-content: center; padding: 2px 8px; gap: 0 6px; }
   .focus-bar-promise { flex-basis: 100%; margin-right: 0; text-align: center; }

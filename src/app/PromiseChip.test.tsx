@@ -280,6 +280,8 @@ describe('the popover while a promise runs', () => {
     expect(chip()).toHaveAttribute('aria-expanded', 'true');
     const pop = within(screen.getByRole('dialog', { name: 'You promised 2 h 30 min and 500 words today.' }));
     expect(pop.getByText('You promised 2 h 30 min and 500 words today.')).toBeVisible();
+    // The chip's whole sentence, for a chip cut short on a narrow screen.
+    expect(pop.getByText('Paused at 2:30:00. It runs when you type.')).toBeVisible();
     expect(pop.getByRole('button', { name: 'Stop early…' })).toHaveFocus();
     expect(pop.queryByRole('button', { name: 'Make a promise' })).toBeNull();
     onDone.mockReset();

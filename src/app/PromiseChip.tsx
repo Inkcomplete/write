@@ -187,6 +187,8 @@ export default function PromiseChip({ projectId, onDone }: { projectId: string; 
       {open === 'pop' && row && (
         <div id={`${root}-pop`} ref={pop} className="promise-pop" role="dialog" aria-labelledby={`${root}-what`}>
           <p id={`${root}-what`}>{promised}</p>
+          {/* The chip's whole sentence: on a narrow screen the chip may cut it short. */}
+          <p className="promise-pop-now">{text}</p>
           {p.failed && (
             <p role="alert" className="error">
               {PROMISE_TEXT.failed}
@@ -240,7 +242,9 @@ function useSaid(row: PromiseRow | null, phase: Phase | null, text: string): str
       was.overtime = true;
     }
     was.phase = phase;
-  }, [row?.id, phase]); // eslint-disable-line react-hooks/exhaustive-deps -- said at a change of phase, with the text of that moment
+    // Said at a change of phase only, with the text of that moment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [row?.id, phase]);
   return said;
 }
 
