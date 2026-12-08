@@ -1124,6 +1124,79 @@ export class ProjectStore {
     return { kind, id, changed: true };
   }
 
+  // ---- Find and replace (step 8, T5; preflight F43–F46): the store's part. ----
+
+  /**
+   * The text files find and replace looks in, with their revisions: every file in manuscript/ and
+   * bible/ (scenes, note pages, entries), and whether an unsettled conflict is recorded for it.
+   * Never the trash, notes, pictures or project.json. Read in one transaction.
+   */
+  async searchFiles(projectId: string): Promise<{ path: string; text: string; localRev: number; conflict: boolean }[]> {
+    const { db } = this;
+    return this.tx('r', [db.files, db.conflicts], async () => {
+      const rows = (await Promise.all([this.filesIn(projectId, 'manuscript'), this.filesIn(projectId, 'bible')])).flat();
+      const conflicts = new Set((await db.conflicts.where('projectId').equals(projectId).toArray()).map((c) => c.path));
+      return rows.filter((r) => parsePath(r.path) !== null).map((r) => ({ path: r.path, text: r.text, localRev: r.localRev, conflict: conflicts.has(r.path) }));
+    });
+  }
+
+  /** The live file of a scene, note page or entry by its id, with its revision; null when it is not in the book (in the trash, or gone). */
+  async readItem(projectId: string, itemId: string): Promise<{ path: string; text: string; localRev: number } | null> {
+    const row = (await this.sceneRow(projectId, itemId)) ?? (parsePath(biblePath(itemId))?.id === itemId ? await this.db.files.get([projectId, biblePath(itemId)]) : undefined);
+    return row ? { path: row.path, text: row.text, localRev: row.localRev } : null;
+  }
+
+  /**
+   * Writes `body` over the text of the scene, note page or entry at `path`, under its card as it is
+   * now, only while the file is still the one that was read (`expectedLocalRev`): a replace, or the
+   * undoing of one (F43, F44). The stored text is kept as a version first (`reason`), and the write
+   * then goes ahead only over that same row (F1); it never tries again over a row that moved on.
+   * - `written`: the version that holds the old text, and the whole text written;
+   * - `changed`: the file is not the one that was read (nothing written; a version may be spare);
+   * - `conflict`: an unsettled conflict is recorded for the file (nothing written or kept);
+   * - `gone`: the file, or the book, is not there (nothing written or kept);
+   * - `not-kept`: the old text could not be kept (history refused): nothing is written, so that
+   *   every replace can be undone. Unlike the writer's own saves (constraint 3), a replace waits.
+   */
+  async replaceBody(
+    projectId: string,
+    path: string,
+    expectedLocalRev: number,
+    body: string,
+    reason: Extract<KeepReason, 'replace' | 'restore'>,
+  ): Promise<{ status: 'written'; versionId: string; text: string } | { status: 'changed' | 'conflict' | 'gone' | 'not-kept' }> {
+    const { db } = this;
+    const p = parsePath(path);
+    if (!p || p.area === 'trash') return { status: 'gone' };
+    const seen = await this.tx('r', [db.files, db.conflicts], async () => ({
+      row: await db.files.get([projectId, path]),
+      conflict: await db.conflicts.get([projectId, path]),
+    }));
+    if (!seen.row) return { status: 'gone' };
+    if (seen.row.localRev !== expectedLocalRev) return { status: 'changed' };
+    if (seen.conflict) return { status: 'conflict' };
+    const version = await this.keepText(projectId, seen.row, reason);
+    if (!version) return { status: 'not-kept' };
+    return this.tx('rw', [db.projects, db.files, db.sceneIndex, db.conflicts], async () => {
+      if (!(await db.projects.get(projectId))) return { status: 'gone' as const };
+      const row = await db.files.get([projectId, path]);
+      if (!row) return { status: 'gone' as const };
+      if (row.localRev !== expectedLocalRev) return { status: 'changed' as const };
+      if (await db.conflicts.get([projectId, path])) return { status: 'conflict' as const };
+      const updated = now();
+      const text =
+        p.area === 'bible'
+          ? serializeBibleFile({ ...parseBibleFile(row.text).meta, id: p.id, updated }, body)
+          : (() => {
+              const { meta } = parseSceneFile(row.text);
+              return serializeSceneFile({ ...meta, id: meta.id || p.id, updated }, body);
+            })();
+      await this.putFile(projectId, path, text);
+      await db.projects.update(projectId, { updated });
+      return { status: 'written' as const, versionId: version.id, text };
+    });
+  }
+
   /**
    * The scene index of a book. A row written by an older version has no `labels` or no `page` field: it is
    * read again from its file, and stored, so labels, complete marks and note pages always show.
