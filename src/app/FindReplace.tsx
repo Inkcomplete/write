@@ -37,6 +37,8 @@ const changedMeanwhile = (k: number) =>
   k === 1 ? '1 scene was left alone because it changed meanwhile.' : `${plural(k, 'scene')} were left alone because they changed meanwhile.`;
 const conflicted = (k: number) =>
   k === 1 ? '1 scene with an unsettled conflict was left alone.' : `${plural(k, 'scene')} with an unsettled conflict were left alone.`;
+const willLeaveConflicted = (k: number) =>
+  k === 1 ? '1 scene with an unsettled conflict will be left alone.' : `${plural(k, 'scene')} with an unsettled conflict will be left alone.`;
 const changedSince = (k: number) =>
   k === 1 ? '1 scene was left alone because you changed it since.' : `${plural(k, 'scene')} were left alone because you changed them since.`;
 const noVersion = (k: number) =>
@@ -194,9 +196,15 @@ export default function FindReplace({ projectId, from }: { projectId: string; fr
   if (screenplay) return null;
 
   const result = found?.result ?? null;
+  // `Replace all` takes only the scenes the replace will write: one with an unsettled conflict is left alone, and the question says so (I2).
+  const settled = result ? result.scenes.filter((s) => !s.conflict) : [];
+  const leftAlone = result ? result.scenes.length - settled.length : 0;
+  const settledMatches = settled.reduce((n, s) => n + s.count, 0);
+  const settledNotes = settled.reduce((n, s) => n + s.notesAffected, 0);
   const confirmText = result
-    ? `Replace ${plural(result.matches, 'match', 'matches')} of “${found!.query.text}” with ${replacement ? `“${replacement}”` : 'nothing'} in ${plural(result.scenes.length, 'scene')}? Each scene’s text is kept as a version first, and you can undo the whole replace afterwards.`
+    ? `Replace ${plural(settledMatches, 'match', 'matches')} of “${found!.query.text}” with ${replacement ? `“${replacement}”` : 'nothing'} in ${plural(settled.length, 'scene')}? Each scene’s text is kept as a version first, and you can undo the whole replace afterwards.`
     : '';
+  const confirmMore = [...(leftAlone > 0 ? [willLeaveConflicted(leftAlone)] : []), ...(settledNotes > 0 ? [notesLine(settledNotes)] : [])];
 
   return (
     <section className="find-page" aria-labelledby={ids.title}>
@@ -318,11 +326,11 @@ export default function FindReplace({ projectId, from }: { projectId: string; fr
         <ConfirmModal
           title="Replace all?"
           text={confirmText}
-          more={result.notesAffected > 0 ? [notesLine(result.notesAffected)] : undefined}
+          more={confirmMore.length > 0 ? confirmMore : undefined}
           confirmLabel="Replace all"
           onConfirm={() => {
             setAsking(false);
-            void replace(replaceAllOf(result));
+            void replace(replaceAllOf({ ...result, scenes: settled }));
           }}
           onCancel={() => {
             setAsking(false);

@@ -7,6 +7,7 @@ import { flushPendingSave } from './autosave';
 import { bookHref, findHref } from './router';
 import { replaceLines, undoLines } from './FindReplace';
 import { makeAnchor } from '../notes/anchor';
+import { serializeSceneFile } from '../project/sceneFile';
 import type { ProjectStore } from '../store/projectStore';
 
 const requestSync = vi.hoisted(() => vi.fn());
@@ -143,6 +144,26 @@ describe('the Find and replace page', () => {
     expect(await region().findByText('3 matches in 2 scenes.')).toBeVisible();
     await waitFor(() => expect(earlier.queryByRole('button', { name: /^Undo this replace/ })).toBeNull());
     expect(earlier.getByText(/· put back$/)).toBeVisible();
+  });
+
+  it('Replace all counts and replaces only the scenes without an unsettled conflict, and says how many it leaves (I2)', async () => {
+    const meta = (await store.readScene(pid, high)).meta;
+    await store.recordConflict(pid, `manuscript/${high}.md`, serializeSceneFile(meta, 'Theirs, Mara.'), 'r9');
+    const user = await openFind();
+    await find(user, 'mara', 'Nell');
+    await user.click(region().getByRole('button', { name: 'Replace all…' }));
+    const ask = within(await screen.findByRole('dialog', { name: 'Replace all?' }));
+    expect(
+      ask.getByText(
+        'Replace 2 matches of “mara” with “Nell” in 1 scene? Each scene’s text is kept as a version first, and you can undo the whole replace afterwards.',
+      ),
+    ).toBeVisible();
+    expect(ask.getByText('1 scene with an unsettled conflict will be left alone.')).toBeVisible();
+    await user.click(ask.getByRole('button', { name: 'Replace all' }));
+    expect(await region().findByText('Replaced 2 matches in 1 scene.')).toBeVisible();
+    expect(region().queryByText(/unsettled conflict were? left alone/)).toBeNull();
+    expect(await body(low)).toBe('Nell waited. Then Nell slept.');
+    expect(await body(high)).toBe('The tide rose for *Mara*.');
   });
 
   it('says “with nothing” for an empty replacement, and Cancel changes nothing', async () => {
