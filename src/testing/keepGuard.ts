@@ -183,6 +183,6 @@ export function keepGuardCovers(testPath: string): boolean {
   const path = testPath.replace(/\\/g, '/');
   return (
     /\/src\/(store|sync|io|history|search|screenplay)\//.test(path) ||
-    /\/src\/app\/(autosave|unsavedJournal|useProject|restoreVersion)[^/]*\.test\.tsx?$/.test(path)
+    /\/src\/app\/(autosave|unsavedJournal|useProject|restoreVersion|replaceInBook)[^/]*\.test\.tsx?$/.test(path)
   );
 }
