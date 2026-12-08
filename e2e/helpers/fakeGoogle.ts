@@ -124,7 +124,12 @@ export class FakeGoogle {
     });
     await context.exposeFunction('__fakeGoogleRevoke', () => undefined);
 
-    await context.route('**/*', (route) => this.answer(device, route, () => offline));
+    // A tab closed in the middle of a request (some tests close one on purpose) is not a failure.
+    await context.route('**/*', (route) =>
+      this.answer(device, route, () => offline).catch((e: unknown) => {
+        if (!/has been closed/.test(String(e))) throw e;
+      }),
+    );
 
     device.newPage = async () => {
       const page = await context.newPage();
