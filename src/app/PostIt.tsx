@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import ConfirmDialog from './ConfirmDialog';
 import ConfirmModal from './ConfirmModal';
 import { NoteBox } from './NoteBox';
+import { NotInTrashError } from '../store/projectStore';
 import { NoteThread, OtherWordings, metaLine } from './NoteThread';
 import { announceNote, NOTE_SAVE_FAILED } from './NoteLive';
 import { formatNoteDate, plural } from './format';
@@ -100,6 +101,8 @@ export const DELETE_NOTE_FOR_GOOD =
 export const NOTE_DELETED_FOR_GOOD = 'Deleted the note for good.';
 /** What a deletion for good that failed says, on the post-it and in Note changes. */
 export const NOTE_DELETE_FAILED = 'Could not delete this note. Try again.';
+/** What it says when the note turned out not to be in the trash any more (restored on another device, seen by the sync that runs first). */
+export const NOTE_NOT_IN_TRASH = 'This note is no longer in the trash, so it was not deleted.';
 
 /**
  * One note as a post-it (D16, D17): closed, its text clamped to six lines with `Show all`; open, its
@@ -130,6 +133,7 @@ export default function PostIt({
   anchor,
   notePage = false,
   binSentence,
+  onNotDeleted,
 }: {
   note: Note;
   context: 'margin' | 'list';
@@ -153,6 +157,8 @@ export default function PostIt({
   notePage?: boolean;
   /** Where the book's storage keeps deleted files for a while, said when `Delete for good` asks (step 8's sentence). */
   binSentence?: string;
+  /** `Delete for good` found the note no longer in the trash and left it alone: `said` is the sentence, for the list to show (the post-it has left it). */
+  onNotDeleted?: (said: string) => void;
 }) {
   const id = useId();
   const article = useRef<HTMLElement>(null);
@@ -209,11 +215,11 @@ export default function PostIt({
 
   const store = () => useNotes.getState();
   /** Writes, then says `said`; a failure is said on the post-it and in Note changes, and the control stays usable. */
-  const run = async (action: () => Promise<unknown>, said: string, saidFailed = NOTE_SAVE_FAILED): Promise<boolean> => {
+  const run = async (action: () => Promise<unknown>, said: string | (() => string), saidFailed = NOTE_SAVE_FAILED): Promise<boolean> => {
     try {
       if ((await action()) === false) return false;
       setFailed(null);
-      announceNote(said);
+      announceNote(typeof said === 'string' ? said : said());
       return true;
     } catch (e) {
       console.error(e);
@@ -247,7 +253,7 @@ export default function PostIt({
    */
   const leaving = async (
     action: () => Promise<unknown>,
-    said: string,
+    said: string | (() => string),
     focusPostIt = false,
     /** `anyList`: with no neighbour in its own list, the next post-it on the screen will do (Delete for good, section E). */
     more: { saidFailed?: string; anyList?: boolean } = {},
@@ -302,7 +308,20 @@ export default function PostIt({
   /** Confirmed: the note and its replies go for good. Focus goes to the next post-it, or the list's empty line. */
   const deleteForGood = async (button: HTMLButtonElement | null) => {
     setAskingForGood(null);
-    if (!(await leaving(() => store().deleteForGood(note.id), NOTE_DELETED_FOR_GOOD, true, { saidFailed: NOTE_DELETE_FAILED, anyList: true }))) back(button);
+    // No longer in the trash (restored on another device; the sync that runs first saw it): not
+    // deleted, and said so. It leaves this list all the same, so focus moves on as after a deletion.
+    let kept = false;
+    const action = async () => {
+      try {
+        await store().deleteForGood(note.id);
+      } catch (e) {
+        if (!(e instanceof NotInTrashError)) throw e;
+        kept = true;
+      }
+    };
+    const ok = await leaving(action, () => (kept ? NOTE_NOT_IN_TRASH : NOTE_DELETED_FOR_GOOD), true, { saidFailed: NOTE_DELETE_FAILED, anyList: true });
+    if (!ok) back(button);
+    else if (kept) onNotDeleted?.(NOTE_NOT_IN_TRASH);
   };
   /** Only in the trash; and a reply shown alone only when its note was deleted for good (one that has not arrived may still come). */
   const canDeleteForGood = note.trashed && (!orphan || note.noteDeleted === true);

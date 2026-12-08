@@ -1106,6 +1106,7 @@ button.topbar-status-action.warn:hover:not(:disabled) { background: var(--warn-b
 /* Delete all notes in the trash for good (step 11): above the list, with what went wrong beside it. */
 .procrastinote-delete-all { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .procrastinote-delete-all button { white-space: normal; text-align: left; }
+.procrastinote-kept { margin: 0; }
 .procrastinote h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .procrastinote-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .procrastinote-empty p { margin: 0; }

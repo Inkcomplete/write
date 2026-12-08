@@ -273,6 +273,29 @@ export async function whenSyncIdle(): Promise<void> {
   } while (seen !== passChain);
 }
 
+/** How long syncFirst waits for its pass at most. */
+export const SYNC_FIRST_MS = 4_000;
+
+/**
+ * One pass now, waited for: for an act that should see what the storage holds before it goes
+ * ahead (a note deleted for good: it may have been restored on another device, step 11 T2 review
+ * I2). Best effort only. It resolves at once, having asked for nothing, when this book is not the
+ * linked book that is open, or is offline or signed out; and after SYNC_FIRST_MS at the latest,
+ * whatever the pass is doing (it goes on by itself). It never rejects.
+ */
+export async function syncFirst(projectId: string): Promise<void> {
+  const s = session;
+  if (!s || s.stopped || s.linked === false || s.projectId !== projectId) return;
+  const { state } = useSyncStatus.getState();
+  if (state === 'device' || state === 'offline' || state === 'auth') return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  requestSync('now');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, SYNC_FIRST_MS)));
+  await Promise.race([whenSyncIdle(), late]).catch((e: unknown) => console.error(e));
+  clearTimeout(timer);
+}
+
 /**
  * The open book is kept in a storage this version does not know (a newer version linked it):
  * nothing syncs and nothing is changed; the top bar says it needs attention and the storage screen

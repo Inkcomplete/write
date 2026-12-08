@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import ModuleName from './ModuleName';
-import PostIt from './PostIt';
+import PostIt, { NOTE_DELETED_FOR_GOOD } from './PostIt';
 import ConfirmModal from './ConfirmModal';
 import { OWN_BIN } from './TrashScreen';
 import { NoteBox } from './NoteBox';
@@ -46,6 +46,19 @@ const deleteAllLabel = (n: number): string =>
 const deleteAllQuestion = (n: number): string =>
   `${deleteAllLabel(n)}? ${n === 1 ? 'Its replies go too. It is removed' : 'Their replies go too. They are removed'} ${REMOVED_EVERYWHERE}`;
 const NOTES_DELETE_FAILED = 'Could not delete the notes. Try again.';
+/**
+ * What `Delete all …` says it did: `asked` notes were in the trash when it was confirmed, `removed`
+ * went. The rest were out of the trash by then (restored on another device, seen by the sync that
+ * runs first) and were not deleted.
+ */
+function deletedAllSaid(asked: number, removed: number): { said: string; kept: boolean } {
+  const n = (count: number) => count.toLocaleString('en-US');
+  const kept = Math.max(0, asked - removed);
+  if (removed === 0) return { said: `Nothing was deleted: ${asked === 1 ? 'the note is' : 'the notes are'} no longer in the trash.`, kept: true };
+  const deleted = removed === 1 ? NOTE_DELETED_FOR_GOOD : `Deleted ${n(removed)} notes for good.`;
+  if (kept === 0) return { said: deleted, kept: false };
+  return { said: `${deleted} ${kept === 1 ? '1 note is' : `${n(kept)} notes are`} no longer in the trash and ${kept === 1 ? 'was' : 'were'} not deleted.`, kept: true };
+}
 
 /** How long the search waits after the last key before it goes into the address. */
 const SEARCH_WAIT = 300;
@@ -154,12 +167,18 @@ export default function ProcrastinoteView() {
   const pane = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const deleteAllButton = useRef<HTMLButtonElement>(null);
+  /** A sentence about notes that were not deleted because they had left the trash: shown until the list is changed or something else is deleted. */
+  const [notDeleted, setNotDeleted] = useState<string | null>(null);
+  useEffect(() => setNotDeleted(null), [f.show, projectId]);
   const deleteAll = async () => {
     setAskingAll(false);
+    const asked = inTrash;
     try {
       const removed = await useNotes.getState().deleteAllForGood();
       setDeleteFailed(false);
-      announceNote(removed === 1 ? 'Deleted the note for good.' : `Deleted ${removed.toLocaleString('en-US')} notes for good.`);
+      const { said, kept } = deletedAllSaid(asked, removed);
+      setNotDeleted(kept ? said : null);
+      announceNote(said);
       // The button is gone with the notes: focus goes to the list's empty line, or to the heading.
       let tries = 0;
       const settle = () => {
@@ -196,6 +215,7 @@ export default function ProcrastinoteView() {
         notePage={item.note.target?.kind === 'scene' && notePages.has(item.note.target.id)}
         onAttach={() => setAttaching(item.note)}
         binSentence={binSentence}
+        onNotDeleted={setNotDeleted}
       />
     );
   };
@@ -318,6 +338,8 @@ export default function ProcrastinoteView() {
           )}
         </p>
       )}
+
+      {f.show === 'trash' && notDeleted && <p className="procrastinote-kept">{notDeleted}</p>}
 
       {empty && !adding && (
         <div className="procrastinote-empty" data-postit-empty tabIndex={-1}>

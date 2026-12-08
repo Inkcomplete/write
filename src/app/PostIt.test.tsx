@@ -6,7 +6,7 @@ import { PostItCount } from './PostItCount';
 import { NoteLive } from './NoteLive';
 import { formatNoteDate } from './format';
 import { setStore } from './store';
-import { ProjectStore } from '../store/projectStore';
+import { NotInTrashError, ProjectStore } from '../store/projectStore';
 import { resetNotes, useNotes } from '../notes/useNotes';
 import { parseNoteFile } from '../notes/noteFile';
 import { notePath } from '../project/paths';
@@ -46,6 +46,8 @@ async function events(): Promise<NoteEvent[]> {
   return (await store.listNoteFiles(pid)).map((f) => parseNoteFile(f.path, f.text)!).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : 1));
 }
 const last = async () => (await events()).at(-1)!;
+/** A time after every event in the book (the hook's clock only goes forward, across tests too). */
+const later = async () => new Date(Math.max(...(await events()).map((e) => Date.parse(e.at))) + 60_000).toISOString();
 
 /** A note written straight into the book with fixed times, then loaded. */
 async function put(e: Partial<NoteEvent> & Pick<NoteEvent, 'id' | 'kind' | 'note'>): Promise<void> {
@@ -709,6 +711,45 @@ describe('PostIt: Delete for good', () => {
     fireEvent.click(screen.getByRole('article'));
     fireEvent.click(screen.getByRole('button', { name: /^Delete for good:/ }));
     expect(screen.getByRole('dialog')).toHaveTextContent('This cannot be undone.Google Drive keeps deleted files in its own bin for a while.');
+  });
+
+  it('a note that is no longer in the trash (restored elsewhere, seen by the sync first) is not deleted: said so, told to the list, focus moves on', async () => {
+    const note = await trashed('Restored elsewhere');
+    const told: string[] = [];
+    function List() {
+      const notes = useNotes((x) => x.notes).filter((x) => x.trashed);
+      return (
+        <main>
+          <button type="button" data-postit-fallback>
+            Add a loose note
+          </button>
+          <div data-postit-list>
+            {notes.map((n) => (
+              <PostIt key={n.id} context="list" targetLine="Loose note" note={n} open onOpen={() => {}} onNotDeleted={(said) => told.push(said)} />
+            ))}
+          </div>
+          {notes.length === 0 && (
+            <div data-postit-empty tabIndex={-1}>
+              <p>No notes match.</p>
+            </div>
+          )}
+          <NoteLive />
+        </main>
+      );
+    }
+    render(<List />);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'deleteNoteForGood').mockImplementation(async () => {
+      await store.addNoteEvent(pid, { id: 'elsewhere000', kind: 'restore', note: note.id, source: 'writer', at: await later(), text: '' });
+      throw new NotInTrashError(notePath(note.id));
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Delete for good:/ }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete for good' }));
+    const SAID = 'This note is no longer in the trash, so it was not deleted.';
+    await waitFor(() => expect(live()).toHaveTextContent(SAID));
+    expect(told).toEqual([SAID]);
+    expect(s().notes.map((x) => [x.id, x.trashed])).toEqual([[note.id, false]]);
+    await waitFor(() => expect(screen.getByText('No notes match.').closest('[data-postit-empty]')).toHaveFocus());
   });
 
   it('a deletion that fails says so on the post-it, and the note stays in the trash', async () => {

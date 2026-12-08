@@ -1,7 +1,7 @@
 // The Procrastinote page in the open book (Task 7b): its heading, summary and filters (in the
 // address, so they survive a reload and Back), the groups in book order, loose notes, note pages,
 // the trash and Restore, Make it a loose note, Go to, the unreadable count and the empty states.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addScene, freshStore, openApp } from './testing';
@@ -285,6 +285,71 @@ describe('what the page does', () => {
       await user.click(postIt);
       await user.click(within(postIt).getByRole('button', { name: /^Delete for good: / }));
       expect(screen.getByRole('dialog')).toHaveTextContent('Google Drive keeps deleted files in its own bin for a while.');
+    });
+
+    // Fix round 1 (review I2): a note restored on another device is seen by the sync before the deletion, and is kept.
+    it('a note that is no longer in the trash when the deletion runs is not deleted, and the page says so', async () => {
+      const user = userEvent.setup();
+      await twoInTheTrash();
+      await openNotes({ show: 'trash' });
+      // The sync before the deletion brings a restore from another device.
+      const real = store.deleteNoteForGood.bind(store);
+      const spy = vi.spyOn(store, 'deleteNoteForGood').mockImplementation(async (projectId, noteId) => {
+        await store.addNoteEvent(pid, { id: 'elsewhere1', kind: 'restore', note: 'a', source: 'writer', at: '2026-12-07T10:00:00Z', text: '' });
+        return real(projectId, noteId);
+      });
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const postIt = await screen.findByRole('article', { name: /^Note on “lamp was dark”/ });
+      await user.click(postIt);
+      await user.click(within(postIt).getByRole('button', { name: /^Delete for good: / }));
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete for good' }));
+      const SAID = 'This note is no longer in the trash, so it was not deleted.';
+      expect(await screen.findByText(SAID, { selector: '.procrastinote-kept' })).toBeVisible();
+      expect(screen.getByRole('status', { name: 'Note changes' })).toHaveTextContent(SAID);
+      // It is out of the trash list, whole, and focus is on the next post-it there.
+      await waitFor(() => expect(screen.queryByText('Why dark?')).toBeNull());
+      await waitFor(() => expect(screen.getByRole('article', { name: 'Loose note' })).toHaveFocus());
+      const left = await events();
+      expect(left.some((e) => e.extra?.forGood === true)).toBe(false);
+      expect(left.map((e) => e.id)).toEqual(expect.arrayContaining(['a', 'ra', 't1']));
+      spy.mockRestore();
+      // The sentence goes when the list is changed.
+      fireEvent.change(select('Show'), { target: { value: 'open' } });
+      expect(await screen.findByText('Why dark?')).toBeVisible();
+      expect(screen.queryByText(SAID, { selector: '.procrastinote-kept' })).toBeNull();
+    });
+
+    it('Delete all … deletes only what is still in the trash, and says how many were not deleted', async () => {
+      const user = userEvent.setup();
+      await twoInTheTrash();
+      await openNotes({ show: 'trash' });
+      const real = store.deleteTrashedNotesForGood.bind(store);
+      const spy = vi.spyOn(store, 'deleteTrashedNotesForGood').mockImplementation(async (projectId) => {
+        await store.addNoteEvent(pid, { id: 'elsewhere2', kind: 'restore', note: 'b', source: 'writer', at: '2026-12-07T10:00:00Z', text: '' });
+        return real(projectId);
+      });
+      await user.click(await screen.findByRole('button', { name: 'Delete all 2 notes in the trash for good…' }));
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete for good' }));
+      const SAID = 'Deleted the note for good. 1 note is no longer in the trash and was not deleted.';
+      expect(await screen.findByText(SAID, { selector: '.procrastinote-kept' })).toBeVisible();
+      expect(screen.getByRole('status', { name: 'Note changes' })).toHaveTextContent(SAID);
+      const left = await events();
+      expect(left.filter((e) => e.extra?.forGood === true).map((e) => e.note)).toEqual(['a']);
+      expect(left.map((e) => e.id)).toEqual(expect.arrayContaining(['b', 't2']));
+
+      // Every one of them restored meanwhile: nothing is deleted.
+      spy.mockRestore();
+      await put({ id: 't4', kind: 'trash', note: 'b', at: '2026-12-07T12:00:00Z' });
+      vi.spyOn(store, 'deleteTrashedNotesForGood').mockImplementation(async (projectId) => {
+        await store.addNoteEvent(pid, { id: 'elsewhere3', kind: 'restore', note: 'b', source: 'writer', at: '2026-12-08T10:00:00Z', text: '' });
+        return real(projectId);
+      });
+      await user.click(await screen.findByRole('button', { name: 'Delete the 1 note in the trash for good…' }));
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete for good' }));
+      const NONE = 'Nothing was deleted: the note is no longer in the trash.';
+      expect(await screen.findByText(NONE, { selector: '.procrastinote-kept' })).toBeVisible();
+      expect((await events()).filter((e) => e.extra?.forGood === true)).toHaveLength(1);
+      vi.restoreAllMocks();
     });
 
     it('a reply in the trash has no button of its own: it goes with its note', async () => {

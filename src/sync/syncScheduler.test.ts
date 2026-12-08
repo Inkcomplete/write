@@ -24,7 +24,7 @@ import { statsPath } from '../goals/stats';
 import { sharePath } from '../project/paths';
 import type { ShareRecord } from '../share/types';
 import { countWords as countWordsInto } from './testing/countWords';
-import { PULL_EVERY_MS, PUSH_IDLE_MS, PUSH_MAX_MS, requestSync, signIn, startSync, useSyncStatus, whenSyncIdle } from './syncScheduler';
+import { PULL_EVERY_MS, PUSH_IDLE_MS, PUSH_MAX_MS, SYNC_FIRST_MS, requestSync, signIn, startSync, syncFirst, useSyncStatus, whenSyncIdle } from './syncScheduler';
 
 vi.mock('./syncEngine', async (importOriginal) => {
   const real = await importOriginal<typeof import('./syncEngine')>();
@@ -1321,5 +1321,65 @@ describe('a share record that cannot be pushed (step 11, T1 review I1)', () => {
     expect(vi.mocked(engine.syncOnce).mock.calls).toHaveLength(2);
     expect(tried.length).toBeGreaterThan(before);
     expect((await store.syncSnapshot(pid)).files.find((f) => f.path === sharePath(SHARE))?.dirty).toBe(true);
+  });
+});
+
+// Step 11, T2 fix round 1 (review I2): one pass before a note is deleted for good, so a restore
+// already in the storage is seen. Best effort: bounded, and never waited for when it cannot run.
+describe('syncFirst', () => {
+  it('runs one pass and waits for it: what another device pushed is here when it resolves', async () => {
+    await link();
+    await begin();
+    const other = await otherDevice();
+    await other.write(sceneId, 'The river rose again.');
+    const passes = vi.mocked(engine.syncOnce).mock.calls.length;
+    await syncFirst(pid);
+    expect(vi.mocked(engine.syncOnce).mock.calls.length).toBe(passes + 1);
+    expect((await store.readScene(pid, sceneId)).body).toBe('The river rose again.');
+  });
+
+  it('gives up after a short while when the storage is slow, and the pass goes on by itself', async () => {
+    await link();
+    await begin();
+    fakeTimers();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = releaseHeld = r));
+    const real = provider.list.bind(provider);
+    vi.spyOn(provider, 'list').mockImplementation(async (r) => {
+      await gate;
+      return real(r);
+    });
+    let done = false;
+    const waiting = syncFirst(pid).then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(SYNC_FIRST_MS - 1);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await waiting;
+    expect(done).toBe(true);
+    release();
+    await whenSyncIdle();
+  });
+
+  it('does not wait at all for a book that is not linked, another book, a book offline or signed out', async () => {
+    const passes = () => vi.mocked(engine.syncOnce).mock.calls.length;
+    // Not linked, no session.
+    let before = passes();
+    await syncFirst(pid);
+    expect(passes()).toBe(before);
+    await link();
+    await begin();
+    before = passes();
+    await syncFirst('someotherbook');
+    expect(passes()).toBe(before);
+    for (const state of ['offline', 'auth'] as const) {
+      useSyncStatus.setState({ state });
+      await syncFirst(pid);
+      expect(passes()).toBe(before);
+    }
+    useSyncStatus.setState({ state: 'saved' });
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    await syncFirst(pid);
+    expect(passes()).toBe(before);
+    online.mockRestore();
   });
 });

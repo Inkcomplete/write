@@ -8,7 +8,7 @@ import { getStore } from '../app/store';
 import { NotFoundError } from '../store/projectStore';
 import { isAppId, newId } from '../project/ids';
 import { noteIdOf } from '../project/paths';
-import { requestSync } from '../sync/syncScheduler';
+import { requestSync, syncFirst } from '../sync/syncScheduler';
 import { foldNotes } from './fold';
 import type { Message, Note } from './fold';
 import { parseNoteFile } from './noteFile';
@@ -51,10 +51,12 @@ export interface NotesState {
   /**
    * Deletes a note in the trash for good, its replies with it (section E): from this device now,
    * from the storage and the writer's other devices by the sync it asks for. It cannot be undone.
-   * Rejects with NotInTrashError, changing nothing, for a note that is not in the trash.
+   * Rejects with NotInTrashError, changing nothing, for a note that is not in the trash. It syncs
+   * once first when it can (syncFirst), so that also holds for a note another device has restored
+   * and pushed; the notes are read again either way.
    */
   deleteForGood(noteId: string): Promise<void>;
-  /** Deletes every note in the trash for good; resolves how many went. Nothing is written when there is none. */
+  /** Deletes every note in the trash for good, after the same sync; resolves how many went. Nothing is written when there is none. */
   deleteAllForGood(): Promise<number>;
 }
 
@@ -201,11 +203,19 @@ export const useNotes: UseBoundStore<StoreApi<NotesState>> = create<NotesState>(
     if (running) return running;
     const done = (async () => {
       const store = getStore();
-      const removed = noteId === null ? (await store.deleteTrashedNotesForGood(projectId)).removed : (await store.deleteNoteForGood(projectId, noteId), 1);
-      if (removed > 0) requestSync('edit');
-      // The notes are gone whatever the reading back does: a failure to read is not a failure to delete.
-      await load(projectId, true).catch((e: unknown) => console.error(e));
-      return removed;
+      // One sync pass first, when the book is linked and online: a note restored on another
+      // device is then out of the trash here too, and is not deleted (the store refuses it; with
+      // all of them, it is not among them). Best effort: bounded, and a failure changes nothing.
+      await syncFirst(projectId).catch((e: unknown) => console.error(e));
+      try {
+        const removed = noteId === null ? (await store.deleteTrashedNotesForGood(projectId)).removed : (await store.deleteNoteForGood(projectId, noteId), 1);
+        if (removed > 0) requestSync('edit');
+        return removed;
+      } finally {
+        // Read again whatever happened: the notes are gone, or the refused one is shown where it now is.
+        // A failure to read is not a failure to delete.
+        await load(projectId, true).catch((e: unknown) => console.error(e));
+      }
     })().finally(() => deleting.delete(key));
     deleting.set(key, done);
     return done;
