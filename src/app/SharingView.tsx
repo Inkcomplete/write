@@ -14,7 +14,9 @@
 // runs, that entry's buttons cannot be pressed and its live region says what is happening. Stop
 // first, then delete (F20): `Delete the copy` is offered only for a copy whose link the app has
 // already removed, or a OneDrive copy it never linked; `Remove from this list` only for an entry
-// with no working link (F23, F26).
+// with no working link (F23, F26), or, behind a question that says the link may still work, for an
+// entry whose Stop sharing or Delete the copy was just answered "cannot find" (T7 ruling: otherwise
+// such an entry is a dead end). That answer is held on screen only: after a reload, Stop again.
 //
 // Every save of a record is stamped with timeAfter(the record as read); a record that changed
 // meanwhile (ShareNotSavedError) is read again and the save tried once more, then the writer is
@@ -104,6 +106,9 @@ export const SHARING_TEXT = {
   notSaved: 'This list could not be updated to say so.',
   /** Invented: `Remove from this list` could not be written. */
   notRemoved: 'This entry could not be removed from the list. Try again.',
+  /** Invented (T7 ruling): the question before removing an entry whose copy could not be found. */
+  removeUnfoundTitle: 'Remove from this list?',
+  removeUnfoundText: 'Inkcomplete could not find this copy, so it could not check whether the link still works. If it does, removing it here does not stop it.',
   /** Invented (T5 review M3): Google's answer to a change of access was lost, so the level is not claimed. */
   accessUnsure: (wanted: LinkAccess) =>
     `Google did not answer, so Inkcomplete cannot tell whether anyone with the link can ${wanted === 'comment' ? 'now' : 'still'} comment. Choose “Change to View” or “Change to Comment” to be sure.`,
@@ -134,7 +139,9 @@ function dayOf(iso: string): string {
 const isLink = (where: ShareWhere): where is LinkWhere => where === 'gdocs' || where === 'onedrive';
 
 /** Whether `from` still describes the copy and link that `asRead` did: a change made for one is never stamped on another. */
-const sameCopy = (from: ShareRecord, asRead: ShareRecord) => from.remoteId === asRead.remoteId && from.linkCreatedAt === asRead.linkCreatedAt;
+const sameCopy = (from: Pick<ShareRecord, 'remoteId' | 'linkCreatedAt'>, asRead: Pick<ShareRecord, 'remoteId' | 'linkCreatedAt'>) =>
+  from.remoteId === asRead.remoteId && from.linkCreatedAt === asRead.linkCreatedAt;
+const copyOf = (r: ShareRecord) => ({ remoteId: r.remoteId, linkCreatedAt: r.linkCreatedAt });
 
 /** A target's sentence for the screen: never a status number or a code (a refusal's are taken out). */
 function plain(err: unknown, where: LinkWhere): string {
@@ -185,10 +192,27 @@ interface EntryState {
   /** T5 review M3: a change of access whose answer was lost: the level is not shown until one is confirmed. */
   accessUnsure: boolean;
   copied: 'yes' | 'failed' | null;
+  /**
+   * The copy and link (as `sameCopy` compares them) that a Stop sharing or Delete the copy was
+   * answered "cannot find" for: `Remove from this list` is offered, behind a question, while the
+   * record still names that copy. Never stored: after a reload the writer presses Stop again.
+   */
+  unfound: { remoteId: string | null; linkCreatedAt: string | null } | null;
 }
-const IDLE: EntryState = { step: null, done: [], problem: null, accessUnsure: false, copied: null };
+const IDLE: EntryState = { step: null, done: [], problem: null, accessUnsure: false, copied: null, unfound: null };
 
-type Dialog = { kind: 'share' } | { kind: 'stop'; record: ShareRecord; alsoDelete: boolean } | { kind: 'delete'; record: ShareRecord };
+type Dialog =
+  | { kind: 'share' }
+  | { kind: 'stop'; record: ShareRecord; alsoDelete: boolean }
+  | { kind: 'delete'; record: ShareRecord }
+  | { kind: 'removeUnfound'; record: ShareRecord; at: number };
+
+/** Whether `Remove from this list` is offered for an entry without a question: no link of the app's works, nor may one of the writer's. */
+const freelyRemovable = (r: ShareRecord) => !hasActiveLink(r) && !(isHandedOver(r) && r.copyDeletedAt === null);
+/** An entry that may still have a working link, but whose copy was just answered "cannot find": Remove is offered behind a question. */
+const isUnfound = (r: ShareRecord, state: EntryState) => !freelyRemovable(r) && state.unfound !== null && sameCopy(r, state.unfound);
+/** The answer "cannot find" from a target. */
+const isGone = (err: unknown) => err instanceof ShareError && err.code === 'gone';
 
 export default function SharingView({ projectId, targets = LINK_TARGETS }: { projectId: string; targets?: readonly LinkTarget[] }) {
   const titleId = useId();
@@ -239,7 +263,7 @@ export default function SharingView({ projectId, targets = LINK_TARGETS }: { pro
   const run = (r: ShareRecord, first: Step, work: (step: (s: Step) => void) => Promise<void>) => {
     if (running.current.has(r.id)) return;
     running.current.add(r.id);
-    patch(r.id, { step: first, done: [], problem: null, copied: null });
+    patch(r.id, { step: first, done: [], problem: null, copied: null, ...(first === 'remove' ? {} : { unfound: null }) });
     void work((s) => patch(r.id, { step: s }))
       .catch((e: unknown) => {
         console.error('A sharing action failed.', e instanceof Error ? e.name : typeof e);
@@ -369,7 +393,7 @@ export default function SharingView({ projectId, targets = LINK_TARGETS }: { pro
       } catch (err) {
         // Only Google's or Microsoft's own answer that the link is gone counts: anything else, it still works.
         const known = err instanceof ShareError && (err.code === 'gone' || err.code === 'signin');
-        patch(r.id, { problem: known ? plain(err, where) : SHARING_TEXT.stopFailed });
+        patch(r.id, { problem: known ? plain(err, where) : SHARING_TEXT.stopFailed, ...(isGone(err) ? { unfound: copyOf(r) } : {}) });
         return;
       }
       const stopped = await saveChange(projectId, r, (from) => (sameCopy(from, r) ? { ...from, stoppedAt: timeAfter(from, new Date()) } : null));
@@ -401,7 +425,7 @@ export default function SharingView({ projectId, targets = LINK_TARGETS }: { pro
         await signedIn;
         await t.deleteCopy(r);
       } catch (err) {
-        patch(r.id, { problem: plain(err, where) });
+        patch(r.id, { problem: plain(err, where), ...(isGone(err) ? { unfound: copyOf(r) } : {}) });
         return;
       }
       const saved = await saveChange(projectId, r, (from) => (sameCopy(from, r) ? { ...from, copyDeletedAt: timeAfter(from, new Date()) } : null));
@@ -431,11 +455,16 @@ export default function SharingView({ projectId, targets = LINK_TARGETS }: { pro
     });
   };
 
-  const remove = (r: ShareRecord, at: number) => {
-    if (running.current.has(r.id) || hasActiveLink(r)) return;
+  /**
+   * `unfound`: the writer confirmed removing an entry whose copy could not be found; it may still
+   * have a working link, and is removed only while the stored record names that same copy and link.
+   */
+  const remove = (r: ShareRecord, at: number, unfound = false) => {
+    if (running.current.has(r.id) || (hasActiveLink(r) && !unfound)) return;
     afterRemove.current = { id: r.id, index: at };
+    const allowed = (from: ShareRecord) => (unfound ? sameCopy(from, r) : !hasActiveLink(from));
     run(r, 'remove', async () => {
-      const saved = await saveChange(projectId, r, (from) => (hasActiveLink(from) ? null : { ...from, removedAt: timeAfter(from, new Date()) }));
+      const saved = await saveChange(projectId, r, (from) => (allowed(from) ? { ...from, removedAt: timeAfter(from, new Date()) } : null));
       if (!saved) {
         afterRemove.current = null;
         patch(r.id, { problem: SHARING_TEXT.notRemoved });
@@ -511,7 +540,7 @@ export default function SharingView({ projectId, targets = LINK_TARGETS }: { pro
               onAccess={(access) => changeAccess(r, access)}
               onStop={(from) => openDialog({ kind: 'stop', record: r, alsoDelete: false }, from)}
               onDelete={(from) => openDialog({ kind: 'delete', record: r }, from)}
-              onRemove={() => remove(r, at)}
+              onRemove={(from) => (isUnfound(r, states[r.id] ?? IDLE) ? openDialog({ kind: 'removeUnfound', record: r, at }, from) : remove(r, at))}
             />
           ))}
         </ul>
@@ -544,6 +573,19 @@ export default function SharingView({ projectId, targets = LINK_TARGETS }: { pro
           confirmLabel={SHARING_TEXT.deleteCopy}
           danger
           onConfirm={() => deleteCopy(dialog.record)}
+          onCancel={cancelDialog}
+        />
+      )}
+      {dialog?.kind === 'removeUnfound' && (
+        <ConfirmModal
+          title={SHARING_TEXT.removeUnfoundTitle}
+          text={SHARING_TEXT.removeUnfoundText}
+          confirmLabel={SHARING_TEXT.remove}
+          danger
+          onConfirm={() => {
+            setDialog(null);
+            remove(dialog.record, dialog.at, true);
+          }}
           onCancel={cancelDialog}
         />
       )}
@@ -621,7 +663,7 @@ function Entry({
   onAccess(access: LinkAccess): void;
   onStop(from: HTMLElement): void;
   onDelete(from: HTMLElement): void;
-  onRemove(): void;
+  onRemove(from: HTMLElement): void;
 }) {
   const linkId = useId();
   const busy = state.step !== null;
@@ -691,10 +733,11 @@ function Entry({
       </button>,
     );
   }
-  // Never for a working link (F23, F26), nor for a copy handed over that may carry the writer's own.
-  if (!active && !(handedOver && !deleted)) {
+  // Never for a working link (F23, F26), nor for a copy handed over that may carry the writer's own,
+  // unless the copy could not be found just now (asked first, in the page).
+  if (freelyRemovable(r) || isUnfound(r, state)) {
     buttons.push(
-      <button key="remove" type="button" aria-disabled={disabled} onClick={press(onRemove)}>
+      <button key="remove" type="button" aria-disabled={disabled} onClick={(e) => !busy && onRemove(e.currentTarget)}>
         {SHARING_TEXT.remove}
       </button>,
     );

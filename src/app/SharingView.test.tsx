@@ -419,7 +419,7 @@ describe('Update the shared copy', () => {
     expect(hasActiveLink(after)).toBe(false);
     expect(after.stoppedAt).not.toBeNull();
     expect(after.copyDeletedAt).not.toBeNull();
-    expect(entries()[0]).toHaveTextContent('Link removed · copy deleted');
+    await waitFor(() => expect(entries()[0]).toHaveTextContent('Link removed · copy deleted'));
   });
 
   it('a target that says nothing was changed leaves the record as it is, and its sentence is shown, not “stopped” (T5 review M1)', async () => {
@@ -526,7 +526,7 @@ describe('Stop sharing', () => {
     const after = (await stored(r.id))!;
     expect(after.stoppedAt).not.toBeNull();
     expect(after.copyDeletedAt).toBeNull();
-    expect(entries()[0]).toHaveTextContent('Link removed');
+    await waitFor(() => expect(entries()[0]).toHaveTextContent('Link removed'));
     await waitFor(() => expect(entry(0).getByRole('heading', { level: 2 })).toHaveFocus());
   });
 
@@ -541,7 +541,7 @@ describe('Stop sharing', () => {
     const after = (await stored(r.id))!;
     expect(after.stoppedAt).not.toBeNull();
     expect(after.copyDeletedAt).not.toBeNull();
-    expect(entries()[0]).toHaveTextContent('Link removed · copy deleted');
+    await waitFor(() => expect(entries()[0]).toHaveTextContent('Link removed · copy deleted'));
   });
 
   it('a OneDrive copy: the box names OneDrive, and the copy goes to its recycle bin', async () => {
@@ -567,15 +567,19 @@ describe('Stop sharing', () => {
     await waitFor(() => expect(entry(0).getByRole('heading', { level: 2 })).toHaveFocus());
   });
 
-  it('a copy the account cannot find is “cannot find”, never “stopped”; the entry keeps its link and no Remove is offered (F26)', async () => {
+  it('a copy the account cannot find is “cannot find”, never “stopped”; the entry keeps its link, and Remove is offered only now, behind a question (F26, T7 ruling)', async () => {
     const r = rec();
+    expect(hasActiveLink(r)).toBe(true);
     const { user, dialog } = await stopDialog(r);
+    expect(buttonNames(0)).not.toContain('Remove from this list');
     target('gdocs').stop.mockRejectedValueOnce(new ShareError('gone', GOOGLE_SHARE_TEXT.gone));
     await user.click(dialog.getByRole('button', { name: 'Stop sharing' }));
     expect(await entry(0).findByText(GOOGLE_SHARE_TEXT.gone)).toBeVisible();
     expect(entries()[0]).not.toHaveTextContent('Stopped sharing');
+    expect(entries()[0]).not.toHaveTextContent(/stopped/i);
+    expect(entries()[0]).toHaveTextContent('Link active');
     expect(await stored(r.id)).toEqual(r);
-    expect(buttonNames(0)).not.toContain('Remove from this list');
+    expect(buttonNames(0)).toContain('Remove from this list');
   });
 
   it('stopped, and the list could not be written twice over: said plainly', async () => {
@@ -613,8 +617,8 @@ describe('Change to View or Comment (Google Docs)', () => {
     const after = (await stored(r.id))!;
     expect(after.access).toBe('comment');
     expect(Date.parse(after.accessChangedAt!)).toBeGreaterThan(Date.parse(r.accessChangedAt!));
-    expect(entries()[0]).toHaveTextContent('Anyone with the link can: View and comment');
-    expect(buttonNames(0)).toContain('Change to View');
+    await waitFor(() => expect(entries()[0]).toHaveTextContent('Anyone with the link can: View and comment'));
+    await waitFor(() => expect(buttonNames(0)).toContain('Change to View'));
     await waitFor(() => expect(entry(0).getByRole('heading', { level: 2 })).toHaveFocus());
   });
 
@@ -649,7 +653,7 @@ describe('Delete the copy', () => {
     expect(await entry(0).findByText('The copy was moved to your Google Drive trash.')).toBeVisible();
     expect(target('gdocs').calls).toEqual(['signIn', 'deleteCopy']);
     expect((await stored(r.id))!.copyDeletedAt).not.toBeNull();
-    expect(buttonNames(0)).toEqual(['Remove from this list']);
+    await waitFor(() => expect(buttonNames(0)).toEqual(['Remove from this list']));
   });
 
   it('a OneDrive copy handed over: the question says a link made in OneDrive stops working (F20)', async () => {
@@ -664,8 +668,8 @@ describe('Delete the copy', () => {
     expect(dialog.getByText('If you made a link in OneDrive, it stops working when the copy is deleted.')).toBeVisible();
     await user.click(dialog.getByRole('button', { name: 'Delete the copy' }));
     expect(await entry(0).findByText('The copy was moved to your OneDrive recycle bin.')).toBeVisible();
-    expect(entries()[0]).toHaveTextContent('Copy deleted');
-    expect(buttonNames(0)).toEqual(['Remove from this list']);
+    await waitFor(() => expect(entries()[0]).toHaveTextContent('Copy deleted'));
+    await waitFor(() => expect(buttonNames(0)).toEqual(['Remove from this list']));
   });
 
   it('a refusal because the link still works is said, and nothing is recorded as deleted', async () => {
@@ -683,6 +687,98 @@ describe('Delete the copy', () => {
 });
 
 describe('Remove from this list', () => {
+  const ASK = 'Remove from this list?';
+  const ASK_TEXT =
+    'Inkcomplete could not find this copy, so it could not check whether the link still works. If it does, removing it here does not stop it.';
+
+  /** An entry whose Stop sharing was answered “cannot find”. */
+  async function cannotFind(r: ShareRecord) {
+    await save(r);
+    await openPage();
+    await waitFor(() => expect(entries()).toHaveLength(1));
+    const user = userEvent.setup();
+    const t = target(r.where as LinkWhere);
+    t.stop.mockRejectedValueOnce(new ShareError('gone', GOOGLE_SHARE_TEXT.gone));
+    await user.click(entry(0).getByRole('button', { name: 'Stop sharing' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Stop sharing' }));
+    expect(await entry(0).findByText(GOOGLE_SHARE_TEXT.gone)).toBeVisible();
+    return { user, t };
+  }
+
+  it('after “cannot find”: asks first, in its own words; Cancel changes nothing and returns to the button', async () => {
+    const r = rec();
+    const { user, t } = await cannotFind(r);
+    const button = entry(0).getByRole('button', { name: 'Remove from this list' });
+    await user.click(button);
+    const dialog = within(screen.getByRole('dialog', { name: ASK }));
+    expect(dialog.getByText(ASK_TEXT)).toBeVisible();
+    expect(dialog.getAllByRole('button').map((b) => b.textContent)).toEqual(['Remove from this list', 'Cancel']);
+    expect(dialog.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(button).toHaveFocus();
+    expect(await stored(r.id)).toEqual(r);
+    expect(t.calls).toEqual(['signIn']);
+    expect(t.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('after “cannot find”: confirmed, the entry leaves the list (removedAt), is never said to be stopped, and no longer counts as a link that works', async () => {
+    const r = rec();
+    const { user, t } = await cannotFind(r);
+    await user.click(entry(0).getByRole('button', { name: 'Remove from this list' }));
+    await user.click(within(screen.getByRole('dialog', { name: ASK })).getByRole('button', { name: 'Remove from this list' }));
+    await waitFor(() => expect(screen.queryAllByRole('listitem').filter((li) => li.classList.contains('sharing-entry'))).toHaveLength(0));
+    expect(screen.getByText('You have not shared anything from this book yet.')).toHaveFocus();
+    const text = (await store.listFiles(pid)).find((f) => f.path === sharePath(r.id))!.text;
+    expect(text).toMatch(/removedAt: \S+Z/);
+    expect(text).toMatch(/stoppedAt: null/);
+    expect(await store.listShares(pid)).toEqual([]);
+    expect(t.calls).toEqual(['signIn']);
+    expect(t.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('after Delete the copy was answered “cannot find” on a OneDrive copy handed over: Remove is offered, behind the same question', async () => {
+    const r = handedOver();
+    await save(r);
+    await openPage();
+    await waitFor(() => expect(entries()).toHaveLength(1));
+    expect(buttonNames(0)).not.toContain('Remove from this list');
+    const user = userEvent.setup();
+    target('onedrive').deleteCopy.mockRejectedValueOnce(new ShareError('gone', ONEDRIVE_SHARE_TEXT.gone));
+    await user.click(entry(0).getByRole('button', { name: 'Delete the copy' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete the copy' }));
+    expect(await entry(0).findByText(ONEDRIVE_SHARE_TEXT.gone)).toBeVisible();
+    expect(entries()[0]).toHaveTextContent('Copy in OneDrive · share it there');
+    await user.click(entry(0).getByRole('button', { name: 'Remove from this list' }));
+    await user.click(within(screen.getByRole('dialog', { name: ASK })).getByRole('button', { name: 'Remove from this list' }));
+    await waitFor(() => expect(screen.queryAllByRole('listitem').filter((li) => li.classList.contains('sharing-entry'))).toHaveLength(0));
+    expect((await store.listFiles(pid)).find((f) => f.path === sharePath(r.id))!.text).toMatch(/removedAt: \S+Z/);
+  });
+
+  it('“cannot find” is not remembered: after a reload the entry has no Remove until Stop is pressed again', async () => {
+    const r = rec();
+    await cannotFind(r);
+    expect(buttonNames(0)).toContain('Remove from this list');
+    cleanup();
+    await openPage();
+    await waitFor(() => expect(entries()).toHaveLength(1));
+    expect(buttonNames(0)).not.toContain('Remove from this list');
+  });
+
+  it('another device made a new link meanwhile: “cannot find” was about the old copy, so Remove goes; a removal asked before the pull is not written over the new link', async () => {
+    const r = rec();
+    const { user } = await cannotFind(r);
+    // The question is open when a pull brings a new link for the same record (D16 on another device).
+    await user.click(entry(0).getByRole('button', { name: 'Remove from this list' }));
+    const later = at(5);
+    await store.saveShare(pid, { ...r, remoteId: 'docnew', link: docLink('docnew'), linkCreatedAt: later, updatedAt: later, accessChangedAt: later }, { newLink: true });
+    await user.click(within(screen.getByRole('dialog', { name: ASK })).getByRole('button', { name: 'Remove from this list' }));
+    expect(await entry(0).findByText('This entry could not be removed from the list. Try again.')).toBeVisible();
+    expect((await stored(r.id))!.removedAt).toBeNull();
+    await waitFor(() => expect(entry(0).getByRole('textbox')).toHaveValue(docLink('docnew')));
+    expect(buttonNames(0)).not.toContain('Remove from this list');
+  });
+
   it('sets removedAt (the record stays in the book) and focus goes to the entry now in its place, then to the empty sentence', async () => {
     const a = emailRec({ sharedAt: at(3) });
     const b = rec({ sharedAt: at(2), linkCreatedAt: at(2), updatedAt: at(2), accessChangedAt: at(2), stoppedAt: at(4) });
