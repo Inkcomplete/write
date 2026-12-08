@@ -706,30 +706,83 @@ test('both devices edit the same scene on OneDrive: the conflict screen keeps bo
   expect(stored.join('\n')).toContain('Two roads. Right, said B.');
 });
 
-test('after a reload a OneDrive book asks to sign in; the click signs in and saving resumes', async ({ microsoft }) => {
+/** The names of what the page's sessionStorage holds for the OneDrive sign-in (never its value). */
+const storedSignInFields = (page: Page) =>
+  page.evaluate(() => {
+    const raw = sessionStorage.getItem('inkcomplete.onedrive.signin');
+    return raw === null ? null : Object.keys(JSON.parse(raw) as object).sort();
+  });
+
+// Decided by the owner on 8 December 2026: the OneDrive sign-in is kept for the tab.
+test('a reload keeps the OneDrive sign-in (no window, no hidden attempt); a new tab signs in for itself', async ({ microsoft }) => {
   const { a, b } = await twoDevicesOnOneDrive(microsoft, 'Night Shift', [['Clock', 'Midnight.']]);
   await openScene(b.page, 'Clock');
   await openScene(a.page, 'Clock');
+  expect(await storedSignInFields(a.page)).toEqual(['clientId', 'refreshToken', 'v']);
+  expect(await a.page.evaluate(() => Object.keys(localStorage).filter((k) => /onedrive|signin/i.test(k)))).toEqual([]);
+  const opened = a.windowsOpened;
+  const url = a.page.url();
+
   await a.page.reload();
   await expect(a.page.getByLabel('Scene text')).toHaveText('Midnight.');
+  await expect(status(a.page)).toHaveText(SAVED_OD);
+  await typeAtEnd(a.page, ' One o’clock.');
+  await a.page.clock.fastForward(5_000);
+  await expect(status(a.page)).toHaveText(SAVED_OD);
+  await expect.poll(() => oneDriveScenes(microsoft, 'Night Shift').join('\n')).toContain('Midnight. One o’clock.');
+  expect(a.silentAttempts).toBe(0);
+  expect(a.windowsOpened).toBe(opened);
+  expect(a.popupsBlocked).toBe(0);
+  expect(await storedSignInFields(a.page)).toEqual(['clientId', 'refreshToken', 'v']);
+
+  await regainFocus(b.page);
+  await expect(b.page.getByLabel('Scene text')).toHaveText('Midnight. One o’clock.');
+
+  // The tab is closed and the book opened in a new one: nothing was kept for it, so it asks.
+  await a.page.close({ runBeforeUnload: true });
+  const tab = await a.newPage();
+  await tab.goto(url);
+  await expect(tab.getByLabel('Scene text')).toHaveText('Midnight. One o’clock.');
+  await expect(status(tab)).toHaveText('Sign in to keep saving');
+  expect(await storedSignInFields(tab)).toBeNull();
   // One hidden attempt (Microsoft has no session it can use quietly), and no window without a click.
+  expect(a.silentAttempts).toBe(1);
+  expect(a.popupsBlocked).toBe(0);
+  expect(a.windowsOpened).toBe(opened);
+  await typeAtEnd(tab, ' Two o’clock.');
+  await tab.clock.fastForward(5_000);
+  await expect(status(tab)).toHaveText('Sign in to keep saving');
+
+  await status(tab).click();
+  await expect(status(tab)).toHaveText(SAVED_OD);
+  expect(a.windowsOpened).toBe(opened + 1);
+  expect(a.popupsBlocked).toBe(0);
+  expect(oneDriveScenes(microsoft, 'Night Shift')).toHaveLength(1);
+  expect(oneDriveScenes(microsoft, 'Night Shift')[0]).toContain('Midnight. One o’clock. Two o’clock.');
+  expect(await storedSignInFields(tab)).toEqual(['clientId', 'refreshToken', 'v']);
+});
+
+test('a kept OneDrive sign-in that Microsoft refuses after a reload is removed, and the click signs in again', async ({ microsoft }) => {
+  const { a } = await twoDevicesOnOneDrive(microsoft, 'Day Shift', [['Clock', 'Noon.']]);
+  await openScene(a.page, 'Clock');
+  microsoft.graph.expireTokens();
+  microsoft.graph.revokeRefreshTokens();
+  await a.page.reload();
+  await expect(a.page.getByLabel('Scene text')).toHaveText('Noon.');
   await expect(status(a.page)).toHaveText('Sign in to keep saving');
+  await expect(a.page.getByText('Not signed in to OneDrive. Your work is saved on this device.')).toBeVisible();
+  expect(await storedSignInFields(a.page)).toBeNull();
   expect(a.silentAttempts).toBe(1);
   expect(a.popupsBlocked).toBe(0);
   await typeAtEnd(a.page, ' One o’clock.');
   await a.page.clock.fastForward(5_000);
-  await expect(status(a.page)).toHaveText('Sign in to keep saving');
 
   const opened = a.windowsOpened;
   await status(a.page).click();
   await expect(status(a.page)).toHaveText(SAVED_OD);
   expect(a.windowsOpened).toBe(opened + 1);
-  expect(a.popupsBlocked).toBe(0);
-  expect(oneDriveScenes(microsoft, 'Night Shift')).toHaveLength(1);
-  expect(oneDriveScenes(microsoft, 'Night Shift')[0]).toContain('Midnight. One o’clock.');
-
-  await regainFocus(b.page);
-  await expect(b.page.getByLabel('Scene text')).toHaveText('Midnight. One o’clock.');
+  expect(oneDriveScenes(microsoft, 'Day Shift')[0]).toContain('Noon. One o’clock.');
+  expect(await storedSignInFields(a.page)).toEqual(['clientId', 'refreshToken', 'v']);
 });
 
 // Step 7, Task 2b (F31): the fakes carry a picture's bytes through the browser exactly as sent,
