@@ -151,6 +151,11 @@ The promise chip:
 - `Could not save the promise on this device.` is also shown inside `A promise` when the promise cannot be made or saved.
 - The three excuse buttons are a group named by the "still owed" sentence (for screen readers only).
 
+The storage screen (fix wave, ruling of 8 December):
+
+- `Inkcomplete can only see its own folder in your OneDrive (in Apps), not your other files.` — was `(Apps / Inkcomplete)`. OneDrive names the app's folder itself, after the app's registration; the owner's shows `Inkcomplete app`. The sentence is now true whatever the folder is called.
+- `In your OneDrive: Apps / Inkcomplete’s own folder / <book>.` — was `Apps / Inkcomplete / <book>.`, for the same reason (invented wording; the owner may prefer another). MANUAL §9, the privacy page and the hand checks say the same; the README already did.
+
 Sync: no new sentence. The three goal clash sentences are section F's (`The book’s target was changed on both devices. It keeps this device’s target.`, and the same with `deadline` and `daily goal`). The goals-and-sync report misquoted the first as "word target"; the code is right.
 
 ## Known open points

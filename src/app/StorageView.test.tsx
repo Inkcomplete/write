@@ -171,7 +171,7 @@ describe('book storage screen', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'OneDrive' })).toBeVisible();
     expect(
       within(card('OneDrive')).getByText(
-        'Inkcomplete can only see its own folder in your OneDrive (Apps / Inkcomplete), not your other files.',
+        'Inkcomplete can only see its own folder in your OneDrive (in Apps), not your other files.',
       ),
     ).toBeVisible();
     expect(use).toBeDisabled();
@@ -192,7 +192,7 @@ describe('book storage screen', () => {
     expect(await (await topBar()).findByText('Saved to OneDrive')).toBeVisible();
     expect(await screen.findByText('This book is now saved to OneDrive.')).toBeVisible();
     expect(remotePaths(oneBacking)).toEqual([sceneFile(sceneId), 'project.json']);
-    expect(within(card('OneDrive')).getByText('In your OneDrive: Apps / Inkcomplete / The Salt Road.')).toBeVisible();
+    expect(within(card('OneDrive')).getByText('In your OneDrive: Apps / Inkcomplete’s own folder / The Salt Road.')).toBeVisible();
   });
 
   it('a lapsed Microsoft sign-in asks to sign in to Microsoft, not Google', async () => {
@@ -759,7 +759,9 @@ describe('privacy page', () => {
     expect(page).toContain('Files.ReadWrite.AppFolder');
     expect(page).toContain('login.microsoftonline.com');
     expect(page).toContain('graph.microsoft.com');
-    expect(page).toContain('Apps / Inkcomplete');
+    // The folder is named by OneDrive after the app: the page gives no name of its own for it.
+    expect(page).toContain('a folder in <em>Apps</em> that OneDrive names after the app');
+    expect(page).not.toContain('Apps / Inkcomplete');
     // Pointing at or focusing a Google Drive button loads Google's sign-in code before any click.
     expect(page).toMatch(/pointing at a Google Drive button, or moving the keyboard focus onto it, already loads Google’s sign-in code/);
   });

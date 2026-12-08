@@ -1,5 +1,5 @@
 // OneDrive storage over Microsoft Graph v1.0, through fetch. Scope Files.ReadWrite.AppFolder:
-// the app sees only its own folder, `Apps / Inkcomplete` in the writer's OneDrive
+// the app sees only its own folder, in `Apps` in the writer's OneDrive, named by OneDrive after the app
 // (`/me/drive/special/approot`, looked up once and then addressed by its item id). Layout inside it: <book folder> / project.json and
 // manuscript|bible|trash|notes/<id>.md, and the picture files (step 7) in images/ and trash/, each
 // `<id>.jpg` or `<id>.png`. A book folder is identified by its Graph item id

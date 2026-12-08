@@ -50,7 +50,7 @@ export const STORAGE_OPTIONS: StorageOption[] = [
   {
     id: 'onedrive',
     name: 'OneDrive',
-    note: 'Inkcomplete can only see its own folder in your OneDrive (Apps / Inkcomplete), not your other files.',
+    note: 'Inkcomplete can only see its own folder in your OneDrive (in Apps), not your other files.',
     signInNote: signInNote('OneDrive', 'Microsoft'),
   },
   { id: 'local', name: 'A folder on this computer', note: 'Chrome and Edge on a computer only.' },

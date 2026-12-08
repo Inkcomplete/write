@@ -185,7 +185,7 @@ You can also keep a book in a folder on your computer, in your Google Drive, in 
 Inside a book, choose the words at the right of the top bar that say whether your work is saved (for example **Saved on this device**), or choose **Settings**, then **Where this book is kept** under **Storage**. The screen is called **Where this book is kept**. To go back to writing, choose **Back to the book** above the heading, or the book's title in the top bar. It lists five places:
 
 - **Google Drive.** "Inkcomplete can only see the files it creates in your Drive, not your other files."
-- **OneDrive.** "Inkcomplete can only see its own folder in your OneDrive (Apps / Inkcomplete), not your other files."
+- **OneDrive.** "Inkcomplete can only see its own folder in your OneDrive (in Apps), not your other files."
 - **A folder on this computer.** "Chrome and Edge on a computer only."
 - **S3-compatible storage.** "Amazon S3, Cloudflare R2, MinIO and others. For people who already have a bucket." Section 36 covers it.
 - **This device only.** Marked **In use** while the book is not kept anywhere else.
@@ -210,7 +210,7 @@ If your browser blocks the window, the screen says "Your browser blocked the Goo
 
 1. Choose **Use OneDrive**.
 2. A Microsoft window opens. Sign in with your personal, work or school Microsoft account and choose **Accept**.
-3. The book is saved in your OneDrive in the app's own folder, inside OneDrive's **Apps** folder, in a folder named after the book. OneDrive names the app's folder after the app itself: in the picture below it shows as **Inkcomplete app**. The storage screen calls it **Apps / Inkcomplete**: "In your OneDrive: Apps / Inkcomplete / *your book's title*."
+3. The book is saved in your OneDrive in the app's own folder, inside OneDrive's **Apps** folder, in a folder named after the book. OneDrive names the app's folder after the app itself: in the picture below it shows as **Inkcomplete app**. The storage screen gives no name for it: "In your OneDrive: Apps / Inkcomplete’s own folder / *your book's title*."
 
 ![OneDrive in a browser: the folder Inkcomplete app, holding two folders named after books and a file settings.json, with "Shared" in the Sharing column of each](screenshots/onedrive-folder.png)
 

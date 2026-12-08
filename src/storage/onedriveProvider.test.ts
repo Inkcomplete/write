@@ -137,7 +137,7 @@ describe('OneDriveProvider', () => {
 
   it('a remembered app folder id that is gone is looked up again once', async () => {
     const { graph, provider } = await connected();
-    graph.remove(graph.approotId()); // the writer deleted Apps / Inkcomplete
+    graph.remove(graph.approotId()); // the writer deleted the app's own folder in Apps
     expect(await provider.listProjects()).toEqual([]);
     const again = await provider.createProject('Again');
     expect(graph.items.get(again.id)!.parentId).toBe(graph.approotId());

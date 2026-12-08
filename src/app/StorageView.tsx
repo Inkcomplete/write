@@ -67,7 +67,9 @@ const WORDS: Record<
     browse: 'Look in OneDrive',
     place: 'OneDrive',
     listName: 'Books in OneDrive',
-    where: (ref) => `In your OneDrive: Apps / Inkcomplete / ${ref.title}.`,
+    // OneDrive names the app's folder itself, after the app's registration (the owner's reads
+    // `Inkcomplete app`): the sentence says where it is without claiming a name for it.
+    where: (ref) => `In your OneDrive: Apps / Inkcomplete’s own folder / ${ref.title}.`,
   },
   s3: {
     use: 'Use S3 storage',
