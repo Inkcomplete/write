@@ -357,14 +357,17 @@ function rangesOf(face: PrintTypeface): [number, number][] {
 
 /**
  * The characters of `text` the face's files do not hold (F12), each once, in the order they first
- * appear, with how many times each occurs. Spaces, line ends and control characters are not counted
- * (they print nothing). These print in one of the device's own typefaces (owner default G10).
+ * appear, with how many times each occurs. Spaces, line ends, control characters and invisible
+ * marks are not counted (they print nothing); the text is read in its composed form. These print in one of the device's own typefaces (owner default G10).
  */
 export function missingFromFace(text: string, face: PrintTypeface): { char: string; count: number }[] {
   const ranges = rangesOf(face);
   const counts = new Map<string, number>();
-  for (const char of text) {
-    if (/[\s\p{Cc}]/u.test(char)) continue;
+  // A letter typed with a separate accent (e + ́, as macOS pastes it) prints as the one letter the
+  // face has: count it as that. Marks that print nothing of their own (a variation selector, a
+  // joiner, a soft hyphen) are not letters to look for (T4 review m1).
+  for (const char of text.normalize('NFC')) {
+    if (/[\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u.test(char)) continue;
     const cp = char.codePointAt(0)!;
     if (ranges.some(([lo, hi]) => cp >= lo && cp <= hi)) continue;
     counts.set(char, (counts.get(char) ?? 0) + 1);

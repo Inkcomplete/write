@@ -193,16 +193,18 @@ function fakeDocument(keeps: (css: string) => { rules: number; size?: string; ma
 describe('printCapabilities (F6)', () => {
   const CHROME = (css: string) => ({ rules: 1, size: css.includes('size') ? '5in 8in' : '', marginRules: css.includes('@bottom-center') ? 1 : 0 });
 
-  it('Chrome and Edge 131 or later: the page size, left and right pages, margin boxes', () => {
+  // The three cases below are parsers made up for the test. Which real browser's parser behaves as
+  // which is not known from here (T4 review m2): Firefox and Safari are hand checks in docs/manual-checks.md.
+  it('a parser that keeps everything: the page size, left and right pages, margin boxes', () => {
     expect(printCapabilities(fakeDocument(CHROME).doc)).toEqual({ size: true, leftRight: true, marginBoxes: true });
   });
 
-  it('Firefox: the page size only (no :left or :right, no margin boxes)', () => {
+  it('a parser that drops :left rules and margin rules: the page size only', () => {
     const { doc } = fakeDocument((css) => (css.includes(':left') ? { rules: 0 } : { rules: 1, size: css.includes('size') ? '5in 8in' : '' }));
     expect(printCapabilities(doc)).toEqual({ size: true, leftRight: false, marginBoxes: false });
   });
 
-  it('Safari before 18.2: left and right pages only (the size declaration is dropped, no margin boxes)', () => {
+  it('a parser that drops the size declaration and margin rules: left and right pages only', () => {
     const { doc } = fakeDocument(() => ({ rules: 1, marginRules: 0 }));
     expect(printCapabilities(doc)).toEqual({ size: false, leftRight: true, marginBoxes: false });
   });

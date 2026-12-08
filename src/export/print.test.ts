@@ -286,6 +286,15 @@ describe('the font files against fonts.css (F7)', () => {
 });
 
 describe('missingFromFace (F12)', () => {
+  it('text typed as a letter and a separate accent is counted as the one letter it prints as; invisible marks are not counted (T4 review m1)', () => {
+    // e + U+0301, as pasted from macOS: the face has é.
+    expect(missingFromFace('cafe\u0301 e\u0301te\u0301', 'literata')).toEqual([]);
+    // A heart with the "show as emoji" mark, a soft hyphen, a zero-width joiner: only the heart is a letter to print.
+    expect(missingFromFace('\u2764\uFE0F co\u00ADop \u200D', 'literata')).toEqual([{ char: '\u2764', count: 1 }]);
+    // An accent with no letter the face can join it to is still counted, on its own.
+    expect(missingFromFace('\u03A9\u0301', 'literata')).toEqual([{ char: '\u038F', count: 1 }]);
+  });
+
   it('nothing for text in Latin letters, punctuation and the usual signs', () => {
     expect(missingFromFace('Æsir, Łódź, “Ça va?” — señor… 5 € ‘ok’ ß œ ŉ ẞ\tend\n', 'literata')).toEqual([]);
   });
