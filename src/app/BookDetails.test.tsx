@@ -207,10 +207,29 @@ describe('the Book details page', () => {
     await user.click(page().getByRole('button', { name: 'Use the usual wording' }));
     expect(page().getByLabelText('Copyright notice')).toHaveValue(`© ${year}. All rights reserved.`);
     await waitFor(async () => expect((await details()).copyright).toBe(`© ${year}. All rights reserved.`));
+    // The button is gone while the field holds a notice; emptied, it is back and uses the author.
+    expect(page().queryByRole('button', { name: 'Use the usual wording' })).toBeNull();
     await user.type(page().getByLabelText('Author'), 'Ann Writer');
+    await user.clear(page().getByLabelText('Copyright notice'));
     await user.click(page().getByRole('button', { name: 'Use the usual wording' }));
     expect(page().getByLabelText('Copyright notice')).toHaveValue(`© ${year} Ann Writer. All rights reserved.`);
     await waitFor(async () => expect((await details()).copyright).toBe(`© ${year} Ann Writer. All rights reserved.`));
+  });
+
+  it('Use the usual wording is not offered over a notice the writer has written (final review I2)', async () => {
+    const notice = 'Text © 2024 Ann Writer\nMap © 2024 Tom Mapper\nAll rights reserved.';
+    await store.setDetail(pid, 'copyright', notice);
+    const user = userEvent.setup();
+    await openDetails();
+    expect(page().getByLabelText('Copyright notice')).toHaveValue(notice);
+    expect(page().queryByRole('button', { name: 'Use the usual wording' })).toBeNull();
+    // Typed and not yet saved counts too; only spaces does not.
+    await user.clear(page().getByLabelText('Copyright notice'));
+    expect(page().getByRole('button', { name: 'Use the usual wording' })).toBeVisible();
+    await user.type(page().getByLabelText('Copyright notice'), '  ');
+    expect(page().getByRole('button', { name: 'Use the usual wording' })).toBeVisible();
+    await user.type(page().getByLabelText('Copyright notice'), '©');
+    expect(page().queryByRole('button', { name: 'Use the usual wording' })).toBeNull();
   });
 
   it('the author’s heading is stored only when it differs from the default (F16)', async () => {

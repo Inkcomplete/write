@@ -301,12 +301,15 @@ export default function BookDetails({ projectId }: { projectId: string }) {
         )}
         <div className="details-notice">
           {input('copyright', 'Copyright notice', { many: true })}
-          <button
-            type="button"
-            onClick={() => edit('copyright', usualNotice(new Date().getFullYear(), drafts.author.trim() || (book.author ?? '')), true)}
-          >
-            {DETAILS_TEXT.usual}
-          </button>
+          {/* Only into an empty field: it never replaces a notice the writer wrote (final review I2). */}
+          {drafts.copyright.trim() === '' && (
+            <button
+              type="button"
+              onClick={() => edit('copyright', usualNotice(new Date().getFullYear(), drafts.author.trim() || (book.author ?? '')), true)}
+            >
+              {DETAILS_TEXT.usual}
+            </button>
+          )}
         </div>
         {input('dedication', 'Dedication', { many: true })}
         {input('aboutAuthor', 'About the author', { many: true })}
