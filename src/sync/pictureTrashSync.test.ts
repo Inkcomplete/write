@@ -689,3 +689,53 @@ describe('a picture withdrawn while its push is on the way (step 7 final review 
     expect(await list(A)).toEqual([]);
   });
 });
+
+describe('review round 1 (T4 review C1, I1, M1, M2)', () => {
+  it('C1: restore finds the picture already there; the pass deletes the live picture before the trash copy goes: the bytes are put back, not lost', async () => {
+    const { A, B, C, id, sync, settle, remote, here, bytesAt, list, add } = await devices();
+    const p = await add(A, jpeg(1));
+    await settle();
+    await A.store.trashPicture(id, p.id);
+    await sync(A);
+    await sync(C);
+    expect(remote()).toEqual([tp(p.id)]);
+    // B's pass has pulled trash/<id> and is about to delete images/<id> as trashed elsewhere. The
+    // writer presses Restore: its first step has run, and the pass gets in at its list step.
+    const del = B.store.applyPictureRemoteDelete.bind(B.store);
+    const inner = B.store as unknown as { updateManifest: (...a: unknown[]) => Promise<unknown> };
+    const upd = inner.updateManifest.bind(B.store);
+    let answer: unknown;
+    let once = false;
+    vi.spyOn(B.store, 'applyPictureRemoteDelete').mockImplementation(async (...args) => {
+      if (once) return del(...args);
+      once = true;
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      let reached!: () => void;
+      const atList = new Promise<void>((r) => (reached = r));
+      const spy = vi.spyOn(inner, 'updateManifest').mockImplementation(async (...a) => {
+        reached();
+        await gate;
+        return upd(...a);
+      });
+      const restore = B.store.restoreFromTrash(id, tp(p.id));
+      await atList;
+      spy.mockImplementation(upd);
+      const done = await del(...args);
+      release();
+      answer = await restore;
+      return done;
+    });
+    await sync(B);
+    vi.restoreAllMocks();
+    expect(answer).toMatchObject({ kind: 'picture', id: p.id, restoredTo: ip(p.id) });
+    expect(await here(B)).toEqual([ip(p.id)]);
+    expect(await bytesAt(B, ip(p.id))).toEqual([...jpeg(1)]);
+    await settle([B, A, C], 4);
+    expect(remote()).toEqual([ip(p.id)]);
+    for (const d of [A, B, C]) {
+      expect(await here(d)).toEqual([ip(p.id)]);
+      expect((await list(d)).map(([x]) => x)).toEqual([p.id]);
+    }
+  });
+});

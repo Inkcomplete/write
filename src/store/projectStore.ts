@@ -1643,14 +1643,30 @@ export class ProjectStore {
       const list: unknown[] = Array.isArray(m.pictures) ? m.pictures : [];
       return list.some((v) => isEntryOf(v, id)) ? m : { ...m, pictures: [...list, entry] };
     });
-    await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes, pdb.tombstones], async () => {
+    // The trash copy goes only while the picture is live with its bytes, looked at again in this
+    // transaction: a sync pass may have deleted the live picture since the first one (it does so
+    // on the strength of this very trash copy). The bytes are then put back from the copy.
+    const at = picturePath(id, placed.ext);
+    const settled = await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes, pdb.tombstones], async () => {
       const row = await pdb.pictures.get([projectId, path]);
-      if (!row) return;
+      if (!row) return true;
+      const live = await pdb.pictures.get([projectId, at]);
+      if (live && live.digest !== row.digest) return false; // other bytes arrived at the path meanwhile
+      if (!live) {
+        const stored = await pdb.pictureBytes.get([projectId, path]);
+        if (!stored) return true;
+        await pdb.pictureBytes.put({ projectId, path: at, bytes: stored.bytes });
+        await pdb.pictures.put({ projectId, path: at, digest: row.digest, size: row.size, localRev: 1, remoteRev: null, dirty: true, pushing: null });
+        await pdb.tombstones.delete([projectId, at]);
+      }
       await pdb.tombstones.put({ projectId, path, remoteRev: row.remoteRev ?? UNSEEN_PICTURE_REV, digest: row.digest, forGood: true });
       await pdb.pictures.delete([projectId, path]);
       await pdb.pictureBytes.delete([projectId, path]);
       await this.releaseWaitingRemovals(projectId);
+      return true;
     });
+    // The trash copy is still there: restored again from the start, beside the picture now at its path (`asNew`).
+    if (!settled) return this.restorePicture(projectId, path);
     await this.forgetTrashed(projectId, [path]);
     const description = picturesOf(await this.loadManifest(projectId)).find((p) => p.id === id)?.description ?? entry.description;
     return { kind: 'picture', id, restoredTo: picturePath(id, placed.ext), title: description, where: placed.where, folderId: null, folderTitle: null, asNew: id !== wasId };
