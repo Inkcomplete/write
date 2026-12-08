@@ -216,7 +216,7 @@ describe('the S3 card on the book’s storage screen', () => {
     expect(within(s3Card()).getByRole('link', { name: /^How to set up a bucket ?\(opens in a new tab\)$/ })).toHaveAttribute('href', S3_GUIDE_URL);
     expect(
       screen.getByText(
-        'Your books are stored in your own storage and nowhere else: in your browser on this device, in a folder on your computer, or in your own Google Drive, OneDrive or S3-compatible storage. Inkcomplete has no server, so nobody but you has access to them.',
+        'Your books are stored in your own storage and nowhere else, unless you share a copy: in your browser on this device, in a folder on your computer, or in your own Google Drive, OneDrive or S3-compatible storage. Inkcomplete has no server, so nobody but you has access to them. When you share a chapter or a book, anyone who has the copy or its link can read that copy.',
       ),
     ).toBeVisible();
   });

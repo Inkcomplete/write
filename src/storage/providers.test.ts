@@ -132,7 +132,7 @@ describe('getProvider', () => {
 
   it('the ownership statement names every storage', () => {
     expect(OWNERSHIP_STATEMENT).toBe(
-      'Your books are stored in your own storage and nowhere else: in your browser on this device, in a folder on your computer, or in your own Google Drive, OneDrive or S3-compatible storage. Inkcomplete has no server, so nobody but you has access to them.',
+      'Your books are stored in your own storage and nowhere else, unless you share a copy: in your browser on this device, in a folder on your computer, or in your own Google Drive, OneDrive or S3-compatible storage. Inkcomplete has no server, so nobody but you has access to them. When you share a chapter or a book, anyone who has the copy or its link can read that copy.',
     );
   });
 
