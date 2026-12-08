@@ -12,6 +12,7 @@ import { GDriveProvider } from '../storage/gdriveProvider';
 import { LocalProvider, type DirectoryHandleLike } from '../storage/localProvider';
 import { OneDriveProvider } from '../storage/onedriveProvider';
 import type { StorageProvider } from '../storage/types';
+import * as before from './testing/engineBeforePictures';
 import { createFakeDirectory } from '../storage/testing/fakeDirectory';
 import { fakeDrive } from '../storage/testing/fakeDrive';
 import { fakeGraph } from '../storage/testing/fakeGraph';
@@ -1747,6 +1748,17 @@ describe('syncEngine', () => {
     expect(failures.slice(0, Number(process.env.SHOW ?? 3))).toEqual([]);
   }, Math.max(120_000, seeds * 400));
 
+  // Step 8 (constraint 6, F27): device B still runs an older build (the engine frozen before step 7). It pushes a clean
+  // trash file back, so a deletion need not stick; the book must converge all the same, without loss.
+  it('converges with one device on an older build: the same random runs, the Trash screen used on the newer device only', async () => {
+    const failures: string[] = [];
+    for (let seed = Number(process.env.FROM ?? 1); seed < Number(process.env.FROM ?? 1) + seeds; seed++) {
+      const failure = await convergeRun(seed, 'novel', undefined, false, true);
+      if (failure) failures.push(`older build ${failure}`);
+    }
+    expect(failures.slice(0, Number(process.env.SHOW ?? 3))).toEqual([]);
+  }, Math.max(120_000, seeds * 400));
+
   // Step 6 (pre-flight F2, F3, F23): the same random runs over S3-compatible storage, whose
   // revision is a hash of the content, with and without conditional DELETE. Also checked: every PUT
   // carried a condition, and without conditional DELETE every DELETE came right after a HEAD that
@@ -1808,16 +1820,24 @@ function prng(seed: number): () => number {
  * the middle of the pass. Then conflicts are resolved by a fixed rule and both devices sync
  * until quiet. Returns a description of the first broken promise, or null.
  */
-async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel', storage?: ConvergeStorage, withPictures = false): Promise<string | null> {
+async function convergeRun(
+  seed: number,
+  kind: 'novel' | 'screenplay' = 'novel',
+  storage?: ConvergeStorage,
+  withPictures = false,
+  /** Device B syncs with the engine of an older build and does nothing from the Trash screen. */
+  olderB = false,
+): Promise<string | null> {
   // A scene's file in this run's book: manuscript/<id>.md in a novel, manuscript/<id>.fountain in a screenplay.
   const scenePath = (sceneId: string) => `manuscript/${sceneId}.${kind === 'screenplay' ? 'fountain' : 'md'}`;
   const rand = prng(seed);
   const pick = <T,>(list: T[]): T => list[Math.floor(rand() * list.length)]!;
   const over = storage?.make();
   const memory: MemoryBacking = new Map();
-  const { A, B, id, ref, sync, remoteFiles: allRemoteFiles } = over
+  const { A, B, id, ref, sync: syncNow, remoteFiles: allRemoteFiles } = over
     ? await twoDevicesOn(over.provider, over.remote, 3, kind)
     : await twoDevicesOn(() => new TestProvider(memory), (r) => memory.get(r.id)!.files as RemoteFiles, 3, kind);
+  const sync = (d: { store: ProjectStore; provider: StorageProvider }) => (olderB && d === B ? before.syncOnce(d.store, d.provider, id) : syncNow(d));
   /** The book's text files in the storage (a picture file is never text). */
   const remoteFiles = (): RemoteFiles => {
     const all = allRemoteFiles();
@@ -1884,6 +1904,11 @@ async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel',
   const markOps = new Map<string, { by: Set<string>; last: boolean | string }>();
   /** Folders trashed, by the devices that trashed them. */
   const foldersRemoved = new Map<string, Set<string>>();
+  /** Per section removed: who removed it, and the marks it carried on that device then. */
+  const sectionRemovals = new Map<string, { by: string; done: boolean; labels: Set<string> }[]>();
+  /** Per scene: the devices that moved it in the binder. */
+  const movers = new Map<string, Set<string>>();
+  const movedScene = (sceneId: string, d: Device) => movers.set(sceneId, (movers.get(sceneId) ?? new Set()).add(name(d)));
   /** Marks some device took off (a label unticked, complete unmarked). */
   const offOps = new Set<string>();
   const markOf = (key: string, d: Device, value: boolean | string) => {
@@ -2012,6 +2037,7 @@ async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel',
       const sceneId = pick(scenes);
       const to = rand() < 0.65 && sections.length ? pick(sections).id : pick([null, ...chapters.map((c) => c.id)]);
       await d.store.updateBinder(id, (b) => moveNode(b, sceneId, to, Math.floor(rand() * 3)));
+      movedScene(sceneId, d);
       log.push(`${tag}${name(d)} scene ${sceneId} into ${to}`);
     } else if (p < 0.65 && sections.length) {
       const sec = pick(sections);
@@ -2026,6 +2052,7 @@ async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel',
       }
       await d.store.trash(id, sec.id);
       foldersRemoved.set(sec.id, (foldersRemoved.get(sec.id) ?? new Set<string>()).add(name(d)));
+      sectionRemovals.set(sec.id, [...(sectionRemovals.get(sec.id) ?? []), { by: name(d), done: sec.done === true, labels: new Set(sec.labels ?? []) }]);
       log.push(`${tag}${name(d)} section remove ${sec.id}`);
     } else if (scenes.length) {
       const sceneId = pick(scenes);
@@ -2158,6 +2185,7 @@ async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel',
     } else if (scenes.length > 1) {
       const sceneId = pick(scenes);
       await d.store.updateBinder(id, (b) => moveNode(b, sceneId, null, Math.floor(rand() * scenes.length)));
+      movedScene(sceneId, d);
       log.push(`${tag}${name(d)} move ${sceneId}`);
     }
   };
@@ -2325,10 +2353,69 @@ async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel',
     return null;
   };
 
+  /**
+   * The Trash screen (step 8): a text restored, deleted for good, or the trash emptied, on either
+   * device (never on a device of the older build), and a trash file removed from the storage by
+   * hand, from their own generator, so the book's random run above is drawn as before. The oracle
+   * (constraint 6): every text a device wrote is in a live file, a trash file or a version on a
+   * device, unless a device deleted that item for good.
+   */
+  const trand = prng(seed + 3_000_003);
+  const tpick = <T,>(list: T[]): T => list[Math.floor(trand() * list.length)]!;
+  /** Scenes and entries that were restored from the trash, or whose trash file was deleted for good or by hand. */
+  const outOfTrash = new Set<string>();
+  /** The texts a trash file holds are no longer owed: the writer deleted them for good. */
+  const forgetTexts = (text: string) => {
+    for (const t of [...live]) if (text.includes(t)) live.delete(t);
+  };
+  const trashOp = async (d: Device, tag = '') => {
+    const items = await d.store.trashIndex(id);
+    if (!items.length) return;
+    const texts = new Map((await d.store.listFiles(id)).map((f) => [f.path, f.text]));
+    const p = trand();
+    if (p < 0.5) {
+      const item = tpick(items);
+      const r = await d.store.restoreFromTrash(id, item.path);
+      for (const one of [r.id, r.restoredTo]) {
+        outOfTrash.add(one);
+        if (r.kind === 'bible') opsOf(one).unclear = true;
+        else {
+          wroteScene(one, d);
+          textChanged.add(one);
+          unclearScenes.add(one);
+        }
+      }
+      if (!texts.has(item.path) || (await d.store.filePaths(id)).includes(item.path)) throw new Error(`restoring ${item.path} left it in the trash`);
+      log.push(`${tag}${name(d)} restore ${item.path} -> ${r.restoredTo} (${r.where}${r.asNew ? ', as new' : ''})`);
+    } else if (p < 0.85) {
+      const item = tpick(items);
+      forgetTexts(texts.get(item.path)!);
+      outOfTrash.add(item.id);
+      await d.store.deleteForGood(id, item.path);
+      log.push(`${tag}${name(d)} delete for good ${item.path}`);
+    } else {
+      for (const item of items) {
+        forgetTexts(texts.get(item.path)!);
+        outOfTrash.add(item.id);
+      }
+      const { removed } = await d.store.emptyTrash(id);
+      if (removed !== items.length) throw new Error(`emptying the trash removed ${removed} of ${items.length}`);
+      log.push(`${tag}${name(d)} empty the trash (${removed})`);
+    }
+    // Nothing from the Trash screen changes a live file; only a restore changes project.json.
+    const after = new Map((await d.store.listFiles(id)).map((f) => [f.path, f.text]));
+    for (const [path, text] of texts) {
+      if (path.startsWith('trash/') || (path === 'project.json' && p < 0.5)) continue; // a restore puts the scene in the binder
+      if (after.get(path) !== text) throw new Error(`a Trash screen action changed ${path}`);
+    }
+  };
+  const trashDevices = olderB ? [A] : [A, B];
+
   for (let round = 0; round < 12; round++) {
     for (const d of [A, B]) {
       const ops = Math.floor(rand() * 3);
       for (let i = 0; i < ops; i++) await randomOp(d);
+      if (trashDevices.includes(d) && trand() < 0.3) await trashOp(d);
       const notes = Math.floor(nrand() * 3);
       for (let i = 0; i < notes; i++) await noteOp(d);
       if (withPictures) {
@@ -2386,14 +2473,33 @@ async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel',
         log.push(`HAND remove ${gone}`);
       }
     }
+    if (trand() < 0.08) {
+      // Someone removes a text file from the storage's trash by hand: one both devices hold in step.
+      // Each device takes it out of its own trash and keeps the text as a version (an older build pushes it back).
+      const both: string[] = [];
+      for (const p of remoteFiles().keys()) {
+        if (!/^trash\/.+\.(?:md|fountain)$/.test(p)) continue;
+        const rows = [await row(A, id, p), await row(B, id, p)];
+        if (rows.every((r) => !!r && !r.dirty && r.remoteRev === remoteFiles().get(p)!.revision)) both.push(p);
+      }
+      if (both.length) {
+        const gone = tpick(both);
+        remoteFiles().delete(gone);
+        const item = /^trash\/([a-z0-9]+)/.exec(gone)?.[1];
+        if (item) outOfTrash.add(item);
+        log.push(`HAND remove ${gone}`);
+      }
+    }
     for (const d of rand() < 0.5 ? [A, B] : [B, A]) {
       d.provider.calls = 0;
+      const trashAt = trashDevices.includes(d) && trand() < 0.15 ? 1 + Math.floor(trand() * 8) : -1;
       const failAt = rand() < 0.4 ? 1 + Math.floor(rand() * 8) : -1;
       const failErr = rand() < 0.8 ? new OfflineError('x') : new AuthRequiredError('x');
       const failAfter = rand() < 0.5;
       const editAt = rand() < 0.4 ? 1 + Math.floor(rand() * 8) : -1;
       d.provider.hook = async (op, path) => {
         if (d.provider.calls === editAt) await randomOp(d, 'MID ');
+        if (d.provider.calls === trashAt) await trashOp(d, 'MID ');
         if (d.provider.calls === failAt) {
           if (failAfter && (op === 'write' || op === 'remove')) {
             d.provider.failAfterNext(failErr);
@@ -2482,8 +2588,12 @@ async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel',
   const bibleFiles = new Set((await A.store.listFiles(id)).map((f) => f.path).filter((p) => p.startsWith('bible/')));
   for (const [entryId, ops] of entryOps) {
     const [trasher, ...more] = [...ops.trashed];
-    if (trasher && !more.length && !ops.edited.size && !ops.unclear && bibleFiles.has(`bible/${entryId}.md`)) {
-      return fail(`entry ${entryId} trashed on ${trasher} and never edited came back`);
+    // Since step 8 (carry-forward (a)) the same holds for an entry only its trasher edited: the trash
+    // copy counts when it arrived after this device last wrote or pulled the entry, in whichever pass.
+    // A device on the older build compares texts only, so there the entry must never have been edited.
+    const editedElsewhere = olderB ? ops.edited.size > 0 : [...ops.edited].some((d) => d !== trasher);
+    if (trasher && !more.length && !editedElsewhere && !ops.unclear && !outOfTrash.has(entryId) && bibleFiles.has(`bible/${entryId}.md`)) {
+      return fail(`entry ${entryId} trashed on ${trasher} and ${olderB ? 'never edited' : 'edited by no other device'} came back`);
     }
   }
   const key = (files: { path: string; text: string }[]) => JSON.stringify(sorted(files));
@@ -2499,7 +2609,11 @@ async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel',
   const eventTexts = new Set(notesA.flatMap((f) => parseNoteFile(f.path, f.text)?.text ?? []));
   for (const t of noteTexts) if (!eventTexts.has(t)) return fail(`note text lost: ${t}`);
   if (notesA.some((f) => !isNotePath(f.path) || parseNoteFile(f.path, f.text) === null)) return fail('an unreadable note file');
-  const kept = (await A.store.listFiles(id)).filter((f) => /^(manuscript|bible|trash)\//.test(f.path)).map((f) => f.text).join('\n');
+  // Constraint 6: a text is in a live file, a trash file or a version on a device (no conflict
+  // record is left by now), unless a device deleted that item for good.
+  const versions: string[] = [];
+  for (const d of [A, B]) for (const v of await d.store.history.db.texts.where('projectId').equals(id).toArray()) versions.push(v.text);
+  const kept = [...(await A.store.listFiles(id)).filter((f) => /^(manuscript|bible|trash)\//.test(f.path)).map((f) => f.text), ...versions].join('\n');
   for (const t of live) if (!kept.includes(t)) return fail(`text lost: ${t}`);
   // The plot grid. Every note still live is in its cell, also for a scene in no binder and no file
   // (notes are never dropped with their scene), and every cell's plot line is in the book.
@@ -2514,6 +2628,20 @@ async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel',
   for (const [t, { scene }] of liveCells) {
     if (!Object.entries(manifest.cells).some(([key, text]) => key.startsWith(`${scene}:`) && text.includes(t)))
       return fail(`plot note lost: ${t} (scene ${scene})`);
+  }
+  // A scene trashed on one device stays trashed when no other device wrote, marked or moved it
+  // (carry-forward (a): also when its trash copy and its removal arrive in different passes).
+  // Left out, as for entries: a file removed by hand or whose answer was lost, and anything the
+  // Trash screen touched; and a book with a device on the older build.
+  if (!olderB && !manifestUnclear) {
+    for (const [scene, { by }] of trashOps) {
+      const [trasher, ...more] = [...by];
+      if (more.length || unclearScenes.has(scene) || outOfTrash.has(scene) || !inBinder.has(scene)) continue;
+      const others = (set: Set<string> | undefined) => [...(set ?? [])].some((d) => d !== trasher);
+      if (others(sceneWriters.get(scene)) || others(movers.get(scene)) || others(pageOps.get(scene)?.by) || others(beatOps.get(scene)?.by)) continue;
+      if ([...liveCells.values()].some((c) => c.scene === scene && c.by !== trasher)) continue;
+      return fail(`scene ${scene} trashed on ${trasher} and touched by no other device came back`);
+    }
   }
   // A note typed for a scene the other device trashed without seeing that note: the writer was told.
   const trashedNote = 'A note on the plot grid belongs to a scene that is now in the trash. The note is kept with the scene.';
@@ -2618,6 +2746,20 @@ async function convergeRun(seed: number, kind: 'novel' | 'screenplay' = 'novel',
       if (removals.every((r) => r.by === remover) && !labelTouched.get(l)?.has(other) && !usedByOther && labelIds.has(l)) {
         return fail(`label ${l} removed on ${remover} came back`);
       }
+    }
+  }
+  // A section removed once, on one device, while the other device (and only it) set a mark on it
+  // that the remover did not have then: the section is kept, with the mark (carry-forward (e)).
+  if (!manifestUnclear) {
+    for (const [key, { by, last }] of markOps) {
+      const [node, what] = key.split('|') as [string, string];
+      const removals = sectionRemovals.get(node);
+      if (!removals || removals.length !== 1 || by.size !== 1 || last !== true) continue;
+      const { by: remover, done, labels } = removals[0]!;
+      if (by.has(remover) || (what === 'done' ? done : labels.has(what) || !neverRemoved(what))) continue;
+      const folder = folderById.get(node);
+      if (!folder) return fail(`section ${node} removed on ${remover} while the other device marked it (${what}): gone`);
+      if (!(what === 'done' ? folder.done === true : folder.labels?.includes(what))) return fail(`section ${node} removed on ${remover}: kept, without the other device's mark (${what})`);
     }
   }
   if (withPictures) {
