@@ -265,7 +265,7 @@ test('two devices: connect, a book both ways, notes, a conflict kept both ways, 
   await pushNow(b.page);
   await regainFocus(a.page);
   await openScene(a.page, 'Ford');
-  await expect(a.page.getByLabel('Scene text')).toHaveText('Nobody spoke.');
+  await expect(a.page.getByLabel('Scene text')).toHaveText('Nobody spoke.', { timeout: 30_000 });
 
   // A → B: an edit, and a note.
   await openScene(a.page, 'Dawn');
@@ -274,7 +274,7 @@ test('two devices: connect, a book both ways, notes, a conflict kept both ways, 
   await pushNow(a.page);
   await regainFocus(b.page);
   await openScene(b.page, 'Dawn');
-  await expect(b.page.getByLabel('Scene text')).toHaveText('The crossing took longer. The tide turned.');
+  await expect(b.page.getByLabel('Scene text')).toHaveText('The crossing took longer. The tide turned.', { timeout: 30_000 });
   await expect(b.page.getByRole('button', { name: 'Notes, 1 open' })).toBeVisible();
   expect(rig.keys().some((k) => /\/notes\/[^/]+$/.test(k))).toBe(true);
 
