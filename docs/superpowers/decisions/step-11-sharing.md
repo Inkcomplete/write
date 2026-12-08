@@ -124,7 +124,7 @@ The long form of each F-, N- and section number is in the pre-flight (`.superpow
 - **`stop` and `setAccess` find the anyone-permission by asking Google**, not by the record's id; `deleteCopy` refuses while any link works (F20, review M2: also for a copy already in the trash).
 - **The record is saved as shared before the link is asked for** (review I1, done in T6's first commits): when the copy is up, the record is written with no permission id; then the link is made and the record written again; a definite refusal stamps it stopped, so the private copy is listed and can be deleted; a copy that cannot be recorded gets no link. Cost: a record can say "shared" for a private copy until the writer presses Stop (never the reverse).
 - **Stop looks at every copy carrying the record's mark** (review I2): after an update by new copy (D16) that was interrupted, `stop` still removes the new copy's link, and `deleteCopy` refuses while any marked copy has one; an update by new copy saves the new copy in the record before linking it. Cost: one more search per stop.
-- **The update fallback (D16)**: new private copy → old link removed and confirmed → old copy trashed → new copy linked with the old copy's real role; if the old copy had no link, none is made and the new copy is trashed.
+- **The update fallback (D16)**: new private copy → old link removed and confirmed → old copy trashed → new copy linked with the old copy's real role; if the old copy has no link, or a link of a kind the app does not make, no new copy is uploaded and no link is made.
 - **A link Google may or may not have made** (answer lost) is recorded as shared and shown as `The link may have been made`. Cost: the writer is told to treat it as working.
 - **The choices cannot be changed while Share works** (review M4).
 - **Nothing logged holds a link, an id or a response body**; errors are logged by name only.
@@ -195,7 +195,7 @@ To be said in MANUAL §31 (T9) unless marked otherwise.
 - **Closing the Share dialog while the link is being made does not stop it** (final review M10): the link is made and listed under Sharing, where it can be stopped.
 - **A link request whose answer never arrives** is listed as shared although the link may not have been made (the safe side: it can be stopped).
 - **An older build** does not show shares and may write an older copy of a share record back until it updates (F12).
-- **A Google link whose role was changed in Google Docs** (to "Editor", say) is not followed: the app will not update such a copy, and says so (final review M4).
+- **A Google link whose role was changed in Google Docs** (to "Editor", say) is not followed: when Google would need a new copy, the app does not update such a copy, and says so (final review M4).
 - **Passing over the Google choice with the keyboard** (arrowing from `By email` to `As a OneDrive link`) loads Google's sign-in script, as choosing it does (final review M9).
 - **A private copy can be left in `Shared copies`** after an upload retried after a server error or a failed link step (T5 review M11, T6 concern 6); it is not public, and the screen says where it is when it says so at all.
 - **A new, still empty OneDrive book titled "Shared copies"** (no `project.json` yet) is hidden by the book list and could be taken as the copies folder in the moments before its first sync (T6 review M1).
