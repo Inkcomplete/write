@@ -581,6 +581,36 @@ button.topbar-status-action {
   color: var(--accent-strong);
 }
 button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); }
+/* The storage sign-in has ended: a warning beside its button, in the warning colours, that nobody takes for "Saved". */
+.topbar-signout {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: var(--control);
+  padding: 4px 10px;
+  border: 1px solid var(--warn-fg);
+  border-radius: var(--radius);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.3;
+}
+/* Empty, it stays in the page (it is the live region the warning is read out from) and takes no room. */
+.topbar-signout:empty { min-height: 0; padding: 0; border: 0; margin-right: -8px; }
+.topbar-signout svg { flex: none; }
+button.topbar-status-action.warn { background: var(--warn-bg); border-color: var(--warn-fg); color: var(--warn-fg); font-weight: 600; }
+button.topbar-status-action.warn:hover:not(:disabled) { background: var(--warn-bg); border-color: var(--warn-fg); box-shadow: inset 0 0 0 1px var(--warn-fg); }
+/* It asks for attention with three slow pulses (one every 1.6 s) when it appears, then rests. Never a blink. */
+@keyframes signout-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  50% { box-shadow: 0 0 0 4px var(--warn-fg); }
+}
+.topbar-signout:not(:empty), button.topbar-status-action.warn { animation: signout-pulse 1.6s ease-in-out 3; }
+@media (prefers-reduced-motion: reduce) {
+  .topbar-signout:not(:empty), button.topbar-status-action.warn { animation: none; }
+}
 
 .banner { padding: 10px 20px; border-bottom: 1px solid var(--border); background: var(--danger-bg); color: var(--danger-strong); }
 

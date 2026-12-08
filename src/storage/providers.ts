@@ -423,6 +423,17 @@ export const S3_AUTH_TEXT = {
   again: { locked: 'Unlock your storage keys to keep saving there.', none: 'Enter your storage keys again to keep saving there.' },
 } as const;
 
+/**
+ * The top bar's warning when a book's storage has no sign-in in this tab (it ended, the page was
+ * reloaded, or this tab never signed in); null for a
+ * storage with no sign-in (a folder, S3). It names the storage and says the work is safe; the
+ * button beside it says what to do.
+ */
+export function signedOutText(provider: ProviderId): string | null {
+  if (provider !== 'gdrive' && provider !== 'onedrive') return null;
+  return `Not signed in to ${storageName(provider)}. Your work is saved on this device.`;
+}
+
 /** Said under a refusal from Microsoft, with the "Sign in to OneDrive again" button. */
 export const ONEDRIVE_SIGN_IN_AGAIN_TEXT =
   'Sign in to OneDrive again, or reload the page and try once more. If it works in a private window but not here, this tab is running an older copy of Inkcomplete: reload it.';

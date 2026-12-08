@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSaveStatus } from './autosave';
 import { conflictsHref, navigate, storageHref } from './router';
-import { S3_AUTH_TEXT, explainError, preloadSignIn } from '../storage/providers';
+import { S3_AUTH_TEXT, explainError, preloadSignIn, signedOutText } from '../storage/providers';
 import { useStorageKeys, type StorageKeysState } from '../vault/storageKeys';
 import { signIn, useSyncStatus, type SyncStatusState } from '../sync/syncScheduler';
 import type { ProviderId } from '../store/projectStore';
@@ -39,6 +39,36 @@ export function syncLabel({ state, waiting, provider }: SyncStatusState, keys?: 
 export default function SyncStatus({ projectId }: { projectId: string }) {
   const saveFailed = useSaveStatus((s) => s.failed);
   const status = useSyncStatus();
+  // The sign-in to Google Drive or OneDrive has ended (a folder and S3 have no sign-in to end).
+  const signedOut = !saveFailed && status.state === 'auth' ? signedOutText(status.provider ?? 'gdrive') : null;
+  return (
+    <>
+      {/* Always here, so that the warning arriving in it is read out once, and not again while it stays. */}
+      <span className="topbar-signout" aria-live="polite">
+        {signedOut && (
+          <>
+            <WarningIcon />
+            <span>{signedOut}</span>
+          </>
+        )}
+      </span>
+      <Status projectId={projectId} saveFailed={saveFailed} status={status} warn={signedOut !== null} />
+    </>
+  );
+}
+
+/** A warning triangle; the words beside it say what it means. */
+function WarningIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M10 2.8 18 16.6H2Z" />
+      <path d="M10 8v4" />
+      <path d="M10 14.4v.1" />
+    </svg>
+  );
+}
+
+function Status({ projectId, saveFailed, status, warn }: { projectId: string; saveFailed: boolean; status: SyncStatusState; warn: boolean }) {
   const [signInFailed, setSignInFailed] = useState<string | null>(null);
   useEffect(() => {
     if (status.state !== 'auth') setSignInFailed(null);
@@ -62,7 +92,7 @@ export default function SyncStatus({ projectId }: { projectId: string }) {
       <>
         <button
           type="button"
-          className="topbar-status-action"
+          className={`topbar-status-action${warn ? ' warn' : ''}`}
           onClick={click}
           onPointerEnter={() => preloadSignIn(provider)}
           onFocus={() => preloadSignIn(provider)}
