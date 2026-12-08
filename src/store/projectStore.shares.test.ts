@@ -2,8 +2,8 @@
 // text: it is read with care, merged by rule with what is stored, never kept in History, never a
 // conflict for the writer, and never deleted.
 import { describe, expect, it } from 'vitest';
-import { NotFoundError, ProjectStore } from './projectStore';
-import { parseShareRecord, serializeShareRecord } from '../share/shareRecord';
+import { NotFoundError, ProjectStore, ShareNotSavedError } from './projectStore';
+import { hasActiveLink, parseShareRecord, serializeShareRecord } from '../share/shareRecord';
 import type { ShareRecord } from '../share/types';
 import { sharePath } from '../project/paths';
 
@@ -140,6 +140,59 @@ describe('saveShare', () => {
     expect(await store.saveShare(id, record(S1))).toEqual(record(S1));
     expect(await store.listShares(id)).toEqual([record(S1)]);
     expect(await history()).not.toContain('fake-doc');
+  });
+
+  // Review I3: the copy was shared on a device whose clock runs 15 minutes ahead, and synced here.
+  describe('times that do not move forward (a fast clock elsewhere)', () => {
+    const ahead = () => record(S1, { sharedAt: t(15), updatedAt: t(15), linkCreatedAt: t(15), accessChangedAt: t(15) });
+
+    it('a stop stamped earlier than the stored link’s time still stops it: the time is lifted to just after the link', async () => {
+      const { store, id } = await fresh();
+      await store.saveShare(id, ahead());
+      const saved = await store.saveShare(id, { ...ahead(), stoppedAt: t(5), updatedAt: t(5) });
+      expect(saved.stoppedAt).toBe('2026-12-05T10:15:00.001Z');
+      expect(hasActiveLink(saved)).toBe(false);
+      expect(await store.listShares(id)).toEqual([saved]);
+      // The same for the copy's deletion and for removing the entry.
+      const gone = await store.saveShare(id, { ...saved, copyDeletedAt: t(6), removedAt: t(7), updatedAt: t(7) });
+      expect([gone.copyDeletedAt, gone.removedAt]).toEqual(['2026-12-05T10:15:00.001Z', '2026-12-05T10:15:00.001Z']);
+      expect(await store.listShares(id)).toEqual([]);
+    });
+
+    it('a new link stamped earlier than the stored link’s time is in the list all the same: saved with newLink, its time is lifted past every stored time', async () => {
+      const { store, id } = await fresh();
+      await store.saveShare(id, ahead());
+      await store.saveShare(id, { ...ahead(), stoppedAt: t(16), updatedAt: t(16) });
+      const next = { ...ahead(), link: 'https://docs.google.com/document/d/fake-doc-2/edit', remoteId: 'fake-doc-2', permissionId: 'fake-perm-2', linkCreatedAt: t(7), updatedAt: t(7) };
+      const saved = await store.saveShare(id, next, { newLink: true });
+      expect([saved.remoteId, saved.link, saved.permissionId, saved.stoppedAt]).toEqual(['fake-doc-2', next.link, 'fake-perm-2', null]);
+      expect(saved.linkCreatedAt).toBe('2026-12-05T10:16:00.001Z');
+      expect(hasActiveLink(saved)).toBe(true);
+      expect(await store.listShares(id)).toEqual([saved]);
+      // And a stop of that new link, stamped with this device's slow clock, stands.
+      const stopped = await store.saveShare(id, { ...saved, stoppedAt: t(8), updatedAt: t(8) });
+      expect(hasActiveLink(stopped)).toBe(false);
+    });
+
+    it('a record whose link would be dropped without a word is refused instead: ShareNotSavedError, nothing written', async () => {
+      const { store, id, row } = await fresh();
+      await store.saveShare(id, ahead());
+      const was = await row(sharePath(S1));
+      const next = { ...ahead(), link: 'https://docs.google.com/document/d/fake-doc-2/edit', remoteId: 'fake-doc-2', linkCreatedAt: t(7), updatedAt: t(7) };
+      await expect(store.saveShare(id, next)).rejects.toBeInstanceOf(ShareNotSavedError);
+      await expect(store.saveShare(id, next)).rejects.not.toThrow(/fake-doc|docs\.google/);
+      expect(await row(sharePath(S1))).toEqual(was);
+    });
+  });
+
+  it('review M1: a merged record that would not read back is refused, and the stored one stays', async () => {
+    const { store, id, row } = await fresh();
+    const big = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`k${i}`, 'x'.repeat(1000)]));
+    await store.writeRawFile(id, sharePath(S1), serializeShareRecord({ ...record(S1), extra: big }));
+    const was = await row(sharePath(S1));
+    const more = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`m${i}`, 'y'.repeat(1000)]));
+    await expect(store.saveShare(id, { ...record(S1, { stoppedAt: t(3), updatedAt: t(3) }), extra: more })).rejects.toThrow();
+    expect(await row(sharePath(S1))).toEqual(was);
   });
 
   it('refuses an id the app could not have made, and a book that is not here, writing nothing', async () => {

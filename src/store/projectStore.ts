@@ -72,7 +72,7 @@ import {
 import { newId } from '../project/ids';
 import { parseNoteFile, serializeNoteFile } from '../notes/noteFile';
 import type { NoteEvent } from '../notes/types';
-import { parseShareFile, serializeShareRecord } from '../share/shareRecord';
+import { latestTimeOf, parseShareFile, serializeShareRecord } from '../share/shareRecord';
 import type { ShareRecord } from '../share/types';
 import { mergeShareRecord } from '../sync/mergeShare';
 import { BIBLE_TYPES, LABEL_COLOURS } from '../project/types';
@@ -183,6 +183,18 @@ export class NotFoundError extends Error {
   constructor(message = 'Not found') {
     super(message);
     this.name = 'NotFoundError';
+  }
+}
+
+/**
+ * saveShare could not store a record's link as the record's own: the stored record holds another
+ * link that the merge takes for the newer one. Nothing was written. The caller reads the list
+ * again and tells the writer; its message names no link and nothing of the record.
+ */
+export class ShareNotSavedError extends Error {
+  constructor() {
+    super('The share record changed meanwhile and was not saved');
+    this.name = 'ShareNotSavedError';
   }
 }
 
@@ -1117,12 +1129,27 @@ export class ProjectStore {
    * tab or pulled by a sync pass is not lost. Resolves the record as stored. A record is not the
    * writer's text: nothing of it is kept in History, and it is never deleted ("Remove from this
    * list" saves it with `removedAt`). A stored file that is not a readable record is written
-   * over. Nothing is written when the merged record is what is stored already. Throws, writing
-   * nothing: for an id the app could not have made, for a record that would not read back as
-   * itself (a link or an id the reader refuses, an impossible time), and NotFoundError when the
-   * book is not here. No scene, note or project.json is touched.
+   * over. Nothing is written when the merged record is what is stored already.
+   *
+   * The merge decides by times, and the stored record may come from a device whose clock runs
+   * ahead of this one's. A stop or a new public link must never be dropped for that without a
+   * word (T1 review I3), so before the merge:
+   * - with `newLink` (the caller has just made a new link or a new copy, and the record holds
+   *   it): a `linkCreatedAt` not later than every time the stored record holds is moved to one
+   *   millisecond after the latest of them, and `accessChangedAt` and `updatedAt` are moved with
+   *   it when they are earlier, so the new link, its access and its choices are the stored ones;
+   * - a `stoppedAt`, `copyDeletedAt` or `removedAt` the record sets for the link the stored
+   *   record holds, at a time not later than that link's, is moved to one millisecond after it.
+   * And after it: a record with a link whose link is not the merged one is refused with
+   * ShareNotSavedError (without `newLink`, the caller's record is older than the stored one, or
+   * its clock is behind: it reads the list again).
+   *
+   * Throws, writing nothing: ShareNotSavedError as above; for an id the app could not have made;
+   * for a record that would not read back as itself, before or after the merge (a link or an id
+   * the reader refuses, an impossible time, a file too long); and NotFoundError when the book is
+   * not here. No scene, note or project.json is touched.
    */
-  async saveShare(projectId: string, record: ShareRecord): Promise<ShareRecord> {
+  async saveShare(projectId: string, record: ShareRecord, options: { newLink?: boolean } = {}): Promise<ShareRecord> {
     const { db } = this;
     const path = sharePath(record.id);
     const readsBack = (r: ShareRecord): boolean => {
@@ -1130,12 +1157,32 @@ export class ProjectStore {
       const back = parseShareFile(path, text);
       return back !== null && serializeShareRecord(back) === text;
     };
+    const at = (time: string | null): number => (time === null ? NaN : Date.parse(time));
     if (shareIdOf(path) !== record.id || !readsBack(record)) throw new Error('Not a share record that can be written');
     return this.tx('rw', [db.files, db.sceneIndex], async () => {
       if (!(await db.files.get([projectId, MANIFEST_PATH]))) throw new NotFoundError(`Project ${projectId} not found`);
       const row = await db.files.get([projectId, path]);
       const stored = row ? parseShareFile(path, row.text) : null;
-      const next = stored ? mergeShareRecord(record, stored) : record;
+      let mine = record;
+      if (stored && mine.linkCreatedAt !== null) {
+        if (options.newLink && at(mine.linkCreatedAt) <= latestTimeOf(stored)) {
+          const lifted = new Date(latestTimeOf(stored) + 1).toISOString();
+          const later = (time: string | null): string | null => (time !== null && at(time) < at(lifted) ? lifted : time);
+          mine = { ...mine, linkCreatedAt: lifted, accessChangedAt: later(mine.accessChangedAt), updatedAt: later(mine.updatedAt)! };
+        }
+        if (at(mine.linkCreatedAt) === at(stored.linkCreatedAt)) {
+          const link = at(mine.linkCreatedAt);
+          const afterLink = new Date(link + 1).toISOString();
+          for (const key of ['stoppedAt', 'copyDeletedAt', 'removedAt'] as const) {
+            if (mine[key] !== null && at(mine[key]) <= link) mine = { ...mine, [key]: afterLink };
+          }
+        }
+      }
+      const next = stored ? mergeShareRecord(mine, stored) : mine;
+      if (stored && mine.linkCreatedAt !== null && (at(next.linkCreatedAt) !== at(mine.linkCreatedAt) || next.remoteId !== mine.remoteId || next.link !== mine.link)) {
+        throw new ShareNotSavedError();
+      }
+      if (!readsBack(next)) throw new Error('Not a share record that can be written');
       const text = serializeShareRecord(next);
       // The stored record already says all of it: its file is left as it is, byte for byte.
       if (stored && serializeShareRecord(stored) === text) return stored;
