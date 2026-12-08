@@ -313,7 +313,7 @@ You can install it so it opens in its own window: in Chrome or Edge, use the ins
 
 ## 17. Add your Claude API key
 
-Inkcomplete can use Claude, an AI made by Anthropic, to help as you write. It needs your own Claude API key. You get one at console.anthropic.com, where you also set how much you are willing to spend. Anthropic bills your key; Inkcomplete does not, and has no way to see it. Everything in sections 17 to 23 is optional. With no key, nothing is sent anywhere and the Assistant tab says "Add your Claude API key in Settings to switch the assistant on."
+Inkcomplete can use Claude, an AI made by Anthropic, to help as you write. It needs your own Claude API key. You get one from Anthropic: in Settings, under **Your Claude API key**, choose **Get your key at Anthropic**. It opens Anthropic's site in a new tab, where you sign in or create an account, make an API key, and set how much you are willing to spend. Anthropic bills your key; Inkcomplete does not, and has no way to see it. Everything in sections 17 to 23 is optional. With no key, nothing is sent anywhere and the Assistant tab says "Add your Claude API key in Settings to switch the assistant on."
 
 **Add a key.**
 

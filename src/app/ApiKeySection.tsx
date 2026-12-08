@@ -6,6 +6,7 @@
 // state or in the page's HTML, and fields are cleared after every attempt.
 import { useEffect, useRef, useState } from 'react';
 import ConfirmDialog from './ConfirmDialog';
+import ExternalLink from './ExternalLink';
 import UnlockDialog, { SecretField, WRONG_PASSPHRASE, isUnusablePasskey, takeSecrets, vaultMessage } from './UnlockDialog';
 import {
   NeedsPassphraseError,
@@ -55,6 +56,9 @@ export function passphraseProblem(first: string, second: string): string | null 
   return null;
 }
 
+/** Anthropic's page for API keys; it asks for a sign-in or a new account first. */
+export const GET_KEY_URL = 'https://platform.claude.com/settings/keys';
+
 /** Enter a key and the passphrase that encrypts it. */
 function KeyForm({ onSaved, onCancel }: { onSaved(): void; onCancel?(): void }) {
   const keyField = useRef<HTMLInputElement>(null);
@@ -88,6 +92,10 @@ function KeyForm({ onSaved, onCancel }: { onSaved(): void; onCancel?(): void }) 
 
   return (
     <form className="setting key-form" onSubmit={(e) => void submit(e)}>
+      <p className="storage-note">
+        No key yet? <ExternalLink href={GET_KEY_URL}>Get your key at Anthropic</ExternalLink>. Sign in or create an
+        account there, make an API key, and set how much you are willing to spend.
+      </p>
       <SecretField id="set-api-key" label="Claude API key" inputRef={keyField} autoComplete="off" readOnly={busy} />
       <p className="storage-note">Your key is encrypted on this device before it is stored, and is sent only to Anthropic.</p>
       <SecretField id="set-passphrase" label="Passphrase" inputRef={firstField} autoComplete="new-password" readOnly={busy} />

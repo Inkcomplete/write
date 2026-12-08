@@ -459,6 +459,15 @@ describe('settings and other devices', () => {
     }
   });
 
+  it('with no key yet, says where to get one: a link to Anthropic that opens in a new tab', async () => {
+    openApp('#/settings');
+    const card = within(await screen.findByRole('region', { name: 'Your Claude API key' }));
+    const link = await card.findByRole('link', { name: /Get your key at Anthropic/ });
+    expect(link).toHaveAttribute('href', 'https://platform.claude.com/settings/keys');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
   it('a key removed on another device is told until dismissed', async () => {
     const user = userEvent.setup();
     useSettingsSync.setState({ notice: NOTICE_REMOVED });
