@@ -13,6 +13,7 @@ import { whenSyncIdle } from '../sync/syncScheduler';
 import ExternalLink from './ExternalLink';
 import { forgetExportChoices } from './exportChoicesKey';
 import { coverThumbnail } from './pictureThumbs';
+import { hasActiveLink } from '../share/shareRecord';
 
 /** The owner's support link, as in the README. */
 export const COFFEE_URL = 'https://paypal.me/awasen';
@@ -24,6 +25,17 @@ const COPY_IN: Record<ProviderId, string> = {
   local: 'the folder on your computer',
   s3: 'your S3 storage',
 };
+
+/**
+ * Preflight F23: deleting a book does not stop its shared links, and takes away the list they can be
+ * stopped from. Said in the delete question when the book's records hold links that still work.
+ */
+export function liveLinksText(n: number): string {
+  if (n <= 0) return '';
+  return n === 1
+    ? 'This book has 1 shared link that still works. Deleting the book does not remove it. To remove it first, choose Cancel, open the book and choose Sharing.'
+    : `This book has ${n.toLocaleString('en-US')} shared links that still work. Deleting the book does not remove them. To remove them first, choose Cancel, open the book and choose Sharing.`;
+}
 
 const SAVE_FAILED = 'Could not save on this device. Your browser may be out of space or blocking storage.';
 const READ_FAILED = 'Could not read your books from this device.';
@@ -48,6 +60,8 @@ export default function ProjectList() {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<ProjectSummary | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
+  /** The working shared links of the book asked about (F23); read from its records when the question opens. */
+  const [liveLinks, setLiveLinks] = useState<{ id: string; n: number } | null>(null);
   const trigger = useRef<HTMLElement | null>(null);
 
   /** Reads the list; on failure shows why instead of an empty or stale list. */
@@ -119,6 +133,19 @@ export default function ProjectList() {
       setStorageError(SAVE_FAILED);
     }
   };
+
+  // The book asked about: how many of its shared links still work, as its records say (a read; nothing asked of Google or Microsoft).
+  useEffect(() => {
+    if (!pending) return;
+    let live = true;
+    getStore()
+      .listShares(pending.id)
+      .then((records) => live && setLiveLinks({ id: pending.id, n: records.filter(hasActiveLink).length }))
+      .catch((e: unknown) => console.error(e));
+    return () => {
+      live = false;
+    };
+  }, [pending]);
 
   const closeDialog = () => {
     setPending(null);
@@ -243,7 +270,8 @@ export default function ProjectList() {
             `Delete “${pending.title}”? This removes it from this device and cannot be undone.` +
             (linked[pending.id]
               ? ` Its copy in ${COPY_IN[linked[pending.id]!] ?? 'its storage'} is left as it is, but changes not yet saved there are lost with the book.`
-              : '')
+              : '') +
+            (liveLinks?.id === pending.id && liveLinks.n > 0 ? ` ${liveLinksText(liveLinks.n)}` : '')
           }
           confirmLabel="Delete book"
           onConfirm={confirmDelete}

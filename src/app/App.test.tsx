@@ -207,6 +207,58 @@ describe('App', () => {
     );
   });
 
+  it('the delete dialog of a book with shared links that still work says deleting does not remove them (preflight F23)', async () => {
+    const m = await store.createProject('The Salt Road', 'novel');
+    const at = '2026-12-01T10:00:00.000Z';
+    const link = (n: number, over: Record<string, unknown> = {}) => ({
+      id: `share000000${n}`,
+      what: { kind: 'book' as const },
+      title: 'The Salt Road',
+      where: 'gdocs' as const,
+      access: 'view' as const,
+      link: `https://docs.google.com/document/d/doc${n}/edit`,
+      remoteId: `doc${n}`,
+      permissionId: 'anyoneWithLink',
+      fileName: 'The Salt Road.docx',
+      options: { sceneTitles: false, notes: false, paper: 'a4' as const, cover: false },
+      sharedAt: at,
+      updatedAt: at,
+      linkCreatedAt: at,
+      accessChangedAt: at,
+      stoppedAt: null,
+      copyDeletedAt: null,
+      removedAt: null,
+      ...over,
+    });
+    await store.saveShare(m.id, link(1));
+    // A stopped link is not counted.
+    await store.saveShare(m.id, link(2, { stoppedAt: '2026-12-02T10:00:00.000Z' }));
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
+    await waitFor(() =>
+      expect(screen.getByRole('dialog')).toHaveTextContent(
+        'Delete “The Salt Road”? This removes it from this device and cannot be undone. This book has 1 shared link that still works. Deleting the book does not remove it. To remove it first, choose Cancel, open the book and choose Sharing.',
+      ),
+    );
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await store.saveShare(m.id, link(3));
+    await user.click(screen.getByRole('button', { name: 'Delete The Salt Road' }));
+    await waitFor(() =>
+      expect(screen.getByRole('dialog')).toHaveTextContent(
+        'This book has 2 shared links that still work. Deleting the book does not remove them. To remove them first, choose Cancel, open the book and choose Sharing.',
+      ),
+    );
+  });
+
+  it('the delete dialog of a book with no working link says nothing of sharing', async () => {
+    await store.createProject('The Salt Road', 'novel');
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('shared link');
+  });
+
   it('the delete dialog names S3 storage for a book kept there, and a storage this version does not know plainly', async () => {
     const m = await store.createProject('The Salt Road', 'novel');
     await linkProject(store, new MemoryProvider(new Map(), 's3'), m.id);
