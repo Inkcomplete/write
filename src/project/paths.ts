@@ -8,7 +8,11 @@
 // A picture (step 7, preflight F7) is images/<id>.<jpg|png>, and in the trash trash/<id>.<jpg|png>:
 // never a text file (parsePath, splitBookPath and isNotePath say no to it), built and read only by
 // picturePath, pictureTrashPath, isPicturePath and pictureExtOf.
+// A word record (step 10, preflight F10) is stats/<device id>.json: counts, never the writer's text.
+// Its grammar is STATS_PATH_RE of src/goals/stats.ts, read here only by isStatsPath; parsePath,
+// splitBookPath, isNotePath and isPicturePath say no to it.
 import type { ProjectKind } from './types';
+import { STATS_PATH_RE } from '../goals/stats';
 
 export type SceneExt = 'md' | 'fountain';
 export type BookArea = 'manuscript' | 'bible' | 'trash';
@@ -33,8 +37,11 @@ export const PICTURE_FOLDER = 'images';
 /** The two stored picture formats (preflight F9): JPEG and PNG, nothing else. */
 export type PictureExt = 'jpg' | 'png';
 
-/** The folders a storage provider lists and syncs: the book folders, notes and pictures. */
-export const SYNCED_FOLDERS: readonly string[] = [...BOOK_FOLDERS, NOTE_FOLDER, PICTURE_FOLDER];
+/** The folder of the word records (step 10): stats/<device id>.json, one per device, each written by its device alone. */
+export const STATS_FOLDER = 'stats';
+
+/** The folders a storage provider lists and syncs: the book folders, notes, pictures and the word records. */
+export const SYNCED_FOLDERS: readonly string[] = [...BOOK_FOLDERS, NOTE_FOLDER, PICTURE_FOLDER, STATS_FOLDER];
 
 const PATH_RE = /^(manuscript|bible|trash)\/([^/]+)\.(md|fountain)$/;
 const NOTE_RE = /^notes\/([^/.~#][^/]*)\.md$/;
@@ -155,16 +162,23 @@ export function isPicturePath(path: string): boolean {
   return pictureExtOf(path) !== null;
 }
 
+/** Whether the path is a device's word record: stats/<id>.json with a 12-character a-z0-9 id, not in a sub-folder. Nothing else under stats/ is the app's. */
+export function isStatsPath(path: string): boolean {
+  return STATS_PATH_RE.test(path);
+}
+
 /**
  * What a storage provider takes a path for, given the folders it lists: `project.json` or a book
- * file name in one of `folders` (but never in images/) is text; a picture path is a picture only
- * when `folders` holds images/ (an older build's list has none: it sees no picture, not even in
- * the trash); anything else is null, and the provider neither lists nor touches it.
+ * file name in one of `folders` (but never in images/ or stats/) is text; a picture path is a
+ * picture only when `folders` holds images/ (an older build's list has none: it sees no picture,
+ * not even in the trash); a word record is text only when `folders` holds stats/ (a build before
+ * step 10 sees none); anything else is null, and the provider neither lists nor touches it.
  */
 export function syncedFileKind(path: string, folders: readonly string[] = SYNCED_FOLDERS): 'text' | 'picture' | null {
   if (path === 'project.json') return 'text';
   if (isPicturePath(path)) return folders.includes(PICTURE_FOLDER) ? 'picture' : null;
   const segments = path.split('/');
+  if (segments[0] === STATS_FOLDER) return isStatsPath(path) && folders.includes(STATS_FOLDER) ? 'text' : null;
   if (segments.length !== 2 || segments[0] === PICTURE_FOLDER || !folders.includes(segments[0]!)) return null;
   return isBookFileName(segments[1]!) ? 'text' : null;
 }

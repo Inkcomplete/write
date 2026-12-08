@@ -54,6 +54,21 @@ describe('conflict route', () => {
 });
 
 describe('conflict screen', () => {
+  it('never lists a word record (stats/<device id>.json): it is counts, merged by rule, not the writer’s text', async () => {
+    const record = 'stats/k3j4h5g6f7d8.json';
+    const text = '{\n  "formatVersion": 1,\n  "device": "k3j4h5g6f7d8",\n  "days": {}\n}\n';
+    await store.writeRawFile(pid, record, text);
+    await store.recordConflict(pid, record, text.replace('{}', '{ "2026-12-08": { "added": 5, "removed": 0 } }'), 'rev-9');
+    // Even a row put in the table by something other than the app is not shown.
+    await store.db.conflicts.put({ projectId: pid, path: record, remoteText: 'x', remoteRev: 'rev-9', detectedAt: '2026-12-08T10:00:00.000Z' });
+    await conflict('The river rose.\n\nShe waited.\n\nNight came.');
+    openApp(`#/p/${pid}/conflicts`);
+    await screen.findByRole('article', { name: 'Low water' });
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+    expect(document.body.textContent).not.toContain('k3j4h5g6f7d8');
+    expect(document.body.textContent).not.toContain('stats');
+  });
+
   it('lists each conflicting scene by title with both versions side by side, labelled "This device" and "Other device"', async () => {
     await conflict('The river rose.\n\nShe waited.\n\nNight came.');
     openApp(`#/p/${pid}/conflicts`);

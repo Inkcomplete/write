@@ -26,6 +26,7 @@ import {
 import { bookLanguage, cleanDetail, detailsRecord, type DetailKey } from '../project/details';
 import { GOAL_KEYS, goalsRecord, isGoalValue, type GoalsChange } from '../goals/goals';
 import { isDay, localDay, type Day } from '../goals/days';
+import { deviceOfStatsPath, parseStats, type StatsFile } from '../goals/stats';
 import type { BeatTemplate } from '../project/beats';
 import { findNode, insertNode, removeNode, sceneIds, updateFolder } from '../project/binder';
 import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
@@ -56,7 +57,9 @@ import {
   picturePath,
   pictureTrashPath,
   isPicturePath,
+  isStatsPath,
   pictureExtOf,
+  STATS_FOLDER,
   type PictureExt,
   type SceneExt,
 } from '../project/paths';
@@ -977,6 +980,32 @@ export class ProjectStore {
       .between([projectId, `${NOTE_FOLDER}/`], [projectId, `${NOTE_FOLDER}/\uffff`])
       .toArray();
     return rows.map(({ path, text }) => ({ path, text }));
+  }
+
+  /**
+   * The book's word records (step 10, preflight F10): every stats/<device id>.json this device
+   * holds, its own and those pulled from the writer's storage, by path. A record that cannot be
+   * read, or that names another device than its path does, is left out of `files` and named in
+   * `unreadable`; it is never changed. Reads only; a book with no record has none and gains no file.
+   */
+  async readStats(projectId: string): Promise<{ files: StatsFile[]; unreadable: string[] }> {
+    const rows = await this.db.files
+      .where('[projectId+path]')
+      .between([projectId, `${STATS_FOLDER}/`], [projectId, `${STATS_FOLDER}/\uffff`])
+      .toArray();
+    const files: StatsFile[] = [];
+    const unreadable: string[] = [];
+    for (const { path, text } of rows) {
+      if (!isStatsPath(path)) continue;
+      try {
+        const file = parseStats(text);
+        if (file.device !== deviceOfStatsPath(path)) throw new Error(`${path} names another device`);
+        files.push(file);
+      } catch {
+        unreadable.push(path);
+      }
+    }
+    return { files, unreadable };
   }
 
   /**
@@ -2571,6 +2600,24 @@ export class ProjectStore {
   }
 
   /**
+   * Saves a word record merged from this device's copy and the storage's copy at
+   * `remote.remoteRev` (step 10, preflight F12: two copies of one device's file): an edit over that
+   * revision, to be pushed; clean when the merged record is the storage's own text. Refuses (false)
+   * if the row changed since `expectedLocalRev` (words were counted meanwhile: the next pass looks
+   * again) or is gone. No version is kept: a record is counts, not the writer's text.
+   */
+  async saveMergedStats(projectId: string, path: string, text: string, expectedLocalRev: number, remote: { text: string; remoteRev: string }): Promise<boolean> {
+    if (!isStatsPath(path)) throw new Error(`Not a word record: ${JSON.stringify(path)}`);
+    const { db } = this;
+    return this.tx('rw', [db.files], async () => {
+      const row = await db.files.get([projectId, path]);
+      if (row?.localRev !== expectedLocalRev) return false;
+      await db.files.put({ ...row, text, localRev: row.localRev + 1, remoteRev: remote.remoteRev, dirty: text !== remote.text, pushing: null, at: this.stamp() });
+      return true;
+    });
+  }
+
+  /**
    * Pulls back a file deleted here but changed remotely since: written clean at `remoteRev`,
    * appended to the binder root if a scene not in it, tombstone cleared. Refuses (false) if a
    * file exists at the path again.
@@ -2679,7 +2726,8 @@ export class ProjectStore {
     const { db } = this;
     // Keep before you replace (constraint 1): the clean text the pull writes over is kept first.
     // The write below goes ahead only over the row that was kept (`expectedLocalRev`).
-    const seen = expectedLocalRev === null ? undefined : await db.files.get([projectId, path]);
+    // A word record is counts, not text (step 10, F11): nothing of it is kept.
+    const seen = expectedLocalRev === null || isStatsPath(path) ? undefined : await db.files.get([projectId, path]);
     if (seen && !seen.dirty && seen.localRev === expectedLocalRev) {
       if (path === MANIFEST_PATH) {
         if (seen.text !== text) await this.keepManifest(projectId, 'pull');
@@ -2697,7 +2745,7 @@ export class ProjectStore {
   async applyRemoteDelete(projectId: string, path: string, expectedLocalRev: number): Promise<boolean> {
     const { db } = this;
     // Kept first; the delete below goes ahead only for the row that was kept (`expectedLocalRev`).
-    const seen = await db.files.get([projectId, path]);
+    const seen = isStatsPath(path) ? undefined : await db.files.get([projectId, path]);
     if (seen && !seen.dirty && seen.localRev === expectedLocalRev) await this.keepText(projectId, seen, 'remote-delete');
     return this.tx('rw', [db.files, db.sceneIndex], async () => {
       const row = await db.files.get([projectId, path]);
@@ -2714,15 +2762,17 @@ export class ProjectStore {
     await this.db.tombstones.delete([projectId, path]);
   }
 
+  /** Records a conflict for the writer to settle. Never for a word record (step 10, F12): that is merged by rule, and nothing is recorded. */
   async recordConflict(projectId: string, path: string, remoteText: string, remoteRev: string): Promise<void> {
+    if (isStatsPath(path)) return;
     await this.db.conflicts.put({ projectId, path, remoteText, remoteRev, detectedAt: now() });
   }
 
-  /** The local side is read live from the file row (empty if the file is gone). */
+  /** The local side is read live from the file row (empty if the file is gone). A word record is never listed (step 10, constraint 5). */
   async listConflicts(projectId: string): Promise<Conflict[]> {
     const { db } = this;
     return this.tx('r', [db.files, db.conflicts], async () => {
-      const rows = await db.conflicts.where('projectId').equals(projectId).toArray();
+      const rows = (await db.conflicts.where('projectId').equals(projectId).toArray()).filter((c) => !isStatsPath(c.path));
       return Promise.all(
         rows.map(async ({ path, remoteText, remoteRev, detectedAt }) => ({
           path,

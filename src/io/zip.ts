@@ -4,7 +4,7 @@ import { InvalidProjectError, parseManifest } from '../project/manifest';
 import { hasFrontMatter, parseSceneFile, serializeSceneFile } from '../project/sceneFile';
 import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { newId } from '../project/ids';
-import { isBiblePath, isManuscriptPath, isPicturePath, noteIdOf, pictureExtOf, scenePath, scenePaths, splitBookPath, type BookPath } from '../project/paths';
+import { isBiblePath, isManuscriptPath, isPicturePath, isStatsPath, noteIdOf, pictureExtOf, scenePath, scenePaths, splitBookPath, type BookPath } from '../project/paths';
 import { pictureExtOfBytes } from '../project/pictures';
 import { MAX_PICTURE_BYTES } from '../storage/types';
 import type { BinderNode, SceneMeta } from '../project/types';
@@ -151,7 +151,8 @@ function readZip(
   for (const name of names) {
     if (!name.startsWith(prefix)) continue;
     const path = name.slice(prefix.length);
-    if (path === MANIFEST_PATH || path === SETTINGS_PATH || importable(path) || importableNote(path) || (withPictures && isPicturePath(path))) {
+    // A word record (step 10, preflight F23): stats/<device id>.json and nothing else under stats/.
+    if (path === MANIFEST_PATH || path === SETTINGS_PATH || importable(path) || importableNote(path) || isStatsPath(path) || (withPictures && isPicturePath(path))) {
       wanted.set(name, path);
     }
   }
@@ -170,6 +171,12 @@ function readZip(
     const path = wanted.get(name)!;
     if (isPicturePath(path)) {
       if (importablePicture(path, data)) pictures.set(path, data);
+    } else if (isStatsPath(path)) {
+      try {
+        files.set(path, decodeText(data));
+      } catch {
+        // A record that is not text is counts lost, never a reason to refuse the book.
+      }
     } else if (path !== SETTINGS_PATH) files.set(path, decodeText(data));
     else {
       try {
@@ -211,8 +218,9 @@ export async function importZip(store: ProjectStore, bytes: Uint8Array): Promise
   const binderScenes = new Set(collectSceneIds(manifest.binder));
   for (const [path, text] of files) {
     if (path === MANIFEST_PATH) continue;
-    // A note file is kept exactly as it is: the app never rewrites one, readable or not.
-    if (importableNote(path)) {
+    // A note file is kept exactly as it is: the app never rewrites one, readable or not. So is a
+    // device's word record: only its own device ever changes it.
+    if (importableNote(path) || isStatsPath(path)) {
       toWrite.push({ path, text });
       continue;
     }
