@@ -77,6 +77,10 @@ interface Session {
   running: boolean;
   /** A request came in while a pass ran: run one more after it. */
   again: boolean;
+  /** A push was asked for (the writer paused, or "now") and no pass has begun since: the pass running cannot say "saved". */
+  pushDue: boolean;
+  /** Goes up with each change made here (`requestSync('edit')`): a pass knows whether one came while it ran. */
+  edits: number;
   idleTimer: ReturnType<typeof setTimeout> | null;
   maxTimer: ReturnType<typeof setTimeout> | null;
   removeListeners: () => void;
@@ -128,6 +132,8 @@ export function startSync(projectId: string, provider: StorageProvider): () => v
     stopped: false,
     running: false,
     again: false,
+    pushDue: false,
+    edits: 0,
     idleTimer: null,
     maxTimer: null,
     removeListeners: () => {},
@@ -183,9 +189,11 @@ export function requestSync(reason: 'edit' | 'now'): void {
   if (!s || s.stopped || s.linked === false) return;
   if (reason === 'now') {
     clearPushTimers(s);
+    s.pushDue = true;
     runPass(s);
     return;
   }
+  s.edits++;
   const { state } = useSyncStatus.getState();
   if (state === 'saved') useSyncStatus.setState({ state: 'saving' });
   if (s.idleTimer !== null) clearTimeout(s.idleTimer);
@@ -295,6 +303,7 @@ function clearPushTimers(s: Session): void {
 
 function pushNow(s: Session): void {
   clearPushTimers(s);
+  s.pushDue = true;
   runPass(s);
 }
 
@@ -354,6 +363,8 @@ export function removedBySync(projectId: string, id: string): boolean {
 async function onePass(s: Session): Promise<void> {
   const { projectId } = s;
   const store = getStore();
+  s.pushDue = false; // this pass is the push
+  const editsBefore = s.edits;
   await flushPendingSave();
 
   const startCount = editCount();
@@ -451,7 +462,7 @@ async function onePass(s: Session): Promise<void> {
     }
     if (s.stopped) return;
     const wasOffline = useSyncStatus.getState().state === 'offline';
-    await updateStatus(store, s, result, failure);
+    await updateStatus(store, s, result, failure, editsBefore);
     if (s.stopped) return;
     const reached = !failure && result?.outcome === 'ok';
     // Back in reach after being offline (the browser may not have said so): pictures are tried afresh.
@@ -609,7 +620,8 @@ const extOf = (file: OpenableFile) => (file.kind === 'script' ? 'fountain' : 'md
 const sameText = (a: { meta: object; body: string }, b: { meta: object; body: string }) =>
   a.body === b.body && JSON.stringify(a.meta) === JSON.stringify(b.meta);
 
-async function updateStatus(store: ProjectStore, s: Session, result: SyncResult | null, failure: unknown): Promise<void> {
+/** `editsBefore`: the session's count of changes made here when the pass began. */
+async function updateStatus(store: ProjectStore, s: Session, result: SyncResult | null, failure: unknown, editsBefore: number): Promise<void> {
   const { waiting, text } = await countWaiting(store, s.projectId);
   const conflicts = (await store.listConflicts(s.projectId)).length;
   if (s.stopped) return;
@@ -630,6 +642,10 @@ async function updateStatus(store: ProjectStore, s: Session, result: SyncResult 
     state = 'attention';
     problem = result.problem ?? 'remote-gone';
   } else if (waiting > 0) state = 'saving';
+  // Something was changed while this pass ran (typed and not yet written, or written after the pass
+  // had looked), or a push was asked for meanwhile: it is not saved to the storage until that push
+  // has gone. A change from before the pass is not counted: the pass has pushed it.
+  else if (s.edits !== editsBefore || s.pushDue) state = 'saving';
   else state = 'saved';
   // Open conflicts and unread clashes always need the writer, whatever the pass reported.
   if (conflicts > 0 || clashes.length > 0) state = 'attention';

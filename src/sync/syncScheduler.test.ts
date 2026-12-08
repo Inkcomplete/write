@@ -230,6 +230,53 @@ describe('status', () => {
     expect(useSyncStatus.getState().state).toBe('saved');
   });
 
+  it('is not "saved" after a pass that ended while an edit made during it still waits to be pushed', async () => {
+    await link();
+    fakeTimers();
+    await begin();
+    // The window gets the focus: a pass that only looks. The writer types once it has begun.
+    const list = provider.list.bind(provider);
+    vi.spyOn(provider, 'list').mockImplementationOnce(async (r) => {
+      await edit(sceneId, 'Typed while the pass looked.');
+      return list(r);
+    });
+    window.dispatchEvent(new Event('focus'));
+    await whenSyncIdle();
+    expect(await remote(scenePath(sceneId))).not.toContain('Typed while the pass looked.');
+    expect(useSyncStatus.getState().state).toBe('saving');
+    await advance(PUSH_IDLE_MS);
+    expect(await remote(scenePath(sceneId))).toContain('Typed while the pass looked.');
+    expect(useSyncStatus.getState().state).toBe('saved');
+  });
+
+  it('is not "saved" between a pass and the push that was asked for while it ran', async () => {
+    await link();
+    await begin();
+    // A pass that only looks (the window got the focus) is held; a push is asked for meanwhile.
+    const list = provider.list.bind(provider);
+    let release!: () => void;
+    let held!: () => void;
+    const gate = new Promise<void>((r) => (release = releaseHeld = r));
+    const reached = new Promise<void>((r) => (held = r));
+    vi.spyOn(provider, 'list').mockImplementationOnce(async (r) => {
+      held();
+      await gate;
+      return list(r);
+    });
+    window.dispatchEvent(new Event('focus'));
+    await reached;
+    // Each change of the status from here on (it says "saved" now).
+    const seen: string[] = [];
+    const stopWatching = useSyncStatus.subscribe((now, before) => {
+      if (now.state !== before.state) seen.push(now.state);
+    });
+    requestSync('now');
+    release();
+    await whenSyncIdle();
+    stopWatching();
+    expect(seen).toEqual(['saving', 'saved']);
+  });
+
   it('offline counts the changes waiting', async () => {
     await link();
     const second = await addScene(store, pid, null, 'Second');
