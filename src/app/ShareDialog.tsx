@@ -56,6 +56,7 @@ import { requestSync } from '../sync/syncScheduler';
 import { canShare, emailFallbackLink, sendWithShareMenu } from '../share/emailShare';
 import { ShareError, linkChoiceText, type LinkAccess, type LinkTarget, type LinkWhere } from '../share/targets';
 import { LINK_TARGETS } from './shareTargets';
+import { focusHeadingOnArrival, sharingHref } from './router';
 import { linkOf, timeAfter } from '../share/shareRecord';
 import type { ShareRecord } from '../share/types';
 
@@ -125,6 +126,8 @@ export const SHARE_TEXT = {
   /** What the app cannot do for a link the writer makes themselves (the list's sentence is F1.3's `If you made a link in OneDrive, remove it there.`). */
   handoverOwnLink: 'Inkcomplete cannot see or remove a link you make in OneDrive. If you make one, remove it there.',
   openInOneDrive: 'Open in OneDrive',
+  /** Plan Task 12: from each screen after a share, to the Sharing page. */
+  seeAll: 'See everything you have shared',
 } as const;
 
 /** The words of each link target's own screens. */
@@ -515,6 +518,7 @@ export default function ShareDialog({
             {SHARE_TEXT.done}
           </button>
         </div>
+        <SeeAll projectId={projectId} onFollow={close} />
       </Modal>
     );
   }
@@ -544,6 +548,7 @@ export default function ShareDialog({
             {SHARE_TEXT.done}
           </button>
         </div>
+        <SeeAll projectId={projectId} onFollow={close} />
       </Modal>
     );
   }
@@ -592,6 +597,7 @@ export default function ShareDialog({
             {SHARE_TEXT.done}
           </button>
         </div>
+        <SeeAll projectId={projectId} onFollow={close} />
       </Modal>
     );
   }
@@ -630,6 +636,7 @@ export default function ShareDialog({
             </button>
           )}
         </div>
+        {stage.kind === 'done' && <SeeAll projectId={projectId} onFollow={close} />}
       </Modal>
     );
   }
@@ -791,6 +798,24 @@ function LinkChoice({
       )}
       {chosen && target.where === 'onedrive' && <p className="field-help">{SHARE_TEXT.onedriveAccess}</p>}
     </div>
+  );
+}
+
+/** `See everything you have shared`: the Sharing page, in this tab; the dialog closes and the page's heading takes the focus. */
+function SeeAll({ projectId, onFollow }: { projectId: string; onFollow(): void }) {
+  const href = sharingHref(projectId);
+  return (
+    <p className="share-see-all">
+      <a
+        href={href}
+        onClick={() => {
+          focusHeadingOnArrival(href);
+          onFollow();
+        }}
+      >
+        {SHARE_TEXT.seeAll}
+      </a>
+    </p>
   );
 }
 

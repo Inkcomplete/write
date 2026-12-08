@@ -938,7 +938,8 @@ describe('As a Google Docs link (T5; plan Task 10, preflight F16, F18, F20, F24)
     const { user, dialog } = await openWithGoogle(g);
     await share(user, dialog);
     await within(dialog).findByRole('heading', { name: 'Shared as a Google Doc' });
-    expect(within(dialog).queryByRole('link')).toBeNull();
+    // No link but the app's own Sharing page (T7).
+    expect(within(dialog).queryAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([`#/p/${pid}/sharing`]);
     expect(within(dialog).queryByRole('textbox', { name: 'Link' })).toBeNull();
     expect(dialog.innerHTML).not.toContain('javascript:');
     expect((await shares())[0]).toMatchObject({ link: null, remoteId: 'abc' });
@@ -1199,7 +1200,8 @@ describe('As a OneDrive link, inside the permission the app has (T6; preflight F
     await within(dialog).findByRole('heading', { name: 'The link may have been made' });
     expect(within(dialog).getByRole('alert').textContent).toBe('OneDrive made a link to this copy, but Inkcomplete could not read it. Open the copy in OneDrive to see the link or to remove it.');
     expect(dialog.innerHTML).not.toContain('evil.example.com');
-    expect(within(dialog).queryByRole('link')).toBeNull();
+    // No link but the app's own Sharing page (T7).
+    expect(within(dialog).queryAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([`#/p/${pid}/sharing`]);
     const [record] = await shares();
     expect(record!.link).toBeNull();
     expect(hasActiveLink(record!)).toBe(true);
@@ -1226,5 +1228,25 @@ describe('SHARE_TEXT', () => {
     expect(SHARE_TEXT.making).toBe('Making the Word copy…');
     expect(SHARE_TEXT.ready).toBe('The copy is ready.');
     expect(SHARE_TEXT.send).toBe('Send it…');
+  });
+});
+
+describe('See everything you have shared (T7; plan Task 12)', () => {
+  it('each screen after a share links to the Sharing page; following it closes the dialog and the page takes the focus', async () => {
+    await salt();
+    const { user, dialog, onClose } = await openAlone();
+    await user.click(within(dialog).getByRole('button', { name: 'Share' }));
+    await within(dialog).findByRole('heading', { name: 'Send it by email' });
+    const link = within(dialog).getByRole('link', { name: 'See everything you have shared' });
+    expect(link).toHaveAttribute('href', `#/p/${pid}/sharing`);
+    expect(link).not.toHaveAttribute('target');
+    await user.click(link);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(location.hash).toBe(`#/p/${pid}/sharing`));
+  });
+
+  it('is not offered before anything is shared', async () => {
+    const { dialog } = await openAlone();
+    expect(within(dialog).queryByRole('link', { name: 'See everything you have shared' })).toBeNull();
   });
 });
