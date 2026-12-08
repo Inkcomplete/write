@@ -9,10 +9,10 @@ import { labelsOf } from '../../project/manifest';
 import type { StorageProvider } from '../../storage/types';
 import * as before from './engineBeforePictures';
 import { syncOnceBeforeTrash } from './picturePhaseBeforeTrash';
-import { foldNotes } from '../../notes/fold';
+import { filesOfNote, foldNotes, goneOf, isForGood } from '../../notes/fold';
 import { parseNoteFile } from '../../notes/noteFile';
 import { POSTIT_COLOURS, type NoteEvent, type NoteTarget } from '../../notes/types';
-import { isNotePath, isPicturePath, picturePath, pictureTrashPath } from '../../project/paths';
+import { isNotePath, isPicturePath, noteIdOf, picturePath, pictureTrashPath } from '../../project/paths';
 import { picturesOf } from '../../project/manifest';
 import { detailsOf, type DetailKey } from '../../project/details';
 import { pictureDigest } from '../../store/picturesDb';
@@ -473,7 +473,49 @@ async function run(
     }
     await d.store.addNoteEvent(id, event);
     if (event.text) noteTexts.add(event.text);
+    written.set(event.id, event);
     log.push(`${name(d)} note ${event.kind} ${event.note} ${event.id}`);
+  };
+
+  /**
+   * A note in the trash deleted for good (step 11, preflight section E), from its own generator:
+   * on a device on this build, a note that is in the trash, or one moved there for it; also the
+   * loose note left of a deleted note (words the deleting device had not seen). What each marker
+   * names is remembered for the oracle. Not with a device on the build before pictures: such a
+   * device pushes the files back for as long as it runs (src/sync/notesForGoodOlderBuild.test.ts).
+   */
+  const grand = prng(seed + 8_000_003);
+  const forGoodDevices = olderB === true ? [] : [A, B];
+  /** Every note event written in this run, by id. */
+  const written = new Map<string, NoteEvent>();
+  /** Every event id a marker names, and every note deleted for good. */
+  const namedIds = new Set<string>();
+  const deletedNotes = new Set<string>();
+  const forGoodOp = async (d: Device, tag = '') => {
+    const events = async () => (await d.store.listNoteFiles(id)).flatMap((f) => parseNoteFile(f.path, f.text) ?? []);
+    let held = await events();
+    const can = foldNotes(held).filter((x) => filesOfNote(held, x.id));
+    if (!can.length) return;
+    const trashed = can.filter((x) => x.trashed);
+    const note = trashed.length && grand() < 0.7 ? trashed[Math.floor(grand() * trashed.length)]! : can[Math.floor(grand() * can.length)]!;
+    const owner = filesOfNote(held, note.id)!.note;
+    if (!note.trashed) {
+      // The writer moves it to the trash first: nothing else can be deleted for good.
+      const eventId = `g${seed.toString(36).padStart(4, '0')}${(noteUid++).toString(36).padStart(7, '0')}`;
+      const event: NoteEvent = { id: eventId, kind: 'trash', note: owner, ...(note.missingNote ? { about: note.id } : {}), source: 'writer', at: new Date(Date.now() + noteUid).toISOString(), text: '' };
+      await d.store.addNoteEvent(id, event);
+      written.set(event.id, event);
+      // Another device's later restore may still win: then it is not in the trash, and stays.
+      held = await events();
+      if (!foldNotes(held).find((x) => x.id === note.id)?.trashed) return;
+    }
+    const before = new Set(held.filter(isForGood).map((e) => e.id));
+    await d.store.deleteNoteForGood(id, note.id);
+    const marker = (await events()).find((e) => isForGood(e) && !before.has(e.id))!;
+    written.set(marker.id, marker);
+    for (const gone of goneOf(marker)) namedIds.add(gone);
+    if (!note.missingNote) deletedNotes.add(note.id);
+    log.push(`${tag}${name(d)} note for good ${note.id} (${goneOf(marker).length} files) marker ${marker.id}`);
   };
 
   /**
@@ -883,6 +925,7 @@ async function run(
       if (shareDevices.includes(d) && shrand() < 0.45) await shareOp(d);
       const notes = Math.floor(nrand() * 3);
       for (let i = 0; i < notes; i++) await noteOp(d);
+      if (forGoodDevices.includes(d) && grand() < 0.3) await forGoodOp(d);
       if (withPictures) {
         const pictures = Math.floor(prand() * 2.4);
         for (let i = 0; i < pictures; i++) await pictureOp(d);
@@ -978,6 +1021,7 @@ async function run(
       const shareAt = shareDevices.includes(d) && shrand() < 0.3 ? 1 + Math.floor(shrand() * 14) : -1;
       const countAt = countDevices.includes(d) && srand() < 0.3 ? 1 + Math.floor(srand() * 12) : -1;
       const trashAt = trashDevices.includes(d) && trand() < 0.15 ? 1 + Math.floor(trand() * 8) : -1;
+      const forGoodAt = forGoodDevices.includes(d) && grand() < 0.2 ? 1 + Math.floor(grand() * 14) : -1;
       const failAt = rand() < 0.4 ? 1 + Math.floor(rand() * 8) : -1;
       const failErr = rand() < 0.8 ? new OfflineError('x') : new AuthRequiredError('x');
       const failAfter = rand() < 0.5;
@@ -987,6 +1031,7 @@ async function run(
         if (d.provider.calls === countAt) await countOp(d, 'MID ');
         if (d.provider.calls === shareAt) await shareOp(d, 'MID ');
         if (d.provider.calls === trashAt) await trashOp(d, 'MID ');
+        if (d.provider.calls === forGoodAt) await forGoodOp(d, 'MID ');
         if (d.provider.calls === failAt) {
           if (failAfter && (op === 'write' || op === 'remove')) {
             d.provider.failAfterNext(failErr);
@@ -1101,8 +1146,38 @@ async function run(
   const fold = (files: { path: string; text: string }[]) => JSON.stringify(foldNotes(files.flatMap((f) => parseNoteFile(f.path, f.text) ?? [])));
   if (fold(notesA) !== fold(notesB)) return fail('A and B fold their notes differently');
   const eventTexts = new Set(notesA.flatMap((f) => parseNoteFile(f.path, f.text)?.text ?? []));
-  for (const t of noteTexts) if (!eventTexts.has(t)) return fail(`note text lost: ${t}`);
+  // Every text written is in some event file, but for the events a marker of a note deleted for good names.
+  const namedTexts = new Set([...namedIds].flatMap((gone) => written.get(gone)?.text || []));
+  for (const t of noteTexts) if (!eventTexts.has(t) && !namedTexts.has(t)) return fail(`note text lost: ${t}`);
   if (notesA.some((f) => !isNotePath(f.path) || parseNoteFile(f.path, f.text) === null)) return fail('an unreadable note file');
+  // A note deleted for good (section E). No file a marker names is left on a device or in the storage.
+  const heldNotes = new Set(notesA.flatMap((f) => noteIdOf(f.path) ?? []));
+  const storedNotes = new Set([...remoteFiles().keys()].flatMap((p) => noteIdOf(p) ?? []));
+  for (const gone of namedIds) {
+    if (heldNotes.has(gone)) return fail(`a file of a note deleted for good is still on the devices: ${gone}`);
+    if (storedNotes.has(gone)) return fail(`a file of a note deleted for good is still in the storage: ${gone}`);
+  }
+  // No deleted note is in the fold, and nothing a marker names is shown.
+  const eventsA = notesA.flatMap((f) => parseNoteFile(f.path, f.text) ?? []);
+  const foldedA = foldNotes(eventsA);
+  for (const note of foldedA) if (deletedNotes.has(note.id) || namedIds.has(note.id)) return fail(`a note deleted for good is shown: ${note.id}`);
+  // Every event with text that no marker names is still there and still shown: in its own note
+  // when that note lives, or as a loose note when its note was deleted for good.
+  const shownIds = new Set(foldedA.flatMap((note) => filesOfNote(eventsA, note.id)?.ids ?? [note.id]));
+  for (const [eventId, e] of written) {
+    if (namedIds.has(eventId)) continue;
+    if (isForGood(e)) {
+      if (!heldNotes.has(eventId)) return fail(`a marker of a note deleted for good is gone: ${eventId}`);
+      continue;
+    }
+    if (e.text !== '') {
+      if (!heldNotes.has(eventId)) return fail(`note text lost, though no marker names it: ${eventId} ${e.text}`);
+      if (deletedNotes.has(e.note) && !shownIds.has(eventId)) return fail(`words of a deleted note that no marker names are not shown: ${eventId} ${e.text}`);
+      continue;
+    }
+    // Nothing else is gone: an event without text goes only as a leftover of a note deleted for good.
+    if (!heldNotes.has(eventId) && !deletedNotes.has(e.note)) return fail(`a note event went though its note was not deleted for good: ${eventId} (${e.kind} of ${e.note})`);
+  }
   // Constraint 6: a text is in a live file, a trash file or a version on a device (no conflict
   // record is left by now), unless a device deleted that item for good.
   const versions: string[] = [];

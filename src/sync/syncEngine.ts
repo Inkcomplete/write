@@ -14,12 +14,14 @@ import { InvalidProjectError, UnsupportedVersionError, parseManifest, splitCellK
 import { hasFrontMatter } from '../project/sceneFile';
 import {
   hasBookExtension,
+  inNoteFolder,
   inShareFolder,
   isManuscriptPath,
   isPicturePath,
   isSharePath,
   isStatsPath,
   isTrashPath,
+  noteIdOf,
   parsePath,
   picturePath,
   pictureTrashPath,
@@ -35,6 +37,9 @@ import { mergeManifest, TRASHED_NOTE } from './mergeManifest';
 import { deviceOfStatsPath, MAX_STATS_CHARS, mergeSameDevice, parseStats, serializeStats, type StatsFile } from '../goals/stats';
 import { mergeShareRecord } from './mergeShare';
 import { parseShareFile, serializeShareRecord } from '../share/shareRecord';
+import { deletedForGood, isForGood, type ForGood } from '../notes/fold';
+import { parseNoteFile } from '../notes/noteFile';
+import type { NoteEvent } from '../notes/types';
 
 export interface SyncResult {
   /** Remote writes and removes made by this pass. */
@@ -129,6 +134,35 @@ function readRecord(path: string, text: string): StatsFile | 'newer' | null {
       return null;
     }
   }
+}
+
+/** What every marker of a note deleted for good holds in its file (section E): looked for before anything is parsed. */
+const FOR_GOOD_KEY = 'forGood';
+/** The `note:` line of a note event file as the app writes it; a file written otherwise is parsed to know. */
+const NOTE_LINE = /^note: ([a-z0-9]+)$/m;
+
+/**
+ * What the markers among a device's note files say (step 11, preflight section E), or null when
+ * no file holds one, which costs one text search per note file and no parsing. With a marker,
+ * only the markers and the files of the notes they delete are parsed.
+ */
+function noteDeletions(files: Iterable<{ path: string; text: string }>): ForGood | null {
+  const notes = [...files].filter((f) => noteIdOf(f.path) !== null);
+  const markers = notes.flatMap((f) => (f.text.includes(FOR_GOOD_KEY) ? (parseNoteFile(f.path, f.text) ?? []) : [])).filter(isForGood);
+  if (!markers.length) return null;
+  const deleted = new Set(markers.map((m) => m.note));
+  const held = new Set(markers.map((m) => m.id));
+  const events: NoteEvent[] = [...markers];
+  for (const f of notes) {
+    if (held.has(noteIdOf(f.path)!)) continue;
+    // The front matter alone: words of the writer's that look like the line are not it.
+    const end = f.text.indexOf('\n---', 3);
+    const said = NOTE_LINE.exec(end < 0 ? f.text : f.text.slice(0, end))?.[1];
+    if (said !== undefined && !deleted.has(said)) continue;
+    const e = parseNoteFile(f.path, f.text);
+    if (e && deleted.has(e.note)) events.push(e);
+  }
+  return deletedForGood(events);
 }
 
 /** Errors that end a pass; the files already handled stay handled. */
@@ -490,8 +524,11 @@ class Pass {
     // book's text; nothing else under stats/ or shares/ is touched.
     const records = every.filter((p) => isStatsPath(p) || isSharePath(p));
     const paths = every.filter((p) => !inStatsFolder(p) && !inShareFolder(p));
-    const ordered = [...paths.filter((p) => isTextTrash(p)), ...paths.filter((p) => !isTextTrash(p))];
+    // The notes come after the rest of the text, as their folder's name always put them: they have rules of their own (syncNotes).
+    const text = paths.filter((p) => !inNoteFolder(p));
+    const ordered = [...text.filter((p) => isTextTrash(p)), ...text.filter((p) => !isTextTrash(p))];
     for (const path of ordered) await this.handle(path, files.get(path), tombstones.get(path), this.remote.get(path));
+    await this.syncNotes(paths.filter(inNoteFolder), files, tombstones);
     for (const { path, revision } of this.removals) await this.removeRemote(path, revision);
 
     if (!this.pushOnly) {
@@ -503,6 +540,133 @@ class Pass {
     }
     await this.retireConflicts();
     await this.syncRecords(records);
+  }
+
+  /**
+   * Everything under notes/ (step 5b; step 11, preflight section E). A note file is carried like
+   * any text file, with one difference: a note deleted for good. Its marker (a trash event with
+   * `forGood` and `gone`) names the event files that went with it, and no device on this build
+   * may push one of them back. So:
+   * - note files new in the storage are pulled first, so a marker and the files it names that
+   *   arrive in one pass are seen together; a file a marker already names is not pulled;
+   * - then, when this device holds a marker, every file a marker names, and every leftover of a
+   *   deleted note (an unnamed event without words, deletedForGood), is removed here and from the
+   *   storage (removeNamed) instead of being pushed or pulled;
+   * - every other note file is handled as it always was. An unnamed event with words is never
+   *   removed: the fold shows it as a loose note.
+   * A book with no marker costs one text search per note file and is handled exactly as before.
+   */
+  private async syncNotes(paths: string[], files: Map<string, SyncFile>, tombstones: Map<string, string>): Promise<void> {
+    if (!paths.length) return;
+    let gone = noteDeletions(files.values());
+    const arrived = new Set<string>();
+    let marked = gone !== null;
+    for (const path of paths) {
+      if (files.has(path) || tombstones.has(path) || !this.remote.has(path)) continue;
+      const id = noteIdOf(path);
+      // Named by a marker this device holds: not pulled; removed below.
+      if (id !== null && gone?.named.has(id)) continue;
+      arrived.add(path);
+      if (this.pushOnly) continue;
+      const got = await this.read(path);
+      if (!got || isBlank(got.text)) continue; // an empty leftover holds no text: nothing to pull
+      if (!(await this.store.applyPull(this.projectId, path, got.text, got.revision, null))) continue;
+      this.pulled(path, got.text);
+      if (id !== null && got.text.includes(FOR_GOOD_KEY)) {
+        // Perhaps a marker: what it names among the files still to come is not pulled.
+        marked = true;
+        gone = noteDeletions(await this.store.listNoteFiles(this.projectId));
+      }
+    }
+    if (!marked) {
+      for (const path of paths) if (!arrived.has(path)) await this.handle(path, files.get(path), tombstones.get(path), this.remote.get(path));
+      return;
+    }
+    // A fresh look at the notes alone: files were pulled, and the writer may have added one.
+    const fresh = await this.store.notesSnapshot(this.projectId);
+    const rows = new Map(fresh.files.map((f) => [f.path, f]));
+    const tombs = new Map(fresh.tombstones.map((t) => [t.path, t.remoteRev]));
+    gone = noteDeletions(rows.values());
+    const all = [...new Set([...paths, ...rows.keys(), ...tombs.keys()])].sort();
+    for (const path of all) {
+      const id = noteIdOf(path);
+      if (gone && id !== null && (gone.named.has(id) || gone.leftovers.has(id))) await this.removeNamed(path, rows.get(path), tombs.get(path), this.remote.get(path), gone);
+      else if (!arrived.has(path)) await this.handle(path, rows.get(path), tombs.get(path), this.remote.get(path));
+    }
+  }
+
+  /**
+   * One note file that a marker names, or a leftover of a note deleted for good (section E, the
+   * five rules): it is removed from this device and from the storage, never pushed and never
+   * pulled.
+   * - here, absent from the storage: removed here;
+   * - here, and in the storage: removed here, and from the storage by a tombstone at the
+   *   storage's revision (another device has not finished, or an older build pushed it back);
+   * - not here, in the storage: not pulled; removed from the storage;
+   * - removed here already (a tombstone) while the storage holds another revision: removed at
+   *   that revision.
+   * The writer's words are never lost for it: when what the path holds, here or in the storage,
+   * is not the event the marker names (a duplicate in Google Drive, a hand edit, a marker that
+   * names a file of another note), its text is first kept as a loose note (keepAsLooseNote, step
+   * 5b F5). A marker itself is never removed. With the storage's project.json refused, nothing is
+   * read from it: what cannot be settled without a read waits for a later pass.
+   */
+  private async removeNamed(path: string, local: SyncFile | undefined, tomb: string | undefined, remote: RemoteFile | undefined, gone: ForGood): Promise<void> {
+    /** Whether `text` is the event a marker names, or the leftover: then nothing of it is kept. */
+    const named = (text: string): boolean => {
+      const e = parseNoteFile(path, text);
+      if (!e || isForGood(e)) return false;
+      return gone.named.get(e.id)?.has(e.note) === true || (gone.leftovers.has(e.id) && isBlank(e.text));
+    };
+    const keep = async (text: string): Promise<void> => {
+      if (!isBlank(text) && !named(text)) await this.store.keepAsLooseNote(this.projectId, text, path);
+    };
+    if (local) {
+      let revision: string | null = null;
+      if (remote) {
+        if (remote.revision === (local.remoteRev ?? tomb ?? null)) revision = remote.revision;
+        else {
+          // Not the copy this device last saw: what it holds is looked at before it goes.
+          if (this.pushOnly) return;
+          const got = await this.read(path);
+          if (got) {
+            if (got.text !== local.text) await keep(got.text);
+            revision = got.revision;
+          }
+        }
+      }
+      await keep(local.text);
+      if (!(await this.store.applyNoteGone(this.projectId, path, local.localRev, revision))) return; // changed meanwhile: the next pass looks again
+      this.result.pulled++;
+      this.localPaths.delete(path);
+      if (revision !== null) this.removals.push({ path, revision });
+      return;
+    }
+    if (!remote) {
+      if (tomb !== undefined) await this.store.clearTombstone(this.projectId, path);
+      return;
+    }
+    if (tomb !== undefined && remote.revision === tomb) {
+      this.removals.push({ path, revision: tomb });
+      return;
+    }
+    if (this.pushOnly) return;
+    const got = await this.read(path);
+    if (!got) {
+      if (tomb !== undefined) await this.store.clearTombstone(this.projectId, path);
+      return;
+    }
+    const event = parseNoteFile(path, got.text);
+    if (event && isForGood(event)) {
+      // A marker is never removed, whatever names it: it is pulled like any note file.
+      if (tomb !== undefined) await this.store.clearTombstone(this.projectId, path);
+      if (await this.store.applyPull(this.projectId, path, got.text, got.revision, null)) this.pulled(path, got.text);
+      return;
+    }
+    await keep(got.text);
+    // Noted first, so a pass cut off here still removes it next time without reading it again.
+    if (!(await this.store.applyNoteGone(this.projectId, path, 0, got.revision))) return;
+    this.removals.push({ path, revision: got.revision });
   }
 
   /**
