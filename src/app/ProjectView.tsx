@@ -21,6 +21,7 @@ import { TextNotesHost } from './NotesMargin';
 import ConflictView from './ConflictView';
 import { BookStorage } from './StorageView';
 import { useBookSync } from './bookSync';
+import { useProgressFor } from '../goals/useProgress';
 import BibleEditor from './BibleEditor';
 import { LookButton, usePageColumn } from './LookSettings';
 import ConfirmDialog from './ConfirmDialog';
@@ -303,6 +304,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   // Rendered only while this tab holds the book and its journal has been applied (ProjectView).
   // The book, storage and conflict screens are one mounted Book, so moving between them keeps sync running.
   useBookSync(projectId, ready);
+  // Wordict's session and the book's word records, while this tab holds the book (step 10, F16).
+  useProgressFor(projectId, ready);
 
   useEffect(() => {
     // Save the scene being left before reading the next one, so reopening a

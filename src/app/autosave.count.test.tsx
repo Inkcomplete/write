@@ -13,6 +13,7 @@ import { deviceId } from '../goals/device';
 import { localDay } from '../goals/days';
 import { setWordictPrefs, usePrefs } from '../goals/prefs';
 import { parseStats, statsPath } from '../goals/stats';
+import { todayWords, useProgress } from '../goals/useProgress';
 import type { ProjectStore } from '../store/projectStore';
 
 let store: ProjectStore;
@@ -203,5 +204,18 @@ describe('counting in a screenplay', () => {
     await saved();
     expect((await store.readScene(script, scene)).body).toContain('And waits.');
     expect(await record(script)).toEqual({ [today()]: { added: 2, removed: 0 } });
+  });
+});
+
+describe('the book view and useProgress', () => {
+  it('opening a book starts its session; typing moves it at once; leaving the book closes it', async () => {
+    openApp(bookHref(pid, sceneId));
+    const { editor } = await findEditor();
+    await vi.waitFor(() => expect(useProgress.getState().projectId).toBe(pid));
+    typeAtEnd(editor, ' Then it fell.');
+    expect(useProgress.getState().sessionWords).toBe(3);
+    expect(todayWords(useProgress.getState())).toBe(3);
+    cleanup();
+    expect(useProgress.getState().projectId).toBeNull();
   });
 });

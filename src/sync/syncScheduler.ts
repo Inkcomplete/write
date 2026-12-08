@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { getStore } from '../app/store';
+import { useProgress } from '../goals/useProgress';
 import { editCount, editOpenScene, flushPendingSave, hasPendingSave, lastEditSeq } from '../app/autosave';
 import { bibleJournalEntry, journalDrop, journalEntry, journalHas, type DraftKind } from '../app/unsavedJournal';
 import { useProject } from '../app/useProject';
@@ -435,6 +436,8 @@ async function onePass(s: Session): Promise<void> {
     // A pass that failed after saving a merge carries that merge's clash sentences on the error.
     if ((result && result.pulled + result.pushed + result.conflicts + result.clashes.length > 0) || clashesOf(failure).length) {
       await useProject.getState().refreshBook(projectId);
+      // Word records may have come or gone out with the pass (step 10, F16); never rejects.
+      await useProgress.getState().refresh(projectId);
     }
     if (s.stopped) return;
     const wasOffline = useSyncStatus.getState().state === 'offline';
