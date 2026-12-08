@@ -208,9 +208,15 @@ test.describe('in New York', () => {
 // ---- Two devices ---------------------------------------------------------------------------------
 
 const SAVED = 'Saved to Google Drive';
+/**
+ * For everything that waits on a sync pass between the two devices: a loaded machine takes far more
+ * than the default 5 s for a push on one device and a pull on the other (as main's s3 test found).
+ */
+const SLOW = { timeout: 30_000 };
 const status = (page: Page) => page.locator('.topbar-actions > .topbar-status:not(.error), .topbar-actions > .topbar-status-action');
 
 test('two devices over Google Drive: each counts in its own file, and both pages show the sum', async ({ google }) => {
+  test.setTimeout(150_000); // room for the 30 s waits below on a loaded machine
   const a = await google.device('A');
   const b = await google.device('B');
 
@@ -223,22 +229,22 @@ test('two devices over Google Drive: each counts in its own file, and both pages
 
   await openStorage(a.page);
   await a.page.getByRole('button', { name: 'Use Google Drive' }).click();
-  await expect(a.page.getByTestId('storage-status')).toHaveText('This book is now saved to Google Drive.');
+  await expect(a.page.getByTestId('storage-status')).toHaveText('This book is now saved to Google Drive.', SLOW);
   await a.page.goBack();
-  await expect(status(a.page)).toHaveText(SAVED);
+  await expect(status(a.page)).toHaveText(SAVED, SLOW);
 
   await b.page.goto('./#/storage');
   await b.page.getByRole('button', { name: 'Look in Google Drive' }).click();
   await b.page.getByRole('button', { name: 'Open Ferry' }).click();
-  await expect(b.page.getByRole('heading', { name: 'Ferry' })).toBeVisible();
-  await expect(status(b.page)).toHaveText(SAVED);
+  await expect(b.page.getByRole('heading', { name: 'Ferry' })).toBeVisible(SLOW);
+  await expect(status(b.page)).toHaveText(SAVED, SLOW);
   // B opened the book with A's record: it shows A's words, and has counted none of its own.
-  await expect(todayLine(b.page)).toHaveText('100 words today');
+  await expect(todayLine(b.page)).toHaveText('100 words today', SLOW);
 
   await addScene(b.page, 'Two');
   await b.page.keyboard.type(wordsOf(50, 'beta'));
   await waitStored(b.page, wordsOf(50, 'beta'));
-  await expect(todayLine(b.page)).toHaveText('150 words today');
+  await expect(todayLine(b.page)).toHaveText('150 words today', SLOW);
 
   // Two passes each: B pushes its text and its record (the record may wait for the next pass), A pulls.
   const idA = await deviceId(a.page);
@@ -246,20 +252,20 @@ test('two devices over Google Drive: each counts in its own file, and both pages
   expect(idA).not.toBe(idB);
   const driveRecord = (id: string) => google.book('Ferry').get(`stats/${id}.json`);
   await b.page.clock.fastForward(5_000);
-  await expect(status(b.page)).toHaveText(SAVED);
+  await expect(status(b.page)).toHaveText(SAVED, SLOW);
   await expect
     .poll(async () => {
       await b.page.evaluate(() => window.dispatchEvent(new Event('focus')));
       return driveRecord(idB) ?? '';
-    })
+    }, SLOW)
     .toContain('"added": 50');
   await expect
     .poll(async () => {
       await a.page.evaluate(() => window.dispatchEvent(new Event('focus')));
       return todayLine(a.page).textContent();
-    })
+    }, SLOW)
     .toBe('150 words today');
-  await expect(todayLine(b.page)).toHaveText('150 words today');
+  await expect(todayLine(b.page)).toHaveText('150 words today', SLOW);
 
   for (const page of [a.page, b.page]) {
     await openWordict(page);

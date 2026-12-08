@@ -4,14 +4,18 @@
 // in overtime and stopped early with an excuse that the Wordict page then lists (F34, section H).
 // Wordict's goals and counts are in goals-and-focus.spec.ts.
 //
-// Time: the promise tests run on the page's own clock (`page.clock`): a key, then a second of the
-// clock, and so on. Nothing sleeps.
+// Time: the promise tests run on the page's own clock (`page.clock`), and once the book is set up
+// that clock is paused (`pauseAt`): it moves only when the test moves it (`runFor`), a second and
+// then a key, and so on. Real time, however slow the machine, never reaches the readings, so they
+// are asserted to the second. Nothing sleeps.
 import { expect, test, type Page } from '@playwright/test';
 import { binder, itemLink, sideways, waitStored } from './helpers/writing';
 
 test.use({ timezoneId: 'Europe/London' });
 
 const MORNING = new Date('2026-12-08T10:00:00Z');
+/** Where the page's clock is stopped once a test's book is set up: later than any setup can take. */
+const SETUP_DONE = new Date('2026-12-08T10:30:00Z');
 
 const text = (page: Page) => page.getByLabel('Scene text');
 const book = (page: Page) => page.locator('.book');
@@ -293,9 +297,11 @@ test('at 390 px focus mode, its settings and a running promise never scroll side
   expect(await sideways(page)).toBe(false);
   await page.keyboard.press('Control+Alt+f');
   await expectFocusMode(page);
+  // From here the clock moves only when told to: the keys below take no time at all.
+  await page.clock.pauseAt(SETUP_DONE);
   await page.keyboard.type(' More.');
   await page.clock.runFor(1000);
-  await expect(bar(page).locator('.promise-chip-button')).toHaveAccessibleName(/^Promise: You can pause in: 0:24:5\d · 499 words to go$/);
+  await expect(bar(page).locator('.promise-chip-button')).toHaveAccessibleName('Promise: You can pause in: 0:24:59 · 499 words to go');
   expect(await sideways(page)).toBe(false);
   await bar(page).getByRole('button', { name: 'Focus settings' }).click();
   await expect(page.getByRole('dialog', { name: 'Focus settings' })).toBeVisible();
@@ -338,18 +344,23 @@ async function promise(page: Page, minutes: string, words = '') {
 
 const KEPT = 'Promise kept. You may now procrastinate with a clear conscience.';
 
-test('a promise: kept, paused with the clock standing still, overtime, then stopped early with an excuse the Wordict page lists', async ({ page }) => {
+test('a promise: kept, paused with the clock standing still, the kept sentence held, overtime, then stopped early with an excuse the Wordict page lists', async ({
+  page,
+}) => {
   await page.clock.install({ time: MORNING });
   await newBook(page, 'Kept Word');
   await addScene(page, 'Dawn');
   await page.keyboard.type('Start.');
+  // The book is set up. From here the clock stands still unless the test moves it.
+  await page.clock.pauseAt(SETUP_DONE);
 
   // A 1-minute promise, kept by ten seconds of typing and the minute after the last key; nothing opens, the text is untouched.
   await chip(page).click();
   await promise(page, '1');
   await typeFor(page, 10);
   const typed = await text(page).textContent();
-  await expect(chip(page)).toHaveAccessibleName(/^Promise: You can pause in: 0:00:5\d$/);
+  // The clock starts at the first key: nine seconds served by the tenth.
+  await expect(chip(page)).toHaveAccessibleName('Promise: You can pause in: 0:00:51');
   await page.clock.runFor(61_000);
   await expect(chip(page)).toHaveAccessibleName(`Promise: ${KEPT}`);
   await expect(said(page)).toHaveText(KEPT);
@@ -365,18 +376,24 @@ test('a promise: kept, paused with the clock standing still, overtime, then stop
     .click();
   await promise(page, '2');
   await typeFor(page, 20);
-  await expect(chip(page)).toHaveAccessibleName(/^Promise: You can pause in: 0:01:4\d$/);
+  await expect(chip(page)).toHaveAccessibleName('Promise: You can pause in: 0:01:41');
   await page.clock.runFor(65_000);
-  await expect(chip(page)).toHaveAccessibleName(/^Promise: Paused at 0:00:4\d\. It runs when you type\.$/);
+  await expect(chip(page)).toHaveAccessibleName('Promise: Paused at 0:00:41. It runs when you type.');
   const stoodAt = (await chip(page).evaluate((el) => el.textContent ?? '')).trim();
   await page.clock.runFor(60_000);
   expect((await chip(page).evaluate((el) => el.textContent ?? '')).trim()).toBe(stoodAt);
 
-  // Typing again runs it; it is kept while typing, and typing on is overtime.
-  await typeFor(page, 42);
+  // Typing again runs it: the 41 seconds left are served by the 42nd key (the clock starts again at the first).
+  await typeFor(page, 41);
+  await expect(chip(page)).toHaveAccessibleName('Promise: You can pause in: 0:00:01');
+  await typeFor(page, 1);
   await expect(said(page)).toHaveText(KEPT);
-  await typeFor(page, 5);
-  await expect(chip(page)).toHaveAccessibleName(/^Promise: Unpaid overtime: 00:00:0\d$/);
+  // Typing on: the kept sentence stays where it can be read for ten seconds…
+  await typeFor(page, 9);
+  await expect(chip(page)).toHaveAccessibleName(`Promise: ${KEPT}`);
+  // …and then the overtime shows, counted from the line.
+  await typeFor(page, 3);
+  await expect(chip(page)).toHaveAccessibleName('Promise: Unpaid overtime: 00:00:12');
   await expect(text(page)).toBeFocused();
   await page.clock.runFor(61_000);
   await expect(chip(page)).toHaveAccessibleName(`Promise: ${KEPT}`);
@@ -398,6 +415,7 @@ test('a promise: kept, paused with the clock standing still, overtime, then stop
   await stopping.getByRole('button', { name: 'Log it and stop' }).click();
   await expect(stopping).toBeHidden();
   await expect(chip(page)).toHaveAccessibleName('Promise: Stopped early. On file: “The cat”.');
+  await page.clock.runFor(2_000); // the save of the last key
   await waitStored(page, 'Start.');
 
   // The Wordict page lists the excuse and the day; no tally of kept and broken anywhere.
@@ -405,6 +423,29 @@ test('a promise: kept, paused with the clock standing still, overtime, then stop
   const log = page.getByRole('region', { name: 'The promise' });
   await expect(log.getByText('The cat · 1')).toBeVisible();
   await expect(log.locator('li[data-promise]')).toHaveCount(1);
-  await expect(log.locator('li[data-promise]')).toContainText(/^8 December 2026: .* of 2 h 30 min and 500 words\. Excuse: “The cat”\./);
+  // Nine seconds of typing is no whole minute: the part with nothing done is left out, never “0 minutes and …”.
+  await expect(log.locator('li[data-promise]')).toContainText(/^8 December 2026: \d+ words? of 2 h 30 min and 500 words\. Excuse: “The cat”\./);
   await expect(page.getByRole('region', { name: 'Wordict progress' })).not.toContainText(/\d+ kept|kept: ?\d|broken/i);
+});
+
+test('a promise made in a scene opened from the left column and never clicked: the caret is at the end of the text and the first key lands', async ({ page }) => {
+  await page.clock.install({ time: MORNING });
+  await newBook(page, 'First Key');
+  await addScene(page, 'Dawn');
+  await page.keyboard.type('The tide was out.');
+  await waitStored(page, 'The tide was out.');
+  await addScene(page, 'Dusk');
+  await page.keyboard.type('Later.');
+  await waitStored(page, 'Later.');
+  // Back to the first scene by its link: its text has not been clicked into.
+  await itemLink(page, 'Dawn').click();
+  await expect(page.getByLabel('Scene title')).toHaveValue('Dawn');
+  await expect(text(page)).toHaveText('The tide was out.');
+  await chip(page).click();
+  await promise(page, '', '5');
+  // Typed at once, a space first: nothing is dropped and it lands where the text ends, not at its top.
+  await page.keyboard.type(' Then it turned.');
+  await expect(text(page)).toHaveText('The tide was out. Then it turned.');
+  await expect(chip(page)).toHaveAccessibleName('Promise: 2 words to go');
+  await waitStored(page, 'The tide was out. Then it turned.');
 });
