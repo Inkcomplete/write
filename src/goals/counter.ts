@@ -175,7 +175,7 @@ async function writeCounts(store: ProjectStore, projectId: string, taken: Waitin
 export function countRecovered(
   store: ProjectStore,
   projectId: string,
-  meta: { page?: string },
+  meta: { id: string; page?: string },
   storedBody: string,
   body: string,
   keep: WriteOptions['keep'],
@@ -188,13 +188,16 @@ export function countRecovered(
 async function recovered(
   store: ProjectStore,
   projectId: string,
-  meta: { page?: string },
+  meta: { id: string; page?: string },
   storedBody: string,
   body: string,
   keep: WriteOptions['keep'],
 ): Promise<void> {
   try {
     if (keep || meta.page === 'note' || !countingOn()) return;
+    // The journal's text holds every edit of the scene this tab still waits to write: recovery
+    // counts them now, so a save retried later does not count them again.
+    waiting = waiting.filter((w) => !(w.projectId === projectId && w.sceneId === meta.id));
     const delta = countWords(body) - countWords(storedBody);
     if (delta === 0) return;
     const day = localDay(new Date());

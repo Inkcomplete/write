@@ -193,25 +193,25 @@ describe('DraftWords', () => {
 
 describe('countRecovered', () => {
   it('counts the recovered words once, on the day of the recovery, against the stored text', async () => {
-    await countRecovered(store, pid, {}, 'The tide rose.', 'The tide rose. Then it fell.', undefined);
+    await countRecovered(store, pid, { id: 's1' }, 'The tide rose.', 'The tide rose. Then it fell.', undefined);
     expect(await record()).toEqual({ [localDay(new Date())]: { added: 3, removed: 0 } });
-    await countRecovered(store, pid, {}, 'The tide rose. Then it fell.', 'The tide rose. Then it fell.', undefined);
-    await countRecovered(store, pid, {}, 'One two three four', 'One', undefined);
+    await countRecovered(store, pid, { id: 's1' }, 'The tide rose. Then it fell.', 'The tide rose. Then it fell.', undefined);
+    await countRecovered(store, pid, { id: 's1' }, 'One two three four', 'One', undefined);
     expect(await record()).toEqual({ [localDay(new Date())]: { added: 3, removed: 3 } });
   });
 
   it('counts nothing for a note page, for Claude’s change, a restore or a replace, or while counting is off', async () => {
-    await countRecovered(store, pid, { page: 'note' }, '', 'Words in a note page.', undefined);
-    for (const keep of ['assistant', 'restore', 'replace'] as const) await countRecovered(store, pid, {}, '', 'Words that came by a change.', keep);
+    await countRecovered(store, pid, { id: 's1', page: 'note' }, '', 'Words in a note page.', undefined);
+    for (const keep of ['assistant', 'restore', 'replace'] as const) await countRecovered(store, pid, { id: 's1' }, '', 'Words that came by a change.', keep);
     setWordictPrefs({ count: false });
-    await countRecovered(store, pid, {}, '', 'Words typed while off.', undefined);
+    await countRecovered(store, pid, { id: 's1' }, '', 'Words typed while off.', undefined);
     expect(await record()).toBeNull();
   });
 
   it('never rejects when the store fails, and logs it', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(store, 'addCounted').mockRejectedValue(new Error('quota'));
-    await expect(countRecovered(store, pid, {}, '', 'Words.', undefined)).resolves.toBeUndefined();
+    await expect(countRecovered(store, pid, { id: 's1' }, '', 'Words.', undefined)).resolves.toBeUndefined();
     expect(error).toHaveBeenCalled();
   });
 });

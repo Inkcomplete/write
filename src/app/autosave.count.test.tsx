@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { addScene, findEditor, freshStore, openApp, typeAtEnd } from './testing';
 import { flushPendingSave, scheduleSave, useBibleDraft, useSaveStatus } from './autosave';
-import { JOURNAL_PREFIX } from './unsavedJournal';
+import { JOURNAL_PREFIX, recoverBook } from './unsavedJournal';
 import { useProject } from './useProject';
 import { bookHref } from './router';
 import { countsSettled, onCounted, resetCounter, type Counted } from '../goals/counter';
@@ -217,5 +217,20 @@ describe('the book view and useProgress', () => {
     expect(todayWords(useProgress.getState())).toBe(3);
     cleanup();
     expect(useProgress.getState().projectId).toBeNull();
+  });
+});
+
+describe('a failed save, the journal applied in the same tab, then the save retried (T3 review M1)', () => {
+  it('counts the words once', async () => {
+    openApp(bookHref(pid, sceneId));
+    const { editor } = await findEditor();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'writeScene').mockRejectedValueOnce(new Error('transient'));
+    typeAtEnd(editor, ' Then it fell again.');
+    await act(() => flushPendingSave()); // fails once: the save and the journal keep the text
+    await recoverBook(store, pid); // entering the book again applies the journal
+    await saved(); // the kept save is retried and written
+    expect(await record()).toEqual({ [today()]: { added: 4, removed: 0 } });
+    expect(todayWords(useProgress.getState())).toBe(4);
   });
 });
