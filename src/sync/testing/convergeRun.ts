@@ -14,6 +14,7 @@ import { parseNoteFile } from '../../notes/noteFile';
 import { POSTIT_COLOURS, type NoteEvent, type NoteTarget } from '../../notes/types';
 import { isNotePath, isPicturePath, picturePath, pictureTrashPath } from '../../project/paths';
 import { picturesOf } from '../../project/manifest';
+import { detailsOf, type DetailKey } from '../../project/details';
 import { pictureDigest } from '../../store/picturesDb';
 import { resolve, TestProvider, type Hooked, type RemotePictures, type RemoteFiles, type ConvergeStorage, TestS3Provider, twoDevicesOn, sorted, row, binderScenes } from './syncHarness';
 
@@ -592,6 +593,22 @@ export async function convergeRun(
    * holds the trashed pictures too, and the same three actions fall on them.
    */
   const trand = prng(seed + 3_000_003);
+  /**
+   * Book details (step 9, T1): a novel's subtitle, author, copyright notice and ISBN are filled in,
+   * changed and emptied on both devices. They have their own generator, so the run above is drawn
+   * as before. Remembered per detail: the devices that set it, and the last value given.
+   */
+  const drand = prng(seed + 4_000_003);
+  const detailOps = new Map<DetailKey, { by: Set<string>; last: string | null; all: Set<string> }>();
+  let detailUid = 0;
+  const detailOp = async (d: Device) => {
+    const key = (['subtitle', 'author', 'copyright', 'isbn'] as const)[Math.floor(drand() * 4)]!;
+    const value = drand() < 0.2 ? '' : `D${seed}_${detailUid++}_${name(d)}${key === 'copyright' ? '\nAll rights reserved.' : ''}`;
+    await d.store.setDetail(id, key, value);
+    const ops = detailOps.get(key) ?? { by: new Set<string>(), last: null, all: new Set<string>() };
+    detailOps.set(key, { by: ops.by.add(name(d)), last: value || null, all: value ? ops.all.add(value) : ops.all });
+    log.push(`${name(d)} detail ${key} ${JSON.stringify(value)}`);
+  };
   const tpick = <T,>(list: T[]): T => list[Math.floor(trand() * list.length)]!;
   /** Scenes and entries that were restored from the trash, or whose trash file was deleted for good or by hand. */
   const outOfTrash = new Set<string>();
@@ -680,6 +697,7 @@ export async function convergeRun(
       const ops = Math.floor(rand() * 3);
       for (let i = 0; i < ops; i++) await randomOp(d);
       if (trashDevices.includes(d) && trand() < 0.3) await trashOp(d);
+      if (kind === 'novel' && drand() < 0.35) await detailOp(d);
       const notes = Math.floor(nrand() * 3);
       for (let i = 0; i < notes; i++) await noteOp(d);
       if (withPictures) {
@@ -927,6 +945,14 @@ export async function convergeRun(
   for (const [scene, { by, last }] of beatOps) {
     if (by.size === 1 && inBinder.has(scene) && (beats[scene] ?? null) !== last) return fail(`beat of ${scene}: ${beats[scene]} != ${last}`);
   }
+  // Book details: one set by one device only is that device's last value, removed if it emptied it;
+  // one set on both is a value one of them gave, or none. A book nobody gave a detail has no key.
+  const details = detailsOf(manifest);
+  for (const [key, { by, last, all }] of detailOps) {
+    const has = details[key] ?? null;
+    if (by.size === 1 ? has !== last : has !== null && !all.has(has)) return fail(`detail ${key}: ${JSON.stringify(has)}, last set to ${JSON.stringify(last)} by ${[...by]}`);
+  }
+  if (![...detailOps.values()].some((o) => o.all.size) && Object.hasOwn(manifest, 'details')) return fail('a book that was never given a detail has the details key');
   // Sections and note pages. No scene or folder appears twice in the binder (none is lost: the
   // binder-and-files check above), and a scene whose file only one device wrote keeps that device's
   // last page kind (the text never changes: checked as each change is made).
