@@ -5,6 +5,7 @@ import {
   detailsHref,
   printHref,
   progressHref,
+  sharingHref,
   picturesHref,
   trashHref,
   findHref,
@@ -83,6 +84,13 @@ describe('parseHash', () => {
     expect(parseHash('#/p/x/progress/')).toEqual({ name: 'progress', projectId: 'x' });
     expect(progressHref('x')).toBe('#/p/x/progress');
     expect(parseHash(progressHref('x'))).toEqual({ name: 'progress', projectId: 'x' });
+  });
+
+  it('reads the Sharing page (step 11, plan Task 12; preflight F2)', () => {
+    expect(parseHash('#/p/x/sharing')).toEqual({ name: 'sharing', projectId: 'x' });
+    expect(parseHash('#/p/x/sharing/')).toEqual({ name: 'sharing', projectId: 'x' });
+    expect(sharingHref('x')).toBe('#/p/x/sharing');
+    expect(parseHash(sharingHref('x'))).toEqual({ name: 'sharing', projectId: 'x' });
   });
 
   it('reads Book details and the print view (step 9, preflight F2, F26)', () => {

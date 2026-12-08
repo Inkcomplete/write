@@ -2103,3 +2103,20 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
   .focus-settings { position: static; }
   .focus-settings-pop { right: 16px; }
 }
+
+/* The Sharing page (step 11, plan Task 12): one list item per shared copy, its heading first; reads in one column at 390 px. */
+.sharing-page { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.sharing-page h1 { font-size: var(--text-h1); margin: 0; }
+.sharing-page p { margin: 0; }
+.sharing-page h1:focus, .sharing-entry h2:focus, .sharing-empty:focus { outline: none; }
+.sharing-page h1:focus-visible, .sharing-entry h2:focus-visible, .sharing-empty:focus-visible { outline: 2px solid var(--accent); }
+.sharing-share { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.sharing-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.sharing-entry { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.sharing-entry h2 { font-size: var(--text-h2); margin: 0; }
+.sharing-entry .sharing-state { font-weight: 600; color: var(--fg); }
+.sharing-entry .sharing-link { margin: 0; min-width: 0; }
+.sharing-entry .sharing-link input { width: 100%; min-width: 0; box-sizing: border-box; }
+.sharing-said:empty { display: none; }
+.sharing-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.sharing-actions [aria-disabled="true"] { opacity: 0.6; cursor: not-allowed; }
