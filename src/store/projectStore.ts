@@ -70,6 +70,7 @@ import {
   type SceneExt,
 } from '../project/paths';
 import { newId } from '../project/ids';
+import { filesOfNote, foldNotes, isForGood } from '../notes/fold';
 import { parseNoteFile, serializeNoteFile } from '../notes/noteFile';
 import type { NoteEvent } from '../notes/types';
 import { latestTimeOf, parseShareFile, serializeShareRecord } from '../share/shareRecord';
@@ -1223,6 +1224,84 @@ export class ProjectStore {
       if (!(await db.files.get([projectId, MANIFEST_PATH]))) throw new NotFoundError(`Project ${projectId} not found`);
       if (await db.files.get([projectId, path])) throw new NoteExistsError();
       await this.putFile(projectId, path, serializeNoteFile(event));
+    });
+  }
+
+  /**
+   * Deletes a note in the trash for good (step 11, preflight section E): the one act that removes
+   * note files, and one that cannot be undone. In one transaction: the note must be in the trash as
+   * the files here fold (NotInTrashError otherwise, nothing changed); a marker is written, a
+   * `trash` event of the note with `forGood: true` and `gone`, the ids of every event file of the
+   * note this device holds (to be pushed: it is what removes those files from the storage and
+   * from the writer's other devices, and stops any of them pushing the note back); then exactly
+   * the files it names are removed here, each leaving a tombstone when it was ever pushed. No
+   * scene, no other note, no file that is not a readable event of this note is touched, and the
+   * marker itself is never deleted. Notes have no History: nothing is kept.
+   *
+   * `noteId` is the note as the fold shows it. Words of a note already deleted for good that
+   * arrived later (a reply the deleting device had not seen, shown as a loose note) are deleted
+   * the same way, by one more marker of that note. A reply whose note has only not arrived yet is
+   * refused: its note may still come.
+   */
+  async deleteNoteForGood(projectId: string, noteId: string): Promise<void> {
+    await this.removeNotesForGood(projectId, [noteId]);
+  }
+
+  /** Deletes every note in the trash for good, as deleteNoteForGood, in one transaction. Resolves how many notes went. */
+  async deleteTrashedNotesForGood(projectId: string): Promise<{ removed: number }> {
+    return { removed: await this.removeNotesForGood(projectId, null) };
+  }
+
+  /** `noteIds`, or every note in the trash that can be deleted for good. Resolves how many notes went. */
+  private async removeNotesForGood(projectId: string, noteIds: string[] | null): Promise<number> {
+    const { db } = this;
+    return this.tx('rw', [db.files, db.sceneIndex, db.tombstones], async () => {
+      if (!(await db.files.get([projectId, MANIFEST_PATH]))) throw new NotFoundError(`Project ${projectId} not found`);
+      const events = (await this.listNoteFiles(projectId)).flatMap((f) => parseNoteFile(f.path, f.text) ?? []);
+      const notes = foldNotes(events);
+      const chosen = noteIds ?? notes.filter((n) => n.trashed && filesOfNote(events, n.id)).map((n) => n.id);
+      // Everything is checked before anything is written.
+      const plans = chosen.map((noteId) => {
+        const note = notes.find((n) => n.id === noteId);
+        const files = note?.trashed ? filesOfNote(events, noteId) : null;
+        if (!files) throw new NotInTrashError(notePath(noteId));
+        return files;
+      });
+      const latest = events.reduce((t, e) => Math.max(t, Date.parse(e.at) || 0), 0);
+      const at = new Date(Math.max(Date.now(), latest + 1)).toISOString();
+      for (const { note, ids } of plans) {
+        // A marker is never named: it is what keeps the note deleted.
+        const gone = ids.filter((id) => !events.some((e) => e.id === id && isForGood(e)));
+        await this.addNoteEvent(projectId, { id: newId(), kind: 'trash', note, source: 'writer', at, text: '', extra: { forGood: true, gone } });
+        for (const id of gone) {
+          const row = await db.files.get([projectId, notePath(id)]);
+          if (!row) continue;
+          // The tombstone first: it is what carries this device's own deletion to the storage.
+          if (row.remoteRev != null) await db.tombstones.put({ projectId, path: row.path, remoteRev: row.remoteRev });
+          await db.files.delete([projectId, row.path]);
+        }
+      }
+      return plans.length;
+    });
+  }
+
+  /**
+   * For the sync engine (section E): removes this device's copy of a note file that a marker of a
+   * note deleted for good names, or that is a leftover of such a note, only while it is the row
+   * the engine saw (`expectedLocalRev`). `remoteRev` is the revision the storage still holds, to
+   * be removed there by a tombstone; null when the storage has none (a tombstone left earlier is
+   * dropped). True when the file is gone from this device. Only ever a file under notes/.
+   */
+  async applyNoteGone(projectId: string, path: string, expectedLocalRev: number, remoteRev: string | null): Promise<boolean> {
+    const { db } = this;
+    if (noteIdOf(path) === null) throw new Error(`Not a note file: ${JSON.stringify(path)}`);
+    return this.tx('rw', [db.files, db.tombstones], async () => {
+      const row = await db.files.get([projectId, path]);
+      if (row && row.localRev !== expectedLocalRev) return false;
+      if (remoteRev !== null) await db.tombstones.put({ projectId, path, remoteRev });
+      else await db.tombstones.delete([projectId, path]);
+      if (row) await db.files.delete([projectId, path]);
+      return true;
     });
   }
 
@@ -2681,6 +2760,11 @@ export class ProjectStore {
   async recordsSnapshot(projectId: string): Promise<{ files: SyncFile[]; tombstones: { path: string; remoteRev: string }[] }> {
     const [stats, shares] = await Promise.all([this.snapshotOf(projectId, STATS_FOLDER), this.snapshotOf(projectId, SHARE_FOLDER)]);
     return { files: [...stats.files, ...shares.files], tombstones: [...stats.tombstones, ...shares.tombstones] };
+  }
+
+  /** The sync snapshot of the files under notes/ alone, by key range (step 11, section E: the engine's second look at the notes when one was deleted for good). */
+  async notesSnapshot(projectId: string): Promise<{ files: SyncFile[]; tombstones: { path: string; remoteRev: string }[] }> {
+    return this.snapshotOf(projectId, NOTE_FOLDER);
   }
 
   private async snapshotOf(projectId: string, folder: string | null): Promise<{ files: SyncFile[]; tombstones: { path: string; remoteRev: string }[] }> {

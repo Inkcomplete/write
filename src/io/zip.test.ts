@@ -6,7 +6,8 @@ import { serializeSceneFile } from '../project/sceneFile';
 import { parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { exportZip, importZip, settingsInZip } from './zip';
 import { isNotePath, isPicturePath, noteIdOf, notePath, splitBookPath } from '../project/paths';
-import { serializeNoteFile } from '../notes/noteFile';
+import { parseNoteFile, serializeNoteFile } from '../notes/noteFile';
+import { foldNotes } from '../notes/fold';
 import { serializeShareRecord } from '../share/shareRecord';
 import type { ShareRecord } from '../share/types';
 
@@ -398,6 +399,64 @@ describe('note files in the zip (step 5b)', () => {
       expect(await store.listFiles(id)).toEqual(expect.arrayContaining([{ path: notePath(N1), text: note(N1, 'Loose') }]));
       expect((await store.listFiles(id)).map((f) => f.path).sort()).toEqual([notePath(N1), 'project.json']);
     }
+  });
+
+  // Step 11, preflight section E (point 5): a note deleted for good, and backups.
+  it('a zip made after a note was deleted for good holds the marker and not the note; imported, the note is in no list', async () => {
+    const store = await fresh();
+    const { id } = await build(store);
+    await store.writeRawFile(id, notePath(N1), note(N1, 'Deleted for good later.'));
+    await store.writeRawFile(id, notePath(N2), note(N2, 'Kept.'));
+    const T3 = 't3cccccccccc';
+    await store.writeRawFile(id, notePath(T3), serializeNoteFile({ id: T3, kind: 'trash', note: N1, source: 'writer', at: '2026-12-06T14:33:00.000Z', text: '' }));
+    await store.deleteNoteForGood(id, N1);
+    const files = unzipSync(await exportZip(store, id));
+    const inZip = Object.keys(files).filter(isNotePath);
+    expect(inZip).toHaveLength(2);
+    expect(inZip).toContain(notePath(N2));
+    const marker = strFromU8(files[inZip.find((p) => p !== notePath(N2))!]!);
+    expect(marker).toContain('forGood: true');
+    expect(Object.values(files).map((f) => strFromU8(f)).join('\n')).not.toContain('Deleted for good later.');
+    const copy = await importZip(store, await exportZip(store, id));
+    const events = (await store.listNoteFiles(copy)).flatMap((f) => parseNoteFile(f.path, f.text) ?? []);
+    expect(foldNotes(events).map((x) => x.text)).toEqual(['Kept.']);
+  });
+
+  it('a zip that holds both a marker and the files it names (made on a device that had not finished) imports as it is; the note is in no list', async () => {
+    const store = await fresh();
+    const T3 = 't3cccccccccc';
+    const M4 = 'm4dddddddddd';
+    const marker = serializeNoteFile({ id: M4, kind: 'trash', note: N1, source: 'writer', at: '2026-12-06T14:34:00.000Z', text: '', extra: { forGood: true, gone: [N1, T3] } });
+    const bytes = zipSync({
+      'project.json': strToU8(manifestText()),
+      [notePath(N1)]: strToU8(note(N1, 'Deleted for good.')),
+      [notePath(T3)]: strToU8(serializeNoteFile({ id: T3, kind: 'trash', note: N1, source: 'writer', at: '2026-12-06T14:33:00.000Z', text: '' })),
+      [notePath(M4)]: strToU8(marker),
+      [notePath(N2)]: strToU8(note(N2, 'Kept.')),
+    });
+    const id = await importZip(store, bytes);
+    // A note file is never rewritten or dropped by an import: the marker decides what is shown, and
+    // the first sync pass removes what it names (src/sync/notesForGoodSync.test.ts).
+    expect((await store.listNoteFiles(id)).map((f) => f.path).sort()).toEqual([notePath(M4), notePath(N1), notePath(N2), notePath(T3)].sort());
+    expect((await store.listNoteFiles(id)).find((f) => f.path === notePath(M4))!.text).toBe(marker);
+    const events = (await store.listNoteFiles(id)).flatMap((f) => parseNoteFile(f.path, f.text) ?? []);
+    expect(foldNotes(events).map((x) => x.text)).toEqual(['Kept.']);
+  });
+
+  it('a zip made before the deletion still holds the note: imported, it is a book of its own with the note in it', async () => {
+    const store = await fresh();
+    const { id } = await build(store);
+    await store.writeRawFile(id, notePath(N1), note(N1, 'In the backup.'));
+    const T3 = 't3cccccccccc';
+    await store.writeRawFile(id, notePath(T3), serializeNoteFile({ id: T3, kind: 'trash', note: N1, source: 'writer', at: '2026-12-06T14:33:00.000Z', text: '' }));
+    const older = await exportZip(store, id);
+    await store.deleteNoteForGood(id, N1);
+    const copy = await importZip(store, older);
+    expect(copy).not.toBe(id);
+    const fold = async (book: string) => foldNotes((await store.listNoteFiles(book)).flatMap((f) => parseNoteFile(f.path, f.text) ?? [])).map((x) => [x.text, x.trashed]);
+    expect(await fold(copy)).toEqual([['In the backup.', true]]);
+    // The book the note was deleted from is not touched by the import.
+    expect(await fold(id)).toEqual([]);
   });
 
   it('a zip from before this step (no notes/) imports unchanged, with no note file', async () => {

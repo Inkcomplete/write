@@ -1,6 +1,14 @@
 // A note as the writer sees it, folded from its write-once events (plan D2). Pure: every device
 // that holds the same event files computes the same notes, whatever order the files arrived in.
 // For each field the newest event wins, ordered by `at` (as a time) and then by `id`.
+//
+// One thing is final whatever the order (step 11, preflight section E): a note deleted for good.
+// Its marker is a `trash` event of the note with two more keys, `forGood: true` and `gone: [ids]`,
+// the ids of every event file of the note the deleting device held. A note with a marker is in no
+// list and no count, and a later `restore` does not bring it back. An event of that note the
+// marker does not name was written where the deleting device could not see it: when it carries
+// text (a reply, an edit) it is shown on its own as a loose note, so the writer's words are never
+// lost; when it carries none it is a leftover, which the sync engine removes (deletedForGood).
 import type { NoteEvent, NoteTarget, PostitColour } from './types';
 
 /** One wording of a message: the message itself or an edit of it. */
@@ -42,6 +50,12 @@ export interface Note extends Message {
   replies: Message[];
   /** A reply whose note has not arrived or is gone: shown on its own. */
   missingNote?: boolean;
+  /**
+   * With `missingNote`: its note was deleted for good before the deleting device had seen these
+   * words. Such a note can itself be deleted for good from the trash; a reply whose note has only
+   * not arrived yet cannot.
+   */
+  noteDeleted?: boolean;
   /** The newest event's time. */
   updated: string;
 }
@@ -82,9 +96,26 @@ function withAnchor(target: NoteTarget, from: NoteTarget): NoteTarget {
   return anchor ? { kind: target.kind, id: target.id, anchor } : { kind: target.kind, id: target.id };
 }
 
-/** Message `m` with its edits and trash events from `list` (its note's events, in order). */
-function foldMessage(m: NoteEvent, list: NoteEvent[], isNote: boolean): { message: Message; trashedAt?: string; events: NoteEvent[] } {
-  const about = (e: NoteEvent) => (isNote ? e.about === undefined || e.about === m.id : e.about === m.id);
+/** Whether an event is the marker of a note deleted for good (section E): a `trash` of the note itself with `forGood: true`. */
+export const isForGood = (e: NoteEvent): boolean => e.kind === 'trash' && e.extra?.forGood === true && (e.about === undefined || e.about === e.note);
+
+/** The event ids a marker names (`gone`); anything in the list that is not text is not an id. */
+export function goneOf(marker: NoteEvent): string[] {
+  const gone = marker.extra?.gone;
+  return Array.isArray(gone) ? gone.filter((id): id is string => typeof id === 'string' && id !== '') : [];
+}
+
+/** An event that holds words of the writer's: a note, a reply or an edit; or anything else with text in its file. */
+const hasWords = (e: NoteEvent): boolean => e.kind === 'note' || e.kind === 'reply' || e.kind === 'edit' || e.text.trim() !== '';
+
+/** Message `m` with its edits and trash events from `list` (its note's events, in order). `mine` (optional) says which events are about it. */
+function foldMessage(
+  m: NoteEvent,
+  list: NoteEvent[],
+  isNote: boolean,
+  mine?: (e: NoteEvent) => boolean,
+): { message: Message; trashedAt?: string; events: NoteEvent[] } {
+  const about = mine ?? ((e: NoteEvent) => (isNote ? e.about === undefined || e.about === m.id : e.about === m.id));
   const edits = list.filter((e) => e.kind === 'edit' && about(e));
   const wordings = [m, ...edits].sort(compare);
   const replaced = new Set(edits.flatMap((e) => e.base ?? []));
@@ -148,13 +179,36 @@ function foldOrphan(reply: NoteEvent, list: NoteEvent[]): Note {
 }
 
 /**
- * Every note the events make, in order of when each was written (then id). Events whose note has
- * not arrived are held back, except replies, which are shown on their own (`missingNote`) until it
- * does. Two events with the same id (which the app never writes) are settled the same way on
- * every device, so the result never depends on the order of `events`, and repeating an event
- * changes nothing.
+ * What is left of a note deleted for good (`list`: its events in order, at least one a marker).
+ * `roots`: each event with text that no marker names, with the events about it: shown as a loose
+ * note of its own. A reply or the note itself is a root; so is an edit of something that is not
+ * one (the reply it edits was named, and is gone). `leftovers`: the unnamed events without words
+ * that are about no root (a resolve, a colour, a trash or restore of what is gone).
  */
-export function foldNotes(events: NoteEvent[]): Note[] {
+function leftOf(list: NoteEvent[]): { roots: { root: NoteEvent; events: NoteEvent[] }[]; leftovers: NoteEvent[] } {
+  const gone = new Set(list.filter(isForGood).flatMap(goneOf));
+  const unnamed = list.filter((e) => !gone.has(e.id) && !isForGood(e));
+  const worded = unnamed.filter((e) => e.kind === 'note' || e.kind === 'reply' || e.kind === 'edit');
+  const ids = new Set(worded.map((e) => e.id));
+  /** The message an edit, trash or restore is about. */
+  const aboutOf = (e: NoteEvent) => e.about ?? e.note;
+  const rootIds = new Set(worded.filter((e) => e.kind !== 'edit' || !ids.has(aboutOf(e)) || aboutOf(e) === e.id).map((e) => e.id));
+  // An edit of an edit that is itself folded into something stands alone: nothing with words is dropped.
+  const roots = worded.filter((e) => rootIds.has(e.id) || !rootIds.has(aboutOf(e)));
+  const isRoot = new Set(roots.map((e) => e.id));
+  const taken = new Set<NoteEvent>();
+  const out = roots.map((root) => {
+    const events = unnamed.filter(
+      (e) => e !== root && !isRoot.has(e.id) && (e.kind === 'edit' || e.kind === 'trash' || e.kind === 'restore') && aboutOf(e) === root.id,
+    );
+    for (const e of [root, ...events]) taken.add(e);
+    return { root, events };
+  });
+  return { roots: out, leftovers: unnamed.filter((e) => !taken.has(e) && !hasWords(e)) };
+}
+
+/** What the events fold to: the notes, and the event files each note that may be deleted for good is made of. */
+function fold(events: NoteEvent[]): { notes: Note[]; files: Map<string, { note: string; ids: string[] }>; forGood: ForGood } {
   const byId = new Map<string, NoteEvent>();
   const text = new Map<NoteEvent, string>();
   const key = (e: NoteEvent) => text.get(e) ?? (text.set(e, JSON.stringify(e)), text.get(e)!);
@@ -169,10 +223,84 @@ export function foldNotes(events: NoteEvent[]): Note[] {
     else byNote.set(e.note, [e]);
   }
   const notes: Note[] = [];
+  const files = new Map<string, { note: string; ids: string[] }>();
+  const forGood: ForGood = { named: new Map(), notes: new Set(), leftovers: new Set() };
   for (const [noteId, list] of byNote) {
+    const markers = list.filter(isForGood);
+    if (markers.length) {
+      // Deleted for good: final. Only words no marker names are shown, each as a loose note.
+      forGood.notes.add(noteId);
+      for (const id of markers.flatMap(goneOf)) {
+        // A marker is never removed, whatever names it.
+        if (byId.get(id) && isForGood(byId.get(id)!)) continue;
+        const by = forGood.named.get(id);
+        if (by) by.add(noteId);
+        else forGood.named.set(id, new Set([noteId]));
+      }
+      const { roots, leftovers } = leftOf(list);
+      for (const e of leftovers) forGood.leftovers.add(e.id);
+      for (const { root, events } of roots) {
+        const { message, trashedAt } = foldMessage(root, events, false, () => true);
+        notes.push({
+          ...message,
+          target: null,
+          on: '',
+          colour: 'yellow',
+          status: 'open',
+          ...(trashedAt !== undefined ? { trashedAt } : {}),
+          replies: [],
+          missingNote: true,
+          noteDeleted: true,
+          updated: newest([root, ...events])!.at,
+        });
+        files.set(root.id, { note: noteId, ids: [root, ...events].map((e) => e.id) });
+      }
+      continue;
+    }
     const head = list.find((e) => e.kind === 'note' && e.id === noteId);
-    if (head) notes.push(foldNote(head, list));
-    else for (const reply of list.filter((e) => e.kind === 'reply')) notes.push(foldOrphan(reply, list));
+    if (head) {
+      notes.push(foldNote(head, list));
+      files.set(noteId, { note: noteId, ids: list.map((e) => e.id) });
+    } else for (const reply of list.filter((e) => e.kind === 'reply')) notes.push(foldOrphan(reply, list));
   }
-  return notes.sort(compare);
+  return { notes: notes.sort(compare), files, forGood };
+}
+
+/** What the markers of notes deleted for good say about the event files of a book (section E). */
+export interface ForGood {
+  /** Every event id a marker names, with the notes whose markers name it. A marker itself is never named. */
+  named: Map<string, Set<string>>;
+  /** The notes deleted for good. */
+  notes: Set<string>;
+  /** The ids of events of those notes that no marker names, hold no words and are about nothing still shown. */
+  leftovers: Set<string>;
+}
+
+/**
+ * For the sync engine and the store: which event files the markers among `events` name, and which
+ * unnamed ones are leftovers. An event with words that no marker names is in neither: it is never removed.
+ */
+export function deletedForGood(events: NoteEvent[]): ForGood {
+  return fold(events).forGood;
+}
+
+/**
+ * The event files the shown note `id` is made of, and the note they belong to (for a reply or an
+ * edit shown on its own: the note that was deleted for good). Null when `id` is not a note that
+ * can be deleted for good: not shown, or a reply whose note has not arrived.
+ */
+export function filesOfNote(events: NoteEvent[], id: string): { note: string; ids: string[] } | null {
+  return fold(events).files.get(id) ?? null;
+}
+
+/**
+ * Every note the events make, in order of when each was written (then id). A note deleted for
+ * good (a marker, see the header) is not among them; words of it that its marker does not name are. Events whose note has
+ * not arrived are held back, except replies, which are shown on their own (`missingNote`) until it
+ * does. Two events with the same id (which the app never writes) are settled the same way on
+ * every device, so the result never depends on the order of `events`, and repeating an event
+ * changes nothing.
+ */
+export function foldNotes(events: NoteEvent[]): Note[] {
+  return fold(events).notes;
 }

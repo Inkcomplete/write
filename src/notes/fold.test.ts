@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { foldNotes, isRefresh } from './fold';
+import { deletedForGood, filesOfNote, foldNotes, goneOf, isForGood, isRefresh } from './fold';
 import type { Note } from './fold';
 import type { NoteEvent, NoteTarget } from './types';
 
@@ -422,6 +422,161 @@ describe('foldNotes', () => {
 });
 
 /** D23: the exports never read notes. */
+// Step 11, preflight section E: a note deleted for good.
+describe('a note deleted for good (a trash event with forGood and gone)', () => {
+  const marker = (noteId: string, gone: string[], at: string, more: Partial<NoteEvent> = {}): NoteEvent =>
+    ev({ kind: 'trash', note: noteId, extra: { forGood: true, gone }, ...more }, at);
+
+  it('is in no list and no count, the trash included, whatever files of it are still here', () => {
+    const head = note('n1', 'Check the tide times.', T(1));
+    const reply = ev({ kind: 'reply', note: 'n1', text: 'Done.' }, T(2));
+    const trash = ev({ kind: 'trash', note: 'n1' }, T(3));
+    const m = marker('n1', ['n1', reply.id, trash.id], T(4));
+    const other = note('n2', 'Another note.', T(5));
+    // The marker alone (the deleting device), and with the files not yet removed (another device).
+    expect(foldNotes([m, other]).map((n) => n.id)).toEqual(['n2']);
+    for (const order of permutations([head, reply, trash, m, other])) expect(foldNotes(order).map((n) => n.id)).toEqual(['n2']);
+    expect(isForGood(m)).toBe(true);
+    expect(isForGood(trash)).toBe(false);
+    expect(goneOf(m)).toEqual(['n1', reply.id, trash.id]);
+  });
+
+  it('is final: a later restore (an older build) does not bring it back, nor does an earlier marker time', () => {
+    const head = note('n1', 'Check the tide times.', T(1));
+    const trash = ev({ kind: 'trash', note: 'n1' }, T(2));
+    const m = marker('n1', ['n1', trash.id], T(3));
+    const restore = ev({ kind: 'restore', note: 'n1' }, T(9));
+    expect(foldNotes([head, trash, m, restore])).toEqual([]);
+    // A marker stamped before the events it names (a slow clock) is as final.
+    expect(foldNotes([head, trash, marker('n1', ['n1', trash.id], T(0)), restore])).toEqual([]);
+  });
+
+  it('a reply the marker does not name is shown on its own as a loose note, with its own edit and trash', () => {
+    const head = note('n1', 'Check the tide times.', T(1));
+    const seen = ev({ kind: 'reply', note: 'n1', text: 'Seen reply.' }, T(2));
+    const trash = ev({ kind: 'trash', note: 'n1' }, T(3));
+    const m = marker('n1', ['n1', seen.id, trash.id], T(4));
+    const unseen = ev({ kind: 'reply', note: 'n1', text: 'Written on the train.', author: 'Ada' }, T(5));
+    const edit = ev({ kind: 'edit', note: 'n1', about: unseen.id, base: [unseen.id], text: 'Written on the train, offline.' }, T(6));
+    for (const order of permutations([head, seen, trash, m, unseen, edit])) {
+      const loose = only(order);
+      expect(loose).toMatchObject({ id: unseen.id, text: 'Written on the train, offline.', author: 'Ada', target: null, missingNote: true, noteDeleted: true, trashed: false, replies: [] });
+    }
+    // Moved to the trash, it is a trashed loose note; its files are its own, not the deleted note's.
+    const itsTrash = ev({ kind: 'trash', note: 'n1', about: unseen.id }, T(7));
+    const all = [m, unseen, edit, itsTrash];
+    expect(only(all)).toMatchObject({ id: unseen.id, trashed: true });
+    expect(filesOfNote(all, unseen.id)).toEqual({ note: 'n1', ids: [unseen.id, edit.id, itsTrash.id] });
+    // Deleted for good in its turn (a second marker of the same note names its files): nothing is shown.
+    expect(foldNotes([...all, marker('n1', [unseen.id, edit.id, itsTrash.id], T(8))])).toEqual([]);
+  });
+
+  it('an edit the marker does not name, of the note or of a named reply, is shown as a loose note; one without text is a leftover', () => {
+    const head = note('n1', 'Check the tide times.', T(1));
+    const reply = ev({ kind: 'reply', note: 'n1', text: 'Seen reply.' }, T(2));
+    const trash = ev({ kind: 'trash', note: 'n1' }, T(3));
+    const m = marker('n1', ['n1', reply.id, trash.id], T(4));
+    const editNote = ev({ kind: 'edit', note: 'n1', base: ['n1'], text: 'Check the tide times for Thursday.' }, T(5));
+    const editReply = ev({ kind: 'edit', note: 'n1', about: reply.id, base: [reply.id], text: 'Seen reply, reworded.' }, T(6));
+    const resolve = ev({ kind: 'resolve', note: 'n1' }, T(7));
+    const colour = ev({ kind: 'colour', note: 'n1', colour: 'pink' }, T(8));
+    const restore = ev({ kind: 'restore', note: 'n1' }, T(9));
+    const events = [head, reply, trash, m, editNote, editReply, resolve, colour, restore];
+    const notes = foldNotes(events);
+    expect(notes.map((n) => [n.id, n.text, n.missingNote, n.noteDeleted])).toEqual([
+      [editNote.id, 'Check the tide times for Thursday.', true, true],
+      [editReply.id, 'Seen reply, reworded.', true, true],
+    ]);
+    const d = deletedForGood(events);
+    expect([...d.notes]).toEqual(['n1']);
+    expect([...d.named.keys()].sort()).toEqual(['n1', reply.id, trash.id].sort());
+    expect([...d.leftovers].sort()).toEqual([resolve.id, colour.id, restore.id].sort());
+  });
+
+  it('a trash or restore of words still shown is not a leftover; an unnamed event with text in its file never is', () => {
+    const m = marker('n1', ['n1'], T(2));
+    const unseen = ev({ kind: 'reply', note: 'n1', text: 'Unseen.' }, T(3));
+    const itsTrash = ev({ kind: 'trash', note: 'n1', about: unseen.id }, T(4));
+    const odd = ev({ kind: 'resolve', note: 'n1', text: 'Words typed into the file by hand.' }, T(5));
+    const d = deletedForGood([note('n1', 'A note.', T(1)), m, unseen, itsTrash, odd]);
+    expect([...d.leftovers]).toEqual([]);
+  });
+
+  it('a marker is never named or a leftover, and a marker about a reply is an ordinary trash event', () => {
+    const head = note('n1', 'A note.', T(1));
+    const m1 = marker('n1', ['n1'], T(2));
+    const m2 = marker('n1', [m1.id, 'n1'], T(3));
+    const d = deletedForGood([head, m1, m2]);
+    expect([...d.named.keys()]).toEqual(['n1']);
+    expect([...d.leftovers]).toEqual([]);
+    // `about` a reply: not the note's marker. The note is shown, its reply in the trash.
+    const reply = ev({ kind: 'reply', note: 'n2', text: 'A reply.' }, T(5));
+    const about = marker('n2', ['n2', reply.id], T(6), { about: reply.id });
+    const shown = only([note('n2', 'Second.', T(4)), reply, about]);
+    expect([shown.id, shown.trashed, shown.replies[0]!.trashed]).toEqual(['n2', false, true]);
+    expect(deletedForGood([note('n2', 'Second.', T(4)), reply, about]).notes.size).toBe(0);
+  });
+
+  it('a gone list that is not a list of ids names nothing; a note the marker does not name is still not lost', () => {
+    const head = note('n1', 'Words of the writer.', T(1));
+    for (const gone of [undefined, 'n1', 7, [7, null, '']]) {
+      const m = ev({ kind: 'trash', note: 'n1', extra: { forGood: true, gone } }, T(2));
+      expect(goneOf(m)).toEqual([]);
+      // Final all the same: the note is not a note any more, but its words are shown, loose.
+      expect(only([head, m])).toMatchObject({ id: 'n1', text: 'Words of the writer.', missingNote: true, noteDeleted: true, target: null });
+    }
+  });
+
+  it('filesOfNote: every event file of a whole note; nothing for a note that is not shown or a reply whose note has not arrived', () => {
+    const head = note('n1', 'A note.', T(1));
+    const reply = ev({ kind: 'reply', note: 'n1', text: 'A reply.' }, T(2));
+    const trash = ev({ kind: 'trash', note: 'n1' }, T(3));
+    expect(filesOfNote([head, reply, trash, note('n2', 'Other.', T(4))], 'n1')).toEqual({ note: 'n1', ids: ['n1', reply.id, trash.id] });
+    expect(filesOfNote([head, reply, trash], 'nope')).toBeNull();
+    const orphan = ev({ kind: 'reply', note: 'n9', text: 'Its note has not arrived.' }, T(5));
+    expect(only([orphan]).noteDeleted).toBeUndefined();
+    expect(filesOfNote([orphan], orphan.id)).toBeNull();
+    expect(filesOfNote([head, reply, trash, ev({ kind: 'trash', note: 'n1', extra: { forGood: true, gone: ['n1'] } }, T(6))], 'n1')).toBeNull();
+  });
+
+  it('the result is the same for every shuffle (300 runs)', () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      const random = rng(seed);
+      const head = note('n1', 'A note.', T(1));
+      const events: NoteEvent[] = [head];
+      for (let i = 0; i < 8; i++) {
+        const p = random();
+        const replies = events.filter((e) => e.kind === 'reply');
+        const about = replies.length && random() < 0.5 ? replies[Math.floor(random() * replies.length)]!.id : undefined;
+        if (p < 0.3) events.push(ev({ kind: 'reply', note: 'n1', text: `reply ${i}` }, T(2 + i)));
+        else if (p < 0.5) events.push(ev({ kind: 'edit', note: 'n1', ...(about ? { about } : {}), text: `edit ${i}` }, T(2 + i)));
+        else if (p < 0.7) events.push(ev({ kind: random() < 0.5 ? 'trash' : 'restore', note: 'n1', ...(about ? { about } : {}) }, T(2 + i)));
+        else if (p < 0.8) events.push(ev({ kind: 'resolve', note: 'n1' }, T(2 + i)));
+        else events.push(marker('n1', events.filter(() => random() < 0.7).map((e) => e.id), T(2 + i)));
+      }
+      if (!events.some(isForGood)) events.push(marker('n1', ['n1'], T(20)));
+      const want = JSON.stringify(foldNotes(events));
+      const d = deletedForGood(events);
+      for (let k = 0; k < 3; k++) {
+        const mixed = shuffle(events, random);
+        expect(JSON.stringify(foldNotes(mixed))).toBe(want);
+        expect([...deletedForGood(mixed).leftovers].sort()).toEqual([...d.leftovers].sort());
+      }
+      // Every event with words that no marker names is shown, on its own or folded into one that is.
+      const named = new Set(events.filter(isForGood).flatMap(goneOf));
+      const shownText = foldNotes(events).flatMap((n) => [n.text, ...n.others.map((o) => o.text)]);
+      for (const e of events) {
+        if ((e.kind === 'reply' || e.kind === 'edit' || e.kind === 'note') && !named.has(e.id) && !d.leftovers.has(e.id)) {
+          const folded = foldNotes(events).some((n) => filesOfNote(events, n.id)?.ids.includes(e.id));
+          expect(folded, `seed ${seed}: ${e.id} ${e.text}`).toBe(true);
+        }
+        if (d.leftovers.has(e.id)) expect(e.text).toBe('');
+      }
+      expect(shownText.every((t) => typeof t === 'string')).toBe(true);
+    }
+  });
+});
+
 describe('nothing that exports a book reads notes', () => {
   const root = join(process.cwd(), 'src');
   const files: string[] = [];
