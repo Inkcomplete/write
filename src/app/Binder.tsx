@@ -212,10 +212,13 @@ export default function Binder({
       setMenu(null);
       void addSection(parentId);
     },
-    addSceneIn: (parentId) => {
-      setMenu(null);
-      void addSceneIn(parentId);
-    },
+    // A screenplay's folders have no Add scene in their menu (owner, 8 Dec); `pages` is set only for a screenplay.
+    ...(pages === undefined && {
+      addSceneIn: (parentId: string) => {
+        setMenu(null);
+        void addSceneIn(parentId);
+      },
+    }),
     addNote: (parentId) => {
       setMenu(null);
       void addNote(parentId);

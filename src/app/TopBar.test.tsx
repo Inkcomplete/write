@@ -87,14 +87,16 @@ describe('Export and Import in the Write left column (step 6b)', () => {
     expect(screen.getAllByLabelText('Import a manuscript')).toHaveLength(1);
   });
 
-  it('the foot links: Export says what it does, and Find, Export and Trash each carry a hidden icon', async () => {
+  it('the foot links: Export says what it does, and Book details, Find, Export and Trash each carry a hidden icon', async () => {
     openApp(bookHref(pid));
     const binder = await screen.findByRole('navigation', { name: 'Binder' });
+    const details = within(binder).getByRole('link', { name: 'Book details' });
     const find = within(binder).getByRole('link', { name: 'Find and replace' });
     const exportButton = within(binder).getByRole('button', { name: 'Export (save a copy)' });
     const trash = within(binder).getByRole('link', { name: /^Trash/ });
     expect(exportButton.textContent).toBe('Export (save a copy)');
-    for (const control of [find, exportButton, trash]) {
+    expect(details.textContent).toBe('Book details');
+    for (const control of [details, find, exportButton, trash]) {
       const icons = control.querySelectorAll('svg.foot-icon');
       expect(icons).toHaveLength(1);
       expect(icons[0]).toHaveAttribute('aria-hidden', 'true');

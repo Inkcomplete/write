@@ -86,7 +86,7 @@ test('Storage is reached from the save status and from Settings; both lead back 
   await expect(page.getByRole('navigation', { name: 'Binder' })).toBeVisible();
 });
 
-// The four foot links of the Write left column (owner, 8 Dec): each has an icon of one size, their
+// The five foot links of the Write left column (owner, 8 Dec): each has an icon of one size, their
 // texts start at the same place, and none of them wraps, on a desktop and on a phone, light and dark.
 for (const scheme of ['light', 'dark'] as const) {
   for (const width of [1280, 390]) {
@@ -115,7 +115,7 @@ for (const scheme of ['light', 'dark'] as const) {
         });
       });
       expect(all.map((r) => r.text)).toEqual(['Book details', 'Find and replace', 'Export (save a copy)', 'Import a manuscript', 'Trash']);
-      const rows = all.slice(1);
+      const rows = all;
       for (const row of rows) {
         expect(row.lines, row.text ?? '').toBe(1);
         expect(row.height, row.text ?? '').toBe(rows[0].height);

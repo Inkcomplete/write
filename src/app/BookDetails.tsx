@@ -5,6 +5,7 @@
 // the page goes away), through the store's setTitle and setDetail only: the form holds no copy of
 // the book to write back. Opening the page writes nothing. A screenplay never shows it (F35).
 import { useEffect, useId, useRef, useState } from 'react';
+import FootIcon from './FootIcon';
 import { getStore } from './store';
 import { arrivedForHeading, detailsHref, useRoute } from './router';
 import { useProject } from './useProject';
@@ -350,6 +351,7 @@ export function DetailsLink({ projectId }: { projectId: string }) {
   const route = useRoute();
   return (
     <a className="binder-trash-link" href={detailsHref(projectId)} aria-current={route.name === 'details' ? 'page' : undefined}>
+      <FootIcon name="details" />
       {DETAILS_TEXT.heading}
     </a>
   );
