@@ -541,7 +541,7 @@ describe('D6 for trash pictures: only behind its guards (F4, F5, G7)', () => {
     void id;
   });
 
-  it('a removal from images/ that was waiting for a trash copy another device then deleted for good goes ahead; nothing is stuck', async () => {
+  it('a removal from images/ that was waiting for a trash copy another device then deleted for good is dropped with it (B had removed the leftover file itself): gone everywhere, nothing is stuck', async () => {
     const { A, B, id, sync, settle, remote, here, tombs, add } = await devices();
     const p = await add(A, jpeg(1));
     await sync(A);
@@ -561,6 +561,7 @@ describe('D6 for trash pictures: only behind its guards (F4, F5, G7)', () => {
     expect(await tombs(A)).toEqual([]);
     expect(await tombs(B)).toEqual([]);
     expect(await here(A)).toEqual(await here(B));
+    expect(remote()).toEqual([]);
     expect(remote()).toEqual(await here(A));
   });
 });
@@ -737,5 +738,29 @@ describe('review round 1 (T4 review C1, I1, M1, M2)', () => {
       expect(await here(d)).toEqual([ip(p.id)]);
       expect((await list(d)).map(([x]) => x)).toEqual([p.id]);
     }
+  });
+
+  it('I1: A’s removal from images/ still waits when B restores; A, syncing alone, never removes the restored picture from the storage', async () => {
+    const { A, B, id, sync, remote, here, tombs, add } = await devices();
+    const p = await add(A, jpeg(1));
+    await sync(A);
+    await sync(B);
+    await A.store.trashPicture(id, p.id);
+    A.provider.fail = (op, path) => (op === 'remove' && path === ip(p.id) ? new OfflineError() : null);
+    await sync(A);
+    A.provider.fail = null;
+    expect(remote()).toEqual([ip(p.id), tp(p.id)]);
+    await sync(B);
+    expect(await here(B)).toEqual([ip(p.id), tp(p.id)]);
+    expect(await B.store.restoreFromTrash(id, tp(p.id))).toMatchObject({ where: 'already-there' });
+    await sync(B);
+    expect(remote()).toEqual([ip(p.id)]);
+    // B is never seen again.
+    for (let i = 0; i < 4; i++) {
+      await sync(A);
+      expect(remote()).toEqual([ip(p.id)]);
+    }
+    expect(await here(A)).toEqual([ip(p.id)]);
+    expect(await tombs(A)).toEqual([]);
   });
 });

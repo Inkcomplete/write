@@ -1578,10 +1578,13 @@ export class ProjectStore {
    * A removal from images/ waits for a trash copy with its bytes to be in the storage (step 7). When
    * this device holds no trash copy with those bytes any more (deleted for good, emptied,
    * restored, or removed on another device), the removal would wait for ever, with the picture
-   * out of reach of this device: it is marked `forGood` and goes ahead on its own. Call inside a
+   * out of reach of this device. After the writer's own act here it is marked `forGood` and goes
+   * ahead on its own. With `drop` (the trash copy went by another device's act, D6) it is dropped
+   * instead: that act may have been a restore, and the file in images/ is then the restored
+   * picture, not this device's to remove; it is pulled again if the storage has it. Call inside a
    * transaction over the pictures and tombstones of the picture database, after the trash rows changed.
    */
-  private async releaseWaitingRemovals(projectId: string): Promise<void> {
+  private async releaseWaitingRemovals(projectId: string, drop = false): Promise<void> {
     const pdb = this.pictureDb;
     const waiting = await pdb.tombstones
       .where('projectId')
@@ -1590,7 +1593,11 @@ export class ProjectStore {
       .toArray();
     if (!waiting.length) return;
     const inTrash = new Set((await this.pictureRowsIn(projectId, 'trash')).map((r) => r.digest));
-    for (const t of waiting) if (!inTrash.has(t.digest!)) await pdb.tombstones.put({ ...t, forGood: true });
+    for (const t of waiting) {
+      if (inTrash.has(t.digest!)) continue;
+      if (drop) await pdb.tombstones.delete([projectId, t.path]);
+      else await pdb.tombstones.put({ ...t, forGood: true });
+    }
   }
 
   /**
@@ -1688,7 +1695,7 @@ export class ProjectStore {
       if (row.dirty || row.remoteRev === null || row.localRev !== expectedLocalRev) return false;
       await pdb.pictures.delete([projectId, path]);
       await pdb.pictureBytes.delete([projectId, path]);
-      await this.releaseWaitingRemovals(projectId);
+      await this.releaseWaitingRemovals(projectId, true);
       return true;
     });
     if (gone) await this.forgetTrashed(projectId, [path]);
