@@ -30,7 +30,7 @@ import {
 import type { Manifest } from '../project/types';
 import { mergeSceneMarks } from './mergeScene';
 import { mergeManifest, TRASHED_NOTE } from './mergeManifest';
-import { deviceOfStatsPath, mergeSameDevice, parseStats, serializeStats, type StatsFile } from '../goals/stats';
+import { deviceOfStatsPath, MAX_STATS_CHARS, mergeSameDevice, parseStats, serializeStats, type StatsFile } from '../goals/stats';
 
 export interface SyncResult {
   /** Remote writes and removes made by this pass. */
@@ -111,6 +111,8 @@ const inStatsFolder = (path: string): boolean => path.startsWith(`${STATS_FOLDER
  * version must never write over; null for anything else (cut off, or not the app's).
  */
 function readRecord(path: string, text: string): StatsFile | 'newer' | null {
+  // Too large to be a record: not parsed twice to ask its format.
+  if (text.length > MAX_STATS_CHARS) return null;
   try {
     const file = parseStats(text);
     return file.device === deviceOfStatsPath(path) ? file : null;
@@ -508,8 +510,8 @@ class Pass {
   private async syncRecords(paths: string[]): Promise<void> {
     if (!paths.length) return;
     try {
-      // A fresh snapshot: words may have been counted while the text was synced.
-      const snap = await this.store.syncSnapshot(this.projectId);
+      // A fresh look at the records alone: words may have been counted while the text was synced.
+      const snap = await this.store.recordsSnapshot(this.projectId);
       const files = new Map(snap.files.map((f) => [f.path, f]));
       const tombstones = new Set(snap.tombstones.map((t) => t.path));
       for (const path of paths) {
@@ -546,7 +548,12 @@ class Pass {
       if (await this.store.applyPull(this.projectId, path, got.text, got.revision, null)) this.pulled(path);
       return;
     }
-    if (!remote) return this.push(path, local, null);
+    if (!remote) {
+      // The storage has none. A copy here that cannot be read stays here: other devices would
+      // only pull it and list it as unreadable (T2 review M5). One in a newer format is put back.
+      if (readRecord(path, local.text) === null) return;
+      return this.push(path, local, null);
+    }
     if (remote.revision === local.remoteRev) {
       if (local.dirty) await this.push(path, local, local.remoteRev);
       else this.settled(path, remote.revision);
@@ -554,7 +561,10 @@ class Pass {
     }
     if (this.pushOnly) return;
     const got = await this.read(path);
-    if (!got) return this.push(path, local, null);
+    if (!got) {
+      if (readRecord(path, local.text) === null) return;
+      return this.push(path, local, null);
+    }
     if (got.revision === local.remoteRev) {
       // The listing was late: the file is still the one this device last saw.
       if (local.dirty) await this.push(path, local, local.remoteRev);
@@ -568,6 +578,8 @@ class Pass {
       return;
     }
     const theirs = got.text === local.text ? mine : readRecord(path, got.text);
+    // Left alone, and nothing is settled: the revisions never agree, so every later pass reads
+    // this one record from the storage again (one request a pass) until this version is updated.
     if (theirs === 'newer') return;
     if (theirs === null) return this.push(path, local, got.revision);
     const merged = mergeSameDevice(theirs, mine);
@@ -579,7 +591,7 @@ class Pass {
       else this.pulled(path);
       return;
     }
-    const saved = (await this.store.syncSnapshot(this.projectId)).files.find((f) => f.path === path);
+    const saved = (await this.store.recordsSnapshot(this.projectId)).files.find((f) => f.path === path);
     if (saved) await this.push(path, saved, got.revision);
   }
 

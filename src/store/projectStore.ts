@@ -305,12 +305,6 @@ function withoutLabel(f: FolderNode, id: string): FolderNode {
   return next;
 }
 
-/**
- * How a write of the writer's text keeps the stored text first (step 8, constraint 1). With no
- * `keep`, the writing rule: a version when the body changes and none of the item was kept in the
- * last ten minutes (F2). `assistant` (Claude's change): whatever the ten minutes say, but at most
- * one such version of the item a minute (F11). `restore` and `replace`: always.
- */
 /** Words counted on one day, to add to this device's record (addCounted). */
 export interface CountedDay {
   day: Day;
@@ -323,6 +317,12 @@ export interface CountedDay {
 /** What addCounted did: wrote the record (as it now stands), found nothing to add, found the record unreadable, or found no book. */
 export type AddCountedResult = { status: 'written'; file: StatsFile } | { status: 'nothing' } | { status: 'blocked' } | { status: 'gone' };
 
+/**
+ * How a write of the writer's text keeps the stored text first (step 8, constraint 1). With no
+ * `keep`, the writing rule: a version when the body changes and none of the item was kept in the
+ * last ten minutes (F2). `assistant` (Claude's change): whatever the ten minutes say, but at most
+ * one such version of the item a minute (F11). `restore` and `replace`: always.
+ */
 export interface WriteOptions {
   keep?: Extract<KeepReason, 'assistant' | 'restore' | 'replace'>;
 }
@@ -2533,10 +2533,26 @@ export class ProjectStore {
   }
 
   async syncSnapshot(projectId: string): Promise<{ files: SyncFile[]; tombstones: { path: string; remoteRev: string }[] }> {
+    return this.snapshotOf(projectId, null);
+  }
+
+  /**
+   * The sync snapshot of the word records alone (stats/…), by key range: the record phase of a
+   * pass looks at a few small rows, not at every text of the book again (T2 review M3).
+   */
+  async recordsSnapshot(projectId: string): Promise<{ files: SyncFile[]; tombstones: { path: string; remoteRev: string }[] }> {
+    return this.snapshotOf(projectId, STATS_FOLDER);
+  }
+
+  private async snapshotOf(projectId: string, folder: string | null): Promise<{ files: SyncFile[]; tombstones: { path: string; remoteRev: string }[] }> {
     const { db } = this;
     return this.tx('r', [db.files, db.tombstones], async () => {
-      const files = await db.files.where('projectId').equals(projectId).toArray();
-      const tombstones = await db.tombstones.where('projectId').equals(projectId).toArray();
+      const inFolder = <T, K>(table: Dexie.Table<T, K>) =>
+        folder === null
+          ? table.where('projectId').equals(projectId)
+          : table.where('[projectId+path]').between([projectId, `${folder}/`], [projectId, `${folder}/\uffff`]);
+      const files = await inFolder(db.files).toArray();
+      const tombstones = await inFolder(db.tombstones).toArray();
       return {
         files: files.map(({ path, text, localRev, remoteRev, dirty, baseText, pushing, at }) => ({
           path,

@@ -44,7 +44,22 @@ function prng(seed: number): () => number {
  * the middle of the pass. Then conflicts are resolved by a fixed rule and both devices sync
  * until quiet. Returns a description of the first broken promise, or null.
  */
-export async function convergeRun(
+export async function convergeRun(...args: Parameters<typeof run>): Promise<string | null> {
+  // The record phase logs what it swallows (a record never fails a pass). The failures this run
+  // injects are expected there: they are kept out of the test output; anything else is printed.
+  const real = console.error;
+  const injected = (e: unknown) => (e instanceof OfflineError || e instanceof AuthRequiredError) && (e.message === 'x' || e.message === 'picture');
+  console.error = (...a: unknown[]) => {
+    if (!injected(a[0])) real(...a);
+  };
+  try {
+    return await run(...args);
+  } finally {
+    console.error = real;
+  }
+}
+
+async function run(
   seed: number,
   kind: 'novel' | 'screenplay' = 'novel',
   storage?: ConvergeStorage,

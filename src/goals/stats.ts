@@ -27,6 +27,13 @@ export class InvalidStatsError extends Error {
 
 export const STATS_DIR = 'stats/';
 
+/**
+ * No record is read past this many characters: a day is one line of about fifty, so this is some
+ * fifty years of days. A larger file (from a zip or from the storage) is not a record this app
+ * wrote; it is treated as unreadable instead of being parsed whenever a screen asks (T2 review M2).
+ */
+export const MAX_STATS_CHARS = 1_000_000;
+
 /** The one grammar of a record's path (F10); the group is the device id. */
 export const STATS_PATH_RE = /^stats\/([a-z0-9]{12})\.json$/;
 
@@ -49,11 +56,16 @@ function sortedDays(days: Record<Day, DayCount>): Record<Day, DayCount> {
 }
 
 /**
- * Reads a record. Throws `InvalidStatsError` for text that is not JSON, not an object, not
- * `formatVersion` 1, or without a device or a `days` object. A day whose key is not a real date,
- * or whose counters are not whole numbers ≥ 0, is left out (and so out of every total).
+ * Reads a record. Throws `InvalidStatsError` for text that is too large to be one, not JSON, not an
+ * object, not `formatVersion` 1, or without a device or a `days` object. A day whose key is not a
+ * real date, or whose counters are not whole numbers ≥ 0, is left out (and so out of every total).
+ *
+ * A later format must say so with a number above 1 in `formatVersion`: that is the one mark by
+ * which this version knows to leave a record alone (the sync engine's `readRecord`). A record
+ * marked any other way reads as rubbish here and may be written over by a readable copy.
  */
 export function parseStats(text: string): StatsFile {
+  if (text.length > MAX_STATS_CHARS) throw new InvalidStatsError('The word record is too large.');
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -100,7 +112,8 @@ export function recordDelta(f: StatsFile, day: Day, delta: number): StatsFile {
 /**
  * Two copies of one device's file (D3, F12): per day the larger `added` and the larger `removed`,
  * so no counter goes down and no day is counted twice. `a`'s device is kept, and its unknown keys
- * win a clash with `b`'s and come first, in `a`'s order.
+ * win a clash with `b`'s and come first, in `a`'s order. An unknown key is never dropped by a
+ * merge, so the removal of one cannot travel: a device that still holds it puts it back.
  */
 export function mergeSameDevice(a: StatsFile, b: StatsFile): StatsFile {
   const days: Record<Day, DayCount> = { ...b.days };

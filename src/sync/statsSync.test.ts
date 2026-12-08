@@ -7,7 +7,7 @@ import { OfflineError } from '../storage/types';
 import type { MemoryBacking } from '../storage/memoryProvider';
 import { ProjectStore } from '../store/projectStore';
 import { goalsOf } from '../goals/goals';
-import { parseStats, serializeStats, statsPath, type StatsFile } from '../goals/stats';
+import { MAX_STATS_CHARS, parseStats, serializeStats, statsPath, type StatsFile } from '../goals/stats';
 import { isStatsPath } from '../project/paths';
 import { openRemoteProject, syncOnce } from './syncEngine';
 import { body, device, row, scenePath, TestProvider, twoDevices } from './testing/syncHarness';
@@ -60,6 +60,62 @@ describe('a book with no word record', () => {
       expect(manifest).not.toContain('goals');
     });
   }
+});
+
+describe('a book with a record: what the record phase costs and refuses (T2 review M2, M3, M5)', () => {
+  it('reads only the records for its own snapshot, not every text of the book again', async () => {
+    const { A, id, metas, sync } = await twoDevices(2);
+    await countWords(A.store, id, DEV_A, D1, 400);
+    await sync(A);
+    await A.store.writeScene(id, metas[0]!, 'New words.');
+    await countWords(A.store, id, DEV_A, D1, 3);
+    const snapshots = vi.spyOn(A.store, 'syncSnapshot');
+    const records = vi.spyOn(A.store, 'recordsSnapshot');
+    expect(await sync(A)).toMatchObject({ outcome: 'ok', pushed: 2, conflicts: 0 });
+    // One snapshot to start and one for project.json, as for a book with no record.
+    expect(snapshots.mock.calls.length).toBe(2);
+    expect(records.mock.calls.length).toBe(1);
+    const got = await records.mock.results[0]!.value;
+    expect(got.files.map((f: { path: string }) => f.path)).toEqual([PA]);
+  });
+
+  it('the records snapshot holds the records and their noted removals only', async () => {
+    const { A, id } = await twoDevices(2);
+    await countWords(A.store, id, DEV_A, D1, 400);
+    await A.store.writeRawFile(id, PB, text(DEV_B, { [D1]: { added: 1, removed: 0 } }));
+    const all = await A.store.syncSnapshot(id);
+    const only = await A.store.recordsSnapshot(id);
+    expect(only.files).toEqual(all.files.filter((f) => f.path.startsWith('stats/')));
+    expect(only.files.map((f) => f.path)).toEqual([PA, PB]);
+    expect(only.tombstones).toEqual([]);
+  });
+
+  it('a copy here that cannot be read is not pushed to a storage that has none', async () => {
+    const { A, B, id, sync, remoteFiles } = await twoDevices();
+    await A.store.writeRawFile(id, PA, '{ "formatVersion": 1, "device": "k3j4h5g6f7d8", "days": ');
+    for (let i = 0; i < 2; i++) expect(await sync(A)).toMatchObject({ outcome: 'ok', pushed: 0, conflicts: 0 });
+    expect(remoteFiles().has(PA)).toBe(false);
+    await sync(B);
+    expect((await B.store.readStats(id)).unreadable).toEqual([]);
+    // It is left as it is here, for the writer to mend or remove.
+    expect((await A.store.readStats(id)).unreadable).toEqual([PA]);
+    await noTraces(A, id);
+  });
+
+  it('a record far larger than any record can be is treated as unreadable, wherever it came from', async () => {
+    const { A, B, id, sync, remoteFiles } = await twoDevices();
+    await countWords(A.store, id, DEV_A, D1, 400);
+    await sync(A);
+    await sync(B);
+    const huge = JSON.stringify({ formatVersion: 1, device: DEV_A, days: { [D1]: { added: 900, removed: 0 } }, padding: 'x'.repeat(MAX_STATS_CHARS) });
+    expect(() => parseStats(huge)).toThrow(/too large/);
+    // In the storage: a device with a readable copy and words to push writes over it, as over any rubbish.
+    remoteFiles().set(PA, { text: huge, revision: 'huge-1', modified: '' });
+    await countWords(A.store, id, DEV_A, D2, 5);
+    expect(await sync(A)).toMatchObject({ outcome: 'ok', pushed: 1, conflicts: 0 });
+    expect(parseStats(remoteFiles().get(PA)!.text).days).toEqual({ [D1]: { added: 400, removed: 0 }, [D2]: { added: 5, removed: 0 } });
+    await noTraces(A, id);
+  });
 });
 
 describe('each device’s record travels with the book', () => {
