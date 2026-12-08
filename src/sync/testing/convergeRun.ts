@@ -596,17 +596,18 @@ export async function convergeRun(
   /**
    * Book details (step 9, T1): a novel's subtitle, author, copyright notice and ISBN are filled in,
    * changed and emptied on both devices. They have their own generator, so the run above is drawn
-   * as before. Remembered per detail: the devices that set it, and the last value given.
+   * as before. Remembered per detail: the devices that set it (each with the last value it gave),
+   * and the last value given by anyone.
    */
   const drand = prng(seed + 4_000_003);
-  const detailOps = new Map<DetailKey, { by: Set<string>; last: string | null; all: Set<string> }>();
+  const detailOps = new Map<DetailKey, { by: Map<string, string | null>; last: string | null; all: Set<string> }>();
   let detailUid = 0;
   const detailOp = async (d: Device) => {
     const key = (['subtitle', 'author', 'copyright', 'isbn'] as const)[Math.floor(drand() * 4)]!;
     const value = drand() < 0.2 ? '' : `D${seed}_${detailUid++}_${name(d)}${key === 'copyright' ? '\nAll rights reserved.' : ''}`;
     await d.store.setDetail(id, key, value);
-    const ops = detailOps.get(key) ?? { by: new Set<string>(), last: null, all: new Set<string>() };
-    detailOps.set(key, { by: ops.by.add(name(d)), last: value || null, all: value ? ops.all.add(value) : ops.all });
+    const ops = detailOps.get(key) ?? { by: new Map<string, string | null>(), last: null, all: new Set<string>() };
+    detailOps.set(key, { by: ops.by.set(name(d), value || null), last: value || null, all: value ? ops.all.add(value) : ops.all });
     log.push(`${name(d)} detail ${key} ${JSON.stringify(value)}`);
   };
   const tpick = <T,>(list: T[]): T => list[Math.floor(trand() * list.length)]!;
@@ -946,11 +947,14 @@ export async function convergeRun(
     if (by.size === 1 && inBinder.has(scene) && (beats[scene] ?? null) !== last) return fail(`beat of ${scene}: ${beats[scene]} != ${last}`);
   }
   // Book details: one set by one device only is that device's last value, removed if it emptied it;
-  // one set on both is a value one of them gave, or none. A book nobody gave a detail has no key.
+  // one set on both is a value one of them gave, and is there unless a device's last word on it
+  // was to empty it (a detail both devices filled in is never lost). A book nobody gave a detail has no key.
   const details = detailsOf(manifest);
   for (const [key, { by, last, all }] of detailOps) {
     const has = details[key] ?? null;
-    if (by.size === 1 ? has !== last : has !== null && !all.has(has)) return fail(`detail ${key}: ${JSON.stringify(has)}, last set to ${JSON.stringify(last)} by ${[...by]}`);
+    const emptied = [...by.values()].includes(null);
+    const wrong = by.size === 1 ? has !== last : has === null ? !emptied : !all.has(has);
+    if (wrong) return fail(`detail ${key}: ${JSON.stringify(has)}, last set to ${JSON.stringify(last)} by ${[...by.keys()]}`);
   }
   if (![...detailOps.values()].some((o) => o.all.size) && Object.hasOwn(manifest, 'details')) return fail('a book that was never given a detail has the details key');
   // Sections and note pages. No scene or folder appears twice in the binder (none is lost: the
