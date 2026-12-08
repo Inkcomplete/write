@@ -4,10 +4,11 @@ import { InvalidProjectError, parseManifest } from '../project/manifest';
 import { hasFrontMatter, parseSceneFile, serializeSceneFile } from '../project/sceneFile';
 import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { newId } from '../project/ids';
-import { isBiblePath, isManuscriptPath, isPicturePath, isStatsPath, noteIdOf, pictureExtOf, scenePath, scenePaths, splitBookPath, type BookPath } from '../project/paths';
+import { isBiblePath, isManuscriptPath, isPicturePath, isSharePath, isStatsPath, noteIdOf, pictureExtOf, scenePath, scenePaths, splitBookPath, type BookPath } from '../project/paths';
 import { pictureExtOfBytes } from '../project/pictures';
 import { MAX_PICTURE_BYTES } from '../storage/types';
 import type { BinderNode, SceneMeta } from '../project/types';
+import { parseShareFile } from '../share/shareRecord';
 
 const MANIFEST_PATH = 'project.json';
 /** The writer's settings, beside the book (never the API key: no vault file goes in a zip). */
@@ -152,7 +153,8 @@ function readZip(
     if (!name.startsWith(prefix)) continue;
     const path = name.slice(prefix.length);
     // A word record (step 10, preflight F23): stats/<device id>.json and nothing else under stats/.
-    if (path === MANIFEST_PATH || path === SETTINGS_PATH || importable(path) || importableNote(path) || isStatsPath(path) || (withPictures && isPicturePath(path))) {
+    // A share record (step 11, preflight F13): shares/<id>.md and nothing else under shares/.
+    if (path === MANIFEST_PATH || path === SETTINGS_PATH || importable(path) || importableNote(path) || isStatsPath(path) || isSharePath(path) || (withPictures && isPicturePath(path))) {
       wanted.set(name, path);
     }
   }
@@ -176,6 +178,15 @@ function readZip(
         files.set(path, decodeText(data));
       } catch {
         // A record that is not text is counts lost, never a reason to refuse the book.
+      }
+    } else if (isSharePath(path)) {
+      // A share record is input, not truth (F8, F13): only one this app can read, at its own path,
+      // is taken; anything else there is skipped, never a reason to refuse the book.
+      try {
+        const text = decodeText(data);
+        if (parseShareFile(path, text)) files.set(path, text);
+      } catch {
+        // Not text: not a record.
       }
     } else if (path !== SETTINGS_PATH) files.set(path, decodeText(data));
     else {
@@ -219,8 +230,9 @@ export async function importZip(store: ProjectStore, bytes: Uint8Array): Promise
   for (const [path, text] of files) {
     if (path === MANIFEST_PATH) continue;
     // A note file is kept exactly as it is: the app never rewrites one, readable or not. So is a
-    // device's word record: only its own device ever changes it.
-    if (importableNote(path) || isStatsPath(path)) {
+    // device's word record: only its own device ever changes it. So is a share record that
+    // read as one above: the app changes one only through the store's saveShare.
+    if (importableNote(path) || isStatsPath(path) || isSharePath(path)) {
       toWrite.push({ path, text });
       continue;
     }
