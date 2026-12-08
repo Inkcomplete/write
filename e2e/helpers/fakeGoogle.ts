@@ -68,12 +68,17 @@ const STUB = `(() => {
   window.google.accounts.oauth2 = oauth2;
 })();`;
 
+// Sharing (step 11) also removes a link (DELETE), sends a large copy in a resumable upload (PUT to
+// the session address, with the X-Upload headers on the first request) and reads that address from
+// the Location header.
 const CORS = {
   'Access-Control-Allow-Origin': APP_ORIGIN,
-  'Access-Control-Allow-Headers': 'authorization, content-type',
-  'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
-  'Access-Control-Expose-Headers': 'retry-after',
+  'Access-Control-Allow-Headers': 'authorization, content-type, x-upload-content-type, x-upload-content-length',
+  'Access-Control-Allow-Methods': 'GET, POST, PATCH, PUT, DELETE, OPTIONS',
+  'Access-Control-Expose-Headers': 'retry-after, location',
 };
+/** Request headers handed to the fake Drive as they came. */
+const PASSED_HEADERS = ['authorization', 'content-type', 'x-upload-content-type', 'x-upload-content-length'];
 
 export class FakeGoogle {
   readonly drive: FakeDrive = fakeDrive();
@@ -161,10 +166,10 @@ export class FakeGoogle {
       const page = request.frame().page();
       device.driveRequests.set(page, (device.driveRequests.get(page) ?? 0) + 1);
       const headers: Record<string, string> = {};
-      const authorization = await request.headerValue('authorization');
-      const contentType = await request.headerValue('content-type');
-      if (authorization) headers.authorization = authorization;
-      if (contentType) headers['content-type'] = contentType;
+      for (const name of PASSED_HEADERS) {
+        const value = await request.headerValue(name);
+        if (value) headers[name] = value;
+      }
       const body = request.postDataBuffer();
       const response = await this.drive.fetch(request.url(), {
         method: request.method(),

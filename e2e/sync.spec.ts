@@ -60,11 +60,11 @@ async function addScene(page: Page, title: string, text: string) {
   await expect(sceneLink(page, title)).toBeVisible();
 }
 
-/** A scene's link in the left column; a one-letter title must not match the Book details, Pictures, Trash or Wordict link there. */
+/** A scene's link in the left column; a one-letter title must not match the Book details, Pictures, Sharing, Trash or Wordict link there. */
 function sceneLink(page: Page, title: string) {
   return binder(page)
     .getByRole('link', { name: title })
-    .filter({ hasNotText: /^(Book details|Pictures|Trash( · \d+)?|Wordict · progress)$/ });
+    .filter({ hasNotText: /^(Book details|Pictures|Sharing|Trash( · \d+)?|Wordict · progress)$/ });
 }
 
 async function openScene(page: Page, title: string) {
