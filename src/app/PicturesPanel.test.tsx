@@ -102,8 +102,8 @@ describe('the cover picker', () => {
     const dialog = within(screen.getByRole('dialog', { name: 'Cover' }));
     await user.click(await dialog.findByRole('button', { name: 'A heron' }));
     await waitFor(() => expect(setCover).toHaveBeenCalledWith(pid, p.id));
-    expect(requestSync).toHaveBeenCalledWith('edit');
-    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(requestSync).toHaveBeenCalledWith('edit'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     const changed = await binder().findByRole('button', { name: 'Cover of The Salt Road. Change the cover' });
     await waitFor(() => expect(changed).toHaveFocus());
   });

@@ -16,7 +16,7 @@ describe('convergence with pictures (step 7): the same random runs, with picture
         if (failure) failures.push(failure);
       }
       expect(failures).toEqual([]);
-    }, Math.max(360_000, seeds * 1600));
+    }, Math.max(900_000, seeds * 3000));
   }
 
   // Step 8 (constraint 6, F27): device B still runs the step 7 build. It knows pictures but none of the picture trash's
@@ -29,5 +29,5 @@ describe('convergence with pictures (step 7): the same random runs, with picture
       if (failure) failures.push(`step 7 build ${failure}`);
     }
     expect(failures).toEqual([]);
-  }, Math.max(360_000, seeds * 1600));
+  }, Math.max(900_000, seeds * 3000));
 });

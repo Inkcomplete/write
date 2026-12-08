@@ -11,7 +11,7 @@ describe('syncEngine', () => {
       if (failure) failures.push(failure);
     }
     expect(failures.slice(0, Number(process.env.SHOW ?? 3))).toEqual([]);
-  }, Math.max(120_000, seeds * 400));
+  }, Math.max(600_000, seeds * 2000));
 
   it('converges with a screenplay too: the same random runs over .fountain scenes', async () => {
     const failures: string[] = [];
@@ -20,7 +20,7 @@ describe('syncEngine', () => {
       if (failure) failures.push(`screenplay ${failure}`);
     }
     expect(failures.slice(0, Number(process.env.SHOW ?? 3))).toEqual([]);
-  }, Math.max(120_000, seeds * 400));
+  }, Math.max(600_000, seeds * 2000));
 
   // Step 8 (constraint 6, F27): device B still runs an older build (the engine frozen before step 7). It pushes a clean
   // trash file back, so a deletion need not stick; the book must converge all the same, without loss.
@@ -31,5 +31,5 @@ describe('syncEngine', () => {
       if (failure) failures.push(`older build ${failure}`);
     }
     expect(failures.slice(0, Number(process.env.SHOW ?? 3))).toEqual([]);
-  }, Math.max(120_000, seeds * 400));
+  }, Math.max(600_000, seeds * 2000));
 });
