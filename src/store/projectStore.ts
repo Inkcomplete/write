@@ -1804,12 +1804,26 @@ export class ProjectStore {
   }
 
   /**
+   * `Clear history` in Settings for a whole book (F33, I1): every version and earlier replace of
+   * the book, except the version that lists each item removed from the trash on another device:
+   * that may be the only copy of its text, and leaves only by that list's own `Delete for good`
+   * (or with the book). Resolves to how many it spared.
+   */
+  async clearBookHistory(projectId: string): Promise<{ spared: number }> {
+    const spare = new Set((await this.removedFromTrash(projectId)).map((r) => r.versionId));
+    await this.history.clearHistory(projectId, undefined, spare);
+    return { spared: spare.size };
+  }
+
+  /**
    * `Delete for good` in the list of items removed on another device (F6, constraint 4): deletes
    * the item's versions on this device. Throws, changing nothing, when a file of the book carries
-   * the item's id (its versions are that file's history) and for project.json.
+   * the item's id (its versions are that file's history), for project.json, and for an item that is
+   * not listed there (no `remote-delete` version, T3 review M5).
    */
   async deleteRemoved(projectId: string, itemId: string): Promise<void> {
     if (itemId === MANIFEST_PATH || (await this.itemPresent(projectId, itemId))) throw new Error(`${itemId} is in the book or its trash: its earlier versions are not deleted here`);
+    if (!(await this.history.listVersions(projectId, itemId)).some((v) => v.reason === 'remote-delete')) throw new Error(`${itemId} is not listed as removed from the trash on another device`);
     await this.history.clearHistory(projectId, itemId);
     await this.forgetTrashed(projectId, trashPaths(itemId));
   }

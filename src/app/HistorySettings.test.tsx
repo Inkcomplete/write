@@ -6,6 +6,7 @@ import { addScene, freshStore, openApp } from './testing';
 import { flushPendingSave } from './autosave';
 import { bookHref, settingsHref, trashHref } from './router';
 import { useHistoryNotice, raiseHistoryNotice } from '../history/notice';
+import { serializeSceneFile } from '../project/sceneFile';
 import type { ProjectStore } from '../store/projectStore';
 
 let store: ProjectStore;
@@ -58,6 +59,28 @@ describe('History on this device (Settings)', () => {
     await user.click(ask.getByRole('button', { name: 'Clear history' }));
     await waitFor(() => expect(section().getAllByRole('listitem')[0]).toHaveTextContent('The Salt Road · 0 versions · 0 kB'));
     expect((await store.readScene(pid, sceneId)).body).toBe('The tide rose high.');
+  });
+
+  it('spares the text of an item removed from the trash on another device, and says it is kept (I1)', async () => {
+    const meta = (await store.readScene(pid, sceneId)).meta;
+    await store.history.keep(pid, 'trash/gone00000001.md', serializeSceneFile({ ...meta, id: 'gone00000001', title: 'The ferry' }, 'The ferry sank.'), 'remote-delete', 'The ferry');
+    const user = userEvent.setup();
+    openApp(settingsHref(pid));
+    await user.click(await screen.findByRole('button', { name: 'Clear history of The Salt Road' }));
+    const ask = within(await screen.findByRole('dialog'));
+    expect(
+      ask.getByText(
+        'Delete the 1 earlier version in “The Salt Road”? Versions you chose to keep are deleted too. Your current text, the trash and unsettled conflicts are not touched.',
+      ),
+    ).toBeVisible();
+    await user.click(ask.getByRole('button', { name: 'Clear history' }));
+    await waitFor(() => expect(section().getAllByRole('listitem')[0]).toHaveTextContent(/^The Salt Road · 1 version · \d+ kB/));
+    expect(
+      await section().findByText('Kept: the text of 1 thing removed from the trash on another device. Delete it on the Trash page.'),
+    ).toBeVisible();
+    expect(section().queryByRole('button', { name: 'Clear history of The Salt Road' })).toBeNull();
+    expect(await store.removedFromTrash(pid)).toHaveLength(1);
+    expect(await store.history.listVersions(pid, sceneId)).toEqual([]);
   });
 
   it('without a book, lists every book and no trash line', async () => {

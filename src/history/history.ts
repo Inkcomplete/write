@@ -263,9 +263,11 @@ export class History {
 
   /**
    * `Clear history`: one item's versions, or with no item every version of the book and its
-   * earlier replaces (F33). Kept versions go too. Never where its trash came from: that is the trash's.
+   * earlier replaces (F33), except the versions in `spare` (the store passes those that list an
+   * item removed from the trash on another device: they leave only by that list's delete for good,
+   * I1). Kept versions go too. Never where its trash came from: that is the trash's.
    */
-  async clearHistory(projectId: string, itemId?: string): Promise<void> {
+  async clearHistory(projectId: string, itemId?: string, spare: ReadonlySet<string> = new Set()): Promise<void> {
     const { db } = this;
     if (itemId !== undefined) {
       await db.transaction('rw', [db.versions, db.texts], async () => {
@@ -275,8 +277,8 @@ export class History {
       return;
     }
     await db.transaction('rw', [db.versions, db.texts, db.batches], async () => {
-      await db.versions.where('projectId').equals(projectId).delete();
-      await db.texts.where('projectId').equals(projectId).delete();
+      const ids = (await db.versions.where('projectId').equals(projectId).primaryKeys()).filter((id) => !spare.has(id));
+      await this.remove(ids);
       await db.batches.where('projectId').equals(projectId).delete();
     });
   }

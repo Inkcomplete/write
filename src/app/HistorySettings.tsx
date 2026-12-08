@@ -16,7 +16,13 @@ interface BookHistory {
   title: string;
   versions: number;
   bytes: number;
+  /** Versions `Clear history` spares: each lists an item removed from the trash on another device (I1). */
+  removed: number;
 }
+
+/** What `Clear history` leaves (I1): the texts listed in the trash as removed on another device. */
+export const keptRemovedText = (n: number): string =>
+  `Kept: the text of ${plural(n, 'thing')} removed from the trash on another device. Delete ${n === 1 ? 'it' : 'them'} on the Trash page.`;
 
 export default function HistorySettings({ projectId }: { projectId: string | null }) {
   const store = getStore();
@@ -24,7 +30,10 @@ export default function HistorySettings({ projectId }: { projectId: string | nul
     const all = await store.listProjects();
     const ordered = projectId ? [...all.filter((p) => p.id === projectId), ...all.filter((p) => p.id !== projectId)] : all;
     const out: BookHistory[] = [];
-    for (const p of ordered) out.push({ id: p.id, title: p.title, ...(await store.history.historySize(p.id)) });
+    for (const p of ordered) {
+      const size = await store.history.historySize(p.id);
+      out.push({ id: p.id, title: p.title, ...size, removed: (await store.removedFromTrash(p.id)).length });
+    }
     return out;
   }, [projectId, store]);
   const trash = useLive(
@@ -44,11 +53,12 @@ export default function HistorySettings({ projectId }: { projectId: string | nul
             <span>
               {b.title} · {plural(b.versions, 'version')} · {formatSize(b.bytes)}
             </span>
-            {b.versions > 0 && (
+            {b.versions > b.removed && (
               <button type="button" data-clear-history={b.id} aria-label={`Clear history of ${b.title}`} onClick={() => setClearing(b)}>
                 Clear history
               </button>
             )}
+            {b.removed > 0 && b.versions === b.removed && <p className="storage-note">{keptRemovedText(b.removed)}</p>}
           </li>
         ))}
       </ul>
@@ -59,13 +69,13 @@ export default function HistorySettings({ projectId }: { projectId: string | nul
       )}
       {clearing && (
         <ConfirmModal
-          text={`${clearing.versions === 1 ? 'Delete the 1 earlier version' : `Delete all ${plural(clearing.versions, 'earlier version')}`} in “${clearing.title}”? Versions you chose to keep are deleted too. Your current text, the trash and unsettled conflicts are not touched.`}
+          text={`${clearing.versions - clearing.removed === 1 ? 'Delete the 1 earlier version' : `Delete all ${plural(clearing.versions - clearing.removed, 'earlier version')}`} in “${clearing.title}”? Versions you chose to keep are deleted too. Your current text, the trash and unsettled conflicts are not touched.`}
           confirmLabel="Clear history"
           danger
           onConfirm={() => {
             const b = clearing;
             setClearing(null);
-            void store.history.clearHistory(b.id).catch((e: unknown) => console.error(e));
+            void store.clearBookHistory(b.id).catch((e: unknown) => console.error(e));
             requestAnimationFrame(() => document.getElementById('history-title')?.closest('section')?.querySelector<HTMLElement>('button, a')?.focus());
           }}
           onCancel={() => {

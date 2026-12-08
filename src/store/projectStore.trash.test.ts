@@ -567,6 +567,30 @@ describe('items removed from the trash on another device (F6)', () => {
     await expect(store.deleteRemoved(id, 'project.json')).rejects.toThrow();
     expect((await store.history.listVersions(id, b.id)).length).toBe(1);
   });
+
+  it('“Delete for good” there refuses an item not listed as removed (no “remote-delete” version), deleting nothing (T3 review M5)', async () => {
+    const { store, id, a } = await book();
+    await store.history.keep(id, 'manuscript/ghost0000001.md', serializeSceneFile({ ...a, id: 'ghost0000001', title: 'Ghost' }, 'Gone.'), 'writing', 'Ghost');
+    await expect(store.deleteRemoved(id, 'ghost0000001')).rejects.toThrow();
+    expect((await store.history.listVersions(id, 'ghost0000001')).length).toBe(1);
+  });
+
+  it('`Clear history` of the book spares the version that lists each removed item, and says how many it spared (I1)', async () => {
+    const { store, id, a, b } = await removed();
+    await store.writeScene(id, b, 'B, rewritten.');
+    await store.history.db.batches.put({ id: 'batch0000001', projectId: id, at: new Date().toISOString() } as never);
+    const before = await store.removedFromTrash(id);
+    expect(before).toHaveLength(1);
+    expect(await store.clearBookHistory(id)).toEqual({ spared: 1 });
+    expect(await store.removedFromTrash(id)).toEqual(before);
+    expect(await store.history.listVersions(id, b.id)).toEqual([]);
+    expect((await store.history.listVersions(id, a.id)).map((v) => v.id)).toEqual([before[0]!.versionId]);
+    expect(await store.history.db.batches.where('projectId').equals(id).count()).toBe(0);
+    // Then the Trash page's own delete for good takes it.
+    await store.deleteRemoved(id, a.id);
+    expect(await store.clearBookHistory(id)).toEqual({ spared: 0 });
+    expect(await store.history.historySize(id)).toEqual({ versions: 0, bytes: 0 });
+  });
 });
 
 describe('the guard and the trash', () => {
