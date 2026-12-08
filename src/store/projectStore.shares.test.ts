@@ -3,7 +3,7 @@
 // conflict for the writer, and never deleted.
 import { describe, expect, it } from 'vitest';
 import { NotFoundError, ProjectStore, ShareNotSavedError } from './projectStore';
-import { hasActiveLink, parseShareRecord, serializeShareRecord } from '../share/shareRecord';
+import { hasActiveLink, parseShareRecord, serializeShareRecord, timeAfter } from '../share/shareRecord';
 import type { ShareRecord } from '../share/types';
 import { sharePath } from '../project/paths';
 
@@ -182,6 +182,23 @@ describe('saveShare', () => {
       await expect(store.saveShare(id, next)).rejects.toBeInstanceOf(ShareNotSavedError);
       await expect(store.saveShare(id, next)).rejects.not.toThrow(/fake-doc|docs\.google/);
       expect(await row(sharePath(S1))).toEqual(was);
+    });
+
+    // T1 re-review N1: Google already allows comments; a list that still says "view" would be a lie.
+    it('Change access stamped earlier than the stored access time is refused instead of merged away: ShareNotSavedError, nothing written', async () => {
+      const { store, id, row } = await fresh();
+      await store.saveShare(id, ahead());
+      const was = await row(sharePath(S1));
+      const next: ShareRecord = { ...ahead(), access: 'comment', accessChangedAt: t(5), updatedAt: t(5) };
+      await expect(store.saveShare(id, next)).rejects.toBeInstanceOf(ShareNotSavedError);
+      expect(await row(sharePath(S1))).toEqual(was);
+      // Stamped as screens stamp a change (timeAfter), the same change is saved.
+      const at = timeAfter(ahead(), new Date(t(5)));
+      const saved = await store.saveShare(id, { ...ahead(), access: 'comment', accessChangedAt: at, updatedAt: at });
+      expect([saved.access, saved.accessChangedAt]).toEqual(['comment', '2026-12-05T10:15:00.001Z']);
+      // A change that leaves the access as the stored record has it is not refused.
+      const stopped = await store.saveShare(id, { ...saved, stoppedAt: t(6), updatedAt: t(6) });
+      expect([stopped.access, hasActiveLink(stopped)]).toEqual(['comment', false]);
     });
   });
 

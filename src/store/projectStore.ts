@@ -187,8 +187,8 @@ export class NotFoundError extends Error {
 }
 
 /**
- * saveShare could not store a record's link as the record's own: the stored record holds another
- * link that the merge takes for the newer one. Nothing was written. The caller reads the list
+ * saveShare could not store a record's link, or that link's access, as the record's own: the
+ * stored record holds another that the merge takes for the newer one. Nothing was written. The caller reads the list
  * again and tells the writer; its message names no link and nothing of the record.
  */
 export class ShareNotSavedError extends Error {
@@ -1142,7 +1142,10 @@ export class ProjectStore {
    *   record holds, at a time not later than that link's, is moved to one millisecond after it.
    * And after it: a record with a link whose link is not the merged one is refused with
    * ShareNotSavedError (without `newLink`, the caller's record is older than the stored one, or
-   * its clock is behind: it reads the list again).
+   * its clock is behind: it reads the list again). So is a record that holds the stored link
+   * and whose access is not the merged one (T1 re-review N1): an access change stamped behind the stored
+   * `accessChangedAt` is never merged away in silence. Screens avoid both by stamping every
+   * change with `timeAfter(recordAsRead)`.
    *
    * Throws, writing nothing: ShareNotSavedError as above; for an id the app could not have made;
    * for a record that would not read back as itself, before or after the merge (a link or an id
@@ -1180,6 +1183,12 @@ export class ProjectStore {
       }
       const next = stored ? mergeShareRecord(mine, stored) : mine;
       if (stored && mine.linkCreatedAt !== null && (at(next.linkCreatedAt) !== at(mine.linkCreatedAt) || next.remoteId !== mine.remoteId || next.link !== mine.link)) {
+        throw new ShareNotSavedError();
+      }
+      // The same for the access of the stored link (T1 re-review N1): the caller says who may do
+      // what with the copy as Google now has it; a stored access with a later time (a fast clock
+      // elsewhere) would win the merge, and the list would say "view" of a copy that takes comments.
+      if (stored && mine.linkCreatedAt !== null && at(mine.linkCreatedAt) === at(stored.linkCreatedAt) && next.access !== mine.access) {
         throw new ShareNotSavedError();
       }
       if (!readsBack(next)) throw new Error('Not a share record that can be written');
