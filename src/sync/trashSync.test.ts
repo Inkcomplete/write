@@ -382,7 +382,7 @@ describe('D6 fires only for a clean, synced trash file that is really gone from 
     expect((await B.store.history.listVersions(id, blank.id)).map((v) => v.path)).not.toContain(trashOf(blank.id));
   });
 
-  it('a trashed scene’s live file is still removed here as before when the trash copy then goes too, in one pass', async () => {
+  it('a scene trashed and deleted for good before the other device synced comes back from that device’s live file (T3 M4: title)', async () => {
     // A trashes and deletes for good before B ever syncs: B's live scene has no trash copy to go by,
     // so it is pushed back (D6 never reaches manuscript/): the scene returns, nothing is lost.
     const { A, B, id, metas, sync, paths } = await devices();
