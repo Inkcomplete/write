@@ -50,6 +50,10 @@ export interface FakeGraphLink {
   webUrl: string;
   /** It comes from the folder the item is in: listed with `inheritedFrom`, and it cannot be deleted on the item. */
   inherited: boolean;
+  /** `link.scope` as listed: 'anonymous' unless a test says otherwise; null leaves the field out. */
+  scope: string | null;
+  /** A link of the item's own that is listed with `"inheritedFrom": {}`. */
+  emptyInheritedFrom: boolean;
 }
 
 export interface GraphRequest {
@@ -106,10 +110,16 @@ export interface FakeGraph {
   appFolderMayCreateLinks: boolean;
   /** An organisation that forbids links anyone can open: createLink answers 403 invalidRequest. */
   blockAnonymousLinks: boolean;
-  /** The addresses of the links anyone can open on an item, its own and inherited. */
+  /** Test setup: deleting a permission answers 204 and removes nothing. */
+  deleteLeavesPermissions: boolean;
+  /** The addresses of the links anyone can open on an item (scope anonymous, or none named), its own and inherited. */
   linksOf(itemId: string): string[];
-  /** Test setup: a link the writer made in OneDrive itself, or (inherited) one that comes from the folder. */
-  addLink(itemId: string, options?: { inherited?: boolean }): FakeGraphLink;
+  /**
+   * Test setup: a link the writer made in OneDrive itself, or (inherited) one that comes from the
+   * folder. `scope` is how it is listed (null: without the field); `emptyInheritedFrom`: a link
+   * of the item's own listed with `"inheritedFrom": {}`.
+   */
+  addLink(itemId: string, options?: { inherited?: boolean; scope?: string | null; emptyInheritedFrom?: boolean }): FakeGraphLink;
   /**
    * The sign-in page: given the authorize URL the app opened, where it sends the browser
    * (the redirect URI with `code` and `state`, or with `error` and `state`).
@@ -256,16 +266,17 @@ export function fakeGraph(): FakeGraph {
     links.delete(id);
   }
 
-  function newLink(itemId: string, inherited: boolean): FakeGraphLink {
+  function newLink(itemId: string, inherited: boolean, scope: string | null = 'anonymous', emptyInheritedFrom = false): FakeGraphLink {
     const n = ++counter;
-    const link: FakeGraphLink = { id: `PERM${String(n).padStart(6, '0')}`, webUrl: `https://1drv.ms/w/s!fake-link-${n}`, inherited };
+    const link: FakeGraphLink = { id: `PERM${String(n).padStart(6, '0')}`, webUrl: `https://1drv.ms/w/s!fake-link-${n}`, inherited, scope, emptyInheritedFrom };
     links.set(itemId, [...(links.get(itemId) ?? []), link]);
     return link;
   }
 
   function permissionView(item: FakeGraphItem, link: FakeGraphLink): Record<string, unknown> {
-    const body: Record<string, unknown> = { id: link.id, roles: ['read'], link: { type: 'view', scope: 'anonymous', webUrl: link.webUrl } };
+    const body: Record<string, unknown> = { id: link.id, roles: ['read'], link: { type: 'view', ...(link.scope === null ? {} : { scope: link.scope }), webUrl: link.webUrl } };
     if (link.inherited) body.inheritedFrom = { driveId: 'drive1', id: item.parentId };
+    else if (link.emptyInheritedFrom) body.inheritedFrom = {};
     return body;
   }
 
@@ -516,7 +527,7 @@ export function fakeGraph(): FakeGraph {
       const link = held.find((l) => l.id === decodeURIComponent(permission[1]!));
       if (!link) throw new HttpError(404, 'itemNotFound', 'Permission not found');
       if (link.inherited) throw new HttpError(403, 'accessDenied', 'Only sharing permissions that are not inherited can be deleted');
-      links.set(item.id, held.filter((l) => l !== link));
+      if (!graph.deleteLeavesPermissions) links.set(item.id, held.filter((l) => l !== link));
       return json(null, 204);
     }
     if (method === 'GET' && rest === '/children') {
@@ -622,9 +633,10 @@ export function fakeGraph(): FakeGraph {
     expiresIn: 3599,
     appFolderMayCreateLinks: false,
     blockAnonymousLinks: false,
-    linksOf: (itemId) => (links.get(itemId) ?? []).map((l) => l.webUrl),
+    deleteLeavesPermissions: false,
+    linksOf: (itemId) => (links.get(itemId) ?? []).filter((l) => l.scope === null || l.scope === 'anonymous').map((l) => l.webUrl),
     addLink(itemId, options = {}) {
-      return newLink(getItem(itemId).id, options.inherited === true);
+      return newLink(getItem(itemId).id, options.inherited === true, options.scope === undefined ? 'anonymous' : options.scope, options.emptyInheritedFrom === true);
     },
     approotId,
     async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {

@@ -221,6 +221,28 @@ describe('a copy’s permissions', () => {
     expect((await list(s)).value).toEqual([]);
   });
 
+  it('shapes the real service may send: a direct link listed with an empty inheritedFrom, one with no scope, one for the organisation', async () => {
+    const s = await linked();
+    const empty = s.graph.addLink(s.copy.id, { emptyInheritedFrom: true });
+    const bare = s.graph.addLink(s.copy.id, { scope: null });
+    const org = s.graph.addLink(s.copy.id, { scope: 'organization' });
+    const value = ((await (await s.call('GET', `${s.item(s.copy.id)}/permissions`)).json()) as { value: Array<Record<string, any>> }).value;
+    expect(value.find((p) => p.id === empty.id)!.inheritedFrom).toEqual({});
+    expect('scope' in value.find((p) => p.id === bare.id)!.link).toBe(false);
+    expect(value.find((p) => p.id === org.id)!.link.scope).toBe('organization');
+    // They are the item's own: each can be deleted.
+    expect((await s.call('DELETE', `${s.item(s.copy.id)}/permissions/${empty.id}`)).status).toBe(204);
+    // Only links anyone can open (or that may be) are counted by linksOf.
+    expect(s.graph.linksOf(s.copy.id)).toEqual([s.made.link.webUrl, bare.webUrl]);
+  });
+
+  it('deleteLeavesPermissions: a delete answers 204 and the permission is still listed', async () => {
+    const s = await linked();
+    s.graph.deleteLeavesPermissions = true;
+    expect((await s.call('DELETE', `${s.item(s.copy.id)}/permissions/${s.made.id}`)).status).toBe(204);
+    expect(s.graph.linksOf(s.copy.id)).toHaveLength(1);
+  });
+
   it('deleting the item takes its links with it; its permissions then answer 404', async () => {
     const s = await linked();
     expect((await s.call('DELETE', s.item(s.copy.id))).status).toBe(204);
