@@ -10,6 +10,7 @@ import { addScene, findEditor, freshStore, openApp, typeAtEnd } from './testing'
 import { bookHref } from './router';
 import { useSaveStatus } from './autosave';
 import { useFocus } from '../focus/useFocus';
+import { promiseSettled } from '../goals/usePromise';
 import { DEFAULT_FOCUS, FOCUS_KEY, setFocusPrefs, setWordictPrefs, usePrefs } from '../goals/prefs';
 import { resetSettingsForTests, saveSettings } from '../settings/settings';
 import { useSyncStatus } from '../sync/syncScheduler';
@@ -282,6 +283,32 @@ describe('the promise in the scene’s line and in the focus bar (T7)', () => {
     const slot = document.querySelector<HTMLElement>('.focus-bar-promise[data-slot="promise"]')!;
     expect(within(slot).getByRole('button', { name: 'Make a promise' })).toBeVisible();
     expect(screen.getAllByRole('button', { name: 'Make a promise' })).toHaveLength(1);
+    // Only one chip exists (and ticks) in focus mode: the hidden line holds none.
+    expect(document.querySelectorAll('.promise-chip')).toHaveLength(1);
+    expect(chipIn(line)).toBeNull();
+    await user.click(bar().getByRole('button', { name: 'Leave focus mode' }));
+    expect(document.querySelectorAll('.promise-chip')).toHaveLength(1);
+    expect(chipIn(document.querySelector<HTMLElement>('.scene-header')!)).not.toBeNull();
+  });
+
+  it('a note page has no chip, in its line or in the focus bar: typing there does not run the clock', async () => {
+    const user = userEvent.setup();
+    const scene = await addScene(store, pid, null, 'Low water', 'The river dropped.');
+    const note = await addScene(store, pid, null, 'Ideas', 'Scraps.', { page: 'note' });
+    openApp(bookHref(pid, note));
+    await findEditor('Note page text');
+    // The scene's own line is there, with Focus, and the store is loaded (the link in the left column shows it).
+    expect(focusButton()).toBeVisible();
+    await screen.findByRole('link', { name: 'Wordict progress' });
+    await act(() => promiseSettled());
+    expect(document.querySelector('.promise-chip')).toBeNull();
+    await user.click(focusButton());
+    expect(document.querySelector('.focus-bar-promise')!.childElementCount).toBe(0);
+    await user.click(bar().getByRole('button', { name: 'Leave focus mode' }));
+    // A scene of the book, in the same book: the chip is there as ever.
+    await user.click(screen.getByRole('link', { name: /Low water/ }));
+    await waitFor(() => expect(chipIn(document.querySelector<HTMLElement>('.scene-header')!)).toHaveTextContent('Make a promise'));
+    expect(scene).toBeTruthy();
   });
 
   it('with counting off there is nothing in the line or the bar', async () => {

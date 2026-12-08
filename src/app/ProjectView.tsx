@@ -603,6 +603,9 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   // screenplay (Task 8). A note page, a stray .fountain file in a novel or a .md file in a
   // screenplay gets none, so nothing of it is sent to Claude.
   const assisted = draft !== null && !isNote && isScript === screenplay;
+  // The promise chip: for a scene of the book only (typing on a note page does not run the clock,
+  // so its line shows none), and one at a time: in focus mode the bar's, not a hidden one in the line.
+  const promiseChip = draft && !isNote ? <PromiseChip projectId={projectId} onDone={focusText} /> : null;
   const assistant =
     draft && assisted
       ? {
@@ -765,7 +768,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                     <LineTypeSelect type={lineType} {...lineTypeActions} />
                     <span className="scene-tools">
                       {notes.bar}
-                      <WritingTools onFocus={enterFocus} promise={<PromiseChip projectId={projectId} onDone={focusText} />} />
+                      <WritingTools onFocus={enterFocus} promise={focusOn ? null : promiseChip} />
                     </span>
                   </header>
                   <div className="notes-columns">
@@ -801,7 +804,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                           <LookButton />
                           {pictures.button}
                           {notes.bar}
-                          <WritingTools onFocus={enterFocus} promise={<PromiseChip projectId={projectId} onDone={focusText} />} />
+                          <WritingTools onFocus={enterFocus} promise={focusOn ? null : promiseChip} />
                         </span>
                       </header>
                       <div className="notes-columns">
@@ -897,7 +900,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           }
         />
       </div>
-      {focusOn && <FocusBar projectId={projectId} onLeave={leaveFocus} promise={<PromiseChip projectId={projectId} onDone={focusText} />} />}
+      {focusOn && <FocusBar projectId={projectId} onLeave={leaveFocus} promise={promiseChip} />}
       {managingLabels && (
         <LabelDialogs
           target={null}
