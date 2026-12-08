@@ -462,6 +462,17 @@ These need a real Google account and a second, fresh Google account (or a privat
 25. [ ] **Update keeps the OneDrive link.** With a OneDrive entry that has a link (check 10), change a sentence of that chapter and choose **Update the shared copy**. **Should happen:** "Updated the shared copy of “…”. The link is the same."; the same link, opened again in the private window, shows the new sentence (M-15).
 26. [ ] **A OneDrive copy in a shared folder.** In OneDrive on the web, share the `Shared copies` folder (or the copy's own folder inside it) with your second account, then choose **Stop sharing** on that entry. **Should happen:** "Stopped sharing “…”. The link no longer works." and the link fails in the private window, but the second account can still open the copy through the folder: this is the known limit (F22). Stop sharing the folder in OneDrive (**Manage access**) afterwards.
 
+## 18. Plotris, the game (the easter egg)
+
+These need a real device or a screen reader; the automated tests cover the rest (`e2e/plotris.spec.ts`, `src/app/PlotrisGame.test.tsx`, `src/app/PlotrisOpening.test.tsx`).
+
+1. **Double-tap on a phone.** On an iPhone (Safari) and an Android phone (Chrome), open a book's plot grid and double-tap the word **Plotris** in the heading. The game opens; the page does not zoom; no word of the heading is selected. A single tap does nothing.
+2. **The touch buttons.** On both phones, play a game with **Left**, **Rotate**, **Right**, **Down**, **Drop** and **Pause** only: each reacts at once to one tap (no double-tap zoom, no delay), each is easy to hit, and the dialog never moves sideways. Close it with **Close**.
+3. **A tablet with a keyboard.** The arrow keys, Space and P play the game; typing `plotris` on a plot grid cell opens it.
+4. **Screen reader (VoiceOver on a Mac or iPhone, NVDA on Windows).** Opening reads "Plotris, the game, dialog". The board is read once as "Game board, image", never square by square. Tying up a line says, for example, "Tied up 1 plot line. 100 words."; P says "Paused."; the end says "The plot got away from you. … words."; moving and turning say nothing. The heading still reads "Plotris plot grid, heading level 2".
+5. **Leaving the window.** Start a game, then switch to another app or tab: back in the game it is paused, and the promise chip has not counted the time away.
+6. **Private window.** In a private window, finish a game: it plays and ends normally; the best may not be kept after the window closes.
+
 ## Appendix: details written from memory (developer detail)
 
 The Google and Microsoft documentation could not be reached while Inkcomplete's storage code was written, so the details below were written from memory. Each one is exercised by the checks above. If a check fails, start here. The full tables are in the task reports for each step.
