@@ -173,3 +173,23 @@ describe('opening a book from OneDrive', () => {
     expect(await screen.findByRole('heading', { name: 'Books in OneDrive' })).toBeVisible();
   });
 });
+
+describe('what the cards say about the sign-in ending (always, not only after a failure)', () => {
+  const ONEDRIVE =
+    'A sign-in to OneDrive from a web app does not last. Microsoft ends it after a while (usually about an hour). Inkcomplete does not store it, so it also ends when the page is reloaded or closed, and each tab or window signs in for itself. When it ends, Inkcomplete keeps your work on this device and asks you to sign in again; nothing is lost.';
+  const GOOGLE =
+    'A sign-in to Google Drive from a web app does not last. Google ends it after a while (usually about an hour). Inkcomplete does not store it, so it also ends when the page is reloaded or closed, and each tab or window signs in for itself. When it ends, Inkcomplete keeps your work on this device and asks you to sign in again; nothing is lost.';
+
+  it.each([
+    ['the book’s storage screen', () => `#/p/${pid}/storage`],
+    ['"Open a book from storage"', () => '#/storage'],
+  ])('%s: OneDrive and Google Drive each carry the note; a folder and S3 have no sign-in and no note', async (_name, hash) => {
+    openApp(hash());
+    const onedrive = await screen.findByRole('region', { name: 'OneDrive' });
+    expect(within(onedrive).getByRole('note')).toHaveTextContent(ONEDRIVE);
+    expect(within(card('Google Drive')).getByRole('note')).toHaveTextContent(GOOGLE);
+    expect(within(card('A folder on this computer')).queryByRole('note')).toBeNull();
+    expect(within(card('S3-compatible storage')).queryByRole('note')).toBeNull();
+    expect(screen.queryByText(/weakness|flaw/i)).toBeNull();
+  });
+});

@@ -148,6 +148,7 @@ test('a note on a Make a Scene card shows on the card, after a reload; at 390 px
   const card = page.locator('.cork-card', { hasText: 'Night ferry' });
   // The card's buttons stay on one line at 1280 px (ruling 2).
   await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(card.locator('.cork-card-actions > button').first()).toBeVisible();
   const tops = await card.locator('.cork-card-actions > button').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
   expect(new Set(tops).size).toBe(1);
   await card.getByRole('button', { name: 'Add a note' }).click();

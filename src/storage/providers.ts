@@ -28,7 +28,16 @@ export interface StorageOption {
   name: string;
   /** One sentence under the name. */
   note: string;
+  /**
+   * For a storage the writer signs in to: what happens to that sign-in and who ends it, shown on
+   * the storage's card at all times, so that being asked to sign in again is no surprise.
+   */
+  signInNote?: string;
 }
+
+/** `company` ends the sign-in to `name`; the app holds it in the page's memory only (googleAuth.ts, microsoftAuth.ts). */
+const signInNote = (name: string, company: string) =>
+  `A sign-in to ${name} from a web app does not last. ${company} ends it after a while (usually about an hour). Inkcomplete does not store it, so it also ends when the page is reloaded or closed, and each tab or window signs in for itself. When it ends, Inkcomplete keeps your work on this device and asks you to sign in again; nothing is lost.`;
 
 /** The places a book can be kept besides this device. A new provider is one more entry. */
 export const STORAGE_OPTIONS: StorageOption[] = [
@@ -36,11 +45,13 @@ export const STORAGE_OPTIONS: StorageOption[] = [
     id: 'gdrive',
     name: 'Google Drive',
     note: 'Inkcomplete can only see the files it creates in your Drive, not your other files.',
+    signInNote: signInNote('Google Drive', 'Google'),
   },
   {
     id: 'onedrive',
     name: 'OneDrive',
     note: 'Inkcomplete can only see its own folder in your OneDrive (Apps / Inkcomplete), not your other files.',
+    signInNote: signInNote('OneDrive', 'Microsoft'),
   },
   { id: 'local', name: 'A folder on this computer', note: 'Chrome and Edge on a computer only.' },
   {
@@ -422,6 +433,17 @@ export const S3_AUTH_TEXT = {
   /** The line on the storage card. */
   again: { locked: 'Unlock your storage keys to keep saving there.', none: 'Enter your storage keys again to keep saving there.' },
 } as const;
+
+/**
+ * The top bar's warning when a book's storage has no sign-in in this tab (it ended, the page was
+ * reloaded, or this tab never signed in); null for a
+ * storage with no sign-in (a folder, S3). It names the storage and says the work is safe; the
+ * button beside it says what to do.
+ */
+export function signedOutText(provider: ProviderId): string | null {
+  if (provider !== 'gdrive' && provider !== 'onedrive') return null;
+  return `Not signed in to ${storageName(provider)}. Your work is saved on this device.`;
+}
 
 /** Said under a refusal from Microsoft, with the "Sign in to OneDrive again" button. */
 export const ONEDRIVE_SIGN_IN_AGAIN_TEXT =

@@ -36,7 +36,9 @@ test('the header: four tools, then the save status and Settings; one row on a de
   await expect(header.getByRole('button', { name: 'Export (save a copy)' })).toHaveCount(0);
   await expect(header.getByLabel('Import a manuscript')).toHaveCount(0);
   await expect(header.getByRole('link', { name: 'Storage', exact: true })).toHaveCount(0);
-  await expect(header.locator('.topbar-actions > *')).toHaveText(['Saved on this device', 'Settings']);
+  // (The place the "Not signed in" warning is read out from is always there, and empty until then.)
+  await expect(header.locator('.topbar-actions > :not(:empty)')).toHaveText(['Saved on this device', 'Settings']);
+  await expect(header.locator('.topbar-actions > :empty')).toHaveAttribute('aria-live', 'polite');
   expect(await spread(page)).toBeLessThan(8); // one row
 
   // The tools are reached with the keyboard, in order, and keep their routes.
