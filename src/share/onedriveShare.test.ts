@@ -96,7 +96,10 @@ const caught = async (p: Promise<unknown>): Promise<ShareError> => {
 };
 const child = (graph: FakeGraph, parentId: string, name: string): FakeGraphItem | undefined => graph.children(parentId).find((i) => i.name === name);
 const copiesFolder = (graph: FakeGraph, name = 'Shared copies') => child(graph, graph.approotId(), name);
-const copies = (graph: FakeGraph, name = 'Shared copies') => graph.children(copiesFolder(graph, name)!.id);
+/** The folder of one record's copy: named by the record's id, in the copies folder. */
+const recordFolder = (graph: FakeGraph, id = SHARE, name = 'Shared copies') => child(graph, copiesFolder(graph, name)!.id, id);
+/** Every copy: each is in the folder of its record. */
+const copies = (graph: FakeGraph, name = 'Shared copies') => graph.children(copiesFolder(graph, name)!.id).flatMap((f) => graph.children(f.id));
 const urlOf = (input: RequestInfo | URL) => (input instanceof Request ? input.url : String(input));
 const methodOf = (input: RequestInfo | URL, init?: RequestInit) => init?.method ?? (input instanceof Request ? input.method : 'GET');
 
@@ -161,7 +164,9 @@ describe('create, when Microsoft will not make a link with the access the app ha
       'GET /me/drive/special/approot',
       `GET /me/drive/items/${root}:/Shared copies?$select=id,folder`,
       `POST /me/drive/items/${root}/children`,
-      `PUT /me/drive/items/${folder}:/${NAME}.docx:/content?@microsoft.graph.conflictBehavior=rename`,
+      `GET /me/drive/items/${folder}:/${SHARE}?$select=id,folder`,
+      `POST /me/drive/items/${folder}/children`,
+      `PUT /me/drive/items/${recordFolder(s.graph)!.id}:/${NAME}.docx:/content?@microsoft.graph.conflictBehavior=rename`,
       `POST /me/drive/items/${copy!.id}/createLink`,
     ]);
   });
@@ -192,6 +197,26 @@ describe('create, when Microsoft will not make a link with the access the app ha
     expect(made.permissionId).toBeNull();
     expect(s.sent().filter((r) => r.includes('/createLink'))).toHaveLength(1);
     expect(s.auth.invalidations).toBe(0);
+  });
+
+  it('a 403 with a code the app does not know is the same refusal: the copy is private either way, so it is handed over (T6 review M4)', async () => {
+    const s = linking(
+      answerInstead(
+        (m, url) => m === 'POST' && url.endsWith('/createLink'),
+        async () => Response.json({ error: { code: 'somethingNew', message: 'x' } }, { status: 403 }),
+      ),
+    );
+    const made = await s.target.create(input(), () => {});
+    expect(made.link).toBeNull();
+    expect('openUrl' in made && made.openUrl).toBe(`https://onedrive.live.com/?id=${made.remoteId}`);
+    expect(s.graph.linksOf(made.remoteId)).toEqual([]);
+  });
+
+  it('when the copy could not be recorded, or sharing was cancelled, the folder made for it goes with it', async () => {
+    const s = setup();
+    await expect(s.target.create(input({ uploaded: () => Promise.reject(new Error('not saved')) }), () => {})).rejects.toThrow('not saved');
+    expect(copies(s.graph)).toEqual([]);
+    expect(recordFolder(s.graph)).toBeUndefined();
   });
 
   it('an address of the copy that is not https on a Microsoft host is not passed on: OneDrive’s own front page is', async () => {
@@ -316,7 +341,10 @@ describe('create: the copies folder (F21)', () => {
     await s.target.create(input({ shareId: 'share0000002', name: 'Other' }), () => {});
     expect(s.graph.children(s.graph.approotId()).map((i) => i.name)).toEqual(['Shared copies']);
     expect(copies(s.graph).map((i) => i.name)).toEqual([`${NAME}.docx`, 'Other.docx']);
-    expect(s.sent().filter((r) => r.startsWith('POST') && r.endsWith('/children'))).toHaveLength(1);
+    // Each copy is in a folder of its own, named by its record's id.
+    expect(s.graph.children(copiesFolder(s.graph)!.id).map((i) => i.name)).toEqual([SHARE, 'share0000002']);
+    expect(copies(s.graph).map((i) => s.graph.items.get(i.parentId!)!.name)).toEqual([SHARE, 'share0000002']);
+    expect(s.sent().filter((r) => r.startsWith('POST') && r.endsWith(`${s.graph.approotId()}/children`))).toHaveLength(1);
   });
 
   it('a book called “Shared copies” is not the copies folder: the copies go to “Shared copies (2)”, and the book is untouched', async () => {
@@ -358,7 +386,7 @@ describe('create: the copies folder (F21)', () => {
   it('a second copy of the same name does not replace the first', async () => {
     const s = setup();
     const a = await s.target.create(input(), () => {});
-    const b = await s.target.create(input({ shareId: 'share0000002', docx: WORD_2 }), () => {});
+    const b = await s.target.create(input({ docx: WORD_2 }), () => {});
     expect(b.remoteId).not.toBe(a.remoteId);
     expect(s.graph.bytesOf(a.remoteId)).toEqual(WORD);
     expect(s.graph.bytesOf(b.remoteId)).toEqual(WORD_2);
@@ -382,7 +410,7 @@ describe('create: upload', () => {
     const parts = s.graph.requests.filter((r) => r.url.includes('/__upload/'));
     expect(parts.map((r) => r.contentRange)).toEqual([`bytes 0-${CHUNK - 1}/${big.length}`, `bytes ${CHUNK}-${2 * CHUNK - 1}/${big.length}`, `bytes ${2 * CHUNK}-${big.length - 1}/${big.length}`]);
     for (const r of parts) expect(r.authorization).toBeNull();
-    const folder = copiesFolder(s.graph)!.id;
+    const folder = recordFolder(s.graph)!.id;
     expect(s.sent()).toContain(`POST /me/drive/items/${folder}:/${NAME}.docx:/createUploadSession`);
     expect(s.sent().some((r) => r.startsWith('PUT') && r.includes('/content'))).toBe(false);
     expect(made.link).not.toBeNull();
@@ -576,19 +604,52 @@ describe('the ownership check (F8): nothing remote is changed unless the item is
     });
   }
 
-  it('what it asks, exactly: the app folder, the item, its folder, and whether that folder is a book', async () => {
+  for (const [name, act] of actions) {
+    it(`${name}: a record cannot reach another record’s copy (T6 review I1)`, async () => {
+      const s = linking();
+      const a = await shared(s);
+      const before = changes(s).length;
+      // Record B, by sync or from an imported backup, names record A's item.
+      const b = recordOf(a.made, { id: 'share0000002', title: 'The whole book' });
+      const error = await caught(act(s.target, b));
+      expect(error.code).toBe('gone');
+      expect(changes(s)).toHaveLength(before);
+      expect(s.graph.bytesOf(a.made.remoteId)).toEqual(WORD);
+      expect(s.graph.linksOf(a.made.remoteId)).toEqual([a.made.link]);
+    });
+
+    it(`${name}: a Word file straight in the copies folder, or in a folder of the record’s name outside it, is not this record’s copy`, async () => {
+      const s = linking();
+      await shared(s);
+      const flat = s.graph.addItem('Flat.docx', copiesFolder(s.graph)!.id, 'Flat.');
+      const outside = s.graph.addItem('Out.docx', s.graph.addItem(SHARE, s.graph.approotId()).id, 'Out.');
+      const deeper = s.graph.addItem('Deep.docx', s.graph.addItem(SHARE, recordFolder(s.graph)!.id).id, 'Deep.');
+      const before = changes(s).length;
+      for (const item of [flat, outside, deeper]) {
+        expect((await caught(act(s.target, recordOf({ remoteId: item.id, permissionId: null, link: null })))).code).toBe('gone');
+        expect(s.graph.textOf(item.id)).toBe(item === flat ? 'Flat.' : item === outside ? 'Out.' : 'Deep.');
+      }
+      expect(changes(s)).toHaveLength(before);
+    });
+  }
+
+  it('what it asks, exactly: the app folder, the item, its record’s folder, the copies folder, and whether that is a book; then the emptied folder goes too', async () => {
     const s = setup();
     const { record } = await handedOver(s);
     const from = s.graph.requests.length;
-    await s.target.deleteCopy(record);
     const root = s.graph.approotId();
     const folder = copiesFolder(s.graph)!.id;
+    const own = recordFolder(s.graph)!.id;
+    await s.target.deleteCopy(record);
     expect(s.sent().slice(from)).toEqual([
       'GET /me/drive/special/approot',
       `GET /me/drive/items/${record.remoteId}?$select=id,name,parentReference,webUrl,file`,
+      `GET /me/drive/items/${own}?$select=id,name,parentReference,folder`,
       `GET /me/drive/items/${folder}?$select=id,name,parentReference,folder`,
       `GET /me/drive/items/${folder}:/project.json?$select=id`,
       `DELETE /me/drive/items/${record.remoteId}`,
+      `GET /me/drive/items/${own}?$select=id,folder`,
+      `DELETE /me/drive/items/${own}`,
     ]);
     expect(root).not.toBe(folder);
   });
@@ -652,7 +713,7 @@ describe('stop', () => {
     await s.target.stop(record);
     expect(s.graph.linksOf(made.remoteId)).toEqual([]);
     expect(s.graph.items.has(made.remoteId)).toBe(true);
-    expect(s.sent().slice(from + 4)).toEqual([
+    expect(s.sent().slice(from + 5)).toEqual([
       `GET /me/drive/items/${made.remoteId}/permissions`,
       `DELETE /me/drive/items/${made.remoteId}/permissions/${made.permissionId}`,
       `GET /me/drive/items/${made.remoteId}/permissions`,
@@ -686,6 +747,67 @@ describe('stop', () => {
     await s.target.stop(record);
     expect(s.graph.linksOf(made.remoteId)).toEqual([inherited.webUrl]);
     expect(s.sent().some((r) => r.startsWith('DELETE') && r.endsWith(inherited.id))).toBe(false);
+  });
+
+  it('a link of the copy’s own that is listed with an empty inheritedFrom, or with no scope, is a working link: removed before stop is done (T6 review I2)', async () => {
+    const s = linking();
+    const { made, record } = await shared(s);
+    const empty = s.graph.addLink(made.remoteId, { emptyInheritedFrom: true });
+    const bare = s.graph.addLink(made.remoteId, { scope: null });
+    const unknown = s.graph.addLink(made.remoteId, { scope: 'somethingNew' });
+    await s.target.stop(record);
+    expect(s.graph.linksOf(made.remoteId)).toEqual([]);
+    for (const link of [empty, bare, unknown]) expect(s.sent()).toContain(`DELETE /me/drive/items/${made.remoteId}/permissions/${link.id}`);
+  });
+
+  it('the only link is listed in such a shape: still not “stopped” until it is gone', async () => {
+    for (const options of [{ emptyInheritedFrom: true }, { scope: null }]) {
+      const s = setup();
+      const { made, record } = await handedOver(s);
+      s.graph.addLink(made.remoteId, options);
+      s.graph.deleteLeavesPermissions = true;
+      expect((await caught(s.target.stop(record))).message).toBe('The link could not be removed, so it still works. Try again.');
+      s.graph.deleteLeavesPermissions = false;
+      await s.target.stop(record);
+      expect(s.graph.linksOf(made.remoteId)).toEqual([]);
+    }
+  });
+
+  it('a link for the organisation or for named people is not a link anyone can open: left, and stop is done', async () => {
+    const s = linking();
+    const { made, record } = await shared(s);
+    const org = s.graph.addLink(made.remoteId, { scope: 'organization' });
+    const users = s.graph.addLink(made.remoteId, { scope: 'users' });
+    await s.target.stop(record);
+    expect(s.sent().filter((r) => r.startsWith('DELETE'))).toEqual([`DELETE /me/drive/items/${made.remoteId}/permissions/${made.permissionId}`]);
+    expect(org.id).not.toBe(users.id);
+  });
+
+  it('a delete that answers 204 and leaves the permission: not reported as stopped', async () => {
+    const s = linking();
+    const { made, record } = await shared(s);
+    s.graph.deleteLeavesPermissions = true;
+    const error = await caught(s.target.stop(record));
+    expect(error.code).toBe('refused');
+    expect(error.message).toBe('The link could not be removed, so it still works. Try again.');
+    expect(s.graph.linksOf(made.remoteId)).toEqual([made.link]);
+  });
+
+  it('the permission the record names must be gone, whatever its fields say', async () => {
+    const s = setup();
+    const { made, record } = await handedOver(s);
+    // Listed in a way that does not read as a link anyone can open.
+    const odd = s.graph.addLink(made.remoteId, { scope: 'organization' });
+    const named = { ...record, permissionId: odd.id, link: odd.webUrl, stoppedAt: null };
+    s.graph.deleteLeavesPermissions = true;
+    expect((await caught(s.target.stop(named))).message).toBe('The link could not be removed, so it still works. Try again.');
+    s.graph.deleteLeavesPermissions = false;
+    await s.target.stop(named);
+    expect(s.sent()).toContain(`DELETE /me/drive/items/${made.remoteId}/permissions/${odd.id}`);
+    // And deleteCopy refuses while it is listed.
+    const again = s.graph.addLink(made.remoteId, { scope: 'organization' });
+    expect((await caught(s.target.deleteCopy({ ...named, permissionId: again.id }))).message).toBe(ONEDRIVE_SHARE_TEXT.stillShared);
+    expect(s.graph.items.has(made.remoteId)).toBe(true);
   });
 
   it('a link on a later page of the answer is found and removed', async () => {
@@ -777,7 +899,7 @@ describe('deleteCopy', () => {
     await s.target.stop(record);
     await s.target.deleteCopy(record);
     expect(s.graph.items.has(made.remoteId)).toBe(false);
-    expect(s.sent().at(-1)).toBe(`DELETE /me/drive/items/${made.remoteId}`);
+    expect(s.sent()).toContain(`DELETE /me/drive/items/${made.remoteId}`);
     // Gone now: asked again, it is “cannot find”, not “deleted”.
     expect((await caught(s.target.deleteCopy(record))).code).toBe('gone');
   });
@@ -798,6 +920,38 @@ describe('deleteCopy', () => {
     s.graph.afterRequest('GET', ':/project.json', () => s.graph.failWith(403, 1, undefined, 'accessDenied'));
     expect((await caught(s.target.deleteCopy(record))).code).toBe('refused');
     expect(s.graph.items.has(made.remoteId)).toBe(true);
+  });
+
+  it('a copy with a link listed without a scope is not deleted (T6 review I2)', async () => {
+    const s = linking();
+    const { made, record } = await shared(s);
+    await s.target.stop(record);
+    s.graph.addLink(made.remoteId, { scope: null });
+    expect((await caught(s.target.deleteCopy(record))).message).toBe(ONEDRIVE_SHARE_TEXT.stillShared);
+    expect(s.graph.items.has(made.remoteId)).toBe(true);
+  });
+
+  it('the record’s folder goes with its copy when that leaves it empty; a folder that holds anything else is left', async () => {
+    const s = setup();
+    const a = await handedOver(s);
+    await s.target.deleteCopy(a.record);
+    expect(recordFolder(s.graph)).toBeUndefined();
+    expect(copiesFolder(s.graph)).toBeDefined();
+
+    const b = await handedOver(s);
+    const other = s.graph.addItem('Kept.docx', recordFolder(s.graph)!.id, 'Kept.');
+    await s.target.deleteCopy(b.record);
+    expect(s.graph.items.has(b.made.remoteId)).toBe(false);
+    expect(s.graph.items.has(other.id)).toBe(true);
+    expect(recordFolder(s.graph)).toBeDefined();
+  });
+
+  it('the copy is deleted even when its folder cannot be: that is said as done', async () => {
+    const s = setup();
+    const { made, record } = await handedOver(s);
+    s.graph.afterRequest('DELETE', `/items/${made.remoteId}`, () => s.graph.failWith(403, 1, undefined, 'accessDenied'));
+    await s.target.deleteCopy(record);
+    expect(s.graph.items.has(made.remoteId)).toBe(false);
   });
 
   it('isHandedOver: a OneDrive copy with no link and no permission of the app’s, stamped as not shared; nothing else', async () => {

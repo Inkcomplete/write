@@ -987,7 +987,8 @@ describe('As a OneDrive link, inside the permission the app has (T6; preflight F
   }
   const copiesIn = (graph: FakeGraph) => {
     const folder = graph.children(graph.approotId()).find((i) => i.name === 'Shared copies');
-    return folder ? graph.children(folder.id) : [];
+    // Each copy is in a folder of its own, named by its record's id.
+    return folder ? graph.children(folder.id).flatMap((own) => graph.children(own.id)) : [];
   };
   async function openWithOneDrive(o: ReturnType<typeof onedrive>, props: Partial<Parameters<typeof ShareDialog>[0]> = {}) {
     const opened = await openAlone({ targets: [o.target], ...props });

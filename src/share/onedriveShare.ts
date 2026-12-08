@@ -17,13 +17,19 @@
 // - The app folder is looked up and then addressed by its id, never written under its special
 //   path, and the copies folder is made explicitly (F21). It is the first of "Shared copies",
 //   "Shared copies (2)", … that is not a book (holds no project.json).
+// - Each copy is in a folder of its own, named by its record's id:
+//   Shared copies/<record id>/<name>.docx. That folder is the mark that ties a copy to its record.
 // - A share record is input, not truth (F8). Before `update`, `stop` and `deleteCopy` the item is
-//   read and must be a Word file directly in the copies folder of the app folder; otherwise
-//   nothing is changed. Every id is checked against the pattern and encoded before it goes into
-//   an address. A link is passed on only as https on a OneDrive host.
-// - `stop` resolves only when Microsoft has answered that the copy has no link of its own that
-//   anyone can open. A copy the signed-in account cannot see is "cannot find", never "stopped" or
-//   "deleted". A link that comes from a shared folder cannot be removed on the copy (F22).
+//   read and must be a Word file directly in the folder named exactly as this record's id, which
+//   is directly in the copies folder of the app folder; otherwise nothing is changed. So a record
+//   that arrives by sync or from a backup cannot reach another record's copy, or a book's file.
+//   Every id is checked against the pattern and encoded before it goes into an address. A link is
+//   passed on only as https on a OneDrive host.
+// - `stop` fails towards "not stopped". A permission with a link counts as a link that works
+//   unless Microsoft clearly says it comes from a parent folder (which cannot be removed on the
+//   copy, F22) or names a scope known to be narrower (the organisation, named people). `stop`
+//   resolves only when Microsoft lists no such link and no longer lists the permission the record
+//   names. A copy the signed-in account cannot see is "cannot find", never "stopped" or "deleted".
 // - Stop first, then delete (F20): `deleteCopy` refuses a copy whose link works. The one
 //   exception is a copy that was handed over: the app made no link for it and cannot be relied on
 //   to see one the writer made in OneDrive; deleting the copy ends any such link.
@@ -107,11 +113,28 @@ interface DriveItem {
   webUrl: string | null;
 }
 
-interface AnyoneLink {
+/** A copy and the folder of its record that it is in. */
+interface Copy extends DriveItem {
+  folderId: string;
+}
+
+/** A permission of a copy that has a link, as Microsoft lists it. */
+interface LinkPermission {
   id: string;
   /** https on a OneDrive host, or null. */
   link: string | null;
+  /**
+   * Whether it must be taken as a link of the copy's own that anyone can open. Only two things
+   * make it not so: Microsoft says which parent it comes from, or names a narrower scope.
+   */
+  open: boolean;
 }
+
+/** Scopes of a link that not everyone who has it can open. Any other scope, or none, is taken as open. */
+const NARROWER_SCOPES = ['organization', 'users', 'existingAccess'];
+/** `error.code` of a 403 to the link request that means an organisation forbids such links. Any other is the app's own access. */
+const ORGANISATION_CODES = ['invalidRequest', 'notAllowed'];
+const nonEmpty = (v: unknown): boolean => typeof v === 'string' && v !== '';
 
 const isMapping = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const gone = () => new ShareError('gone', ONEDRIVE_SHARE_TEXT.gone);
@@ -226,6 +249,28 @@ export function onedriveShareTarget(auth: OneDriveShareAuth, options: OneDriveSh
     throw new ShareError('refused', ONEDRIVE_SHARE_TEXT.refused(409, 'nameAlreadyExists'));
   }
 
+  /** The folder of one record's copy, in the copies folder: named by the record's id, found or made. */
+  async function ensureRecordFolder(shareId: string): Promise<string> {
+    const copiesId = await ensureCopiesFolder();
+    const at = `${itemUrl(copiesId)}:/${encodeURIComponent(shareId)}?$select=id,folder`;
+    let found = await send({ method: 'GET', url: at, allow: [404] });
+    if (found.status === 404) {
+      const made = await send({
+        method: 'POST',
+        url: `${itemUrl(copiesId)}/children`,
+        headers: { 'Content-Type': JSON_TYPE },
+        body: JSON.stringify({ name: shareId, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' }),
+        allow: [409],
+      });
+      if (made.status !== 409) return idFrom(await jsonOf(made));
+      found = await send({ method: 'GET', url: at, allow: [404] });
+      if (found.status === 404) throw new ShareError('offline', ONEDRIVE_SHARE_TEXT.unreadable);
+    }
+    const item = await jsonOf(found);
+    if (!isMapping(item.folder)) throw new ShareError('refused', ONEDRIVE_SHARE_TEXT.refused(409, 'nameAlreadyExists'));
+    return idFrom(item);
+  }
+
   /** F18: nothing is sent for a copy larger than OneDrive takes. */
   function checkSize(docx: Uint8Array): void {
     if (docx.byteLength > MAX_BYTES) throw new ShareError('too-large', ONEDRIVE_SHARE_TEXT.tooLarge);
@@ -277,21 +322,23 @@ export function onedriveShareTarget(auth: OneDriveShareAuth, options: OneDriveSh
     throw new ShareError('offline', ONEDRIVE_SHARE_TEXT.unreadable);
   }
 
-  /** Uploads the Word file as a new file in the copies folder; a taken name gets a number, never replaced. It has no link: it is private. */
-  async function upload(name: string, docx: Uint8Array): Promise<DriveItem> {
-    const folder = await ensureCopiesFolder();
+  /** Uploads the Word file as a new file in its record's folder; a taken name gets a number, never replaced. It has no link: it is private. */
+  async function upload(shareId: string, name: string, docx: Uint8Array): Promise<Copy> {
+    const folder = await ensureRecordFolder(shareId);
     const at = `${itemUrl(folder)}:/${encodeURIComponent(safeName(name))}:`;
     const body = await sendBytes(docx, `${at}/content?${CONFLICT}=rename`, { url: `${at}/createUploadSession`, behaviour: 'rename' });
     if (body === null) throw new ShareError('offline', ONEDRIVE_SHARE_TEXT.unreadable);
-    return itemFrom(body);
+    return { ...itemFrom(body), folderId: folder };
   }
 
   /**
-   * The copy's own links that anyone can open, as Microsoft lists them now. One that comes from
-   * the folder (`inheritedFrom`) is not the copy's own and cannot be removed here (F22).
+   * Every permission of the copy that has a link, as Microsoft lists them now. What is not known
+   * is taken as a link that works: only a permission Microsoft says comes from a parent (an
+   * `inheritedFrom` that names it; an empty one does not) or whose scope is a narrower one is not
+   * `open`. One that comes from a parent cannot be removed on the copy (F22).
    */
-  async function anyoneLinksOf(itemId: string): Promise<AnyoneLink[]> {
-    const found: AnyoneLink[] = [];
+  async function linkPermissionsOf(itemId: string): Promise<LinkPermission[]> {
+    const found: LinkPermission[] = [];
     let next: string | null = `${itemUrl(itemId)}/permissions`;
     for (let pages = 0; next !== null; pages++) {
       // A next page is asked of Graph only (http.ts refuses any other host), and not for ever.
@@ -299,9 +346,12 @@ export function onedriveShareTarget(auth: OneDriveShareAuth, options: OneDriveSh
       const response = await send({ method: 'GET', url: next, allow: [404] });
       if (response.status === 404) throw gone();
       const page = await jsonOf(response);
-      for (const p of Array.isArray(page.value) ? page.value : []) {
-        if (!isMapping(p) || !isMapping(p.link) || p.link.scope !== 'anonymous' || p.inheritedFrom != null) continue;
-        found.push({ id: typeof p.id === 'string' ? p.id : '', link: linkOf('onedrive', p.link.webUrl) });
+      if (!Array.isArray(page.value)) throw new ShareError('offline', ONEDRIVE_SHARE_TEXT.unreadable);
+      for (const p of page.value) {
+        if (!isMapping(p) || !isMapping(p.link)) continue;
+        const inherited = isMapping(p.inheritedFrom) && (nonEmpty(p.inheritedFrom.id) || nonEmpty(p.inheritedFrom.driveId));
+        const narrower = typeof p.link.scope === 'string' && NARROWER_SCOPES.includes(p.link.scope);
+        found.push({ id: typeof p.id === 'string' ? p.id : '', link: linkOf('onedrive', p.link.webUrl), open: !inherited && !narrower });
       }
       const more: unknown = page['@odata.nextLink'];
       next = typeof more === 'string' && more !== '' ? more : null;
@@ -309,11 +359,15 @@ export function onedriveShareTarget(auth: OneDriveShareAuth, options: OneDriveSh
     return found;
   }
 
+  /** Whether the copy must be taken as shared: a link that may be open, or the permission the record names, is listed. */
+  const stillLinked = (held: LinkPermission[], recorded: string | null): boolean => held.some((p) => p.open || (recorded !== null && p.id === recorded));
+
   /**
    * Asks Microsoft, once, for a view link that anyone who has it can open. Resolves with the link,
-   * or with null when Microsoft refuses it to the access the app has (F1.3: 401, or 403 with the
-   * code accessDenied or none): no more is asked for. Any other 403 is an organisation that
-   * forbids such links. A failure carries what became of the copy (`left`).
+   * or with null when Microsoft refuses it to the access the app has (F1.3: 401, or 403): no more
+   * is asked for. Only a 403 with a code known to mean that an organisation forbids such links is
+   * said as that; with a code the app does not know the copy is handed over, since it is private
+   * either way. A failure carries what became of the copy (`left`).
    */
   async function makeLink(copy: DriveItem): Promise<{ permissionId: string; link: string } | null> {
     const left = (linkState: LeftCopy['linkState']): LeftCopy => ({ remoteId: copy.id, link: null, linkState });
@@ -336,7 +390,8 @@ export function onedriveShareTarget(auth: OneDriveShareAuth, options: OneDriveSh
       throw mapped;
     } catch (error) {
       if (error === mapped) throw error;
-      if (error instanceof ShareHttpError && (error.status === 401 || (error.status === 403 && (error.reason === '' || error.reason === 'accessDenied')))) return null;
+      // The access the app has does not reach this: handed over. Only a 403 with a code known to mean the organisation is said as that.
+      if (error instanceof ShareHttpError && (error.status === 401 || (error.status === 403 && !ORGANISATION_CODES.includes(error.reason)))) return null;
       mapped = error instanceof ShareHttpError && error.status === 403 ? new ShareError('not-allowed', ONEDRIVE_SHARE_TEXT.notAllowed) : failure(error);
     }
     if (!(mapped instanceof ShareError)) throw mapped;
@@ -346,9 +401,9 @@ export function onedriveShareTarget(auth: OneDriveShareAuth, options: OneDriveSh
       throw mapped;
     }
     // No answer (or OneDrive not answering): the link may have been made all the same. Ask; the link request is not sent again.
-    let now: AnyoneLink[];
+    let now: LinkPermission[];
     try {
-      now = await anyoneLinksOf(copy.id);
+      now = (await linkPermissionsOf(copy.id)).filter((p) => p.open);
     } catch {
       mapped.left = left('unknown');
       throw mapped;
@@ -361,21 +416,24 @@ export function onedriveShareTarget(auth: OneDriveShareAuth, options: OneDriveSh
     throw mapped;
   }
 
-  /** Removes every link of the copy's own that anyone can open, and returns only when Microsoft lists none. */
-  async function removeLinks(itemId: string): Promise<void> {
+  /**
+   * Removes every link of the copy's own that may be open to anyone, and the permission the record
+   * names, and returns only when Microsoft lists neither.
+   */
+  async function removeLinks(itemId: string, recorded: string | null): Promise<void> {
     const stopFailed = () => new ShareError('refused', ONEDRIVE_SHARE_TEXT.stopFailed);
     /** Offline and a lapsed sign-in are said as they are; any other failure is "could not be removed". */
     const asStopFailure = (error: unknown): unknown => (error instanceof ShareError && error.code === 'refused' ? stopFailed() : error);
-    let held: AnyoneLink[];
+    let held: LinkPermission[];
     try {
-      held = await anyoneLinksOf(itemId);
+      held = await linkPermissionsOf(itemId);
     } catch (error) {
       throw asStopFailure(error);
     }
-    if (held.length === 0) return;
+    if (!stillLinked(held, recorded)) return;
     let failed: unknown = null;
     for (const permission of held) {
-      if (!ID_RE.test(permission.id)) continue;
+      if (!(permission.open || permission.id === recorded) || !ID_RE.test(permission.id)) continue;
       try {
         await send({ method: 'DELETE', url: `${itemUrl(itemId)}/permissions/${inUrl(permission.id)}`, allow: [404] });
       } catch (error) {
@@ -383,31 +441,46 @@ export function onedriveShareTarget(auth: OneDriveShareAuth, options: OneDriveSh
         failed = error;
       }
     }
-    let after: AnyoneLink[];
+    let after: LinkPermission[];
     try {
-      after = await anyoneLinksOf(itemId);
+      after = await linkPermissionsOf(itemId);
     } catch (error) {
       throw asStopFailure(failed ?? error);
     }
-    if (after.length > 0) throw failed === null ? stopFailed() : asStopFailure(failed);
+    if (stillLinked(after, recorded)) throw failed === null ? stopFailed() : asStopFailure(failed);
   }
 
-  /** For a copy that has no link: to the recycle bin if possible. A failure leaves a private copy behind, nothing more. */
-  async function deleteQuietly(itemId: string): Promise<void> {
+  /** A record's folder, when its copy is gone and Microsoft says it holds nothing: removed. Never one that holds anything; a failure leaves an empty folder. */
+  async function removeFolderIfEmpty(folderId: string): Promise<void> {
     try {
-      await send({ method: 'DELETE', url: itemUrl(itemId), allow: [404] });
+      const response = await send({ method: 'GET', url: `${itemUrl(folderId)}?$select=id,folder`, allow: [404] });
+      if (response.status === 404) return;
+      const folder = await jsonOf(response);
+      if (!isMapping(folder.folder) || folder.folder.childCount !== 0) return;
+      await send({ method: 'DELETE', url: itemUrl(folderId), allow: [404] });
     } catch {
       // Left where it is.
     }
   }
 
+  /** For a copy that has no link: to the recycle bin if possible, and its folder with it. A failure leaves a private copy behind, nothing more. */
+  async function deleteQuietly(copy: Copy): Promise<void> {
+    try {
+      await send({ method: 'DELETE', url: itemUrl(copy.id), allow: [404] });
+    } catch {
+      return; // Left where it is.
+    }
+    await removeFolderIfEmpty(copy.folderId);
+  }
+
   /**
-   * F8: the record's item, read, and only if it is a copy: a Word file directly in a folder named
-   * as the copies folder is, which is directly in the app folder and is not a book. Anything else
-   * (another place, an id that is not one, an item this account cannot see, a book's file) is
-   * "cannot find", and the caller changes nothing.
+   * F8: the record's item, read, and only if it is this record's copy: a Word file directly in a
+   * folder named exactly as the record's id, which is directly in a folder named as the copies
+   * folder is, which is directly in the app folder and is not a book. Anything else (another
+   * record's copy, another place, an id that is not one, an item this account cannot see, a
+   * book's file) is "cannot find", and the caller changes nothing.
    */
-  async function owned(r: ShareRecord): Promise<DriveItem> {
+  async function owned(r: ShareRecord): Promise<Copy> {
     if (r.where !== 'onedrive' || typeof r.remoteId !== 'string' || !ID_RE.test(r.remoteId) || !isAppId(r.id)) throw gone();
     const root = await appFolder();
     const read = async (id: string, select: string): Promise<Record<string, unknown>> => {
@@ -416,13 +489,19 @@ export function onedriveShareTarget(auth: OneDriveShareAuth, options: OneDriveSh
       return jsonOf(response);
     };
     const item = await read(r.remoteId, 'id,name,parentReference,webUrl,file');
-    const folderId = parentOf(item);
-    if (item.id !== r.remoteId || !isMapping(item.file) || typeof item.name !== 'string' || !/\.docx$/i.test(item.name) || folderId === null) throw gone();
-    const folder = await read(folderId, 'id,name,parentReference,folder');
-    if (folder.id !== folderId || !isMapping(folder.folder) || typeof folder.name !== 'string' || !isCopiesFolderName(folder.name) || parentOf(folder) !== root) throw gone();
-    if (await isBook(folderId)) throw gone();
-    return { id: r.remoteId, webUrl: linkOf('onedrive', item.webUrl) };
+    const ownId = parentOf(item);
+    if (item.id !== r.remoteId || !isMapping(item.file) || typeof item.name !== 'string' || !/\.docx$/i.test(item.name) || ownId === null) throw gone();
+    const own = await read(ownId, 'id,name,parentReference,folder');
+    const copiesId = parentOf(own);
+    if (own.id !== ownId || !isMapping(own.folder) || own.name !== r.id || copiesId === null) throw gone();
+    const folder = await read(copiesId, 'id,name,parentReference,folder');
+    if (folder.id !== copiesId || !isMapping(folder.folder) || typeof folder.name !== 'string' || !isCopiesFolderName(folder.name) || parentOf(folder) !== root) throw gone();
+    if (await isBook(copiesId)) throw gone();
+    return { id: r.remoteId, webUrl: linkOf('onedrive', item.webUrl), folderId: ownId };
   }
+
+  /** The permission the record names, when it is one that can be asked about. */
+  const recordedPermission = (r: ShareRecord): string | null => (typeof r.permissionId === 'string' && ID_RE.test(r.permissionId) ? r.permissionId : null);
 
   return {
     where: 'onedrive',
@@ -444,16 +523,16 @@ export function onedriveShareTarget(auth: OneDriveShareAuth, options: OneDriveSh
       if (input.cancelled?.()) throw cancelled();
       checkSize(input.docx);
       step('upload');
-      const copy = await upload(input.name, input.docx);
+      const copy = await upload(input.shareId, input.name, input.docx);
       if (input.cancelled?.()) {
-        await deleteQuietly(copy.id);
+        await deleteQuietly(copy);
         throw cancelled();
       }
       // The caller records the copy before it can be public; a copy that cannot be recorded gets no link.
       try {
         await input.uploaded?.({ remoteId: copy.id, link: null });
       } catch (error) {
-        await deleteQuietly(copy.id);
+        await deleteQuietly(copy);
         throw error;
       }
       step('link');
@@ -469,19 +548,21 @@ export function onedriveShareTarget(auth: OneDriveShareAuth, options: OneDriveSh
       // The same item, so the same links: Microsoft is asked for none here.
       const body = await sendBytes(docx, `${itemUrl(file.id)}/content`, { url: `${itemUrl(file.id)}/createUploadSession`, behaviour: 'replace' });
       if (body === null) throw gone();
-      return { remoteId: file.id, permissionId: typeof r.permissionId === 'string' && ID_RE.test(r.permissionId) ? r.permissionId : null, link: linkOf('onedrive', r.link), linkChanged: false };
+      return { remoteId: file.id, permissionId: recordedPermission(r), link: linkOf('onedrive', r.link), linkChanged: false };
     },
 
     async stop(r) {
       const file = await owned(r);
-      await removeLinks(file.id);
+      await removeLinks(file.id, recordedPermission(r));
     },
 
     async deleteCopy(r) {
       const file = await owned(r);
-      if (!isHandedOver(r) && (await anyoneLinksOf(file.id)).length > 0) throw new ShareError('refused', ONEDRIVE_SHARE_TEXT.stillShared);
+      if (!isHandedOver(r) && stillLinked(await linkPermissionsOf(file.id), recordedPermission(r))) throw new ShareError('refused', ONEDRIVE_SHARE_TEXT.stillShared);
       const response = await send({ method: 'DELETE', url: itemUrl(file.id), allow: [404] });
       if (response.status === 404) throw gone();
+      // The copy is deleted; its folder goes with it when that left it empty.
+      await removeFolderIfEmpty(file.folderId);
     },
   };
 }
