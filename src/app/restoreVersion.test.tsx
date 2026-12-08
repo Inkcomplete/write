@@ -122,6 +122,58 @@ describe('restoring a version in the open book', () => {
     expect(await store.history.listVersions(pid, sceneId)).toHaveLength(1);
   });
 
+  // T2 review M2: a keystroke in the instant of the restore. Its save writes the editor's text over
+  // the restored one (nothing is lost: both are in History), so the answer is not `restored`.
+  it('answers `typed` and leaves the editor alone when the writer typed while the version was written', async () => {
+    const older = (await store.history.keep(pid, `manuscript/${sceneId}.md`, 'Older.', 'writing', 'x'))!;
+    openApp(bookHref(pid, sceneId));
+    const first = await findEditor();
+    const real = store.restoreVersion.bind(store);
+    vi.spyOn(store, 'restoreVersion').mockImplementation(async (...args) => {
+      const done = await real(...args);
+      typeAtEnd(first.editor, ' More.');
+      return done;
+    });
+    let result!: string;
+    await act(async () => {
+      result = await restoreVersion(pid, older.id);
+    });
+    expect(result).toBe('typed');
+    expect((await findEditor()).editor).toBe(first.editor);
+    await act(() => flushPendingSave());
+    expect(await body()).toBe('The tide rose. More.');
+    expect((await kept()).map((v) => v.body)).toEqual(expect.arrayContaining(['Older.', 'The tide rose.']));
+  });
+
+  it('reads the restored text before it checks for typing: a keystroke during that read leaves the editor alone too', async () => {
+    const older = (await store.history.keep(pid, `manuscript/${sceneId}.md`, 'Older.', 'writing', 'x'))!;
+    openApp(bookHref(pid, sceneId));
+    const first = await findEditor();
+    const realRestore = store.restoreVersion.bind(store);
+    const realRead = store.readScene.bind(store);
+    let written = false;
+    vi.spyOn(store, 'restoreVersion').mockImplementation(async (...args) => {
+      const done = await realRestore(...args);
+      written = true;
+      return done;
+    });
+    vi.spyOn(store, 'readScene').mockImplementation(async (...args) => {
+      const got = await realRead(...args);
+      // The last read of the scene after the write is the one for the editor.
+      if (written && args[1] === sceneId && got.body === 'Older.') typeAtEnd(first.editor, '!');
+      return got;
+    });
+    let result!: string;
+    await act(async () => {
+      result = await restoreVersion(pid, older.id);
+    });
+    expect(result).toBe('typed');
+    expect((await findEditor()).editor).toBe(first.editor);
+    await act(() => flushPendingSave());
+    expect(await body()).toContain('The tide rose.');
+    expect(first.editor.getText()).toBe(await body());
+  });
+
   it('changes nothing while the scene’s last changes could not be saved', async () => {
     const older = (await store.history.keep(pid, `manuscript/${sceneId}.md`, 'Older.', 'writing', 'x'))!;
     openApp(bookHref(pid, sceneId));
