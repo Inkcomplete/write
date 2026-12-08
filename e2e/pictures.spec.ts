@@ -2,6 +2,7 @@
 // stored without its location; the keys around a picture; a pasted web picture never fetched; and
 // (Task 9b) the whole journey below.
 import { expect, test as base, type Page } from '@playwright/test';
+import { APP_ORIGIN } from './helpers/app';
 import { strFromU8, unzipSync } from 'fflate';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -136,7 +137,7 @@ test('a picture pasted from a web page is never fetched and never becomes a pict
   await newBookWithScene(page, 'Paste');
   const elsewhere: string[] = [];
   page.on('request', (r) => {
-    if (!r.url().startsWith('http://localhost:4173/') && !r.url().startsWith('blob:') && !r.url().startsWith('data:')) elsewhere.push(r.url());
+    if (!r.url().startsWith(`${APP_ORIGIN}/`) && !r.url().startsWith('blob:') && !r.url().startsWith('data:')) elsewhere.push(r.url());
   });
   await page.getByLabel('Scene text').click();
   await page.evaluate(() => {

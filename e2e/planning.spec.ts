@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { APP_ORIGIN as ORIGIN } from './helpers/app';
 import type { Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { strFromU8, unzipSync } from 'fflate';
@@ -6,7 +7,6 @@ import { strFromU8, unzipSync } from 'fflate';
 // Step 4 end to end: the corkboard, the story bible and the plot grid together, and nothing in
 // them talks to any address but the app's own.
 
-const ORIGIN = 'http://localhost:4173';
 let requests: string[] = [];
 
 test.beforeEach(({ context }) => {

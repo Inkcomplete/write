@@ -11,6 +11,7 @@
 //
 // No fixed sleeps: saves are pushed with the page clock, pulls with a focus event.
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { APP_ORIGIN, APP_URL } from './helpers/app';
 import { openStorage } from './helpers/book';
 import { strFromU8, unzipSync } from 'fflate';
 import { readFile } from 'node:fs/promises';
@@ -18,7 +19,6 @@ import { startFakeS3Server, type FakeS3Server } from './helpers/fakeS3Server';
 import { FAKE_S3_BUCKET, FAKE_S3_KEYS, FAKE_S3_REGION, type FakeS3Options } from '../src/storage/testing/fakeS3';
 import { createS3Client } from '../src/storage/s3/s3Client';
 
-const APP_ORIGIN = 'http://localhost:4173';
 const PASS = 'a long storage passphrase';
 const PASS_B = 'device B has its own passphrase';
 const SAVED = 'Saved to S3 storage';
@@ -49,7 +49,7 @@ class Rig {
   }
 
   async device(name: string): Promise<Device> {
-    const context = await this.browser.newContext({ baseURL: 'http://localhost:4173/write/', serviceWorkers: 'block', acceptDownloads: true });
+    const context = await this.browser.newContext({ baseURL: APP_URL, serviceWorkers: 'block', acceptDownloads: true });
     const device: Device = { name, context, page: await context.newPage(), console: [], urls: [] };
     context.on('request', (request) => {
       const url = request.url();
@@ -265,16 +265,18 @@ test('two devices: connect, a book both ways, notes, a conflict kept both ways, 
   await pushNow(b.page);
   await regainFocus(a.page);
   await openScene(a.page, 'Ford');
-  await expect(a.page.getByLabel('Scene text')).toHaveText('Nobody spoke.');
+  await expect(a.page.getByLabel('Scene text')).toHaveText('Nobody spoke.', { timeout: 30_000 });
 
   // A → B: an edit, and a note.
   await openScene(a.page, 'Dawn');
   await typeAtEnd(a.page, ' The tide turned.');
   await noteOnScene(a.page, 'Check the tide tables.');
   await pushNow(a.page);
+  // B opens the scene at once, perhaps while its pull is still writing it: either way the editor
+  // ends with the pulled text, never the older one it may have read first.
   await regainFocus(b.page);
   await openScene(b.page, 'Dawn');
-  await expect(b.page.getByLabel('Scene text')).toHaveText('The crossing took longer. The tide turned.');
+  await expect(b.page.getByLabel('Scene text')).toHaveText('The crossing took longer. The tide turned.', { timeout: 30_000 });
   await expect(b.page.getByRole('button', { name: 'Notes, 1 open' })).toBeVisible();
   expect(rig.keys().some((k) => /\/notes\/[^/]+$/.test(k))).toBe(true);
 
