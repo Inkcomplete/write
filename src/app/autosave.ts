@@ -91,6 +91,8 @@ async function write(save: QueuedSave): Promise<void> {
       }
       journalDrop(save.projectId, save.meta.id, kind);
     }
+    // Written: no older save can hand its `keep` to this one any more (T2 review M8).
+    if (newest.get(key) === save) newest.delete(key);
     useSaveStatus.setState({ failed: false });
     savedListeners.forEach((fn) => fn(save.projectId, save.meta.id));
   } catch (e) {
