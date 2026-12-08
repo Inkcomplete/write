@@ -54,6 +54,26 @@ interface Search {
   query: Query;
   scope: FindScope;
 }
+
+/** The page's form as the writer left it, and the search last found, per book for the session (M8). */
+interface Kept {
+  from: string | null;
+  text: string;
+  replacement: string;
+  matchCase: boolean;
+  wholeWords: boolean;
+  notePages: boolean;
+  withBible: boolean;
+  lookHere: boolean;
+  searched: Search | null;
+}
+const keptSearches = new Map<string, Kept>();
+/** Test-only: forget the kept searches. */
+export function forgetFindSearches(): void {
+  keptSearches.clear();
+}
+
+const FIND_FAILED = 'Could not search the book. Try again.';
 const sameSearch = (a: Search, b: Search) =>
   a.query.text === b.query.text &&
   a.query.matchCase === b.query.matchCase &&
@@ -122,13 +142,16 @@ export default function FindReplace({ projectId, from }: { projectId: string; fr
   const fromKind: FoundKind | null = fromIndex ? (fromIndex.page === 'note' ? 'note-page' : 'scene') : from && bible.some((b) => b.id === from) ? 'entry' : null;
   const hereLabel = fromKind === 'entry' ? 'This entry' : fromKind === 'note-page' ? 'This note page' : 'This scene';
 
-  const [text, setText] = useState('');
-  const [replacement, setReplacement] = useState('');
-  const [matchCase, setMatchCase] = useState(false);
-  const [wholeWords, setWholeWords] = useState(false);
-  const [notePages, setNotePages] = useState(false);
-  const [withBible, setWithBible] = useState(false);
-  const [lookHere, setLookHere] = useState(false);
+  const [kept] = useState(() => keptSearches.get(projectId) ?? null);
+  const [text, setText] = useState(kept?.text ?? '');
+  const [replacement, setReplacement] = useState(kept?.replacement ?? '');
+  const [matchCase, setMatchCase] = useState(kept?.matchCase ?? false);
+  const [wholeWords, setWholeWords] = useState(kept?.wholeWords ?? false);
+  const [notePages, setNotePages] = useState(kept?.notePages ?? false);
+  const [withBible, setWithBible] = useState(kept?.withBible ?? false);
+  // `This scene` comes back only for the item the page was opened from last time.
+  const [lookHere, setLookHere] = useState(kept?.from === from ? (kept?.lookHere ?? false) : false);
+  const searched = useRef<Search | null>(kept?.from === from || !kept?.searched?.scope.scene ? (kept?.searched ?? null) : null);
   const [found, setFound] = useState<(Search & { result: FindResult }) | null>(null);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ lines: string[]; batchId: string | null } | null>(null);
@@ -144,6 +167,10 @@ export default function FindReplace({ projectId, from }: { projectId: string; fr
     requestAnimationFrame(() => findField.current?.focus());
   }, []);
 
+  useEffect(() => {
+    keptSearches.set(projectId, { from, text, replacement, matchCase, wholeWords, notePages, withBible, lookHere, searched: searched.current });
+  });
+
   const current: Search = {
     query: { text, matchCase, wholeWords },
     scope: lookHere && fromKind ? { scene: from!, notePages: false, bible: false } : { notePages, bible: withBible },
@@ -154,12 +181,24 @@ export default function FindReplace({ projectId, from }: { projectId: string; fr
   const runFind = async (search: Search) => {
     try {
       const result = await findInOpenBook(projectId, search.query, search.scope);
+      searched.current = search;
       setFound({ ...search, result });
     } catch (e) {
       console.error(e);
       setFound(null);
+      setSaid({ lines: [FIND_FAILED], batchId: null });
     }
   };
+
+  // Back on the page (after `Open`, say): the search last found is found again (M8).
+  useEffect(() => {
+    const again = searched.current;
+    if (!again || screenplay) return;
+    setBusy(true);
+    void runFind(again).then(() => setBusy(false));
+    // Once, on arriving.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const onFind = async (e: FormEvent) => {
     e.preventDefault();
@@ -235,10 +274,10 @@ export default function FindReplace({ projectId, from }: { projectId: string; fr
             <input type="checkbox" checked={wholeWords} onChange={(e) => setWholeWords(e.target.checked)} /> Whole words only
           </label>
           <label>
-            <input type="checkbox" checked={notePages} disabled={lookHere} onChange={(e) => setNotePages(e.target.checked)} /> Note pages too
+            <input type="checkbox" checked={notePages} disabled={lookHere && !!fromKind} onChange={(e) => setNotePages(e.target.checked)} /> Note pages too
           </label>
           <label>
-            <input type="checkbox" checked={withBible} disabled={lookHere} onChange={(e) => setWithBible(e.target.checked)} /> Sideworld (story bible) too
+            <input type="checkbox" checked={withBible} disabled={lookHere && !!fromKind} onChange={(e) => setWithBible(e.target.checked)} /> Sideworld (story bible) too
           </label>
         </div>
         {fromKind && (
@@ -285,7 +324,7 @@ export default function FindReplace({ projectId, from }: { projectId: string; fr
       {!result && !said && <p className="find-dry">{FIND_DRY_LINE}</p>}
 
       {result && (
-        <div className="find-results">
+        <div className="find-results" aria-busy={busy}>
           <p className="find-summary" role="status">
             {summaryOf(result)}
           </p>
@@ -337,6 +376,7 @@ export default function FindReplace({ projectId, from }: { projectId: string; fr
           text={confirmText}
           more={confirmMore.length > 0 ? confirmMore : undefined}
           confirmLabel="Replace all"
+          startOnCancel
           onConfirm={() => {
             setAsking(false);
             void replace(replaceAllOf({ ...result, scenes: settled }));

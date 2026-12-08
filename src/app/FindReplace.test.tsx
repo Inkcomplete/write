@@ -5,18 +5,27 @@ import userEvent from '@testing-library/user-event';
 import { addScene, findEditor, freshStore, openApp } from './testing';
 import { flushPendingSave } from './autosave';
 import { bookHref, findHref } from './router';
-import { replaceLines, undoLines } from './FindReplace';
+import { useProject } from './useProject';
+import { forgetFindSearches, replaceLines, undoLines } from './FindReplace';
 import { makeAnchor } from '../notes/anchor';
 import { serializeSceneFile } from '../project/sceneFile';
 import type { ProjectStore } from '../store/projectStore';
 
 const requestSync = vi.hoisted(() => vi.fn());
 vi.mock('../sync/syncScheduler', async (importOriginal) => ({ ...(await importOriginal<typeof import('../sync/syncScheduler')>()), requestSync }));
-const replaceSpy = vi.hoisted(() => ({ next: null as null | ((real: (...a: never[]) => unknown) => (...a: never[]) => unknown) }));
+const replaceSpy = vi.hoisted(() => ({
+  next: null as null | ((real: (...a: never[]) => unknown) => (...a: never[]) => unknown),
+  nextFind: null as null | ((real: (...a: never[]) => unknown) => (...a: never[]) => unknown),
+}));
 vi.mock('./replaceInBook', async (importOriginal) => {
   const real = await importOriginal<typeof import('./replaceInBook')>();
   return {
     ...real,
+    findInOpenBook: (...args: Parameters<typeof real.findInOpenBook>) => {
+      const wrap = replaceSpy.nextFind;
+      replaceSpy.nextFind = null;
+      return wrap ? (wrap(real.findInOpenBook as never) as typeof real.findInOpenBook)(...args) : real.findInOpenBook(...args);
+    },
     replaceInOpenBook: (...args: Parameters<typeof real.replaceInOpenBook>) => {
       const wrap = replaceSpy.next;
       replaceSpy.next = null;
@@ -49,6 +58,8 @@ beforeEach(async () => {
   await store.writeBibleEntry(pid, entry, 'A sailor named Mara.');
   requestSync.mockReset();
   replaceSpy.next = null;
+  replaceSpy.nextFind = null;
+  forgetFindSearches();
 });
 
 afterEach(async () => {
@@ -185,6 +196,71 @@ describe('the Find and replace page', () => {
     const stale = rowRenders.n;
     await user.type(region().getByRole('textbox', { name: 'Find' }), 'yz');
     expect(rowRenders.n).toBe(stale);
+  });
+
+  it('a find that fails says so (M3)', async () => {
+    const user = await openFind();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    replaceSpy.nextFind = () => async () => {
+      throw new Error('database out of reach');
+    };
+    await user.type(region().getByRole('textbox', { name: 'Find' }), 'mara');
+    await user.click(region().getByRole('button', { name: 'Find' }));
+    expect(await region().findByText('Could not search the book. Try again.')).toBeVisible();
+  });
+
+  it('keeps the search for the session: back on the page after Open, the list is there again (M8)', async () => {
+    const user = await openFind(high);
+    await user.click(region().getByRole('radio', { name: 'This scene' }));
+    await find(user, 'mara', 'Nell');
+    await user.click(region().getByRole('checkbox', { name: 'Match case' }));
+    cleanup();
+    await openFind(high);
+    await waitFor(() => expect(region().getByRole('textbox', { name: 'Find' })).toHaveValue('mara'));
+    expect(region().getByRole('textbox', { name: 'Replace with' })).toHaveValue('Nell');
+    expect(region().getByRole('checkbox', { name: 'Match case' })).toBeChecked();
+    expect(region().getByRole('radio', { name: 'This scene' })).toBeChecked();
+    // Found again with the settings of the last Find; the changed box asks for a new Find.
+    expect(await region().findByText('1 match in 1 scene.')).toBeVisible();
+    expect(region().getByText('Press Find again to replace with these settings.')).toBeVisible();
+    // Another book starts empty.
+    cleanup();
+    const other = (await store.createProject('Another', 'novel')).id;
+    openApp(findHref(other));
+    await screen.findByRole('region', { name: 'Find and replace' });
+    expect(region().getByRole('textbox', { name: 'Find' })).toHaveValue('');
+  });
+
+  it('Replace all? starts on Cancel (M10); the results say they are busy while a replace runs (M9)', async () => {
+    const user = await openFind();
+    await find(user, 'mara', 'Nell');
+    await user.click(region().getByRole('button', { name: 'Replace all…' }));
+    const ask = within(await screen.findByRole('dialog', { name: 'Replace all?' }));
+    await waitFor(() => expect(ask.getByRole('button', { name: 'Cancel' })).toHaveFocus());
+    let release!: () => void;
+    replaceSpy.next = (real) => async (...args: never[]) => {
+      await new Promise<void>((r) => (release = r));
+      return real(...args);
+    };
+    await user.click(ask.getByRole('button', { name: 'Replace all' }));
+    const results = () => document.querySelector('.find-results')!;
+    await waitFor(() => expect(results()).toHaveAttribute('aria-busy', 'true'));
+    release();
+    expect(await region().findByText('Replaced 3 matches in 2 scenes.')).toBeVisible();
+    await waitFor(() => expect(results()).toHaveAttribute('aria-busy', 'false'));
+  });
+
+  it('when the scene it was opened from leaves the book, the scope boxes are offered again (M12)', async () => {
+    const user = await openFind(high);
+    await user.click(region().getByRole('radio', { name: 'This scene' }));
+    expect(region().getByRole('checkbox', { name: 'Note pages too' })).toBeDisabled();
+    await act(async () => {
+      await store.trash(pid, high);
+      await useProject.getState().refresh();
+    });
+    await waitFor(() => expect(region().queryByRole('radio', { name: 'This scene' })).toBeNull());
+    expect(region().getByRole('checkbox', { name: 'Note pages too' })).toBeEnabled();
+    expect(region().getByRole('checkbox', { name: 'Sideworld (story bible) too' })).toBeEnabled();
   });
 
   it('says “with nothing” for an empty replacement, and Cancel changes nothing', async () => {

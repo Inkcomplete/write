@@ -11,6 +11,7 @@ export default function ConfirmModal({
   more,
   confirmLabel,
   danger = false,
+  startOnCancel = danger,
   onConfirm,
   onCancel,
 }: {
@@ -20,13 +21,15 @@ export default function ConfirmModal({
   more?: readonly string[];
   confirmLabel: string;
   danger?: boolean;
+  /** Start on Cancel without the red button (a large change that can still be undone, M10). Every `danger` one does. */
+  startOnCancel?: boolean;
   onConfirm(): void;
   onCancel(): void;
 }) {
   const titleId = useId();
   const textId = useId();
   return (
-    <Modal labelledBy={title ? titleId : textId} onClose={onCancel} initialFocus={danger ? '[data-cancel]' : '[data-confirm]'}>
+    <Modal labelledBy={title ? titleId : textId} onClose={onCancel} initialFocus={startOnCancel ? '[data-cancel]' : '[data-confirm]'}>
       {title && <h2 id={titleId}>{title}</h2>}
       <p id={textId}>{text}</p>
       {more?.map((s) => <p key={s}>{s}</p>)}
