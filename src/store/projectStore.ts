@@ -1959,7 +1959,7 @@ export class ProjectStore {
       }
       return;
     }
-    let trashedAt = '';
+    let trashedTo = '';
     try {
       await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes, pdb.tombstones], async () => {
         const stored = await pdb.pictureBytes.get([projectId, row.path]);
@@ -1987,7 +1987,7 @@ export class ProjectStore {
         if (row.remoteRev != null) await pdb.tombstones.put({ projectId, path: row.path, remoteRev: row.remoteRev, digest: row.digest });
         await pdb.pictures.delete([projectId, row.path]);
         await pdb.pictureBytes.delete([projectId, row.path]);
-        trashedAt = trash;
+        trashedTo = trash;
       });
     } catch (e) {
       // The entry goes back where it was (review M4). If even that fails, the caller is told both.
@@ -2009,7 +2009,7 @@ export class ProjectStore {
     }
     // What the list said of it goes with the entry: kept on this device, for the trash and a restore (F19).
     const entry = picturesOf({ pictures: removed.entries })[0];
-    await this.notePictureTrashed(projectId, trashedAt, { description: entry?.description ?? '', wasCover: removed.cover });
+    await this.notePictureTrashed(projectId, trashedTo, { description: entry?.description ?? '', wasCover: removed.cover });
   }
 
   /**
