@@ -212,6 +212,16 @@ export class MicrosoftAuth {
     this.expiry = 0;
   }
 
+  /**
+   * Forgets the sign-in held for this tab (access and refresh token), so the next interactive
+   * getToken opens the sign-in window with the account chooser, as a first sign-in does.
+   */
+  forget(): void {
+    this.accessToken = null;
+    this.expiry = 0;
+    this.refreshToken = null;
+  }
+
   private track(kind: 'interactive' | 'quiet', run: Promise<string>): Promise<string> {
     const promise = run.finally(() => {
       if (this.inFlight[kind] === promise) this.inFlight[kind] = null;

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { GraphError, OneDriveProvider } from './onedriveProvider';
 import { pictureBytes, providerContract } from './providerContract';
 import { picturePath, pictureTrashPath } from '../project/paths';
@@ -117,6 +117,22 @@ describe('OneDriveProvider', () => {
     const root = graph.approotId();
     expect(graph.requests.some((r) => r.method === 'POST' && new URL(r.url).pathname === `/v1.0/me/drive/items/${root}/children`)).toBe(true);
     expect(graph.items.get(project.id)!.parentId).toBe(root);
+  });
+
+  it('forgetSignIn() forgets the sign-in and the app folder, and is not connected until it connects again', async () => {
+    const graph = fakeGraph();
+    const auth = Object.assign(graph.auth(), { forget: vi.fn() });
+    const provider = new OneDriveProvider(auth, (i, init) => graph.fetch(i, init), { sleep: async () => {} });
+    await provider.connect();
+    await provider.listProjects();
+    provider.forgetSignIn();
+    expect(auth.forget).toHaveBeenCalledTimes(1);
+    expect(provider.isConnected()).toBe(false);
+    await provider.connect();
+    await provider.listProjects();
+    // Another account may have been chosen: its app folder is looked up afresh.
+    const special = graph.requests.filter((r) => new URL(r.url).pathname.endsWith('/special/approot'));
+    expect(special).toHaveLength(2);
   });
 
   it('a remembered app folder id that is gone is looked up again once', async () => {

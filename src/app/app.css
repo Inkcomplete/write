@@ -1045,6 +1045,9 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .dialog-form { display: flex; flex-direction: column; gap: 12px; }
 .dialog-form input { min-height: var(--control); }
 .dialog-or { text-align: center; font-size: var(--text-sm); }
+/* The foot of Settings: which copy of the app is running. */
+.settings-version { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; font-size: var(--text-sm); }
+.settings-version p { overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   .settings-page { padding: 20px 16px 40px; }
   .setting-options { flex-direction: column; align-self: stretch; }

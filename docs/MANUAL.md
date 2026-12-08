@@ -197,6 +197,8 @@ If your browser blocks the window, the screen says "Your browser blocked the Goo
 
 If you did not choose Accept, the screen says "OneDrive access was not allowed. Try again and choose Accept." A work or school account may need an administrator to approve Inkcomplete first; Microsoft then shows its own page saying so.
 
+If OneDrive or Microsoft refuses, the screen also offers **Sign in to OneDrive again**, which lets you choose the account again and tries once more. Section 30 says more.
+
 ### A folder on this computer
 
 This works in Chrome and Edge on a computer. Safari, Firefox and browsers on phones and tablets cannot save to a folder.
@@ -311,9 +313,11 @@ After its first visit, Inkcomplete works without an internet connection. Books k
 
 You can install it so it opens in its own window: in Chrome or Edge, use the install icon in the address bar; on an iPhone or iPad, use Share, then "Add to Home Screen".
 
+**Getting the newest version.** Inkcomplete looks for a newer version when you open it, and again when you come back to a tab or window that has been open a while (at most every half hour). When it finds one, the page reloads by itself, and nothing you typed is lost. To see which copy you are running, open **Settings**: at the foot it says, for example, "Inkcomplete, version of 8 December 2026 (c0689b2)". Choose **Check for a newer version** to look now. It says "This is the newest version.", or "A newer version is ready. The page reloads in a moment.", or, offline, "Could not check right now. Reload the page to get the newest version." If something works in a private window but not in your usual one, that tab is running an older copy: reload it.
+
 ## 17. Add your Claude API key
 
-Inkcomplete can use Claude, an AI made by Anthropic, to help as you write. It needs your own Claude API key. You get one at console.anthropic.com, where you also set how much you are willing to spend. Anthropic bills your key; Inkcomplete does not, and has no way to see it. Everything in sections 17 to 23 is optional. With no key, nothing is sent anywhere and the Assistant tab says "Add your Claude API key in Settings to switch the assistant on."
+Inkcomplete can use Claude, an AI made by Anthropic, to help as you write. It needs your own Claude API key. You get one from Anthropic: in Settings, under **Your Claude API key**, choose **Get your key at Anthropic**. It opens Anthropic's site in a new tab, where you sign in or create an account, make an API key, and set how much you are willing to spend. Anthropic bills your key; Inkcomplete does not, and has no way to see it. Everything in sections 17 to 23 is optional. With no key, nothing is sent anywhere and the Assistant tab says "Add your Claude API key in Settings to switch the assistant on."
 
 **Add a key.**
 
@@ -666,6 +670,7 @@ In a novel, a note page has **Aa**, **Insert picture** and the **History** tab, 
 | "OneDrive refused the request (accessDenied). Your copy on this device is safe. A work or school account may not allow apps to keep files in OneDrive; …" (the word in brackets is Microsoft's own name for the refusal) | Signing in again with the same account does not help. A work or school account may need your administrator to allow the app; or use a personal Microsoft account, or another storage. With a personal account, open onedrive.com once and check that your files load, then choose OneDrive again. |
 | "Google Drive refused the request (…). Your copy on this device is safe. A Google Workspace account may not allow apps to keep files in Drive; …" | Ask your Workspace administrator, or use a personal Google account or another storage. |
 | "OneDrive refused the request (…). Your copy on this device is safe. If it keeps happening, …" or the same for Google Drive | Do what the sentence says. If it keeps happening, open an issue (below) with the word in brackets. |
+| "OneDrive refused the request (…)" or "Microsoft sign-in did not finish. Try again." when you choose **Use OneDrive** or **Look in OneDrive**, with "Sign in to OneDrive again, or reload the page and try once more. If it works in a private window but not here, this tab is running an older copy of Inkcomplete: reload it." under it | Choose **Sign in to OneDrive again**. Inkcomplete forgets this tab's Microsoft sign-in, Microsoft asks which account to use, and Inkcomplete tries again. If you close the window instead, nothing changes: the book stays on **This device only**. If it still fails, reload the page (section 16) and try once more. |
 | "Your browser cannot save to a folder. Use Chrome or Edge on a computer, or keep using zip export." | Use Google Drive or OneDrive instead, or use Chrome or Edge on a computer. |
 | "That folder holds a different book." | Pick another folder, or rename the book's folder there first. |
 | "Google Drive holds two copies of …" | See section 13. |
