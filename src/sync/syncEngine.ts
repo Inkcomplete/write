@@ -14,8 +14,10 @@ import { InvalidProjectError, UnsupportedVersionError, parseManifest, splitCellK
 import { hasFrontMatter } from '../project/sceneFile';
 import {
   hasBookExtension,
+  inShareFolder,
   isManuscriptPath,
   isPicturePath,
+  isSharePath,
   isStatsPath,
   isTrashPath,
   parsePath,
@@ -31,6 +33,8 @@ import type { Manifest } from '../project/types';
 import { mergeSceneMarks } from './mergeScene';
 import { mergeManifest, TRASHED_NOTE } from './mergeManifest';
 import { deviceOfStatsPath, MAX_STATS_CHARS, mergeSameDevice, parseStats, serializeStats, type StatsFile } from '../goals/stats';
+import { mergeShareRecord } from './mergeShare';
+import { parseShareFile, serializeShareRecord } from '../share/shareRecord';
 
 export interface SyncResult {
   /** Remote writes and removes made by this pass. */
@@ -330,9 +334,9 @@ export async function openRemoteProject(store: ProjectStore, provider: StoragePr
         await store.applyPull(id, path, got.text, got.revision, null);
       } catch (e) {
         if (e instanceof FileMissingError) continue; // left to the first pass
-        // A word record is not the book (step 10): one that cannot be read or stored never stops
-        // the book from opening. It is left to the first pass too.
-        if (!isStatsPath(path)) throw e;
+        // A word record is not the book (step 10), nor is a share record (step 11): one that
+        // cannot be read or stored never stops the book from opening. It is left to the first pass too.
+        if (!isStatsPath(path) && !isSharePath(path)) throw e;
         console.error(e);
       }
     }
@@ -482,9 +486,10 @@ class Pass {
     }
     const tombstones = new Map(snap.tombstones.map((t) => [t.path, t.remoteRev]));
     const every = [...new Set([...files.keys(), ...this.remote.keys(), ...tombstones.keys()])].filter((p) => p !== MANIFEST && !isPicturePath(p)).sort();
-    // The word records (step 10) come last and apart, after the book's text; nothing else under stats/ is touched.
-    const records = every.filter(isStatsPath);
-    const paths = every.filter((p) => !inStatsFolder(p));
+    // The word records (step 10) and the share records (step 11) come last and apart, after the
+    // book's text; nothing else under stats/ or shares/ is touched.
+    const records = every.filter((p) => isStatsPath(p) || isSharePath(p));
+    const paths = every.filter((p) => !inStatsFolder(p) && !inShareFolder(p));
     const ordered = [...paths.filter((p) => isTextTrash(p)), ...paths.filter((p) => !isTextTrash(p))];
     for (const path of ordered) await this.handle(path, files.get(path), tombstones.get(path), this.remote.get(path));
     for (const { path, revision } of this.removals) await this.removeRemote(path, revision);
@@ -501,11 +506,13 @@ class Pass {
   }
 
   /**
-   * The word records (step 10, preflight F10–F12), once the book's text, its removals and
-   * project.json are done. A record is counts, not the writer's text, so nothing here may fail the
-   * pass: whatever goes wrong with one is logged and the next record is tried (the next pass tries
-   * again); when the storage itself is out of reach the rest are left to the next pass. The pass's
-   * outcome is the text's. A book with no record costs nothing: no snapshot, no call.
+   * The word records (step 10, preflight F10–F12) and the share records (step 11, preflight F14),
+   * once the book's text, its removals and project.json are done. A record is counts, or the note
+   * of a shared copy, not the writer's text, so nothing here may fail the pass: whatever goes wrong
+   * with one is logged and the next record is tried (the next pass tries again); when the storage
+   * itself is out of reach the rest are left to the next pass. The pass's outcome is the text's.
+   * A book with no record costs nothing: no snapshot, no call. What is logged is the error alone,
+   * never a record's text (a share record holds a link).
    */
   private async syncRecords(paths: string[]): Promise<void> {
     if (!paths.length) return;
@@ -518,7 +525,8 @@ class Pass {
         try {
           // The app never deletes a record: a removal noted for one is dropped.
           if (tombstones.has(path)) await this.store.clearTombstone(this.projectId, path);
-          await this.handleRecord(path, files.get(path), this.remote.get(path));
+          if (isSharePath(path)) await this.handleShare(path, files.get(path), this.remote.get(path));
+          else await this.handleRecord(path, files.get(path), this.remote.get(path));
         } catch (e) {
           console.error(e);
           if (outcomeOf(e)) return;
@@ -592,6 +600,79 @@ class Pass {
       return;
     }
     const saved = (await this.store.recordsSnapshot(this.projectId)).files.find((f) => f.path === path);
+    if (saved) await this.push(path, saved, got.revision);
+  }
+
+  /**
+   * One share record (step 11, preflight F4, F14). It is carried like a text file (pulled when new
+   * or changed in the storage, pushed when changed here), with these differences. It is never a
+   * conflict and nothing of it is kept in History. It is never deleted: a record the storage lacks
+   * is put back, whatever else is in the listing. When the storage's copy is not the one this
+   * device last saw, the two are read by parseShareFile, the records' only reader:
+   * - both read: they are merged by rule (mergeShareRecord), also when this device's copy has no
+   *   change of its own, so an older copy put back in the storage never takes a record back in
+   *   time; the result is saved (saveMergedShare) and, unless it is the storage's own text (as it
+   *   is whenever the storage's copy is simply the newer one), pushed over it;
+   * - only this device's reads (the storage's is cut off, blank or not a record): this device's is
+   *   written over it, changed here or not, so a readable record is never replaced by an unreadable one;
+   * - only the storage's reads: it is taken;
+   * - neither reads: a copy with no change of its own takes the storage's as it is; one changed
+   *   here is left alone on both sides, and nothing is recorded or pushed.
+   */
+  private async handleShare(path: string, local: SyncFile | undefined, remote: RemoteFile | undefined): Promise<void> {
+    if (!local) {
+      if (!remote || this.pushOnly) return;
+      const got = await this.read(path);
+      if (!got || isBlank(got.text)) return;
+      if (await this.store.applyPull(this.projectId, path, got.text, got.revision, null)) this.pulled(path);
+      return;
+    }
+    if (!remote) return this.push(path, local, null);
+    if (remote.revision === local.remoteRev) {
+      if (local.dirty) await this.push(path, local, local.remoteRev);
+      else this.settled(path, remote.revision);
+      return;
+    }
+    if (this.pushOnly) return;
+    const got = await this.read(path);
+    if (!got) return this.push(path, local, null);
+    if (got.revision === local.remoteRev) {
+      // The listing was late: the file is still the one this device last saw.
+      if (local.dirty) await this.push(path, local, local.remoteRev);
+      else this.settled(path, got.revision);
+      return;
+    }
+    if (got.text === local.text) {
+      // The same record on both sides: a write whose answer was lost, or the other device's same change.
+      await this.store.markPushed(this.projectId, path, local.localRev, got.revision, local.text);
+      this.settled(path, got.revision);
+      return;
+    }
+    const mine = parseShareFile(path, local.text);
+    const theirs = parseShareFile(path, got.text);
+    if (!theirs) {
+      if (mine) return this.push(path, local, got.revision);
+      if (!local.dirty && !isBlank(got.text) && (await this.store.applyPull(this.projectId, path, got.text, got.revision, local.localRev))) this.pulled(path);
+      return;
+    }
+    const remoteCopy = { text: got.text, remoteRev: got.revision };
+    if (!mine) {
+      // Nothing readable here to merge in: the storage's record as it is (saveMergedShare writes
+      // over a copy that cannot be read, which a pull would refuse while it waits to be pushed).
+      if (await this.store.saveMergedShare(this.projectId, path, got.text, local.localRev, remoteCopy)) this.pulled(path);
+      return;
+    }
+    // Keys this version does not know: this device's win only when it has a change of its own to
+    // push. A copy with none takes the storage's, so a later build's change to such a key is never
+    // written back over, pass after pass.
+    const merged = serializeShareRecord(local.dirty ? mergeShareRecord(mine, theirs) : mergeShareRecord(theirs, mine));
+    const same = merged === serializeShareRecord(theirs);
+    const text = same ? got.text : merged;
+    if (!(await this.store.saveMergedShare(this.projectId, path, text, local.localRev, remoteCopy))) return; // saved meanwhile: the next pass looks again
+    // Counted as pulled when the record here changed: a list on screen reads again (F15).
+    if (merged !== serializeShareRecord(mine)) this.result.pulled++;
+    if (same) return this.settled(path, got.revision);
+    const saved = await this.store.syncFile(this.projectId, path);
     if (saved) await this.push(path, saved, got.revision);
   }
 

@@ -17,7 +17,9 @@ import { picturesOf } from '../../project/manifest';
 import { detailsOf, type DetailKey } from '../../project/details';
 import { pictureDigest } from '../../store/picturesDb';
 import { parseStats, statsPath, type StatsFile } from '../../goals/stats';
-import { isStatsPath } from '../../project/paths';
+import { isSharePath, isStatsPath, sharePath } from '../../project/paths';
+import { hasActiveLink, parseShareFile } from '../../share/shareRecord';
+import type { ShareRecord } from '../../share/types';
 import { countWords } from './countWords';
 import { resolve, TestProvider, type Hooked, type RemotePictures, type RemoteFiles, type ConvergeStorage, TestS3Provider, twoDevicesOn, sorted, row, binderScenes } from './syncHarness';
 
@@ -760,6 +762,117 @@ async function run(
     return null;
   };
 
+  /**
+   * Share records (step 11, T1; preflight F14, F32): each device shares, and updates, stops, makes
+   * a new link for, deletes the copy of, changes the access of and removes from its list the
+   * records it holds, before and during a pass; now and then a record is removed from the storage
+   * by hand. They have their own generator, so the run above is drawn as before. A device on the
+   * build before the word records shares nothing (its engine carries a record as any text file).
+   * The devices' clocks agree (one clock for the run). The oracle: no record ever reaches the
+   * conflict screen, the history or the trash; no record is ever lost; and at the end both devices
+   * and the storage hold, for each share, the record the rules give: the newest link, stopped,
+   * deleted or removed only by a device that held that link when it said so.
+   */
+  const shrand = prng(seed + 7_000_003);
+  const shareDevices = olderB === true ? [A] : [A, B];
+  let shareClock = 0;
+  const shareTime = () => new Date(Date.UTC(2026, 11, 5, 10, 0, 0) + ++shareClock * 1000).toISOString();
+  interface ShareOps {
+    where: ShareRecord['where'];
+    /** Every link made for it: when, and the copy's id. */
+    links: { at: string; remoteId: string }[];
+    /** Each stop, deletion and removal: the link the device held when it said so (null: none), and when. */
+    stops: { held: string | null; at: string }[];
+    deletes: { held: string | null; at: string }[];
+    removes: { held: string | null; at: string }[];
+    access: { at: string; access: ShareRecord['access'] };
+    last: string;
+  }
+  const shareOps = new Map<string, ShareOps>();
+  let sharesMade = 0;
+  const heldShares = async (d: Device): Promise<ShareRecord[]> =>
+    (await d.store.listFiles(id)).flatMap((f) => (isSharePath(f.path) ? (parseShareFile(f.path, f.text) ?? []) : []));
+  const shareOp = async (d: Device, tag = '') => {
+    const held = await heldShares(d);
+    const at = shareTime();
+    const p = shrand();
+    if (!held.length || (p < 0.2 && sharesMade < 4)) {
+      const shareId = `sh${name(d).toLowerCase()}${String(++sharesMade).padStart(9, '0')}`;
+      const where: ShareRecord['where'] = shrand() < 0.25 ? 'email' : 'gdocs';
+      const linked = where === 'gdocs';
+      const remoteId = `fake-share-${shareId}-1`;
+      await d.store.saveShare(id, {
+        id: shareId,
+        what: { kind: 'book' },
+        title: 'The Salt Road',
+        where,
+        access: linked ? 'view' : null,
+        link: linked ? `https://docs.google.com/document/d/${remoteId}/edit` : null,
+        remoteId: linked ? remoteId : null,
+        permissionId: linked ? 'fake-perm-1' : null,
+        fileName: 'The Salt Road.docx',
+        options: { sceneTitles: true, notes: false, paper: 'a4', cover: false },
+        sharedAt: at,
+        updatedAt: at,
+        linkCreatedAt: linked ? at : null,
+        accessChangedAt: linked ? at : null,
+        stoppedAt: null,
+        copyDeletedAt: null,
+        removedAt: null,
+      });
+      shareOps.set(shareId, { where, links: linked ? [{ at, remoteId }] : [], stops: [], deletes: [], removes: [], access: { at, access: linked ? 'view' : null }, last: at });
+      log.push(`${tag}${name(d)} share ${shareId} ${where}`);
+      return;
+    }
+    const r = held[Math.floor(shrand() * held.length)]!;
+    const ops = shareOps.get(r.id)!;
+    const active = hasActiveLink(r);
+    const q = shrand();
+    let next: ShareRecord;
+    let what: string;
+    if (r.where === 'gdocs' && q < 0.2) {
+      // A new copy with a new link (D16), whatever became of the old one.
+      const remoteId = `fake-share-${r.id}-${ops.links.length + 1}`;
+      next = { ...r, link: `https://docs.google.com/document/d/${remoteId}/edit`, remoteId, linkCreatedAt: at, stoppedAt: null, copyDeletedAt: null, removedAt: null };
+      ops.links.push({ at, remoteId });
+      what = 'relink';
+    } else if (active && q < 0.5) {
+      next = { ...r, stoppedAt: at };
+      ops.stops.push({ held: r.linkCreatedAt, at });
+      what = 'stop';
+    } else if (active && q < 0.65) {
+      next = { ...r, access: r.access === 'view' ? 'comment' : 'view', accessChangedAt: at };
+      if (Date.parse(at) > Date.parse(ops.access.at)) ops.access = { at, access: next.access };
+      what = 'access';
+    } else if (!active && r.where === 'gdocs' && r.copyDeletedAt === null && q < 0.6) {
+      next = { ...r, copyDeletedAt: at };
+      ops.deletes.push({ held: r.linkCreatedAt, at });
+      what = 'delete copy';
+    } else if (!active && r.removedAt === null && q < 0.85) {
+      // "Remove from this list" is offered only for an entry with no active link (F23).
+      next = { ...r, removedAt: at };
+      ops.removes.push({ held: r.linkCreatedAt, at });
+      what = 'remove';
+    } else {
+      next = { ...r };
+      what = 'update';
+    }
+    ops.last = at;
+    await d.store.saveShare(id, { ...next, updatedAt: at });
+    log.push(`${tag}${name(d)} share ${what} ${r.id}`);
+  };
+  /** What a device holds of the share records must never be less than it held: a record is never deleted. */
+  const heldShareIds = new Map<string, Set<string>>();
+  const shareLost = async (): Promise<string | null> => {
+    for (const d of [A, B]) {
+      const paths = new Set((await d.store.filePaths(id)).filter(isSharePath));
+      const was = heldShareIds.get(name(d)) ?? new Set<string>();
+      for (const path of was) if (!paths.has(path)) return `${name(d)} lost the share record ${path}`;
+      heldShareIds.set(name(d), paths);
+    }
+    return null;
+  };
+
   for (let round = 0; round < 12; round++) {
     for (const d of [A, B]) {
       const ops = Math.floor(rand() * 3);
@@ -767,6 +880,7 @@ async function run(
       if (trashDevices.includes(d) && trand() < 0.3) await trashOp(d);
       if (kind === 'novel' && drand() < 0.35) await detailOp(d);
       if (countDevices.includes(d) && srand() < 0.5) await countOp(d);
+      if (shareDevices.includes(d) && shrand() < 0.45) await shareOp(d);
       const notes = Math.floor(nrand() * 3);
       for (let i = 0; i < notes; i++) await noteOp(d);
       if (withPictures) {
@@ -850,8 +964,18 @@ async function run(
         log.push(`HAND remove ${gone}`);
       }
     }
+    if (shrand() < 0.08) {
+      // Someone removes a share record from the storage by hand: a device that holds it puts it back.
+      const records = [...remoteFiles().keys()].filter(isSharePath);
+      if (records.length) {
+        const gone = records[Math.floor(shrand() * records.length)]!;
+        remoteFiles().delete(gone);
+        log.push(`HAND remove ${gone}`);
+      }
+    }
     for (const d of rand() < 0.5 ? [A, B] : [B, A]) {
       d.provider.calls = 0;
+      const shareAt = shareDevices.includes(d) && shrand() < 0.3 ? 1 + Math.floor(shrand() * 14) : -1;
       const countAt = countDevices.includes(d) && srand() < 0.3 ? 1 + Math.floor(srand() * 12) : -1;
       const trashAt = trashDevices.includes(d) && trand() < 0.15 ? 1 + Math.floor(trand() * 8) : -1;
       const failAt = rand() < 0.4 ? 1 + Math.floor(rand() * 8) : -1;
@@ -861,6 +985,7 @@ async function run(
       d.provider.hook = async (op, path) => {
         if (d.provider.calls === editAt) await randomOp(d, 'MID ');
         if (d.provider.calls === countAt) await countOp(d, 'MID ');
+        if (d.provider.calls === shareAt) await shareOp(d, 'MID ');
         if (d.provider.calls === trashAt) await trashOp(d, 'MID ');
         if (d.provider.calls === failAt) {
           if (failAfter && (op === 'write' || op === 'remove')) {
@@ -904,6 +1029,8 @@ async function run(
       if (typeof result === 'string') return fail(`sync threw ${result}`);
       const down = await statsWentDown();
       if (down) return fail(down);
+      const lostShare = await shareLost();
+      if (lostShare) return fail(lostShare);
       await disarm(d);
     }
   }
@@ -1192,6 +1319,46 @@ async function run(
       const held = (await row(d, id, path))?.text;
       if (held !== inStorage) return fail(`${name(d)} and the storage hold different copies of ${path}: ${daysOf(held)}`);
     }
+  }
+  // Share records: never on the conflict screen, in the history or in the trash; none lost; and
+  // each is, on both devices and in the storage, the record the rules give.
+  if ([...conflicted].some(isSharePath)) return fail('a share record went to the conflict screen');
+  const lostShare = await shareLost();
+  if (lostShare) return fail(lostShare);
+  for (const d of [A, B]) {
+    if ((await d.store.db.conflicts.toArray()).some((c) => isSharePath(c.path))) return fail(`${name(d)} holds a conflict for a share record`);
+    const kept = JSON.stringify([await d.store.history.db.versions.toArray(), await d.store.history.db.texts.toArray()]);
+    if (/fake-share|fake-perm/.test(kept)) return fail(`${name(d)} keeps a share record in its history`);
+    if ((await d.store.listFiles(id)).some((f) => !isSharePath(f.path) && /fake-share|fake-perm/.test(f.text))) return fail(`${name(d)} holds a share record’s text outside its own file`);
+  }
+  for (const [shareId, ops] of shareOps) {
+    const path = sharePath(shareId);
+    const inStorage = remoteFiles().get(path)?.text;
+    if (inStorage === undefined) return fail(`the storage does not hold ${path}`);
+    for (const d of [A, B]) {
+      if ((await row(d, id, path))?.text !== inStorage) return fail(`${name(d)} and the storage hold different copies of ${path}`);
+    }
+    const r = parseShareFile(path, inStorage);
+    if (!r) return fail(`${path} cannot be read`);
+    const newest = ops.links.reduce<{ at: string; remoteId: string } | null>((best, l) => (!best || Date.parse(l.at) > Date.parse(best.at) ? l : best), null);
+    const heldNewest = (list: { held: string | null; at: string }[]) => list.filter((x) => x.held === (newest?.at ?? null)).map((x) => x.at).sort()[0] ?? null;
+    const want = {
+      where: ops.where,
+      remoteId: newest?.remoteId ?? null,
+      linkCreatedAt: newest?.at ?? null,
+      stoppedAt: heldNewest(ops.stops),
+      copyDeletedAt: heldNewest(ops.deletes),
+      removedAt: heldNewest(ops.removes),
+      access: ops.access.access,
+      updatedAt: ops.last,
+    };
+    const got = { where: r.where, remoteId: r.remoteId, linkCreatedAt: r.linkCreatedAt, stoppedAt: r.stoppedAt, copyDeletedAt: r.copyDeletedAt, removedAt: r.removedAt, access: r.access, updatedAt: r.updatedAt };
+    if (JSON.stringify(got) !== JSON.stringify(want)) return fail(`share ${shareId} is ${JSON.stringify(got)}; the rules give ${JSON.stringify(want)}`);
+    // F14: a record whose newest link is newer than every stop (and every deletion of a copy) is active.
+    const after = (list: { at: string }[]) => list.some((x) => newest !== null && Date.parse(x.at) > Date.parse(newest.at));
+    if (newest && !after(ops.stops) && !after(ops.deletes) && !hasActiveLink(r)) return fail(`share ${shareId} has a link newer than every stop and does not show as active`);
+    // F32: an active link is never out of the list.
+    if (hasActiveLink(r) && r.removedAt !== null) return fail(`share ${shareId} is active and removed from the list`);
   }
   const broken = over?.check();
   if (broken) return fail(broken);
