@@ -36,6 +36,7 @@ export default function Binder({
   focusRow = null,
   bookFiles = null,
   pictures = null,
+  hidden = false,
 }: {
   projectId: string;
   binder: BinderNode[];
@@ -54,6 +55,8 @@ export default function Binder({
   bookFiles?: ReactNode;
   /** The cover and the Pictures link, between Sideworld and Export (step 7, preflight F10). */
   pictures?: ReactNode;
+  /** Focus mode (step 10): hidden, its state kept. */
+  hidden?: boolean;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
@@ -328,7 +331,7 @@ export default function Binder({
   const total = bookWordCount(index);
 
   return (
-    <nav aria-label="Binder" id="binder" className="binder" ref={nav}>
+    <nav aria-label="Binder" id="binder" className="binder" ref={nav} hidden={hidden}>
       <div className="binder-actions">
         <button type="button" onClick={() => void actions().addFolder(null, 'chapter')}>
           Add chapter

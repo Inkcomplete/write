@@ -35,8 +35,12 @@ export function syncLabel({ state, waiting, provider }: SyncStatusState, keys?: 
   }
 }
 
-/** The top-bar save status. A failed local save ("Not saved") wins over every sync status. */
-export default function SyncStatus({ projectId }: { projectId: string }) {
+/**
+ * The top-bar save status. A failed local save ("Not saved") wins over every sync status.
+ * `compact` (the focus bar, step 10 F31): nothing while the text is saved or being saved, so typing
+ * makes nothing come and go there; the same words and buttons when something needs saying.
+ */
+export default function SyncStatus({ projectId, compact = false }: { projectId: string; compact?: boolean }) {
   const saveFailed = useSaveStatus((s) => s.failed);
   const status = useSyncStatus();
   const [signInFailed, setSignInFailed] = useState<string | null>(null);
@@ -50,6 +54,7 @@ export default function SyncStatus({ projectId }: { projectId: string }) {
     </a>
   );
   if (saveFailed) return quiet('Not saved');
+  if (compact && (status.state === 'device' || status.state === 'saved' || status.state === 'saving')) return null;
   if (status.state === 'auth' && status.provider === 's3') return <S3KeysNeeded projectId={projectId} status={status} />;
   if (status.state === 'auth') {
     const provider = status.provider ?? 'gdrive';

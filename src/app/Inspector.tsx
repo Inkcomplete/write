@@ -399,6 +399,7 @@ export default function Inspector({
   onManageLabels = () => {},
   lineType,
   history = null,
+  hidden = false,
 }: {
   /** The open book: a note page's card links to where it is listed. */
   projectId?: string;
@@ -416,6 +417,8 @@ export default function Inspector({
   assistant: ReactNode;
   /** The open item's History panel; null when nothing is open. */
   history?: ReactNode;
+  /** Focus mode (step 10): hidden, its state kept. */
+  hidden?: boolean;
 }) {
   const list = useRef<HTMLDivElement>(null);
   const TABS = history ? ALL_TABS : ALL_TABS.filter((t) => t.id !== 'history');
@@ -434,7 +437,7 @@ export default function Inspector({
     list.current?.querySelector<HTMLElement>(`#${tabId(TABS[to]!.id)}`)?.focus();
   };
   return (
-    <aside aria-label="Inspector" id="inspector" className="inspector">
+    <aside aria-label="Inspector" id="inspector" className="inspector" hidden={hidden}>
       <div ref={list} role="tablist" aria-label="Inspector sections" className="inspector-tabs" onKeyDown={onKeyDown}>
         {TABS.map((t) => (
           <button

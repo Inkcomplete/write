@@ -62,6 +62,25 @@ describe('top-bar save status', () => {
     expect(screen.getByText('Offline · 3 changes waiting', { exact: true })).toBeVisible();
   });
 
+  it('compact (the focus bar): nothing while all is saved or being saved, the same words otherwise', () => {
+    const compact = (status: Partial<SyncStatusState>) => {
+      cleanup();
+      useSyncStatus.setState({ state: 'device', waiting: 0, provider: null, clashes: [], ...status });
+      return render(<SyncStatus projectId={pid} compact />).container;
+    };
+    expect(compact({ state: 'device' })).toBeEmptyDOMElement();
+    expect(compact({ state: 'saved', provider: 'gdrive' })).toBeEmptyDOMElement();
+    expect(compact({ state: 'saving', provider: 'gdrive', waiting: 1 })).toBeEmptyDOMElement();
+    compact({ state: 'offline', provider: 'gdrive', waiting: 2 });
+    expect(screen.getByText('Offline · 2 changes waiting', { exact: true })).toBeVisible();
+    compact({ state: 'attention', provider: 'gdrive' });
+    expect(screen.getByRole('button', { name: 'Needs your attention' })).toBeVisible();
+    useSaveStatus.setState({ failed: true });
+    compact({ state: 'saved', provider: 'gdrive' });
+    expect(screen.getByText('Not saved', { exact: true })).toBeVisible();
+    useSaveStatus.setState({ failed: false });
+  });
+
   it('"Not saved" (a local save failed) wins over every sync status', () => {
     useSaveStatus.setState({ failed: true });
     show({ state: 'saved', provider: 'gdrive' });

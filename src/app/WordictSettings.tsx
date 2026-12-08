@@ -9,7 +9,7 @@ import { setFocusPrefs, setWordictPrefs, usePrefs, type FocusPrefs } from '../go
 /** Focus mode's shortcut as this keyboard names it (preflight F2). */
 export const focusKeys = (): string => (isMac() ? 'Cmd+Option+F' : 'Ctrl+Alt+F');
 
-const FOCUS_BOXES: readonly { key: keyof FocusPrefs; label: string }[] = [
+export const FOCUS_BOXES: readonly { key: keyof FocusPrefs; label: string }[] = [
   { key: 'fullScreen', label: 'Use the full screen' },
   { key: 'typewriter', label: 'Keep the line you are typing in the middle of the screen' },
   { key: 'fade', label: 'Fade all paragraphs but the one you are in' },
