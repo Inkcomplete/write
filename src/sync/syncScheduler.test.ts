@@ -239,6 +239,53 @@ describe('status', () => {
     expect(useSyncStatus.getState().state).toBe('saved');
   });
 
+  it('is not "saved" after a pass that ended while an edit made during it still waits to be pushed', async () => {
+    await link();
+    fakeTimers();
+    await begin();
+    // The window gets the focus: a pass that only looks. The writer types once it has begun.
+    const list = provider.list.bind(provider);
+    vi.spyOn(provider, 'list').mockImplementationOnce(async (r) => {
+      await edit(sceneId, 'Typed while the pass looked.');
+      return list(r);
+    });
+    window.dispatchEvent(new Event('focus'));
+    await whenSyncIdle();
+    expect(await remote(scenePath(sceneId))).not.toContain('Typed while the pass looked.');
+    expect(useSyncStatus.getState().state).toBe('saving');
+    await advance(PUSH_IDLE_MS);
+    expect(await remote(scenePath(sceneId))).toContain('Typed while the pass looked.');
+    expect(useSyncStatus.getState().state).toBe('saved');
+  });
+
+  it('is not "saved" between a pass and the push that was asked for while it ran', async () => {
+    await link();
+    await begin();
+    // A pass that only looks (the window got the focus) is held; a push is asked for meanwhile.
+    const list = provider.list.bind(provider);
+    let release!: () => void;
+    let held!: () => void;
+    const gate = new Promise<void>((r) => (release = releaseHeld = r));
+    const reached = new Promise<void>((r) => (held = r));
+    vi.spyOn(provider, 'list').mockImplementationOnce(async (r) => {
+      held();
+      await gate;
+      return list(r);
+    });
+    window.dispatchEvent(new Event('focus'));
+    await reached;
+    // Each change of the status from here on (it says "saved" now).
+    const seen: string[] = [];
+    const stopWatching = useSyncStatus.subscribe((now, before) => {
+      if (now.state !== before.state) seen.push(now.state);
+    });
+    requestSync('now');
+    release();
+    await whenSyncIdle();
+    stopWatching();
+    expect(seen).toEqual(['saving', 'saved']);
+  });
+
   it('offline counts the changes waiting', async () => {
     await link();
     const second = await addScene(store, pid, null, 'Second');
@@ -471,6 +518,52 @@ describe('the open scene', () => {
   });
 });
 
+describe('a scene opened while a remote trash is being applied', () => {
+  /** The scene is trashed on another device; here the book is open on another screen. */
+  async function trashedElsewhere() {
+    await link();
+    await useProject.getState().load(pid);
+    await begin();
+    const other = new ProjectStore(`other-${Date.now()}-${n++}`);
+    await other.open();
+    const otherProvider = new MemoryProvider(backing, 'gdrive');
+    await openRemoteProject(other, otherProvider, await ref());
+    await other.trash(pid, sceneId);
+    await syncOnce(other, otherProvider, pid);
+  }
+
+  /** The writer opens the scene once the pass has decided to remove it, and its read lands before the removal. */
+  function openWhileRemoved(then: () => Promise<void> = async () => {}) {
+    const applyRemoteDelete = store.applyRemoteDelete.bind(store);
+    vi.spyOn(store, 'applyRemoteDelete').mockImplementation(async (...a) => {
+      await useProject.getState().openScene(sceneId);
+      await then();
+      return applyRemoteDelete(...a);
+    });
+  }
+  const trashTexts = async () => (await store.listFiles(pid)).filter((f) => f.path.startsWith('trash/')).map((f) => f.text);
+
+  it('only read: the scene closes, as it would have had it been open before', async () => {
+    await trashedElsewhere();
+    openWhileRemoved();
+    requestSync('now');
+    await whenSyncIdle();
+    expect(useProject.getState().scene?.body).toBe(undefined);
+    expect(useProject.getState()).toMatchObject({ openSceneId: null, scene: null });
+    await expect(store.readScene(pid, sceneId)).rejects.toThrow();
+  });
+
+  it('typed in meanwhile: the words are kept in the trash, not nowhere', async () => {
+    await trashedElsewhere();
+    openWhileRemoved(() => edit(sceneId, 'The river dropped. Typed in the gap.'));
+    requestSync('now');
+    await whenSyncIdle();
+    await flushPendingSave();
+    expect((await trashTexts()).some((t) => t.includes('Typed in the gap.'))).toBe(true);
+    expect(useProject.getState()).toMatchObject({ openSceneId: null, scene: null });
+  });
+});
+
 describe('a pull into the open scene', () => {
   const later = 'notes/later.md';
 
@@ -619,6 +712,48 @@ describe('a pull into the open scene', () => {
     await flushPendingSave();
     const marks = new Set((await store.readScene(pid, sceneId)).meta.labels);
     expect(marks).toEqual(new Set(['rework', 'needs-review', 'sent-for-proofreading']));
+    draft.unmount();
+  });
+
+  /** Marked differently on both devices, the scene not open here; the writer opens it while the merge is being saved. */
+  async function openWhileMergeIsSaved(then: () => Promise<void> = async () => {}) {
+    await link();
+    await useProject.getState().load(pid);
+    await begin();
+    await (await otherDevice()).label(sceneId, 'needs-review');
+    await store.setLabel(pid, sceneId, 'rework', true);
+    const saveMergedScene = store.saveMergedScene.bind(store);
+    vi.spyOn(store, 'saveMergedScene').mockImplementation(async (...a) => {
+      await useProject.getState().openScene(sceneId);
+      await then();
+      return saveMergedScene(...a);
+    });
+  }
+
+  it('opened while the merge is being saved: the card shows both devices’ labels, not the ones from before the merge', async () => {
+    await openWhileMergeIsSaved();
+    requestSync('now');
+    await whenSyncIdle();
+    expect(useProject.getState().scene?.meta.labels).toEqual(['rework', 'needs-review']);
+  });
+
+  it('opened and typed in while the merge is being saved: the words and both devices’ labels are kept, with no conflict', async () => {
+    const draft = renderHook(() => useSceneDraft(pid));
+    await openWhileMergeIsSaved(async () => {
+      await act(async () => {});
+      act(() => draft.result.current.edit(sceneId, { body: 'The river dropped. Typed in the gap.' }));
+    });
+    requestSync('now');
+    await whenSyncIdle();
+    await flushPendingSave();
+    requestSync('now');
+    await whenSyncIdle();
+    const stored = await store.readScene(pid, sceneId);
+    expect(stored.body).toBe('The river dropped. Typed in the gap.');
+    expect(new Set(stored.meta.labels)).toEqual(new Set(['rework', 'needs-review']));
+    expect(await remote(scenePath(sceneId))).toContain('needs-review');
+    expect(await remote(scenePath(sceneId))).toContain('Typed in the gap.');
+    expect(await store.listConflicts(pid)).toEqual([]);
     draft.unmount();
   });
 

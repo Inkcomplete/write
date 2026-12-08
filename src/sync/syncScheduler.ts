@@ -78,6 +78,10 @@ interface Session {
   running: boolean;
   /** A request came in while a pass ran: run one more after it. */
   again: boolean;
+  /** A push was asked for (the writer paused, or "now") and no pass has begun since: the pass running cannot say "saved". */
+  pushDue: boolean;
+  /** Goes up with each change made here (`requestSync('edit')`): a pass knows whether one came while it ran. */
+  edits: number;
   idleTimer: ReturnType<typeof setTimeout> | null;
   maxTimer: ReturnType<typeof setTimeout> | null;
   removeListeners: () => void;
@@ -129,6 +133,8 @@ export function startSync(projectId: string, provider: StorageProvider): () => v
     stopped: false,
     running: false,
     again: false,
+    pushDue: false,
+    edits: 0,
     idleTimer: null,
     maxTimer: null,
     removeListeners: () => {},
@@ -184,9 +190,11 @@ export function requestSync(reason: 'edit' | 'now'): void {
   if (!s || s.stopped || s.linked === false) return;
   if (reason === 'now') {
     clearPushTimers(s);
+    s.pushDue = true;
     runPass(s);
     return;
   }
+  s.edits++;
   const { state } = useSyncStatus.getState();
   if (state === 'saved') useSyncStatus.setState({ state: 'saving' });
   if (s.idleTimer !== null) clearTimeout(s.idleTimer);
@@ -296,6 +304,7 @@ function clearPushTimers(s: Session): void {
 
 function pushNow(s: Session): void {
   clearPushTimers(s);
+  s.pushDue = true;
   runPass(s);
 }
 
@@ -355,6 +364,8 @@ export function removedBySync(projectId: string, id: string): boolean {
 async function onePass(s: Session): Promise<void> {
   const { projectId } = s;
   const store = getStore();
+  s.pushDue = false; // this pass is the push
+  const editsBefore = s.edits;
   await flushPendingSave();
 
   const startCount = editCount();
@@ -389,13 +400,15 @@ async function onePass(s: Session): Promise<void> {
   };
   watched.saveMergedScene = async (pid, path, text, expectedLocalRev, remoteRev) => {
     const file = fileOf(path);
-    if (!file || !(await guarded(file))) return store.saveMergedScene(pid, path, text, expectedLocalRev, remoteRev);
+    // A twin beside the scene's own file (F22) is never the editor's: it goes straight to the store.
+    if (!file || !(await store.isSceneFile(projectId, path))) return store.saveMergedScene(pid, path, text, expectedLocalRev, remoteRev);
     // Another tab's unsaved words for this scene: leave it for a later pass (they reach the store first).
     if (!typedIn(file.id) && journalHas(projectId, file.id)) return false;
     // Typed in and then left (a pending save for a scene that is not open): the save would overwrite
     // the merged marks, and no card is there to join them into. Wait for the save, then merge.
     if (typedIn(file.id) && file.id !== openFileOf(projectId, 'scene')) return false;
     if (!(await store.saveMergedScene(pid, path, text, expectedLocalRev, remoteRev))) return false;
+    // Asked after the save: open before it or opened during it, the card must not stay as it was before the merge.
     if (file.id !== openFileOf(projectId, 'scene')) return true;
     const merged = parseSceneFile(text);
     // From this check on nothing is awaited. Typing since the pass began: the joined marks go into
@@ -413,15 +426,22 @@ async function onePass(s: Session): Promise<void> {
   };
   watched.applyRemoteDelete = async (pid, path, expectedLocalRev) => {
     const file = fileOf(path);
-    if (!file || !(await guarded(file))) return store.applyRemoteDelete(pid, path, expectedLocalRev);
+    // A twin beside the scene's own file (F22) is never the editor's: it goes straight to the store.
+    if (!file || !(file.kind === 'bible' || (await store.isSceneFile(projectId, path)))) return store.applyRemoteDelete(pid, path, expectedLocalRev);
     const { kind, id } = file;
+    const key = `${projectId}/${id}`;
     // Trashed on another device while typed in here: keep it; the edit is pushed back next pass.
     if (busy(id)) return false;
-    removed.add(`${projectId}/${id}`); // before the delete: a keystroke during it is kept (autosave)
+    // Before the delete, and whether or not the scene is open now: the writer may open it while it
+    // is being removed, and a keystroke during the delete is then kept (autosave).
+    removed.add(key);
     const gone = await store.applyRemoteDelete(pid, path, expectedLocalRev);
-    if (!gone) removed.delete(`${projectId}/${id}`);
-    else if (kind === 'bible') useProject.getState().closeBibleEntry(projectId, id);
-    else useProject.getState().closeScene(projectId, id);
+    if (!gone) removed.delete(key);
+    // Asked after the delete: open before it or opened during it, the editor must not stay on a file that is gone.
+    else if (id === openFileOf(projectId, kind)) {
+      if (kind === 'bible') useProject.getState().closeBibleEntry(projectId, id);
+      else useProject.getState().closeScene(projectId, id);
+    } else if (!busy(id)) removed.delete(key); // nobody has it: nothing can be typed into it any more
     return gone;
   };
 
@@ -446,7 +466,7 @@ async function onePass(s: Session): Promise<void> {
     }
     if (s.stopped) return;
     const wasOffline = useSyncStatus.getState().state === 'offline';
-    await updateStatus(store, s, result, failure);
+    await updateStatus(store, s, result, failure, editsBefore);
     if (s.stopped) return;
     const reached = !failure && result?.outcome === 'ok';
     // Back in reach after being offline (the browser may not have said so): pictures are tried afresh.
@@ -609,7 +629,8 @@ const extOf = (file: OpenableFile) => (file.kind === 'script' ? 'fountain' : 'md
 const sameText = (a: { meta: object; body: string }, b: { meta: object; body: string }) =>
   a.body === b.body && JSON.stringify(a.meta) === JSON.stringify(b.meta);
 
-async function updateStatus(store: ProjectStore, s: Session, result: SyncResult | null, failure: unknown): Promise<void> {
+/** `editsBefore`: the session's count of changes made here when the pass began. */
+async function updateStatus(store: ProjectStore, s: Session, result: SyncResult | null, failure: unknown, editsBefore: number): Promise<void> {
   const { waiting, text } = await countWaiting(store, s.projectId);
   const conflicts = (await store.listConflicts(s.projectId)).length;
   if (s.stopped) return;
@@ -630,6 +651,10 @@ async function updateStatus(store: ProjectStore, s: Session, result: SyncResult 
     state = 'attention';
     problem = result.problem ?? 'remote-gone';
   } else if (waiting > 0) state = 'saving';
+  // Something was changed while this pass ran (typed and not yet written, or written after the pass
+  // had looked), or a push was asked for meanwhile: it is not saved to the storage until that push
+  // has gone. A change from before the pass is not counted: the pass has pushed it.
+  else if (s.edits !== editsBefore || s.pushDue) state = 'saving';
   else state = 'saved';
   // Open conflicts and unread clashes always need the writer, whatever the pass reported.
   if (conflicts > 0 || clashes.length > 0) state = 'attention';
