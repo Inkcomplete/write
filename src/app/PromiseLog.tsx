@@ -57,8 +57,8 @@ export default function PromiseLog({ projectId }: { projectId: string }) {
 
   const remove = (row: PromiseRow, at: number) => {
     void usePromise.getState().removeDay(row.id);
-    // The row is gone: the focus moves to the next one's first button, or the list's heading.
-    focusLater(() => list.current?.querySelectorAll<HTMLElement>('li')[at]?.querySelector('button') ?? gotAwayTitle.current);
+    // The row is gone: the focus moves to the next one's first button, else the list's heading, else the section's.
+    focusLater(() => list.current?.querySelectorAll<HTMLElement>('li')[at]?.querySelector('button') ?? gotAwayTitle.current ?? title.current);
   };
 
   return (
@@ -102,9 +102,11 @@ export default function PromiseLog({ projectId }: { projectId: string }) {
         </>
       )}
 
-      <h3 id={`${id}-away`} ref={gotAwayTitle} tabIndex={-1}>
-        Days that got away
-      </h3>
+      {gotAway.length > 0 && (
+        <h3 id={`${id}-away`} ref={gotAwayTitle} tabIndex={-1}>
+          Days that got away
+        </h3>
+      )}
       {gotAway.length > 0 && (
         <ul className="promise-days" aria-labelledby={`${id}-away`} ref={list}>
           {gotAway.map((row, at) => (

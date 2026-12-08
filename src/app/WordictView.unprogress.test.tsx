@@ -192,7 +192,8 @@ describe('The promise, on the page', () => {
     expect(promise.getByRole('heading', { level: 3, name: 'Excuses, most used first' })).toBeVisible();
     expect(promise.getByText('No excuses on file. Suspicious.')).toBeVisible();
     expect(promise.getByText('When you stop a promise early, you can log why.')).toBeVisible();
-    expect(promise.getByRole('heading', { level: 3, name: 'Days that got away' })).toBeVisible();
+    // No days got away: no empty list under a heading.
+    expect(promise.queryByRole('heading', { level: 3, name: 'Days that got away' })).toBeNull();
     expect(promise.queryByRole('button', { name: 'Clear promises and excuses…' })).toBeNull();
     expect(
       promise.getByText('Promises and excuses are kept on this device only. They are not in the book’s files or in a zip, and are never sent anywhere.'),
