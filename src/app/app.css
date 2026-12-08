@@ -1838,3 +1838,81 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
   .print-sheet { height: 70vh; }
 }
 @media (forced-colors: active) { .print-notes, .print-note { border-left-color: CanvasText; } }
+
+/* ---------- Wordict · progress (step 10): the left column's line, the page, the goals dialog ---------- */
+/* In the left column, above the book's total: the link like the foot links, today's line quiet under it. */
+.binder-wordict { display: flex; flex-direction: column; align-items: flex-start; gap: 0; padding-top: 8px; }
+.binder-wordict .binder-trash-link { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 10px; border: 1px solid transparent; color: var(--fg-soft); font-size: var(--text-sm); text-decoration: none; border-radius: var(--radius); }
+.binder-wordict .binder-trash-link:hover { background: var(--hover); color: var(--fg); }
+.binder-wordict .binder-trash-link[aria-current='page'] { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+.binder-wordict .module-plain { color: var(--muted); font-weight: 400; }
+.binder-today { margin: 0; padding: 0 10px 0 30px; color: var(--fg-soft); font-size: var(--text-sm); }
+/* With Wordict above it, the total no longer floats to the column's foot on its own. */
+.binder-wordict + .binder-total { margin-top: 2px; }
+.binder-wordict { margin-top: auto; }
+
+.wordict-page { max-width: 820px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.wordict-page h1 { font-size: var(--text-h1); margin: 0; }
+.wordict-page h1 .module-plain { color: var(--muted); font-weight: 400; }
+.wordict-page h1:focus, .wordict-page h2:focus, .wordict-page h3:focus { outline: none; }
+.wordict-page h1:focus-visible, .wordict-page h2:focus-visible, .wordict-page h3:focus-visible { outline: 2px solid var(--accent); }
+.wordict-page > .dry-line { margin: 0; }
+.wordict-back { align-self: flex-start; min-height: 36px; display: inline-flex; align-items: center; }
+.wordict-notice { margin: 0; padding: 10px 12px; border-left: 3px solid var(--border-strong); background: var(--surface); border-radius: 0 var(--radius) var(--radius) 0; }
+.wordict-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 18px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.wordict-card h2 { font-size: var(--text-h2); font-weight: 600; margin: 0; }
+.wordict-card h3 { font-size: var(--text-md); font-weight: 600; margin: 4px 0 0; }
+.wordict-card p { margin: 0; }
+.wordict-figure { font-size: var(--text-lg); font-weight: 600; color: var(--fg); overflow-wrap: anywhere; }
+.wordict-card progress { width: 100%; max-width: 420px; height: 10px; accent-color: var(--accent); }
+.wordict-card > div > button { min-height: 40px; }
+
+.wordict-range { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.wordict-range legend { float: left; margin-right: 4px; font-weight: 600; }
+.wordict-range .setting-option { min-height: 36px; padding: 0 12px; font-size: var(--text-sm); }
+
+.daily-chart { width: 100%; min-width: 0; overflow: hidden; }
+.daily-chart svg { display: block; max-width: 100%; height: auto; }
+.chart-bar { fill: var(--accent); }
+.chart-axis { stroke: var(--border-strong); stroke-width: 1; }
+.chart-goal { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.chart-label { fill: var(--muted); font-size: 12px; font-family: inherit; }
+
+.wordict-table summary { cursor: pointer; min-height: 36px; display: inline-flex; align-items: center; color: var(--accent); }
+.wordict-table summary:hover { color: var(--accent-strong); }
+.table-scroll { overflow-x: auto; max-width: 100%; }
+.wordict-table table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: var(--text-sm); }
+.wordict-table caption { text-align: left; font-weight: 600; padding: 4px 0; }
+.wordict-table th, .wordict-table td { padding: 6px 10px; text-align: left; border-top: 1px solid var(--border); }
+.wordict-table thead th { border-top: 0; font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.wordict-table tbody th { font-weight: 400; white-space: nowrap; }
+.wordict-table td { font-variant-numeric: tabular-nums; }
+
+.wordict-about { display: flex; flex-direction: column; gap: 6px; margin: 0; padding-left: 1.2em; color: var(--fg-soft); }
+
+.unprogress { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.unprogress-item { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-sunk); min-width: 0; }
+.unprogress-item h3 { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--fg-soft); }
+.unprogress-item .wordict-figure { font-size: var(--text-md); }
+.unprogress-item button { margin-top: 4px; }
+
+.promise-standing { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.promise-excuses, .promise-days { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.promise-days li { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); overflow-wrap: anywhere; }
+.promise-day-actions, .promise-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.promise-choices button[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
+
+.goals-form { display: flex; flex-direction: column; gap: 14px; }
+.goal-input { display: flex; align-items: center; gap: 8px; }
+.goal-input input { flex: 1 1 auto; min-width: 0; min-height: var(--control); }
+.goal-unit { flex: none; color: var(--fg-soft); }
+
+@media (max-width: 760px) {
+  .wordict-card { padding: 14px; }
+  .binder-wordict { margin-top: 12px; }
+}
+@media (forced-colors: active) {
+  .chart-bar { fill: CanvasText; }
+  .chart-goal { stroke: CanvasText; }
+  .chart-label { fill: CanvasText; }
+}
