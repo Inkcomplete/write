@@ -8,7 +8,7 @@
 
 Inkcomplete does not track you or how you use it, in any way. So I have no idea whether anyone other than me is using it.
 
-If you are, please **star this repository** (the ☆ Star button at the top of the page). It is the only way I can tell.
+If you are, please **star Inkcomplete on GitHub** (the ☆ Star button at the top of [its page there](https://github.com/Inkcomplete/write)). It is the only way I can tell.
 
 And if you would like to say hello, [there is a thread for that](https://github.com/Inkcomplete/write/discussions/1).
 

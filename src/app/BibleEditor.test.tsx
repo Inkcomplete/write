@@ -93,8 +93,10 @@ describe('Story bible in the binder', () => {
     const user = userEvent.setup();
     for (const [label, type] of [['Place', 'place'], ['Note', 'note'], ['Research', 'research']] as const) {
       await user.click(await binder().findByRole('button', { name: 'Add to story bible' }));
-      await user.click(screen.getByRole('button', { name: label }));
+      await user.click(await screen.findByRole('button', { name: label }));
       await waitFor(async () => expect((await store.bibleIndex(pid)).map((e) => e.title)).toContain(`Untitled ${type}`));
+      // The new entry opens; the next menu is asked for only once that has settled.
+      await waitFor(() => expect(binder().getByRole('link', { name: `Untitled ${type}` })).toHaveAttribute('aria-current', 'page'));
     }
   });
 

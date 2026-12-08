@@ -150,4 +150,12 @@ export interface StorageProvider {
    * Absent for storage that never signs in.
    */
   hasToken?(): boolean;
+  /**
+   * Cloud storage: "Sign out in this tab". Forgets the sign-in held by this tab (in memory and in
+   * the tab's sessionStorage) and asks for none without the writer's click. Revokes nothing and
+   * makes no request. Absent for storage that never signs in.
+   */
+  signOutHere?(): void;
+  /** Cloud storage: calls `listener` whenever the sign-in held here starts or ends; returns the unsubscribe. */
+  watchSignIn?(listener: () => void): () => void;
 }

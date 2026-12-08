@@ -37,6 +37,11 @@ const REQUEST_TIMEOUT_MS = 30_000;
 
 /** The one sessionStorage key that holds the OneDrive sign-in for this tab. */
 export const SIGN_IN_STORAGE_KEY = 'inkcomplete.onedrive.signin';
+/**
+ * Set (to '1', never a token) while the writer has pressed "Sign out in this tab" and not signed in
+ * again since, so a reload in the tab makes no hidden attempt either.
+ */
+export const SIGNED_OUT_STORAGE_KEY = 'inkcomplete.onedrive.signedout';
 const SIGN_IN_STORAGE_VERSION = 1;
 /** Longer than any refresh token; a value beyond it is not one. */
 const MAX_REFRESH_TOKEN_LENGTH = 16_384;
@@ -167,6 +172,9 @@ export class MicrosoftAuth {
   private expiry = 0;
   private refreshToken: string | null = null;
   private silentTried = false;
+  /** Goes up when the sign-in held here is forgotten: an answer to an older request is then discarded. */
+  private generation = 0;
+  private readonly listeners = new Set<() => void>();
   private prepared: Attempt | null = null;
   private preparing: Promise<void> | null = null;
   private readonly pending = new Set<Pending>();
@@ -189,6 +197,22 @@ export class MicrosoftAuth {
     this.listen = deps.listen ?? defaultListen;
     this.storage = deps.storage === undefined ? tabStorage() : deps.storage;
     this.refreshToken = this.readStored();
+    // Signed out in this tab: no hidden attempt until the writer clicks to sign in.
+    try {
+      if (this.storage?.getItem(SIGNED_OUT_STORAGE_KEY) === '1') this.silentTried = true;
+    } catch {
+      // Storage is blocked: memory only.
+    }
+  }
+
+  /** Calls `listener` whenever the sign-in held here starts or ends; returns the unsubscribe. */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  }
+
+  private changed(): void {
+    for (const listener of [...this.listeners]) listener();
   }
 
   /**
@@ -232,6 +256,7 @@ export class MicrosoftAuth {
    */
   private setRefreshToken(token: string | null): void {
     this.refreshToken = token;
+    this.changed();
     if (!this.storage) return;
     try {
       if (token === null) {
@@ -298,17 +323,36 @@ export class MicrosoftAuth {
   invalidate(): void {
     this.accessToken = null;
     this.expiry = 0;
+    this.changed();
   }
 
   /**
    * Forgets the sign-in held for this tab (the access token, and the refresh token in memory and
    * in the tab's storage), so the next interactive getToken opens the sign-in window with the
-   * account chooser, as a first sign-in does.
+   * account chooser, as a first sign-in does. A renewal or sign-in still on its way is discarded
+   * when it answers, so it cannot bring the forgotten sign-in back.
    */
   forget(): void {
+    this.generation += 1;
+    this.inFlight = { interactive: null, quiet: null };
     this.accessToken = null;
     this.expiry = 0;
     this.setRefreshToken(null);
+  }
+
+  /**
+   * "Sign out in this tab": forget(), and no hidden attempt either, on this page or after a reload
+   * in this tab, until the writer clicks to sign in. Nothing is revoked at Microsoft and no
+   * request is made: other tabs and devices stay signed in.
+   */
+  signOut(): void {
+    this.silentTried = true;
+    try {
+      this.storage?.setItem(SIGNED_OUT_STORAGE_KEY, '1');
+    } catch {
+      // Storage is blocked: this page remembers it, a reload does not.
+    }
+    this.forget();
   }
 
   private track(kind: 'interactive' | 'quiet', run: Promise<string>): Promise<string> {
@@ -372,6 +416,7 @@ export class MicrosoftAuth {
 
   /** Opens the window synchronously (with its address when prepared, otherwise blank first). */
   private signInWithWindow(): Promise<string> {
+    const generation = this.generation;
     const prepared = this.prepared;
     this.prepared = null;
     let win: SignInWindow | null;
@@ -398,7 +443,7 @@ export class MicrosoftAuth {
             if (opened.closed) reject(new MicrosoftAuthRequiredError('The sign-in window was closed.', 'popup_closed'));
           }, CLOSED_POLL_MS);
         });
-        return await this.finish(reply, attempt);
+        return await this.finish(reply, attempt, generation);
       } finally {
         clearInterval(timer);
         try {
@@ -412,6 +457,7 @@ export class MicrosoftAuth {
 
   /** prompt=none in a hidden frame: answers only if Microsoft can sign in without showing anything. */
   private async signInHidden(): Promise<string> {
+    const generation = this.generation;
     const attempt = this.prepared ?? (await newAttempt());
     if (this.prepared === attempt) this.prepared = null;
     let frame: { remove(): void } | null = null;
@@ -424,7 +470,7 @@ export class MicrosoftAuth {
         );
         frame = this.openFrame(this.authorizeUrl(attempt, true));
       });
-      return await this.finish(reply, attempt);
+      return await this.finish(reply, attempt, generation);
     } finally {
       clearTimeout(timer);
       (frame as { remove(): void } | null)?.remove();
@@ -461,7 +507,7 @@ export class MicrosoftAuth {
     }
   }
 
-  private async finish(reply: AuthMessage, attempt: Attempt): Promise<string> {
+  private async finish(reply: AuthMessage, attempt: Attempt, generation: number): Promise<string> {
     if (reply.error || !reply.code) {
       throw new MicrosoftAuthRequiredError('Microsoft sign-in did not finish.', reply.error ?? 'no_code');
     }
@@ -474,10 +520,11 @@ export class MicrosoftAuth {
       scope: MICROSOFT_SCOPES,
     });
     // A new sign-in (perhaps another account) replaces whatever was remembered, even with nothing.
-    return this.keep(response, true);
+    return this.keep(response, true, generation);
   }
 
   private async refresh(): Promise<string> {
+    const generation = this.generation;
     const refreshToken = this.refreshToken;
     if (!refreshToken) throw new MicrosoftAuthRequiredError('Sign in to Microsoft to keep saving.', 'sign_in_needed');
     try {
@@ -488,7 +535,7 @@ export class MicrosoftAuth {
         scope: MICROSOFT_SCOPES,
       });
       // Microsoft sends a new refresh token with each renewal: it replaces the one just used.
-      return this.keep(response, false);
+      return this.keep(response, false, generation);
     } catch (error) {
       // Refused (invalid_grant: ended, withdrawn, already replaced): forget it everywhere.
       if (error instanceof AuthRequiredError && this.refreshToken === refreshToken) this.setRefreshToken(null);
@@ -497,15 +544,28 @@ export class MicrosoftAuth {
   }
 
   /** `fresh`: the answer to a new sign-in, whose refresh token (or lack of one) replaces the old. */
-  private keep(response: TokenResponse, fresh: boolean): string {
+  private keep(response: TokenResponse, fresh: boolean, generation: number): string {
+    if (generation !== this.generation) {
+      // The sign-in was forgotten while this was on its way: it must not come back.
+      throw new MicrosoftAuthRequiredError('The sign-in was cancelled. Sign in to keep saving.', 'signed_out');
+    }
     if (!response.access_token) throw new MicrosoftAuthRequiredError('Microsoft sent no token.', 'no_token');
     if (!hasAppFolderScope(response.scope)) {
       throw new MicrosoftAuthRequiredError('OneDrive access was not granted.', 'missing_scope');
     }
     this.accessToken = response.access_token;
     this.expiry = Date.now() + Number(response.expires_in ?? 0) * 1000;
+    if (fresh) {
+      // Signed in again: a later reload may renew quietly as before.
+      try {
+        this.storage?.removeItem(SIGNED_OUT_STORAGE_KEY);
+      } catch {
+        // Storage is blocked: memory only.
+      }
+    }
     if (response.refresh_token) this.setRefreshToken(response.refresh_token);
     else if (fresh) this.setRefreshToken(null);
+    else this.changed();
     return response.access_token;
   }
 

@@ -550,3 +550,91 @@ describe('the sign-in kept for the tab (sessionStorage)', () => {
     expect(said()).toEqual([]);
   });
 });
+
+// "Sign out in this tab" (owner, 9 December 2026): the writer forgets the Google Drive sign-in held
+// by this tab on purpose. Nothing is revoked at Google and no request is made.
+describe('signOut(): "Sign out in this tab"', () => {
+  const FAKE = 'ya29.fake-token-for-tests';
+  const KEY = 'inkcomplete.gdrive.signin';
+
+  function signedIn() {
+    const s = setup();
+    s.fake.setRespond((_r, cb) => cb({ access_token: FAKE, expires_in: '3600', scope: BOTH }));
+    return s;
+  }
+
+  it('forgets the token in memory and the stored record; nothing is asked of Google, revoked or fetched', async () => {
+    const { auth, fake, loadScript } = signedIn();
+    expect(await auth.getToken(true)).toBe(FAKE);
+    expect(sessionStorage.getItem(KEY)).toContain(FAKE);
+    const fetchSpy = vi.fn(() => Promise.reject(new Error('no request may be made after signing out')));
+    vi.stubGlobal('fetch', fetchSpy);
+    const asked = fake.requests.length;
+
+    auth.signOut();
+
+    expect(auth.hasToken()).toBe(false);
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+    // The token was still good for most of an hour: a quiet request must not get it back.
+    const error = await auth.getToken(false).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AuthRequiredError);
+    expect(fake.requests).toHaveLength(asked);
+    expect(fake.revoked).toEqual([]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(loadScript).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+
+  it('an answer from Google already on its way when the writer signs out is not kept', async () => {
+    const { auth, fake } = signedIn();
+    let answer: (() => void) | null = null;
+    fake.setRespond((_r, cb) => {
+      answer = () => cb({ access_token: FAKE, expires_in: '3600', scope: BOTH });
+    });
+    const pending = auth.getToken(false);
+    await vi.waitFor(() => expect(answer).not.toBeNull());
+
+    auth.signOut();
+    answer!();
+
+    await expect(pending).rejects.toBeInstanceOf(AuthRequiredError);
+    expect(auth.hasToken()).toBe(false);
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+    expect(fake.requests).toHaveLength(1); // the one already asked; no new quiet request
+  });
+
+  it('a reload stays signed out without asking Google; the next click signs in as usual', async () => {
+    const first = signedIn();
+    await first.auth.getToken(true);
+    first.auth.signOut();
+
+    const reloaded = signedIn();
+    expect(reloaded.auth.hasToken()).toBe(false);
+    await expect(reloaded.auth.getToken(false)).rejects.toBeInstanceOf(AuthRequiredError);
+    expect(reloaded.loadScript).not.toHaveBeenCalled();
+    expect(reloaded.fake.requests).toEqual([]);
+    expect(Object.values(sessionStorage).join(' ')).not.toContain(FAKE);
+
+    expect(await reloaded.auth.getToken(true)).toBe(FAKE);
+    expect(reloaded.auth.hasToken()).toBe(true);
+    expect(sessionStorage.getItem(KEY)).toContain(FAKE);
+    // Signed in again: a quiet request works once more after the token is refused.
+    reloaded.auth.invalidate();
+    expect(await reloaded.auth.getToken(false)).toBe(FAKE);
+  });
+
+  it('tells who listens when the sign-in held here starts and ends', async () => {
+    const { auth } = signedIn();
+    const heard = vi.fn();
+    const stop = auth.subscribe(heard);
+    await auth.getToken(true);
+    expect(heard).toHaveBeenCalled();
+    heard.mockClear();
+    auth.signOut();
+    expect(heard).toHaveBeenCalled();
+    stop();
+    heard.mockClear();
+    await auth.getToken(true);
+    expect(heard).not.toHaveBeenCalled();
+  });
+});

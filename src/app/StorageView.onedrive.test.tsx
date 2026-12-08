@@ -188,16 +188,83 @@ describe('what the cards say about the sign-in ending (always, not only after a 
   const GOOGLE =
     'A sign-in to Google Drive from a web app does not last. Google ends it after about an hour, and gives an app with no server no way to renew it without you. Inkcomplete keeps it in this browser tab only, so reloading the page does not end it, but each tab or window signs in for itself and closing the tab ends it. When it ends, Inkcomplete keeps your work on this device and asks you to sign in again; nothing is lost.';
 
+  const ONEDRIVE_SHORT = 'OneDrive ends a browser sign-in after a while, and you will need to sign in again.';
+  const GOOGLE_SHORT = 'Google Drive ends a browser sign-in after about an hour, and you will need to sign in again.';
+  const readMore = (name: string) => within(card(name)).getByRole('button', { name: /Read more|Show less/ });
+
   it.each([
     ['the book’s storage screen', () => `#/p/${pid}/storage`],
     ['"Open a book from storage"', () => '#/storage'],
-  ])('%s: OneDrive and Google Drive each carry the note; a folder and S3 have no sign-in and no note', async (_name, hash) => {
+  ])('%s: OneDrive and Google Drive each carry the short note, collapsed; a folder and S3 have no sign-in and no note', async (_name, hash) => {
     openApp(hash());
     const onedrive = await screen.findByRole('region', { name: 'OneDrive' });
-    expect(within(onedrive).getByRole('note')).toHaveTextContent(ONEDRIVE);
-    expect(within(card('Google Drive')).getByRole('note')).toHaveTextContent(GOOGLE);
+    expect(within(onedrive).getByRole('note')).toHaveTextContent(`${ONEDRIVE_SHORT} Read more`);
+    expect(within(card('Google Drive')).getByRole('note')).toHaveTextContent(`${GOOGLE_SHORT} Read more`);
+    for (const [name, full] of [['OneDrive', ONEDRIVE], ['Google Drive', GOOGLE]]) {
+      const button = readMore(name);
+      expect(button).toHaveAccessibleName('Read more');
+      expect(button).toHaveAttribute('type', 'button');
+      expect(button).toHaveAttribute('aria-expanded', 'false');
+      const panel = document.getElementById(button.getAttribute('aria-controls')!);
+      expect(panel).not.toBeNull();
+      expect(panel).not.toBeVisible();
+      expect(within(card(name)).getByText(full)).not.toBeVisible();
+    }
     expect(within(card('A folder on this computer')).queryByRole('note')).toBeNull();
     expect(within(card('S3-compatible storage')).queryByRole('note')).toBeNull();
     expect(screen.queryByText(/weakness|flaw/i)).toBeNull();
+  });
+
+  it.each([
+    ['the book’s storage screen', () => `#/p/${pid}/storage`],
+    ['"Open a book from storage"', () => '#/storage'],
+  ])('%s: Read more shows the full note, Show less hides it, and focus stays on the button', async (_name, hash) => {
+    openApp(hash());
+    await screen.findByRole('region', { name: 'OneDrive' });
+    const button = readMore('OneDrive');
+    await userEvent.click(button);
+    expect(button).toHaveAccessibleName('Show less');
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(button).toHaveFocus();
+    const panel = document.getElementById(button.getAttribute('aria-controls')!)!;
+    expect(panel).toBeVisible();
+    expect(panel).toHaveTextContent(ONEDRIVE);
+    expect(within(card('OneDrive')).getByRole('note')).toHaveTextContent(ONEDRIVE_SHORT);
+    await userEvent.click(button);
+    expect(button).toHaveAccessibleName('Read more');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(button).toHaveFocus();
+    expect(panel).not.toBeVisible();
+  });
+
+  it('the two cards open independently, and from the keyboard', async () => {
+    openApp(`#/p/${pid}/storage`);
+    await screen.findByRole('region', { name: 'OneDrive' });
+    const google = readMore('Google Drive');
+    google.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(google).toHaveAttribute('aria-expanded', 'true');
+    expect(within(card('Google Drive')).getByText(GOOGLE)).toBeVisible();
+    expect(readMore('OneDrive')).toHaveAttribute('aria-expanded', 'false');
+    expect(within(card('OneDrive')).getByText(ONEDRIVE)).not.toBeVisible();
+    const onedrive = readMore('OneDrive');
+    onedrive.focus();
+    await userEvent.keyboard(' ');
+    expect(within(card('OneDrive')).getByText(ONEDRIVE)).toBeVisible();
+    await userEvent.click(google);
+    expect(google).toHaveAttribute('aria-expanded', 'false');
+    expect(within(card('Google Drive')).getByText(GOOGLE)).not.toBeVisible();
+    expect(within(card('OneDrive')).getByText(ONEDRIVE)).toBeVisible();
+  });
+
+  it('is collapsed again each time the screen opens', async () => {
+    openApp(`#/p/${pid}/storage`);
+    await screen.findByRole('region', { name: 'OneDrive' });
+    await userEvent.click(readMore('OneDrive'));
+    expect(readMore('OneDrive')).toHaveAttribute('aria-expanded', 'true');
+    cleanup();
+    openApp(`#/p/${pid}/storage`);
+    await screen.findByRole('region', { name: 'OneDrive' });
+    expect(readMore('OneDrive')).toHaveAttribute('aria-expanded', 'false');
   });
 });

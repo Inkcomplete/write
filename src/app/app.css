@@ -1037,10 +1037,33 @@ button.topbar-status-action.warn:hover:not(:disabled) { background: var(--warn-b
 /* What to expect of a storage's sign-in: a box in the warning colours, there at all times. */
 .storage-info { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--warn-bg); color: var(--warn-fg); font-size: var(--text-sm); }
 .storage-info svg { flex: none; margin-top: 1px; }
+/* The short line, and the whole explanation under it once "Read more" is pressed. */
+.storage-info-text { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.storage-info-text p { margin: 0; }
+/* "Read more" / "Show less": a real button that looks like a link, in the box's own colour. */
+button.storage-info-more {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+button.storage-info-more:hover:not(:disabled) { background: none; color: inherit; text-decoration-thickness: 2px; }
 .storage-unavailable { color: var(--warn-fg); background: var(--warn-bg); padding: 8px 10px; border-radius: var(--radius-sm); }
 .storage-warn { color: var(--warn-fg); }
 .storage-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 4px; }
 .storage-actions button { white-space: normal; text-align: center; }
+/* "Signed out in this tab." on a sign-in card; while empty it takes no room (nor the card's gap). */
+.storage-said { color: var(--accent-strong); font-weight: 600; }
+.storage-said:empty { margin-top: -10px; }
 .storage-failure { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .storage-failure [role='alert'] { color: var(--danger-strong); background: var(--danger-bg); padding: 8px 10px; border-radius: var(--radius-sm); }
 .storage-more { font-size: var(--text-sm); }
