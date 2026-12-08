@@ -49,6 +49,18 @@ async function salt() {
 }
 
 describe('loadPrintBook', () => {
+  it('never reads notes: an open note on a scene is not printed (step 11 constraint 5)', async () => {
+    const { ch } = await salt();
+    const s = await addScene(store, pid, ch, 'Tide', 'The tide turned.');
+    await store.addNoteEvent(pid, { id: 'opennote0001', kind: 'note', note: 'opennote0001', target: { kind: 'scene', id: s }, on: 'Tide', text: 'Check the tide tables.', source: 'writer', at: '2026-12-07T10:00:00.000Z' });
+    const list = vi.spyOn(store, 'listNoteFiles');
+    const loaded = (await loadPrintBook(pid, SCENES))!;
+    const html = printDocument(loaded.book, { ...DOC, pictures: loaded.pictures });
+    expect(html).toContain('The tide turned.');
+    expect(html).not.toContain('Check the tide tables.');
+    expect(list).not.toHaveBeenCalled();
+  });
+
   it('the whole book as one model: the same chapters and front pages as the e-book (constraint 9)', async () => {
     await salt();
     await store.setDetail(pid, 'author', 'Ann Writer');
