@@ -3,7 +3,7 @@ import type { Table, Transaction } from 'dexie';
 import { InkDb } from './db';
 import type { FileRow, ProviderId, SceneIndexRow } from './db';
 import { pictureDigest, PicturesDb, type PictureRow } from './picturesDb';
-import { History, isQuotaError } from '../history/history';
+import { History, isQuotaError, type SaveBudget } from '../history/history';
 import { HistoryDb, type KeepReason, type TrashedRow, type Version } from '../history/historyDb';
 import { raiseHistoryNotice } from '../history/notice';
 import { ASSISTANT_GAP_MS, MANIFEST_GAP_MS, shouldKeepWhileWriting } from '../history/policy';
@@ -991,10 +991,12 @@ export class ProjectStore {
     missing: string,
   ): Promise<void> {
     const { db } = this;
+    // One save gives up half of the history at most once, however many of its steps are refused (T2 review M4).
+    const save: SaveBudget = { halved: false };
     const write = async (): Promise<void> => {
       for (let tries = 1; ; tries++) {
         const seen = await find();
-        if (seen) await this.keepBeforeWrite(projectId, seen, next(seen).body, keep);
+        if (seen) await this.keepBeforeWrite(projectId, seen, next(seen).body, keep, save);
         const written = await this.tx('rw', [db.projects, db.files, db.sceneIndex], async () => {
           if (!(await db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
           const row = await find();
@@ -1015,7 +1017,8 @@ export class ProjectStore {
       console.error(e);
       let removed = 0;
       try {
-        removed = (await this.history.thin(projectId, new Date(), { refused: true })).removed;
+        removed = (await this.history.thin(projectId, new Date(), { refused: !save.halved })).removed;
+        save.halved = true;
       } catch (thinning) {
         console.error(thinning);
       }
@@ -1025,7 +1028,7 @@ export class ProjectStore {
   }
 
   /** Keeps `row`'s text before the writer's write replaces its body with `nextBody`, when the rule asks for it. Never throws. */
-  private async keepBeforeWrite(projectId: string, row: FileRow, nextBody: string, reason: WriteOptions['keep']): Promise<void> {
+  private async keepBeforeWrite(projectId: string, row: FileRow, nextBody: string, reason: WriteOptions['keep'], save?: SaveBudget): Promise<void> {
     if (bodyOf(row.text) === nextBody) return; // a card change: nothing is replaced
     const itemId = parsePath(row.path)?.id;
     if (!itemId) return;
@@ -1041,16 +1044,16 @@ export class ProjectStore {
     } catch (e) {
       console.error(e); // the history database is out of reach: `keep` says so, and the write goes ahead
     }
-    await this.keepText(projectId, row, reason ?? 'writing', at);
+    await this.keepText(projectId, row, reason ?? 'writing', at, save);
   }
 
   /**
    * Keeps a file's text as a version and gives the version that holds it; null when nothing was
    * kept (a file with no history, a blank text, or a history that cannot be written). Never throws.
    */
-  private async keepText(projectId: string, row: { path: string; text: string }, reason: KeepReason, at: Date = new Date()): Promise<Version | null> {
+  private async keepText(projectId: string, row: { path: string; text: string }, reason: KeepReason, at: Date = new Date(), save?: SaveBudget): Promise<Version | null> {
     try {
-      return await this.history.keep(projectId, row.path, row.text, reason, titleOfFile(row.path, row.text), at);
+      return await this.history.keep(projectId, row.path, row.text, reason, titleOfFile(row.path, row.text), at, save);
     } catch (e) {
       console.error(e);
       return null;

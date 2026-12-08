@@ -316,6 +316,35 @@ describe('history never blocks writing (constraint 3)', () => {
     expect(useHistoryNotice.getState().notice).toBe('thinned');
   });
 
+  // T2 review M4: the keep before the write, the write itself and the keep of the second look can
+  // each be refused for lack of room; together they give up half of the history once, not three times.
+  it('one save gives up half of the history at most once, however often it is refused', async () => {
+    const { store, id, s } = await book();
+    for (let i = 0; i < 9; i++) {
+      at(i * 11 * MIN);
+      await store.writeScene(id, s, `Draft ${i}.`);
+    }
+    at(9 * 11 * MIN);
+    const before = (await store.history.historySize(id)).versions;
+    expect(before).toBe(9);
+    const quota = () => new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    const addText = store.history.db.texts.add.bind(store.history.db.texts);
+    // The version is refused twice (the first try and the one after thinning), then the save itself once.
+    const refuseText = vi.spyOn(store.history.db.texts, 'add').mockRejectedValueOnce(quota()).mockRejectedValueOnce(quota());
+    refuseText.mockImplementation(addText);
+    const put = store.db.files.put.bind(store.db.files);
+    const refuse = vi.spyOn(store.db.files, 'put').mockRejectedValueOnce(quota());
+    refuse.mockImplementation(put);
+    const thin = vi.spyOn(store.history, 'thin');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await store.writeScene(id, s, 'Draft 9.');
+    expect((await store.readScene(id, s.id)).body).toBe('Draft 9.');
+    expect(thin.mock.calls.filter((c) => c[2]?.refused)).toHaveLength(1);
+    // Half went once: of nine versions more than a quarter are left.
+    expect((await store.history.historySize(id)).versions).toBeGreaterThan(before / 4);
+    takeUnkept(); // the first look's version was refused twice: that is what this test is about
+  });
+
   it('a save refused twice for lack of room fails as before, after one try more and no loop', async () => {
     const { store, id, s } = await book();
     const quota = () => new DOMException('The quota has been exceeded.', 'QuotaExceededError');

@@ -38,6 +38,12 @@ export function isQuotaError(e: unknown): boolean {
   return false;
 }
 
+/** What one save has already cost the history: passed to every `keep` and thinning the save causes. */
+export interface SaveBudget {
+  /** Half of the book's history was given up for this save: further refusals thin by the bands only. */
+  halved: boolean;
+}
+
 export class History {
   /** Per book, when it was last thinned in this session (ms). */
   private readonly lastThin = new Map<string, number>();
@@ -63,7 +69,16 @@ export class History {
    * to. The one exception is a text removed on another device (`remote-delete`), whose version is
    * what lists the item as removed (F6).
    */
-  async keep(projectId: string, path: string, text: string, reason: KeepReason, title: string, now: Date = new Date()): Promise<Version | null> {
+  async keep(
+    projectId: string,
+    path: string,
+    text: string,
+    reason: KeepReason,
+    title: string,
+    now: Date = new Date(),
+    /** The save this keep belongs to: one save gives up half of the history at most once (T2 review M4). */
+    save?: SaveBudget,
+  ): Promise<Version | null> {
     const itemId = itemIdOf(path);
     if (itemId === null) return null;
     if (reason !== 'remote-delete' && itemId !== MANIFEST && isBlankBody(text)) return null;
@@ -84,7 +99,9 @@ export class History {
     let removed = 0;
     try {
       // Only the browser being out of space gives up half of the history; any other failure thins by the bands.
-      removed = (await this.thin(projectId, now, { refused: outOfSpace })).removed;
+      const refused = outOfSpace && !save?.halved;
+      if (refused && save) save.halved = true;
+      removed = (await this.thin(projectId, now, { refused })).removed;
     } catch (e) {
       console.error(e);
     }
