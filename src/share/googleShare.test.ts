@@ -578,6 +578,40 @@ describe('update', () => {
       expect(s.drive.permissionsOf(result.remoteId)).toEqual([]);
     });
 
+    it('`moved` is told of the new copy before it gets its link, when the old link is already gone (T5 review I2)', async () => {
+      const s = setup();
+      const { made, record } = await shared(s);
+      s.drive.refuseDocUpdate = true;
+      const seen: Array<{ copy: { remoteId: string; link: string | null }; fresh: unknown[]; old: unknown[] }> = [];
+      const result = await s.target.update(record, WORD_2, async (copy) => {
+        seen.push({ copy, fresh: s.drive.permissionsOf(copy.remoteId), old: s.drive.permissionsOf(made.remoteId) });
+      });
+      expect(seen).toEqual([{ copy: { remoteId: result.remoteId, link: result.link }, fresh: [], old: [] }]);
+      expect(s.drive.permissionsOf(result.remoteId)).toHaveLength(1);
+    });
+
+    it('when `moved` rejects (the new copy could not be recorded) it gets no link: the error says the old link is gone and where the new copy is', async () => {
+      const s = setup();
+      const { made, record } = await shared(s);
+      s.drive.refuseDocUpdate = true;
+      const e = await caught(s.target.update(record, WORD_2, () => Promise.reject(new Error('not saved'))));
+      expect(e.code).toBe('refused');
+      expect(e.message).toBe(GOOGLE_SHARE_TEXT.notRecorded);
+      expect(e.stopped).toEqual({ copyDeleted: true });
+      const fresh = docs(s.drive).find((d) => d.id !== made.remoteId)!;
+      expect(e.left).toEqual({ remoteId: fresh.id, link: `https://docs.google.com/document/d/${fresh.id}/edit?usp=drivesdk`, linkState: 'none' });
+      expect(s.drive.permissionsOf(fresh.id)).toEqual([]);
+      expect(s.drive.permissionsOf(made.remoteId)).toEqual([]);
+    });
+
+    it('`moved` is not called when the copy is replaced in place', async () => {
+      const s = setup();
+      const { record } = await shared(s);
+      const moved = vi.fn(async () => {});
+      await s.target.update(record, WORD_2, moved);
+      expect(moved).not.toHaveBeenCalled();
+    });
+
     it('the access is the one the old copy really has, not the one the record says', async () => {
       const s = setup();
       const { record } = await shared(s, 'comment');
@@ -679,7 +713,12 @@ describe('stop', () => {
     await s.target.stop(record);
     expect(s.drive.permissionsOf(made.remoteId)).toEqual([]);
     const list = `GET /drive/v3/files/${made.remoteId}/permissions?fields=${encodeURIComponent('nextPageToken,permissions(id,type,role)')}`;
-    expect(s.sent().slice(-4)).toEqual([
+    const sent = s.sent().slice(-5);
+    // Every file marked with this record's id is looked for (T5 review I2): here there is only the one.
+    expect(decodeURIComponent(sent[1]!.replace(/\+/g, ' '))).toBe(
+      `GET /drive/v3/files?q=appProperties has { key='inkcompleteShare' and value='${SHARE}' }&fields=nextPageToken,files(id)&pageSize=1000`,
+    );
+    expect([sent[0], ...sent.slice(2)]).toEqual([
       `GET /drive/v3/files/${made.remoteId}?fields=${encodeURIComponent('id,trashed,appProperties,webViewLink')}`,
       list,
       `DELETE /drive/v3/files/${made.remoteId}/permissions/anyoneWithLink`,
@@ -713,6 +752,39 @@ describe('stop', () => {
     expect(s.drive.permissionsOf(made.remoteId)).toEqual([]);
     expect(s.sent().filter((r) => r.startsWith('DELETE'))).toEqual([`DELETE /drive/v3/files/${made.remoteId}/permissions/anyoneWithLink`]);
     expect(s.sent().filter((r) => r.includes('pageToken=fake-permissions-page-100'))).toHaveLength(2);
+  });
+
+  it('an update by new copy whose record was never saved, then Stop from the old record: the new copy’s link is removed too (T5 review I2)', async () => {
+    const s = setup();
+    const { made, record } = await shared(s);
+    s.drive.refuseDocUpdate = true;
+    // The tab died before the new copy's id reached the record: `record` still names the old copy.
+    const result = await s.target.update(record, WORD_2);
+    expect(s.drive.permissionsOf(result.remoteId)).toHaveLength(1);
+    await s.target.stop(record);
+    expect(s.drive.permissionsOf(result.remoteId)).toEqual([]);
+    expect(s.drive.permissionsOf(made.remoteId)).toEqual([]);
+  });
+
+  it('a second copy of the same record whose link cannot be removed: not reported as stopped', async () => {
+    const s = setup((drive) => async (input, init) => {
+      if (init?.method === 'DELETE' && drive.requests.filter((r) => r.method === 'DELETE').length >= 1) return new Response(null, { status: 204 });
+      return drive.fetch(input, init);
+    });
+    const { record } = await shared(s);
+    s.drive.refuseDocUpdate = true;
+    const result = await s.target.update(record, WORD_2);
+    const e = await caught(s.target.stop(record));
+    expect(e.message).toBe('The link could not be removed, so it still works. Try again.');
+    expect(s.drive.permissionsOf(result.remoteId)).toHaveLength(1);
+  });
+
+  it('another record’s copies are not touched by Stop', async () => {
+    const s = setup();
+    const { record } = await shared(s);
+    const other = await s.target.create(input({ shareId: 'share0000002' }), () => {});
+    await s.target.stop(record);
+    expect(s.drive.permissionsOf(other.remoteId)).toHaveLength(1);
   });
 
   it('a failure on the way is thrown, and the link still works', async () => {
@@ -770,6 +842,28 @@ describe('deleteCopy', () => {
     expect(e.code).toBe('refused');
     expect(e.message).toBe(GOOGLE_SHARE_TEXT.stillShared);
     expect(s.drive.files.get(made.remoteId)!.trashed).toBe(false);
+    expect(s.drive.permissionsOf(made.remoteId)).toHaveLength(1);
+  });
+
+  it('never trashes the record’s copy while a newer copy of the same record is public (T5 review I2)', async () => {
+    const s = setup();
+    const { made, record } = await shared(s);
+    s.drive.refuseDocUpdate = true;
+    const result = await s.target.update(record, WORD_2);
+    s.drive.files.get(made.remoteId)!.trashed = false;
+    const e = await caught(s.target.deleteCopy(record));
+    expect(e.message).toBe(GOOGLE_SHARE_TEXT.stillShared);
+    expect(s.drive.files.get(made.remoteId)!.trashed).toBe(false);
+    expect(s.drive.permissionsOf(result.remoteId)).toHaveLength(1);
+  });
+
+  it('a copy in the trash whose link still works is not “done” (T5 review M2)', async () => {
+    const s = setup();
+    const { made, record } = await shared(s);
+    s.drive.files.get(made.remoteId)!.trashed = true;
+    const e = await caught(s.target.deleteCopy(record));
+    expect(e.code).toBe('refused');
+    expect(e.message).toBe(GOOGLE_SHARE_TEXT.stillShared);
     expect(s.drive.permissionsOf(made.remoteId)).toHaveLength(1);
   });
 

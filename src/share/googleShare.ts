@@ -21,6 +21,10 @@
 //   the Drive trash can still be opened by its link, so `stop` works on a trashed copy too.
 // - Never two permission requests on one copy at once (Google applies only the last): all are
 //   awaited one after the other.
+// - A record's copy may not be its only one (T5 review I2): `update` can make a new copy with the
+//   same mark, and the record may never have learned of it (the tab died). So `stop` removes the
+//   link of every file marked with the record's id, and `deleteCopy` trashes nothing while any of
+//   them has a link. `update` tells its caller of the new copy before that copy gets its link.
 // - No link is made that the writer did not ask for: `update`'s new copy (D16) gets a link only
 //   when the old copy had one, and the old one's is removed first.
 import { isAppId } from '../project/ids';
@@ -75,6 +79,8 @@ export const GOOGLE_SHARE_TEXT = {
   refused: (status: number, reason: string) => `Google Drive refused the request (${refusalName(status, reason)}). Try again.`,
   unreadable: 'Google Drive sent an answer that could not be read. Try again.',
   cancelled: 'Sharing was cancelled.',
+  /** update's new copy (D16) could not be recorded by the caller: it gets no link. */
+  notRecorded: 'The new copy could not be added to the list of what you have shared from this book, so no link was made for it.',
 } as const;
 
 /** The part of GoogleAuth sharing uses (a GoogleAuth fits). */
@@ -409,6 +415,16 @@ export function googleShareTarget(auth: GoogleShareAuth, options: GoogleShareOpt
     return { id: r.remoteId, trashed: file.trashed === true, link: linkFor(r.remoteId, file.webViewLink), bookId: typeof book === 'string' && BOOK_ID_RE.test(book) ? book : null };
   }
 
+  /**
+   * Every file that carries this record's mark, the record's own copy first: a newer copy made by
+   * `update` whose id never reached the record, or a second one left by an upload sent twice. In
+   * the trash or not: a trashed copy's link still works.
+   */
+  async function copiesOf(r: ShareRecord, own: string): Promise<string[]> {
+    const marked = await search(`appProperties has { key=${quote(SHARE_PROPERTY)} and value=${quote(r.id)} }`);
+    return [own, ...marked.filter((id) => id !== own)];
+  }
+
   return {
     where: 'gdocs',
     isConfigured: () => auth.isConfigured(),
@@ -448,7 +464,7 @@ export function googleShareTarget(auth: GoogleShareAuth, options: GoogleShareOpt
       return { remoteId: copy.id, permissionId, link: copy.link };
     },
 
-    async update(r, docx) {
+    async update(r, docx, moved) {
       const file = await owned(r);
       // A copy in the Drive trash is one the writer deleted there.
       if (file.trashed) throw gone();
@@ -484,6 +500,14 @@ export function googleShareTarget(auth: GoogleShareAuth, options: GoogleShareOpt
       }
       const copyDeleted = await trashQuietly(file.id);
       try {
+        // The caller records the new copy before it can be public; one that cannot be recorded gets no link.
+        try {
+          await moved?.({ remoteId: fresh.id, link: fresh.link });
+        } catch {
+          const error = new ShareError('refused', GOOGLE_SHARE_TEXT.notRecorded);
+          error.left = { remoteId: fresh.id, link: fresh.link, linkState: 'none' };
+          throw error;
+        }
         const permissionId = await makeLink(fresh, role === 'commenter' ? 'comment' : 'view');
         return { remoteId: fresh.id, permissionId, link: fresh.link, linkChanged: true };
       } catch (error) {
@@ -514,13 +538,16 @@ export function googleShareTarget(auth: GoogleShareAuth, options: GoogleShareOpt
 
     async stop(r) {
       const file = await owned(r);
-      await removeLink(file.id);
+      for (const id of await copiesOf(r, file.id)) await removeLink(id);
     },
 
     async deleteCopy(r) {
       const file = await owned(r);
+      // Before anything else, also for a copy already in the trash: its link works there too.
+      for (const id of await copiesOf(r, file.id)) {
+        if ((await anyoneOf(id)).length > 0) throw new ShareError('refused', GOOGLE_SHARE_TEXT.stillShared);
+      }
       if (file.trashed) return;
-      if ((await anyoneOf(file.id)).length > 0) throw new ShareError('refused', GOOGLE_SHARE_TEXT.stillShared);
       await trash(file.id);
     },
   };

@@ -88,16 +88,21 @@ export interface LinkTarget {
   ): Promise<MadeCopy>;
   /**
    * Replaces the copy's content. `linkChanged`: the service would not replace it in place, so
-   * there is a new copy behind a new link, and the old link was removed first (D16). A failure
-   * on that path may carry `ShareError.stopped` and `ShareError.left`.
+   * there is a new copy behind a new link, and the old link was removed first (D16). On that path
+   * `moved` is awaited when the old link is gone and before the new copy gets its link: the caller
+   * writes the new copy's id into the record there (as shared, with no permission id yet), so the
+   * record never names a copy other than the one that may be public. When it rejects, the new copy
+   * gets no link. A failure on that path may carry `ShareError.stopped` and `ShareError.left`.
    */
-  update(r: ShareRecord, docx: Uint8Array): Promise<{ remoteId: string; permissionId: string | null; link: string | null; linkChanged: boolean }>;
+  update(r: ShareRecord, docx: Uint8Array, moved?: (copy: UploadedCopy) => Promise<void>): Promise<{ remoteId: string; permissionId: string | null; link: string | null; linkChanged: boolean }>;
   /** Google Docs only: OneDrive links are view only. */
   setAccess?(r: ShareRecord, access: LinkAccess): Promise<void>;
   /**
    * Removes the "anyone with the link" permission and resolves only when the service has answered
    * that the copy has none (one already gone counts as done). A copy the signed-in account cannot
-   * see is ShareError('gone'), never "stopped": it may be in another account, still shared.
+   * see is ShareError('gone'), never "stopped": it may be in another account, still shared. Where
+   * a record can have more than one copy (Google, after an update by new copy), every copy that
+   * carries the record's mark is stopped.
    */
   stop(r: ShareRecord): Promise<void>;
   /**
