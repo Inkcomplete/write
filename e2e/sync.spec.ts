@@ -59,9 +59,9 @@ async function addScene(page: Page, title: string, text: string) {
   await expect(sceneLink(page, title)).toBeVisible();
 }
 
-/** A scene's link in the left column; a one-letter title must not match the Pictures link there. */
+/** A scene's link in the left column; a one-letter title must not match the Pictures or Trash link there. */
 function sceneLink(page: Page, title: string) {
-  return binder(page).getByRole('link', { name: title }).filter({ hasNotText: /^Pictures$/ });
+  return binder(page).getByRole('link', { name: title }).filter({ hasNotText: /^(Pictures|Trash( · \d+)?)$/ });
 }
 
 async function openScene(page: Page, title: string) {

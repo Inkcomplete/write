@@ -9,6 +9,7 @@
 // alone asks for none.
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import Modal from './Modal';
+import { formatSize } from './format';
 import ConfirmDialog from './ConfirmDialog';
 import { getStore } from './store';
 import { download } from './download';
@@ -33,11 +34,7 @@ const NOT_USED = 'Not used in any scene, note page or entry yet.';
 const NOT_CHANGED = 'Could not change the picture. Try again.';
 const LIST_ONLY = 'This changes the description in Pictures only. Scenes keep the description they were given.';
 
-/** `340 kB`, `8.4 MB`: decimal units, as the storage counts them. */
-export function formatSize(bytes: number): string {
-  if (bytes < 1_000_000) return `${Math.max(1, Math.round(bytes / 1000))} kB`;
-  return `${(bytes / 1_000_000).toFixed(1)} MB`;
-}
+export { formatSize };
 
 /** `1 picture · 340 kB`, `12 pictures · 8.4 MB`. */
 export function picturesLine(count: number, bytes: number): string {

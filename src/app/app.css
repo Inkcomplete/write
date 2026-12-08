@@ -921,12 +921,14 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
   .binder, .inspector { display: none; border: 0; border-bottom: 1px solid var(--border); }
   .book-body.show-binder .binder,
   .book-body.show-inspector .inspector,
-  .book-body.show-assistant .inspector { display: flex; }
+  .book-body.show-assistant .inspector,
+  .book-body.show-history .inspector { display: flex; }
   .inspector { flex-direction: column; }
   .inspector-tabs { display: none; }
   /* The open scene card or assistant takes the editor's place, so what is seen follows the tab order. */
   .book-body.show-inspector .editor-pane,
-  .book-body.show-assistant .editor-pane { display: none; }
+  .book-body.show-assistant .editor-pane,
+  .book-body.show-history .editor-pane { display: none; }
   .binder { padding: 16px; }
   .binder-row, .binder-row > a, .binder-folder { min-height: 40px; }
   .binder-row > a, .binder-folder { padding-top: 9px; padding-bottom: 9px; }
@@ -1631,3 +1633,101 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
   .dialog-backdrop:has(> .card-dialog) { padding: 0; }
   .card-dialog { max-width: none; width: 100%; height: 100dvh; max-height: none; border: 0; border-radius: 0; padding: 16px; }
 }
+
+/* ---------- Step 8: History, the Trash, the space notice ---------- */
+/* A calm notice (not an error): History was cut for space; the text is safe. */
+.banner.banner-calm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; background: var(--warn-bg); color: var(--warn-fg); }
+.banner.banner-calm p { margin: 0; flex: 1 1 20rem; }
+
+/* The History tab. */
+.history-panel { display: flex; flex-direction: column; gap: 12px; }
+.history-intro { margin: 0; color: var(--fg-soft); }
+.history-intro:focus { outline: none; }
+.history-said:empty { display: none; }
+.history-said { margin: 0; color: var(--accent-strong); font-weight: 500; }
+.version-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.version-row { display: flex; flex-direction: column; gap: 2px; padding: 10px 0; border-top: 1px solid var(--border); }
+.version-row:first-child { border-top: 0; padding-top: 0; }
+.version-when { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-weight: 600; color: var(--fg); }
+.version-kept { padding: 0 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-strong); font-size: var(--text-xs); font-weight: 600; }
+.version-why { margin: 0; font-size: var(--text-sm); color: var(--muted); }
+.version-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.version-actions button, .version-more, .history-footer button { min-height: 36px; padding: 0 12px; font-size: var(--text-sm); }
+.version-actions button[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); }
+.version-more { align-self: flex-start; }
+.history-footer { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding-top: 12px; border-top: 1px solid var(--border); }
+.history-footer p { margin: 0; font-size: var(--text-sm); }
+
+/* One version, and the trash's View. */
+.version-dialog { max-width: 760px; }
+.version-dialog .dialog-head { align-items: baseline; }
+.version-reason { margin: 0; flex-basis: 100%; font-size: var(--text-sm); }
+.version-switch { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; font-weight: 500; cursor: pointer; }
+.version-switch input { width: auto; min-height: 0; margin: 0; accent-color: var(--accent); }
+.version-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-sunk); font-family: var(--serif); font-size: var(--text-xl); line-height: 1.6; user-select: text; }
+.version-body p { margin: 0 0 0.8em; color: var(--fg); }
+.version-body .version-script, .version-body .version-diff { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.version-body .version-script { font-family: var(--script); font-size: var(--text-md); }
+.version-picture { margin: 0 0 0.8em; padding: 10px; border: 1px dashed var(--field-border); border-radius: var(--radius-sm); font-family: var(--sans); font-size: var(--text-sm); }
+.version-picture p { margin: 0; font-style: italic; color: var(--fg-soft); }
+.version-picture figcaption { margin-top: 4px; color: var(--muted); }
+/* What changed: colour and a line, never colour alone. */
+.version-diff ins { background: var(--accent-soft); color: var(--accent-strong); text-decoration: underline; text-decoration-thickness: 2px; }
+.version-diff del { background: var(--danger-bg); color: var(--danger-strong); text-decoration: line-through; text-decoration-thickness: 2px; }
+@media (forced-colors: active) { .version-diff ins, .version-diff del { background: none; color: CanvasText; } }
+
+/* The Trash link: the last of the left column's book links. */
+.binder-files .binder-trash-link { display: inline-flex; align-items: center; min-height: 36px; padding: 0 10px; color: var(--fg-soft); font-size: var(--text-sm); text-decoration: none; border-radius: var(--radius); }
+.binder-files .binder-trash-link:hover { background: var(--hover); color: var(--fg); }
+.binder-files .binder-trash-link[aria-current='page'] { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+
+/* The Trash page. */
+.trash-page { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+.trash-page h1 { font-size: var(--text-h1); margin: 0; }
+.trash-page h1:focus, .trash-empty:focus { outline: none; }
+.trash-page h1:focus-visible, .trash-empty:focus-visible { outline: 2px solid var(--accent); }
+.trash-page h2 { font-size: var(--text-h2); margin: 0; }
+.trash-intro, .trash-notes { margin: 0; color: var(--fg-soft); }
+.trash-said:empty { display: none; }
+.trash-said { margin: 0; padding: 8px 12px; border-radius: var(--radius); background: var(--accent-soft); color: var(--fg); }
+.trash-empty { padding: 16px 0; }
+.trash-empty p { margin: 0 0 4px; }
+.trash-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+.trash-summary p { margin: 0; }
+.trash-summary .help { flex-basis: 100%; font-size: var(--text-sm); }
+button.btn-danger-quiet { color: var(--danger); border-color: var(--danger); background: var(--surface); }
+button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); color: var(--danger-strong); border-color: var(--danger-strong); }
+.trash-table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.trash-table th, .trash-table td { padding: 8px 10px; text-align: left; vertical-align: middle; border-top: 1px solid var(--border); }
+.trash-table thead th { border-top: 0; font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.trash-table tbody th { font-weight: 500; }
+.trash-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; overflow-wrap: anywhere; }
+.trash-name > span:not(.trash-thumb) { min-width: 0; }
+.trash-help { flex-basis: 100%; font-size: var(--text-sm); font-weight: 400; }
+.trash-thumb { flex: none; width: 40px; height: 40px; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-sunk); }
+.trash-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.trash-actions { white-space: nowrap; }
+.trash-actions button { min-height: 36px; padding: 0 10px; font-size: var(--text-sm); margin: 2px 4px 2px 0; }
+.trash-removed { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.trash-removed > p { margin: 0; }
+.trash-picture { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; font-family: var(--sans); }
+.trash-picture img { max-width: 100%; max-height: 60vh; object-fit: contain; }
+.trash-versions { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); font-family: var(--sans); font-size: var(--text-md); }
+.trash-versions h3 { font-size: var(--text-lg); margin: 0 0 8px; }
+.trash-version-text { margin-top: 12px; font-family: var(--serif); font-size: var(--text-xl); }
+.trash-version-text h4 { font-family: var(--sans); font-size: var(--text-md); margin: 0 0 8px; }
+@media (max-width: 760px) {
+  /* Each row becomes a small card: the page never scrolls sideways. */
+  .trash-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .trash-table, .trash-table tbody, .trash-table tr, .trash-table th, .trash-table td { display: block; }
+  .trash-table tr { padding: 8px 10px; border-top: 1px solid var(--border); }
+  .trash-table tbody tr:first-child { border-top: 0; }
+  .trash-table th, .trash-table td { padding: 2px 0; border: 0; }
+  .trash-table td[data-label]::before { content: attr(data-label) ': '; color: var(--muted); }
+  .trash-actions { white-space: normal; padding-top: 6px !important; }
+}
+
+/* Settings: History on this device. */
+.history-books { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.history-books li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; overflow-wrap: anywhere; }
+.history-books button { min-height: 36px; padding: 0 12px; font-size: var(--text-sm); }

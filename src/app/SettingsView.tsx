@@ -9,6 +9,7 @@ import { saveSettings, useSettings, type DeepPartial, type Settings } from '../s
 import ApiKeySection from './ApiKeySection';
 import StorageKeysSection from './StorageKeysSection';
 import LookSettings from './LookSettings';
+import HistorySettings from './HistorySettings';
 import {
   FOLDER_SETTINGS_TEXT,
   REFUSED_TEXT,
@@ -369,6 +370,7 @@ export default function SettingsView({ projectId }: { projectId: string | null }
           </a>
         </section>
       )}
+      <HistorySettings projectId={projectId} />
       <ApiKeySection />
       <StorageKeysSection />
       <section className="storage-card" aria-labelledby="assistant-title">

@@ -349,7 +349,7 @@ export function SceneCard({
   );
 }
 
-export type InspectorTab = 'card' | 'assistant';
+export type InspectorTab = 'card' | 'assistant' | 'history';
 
 /** Where this device remembers the chosen inspector tab. */
 export const INSPECTOR_TAB_KEY = 'inkcomplete:inspector-tab';
@@ -357,7 +357,8 @@ export const INSPECTOR_TAB_KEY = 'inkcomplete:inspector-tab';
 /** The tab this device last chose; the scene card when none (or storage is unavailable). */
 export function rememberedTab(): InspectorTab {
   try {
-    return localStorage.getItem(INSPECTOR_TAB_KEY) === 'assistant' ? 'assistant' : 'card';
+    const tab = localStorage.getItem(INSPECTOR_TAB_KEY);
+    return tab === 'assistant' || tab === 'history' ? tab : 'card';
   } catch {
     return 'card';
   }
@@ -371,30 +372,33 @@ export function rememberTab(tab: InspectorTab): void {
   }
 }
 
-const TABS: { id: InspectorTab; label: string }[] = [
+const ALL_TABS: { id: InspectorTab; label: string }[] = [
   { id: 'card', label: 'Scene card' },
   { id: 'assistant', label: 'Assistant' },
+  { id: 'history', label: 'History' },
 ];
 
 const tabId = (tab: InspectorTab) => `inspector-tab-${tab}`;
 export const tabPanelId = (tab: InspectorTab) => `inspector-${tab}`;
 
 /**
- * The inspector column: the scene card and the assistant as tabs (WAI-ARIA tabs pattern: arrow
- * keys, Home and End move and choose; only the chosen tab is in the tab order). Both panels stay
- * mounted, so what the assistant shows survives switching tabs.
+ * The inspector column: the scene card, the assistant and History as tabs (WAI-ARIA tabs pattern:
+ * arrow keys, Home and End move and choose; only the chosen tab is in the tab order). The panels
+ * stay mounted, so what the assistant shows survives switching tabs. History shows only while a
+ * scene, note page or entry is open; otherwise the scene card's tab stands in for it (F28).
  */
 export default function Inspector({
   projectId,
   meta,
   entry = false,
   onChange,
-  tab,
+  tab: chosen,
   onTab,
   assistant,
   labels = [],
   onManageLabels = () => {},
   lineType,
+  history = null,
 }: {
   /** The open book: a note page's card links to where it is listed. */
   projectId?: string;
@@ -410,8 +414,12 @@ export default function Inspector({
   tab: InspectorTab;
   onTab(tab: InspectorTab): void;
   assistant: ReactNode;
+  /** The open item's History panel; null when nothing is open. */
+  history?: ReactNode;
 }) {
   const list = useRef<HTMLDivElement>(null);
+  const TABS = history ? ALL_TABS : ALL_TABS.filter((t) => t.id !== 'history');
+  const tab = chosen === 'history' && !history ? 'card' : chosen;
   const onKeyDown = (e: KeyboardEvent) => {
     const at = TABS.findIndex((t) => t.id === tab);
     const to =
@@ -475,6 +483,11 @@ export default function Inspector({
       >
         {assistant}
       </div>
+      {history && (
+        <div role="tabpanel" id={tabPanelId('history')} aria-labelledby={tabId('history')} hidden={tab !== 'history'}>
+          {history}
+        </div>
+      )}
     </aside>
   );
 }
