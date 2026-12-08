@@ -159,7 +159,7 @@ describe('replaceInBook (F43, F44, F45)', () => {
     const before = { s1: await b.text(b.s1.id), s2: await b.text(b.s2.id), notes: await b.text(b.notes.id) };
     const found = await findInBook(b.store, b.id, q('mara'), SCENES);
     const done = await replaceInBook(b.store, b.id, q('mara'), 'Nell', replaceAllOf(found));
-    expect(done).toMatchObject({ scenes: 2, matches: 3, skippedChanged: 0, skippedConflict: 0, unchanged: 0, stopped: false });
+    expect(done).toMatchObject({ scenes: 2, matches: 3, skippedChanged: 0, skippedConflict: 0, unchanged: 0, stopped: false, stoppedAt: null });
     expect(done.written).toEqual([b.s1.id, b.s3.id]);
     expect(await b.body(b.s1.id)).toBe(`Nell ran to the *sea*.\n\n${PIC}\n\nThe sea took Nell's hat.`);
     expect(await b.body(b.s3.id)).toBe('And Nell slept.');
@@ -251,6 +251,7 @@ describe('replaceInBook (F43, F44, F45)', () => {
     const done = await replaceInBook(b.store, b.id, q('mara'), 'Nell', replaceAllOf(found));
     expect(done).toMatchObject({ stopped: true, scenes: 2 });
     expect(done.written).toEqual([b.s1.id, b.notes.id]);
+    expect(done.stoppedAt).toBe(b.s3.id);
     expect(await b.body(b.s3.id)).toBe('And Mara slept.');
     const batch = (await b.store.history.db.batches.get(done.batchId!))!;
     expect(batch.items.map((i) => i.itemId)).toEqual([b.s1.id, b.notes.id]);
