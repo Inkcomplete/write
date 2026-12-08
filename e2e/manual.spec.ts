@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test';
+import { APP_ORIGIN } from './helpers/app';
 
 test('the app links to the manual, which is plain pages that load nothing from other sites', async ({ page: app, context }) => {
-  const origin = new URL('http://localhost:4173').origin;
+  const origin = new URL(APP_ORIGIN).origin;
   const foreign: string[] = [];
   context.on('request', (r) => {
     if (!r.url().startsWith(origin) && !r.url().startsWith('data:')) foreign.push(r.url());

@@ -3,12 +3,12 @@
 // a conflict with both texts on screen, a novel beside a screenplay, Escape then Tab, a phone-wide
 // screen, and no request to any address but the app's own.
 import { expect, test as base, type Page } from '@playwright/test';
+import { APP_ORIGIN as ORIGIN } from './helpers/app';
 import { openStorage } from './helpers/book';
 import { readFile } from 'node:fs/promises';
 import { strFromU8, unzipSync } from 'fflate';
 import { FakeGoogle } from './helpers/fakeGoogle';
 
-const ORIGIN = 'http://localhost:4173';
 const test = base.extend<{ google: FakeGoogle; requests: string[] }>({
   google: async ({ browser }, use) => {
     const google = new FakeGoogle(browser);

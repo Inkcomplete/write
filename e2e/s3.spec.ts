@@ -11,6 +11,7 @@
 //
 // No fixed sleeps: saves are pushed with the page clock, pulls with a focus event.
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { APP_ORIGIN, APP_URL } from './helpers/app';
 import { openStorage } from './helpers/book';
 import { strFromU8, unzipSync } from 'fflate';
 import { readFile } from 'node:fs/promises';
@@ -18,7 +19,6 @@ import { startFakeS3Server, type FakeS3Server } from './helpers/fakeS3Server';
 import { FAKE_S3_BUCKET, FAKE_S3_KEYS, FAKE_S3_REGION, type FakeS3Options } from '../src/storage/testing/fakeS3';
 import { createS3Client } from '../src/storage/s3/s3Client';
 
-const APP_ORIGIN = 'http://localhost:4173';
 const PASS = 'a long storage passphrase';
 const PASS_B = 'device B has its own passphrase';
 const SAVED = 'Saved to S3 storage';
@@ -49,7 +49,7 @@ class Rig {
   }
 
   async device(name: string): Promise<Device> {
-    const context = await this.browser.newContext({ baseURL: 'http://localhost:4173/write/', serviceWorkers: 'block', acceptDownloads: true });
+    const context = await this.browser.newContext({ baseURL: APP_URL, serviceWorkers: 'block', acceptDownloads: true });
     const device: Device = { name, context, page: await context.newPage(), console: [], urls: [] };
     context.on('request', (request) => {
       const url = request.url();

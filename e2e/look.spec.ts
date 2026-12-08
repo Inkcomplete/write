@@ -3,6 +3,7 @@
 // a synced setting, G3) while light or dark stays on each device; nothing is fetched from another
 // origin. The typeface files themselves are checked in fonts.spec.ts, the theme switch in theme.spec.ts.
 import { expect, test as base, type Page } from '@playwright/test';
+import { APP_ORIGIN } from './helpers/app';
 import { openStorage } from './helpers/book';
 import { FakeGoogle } from './helpers/fakeGoogle';
 
@@ -56,7 +57,7 @@ test('the four choices apply at once, stay after a reload and show in Settings; 
   const foreign: string[] = [];
   context.on('request', (r) => {
     const url = new URL(r.url());
-    if (url.origin !== 'http://localhost:4173' && !['data:', 'blob:'].includes(url.protocol)) foreign.push(r.url());
+    if (url.origin !== APP_ORIGIN && !['data:', 'blob:'].includes(url.protocol)) foreign.push(r.url());
   });
   await bookWithScene(page, 'The Salt Road');
   // The usual look first: no variables on the text.

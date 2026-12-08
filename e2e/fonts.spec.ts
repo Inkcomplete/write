@@ -2,6 +2,7 @@
 // origin that a browser would fetch, every font file the CSS names is there, and the service worker
 // precaches them all, so every face works offline.
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { APP_ORIGIN } from './helpers/app';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
@@ -90,7 +91,7 @@ test('changing the look fetches the chosen face from the app itself and nothing 
   const fonts: string[] = [];
   context.on('request', (r) => {
     const url = new URL(r.url());
-    if (url.origin !== 'http://localhost:4173' && url.protocol !== 'data:') foreign.push(r.url());
+    if (url.origin !== APP_ORIGIN && url.protocol !== 'data:') foreign.push(r.url());
     if (url.pathname.endsWith('.woff2')) fonts.push(url.pathname);
   });
   await page.goto('./');

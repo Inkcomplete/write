@@ -2,6 +2,7 @@
 // browser has stored. Nothing here sleeps: a save is waited for by reading the browser's own
 // database until the text is there.
 import { expect, type Page } from '@playwright/test';
+import { APP_ORIGIN } from './app';
 
 export function binder(page: Page) {
   return page.getByRole('navigation', { name: 'Binder' });
@@ -89,7 +90,7 @@ export function awayRequests(page: Page): string[] {
   page.on('request', (r) => {
     const url = r.url();
     if (url.startsWith('blob:') || url.startsWith('data:')) return;
-    if (new URL(url).origin !== 'http://localhost:4173') away.push(url);
+    if (new URL(url).origin !== APP_ORIGIN) away.push(url);
   });
   return away;
 }

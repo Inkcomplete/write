@@ -7,6 +7,7 @@
 // Not tested: `Start chapters on a right-hand page` (not offered: Chromium ignores
 // `break-before: right`, controller ruling); Firefox and Safari (hand checks in manual-checks.md).
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { APP_ORIGIN } from './helpers/app';
 import { printFontLoads, TRIMS, type PrintSize, type PrintTypeface, type TrimId } from '../src/export/print';
 import { readPdf, type PdfFacts } from './helpers/pdf';
 import { binder, newBook } from './helpers/writing';
@@ -82,7 +83,7 @@ function expectFace(pdf: PdfFacts, prefix: string) {
 test('the print view shows the book; its notes are what this browser’s CSS parser says it cannot print; printed contents have no links; nothing is fetched from elsewhere', async ({ page }) => {
   const elsewhere: string[] = [];
   page.on('request', (r) => {
-    if (!r.url().startsWith('http://localhost:4173/') && !/^(blob|data|about):/.test(r.url())) elsewhere.push(r.url());
+    if (!r.url().startsWith(`${APP_ORIGIN}/`) && !/^(blob|data|about):/.test(r.url())) elsewhere.push(r.url());
   });
   await bookToPrint(page);
   const doc = (await frame(page).getAttribute('srcdoc'))!;

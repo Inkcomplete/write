@@ -6,9 +6,9 @@
 // reach a real Google host. Bodies pass through as bytes both ways, never decoded (a picture
 // arrives in the fake and leaves it exactly as sent).
 import { expect, type Browser, type BrowserContext, type Page, type Route } from '@playwright/test';
+import { APP_ORIGIN, APP_URL } from './app';
 import { APP_DATA_ID, FOLDER_MIME, MY_DRIVE_ID, fakeDrive, type FakeDrive, type FakeDriveFile } from '../../src/storage/testing/fakeDrive';
 
-const APP_ORIGIN = 'http://localhost:4173';
 const GIS_URL = 'https://accounts.google.com/gsi/client';
 const DRIVE_HOST = 'www.googleapis.com';
 const SCOPES = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata';
@@ -89,7 +89,7 @@ export class FakeGoogle {
 
   async device(name: string, options: { width?: number; height?: number; deviceScaleFactor?: number } = {}): Promise<Device> {
     const context = await this.browser.newContext({
-      baseURL: 'http://localhost:4173/write/',
+      baseURL: APP_URL,
       // Requests a service worker makes are not routed; the app's worker does not handle these hosts anyway.
       serviceWorkers: 'block',
       viewport: { width: options.width ?? 1280, height: options.height ?? 800 },

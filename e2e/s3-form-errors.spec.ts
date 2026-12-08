@@ -1,6 +1,7 @@
 // A mistake in the S3 form is seen where it is made: the sentence under the field, the field
 // marked, both on screen, on a laptop and on a phone (final review I2). Nothing is sent.
 import { expect, test, type Page } from '@playwright/test';
+import { APP_ORIGIN } from './helpers/app';
 import { openStorage } from './helpers/book';
 
 const shots = process.env.SHOTS_DIR;
@@ -49,7 +50,7 @@ for (const [width, height] of [
     test('the bucket name in the address: the sentence is under the field, the field is marked, both in view', async ({ page }) => {
       const requests: string[] = [];
       page.on('request', (r) => {
-        if (!r.url().startsWith('http://localhost:4173')) requests.push(r.url());
+        if (!r.url().startsWith(APP_ORIGIN)) requests.push(r.url());
       });
       const dialog = await openForm(page);
       const endpoint = dialog.getByLabel('Endpoint', { exact: true });

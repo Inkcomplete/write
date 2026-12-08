@@ -8,6 +8,7 @@
 // The dialog's checklist says what is missing before the details are filled in, and what is there
 // after. A screenplay's Export menu is as it was.
 import { expect, test, type Page } from '@playwright/test';
+import { APP_ORIGIN } from './helpers/app';
 import { strFromU8, unzipSync } from 'fflate';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -227,7 +228,7 @@ test('a novel’s e-book: the checklist says what is missing, then the downloade
   const picturesBefore = await bookRows(page, 'inkcomplete-pictures');
   const elsewhere: string[] = [];
   page.on('request', (r) => {
-    if (!r.url().startsWith('http://localhost:4173/') && !/^(blob|data):/.test(r.url())) elsewhere.push(r.url());
+    if (!r.url().startsWith(`${APP_ORIGIN}/`) && !/^(blob|data):/.test(r.url())) elsewhere.push(r.url());
   });
 
   const first = await exportEbook(page);

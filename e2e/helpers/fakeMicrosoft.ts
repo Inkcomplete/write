@@ -10,10 +10,10 @@
 // The browser's pop-up blocker is imitated: window.open returns null unless the page has a live
 // user gesture (a click or key press), as a real browser does for a sign-in pop-up.
 import { expect, type Browser, type BrowserContext, type Page, type Route } from '@playwright/test';
+import { APP_ORIGIN, APP_URL } from './app';
 import { GRAPH, LOGIN, fakeGraph, type FakeGraph, type FakeGraphItem } from '../../src/storage/testing/fakeGraph';
 import { isPicturePath } from '../../src/project/paths';
 
-const APP_ORIGIN = 'http://localhost:4173';
 const REDIRECT_URI = `${APP_ORIGIN}/write/auth.html`;
 
 /**
@@ -71,7 +71,7 @@ export class FakeMicrosoft {
 
   async device(name: string): Promise<MicrosoftDevice> {
     const context = await this.browser.newContext({
-      baseURL: 'http://localhost:4173/write/',
+      baseURL: APP_URL,
       serviceWorkers: 'block',
       viewport: { width: 1280, height: 800 },
     });

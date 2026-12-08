@@ -7,10 +7,10 @@
 // other than the app and the fake storage is recorded as stray and fails the test. (Task 9a adds
 // the real HTTP server, CORS preflights included, and the secret-leak search.)
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { APP_ORIGIN, APP_URL } from './helpers/app';
 import { openStorage } from './helpers/book';
 import { createFakeS3, FAKE_S3_BUCKET, FAKE_S3_ENDPOINT, FAKE_S3_KEYS, FAKE_S3_REGION, type FakeS3, type FakeS3Options } from '../src/storage/testing/fakeS3';
 
-const APP_ORIGIN = 'http://localhost:4173';
 const PASS = 'a long storage passphrase';
 const SAVED = 'Saved to S3 storage';
 
@@ -32,7 +32,7 @@ class Storage {
   }
 
   async device(): Promise<Device> {
-    const context = await this.browser.newContext({ baseURL: 'http://localhost:4173/write/', serviceWorkers: 'block' });
+    const context = await this.browser.newContext({ baseURL: APP_URL, serviceWorkers: 'block' });
     await context.route('**/*', async (route) => {
       const request = route.request();
       const url = new URL(request.url());

@@ -7,6 +7,7 @@
 // (`page.clock.fastForward`, the product timers unchanged); a pull is caused by the window
 // regaining focus (a `focus` event on the window, which is what the app listens for).
 import { expect, test as base, type Page } from '@playwright/test';
+import { APP_ORIGIN } from './helpers/app';
 import { openStorage } from './helpers/book';
 import { FakeGoogle } from './helpers/fakeGoogle';
 import { FakeMicrosoft } from './helpers/fakeMicrosoft';
@@ -156,7 +157,7 @@ test('no request leaves the app before Drive is chosen', async ({ google }) => {
   await expect(page.getByRole('heading', { name: 'Open a book from storage' })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Open a book from storage' })).toBeVisible();
-  const away = (urls: string[]) => urls.filter((u) => new URL(u).origin !== 'http://localhost:4173');
+  const away = (urls: string[]) => urls.filter((u) => new URL(u).origin !== APP_ORIGIN);
   expect(away(a.requested)).toEqual([]);
 
   // Choosing Google Drive talks to Google's two hosts and nothing else.
@@ -633,11 +634,11 @@ test('a book linked to OneDrive on device A opens on device B', async ({ microso
   await newBook(a.page, 'Northern Lights');
   await addScene(a.page, 'Aurora', 'Green over the fjord.');
   await addScene(a.page, 'Thaw', 'The ice let go.');
-  expect(a.requested.filter((u) => new URL(u).origin !== 'http://localhost:4173'), 'nothing leaves before OneDrive is chosen').toEqual([]);
+  expect(a.requested.filter((u) => new URL(u).origin !== APP_ORIGIN), 'nothing leaves before OneDrive is chosen').toEqual([]);
   await linkToOneDrive(a.page);
   expect(a.windowsOpened, 'one sign-in window, opened by the click').toBe(1);
   expect(a.popupsBlocked).toBe(0);
-  const hosts = new Set(a.requested.map((u) => new URL(u)).filter((u) => u.origin !== 'http://localhost:4173').map((u) => u.host));
+  const hosts = new Set(a.requested.map((u) => new URL(u)).filter((u) => u.origin !== APP_ORIGIN).map((u) => u.host));
   expect([...hosts].sort()).toEqual(['graph.microsoft.com', 'login.microsoftonline.com']);
   expect(oneDriveScenes(microsoft, 'Northern Lights').join('\n')).toContain('Green over the fjord.');
   expect(microsoft.book('Northern Lights').has('project.json')).toBe(true);
