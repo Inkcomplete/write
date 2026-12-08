@@ -531,6 +531,53 @@ describe('a pull into the open scene', () => {
     expect((await store.readScene(pid, sceneId)).body).toBe('Mine, typed during the pass.');
   });
 
+  /**
+   * The writer opens the scene while the pass is writing its pulled text: the scene was not open
+   * when the pass looked, and the editor's read lands before the write does.
+   */
+  function openWhilePullIsWritten(then: () => Promise<void> = async () => {}) {
+    const applyPull = store.applyPull.bind(store);
+    vi.spyOn(store, 'applyPull').mockImplementation(async (p, path, ...rest) => {
+      if (path === scenePath(sceneId)) {
+        await useProject.getState().openScene(sceneId);
+        await then();
+      }
+      return applyPull(p, path, ...rest);
+    });
+  }
+
+  async function openBookOnAnotherScene() {
+    await link();
+    await useProject.getState().load(pid);
+    await begin();
+    await (await otherDevice()).write(sceneId, 'The river rose.');
+  }
+
+  it('opened while the pull is being written: the editor shows the pulled text, never the older one', async () => {
+    await openBookOnAnotherScene();
+    openWhilePullIsWritten();
+    requestSync('now');
+    await whenSyncIdle();
+    expect((await store.readScene(pid, sceneId)).body).toBe('The river rose.');
+    expect(useProject.getState().scene?.body).toBe('The river rose.');
+  });
+
+  it('opened and typed in while the pull is being written: both texts survive as a conflict', async () => {
+    await openBookOnAnotherScene();
+    openWhilePullIsWritten(() => edit(sceneId, 'The river dropped. Mine, typed over the older text.'));
+    requestSync('now');
+    await whenSyncIdle();
+    await flushPendingSave();
+    vi.mocked(store.applyPull).mockRestore();
+    requestSync('now');
+    await whenSyncIdle();
+    const conflicts = await store.listConflicts(pid);
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0]!.remoteText).toContain('The river rose.');
+    expect((await store.readScene(pid, sceneId)).body).toBe('The river dropped. Mine, typed over the older text.');
+    expect(await remote(scenePath(sceneId))).toContain('The river rose.');
+  });
+
   it('marked differently here and on the other device: no conflict, and the editor shows both devices’ labels', async () => {
     await openBook();
     await (await otherDevice()).label(sceneId, 'needs-review');

@@ -411,6 +411,19 @@ function rootTransaction(): Transaction | null {
 /** The words of a scene, note page or entry file: what "keep before you replace" is about. */
 const bodyOf = (text: string): string => parseSceneFile(text).body;
 
+/** A file's row as a sync pass sees it. */
+const syncFileOf = ({ path, text, localRev, remoteRev, dirty, baseText, pushing, at }: FileRow): SyncFile => ({
+  path,
+  text,
+  localRev,
+  remoteRev,
+  dirty,
+  // A row written by an older version may lack these fields.
+  baseText: baseText ?? null,
+  pushing: pushing ?? null,
+  ...(at === undefined ? {} : { at }),
+});
+
 export class ProjectStore {
   readonly db: InkDb;
   /** The picture database (preflight F1): opened on first use, so a fault there never stops the text. */
@@ -2410,20 +2423,16 @@ export class ProjectStore {
       const files = await db.files.where('projectId').equals(projectId).toArray();
       const tombstones = await db.tombstones.where('projectId').equals(projectId).toArray();
       return {
-        files: files.map(({ path, text, localRev, remoteRev, dirty, baseText, pushing, at }) => ({
-          path,
-          text,
-          localRev,
-          remoteRev,
-          dirty,
-          // A row written by an older version may lack these fields.
-          baseText: baseText ?? null,
-          pushing: pushing ?? null,
-          ...(at === undefined ? {} : { at }),
-        })),
+        files: files.map(syncFileOf),
         tombstones: tombstones.map(({ path, remoteRev }) => ({ path, remoteRev })),
       };
     });
+  }
+
+  /** One file as syncSnapshot gives it, without reading the rest of the book; undefined when there is none. */
+  async syncFile(projectId: string, path: string): Promise<SyncFile | undefined> {
+    const row = await this.db.files.get([projectId, path]);
+    return row && syncFileOf(row);
   }
 
   /**

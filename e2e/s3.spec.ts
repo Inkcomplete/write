@@ -272,6 +272,8 @@ test('two devices: connect, a book both ways, notes, a conflict kept both ways, 
   await typeAtEnd(a.page, ' The tide turned.');
   await noteOnScene(a.page, 'Check the tide tables.');
   await pushNow(a.page);
+  // B opens the scene at once, perhaps while its pull is still writing it: either way the editor
+  // ends with the pulled text, never the older one it may have read first.
   await regainFocus(b.page);
   await openScene(b.page, 'Dawn');
   await expect(b.page.getByLabel('Scene text')).toHaveText('The crossing took longer. The tide turned.', { timeout: 30_000 });

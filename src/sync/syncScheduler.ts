@@ -332,8 +332,8 @@ function openFileOf(projectId: string, kind: DraftKind): string | null {
   return kind === 'bible' ? openBibleId : openSceneId;
 }
 
-async function syncRow(store: ProjectStore, projectId: string, path: string) {
-  return (await store.syncSnapshot(projectId)).files.find((f) => f.path === path);
+function syncRow(store: ProjectStore, projectId: string, path: string) {
+  return store.syncFile(projectId, path);
 }
 
 /** Scenes and story bible entries whose file a pass removed (trashed on another device), by `<projectId>/<id>`. */
@@ -371,16 +371,20 @@ async function onePass(s: Session): Promise<void> {
   const watched: ProjectStore = Object.create(store);
   watched.applyPull = async (pid, path, text, remoteRev, expectedLocalRev) => {
     const file = fileOf(path);
-    if (!file || !(await guarded(file))) return store.applyPull(pid, path, text, remoteRev, expectedLocalRev);
+    if (!file) return store.applyPull(pid, path, text, remoteRev, expectedLocalRev);
     const before = await syncRow(store, pid, path);
     const baseRev = before?.remoteRev ?? null;
     const applied = await store.applyPull(pid, path, text, remoteRev, expectedLocalRev);
+    // Asked after the write, not before it: the writer may open the scene (or type in it) while the
+    // text is being written, and the editor then holds the older text it read just before. Left so,
+    // their next words would be saved with that older text over the pulled one, and pushed.
+    if (!applied || !(await guarded(file))) return applied;
     // The scene's own file arriving while the writer types in it (it had only its twin): there is no
     // earlier revision to make a conflict of, so the typing would replace this text unseen. Keep it.
-    if (applied && !before && file.kind !== 'bible' && busy(file.id)) await store.keepPulledCopy(pid, path, text);
+    if (!before && file.kind !== 'bible' && busy(file.id)) await store.keepPulledCopy(pid, path, text);
     // At once, not when the pass ends: the editor must never hold older text over a clean pulled row.
-    if (applied) await settleFile(store, projectId, file, baseRev, typedIn);
-    return applied;
+    await settleFile(store, projectId, file, baseRev, typedIn);
+    return true;
   };
   watched.saveMergedScene = async (pid, path, text, expectedLocalRev, remoteRev) => {
     const file = fileOf(path);
