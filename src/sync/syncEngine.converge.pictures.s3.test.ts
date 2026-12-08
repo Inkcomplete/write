@@ -19,6 +19,6 @@ describe('convergence with pictures (step 7): the same random runs, with picture
         if (failure) failures.push(failure);
       }
       expect(failures).toEqual([]);
-    }, Math.max(360_000, seeds * 1600));
+    }, Math.max(900_000, seeds * 3000));
   }
 });

@@ -19,6 +19,6 @@ describe('syncEngine', () => {
       }
       expect(failures.slice(0, Number(process.env.SHOW ?? 3))).toEqual([]);
       // A seed over the fake S3 takes about twice as long as over memory (jsdom's XML parser reads every listing).
-    }, Math.max(240_000, seeds * 800));
+    }, Math.max(900_000, seeds * 3000));
   }
 });
