@@ -17,6 +17,7 @@ import { plural } from './format';
 import { useProject } from './useProject';
 import { BEAT_TEMPLATES, beatTemplateOf } from '../project/beats';
 import BeatsHelp from './BeatsHelp';
+import { usePlotrisGame } from './usePlotrisGame';
 import { cellKey, splitCellKey } from '../project/manifest';
 import { gapCellKeys, gapStarts, plotGaps, plotRows } from '../project/plotGrid';
 import { UNTITLED_SCENE } from '../project/corkboard';
@@ -64,6 +65,8 @@ export default function PlotGrid({
   const root = useRef<HTMLElement>(null);
   const table = useRef<HTMLTableElement>(null);
   const draft = useRef<CellDraft | null>(null);
+  // The hidden game (the Plotris easter egg): opened from the heading's “Plotris” or by typing it.
+  const plotris = usePlotrisGame(projectId, root);
   // Post-it notes on cells and plot lines (Task 9); the cell's own text above is a different thing.
   const counts = useNoteCounts(projectId);
   const countOf = (t: NoteTarget) => counts.get(targetParam(t)) ?? 0;
@@ -235,10 +238,10 @@ export default function PlotGrid({
 
   const showTable = lines.length > 0 || rows.length > 0;
   return (
-    <main className={menu ? 'view-pane plot-grid menu-open' : 'view-pane plot-grid'} ref={root}>
+    <main className={menu ? 'view-pane plot-grid menu-open' : 'view-pane plot-grid'} ref={root} onKeyDown={plotris.onViewKeyDown}>
       <div className="plot-head">
         <h2>
-          <ModuleName module="plot" />
+          <ModuleName module="plot" nameProps={plotris.nameProps} />
         </h2>
         <div className="plot-tools">
           <label className="plot-template">
@@ -466,6 +469,7 @@ export default function PlotGrid({
           onCancel={() => setDiscarding(null)}
         />
       )}
+      {plotris.dialog}
     </main>
   );
 }

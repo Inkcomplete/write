@@ -29,6 +29,8 @@ export default function Modal({
   onClose,
   className = 'dialog',
   initialFocus,
+  onKeys,
+  keepFocusOnBackdrop = false,
   children,
 }: {
   labelledBy: string;
@@ -36,6 +38,10 @@ export default function Modal({
   className?: string;
   /** A selector for where focus starts; the first control when absent or not found. */
   initialFocus?: string;
+  /** Optional: hears every key in the dialog, wherever focus is in it, before Escape and Tab are handled. */
+  onKeys?: { down?(e: React.KeyboardEvent): void; up?(e: React.KeyboardEvent): void };
+  /** Optional: a press on the backdrop leaves focus where it is (in the dialog) instead of on the page. */
+  keepFocusOnBackdrop?: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -45,6 +51,7 @@ export default function Modal({
     ((initialFocus && box.querySelector<HTMLElement>(initialFocus)) || box.querySelector<HTMLElement>(CONTROLS) || box.querySelector<HTMLElement>(FOCUSABLE))?.focus();
   }, []); // only when the dialog opens
   const onKeyDown = (e: React.KeyboardEvent) => {
+    onKeys?.down?.(e);
     if (e.key === 'Escape') {
       e.stopPropagation();
       onClose();
@@ -67,8 +74,20 @@ export default function Modal({
     }
   };
   return (
-    <div className="dialog-backdrop">
-      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={labelledBy} className={className} onKeyDown={onKeyDown} tabIndex={-1}>
+    <div
+      className="dialog-backdrop"
+      onMouseDown={keepFocusOnBackdrop ? (e) => e.target === e.currentTarget && e.preventDefault() : undefined}
+    >
+      <div
+        ref={ref}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={labelledBy}
+        className={className}
+        onKeyDown={onKeyDown}
+        onKeyUp={onKeys?.up}
+        tabIndex={-1}
+      >
         {children}
       </div>
     </div>

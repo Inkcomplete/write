@@ -2164,3 +2164,68 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
 .sharing-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .sharing-actions [aria-disabled="true"] { opacity: 0.6; cursor: not-allowed; }
 .share-see-all { margin: 10px 0 0; }
+
+/* Plotris, the game (the easter egg, decisions/plotris-game.md): the plot grid come loose. Cards in
+   the label colours, loose ends in the label grey; no animation at all, only the piece stepping.
+   The board scales to the window so a 360 px phone shows all of it and nothing scrolls sideways. */
+.plotris-dialog {
+  max-width: 460px;
+  --plotris-cell: clamp(14px, min(calc((100vw - 190px) / 8), calc((100vh - 330px) / 14)), 28px);
+  --plotris-mini: 12px;
+}
+/* A custom property takes any value, so a second line would not fall back: the dvh one only where dvh works. */
+@supports (height: 1dvh) {
+  .plotris-dialog { --plotris-cell: clamp(14px, min(calc((100vw - 190px) / 8), calc((100dvh - 330px) / 14)), 28px); }
+}
+.plotris-dialog .dialog-body { overflow-x: hidden; }
+.plotris-start { display: flex; flex-direction: column; gap: 12px; }
+.plotris-keys { display: grid; gap: 4px; margin: 0; font-size: var(--text-sm); }
+.plotris-keys div { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.plotris-keys dt { font-weight: 600; }
+.plotris-keys dd { margin: 0; color: var(--fg-soft); }
+.plotris-play { display: flex; gap: 12px; align-items: flex-start; justify-content: center; padding: 4px 0; }
+.plotris-well { position: relative; flex: none; }
+.plotris-board {
+  display: grid;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-sunk);
+  user-select: none;
+}
+.plotris-board:focus { outline: none; }
+.plotris-board:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.plotris-sq { box-shadow: inset 0 0 0 0.5px var(--border); }
+.plotris-card { border: 1px solid; border-top-width: 3px; box-shadow: none; }
+.plotris-teal { background: var(--label-teal-bg); border-color: var(--label-teal-fg); }
+.plotris-amber { background: var(--label-amber-bg); border-color: var(--label-amber-fg); }
+.plotris-red { background: var(--label-red-bg); border-color: var(--label-red-fg); }
+.plotris-blue { background: var(--label-blue-bg); border-color: var(--label-blue-fg); }
+.plotris-violet { background: var(--label-violet-bg); border-color: var(--label-violet-fg); }
+.plotris-loose { background: var(--label-grey-bg); border-color: var(--border-strong); border-top-width: 1px; border-style: dashed; }
+.plotris-over-board {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  overflow-y: auto;
+}
+.plotris-over-board .plotris-keys { font-size: var(--text-xs); }
+.plotris-big { font-weight: 600; color: var(--fg) !important; }
+.plotris-big:focus { outline: none; }
+.plotris-big:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.plotris-side { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: var(--text-sm); }
+.plotris-side p { margin: 0; }
+.plotris-label { font-weight: 600; color: var(--fg) !important; }
+.plotris-next { display: grid; gap: 1px; margin-bottom: 8px; }
+.plotris-next .plotris-card { border-top-width: 2px; }
+.plotris-score { font-variant-numeric: tabular-nums; }
+.plotris-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.plotris-pad button { min-height: 44px; min-width: 44px; padding: 0 6px; touch-action: manipulation; }
+.plotris-note { margin: 0; font-size: var(--text-sm); }
+.plot-grid h2:focus { outline: none; }
+.plot-grid h2:focus-visible { outline: 2px solid var(--accent); }

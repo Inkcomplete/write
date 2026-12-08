@@ -1,7 +1,7 @@
 // Time by place (step 10, F21): presses credit the time since the last one, at most a minute, to
 // the place the writer is in; written at most once a minute and on pagehide; this device only.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PLACE_WRITE_MS, addPlaceTime, placeCredit, placeTimeSettled, readPlaceTime, recordPlaceTime, withTime, type Place } from './placeTime';
+import { PLACE_WRITE_MS, addPlaceTime, holdPlaceTime, placeCredit, placeTimeSettled, readPlaceTime, recordPlaceTime, withTime, type Place } from './placeTime';
 import { setWordictPrefs, usePrefs } from './prefs';
 import { freshStore } from '../app/testing';
 import type { ProjectStore } from '../store/projectStore';
@@ -75,6 +75,49 @@ describe('recordPlaceTime', () => {
     stop = null;
     await placeTimeSettled();
     expect(await rows()).toEqual([{ projectId: pid, day: '2026-12-08', book: 65 * S, notes: 3 * S, sideworld: 0, planning: 0, game: 0 }]);
+  });
+
+  it('while the Plotris game is open nothing is credited to the place, and the first press after it credits nothing', async () => {
+    const where = { place: 'planning' as Place | null };
+    start(where);
+    press();
+    later(4 * S);
+    press(); // 4 s of planning, then the game opens
+    const release = holdPlaceTime();
+    later(20 * S);
+    press();
+    later(30 * S);
+    press('pointerdown');
+    later(5 * S);
+    release(); // the game closes: its time went to `game` through addOwedTime
+    later(2 * S);
+    press(); // the first press after the game: no credit for the time in it
+    later(3 * S);
+    press();
+    await stop!();
+    stop = null;
+    await placeTimeSettled();
+    expect(await rows()).toEqual([{ projectId: pid, day: '2026-12-08', book: 0, notes: 0, sideworld: 0, planning: 7 * S, game: 0 }]);
+  });
+
+  it('a hold released twice is released once; two holds need both released', async () => {
+    const where = { place: 'planning' as Place | null };
+    start(where);
+    const a = holdPlaceTime();
+    const b = holdPlaceTime();
+    a();
+    a();
+    press();
+    later(4 * S);
+    press();
+    b();
+    press();
+    later(2 * S);
+    press();
+    await stop!();
+    stop = null;
+    await placeTimeSettled();
+    expect(await rows()).toEqual([{ projectId: pid, day: '2026-12-08', book: 0, notes: 0, sideworld: 0, planning: 2 * S, game: 0 }]);
   });
 
   it('writes at most once a minute, and on pagehide', async () => {

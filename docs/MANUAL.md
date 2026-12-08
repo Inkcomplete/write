@@ -60,6 +60,7 @@ Last updated: 8 December 2026.
 50. [Keyboard shortcuts](#50-keyboard-shortcuts)
 51. [Sharing a chapter or the book](#51-sharing-a-chapter-or-the-book)
 52. [Shared copies](#52-shared-copies)
+53. [Plotris, the game](#53-plotris-the-game)
 
 ## 1. Start a book
 
@@ -1687,3 +1688,34 @@ Deleting the book, clearing the browser's data or restoring an old zip stops not
 The list is part of the book, in a folder called `shares` (section 7): in your browser, in your own storage when the book is kept there, and so on your other devices once they sync, and in a zip export, links included (the export says so). It holds what was shared, when, how, and the link, never a sign-in or your text. Another device shows a change once both have synced; click into its window to make it look.
 
 **Deleting a book with working links.** On the home screen, the question before deleting a book adds, when the book has links that still work, for example: "This book has 1 shared link that still works. Deleting the book does not remove it. To remove it first, choose Cancel, open the book and choose Sharing." It is there as soon as the question opens, and **Cancel** is chosen at first, so pressing Enter keeps the book. If the list could not be read, the question says instead: "Inkcomplete could not check whether this book has shared links that still work. If it has any, deleting the book does not remove them." Deleting the book deletes its list too: a link you did not stop first can then be stopped only in Google Drive or OneDrive.
+
+## 53. Plotris, the game
+
+*The plot grid comes loose.*
+
+Plotris (the plot grid, section 26) hides a small game. It is original to Inkcomplete: its pieces, rules and look were made for it, and it copies no other game.
+
+**Opening it.** In the plot grid, double-click (on a phone or tablet, double-tap) the word **Plotris** in the heading **Plotris · plot grid**. Or, with the cursor anywhere in the plot grid but not in a text field, type the letters `p l o t r i s` one after the other within 3 seconds. It works in novels and screenplays. The window **Plotris, the game** opens on a start screen: "Scene cards are falling. Fill a row to tie up a plot line.", the keys, and **Start**. Nothing falls until you choose **Start**.
+
+**Playing.** Clusters of scene cards fall into a grid of plot lines, 8 squares wide and 14 high. There are eight pieces, of one to five cards. A full row is a plot line tied up: it clears, and the rows above it move down. **Next** shows the piece that comes after this one. The cards fall faster every 5 lines tied up.
+
+The keys (also listed on the start screen and while paused):
+
+- **Left and Right arrows**: move;
+- **Up arrow**: turn;
+- **Down arrow**: drop faster while held;
+- **Space**: drop;
+- **P**: pause or go on;
+- **Escape**: close.
+
+Under the board are buttons for a phone or tablet, which work with a mouse too: **Left**, **Rotate**, **Right**, **Down**, **Drop** and **Pause**. While paused, choose **Resume** (on the board, or the **Pause** button, which then reads **Resume**) or press **P** to go on. The game pauses itself when you switch to another tab or window.
+
+**Words.** The score is counted in words: 100 words for a plot line tied up, 400 for two at once, 900 for three, and 1 word for each row a piece falls when you drop it with **Space**. The side of the board shows, for example, "Words: 1,200" and "Lines tied up: 12".
+
+**The end.** When a new piece has no room, the game ends: "The plot got away from you. 1,200 words." The cursor is on that sentence, so a key still pressed from the last drop does nothing; choose **Play again** or **Back to the plot grid** (Tab reaches them).
+
+**Loose ends.** If promises got away from you in the last seven days (section 48), the game starts with up to three rows of loose ends at the bottom of the board, each with two gaps. It then says "Loose ends from this week are already on the board."
+
+**Time in the game.** While a promise of time is open today (section 48), the time you spend playing (not while paused, or while the page is hidden) is added to it: "Time in here is added to today’s promise." The promise then reads, for example, "You can pause in: 0:24:12 (Plotris: +4:12)". The time counts as game time on the Wordict page, not as time in the plot grid. With no promise open, or a promise of words only, the game says nothing about it.
+
+**What it keeps.** Only your best score, on this device: "Best on this device: 1,200 words". It is kept in your browser's local storage, never in the book, never synced and never sent anywhere. The game changes nothing in your book.
