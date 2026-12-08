@@ -93,6 +93,16 @@ describe('renderChapter', () => {
     expect(parse(doc(html)).error).toBeNull();
   });
 
+  it('a heading or scene title that shows nothing prints no heading at all (T3 review m8)', () => {
+    const html = renderChapter(
+      chapter([{ kind: 'heading', depth: 2, text: '\u200B' }, para('A.', true), { kind: 'sceneTitle', depth: 3, text: '\u0001\u00AD' }, para('B.', true), { kind: 'heading', depth: 2, text: 'Real' }]),
+      EPUB,
+    );
+    expect(html).not.toMatch(/<h\d[^>]*>\s*<\/h\d>/);
+    expect(html.match(/<h\d/g)).toHaveLength(2);
+    expect(html).toContain('<h2>Real</h2>');
+  });
+
   it('headings nest from headingBase and never skip a level downward', () => {
     const blocks: Block[] = [
       { kind: 'sceneTitle', depth: 2, text: 'Dawn' },

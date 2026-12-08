@@ -18,7 +18,7 @@
 // No clock and no random value here: the same book gives the same model.
 //
 // Novels only: buildManuscript refuses a screenplay, and so does this (F35).
-import { buildManuscript, NotANovelError, type Block, type ManuscriptInput } from './manuscript';
+import { buildManuscript, findFolder, LEVEL_WORD, NotANovelError, type Block, type ManuscriptInput } from './manuscript';
 import { detailsOf } from '../project/details';
 import { xmlSafe } from './docx';
 import type { BinderNode, FolderLevel } from '../project/types';
@@ -116,10 +116,9 @@ export function contentsOf(book: Pick<BookParts, 'chapters'>): ContentsEntry[] {
 
 const LABEL_MAX = 40;
 
-const LEVEL_WORD: Record<FolderLevel, string> = { act: 'Act', part: 'Part', chapter: 'Chapter', section: 'Section' };
 
 /** Whether text shows anything in XML: more than characters XML cannot carry, format characters and spaces. */
-function shows(text: string): boolean {
+export function shows(text: string): boolean {
   return xmlSafe(text).replace(/\p{Cf}/gu, '').trim() !== '';
 }
 
@@ -145,13 +144,14 @@ function labelFromBlocks(blocks: readonly Block[]): string {
 
 const STARTS_AT_DEPTH_2: ReadonlySet<FolderLevel> = new Set<FolderLevel>(['act', 'part', 'chapter']);
 
-type Folder = Extract<BinderNode, { type: 'folder' }>;
 
 interface Place {
   /** The chapter-starting folder a node is in (itself for one), or '' for a top-level scene. */
   owner: string;
   /** The owner's depth (0 for ''). */
   ownerDepth: number;
+  /** The top-level folder a node is in (itself for one), or '' for a top-level scene. */
+  top: string;
 }
 
 /**
@@ -167,23 +167,13 @@ function placesOf(roots: readonly BinderNode[]): Map<string, Place> {
         continue;
       }
       const starts = depth === 1 || (depth === 2 && n.level !== undefined && STARTS_AT_DEPTH_2.has(n.level));
-      const own = starts ? { owner: n.id, ownerDepth: depth } : place;
+      const own = starts ? { owner: n.id, ownerDepth: depth, top: depth === 1 ? n.id : place.top } : place;
       places.set(n.id, own);
       walk(n.children, depth + 1, own);
     }
   };
-  walk(roots, 1, { owner: '', ownerDepth: 0 });
+  walk(roots, 1, { owner: '', ownerDepth: 0, top: '' });
   return places;
-}
-
-function findFolder(nodes: readonly BinderNode[], id: string): Folder | null {
-  for (const n of nodes) {
-    if (n.type !== 'folder') continue;
-    if (n.id === id) return n;
-    const hit = findFolder(n.children, id);
-    if (hit) return hit;
-  }
-  return null;
 }
 
 /** The binder id a block comes from (its scene, or its folder for a heading); none for a break. */
@@ -201,12 +191,13 @@ function nodeOf(b: Block): string | undefined {
 }
 
 /**
- * Text as part of an XML id: letters a–z, A–Z and digits are kept; every other character becomes
- * `_<hex code>_`, so two different texts never give the same part, and none holds `-` (left free
- * for the numbers that tell repeated ids apart).
+ * Text as part of an XML id and a file name: letters a–z and digits are kept (an app's own ids);
+ * every other character, a capital letter too, becomes `_<hex code>_`, so two different texts
+ * never give the same part, not even to a reader that ignores case in file names (T3 review m3),
+ * and none holds `-` (left free for the numbers that tell repeated ids apart).
  */
 function xmlIdPart(text: string): string {
-  return text.replace(/[^A-Za-z0-9]/gu, (c) => `_${c.codePointAt(0)!.toString(16)}_`);
+  return text.replace(/[^a-z0-9]/gu, (c) => `_${c.codePointAt(0)!.toString(16)}_`);
 }
 
 function chaptersOf(blocks: readonly Block[], roots: readonly BinderNode[], opts: BookOptions, bookTitle: string): Chapter[] {
@@ -219,10 +210,18 @@ function chaptersOf(blocks: readonly Block[], roots: readonly BinderNode[], opts
   /** The folder level of a chapter that starts at a folder's heading. */
   const levels = new Map<Chapter, FolderLevel>();
 
-  const start = (c: Omit<Chapter, 'label' | 'blocks'>, owner: string): Chapter => {
-    const chapter: Chapter = { ...c, label: '', blocks: [] };
+  /** The top-level folder whose own chapter (its heading, or its first scenes) is the last depth-1 chapter; null when that one is no folder's own. */
+  let openTop: string | null = null;
+  let currentTop = '';
+  const start = (c: Omit<Chapter, 'label' | 'blocks'>, owner: string, top: string): Chapter => {
+    // A chapter inside a top-level folder that started no chapter of its own (it prints no heading)
+    // has no chapter to be listed under: it stands at the top of the contents (T2 review M2).
+    const depth: 1 | 2 = c.depth === 2 && openTop !== top ? 1 : c.depth;
+    if (depth === 1) openTop = owner !== '' && owner === top ? top : null;
+    const chapter: Chapter = { ...c, depth, label: '', blocks: [] };
     chapters.push(chapter);
     currentOwner = owner;
+    currentTop = top;
     seenOwners.add(owner);
     return chapter;
   };
@@ -242,14 +241,14 @@ function chaptersOf(blocks: readonly Block[], roots: readonly BinderNode[], opts
       if (place?.owner === b.id) {
         // Rules 1 and 2: a folder that starts a chapter.
         const kind = b.depth === 1 && (b.level === 'act' || b.level === 'part') ? 'part' : 'chapter';
-        current = start({ id: `ch-${b.id}`, title: b.text, depth: b.depth === 1 ? 1 : 2, kind }, b.id);
+        current = start({ id: `ch-${b.id}`, title: b.text, depth: b.depth === 1 ? 1 : 2, kind }, b.id, place.top);
         if (b.level) levels.set(current, b.level);
         continue;
       }
     }
     if (folderless && opts.sceneTitles && b.kind === 'sceneTitle' && b.scene !== undefined) {
       // Rule 4: a book without folders, scene titles on.
-      current = start({ id: `ch-${b.scene}`, title: b.text, depth: 1, kind: 'chapter' }, '');
+      current = start({ id: `ch-${b.scene}`, title: b.text, depth: 1, kind: 'chapter' }, '', '');
       continue;
     }
     const node = nodeOf(b);
@@ -260,7 +259,7 @@ function chaptersOf(blocks: readonly Block[], roots: readonly BinderNode[], opts
       const firstOfFolder = owner !== '' && !seenOwners.has(owner);
       const ownerDepth = place?.ownerDepth ?? 0;
       const depth: 1 | 2 = owner === '' || (firstOfFolder && ownerDepth === 1) ? 1 : 2;
-      current = start({ id: `ch-${firstOfFolder ? owner : node}`, title: null, depth, kind: 'chapter' }, owner);
+      current = start({ id: `ch-${firstOfFolder ? owner : node}`, title: null, depth, kind: 'chapter' }, owner, place?.top ?? currentTop);
     } else if (breakBefore) current.blocks.push(breakBefore);
     current.blocks.push(b);
   }

@@ -82,7 +82,8 @@ export class NotANovelError extends Error {
   }
 }
 
-const LEVEL_WORD: Record<FolderLevel, string> = { act: 'Act', part: 'Part', chapter: 'Chapter', section: 'Section' };
+/** The word a folder's level prints as (`Chapter 3`); also the e-book's and the printed book's. */
+export const LEVEL_WORD: Record<FolderLevel, string> = { act: 'Act', part: 'Part', chapter: 'Chapter', section: 'Section' };
 const UNTITLED = /^Untitled (act|part|chapter|section)$/;
 
 type Folder = Extract<BinderNode, { type: 'folder' }>;
@@ -130,7 +131,7 @@ function noteOnly(node: Folder, notes: ReadonlySet<string>): boolean {
   return ids.length > 0 && ids.every((id) => notes.has(id));
 }
 
-function findFolder(nodes: BinderNode[], id: string): Folder | null {
+export function findFolder(nodes: readonly BinderNode[], id: string): Folder | null {
   for (const n of nodes) {
     if (n.type !== 'folder') continue;
     if (n.id === id) return n;

@@ -13,14 +13,14 @@
 //   `<p class="scene-break" role="separator">* * *</p>`: a reader that ignores the stylesheet (or
 //   generated content) still shows the break, and a screen reader meets a separator, not three stars;
 // - one heading at `headingBase` per chapter (its title); deeper headings and scene titles follow
-//   one level at a time, never skipping a level downward; a chapter without a title has no heading
+//   one level at a time, never skipping a level downward; one that shows nothing is left out; a chapter without a title has no heading
 //   and its section is labelled with its contents label;
 // - pictures are `<figure><img/><figcaption/></figure>`, with the line's description as `alt`
 //   (empty, with role presentation, for decoration) and no figcaption without a caption; a picture
 //   whose bytes are not here is left out whole;
 // - `epub:type` (and the ARIA `doc-` role where one exists) only when asked: the e-book.
 import { xmlEscape } from './docx';
-import type { BookPage, Chapter, ContentsEntry } from './book';
+import { shows, type BookPage, type Chapter, type ContentsEntry } from './book';
 import type { Block, Inline } from './manuscript';
 import type { PictureExt } from '../project/paths';
 
@@ -87,6 +87,8 @@ export function renderChapter(chapter: Chapter, ctx: RenderContext): string {
     switch (b.kind) {
       case 'heading':
       case 'sceneTitle': {
+        // Nothing to show (only invisible characters, or ones XML cannot carry): no empty heading (T3 review m8).
+        if (!shows(b.text)) break;
         const wanted = base + Math.max(1, b.depth - chapter.depth);
         const level = Math.min(wanted, last + 1, 6);
         last = level;

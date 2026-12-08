@@ -316,6 +316,41 @@ describe('buildBook: pictures, language, contents', () => {
   });
 });
 
+describe('the contents never list a chapter under one it is not in (T2 review M2)', () => {
+  const tops = (input: ManuscriptInput) => contentsOf(buildBook(input, OPTS)).map((e) => [e.label, e.children.map((c) => c.label)]);
+
+  it('a chapter inside a top folder that prints no heading is not listed under the chapter before it', () => {
+    const input = book(
+      [folder('c1', 'One', [scene('a')], 'chapter'), folder('f1', '', [folder('c2', 'Inner', [scene('b')], 'chapter')])],
+      { a: 'A.', b: 'B.' },
+    );
+    expect(tops(input)).toEqual([
+      ['One', []],
+      ['Inner', []],
+    ]);
+  });
+
+  it('nor under a run of loose scenes before it', () => {
+    const input = book([scene('a'), folder('f1', '', [folder('c2', 'Inner', [scene('b')], 'chapter'), folder('c3', 'Next', [scene('c')], 'chapter')])], { a: 'Loose words.', b: 'B.', c: 'C.' });
+    expect(tops(input)).toEqual([
+      ['Loose words.', []],
+      ['Inner', []],
+      ['Next', []],
+    ]);
+  });
+
+  it('chapters inside a part are still listed under their part, also after loose scenes of the part', () => {
+    const input = book(
+      [folder('p1', 'Book One', [folder('c1', 'Arrival', [scene('a')], 'chapter'), scene('x'), folder('c2', 'Departure', [scene('b')], 'chapter')], 'part'), folder('c3', 'Alone', [scene('c')], 'chapter')],
+      { a: 'A.', x: 'Between.', b: 'B.', c: 'C.' },
+    );
+    expect(tops(input)).toEqual([
+      ['Book One', ['Arrival', 'Between.', 'Departure']],
+      ['Alone', []],
+    ]);
+  });
+});
+
 describe('buildBook: chapter ids whatever the binder ids are (T2 review M5)', () => {
   it('a hand-edited folder or scene id gives a valid XML id; app ids are kept; ids are unique and the same in two builds', () => {
     const input = book(
@@ -334,6 +369,14 @@ describe('buildBook: chapter ids whatever the binder ids are (T2 review M5)', ()
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids).toContain(`ch-${X}`);
     expect(buildBook(input, OPTS).chapters.map((c) => c.id)).toEqual(ids);
+  });
+
+  it('ids that differ only in case give file names that differ without it (T3 review m3)', () => {
+    const input = book([folder('Ab', 'One', [scene('s1')], 'chapter'), folder('ab', 'Two', [scene('s2')], 'chapter'), folder('AB', 'Three', [scene('s3')], 'chapter')], { s1: 'A.', s2: 'B.', s3: 'C.' });
+    const ids = buildBook(input, OPTS).chapters.map((c) => c.id);
+    for (const id of ids) expect(id).toMatch(/^[a-z_][a-z0-9_.-]*$/);
+    expect(new Set(ids.map((id) => id.toLowerCase())).size).toBe(3);
+    expect(ids).toContain('ch-ab');
   });
 });
 
