@@ -79,6 +79,32 @@ describe('sections in the binder', () => {
     expect(sec).toBeTruthy();
   });
 
+  it('a section’s menu has Add scene, above Add note page: the scene goes last in that section and opens', async () => {
+    const { sec } = await withSectionAndNote();
+    await openBook();
+    const create = vi.spyOn(store, 'createScene');
+    const user = userEvent.setup();
+    // By keyboard, like the menu's other items.
+    binder().getByRole('button', { name: 'Actions for Storm' }).focus();
+    await user.keyboard('{Enter}');
+    const items = menu().getAllByRole('button').map((b) => b.textContent);
+    expect(items.indexOf('Add scene')).toBe(items.indexOf('Add note page') - 1);
+    menu().getByRole('button', { name: 'Add scene' }).focus();
+    await user.keyboard('{Enter}');
+    const link = await binder().findByRole('link', { name: /Untitled scene/ });
+    await waitFor(() => expect(link).toHaveAttribute('aria-current', 'page'));
+    await findEditor();
+    // The same store path as Add scene above the binder: one createScene, into the section.
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0].slice(0, 2)).toEqual([pid, sec]);
+    const section = (await chapter()).children.find((c) => c.id === sec) as Folder;
+    expect(section.children.map((c) => c.id)).toEqual([s2, section.children.at(-1)!.id]);
+    expect(section.children).toHaveLength(2);
+    const added = section.children[1].id;
+    expect((await store.readScene(pid, added)).meta.page).toBeUndefined();
+    expect(document.querySelector('.row-menu')).toBeNull();
+  });
+
   it('a scene moves into a section, and out again, by keyboard (Move into…)', async () => {
     const sec = await store.createFolder(pid, ch, 'Storm', 'section');
     await openBook();

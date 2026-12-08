@@ -212,6 +212,10 @@ export default function Binder({
       setMenu(null);
       void addSection(parentId);
     },
+    addSceneIn: (parentId) => {
+      setMenu(null);
+      void addSceneIn(parentId);
+    },
     addNote: (parentId) => {
       setMenu(null);
       void addNote(parentId);
@@ -287,14 +291,17 @@ export default function Binder({
     else void actions().openScene(openSceneId);
   };
 
-  const addScene = async () => {
-    const chosen = selected && findNode(binder, selected)?.node.type === 'folder' ? selected : null;
-    const parent = chosen ?? (openSceneId ? (findNode(binder, openSceneId)?.parentId ?? null) : null);
+  /** A new scene, last in a folder (or at the top level): the one path for Add scene, above and in a row's menu. */
+  const addSceneIn = async (parent: string | null) => {
     // Close the open scene now: typing while the new one is created must not land in the old one.
     void actions().openScene(null);
     const id = await actions().addScene(parent);
     if (id) navigate(bookHref(projectId, id));
     else void actions().openScene(openSceneId);
+  };
+  const addScene = () => {
+    const chosen = selected && findNode(binder, selected)?.node.type === 'folder' ? selected : null;
+    return addSceneIn(chosen ?? (openSceneId ? (findNode(binder, openSceneId)?.parentId ?? null) : null));
   };
 
   const onDragEnd = ({ active, over }: DragEndEvent) => {

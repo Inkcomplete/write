@@ -5,6 +5,8 @@ import Binder from './Binder';
 import PicturesPanel from './PicturesPanel';
 import TrashScreen, { TrashLink } from './TrashScreen';
 import FindReplace, { FindLink } from './FindReplace';
+import BookDetails, { DetailsLink } from './BookDetails';
+import PrintView from './PrintView';
 import HistoryPanel, { type HistoryItem } from './HistoryPanel';
 import HistoryNotice from './HistoryNotice';
 import CardDialog from './CardDialog';
@@ -78,7 +80,7 @@ type BookProps = {
   /** The book's own views (the Write, Corkboard, Plot grid and Procrastinote tabs). */
   view?: BookView;
   /** Which screen of the book: the views above, or its conflicts or storage screen. */
-  screen?: 'book' | 'conflicts' | 'storage' | 'pictures' | 'trash' | 'find';
+  screen?: 'book' | 'conflicts' | 'storage' | 'pictures' | 'trash' | 'find' | 'details' | 'print';
 };
 
 /**
@@ -217,9 +219,13 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
     // Focus was in the binder, which is now hidden: move it somewhere visible.
     // A new entry's title takes the focus itself; the Pictures page, its heading.
     if (!isSmallScreen()) return;
-    if (screen === 'pictures' || screen === 'trash' || screen === 'find')
+    if (screen === 'pictures' || screen === 'trash' || screen === 'find' || screen === 'details' || screen === 'print')
       requestAnimationFrame(() =>
-        pane.current?.querySelector<HTMLElement>(screen === 'trash' ? '.trash-page h1' : screen === 'find' ? '.find-page input' : '.pictures-page h1')?.focus(),
+        pane.current
+          ?.querySelector<HTMLElement>(
+            screen === 'trash' ? '.trash-page h1' : screen === 'find' ? '.find-page input' : screen === 'details' ? '.details-page h1' : screen === 'print' ? '.print-page h1' : '.pictures-page h1',
+          )
+          ?.focus(),
       );
     else if (!(routedId && routedId === freshRef.current)) focusAfterFold.current = { id: routedId };
   }, [routedId, screen]);
@@ -622,6 +628,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           pictures={<BinderPictures projectId={projectId} title={manifest.title} />}
           bookFiles={
             <>
+              {!screenplay && <DetailsLink projectId={projectId} />}
               {!screenplay && <FindLink projectId={projectId} itemId={sceneId ?? bibleId} />}
               <ExportMenu projectId={projectId} title={manifest.title} kind={manifest.kind} />
               {/* Markdown and Word files are prose: they are not imported into a screenplay (D10). */}
@@ -643,6 +650,10 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
             <PicturesPanel projectId={projectId} />
           ) : screen === 'trash' ? (
             <TrashScreen projectId={projectId} />
+          ) : screen === 'details' && !screenplay ? (
+            <BookDetails projectId={projectId} />
+          ) : screen === 'print' && !screenplay ? (
+            <PrintView projectId={projectId} />
           ) : screen === 'find' ? (
             <FindReplace projectId={projectId} from={route.name === 'find' ? route.scene : null} />
           ) : draft && isScript ? (

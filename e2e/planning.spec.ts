@@ -134,7 +134,7 @@ test('(2) a story bible entry survives a reload mid-typing, and once trashed is 
   await expect(binder(page).getByText('No sidequests yet. The main quest thanks you.')).toBeVisible();
 
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Book as a zip file' }).click();
   const file = test.info().outputPath('book.zip');
   await (await download).saveAs(file);

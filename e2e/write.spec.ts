@@ -49,7 +49,7 @@ test('export then import gives a second identical book', async ({ page }) => {
   await page.waitForTimeout(800);
 
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Book as a zip file' }).click();
   const file = test.info().outputPath('book.zip');
   await (await download).saveAs(file);

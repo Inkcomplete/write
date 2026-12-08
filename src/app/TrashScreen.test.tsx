@@ -225,7 +225,7 @@ describe('the Trash screen', () => {
     const user = userEvent.setup();
     await openTrash();
     const section = within(await screen.findByRole('region', { name: 'Removed from the trash on another device' }));
-    expect(section.getByText('Another device restored these or deleted them for good. This device kept their text.')).toBeVisible();
+    expect(section.getByText('Another device deleted these for good. This device kept their text.')).toBeVisible();
     const table = section.getByRole('table');
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Name', 'Kind', 'Removed', 'Actions']);
     expect(trashLink()).toHaveTextContent(/^Trash$/); // not counted (F32)

@@ -1,6 +1,7 @@
 import type { BinderNode, Label, Manifest, PlotLine } from '../project/types';
 import { findNode, insertNode, removeNode, sceneIds } from '../project/binder';
 import { beatsOf, splitCellKey, STARTER_LABELS } from '../project/manifest';
+import { DETAIL_KEYS, detailsRecord, type DetailKey } from '../project/details';
 
 type Folder = Extract<BinderNode, { type: 'folder' }>;
 /** Per side, whether its folders' marks are unknown to it (see mergeManifest). */
@@ -29,6 +30,19 @@ export interface MergeOptions {
 
 /** Said when the two devices chose different covers (step 7). */
 export const COVER_CLASH = 'The cover differs on the other device. This device’s cover is kept.';
+
+/** A detail as the clash sentences name it (step 9, preflight section F). */
+const DETAIL_NAMES: Record<DetailKey, string> = {
+  subtitle: 'subtitle',
+  author: 'author',
+  language: 'language',
+  copyright: 'copyright notice',
+  dedication: 'dedication',
+  aboutAuthor: '“About the author” text',
+  aboutHeading: '“About the author” heading',
+  publisher: 'publisher',
+  isbn: 'ISBN',
+};
 
 /**
  * Three-way merge of a book's manifest (project.json). Pure: inputs are never mutated.
@@ -83,6 +97,7 @@ export function mergeManifest(
   const pictures = mergePictures(base, local, remote, options.pictureFile ?? (() => false));
   const cover = merge3(hasBase, jsonOf(base, 'cover'), jsonOf(local, 'cover'), jsonOf(remote, 'cover'));
   if (cover.clash) clashes.push(COVER_CLASH);
+  const details = mergeDetails(base, local, remote, clashes);
 
   const known: Record<string, unknown> = {
     formatVersion: local.formatVersion,
@@ -104,6 +119,8 @@ export function mergeManifest(
   // On a clash this device's cover is kept, even none.
   const coverJson = cover.clash ? jsonOf(local, 'cover') : cover.value;
   if (coverJson !== undefined) known.cover = JSON.parse(coverJson);
+  // Absent in a book that never filled a detail in, and when the last one was removed.
+  if (details !== undefined) known.details = details;
 
   const merged = assemble(base, local, remote, known);
   if (base) noteNotesOfTrashedScenes(base, local, remote, merged, inTrash, clashes);
@@ -159,12 +176,46 @@ function assemble(base: Manifest | null, local: Manifest, remote: Manifest, know
 }
 
 const KNOWN_KEYS = new Set([
-  'formatVersion', 'id', 'title', 'kind', 'binder', 'plotLines', 'cells', 'beatTemplate', 'beats', 'labels', 'author', 'pictures', 'cover',
+  'formatVersion', 'id', 'title', 'kind', 'binder', 'plotLines', 'cells', 'beatTemplate', 'beats', 'labels', 'author', 'pictures', 'cover', 'details',
 ]);
 
 /** A key's value as JSON text (so the three-way rule can compare it), or undefined when absent. */
-function jsonOf(m: Manifest | null, key: 'cover' | 'pictures'): string | undefined {
+function jsonOf(m: Manifest | null, key: 'cover' | 'pictures' | 'details'): string | undefined {
   return m !== null && Object.hasOwn(m, key) ? JSON.stringify(m[key]) : undefined;
+}
+
+/**
+ * A novel's details merge per key (step 9, preflight F14): a detail filled in, changed or removed on
+ * one side lands; one changed on both keeps this device's, unless this device removed it, and is
+ * said in `clashes`. A key inside `details` that this version does not know merges the same way as
+ * one value, with no sentence (as an unknown key of the file does). Keys keep this device's order,
+ * then the other device's new ones. Undefined when no detail is left: the key is then not written.
+ * A screenplay has no details, and a value that is not an object cannot be read per key: there
+ * `details` merges whole, as it did before this step and as an older build still does.
+ */
+function mergeDetails(base: Manifest | null, local: Manifest, remote: Manifest, clashes: string[]): unknown {
+  const hasBase = base !== null;
+  const [b, l, r] = [base ? detailsRecord(base) : undefined, detailsRecord(local), detailsRecord(remote)];
+  const readable = (m: Manifest, d: Record<string, unknown> | undefined) => d !== undefined || !Object.hasOwn(m, 'details');
+  if (local.kind !== 'novel' || !readable(local, l) || !readable(remote, r)) {
+    const whole = merge3(hasBase, jsonOf(base, 'details'), jsonOf(local, 'details'), jsonOf(remote, 'details'));
+    if (whole.value === undefined) return undefined;
+    return whole.value === jsonOf(local, 'details') ? local.details : remote.details;
+  }
+  const json = (d: Record<string, unknown> | undefined, key: string) => (d && Object.hasOwn(d, key) ? JSON.stringify(d[key]) : undefined);
+  const out: Record<string, unknown> = {};
+  for (const key of new Set([...Object.keys(l ?? {}), ...Object.keys(r ?? {})])) {
+    const res = merge3(hasBase, json(b, key), json(l, key), json(r, key));
+    if (res.clash && (DETAIL_KEYS as readonly string[]).includes(key)) {
+      const name = DETAIL_NAMES[key as DetailKey];
+      // merge3 keeps the other device's value only when this device removed it.
+      clashes.push(json(l, key) === undefined
+        ? `The book’s ${name} was removed on this device and changed on the other. The other device’s is kept.`
+        : `The book’s ${name} differs on the other device. This device’s is kept.`);
+    }
+    if (res.value !== undefined) out[key] = res.value === json(l, key) ? l![key] : r![key];
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /**

@@ -120,7 +120,7 @@ test('the Export menu downloads a Final Draft file and a Fountain file with the 
   await page.keyboard.type('Rain & *wind* on the boards.');
 
   const exportAs = async (item: string) => {
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
     const download = page.waitForEvent('download');
     await page.getByRole('menuitem', { name: item }).click();
     const d = await download;
@@ -150,7 +150,7 @@ test('a script exported as Fountain imports into a new screenplay with the same 
     await expect(page.getByRole('heading', { name: 'Harbour Lights' })).toBeVisible();
   };
   const exportFountain = async () => {
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
     const download = page.waitForEvent('download');
     await page.getByRole('menuitem', { name: 'Fountain (.fountain)' }).click();
     const chunks: Buffer[] = [];

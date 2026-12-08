@@ -70,3 +70,32 @@ test('a section holds scenes (numbered 1.1.2) and a note page stays out of the n
   await expect(page.getByRole('rowheader', { name: /Noon/ })).toContainText('1.1.2');
   await expect(page.getByRole('rowheader', { name: /Dawn/ })).toHaveCount(0);
 });
+
+test('a section’s menu adds a scene inside that section, last, and opens it (owner, 8 Dec)', async ({ page }) => {
+  await book(page);
+  await binder(page).getByRole('button', { name: /^River/ }).click();
+  await binder(page).getByRole('button', { name: 'Add section' }).click();
+  await expect(binder(page).getByRole('button', { name: /^Untitled section/ })).toBeVisible();
+
+  // By keyboard: the section's ⋯ menu, then Add scene, which stands just above Add note page.
+  await binder(page).getByRole('button', { name: 'Actions for Untitled section' }).focus();
+  await page.keyboard.press('Enter');
+  const menu = page.locator('.row-menu');
+  const items = await menu.getByRole('button').allTextContents();
+  expect(items.indexOf('Add scene')).toBe(items.indexOf('Add note page') - 1);
+  await menu.getByRole('button', { name: 'Add scene' }).press('Enter');
+
+  // The new scene is open, in the section (the header names it), after the chapter's three scenes.
+  const added = binder(page).getByRole('link', { name: /Untitled scene/ });
+  await expect(added).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByText(/^Chapter 1 · Section 1\.\d · Scene 1$/)).toBeVisible();
+  await page.getByLabel('Scene text').click();
+  await page.keyboard.type('Rain came.');
+  await expect(binder(page).getByText('11 words', { exact: true })).toBeVisible();
+
+  // It is still inside the section after a reload.
+  await page.reload();
+  await binder(page).getByRole('link', { name: /Untitled scene/ }).click();
+  await expect(page.getByText(/^Chapter 1 · Section 1\.\d · Scene 1$/)).toBeVisible();
+  await expect(page.getByLabel('Scene text')).toHaveText('Rain came.');
+});

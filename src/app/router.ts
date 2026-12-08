@@ -23,6 +23,10 @@ export type Route =
   | { name: 'trash'; projectId: string }
   /** Find and replace (step 8, T7; preflight F9, section H), in the Write view's main pane; `scene` is the item open when it was opened (`?scene=<id>`), for `Look in: This scene`. */
   | { name: 'find'; projectId: string; scene: string | null }
+  /** Book details (step 9, preflight F2), in the Write view's main pane; novels only. */
+  | { name: 'details'; projectId: string }
+  /** The print view (step 9, preflight F26), in the Write view's main pane; novels only. */
+  | { name: 'print'; projectId: string }
   | { name: 'settings'; projectId: string | null }
   | { name: 'open' };
 
@@ -37,8 +41,8 @@ export function parseHash(whole: string): Route {
   if (st) return { name: 'settings', projectId: st[1]! };
   const f = /^#\/p\/([^/]+)\/find\/?$/.exec(hash);
   if (f) return { name: 'find', projectId: f[1]!, scene: query.get('scene') || null };
-  const c = /^#\/p\/([^/]+)\/(conflicts|storage|pictures|trash)\/?$/.exec(hash);
-  if (c) return { name: c[2] as 'conflicts' | 'storage' | 'pictures' | 'trash', projectId: c[1]! };
+  const c = /^#\/p\/([^/]+)\/(conflicts|storage|pictures|trash|details|print)\/?$/.exec(hash);
+  if (c) return { name: c[2] as 'conflicts' | 'storage' | 'pictures' | 'trash' | 'details' | 'print', projectId: c[1]! };
   const v = /^#\/p\/([^/]+)\/(corkboard|plot|notes)\/?$/.exec(hash);
   if (v) return { name: 'book', projectId: v[1]!, view: v[2] as BookView, sceneId: null, bibleId: null, query };
   const m = /^#\/p\/([^/]+)(?:\/([sb])\/([^/]+))?\/?$/.exec(hash);
@@ -172,6 +176,16 @@ export function trashHref(projectId: string): string {
   return `#/p/${projectId}/trash`;
 }
 
+/** Book details: the title, author, language and the rest of what goes on the title page and into the e-book (step 9). */
+export function detailsHref(projectId: string): string {
+  return `#/p/${projectId}/details`;
+}
+
+/** The print view: a typeset interior printed through the browser's own dialog (step 9). */
+export function printHref(projectId: string): string {
+  return `#/p/${projectId}/print`;
+}
+
 /** The Find and replace page; `itemId` is the scene, note page or entry open when it was opened. */
 export function findHref(projectId: string, itemId?: string | null): string {
   return `#/p/${projectId}/find${itemId ? `?${new URLSearchParams({ scene: itemId }).toString()}` : ''}`;
@@ -205,6 +219,25 @@ export const OPEN_FROM_STORAGE_HREF = '#/storage';
 
 export function navigate(hash: string): void {
   location.hash = hash;
+}
+
+let headingWanted = false;
+
+/**
+ * Call when a menu or a dialog sends the writer to another page of the main pane: its controls
+ * are gone or far away, so the page's heading takes the focus when it shows (final review m6).
+ * `href` is where they are sent. When that page is already showing, no page arrives to take the
+ * focus, so nothing is asked: it would wait for whichever page opened next (re-review N6).
+ */
+export function focusHeadingOnArrival(href: string): void {
+  headingWanted = location.hash !== href;
+}
+
+/** Whether the page now showing was asked to focus its heading; true once per asking. */
+export function arrivedForHeading(): boolean {
+  const wanted = headingWanted;
+  headingWanted = false;
+  return wanted;
 }
 
 function subscribe(onChange: () => void): () => void {

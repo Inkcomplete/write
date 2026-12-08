@@ -33,7 +33,7 @@ test('the header: four tools, then the save status and Settings; one row on a de
   const views = header.getByRole('navigation', { name: 'Views' });
   await expect(views.getByRole('link')).toHaveText(['Write', 'Make a Scene · corkboard', 'Plotris · plot grid', 'Procrastinote · notes']);
   await expect(views.getByRole('link', { name: 'Write' })).toHaveAttribute('aria-current', 'page');
-  await expect(header.getByRole('button', { name: 'Export' })).toHaveCount(0);
+  await expect(header.getByRole('button', { name: 'Export (save a copy)' })).toHaveCount(0);
   await expect(header.getByLabel('Import a manuscript')).toHaveCount(0);
   await expect(header.getByRole('link', { name: 'Storage', exact: true })).toHaveCount(0);
   await expect(header.locator('.topbar-actions > *')).toHaveText(['Saved on this device', 'Settings']);
@@ -51,7 +51,7 @@ test('the header: four tools, then the save status and Settings; one row on a de
 
   // Export and Import: in the left column, under Sideworld.
   const binder = page.getByRole('navigation', { name: 'Binder' });
-  await expect(binder.getByRole('button', { name: 'Export', exact: true })).toBeVisible();
+  await expect(binder.getByRole('button', { name: 'Export (save a copy)', exact: true })).toBeVisible();
   await expect(binder.getByText('Import a manuscript')).toBeVisible();
   if (shots) {
     await page.screenshot({ path: `${shots}/header-1280.png`, clip: { x: 0, y: 0, width: 1280, height: 120 } });
@@ -85,3 +85,45 @@ test('Storage is reached from the save status and from Settings; both lead back 
   await page.getByRole('link', { name: 'Back to the book' }).click();
   await expect(page.getByRole('navigation', { name: 'Binder' })).toBeVisible();
 });
+
+// The four foot links of the Write left column (owner, 8 Dec): each has an icon of one size, their
+// texts start at the same place, and none of them wraps, on a desktop and on a phone, light and dark.
+for (const scheme of ['light', 'dark'] as const) {
+  for (const width of [1280, 390]) {
+    test(`the foot links line up and stay on one line: ${width} px, ${scheme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width, height: 800 });
+      await newBook(page, 'The Salt Road');
+      if (width < 600) await page.getByRole('button', { name: 'Binder', exact: true }).click();
+      const foot = page.locator('.binder-files');
+      await expect(foot.getByRole('button', { name: 'Export (save a copy)' })).toBeVisible();
+      const all = await foot.evaluate((el) => {
+        const controls = [...el.querySelectorAll<HTMLElement>('.binder-trash-link, .export-menu > button, label.file-button')];
+        return controls.map((control) => {
+          const walker = document.createTreeWalker(control, NodeFilter.SHOW_TEXT);
+          const range = document.createRange();
+          range.selectNodeContents(walker.nextNode()!);
+          const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
+          return {
+            text: control.textContent,
+            height: Math.round(control.getBoundingClientRect().height),
+            textLeft: Math.round(range.getBoundingClientRect().left - control.getBoundingClientRect().left),
+            lines: lines.size,
+            colour: getComputedStyle(control).color,
+            iconColour: control.querySelector('svg') ? getComputedStyle(control.querySelector('svg')!).color : null,
+          };
+        });
+      });
+      expect(all.map((r) => r.text)).toEqual(['Book details', 'Find and replace', 'Export (save a copy)', 'Import a manuscript', 'Trash']);
+      const rows = all.slice(1);
+      for (const row of rows) {
+        expect(row.lines, row.text ?? '').toBe(1);
+        expect(row.height, row.text ?? '').toBe(rows[0].height);
+        expect(row.textLeft, row.text ?? '').toBe(rows[0].textLeft);
+        if (row.iconColour) expect(row.iconColour).toBe(row.colour);
+      }
+      expect(await sideScroll(page)).toBe(false);
+      if (shots) await foot.screenshot({ path: `${shots}/foot-links-${width}-${scheme}.png` });
+    });
+  }
+}

@@ -40,7 +40,7 @@ describe('book header (step 6b)', () => {
     expect(top.getByRole('link', { name: 'All books' })).toHaveAttribute('href', '#/');
     expect(top.getByRole('heading', { level: 1, name: 'The Salt Road' })).toBeInTheDocument();
     expect(top.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', settingsHref(pid));
-    expect(top.queryByRole('button', { name: 'Export' })).toBeNull();
+    expect(top.queryByRole('button', { name: 'Export (save a copy)' })).toBeNull();
     expect(top.queryByLabelText('Import a manuscript')).toBeNull();
     expect(top.queryByRole('link', { name: 'Storage' })).toBeNull();
   });
@@ -68,28 +68,45 @@ describe('Export and Import in the Write left column (step 6b)', () => {
     openApp(bookHref(pid));
     const binder = await screen.findByRole('navigation', { name: 'Binder' });
     const sideworld = within(binder).getByRole('heading', { name: /Sideworld/ });
-    const exportButton = within(binder).getByRole('button', { name: 'Export' });
+    const exportButton = within(binder).getByRole('button', { name: 'Export (save a copy)' });
     const importInput = within(binder).getByLabelText('Import a manuscript');
     expect(sideworld.compareDocumentPosition(exportButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(exportButton.compareDocumentPosition(importInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // The same menu as before: Word, Markdown and the zip.
+    // Word, Markdown, the e-book, the printed book (step 9) and the zip.
     await userEvent.click(exportButton);
     const menu = screen.getByRole('menu', { name: 'Export' });
     expect(within(menu).getAllByRole('menuitem').map((b) => b.textContent)).toEqual([
       'Word document (.docx)',
       'Markdown (.md)',
+      'E-book (.epub)',
+      'Printed book (PDF)',
       'Book as a zip file',
     ]);
     // Only one of each on the page.
-    expect(screen.getAllByRole('button', { name: 'Export' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Export (save a copy)' })).toHaveLength(1);
     expect(screen.getAllByLabelText('Import a manuscript')).toHaveLength(1);
+  });
+
+  it('the foot links: Export says what it does, and Find, Export and Trash each carry a hidden icon', async () => {
+    openApp(bookHref(pid));
+    const binder = await screen.findByRole('navigation', { name: 'Binder' });
+    const find = within(binder).getByRole('link', { name: 'Find and replace' });
+    const exportButton = within(binder).getByRole('button', { name: 'Export (save a copy)' });
+    const trash = within(binder).getByRole('link', { name: /^Trash/ });
+    expect(exportButton.textContent).toBe('Export (save a copy)');
+    for (const control of [find, exportButton, trash]) {
+      const icons = control.querySelectorAll('svg.foot-icon');
+      expect(icons).toHaveLength(1);
+      expect(icons[0]).toHaveAttribute('aria-hidden', 'true');
+      expect(icons[0]).toHaveAttribute('width', '14');
+    }
   });
 
   it('a screenplay: Export (with its own menu) and Import a Fountain file', async () => {
     const sid = (await store.createProject('Harbour Lights', 'screenplay')).id;
     openApp(bookHref(sid));
     const binder = await screen.findByRole('navigation', { name: 'Binder' });
-    await userEvent.click(within(binder).getByRole('button', { name: 'Export' }));
+    await userEvent.click(within(binder).getByRole('button', { name: 'Export (save a copy)' }));
     expect(within(screen.getByRole('menu', { name: 'Export' })).getAllByRole('menuitem').map((b) => b.textContent)).toEqual([
       'PDF',
       'Final Draft (.fdx)',
@@ -105,7 +122,7 @@ describe('Export and Import in the Write left column (step 6b)', () => {
       openApp(bookHref(pid, { view }));
       await screen.findByRole('navigation', { name: 'Views' });
       await waitFor(() => expect(document.querySelector('.topbar-status')).not.toBeNull());
-      expect(screen.queryByRole('button', { name: 'Export' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Export (save a copy)' })).toBeNull();
       expect(screen.queryByLabelText('Import a manuscript')).toBeNull();
       cleanup();
     }

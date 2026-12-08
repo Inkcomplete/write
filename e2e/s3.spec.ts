@@ -198,7 +198,7 @@ function everythingKept(page: Page): Promise<string> {
 /** The zip of the open book, every file in it as text. */
 async function zipText(page: Page): Promise<string> {
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Book as a zip file' }).click();
   const file = test.info().outputPath(`zip-${Date.now()}.zip`);
   await (await download).saveAs(file);

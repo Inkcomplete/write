@@ -103,6 +103,8 @@ export default function PicturesPanel({ projectId }: { projectId: string }) {
     try {
       await work();
       picturesEdited();
+      // The loaded book follows (the cover, the list): the export dialogs read it (step 9 T6).
+      await useProject.getState().refreshBook(projectId);
     } catch (e) {
       console.error(e);
       setProblem(failed);

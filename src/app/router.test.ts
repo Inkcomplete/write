@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  arrivedForHeading,
+  focusHeadingOnArrival,
+  detailsHref,
+  printHref,
   picturesHref,
   trashHref,
   findHref,
@@ -72,6 +76,14 @@ describe('parseHash', () => {
     expect(parseHash(picturesHref('x'))).toEqual({ name: 'pictures', projectId: 'x' });
     expect(parseHash('#/p/x/trash')).toEqual({ name: 'trash', projectId: 'x' });
     expect(parseHash(trashHref('x'))).toEqual({ name: 'trash', projectId: 'x' });
+  });
+  it('reads Book details and the print view (step 9, preflight F2, F26)', () => {
+    expect(parseHash('#/p/x/details')).toEqual({ name: 'details', projectId: 'x' });
+    expect(parseHash(detailsHref('x'))).toEqual({ name: 'details', projectId: 'x' });
+    expect(detailsHref('x')).toBe('#/p/x/details');
+    expect(parseHash('#/p/x/print')).toEqual({ name: 'print', projectId: 'x' });
+    expect(parseHash(printHref('x'))).toEqual({ name: 'print', projectId: 'x' });
+    expect(printHref('x')).toBe('#/p/x/print');
   });
   it('reads the Find and replace page, with the item open when it was opened (step 8, T7)', () => {
     expect(parseHash('#/p/x/find')).toEqual({ name: 'find', projectId: 'x', scene: null });
@@ -208,5 +220,19 @@ describe('noteTargetHref', () => {
   });
   it('has no place for a loose note', () => {
     expect(noteTargetHref('x', note(null))).toBeNull();
+  });
+});
+
+describe('focusHeadingOnArrival (final review m6, re-review N6)', () => {
+  it('asks once for the page it is going to', () => {
+    location.hash = bookHref('x');
+    focusHeadingOnArrival(printHref('x'));
+    expect(arrivedForHeading()).toBe(true);
+    expect(arrivedForHeading()).toBe(false);
+  });
+  it('asks for nothing when that page is already showing: no page will arrive to take it', () => {
+    location.hash = printHref('x');
+    focusHeadingOnArrival(printHref('x'));
+    expect(arrivedForHeading()).toBe(false);
   });
 });

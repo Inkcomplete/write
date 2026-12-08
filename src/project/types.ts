@@ -67,6 +67,12 @@ export interface Manifest {
   pictures?: unknown;
   /** The cover's picture id; absent when there is none. Read it with `coverOf`. */
   cover?: unknown;
+  /**
+   * A novel's details (step 9, preflight F14): subtitle, author, language and the rest, each written
+   * only when filled in; absent in a book that never filled one in, and never in a screenplay. Read
+   * it with `detailsOf` (src/project/details.ts): a hand-edited file may hold something else here.
+   */
+  details?: unknown;
 }
 
 /** A picture of the book, as its list in project.json has it. `width`, `height` and `bytes` are as they were when added. */

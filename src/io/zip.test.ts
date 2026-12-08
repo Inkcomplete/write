@@ -62,6 +62,20 @@ describe('zip export/import', () => {
     expect((await store.readScene(id2, s2.id)).body).toBe('Second body: é — 😀 日本');
   });
 
+  // Step 9, T1 (owner default G1): a novel's details are in project.json, so they travel in the zip.
+  it('a book’s details are in the zip’s project.json and come back on import; a book without any has no key', async () => {
+    const a = await fresh();
+    const m = await a.createProject('The Salt Road', 'novel');
+    expect(strFromU8(unzipSync(await exportZip(a, m.id))['project.json']!)).not.toContain('details');
+    await a.setDetail(m.id, 'author', 'Mara Quill');
+    await a.setDetail(m.id, 'copyright', '© 2026 Mara Quill.\nAll rights reserved.');
+    const zip = await exportZip(a, m.id);
+    expect(strFromU8(unzipSync(zip)['project.json']!)).toBe((await a.db.files.get([m.id, 'project.json']))!.text);
+    const b = await fresh();
+    const id = await importZip(b, zip);
+    expect((await b.loadManifest(id)).details).toEqual({ author: 'Mara Quill', copyright: '© 2026 Mara Quill.\nAll rights reserved.' });
+  });
+
   it('strips a single leading BOM from every imported text file', async () => {
     const store = await fresh();
     const bytes = zipSync({

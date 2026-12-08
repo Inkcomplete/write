@@ -9,12 +9,12 @@ export function binder(page: Page) {
 
 /**
  * A scene's (or entry's) link in the left column. A short title must not match the book's own
- * links there: `Find and replace`, `Pictures`, `Trash`.
+ * links there: `Book details`, `Find and replace`, `Pictures`, `Trash`.
  */
 export function itemLink(page: Page, title: string) {
   return binder(page)
     .getByRole('link', { name: title, exact: true })
-    .filter({ hasNotText: /^(Find and replace|Pictures( \(\d+\))?|Trash( · \d+)?)$/ });
+    .filter({ hasNotText: /^(Book details|Find and replace|Pictures( \(\d+\))?|Trash( · \d+)?)$/ });
 }
 
 export async function newBook(page: Page, title: string, kind: 'novel' | 'screenplay' = 'novel') {

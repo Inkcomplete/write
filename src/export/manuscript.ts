@@ -33,8 +33,10 @@ export type Inline = { text: string; bold?: boolean; italic?: boolean };
 
 export type Block =
   | { kind: 'title'; title: string; author?: string }
-  | { kind: 'heading'; depth: 1 | 2 | 3; text: string }
-  | { kind: 'sceneTitle'; depth: 2 | 3; text: string }
+  /** `id` and `level` (the folder's) only with `withIds`: the book model reads them; Word and Markdown do not (step 9, F3). */
+  | { kind: 'heading'; depth: 1 | 2 | 3; text: string; id?: string; level?: FolderLevel }
+  /** `scene` (the scene's id) only with `withIds`, as for a heading. */
+  | { kind: 'sceneTitle'; depth: 2 | 3; text: string; scene?: string }
   | { kind: 'break' }
   /**
    * `first`: the paragraph follows the title, a heading, a scene title or a break (or starts the export).
@@ -66,6 +68,11 @@ export interface ManuscriptOptions {
   author?: string;
   /** Leave the title block out of a whole-book export (default: included). */
   titleBlock?: boolean;
+  /**
+   * Mark each heading with its folder's id and level, and each scene title with its scene (for
+   * buildBook, step 9). Off by default, so the blocks of the Word and Markdown exports are as before.
+   */
+  withIds?: boolean;
 }
 
 export class NotANovelError extends Error {
@@ -75,7 +82,8 @@ export class NotANovelError extends Error {
   }
 }
 
-const LEVEL_WORD: Record<FolderLevel, string> = { act: 'Act', part: 'Part', chapter: 'Chapter', section: 'Section' };
+/** The word a folder's level prints as (`Chapter 3`); also the e-book's and the printed book's. */
+export const LEVEL_WORD: Record<FolderLevel, string> = { act: 'Act', part: 'Part', chapter: 'Chapter', section: 'Section' };
 const UNTITLED = /^Untitled (act|part|chapter|section)$/;
 
 type Folder = Extract<BinderNode, { type: 'folder' }>;
@@ -123,7 +131,7 @@ function noteOnly(node: Folder, notes: ReadonlySet<string>): boolean {
   return ids.length > 0 && ids.every((id) => notes.has(id));
 }
 
-function findFolder(nodes: BinderNode[], id: string): Folder | null {
+export function findFolder(nodes: readonly BinderNode[], id: string): Folder | null {
   for (const n of nodes) {
     if (n.type !== 'folder') continue;
     if (n.id === id) return n;
@@ -155,7 +163,7 @@ export function buildManuscript(input: ManuscriptInput, opts: ManuscriptOptions)
     const items = itemsOf(s.body);
     if (items.length === 0) return;
     const title = opts.sceneTitles ? s.meta.title.trim() : '';
-    if (title) push({ kind: 'sceneTitle', depth: titleDepth, text: s.meta.title });
+    if (title) push(opts.withIds ? { kind: 'sceneTitle', depth: titleDepth, text: s.meta.title, scene: id } : { kind: 'sceneTitle', depth: titleDepth, text: s.meta.title });
     else if (afterText) push({ kind: 'break' });
     for (const item of items) {
       // A paragraph after anything but a paragraph (a heading, a break, a picture) has no indent.
@@ -173,7 +181,10 @@ export function buildManuscript(input: ManuscriptInput, opts: ManuscriptOptions)
       if (noteOnly(n, notes)) continue;
       const text = headingOf(tree, n, notes);
       const d = Math.min(depth, 3) as 1 | 2 | 3;
-      if (text !== null) push({ kind: 'heading', depth: d, text });
+      if (text !== null) {
+        if (!opts.withIds) push({ kind: 'heading', depth: d, text });
+        else push(n.level ? { kind: 'heading', depth: d, text, id: n.id, level: n.level } : { kind: 'heading', depth: d, text, id: n.id });
+      }
       walk(n.children, depth + 1);
     }
   };

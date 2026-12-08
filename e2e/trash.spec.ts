@@ -116,7 +116,7 @@ test('trash a scene and an entry; restore the scene to its place; delete the ent
   await expect(trashPage(page)).toContainText('The trash is empty.');
 
   // The book's zip holds only what is left.
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
   const done = page.waitForEvent('download');
   await page.getByRole('menuitem', { name: 'Book as a zip file' }).click();
   const file = test.info().outputPath('book.zip');
@@ -226,7 +226,7 @@ test('A empties the trash; B lists the scene as removed on another device, keeps
   await trashLink(b.page).click();
   await expect(trashPage(b.page)).toContainText('The trash is empty.');
   await expect(trashPage(b.page).getByRole('heading', { name: 'Removed from the trash on another device' })).toBeVisible();
-  await expect(trashPage(b.page)).toContainText('Another device restored these or deleted them for good. This device kept their text.');
+  await expect(trashPage(b.page)).toContainText('Another device deleted these for good. This device kept their text.');
   const row = trashPage(b.page).getByRole('row', { name: /^Cut/ });
   await expect(row.getByRole('cell').first()).toHaveText('Scene');
   expect(await sideways(b.page)).toBe(false);

@@ -265,3 +265,27 @@ describe('pictures (step 7, F8, F27)', () => {
     expect(plainText(buildManuscript(input, { sceneTitles: false, titleBlock: false }))).toEqual(['Words.']);
   });
 });
+
+describe('buildManuscript for the book model (step 9, F3)', () => {
+  it('withIds (for buildBook): headings carry their folder and its level, scene titles their scene; without it, nothing changes', () => {
+    const input = book(
+      [scene('top'), folder('p1', 'One', [scene('a'), folder('c1', '', [scene('b')], 'chapter')], 'part'), folder('f1', 'Loose', [scene('c')])],
+      { top: 'T.', a: 'A.', b: 'B.', c: 'C.' },
+    );
+    const marked = buildManuscript(input, { sceneTitles: true, titleBlock: false, withIds: true });
+    expect(marked.filter((b) => b.kind === 'heading' || b.kind === 'sceneTitle')).toEqual([
+      { kind: 'sceneTitle', depth: 2, text: 'Title top', scene: 'top' },
+      { kind: 'heading', depth: 1, text: 'One', id: 'p1', level: 'part' },
+      { kind: 'sceneTitle', depth: 2, text: 'Title a', scene: 'a' },
+      { kind: 'heading', depth: 2, text: 'Chapter 1', id: 'c1', level: 'chapter' },
+      { kind: 'sceneTitle', depth: 3, text: 'Title b', scene: 'b' },
+      { kind: 'heading', depth: 1, text: 'Loose', id: 'f1' },
+      { kind: 'sceneTitle', depth: 2, text: 'Title c', scene: 'c' },
+    ]);
+    const plain = buildManuscript(input, { sceneTitles: true, titleBlock: false });
+    expect(plain.filter((b) => b.kind === 'heading' || b.kind === 'sceneTitle').every((b) => !('id' in b) && !('level' in b) && !('scene' in b))).toBe(true);
+    // The same blocks otherwise.
+    const strip = (bs: Block[]) => bs.map((b) => (b.kind === 'heading' ? { kind: b.kind, depth: b.depth, text: b.text } : b.kind === 'sceneTitle' ? { kind: b.kind, depth: b.depth, text: b.text } : b));
+    expect(strip(marked)).toEqual(plain);
+  });
+});

@@ -85,7 +85,7 @@ async function salt() {
 async function openMenu() {
   const user = userEvent.setup();
   openApp(bookHref(pid));
-  const button = await screen.findByRole('button', { name: 'Export' });
+  const button = await screen.findByRole('button', { name: 'Export (save a copy)' });
   await user.click(button);
   return { user, button };
 }
@@ -98,19 +98,25 @@ async function openDialog(item: 'Word document (.docx)' | 'Markdown (.md)') {
 }
 
 describe('the novel’s Export menu (G6)', () => {
-  it('is a menu button with exactly Word document, Markdown and Book as a zip file; there is no Export book', async () => {
+  it('is a menu button with exactly Word document, Markdown, E-book, Printed book and Book as a zip file; there is no Export book', async () => {
     const { button } = await openMenu();
     expect(screen.queryByRole('button', { name: 'Export book' })).toBeNull();
     expect(button).toHaveAttribute('aria-haspopup', 'menu');
     expect(button).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('menu', { name: 'Export' })).toBeInTheDocument();
-    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Word document (.docx)', 'Markdown (.md)', 'Book as a zip file']);
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
+      'Word document (.docx)',
+      'Markdown (.md)',
+      'E-book (.epub)',
+      'Printed book (PDF)',
+      'Book as a zip file',
+    ]);
   });
 
   it('works from the keyboard: Enter opens on the first item, arrows move, Escape closes and returns focus', async () => {
     const user = userEvent.setup();
     openApp(bookHref(pid));
-    const button = await screen.findByRole('button', { name: 'Export' });
+    const button = await screen.findByRole('button', { name: 'Export (save a copy)' });
     button.focus();
     await user.keyboard('{Enter}');
     expect(screen.getByRole('menuitem', { name: 'Word document (.docx)' })).toHaveFocus();
@@ -292,7 +298,7 @@ describe('the export dialog', () => {
     expect(JSON.stringify(await loadSettings())).toBe(settingsBefore);
     expect(JSON.stringify(await store.loadManifest(pid))).toBe(manifestBefore);
 
-    await user.click(screen.getByRole('button', { name: 'Export' }));
+    await user.click(screen.getByRole('button', { name: 'Export (save a copy)' }));
     await user.click(screen.getByRole('menuitem', { name: 'Word document (.docx)' }));
     const again = await screen.findByRole('dialog');
     expect(within(again).getByRole('combobox', { name: 'What to export' })).toHaveValue(ch);
@@ -319,7 +325,7 @@ describe('the export dialog', () => {
     const user = userEvent.setup();
     openApp(bookHref(pid, id));
     const { editor } = await findEditor();
-    await user.click(await screen.findByRole('button', { name: 'Export' }));
+    await user.click(await screen.findByRole('button', { name: 'Export (save a copy)' }));
     await user.click(screen.getByRole('menuitem', { name: 'Markdown (.md)' }));
     const dialog = await screen.findByRole('dialog');
     typeAtEnd(editor, ' Fresh words.');
@@ -342,7 +348,7 @@ describe('the export dialog', () => {
     const before = await dump();
     await user.click(within(dialog).getByRole('button', { name: 'Export' }));
     await waitFor(() => expect(downloads).toHaveLength(1));
-    await user.click(screen.getByRole('button', { name: 'Export' }));
+    await user.click(screen.getByRole('button', { name: 'Export (save a copy)' }));
     await user.click(screen.getByRole('menuitem', { name: 'Markdown (.md)' }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Export' }));
     await waitFor(() => expect(downloads).toHaveLength(2));
@@ -360,7 +366,7 @@ describe('the export dialog', () => {
     await addScene(store, pid, null, 'Blank', '  \n\n');
     openApp(bookHref(pid));
     await screen.findByRole('link', { name: 'Blank' }); // the book has loaded
-    await user.click(screen.getByRole('button', { name: 'Export' }));
+    await user.click(screen.getByRole('button', { name: 'Export (save a copy)' }));
     await user.click(screen.getByRole('menuitem', { name: 'Markdown (.md)' }));
     const second = await screen.findByRole('dialog', { name: 'Export as Markdown' });
     await user.click(within(second).getByRole('button', { name: 'Export' }));
@@ -377,7 +383,7 @@ describe('the export dialog', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Export' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Could not export the Word document.');
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    await user.click(screen.getByRole('button', { name: 'Export' }));
+    await user.click(screen.getByRole('button', { name: 'Export (save a copy)' }));
     await user.click(screen.getByRole('menuitem', { name: 'Markdown (.md)' }));
     const md = await screen.findByRole('dialog');
     await user.click(within(md).getByRole('button', { name: 'Export' }));
@@ -434,14 +440,14 @@ describe('pictures in the Word and Markdown exports (step 7, F8, F27, G8)', () =
     expect(Object.keys(await files(downloads[0]!.blob)).filter((n) => n.startsWith('word/media/'))).toEqual(['word/media/image1.jpg', 'word/media/image2.png']);
     expect(strFromU8((await files(downloads[0]!.blob))['word/document.xml']!)).not.toContain('A ship in fog');
     expect(JSON.parse(localStorage.getItem(`${EXPORT_CHOICES_KEY_PREFIX}${pid}`)!)).toMatchObject({ cover: false });
-    await user.click(screen.getByRole('button', { name: 'Export' }));
+    await user.click(screen.getByRole('button', { name: 'Export (save a copy)' }));
     await user.click(screen.getByRole('menuitem', { name: 'Word document (.docx)' }));
     const again = await screen.findByRole('dialog');
     expect(within(again).getByRole('checkbox', { name: 'Include the cover' })).not.toBeChecked();
     await user.selectOptions(within(again).getByRole('combobox', { name: 'What to export' }), ch);
     expect(within(again).queryByRole('checkbox', { name: 'Include the cover' })).toBeNull();
     await user.click(within(again).getByRole('button', { name: 'Cancel' }));
-    await user.click(screen.getByRole('button', { name: 'Export' }));
+    await user.click(screen.getByRole('button', { name: 'Export (save a copy)' }));
     await user.click(screen.getByRole('menuitem', { name: 'Markdown (.md)' }));
     expect(within(await screen.findByRole('dialog')).queryByRole('checkbox', { name: 'Include the cover' })).toBeNull();
   });
@@ -488,7 +494,7 @@ describe('pictures in the Word and Markdown exports (step 7, F8, F27, G8)', () =
       await screen.findByText('Exported 2 words to The Salt Road.docx. 2 pictures not on this device yet were left out. 1 picture not in the book was left out.'),
     ).toHaveAttribute('role', 'status');
 
-    await user.click(screen.getByRole('button', { name: 'Export' }));
+    await user.click(screen.getByRole('button', { name: 'Export (save a copy)' }));
     await user.click(screen.getByRole('menuitem', { name: 'Markdown (.md)' }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Export' }));
     await waitFor(() => expect(downloads).toHaveLength(2));
@@ -512,7 +518,7 @@ describe('pictures in the Word and Markdown exports (step 7, F8, F27, G8)', () =
     const { user, dialog } = await openDialog('Word document (.docx)');
     await user.click(within(dialog).getByRole('button', { name: 'Export' }));
     await waitFor(() => expect(downloads).toHaveLength(1));
-    await user.click(screen.getByRole('button', { name: 'Export' }));
+    await user.click(screen.getByRole('button', { name: 'Export (save a copy)' }));
     await user.click(screen.getByRole('menuitem', { name: 'Markdown (.md)' }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Export' }));
     await waitFor(() => expect(downloads).toHaveLength(2));
