@@ -1,6 +1,10 @@
 // The storage sign-in ends while a book is open (hotfix 2026-12-08, OneDrive sign-out): the top bar
 // says so as a warning that cannot be read as "Saved", the writer's work waits on the device, and
 // one click signs in again and sends the waiting text and pictures.
+//
+// Since the owner's decision of 8 December, the OneDrive sign-in is kept for the tab: a reload (or
+// the app reloading itself for a new version) renews it quietly from the tab's sessionStorage, and
+// only a sign-in Microsoft refuses brings the warning back.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -26,6 +30,7 @@ let store: ProjectStore;
 let pid: string;
 let graph: FakeGraph;
 let windows: FakeWindow[];
+let frames: string[];
 let deliver: (m: AuthMessage) => void;
 let auth: MicrosoftAuth;
 let provider: OneDriveProvider;
@@ -37,6 +42,17 @@ beforeEach(async () => {
   await addScene(store, pid, null, 'Low water', 'The river dropped.');
   graph = fakeGraph();
   windows = [];
+  frames = [];
+  graph.silentMode = 'login_required';
+  loadPage();
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+
+/**
+ * What a page load makes: a sign-in object and a OneDrive provider with nothing in memory. The
+ * tab's sessionStorage (jsdom's here) is all a reload keeps.
+ */
+function loadPage() {
   auth = new MicrosoftAuth('test', REDIRECT, {
     fetch: graph.fetch,
     openWindow: (url) => {
@@ -46,6 +62,7 @@ beforeEach(async () => {
     },
     // Microsoft has no session it can use without showing anything (or the browser blocks its cookies).
     openFrame: (url) => {
+      frames.push(url);
       queueMicrotask(() => answer(graph.authorize(url)));
       return { remove: () => {} };
     },
@@ -54,10 +71,21 @@ beforeEach(async () => {
       return () => {};
     },
   });
-  graph.silentMode = 'login_required';
   provider = new OneDriveProvider(auth, (i, init) => graph.fetch(i, init), { sleep: async () => {} });
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-});
+}
+
+/** The page is reloaded (by the writer, or by the app for a new version): sync stops, memory is gone. */
+async function reloadPage() {
+  await settle();
+  stop?.();
+  stop = null;
+  await whenSyncIdle();
+  cleanup();
+  loadPage();
+  stop = startSync(pid, provider);
+  await settle();
+  render(<SyncStatus projectId={pid} />);
+}
 
 afterEach(async () => {
   await whenPicturesIdle();
@@ -144,6 +172,82 @@ describe('the OneDrive sign-in ends while the book is open', () => {
     expect(await screen.findByText('Saved to OneDrive')).toBeVisible();
     expect(screen.queryByText(SIGNED_OUT)).toBeNull();
     expect(useSyncStatus.getState()).toMatchObject({ state: 'saved', waiting: 0 });
+  });
+});
+
+describe('the page is reloaded while the book is kept in OneDrive', () => {
+  const STORED = 'inkcomplete.onedrive.signin';
+
+  /** Signed in, linked and saved; then an edit and a picture are made that have not gone up yet. */
+  async function signedInWithWorkWaiting() {
+    const connecting = provider.connect();
+    await finishSignIn();
+    await connecting;
+    await linkProject(store, provider, pid);
+    stop = startSync(pid, provider);
+    await settle();
+    stop();
+    stop = null;
+    await whenSyncIdle();
+    await addScene(store, pid, null, 'High water', 'Written just before the reload.');
+    await store.addPicture(pid, { bytes: jpeg(), ext: 'jpg', width: 4, height: 3 }, 'A lighthouse');
+    expect(remoteText()).not.toContain('Written just before the reload.');
+    expect(sessionStorage.getItem(STORED)).toContain('M.R3_fake-refresh-');
+  }
+
+  it('with the sign-in kept for the tab: no warning, no window, no hidden frame; the waiting edit and picture go up', async () => {
+    await signedInWithWorkWaiting();
+    // The hour is up as well: the access token the old page held would be refused anyway.
+    graph.expireTokens();
+
+    await reloadPage();
+    await waitFor(() => expect(remotePictures()).toHaveLength(1));
+    await settle();
+
+    expect(remoteText()).toContain('Written just before the reload.');
+    expect(await screen.findByText('Saved to OneDrive')).toBeVisible();
+    expect(screen.queryByText(SIGNED_OUT)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Sign in to keep saving' })).toBeNull();
+    expect(useSyncStatus.getState()).toMatchObject({ state: 'saved', waiting: 0 });
+    expect(windows).toHaveLength(1); // only the first sign-in
+    expect(frames).toEqual([]);
+    expect(graph.tokenRequests.map((r) => r.grant_type)).toEqual(['authorization_code', 'refresh_token']);
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it('when Microsoft refuses the kept sign-in: it is removed, the warning shows, and the work goes up after the click', async () => {
+    await signedInWithWorkWaiting();
+    graph.expireTokens();
+    graph.revokeRefreshTokens(); // its day is over, or it was withdrawn
+
+    await reloadPage();
+
+    expect(useSyncStatus.getState().state).toBe('auth');
+    expect(screen.getByText(SIGNED_OUT)).toBeVisible();
+    expect(screen.queryByText('Saved to OneDrive')).toBeNull();
+    expect(sessionStorage.getItem(STORED)).toBeNull();
+    expect(remoteText()).not.toContain('Written just before the reload.');
+    expect(remotePictures()).toHaveLength(0);
+    expect(windows).toHaveLength(1);
+    expect(frames).toHaveLength(1); // the one hidden attempt, as on a page that never signed in
+
+    // Later passes ask Microsoft for nothing more.
+    const asked = graph.tokenRequests.length;
+    requestSync('now');
+    await settle();
+    expect(graph.tokenRequests).toHaveLength(asked);
+    expect(frames).toHaveLength(1);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in to keep saving' }));
+    expect(windows).toHaveLength(2);
+    await finishSignIn();
+    await settle();
+    await waitFor(() => expect(remotePictures()).toHaveLength(1));
+    await settle();
+    expect(remoteText()).toContain('Written just before the reload.');
+    expect(await screen.findByText('Saved to OneDrive')).toBeVisible();
+    expect(screen.queryByText(SIGNED_OUT)).toBeNull();
+    expect(sessionStorage.getItem(STORED)).toContain('M.R3_fake-refresh-');
   });
 });
 

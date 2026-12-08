@@ -35,9 +35,17 @@ export interface StorageOption {
   signInNote?: string;
 }
 
-/** `company` ends the sign-in to `name`; the app holds it in the page's memory only (googleAuth.ts, microsoftAuth.ts). */
-const signInNote = (name: string, company: string) =>
-  `A sign-in to ${name} from a web app does not last. ${company} ends it after a while (usually about an hour). Inkcomplete does not store it, so it also ends when the page is reloaded or closed, and each tab or window signs in for itself. When it ends, Inkcomplete keeps your work on this device and asks you to sign in again; nothing is lost.`;
+/** Google ends the sign-in to Google Drive; the app holds it in the page's memory only (googleAuth.ts). */
+const GOOGLE_SIGN_IN_NOTE =
+  'A sign-in to Google Drive from a web app does not last. Google ends it after a while (usually about an hour). Inkcomplete does not store it, so it also ends when the page is reloaded or closed, and each tab or window signs in for itself. When it ends, Inkcomplete keeps your work on this device and asks you to sign in again; nothing is lost.';
+
+/**
+ * Microsoft ends the sign-in to OneDrive; the app keeps it for the tab (sessionStorage, see
+ * microsoftAuth.ts), so a reload renews it quietly. No length of time is named: the code cannot
+ * know when Microsoft will end it.
+ */
+const ONEDRIVE_SIGN_IN_NOTE =
+  'A sign-in to OneDrive from a web app does not last. Microsoft ends it after a while. Inkcomplete keeps it in this browser tab only, so reloading the page does not end it, but each tab or window signs in for itself and closing the tab ends it. When it ends, Inkcomplete keeps your work on this device and asks you to sign in again; nothing is lost.';
 
 /** The places a book can be kept besides this device. A new provider is one more entry. */
 export const STORAGE_OPTIONS: StorageOption[] = [
@@ -45,13 +53,13 @@ export const STORAGE_OPTIONS: StorageOption[] = [
     id: 'gdrive',
     name: 'Google Drive',
     note: 'Inkcomplete can only see the files it creates in your Drive, not your other files.',
-    signInNote: signInNote('Google Drive', 'Google'),
+    signInNote: GOOGLE_SIGN_IN_NOTE,
   },
   {
     id: 'onedrive',
     name: 'OneDrive',
     note: 'Inkcomplete can only see its own folder in your OneDrive (in Apps), not your other files.',
-    signInNote: signInNote('OneDrive', 'Microsoft'),
+    signInNote: ONEDRIVE_SIGN_IN_NOTE,
   },
   { id: 'local', name: 'A folder on this computer', note: 'Chrome and Edge on a computer only.' },
   {
@@ -462,8 +470,9 @@ export function offersSignInAgain(error: unknown, provider: ProviderId): boolean
 }
 
 /**
- * "Sign in to OneDrive again": forgets the Microsoft sign-in this tab holds (its access and
- * refresh token, in memory) and the OneDrive app folder's id. Google Drive and S3 are not touched.
+ * "Sign in to OneDrive again": forgets the Microsoft sign-in this tab holds (its access token, and
+ * its refresh token in memory and in the tab's sessionStorage) and the OneDrive app folder's id.
+ * Google Drive and S3 are not touched.
  * Call it inside the click, just before connect(), which then shows the account chooser.
  */
 export function forgetOneDriveSignIn(): void {

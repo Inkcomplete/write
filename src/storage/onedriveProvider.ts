@@ -211,7 +211,8 @@ export class OneDriveProvider implements StorageProvider {
   }
 
   /**
-   * "Sign in to OneDrive again": forgets the sign-in held for this tab and the app folder's id
+   * "Sign in to OneDrive again": forgets the sign-in held for this tab (in memory and in the tab's
+   * sessionStorage) and the app folder's id
    * (another account may be chosen), so the next connect() shows Microsoft's account chooser.
    */
   forgetSignIn(): void {
