@@ -402,7 +402,7 @@ test('a second device opens the book from Google Drive: the text first, then the
   const { path, bytes } = await bookWithPictureAndCover(a.page, 'Herons');
   await openStorage(a.page);
   await a.page.getByRole('button', { name: 'Use Google Drive' }).click();
-  await expect(a.page.getByTestId('storage-status')).toHaveText('This book is now saved to Google Drive.');
+  await expect(a.page.getByTestId('storage-status')).toHaveText('Linked. It will be saved to Google Drive in a moment.');
   // The text and the picture reach Drive; the picture as bytes, unchanged.
   const folder = () => google.bookFolders().find((f) => f.name === 'Herons')!;
   await expect.poll(() => (google.bookFolders().length ? [...google.bookPictures(folder()).keys()] : [])).toEqual([path]);
@@ -503,7 +503,7 @@ test('two devices: a picture A restores from the trash comes back on B with its 
   const { path, bytes } = await bookWithPictureAndCover(a.page, 'Herons');
   await openStorage(a.page);
   await a.page.getByRole('button', { name: 'Use Google Drive' }).click();
-  await expect(a.page.getByTestId('storage-status')).toHaveText('This book is now saved to Google Drive.');
+  await expect(a.page.getByTestId('storage-status')).toHaveText('Linked. It will be saved to Google Drive in a moment.');
   await a.page.goBack();
   const folder = () => google.bookFolders().find((f) => f.name === 'Herons')!;
   const inDrive = () => (google.bookFolders().length ? [...google.bookPictures(folder()).keys()] : []);

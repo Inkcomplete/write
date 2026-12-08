@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { addScene, freshStore, openApp } from './testing';
 import { bookHref, parseHash } from './router';
 import { linkProject, syncOnce } from '../sync/syncEngine';
-import { useSyncStatus, whenSyncIdle } from '../sync/syncScheduler';
+import { useSyncStatus, whenPicturesIdle, whenSyncIdle } from '../sync/syncScheduler';
 import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
 import { GoogleAuth, GoogleAuthRequiredError, type GisApi } from '../storage/googleAuth';
 import { MicrosoftAuth } from '../storage/microsoftAuth';
@@ -114,6 +114,32 @@ describe('book storage screen', () => {
     expect(within(card('This device only')).getByText('In use')).toBeVisible();
     // The header's save status leads here (step 6b).
     expect(await (await topBar()).findByRole('link', { name: 'Saved on this device' })).toHaveAttribute('href', `#/p/${pid}/storage`);
+  });
+
+  it('linking a book whose cover is still to go up says "in a moment", never "now saved", and the top bar says "Saving…" meanwhile', async () => {
+    const bytes = new Uint8Array(400).fill(7);
+    bytes.set([0xff, 0xd8, 0xff, 0xe0]);
+    const cover = await store.addPicture(pid, { bytes, ext: 'jpg', width: 10, height: 15 }, 'Cover of The Salt Road');
+    await store.setCover(pid, cover.id);
+    // The upload of the picture is held: the text is in Drive, the cover is not yet.
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const real = drive.writeBytes.bind(drive);
+    vi.spyOn(drive, 'writeBytes').mockImplementation(async (...args) => {
+      await gate;
+      return real(...args);
+    });
+    openApp(`#/p/${pid}/storage`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Use Google Drive' }));
+    expect(await screen.findByText('Linked. It will be saved to Google Drive in a moment.')).toBeVisible();
+    expect(screen.queryByText('This book is now saved to Google Drive.')).toBeNull();
+    expect(remotePaths(backing)).toEqual([sceneFile(sceneId), 'project.json']);
+    expect(await (await topBar()).findByText('Saving…')).toBeVisible();
+    expect((await topBar()).queryByText('Saved to Google Drive')).toBeNull();
+    release();
+    await whenPicturesIdle();
+    expect(await (await topBar()).findByText('Saved to Google Drive')).toBeVisible();
+    expect(remotePaths(backing)).toContain(`images/${cover.id}.jpg`);
   });
 
   it('linking a book to Drive connects, uploads it and shows "Saved to Google Drive"', async () => {

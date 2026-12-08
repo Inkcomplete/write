@@ -138,12 +138,21 @@ async function outcomeOf(projectId: string, result: SyncResult, place: string): 
   if (result.outcome === 'offline') return { text: `Linked. It will be saved to ${place} when you are back online.`, attention: false };
   if (result.outcome === 'auth') return { text: `Linked. Sign in to save it to ${place}.`, attention: false };
   const store = getStore();
+  // The link pushes the text only: the book's pictures (the cover too) go up in the passes after,
+  // and the book is not saved while one still waits. Read first, before those passes get far.
+  let pictures = false;
+  try {
+    const p = await store.pictureSyncSnapshot(projectId);
+    pictures = p.files.some((f) => f.dirty) || p.tombstones.length > 0;
+  } catch (e) {
+    console.error(e); // the picture database is out of reach: the text's outcome is told without it
+  }
   const open = (await store.listConflicts(projectId)).length;
   if (result.outcome === 'gone' || result.problem || result.conflicts > 0 || result.clashes.length > 0 || open > 0) {
     return { text: 'Linked. Some things need your attention.', attention: true };
   }
   const snap = await store.syncSnapshot(projectId);
-  const waiting = snap.files.some((f) => f.dirty) || snap.tombstones.length > 0;
+  const waiting = pictures || snap.files.some((f) => f.dirty) || snap.tombstones.length > 0;
   return waiting
     ? { text: `Linked. It will be saved to ${place} in a moment.`, attention: false }
     : { text: `This book is now saved to ${place}.`, attention: false };
