@@ -808,7 +808,7 @@ function SeeAll({ projectId, onFollow }: { projectId: string; onFollow(): void }
   return (
     <p className="share-see-all">
       <a
-        href={href}
+        href={sharingHref(projectId)}
         onClick={() => {
           focusHeadingOnArrival(href);
           onFollow();
