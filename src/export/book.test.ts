@@ -262,6 +262,15 @@ describe('buildBook: pictures, language, contents', () => {
     expect(buildBook(plain, OPTS).title).toBe('The Salt Road');
   });
 
+  it('a book language with only the shape of a code (en-12) gives way to the fallback, as if none were chosen; case is made canonical (T3 review m6)', () => {
+    const odd = book([scene('a')], { a: 'A.' }, { details: { language: 'en-12' } });
+    expect(buildBook(odd, { ...OPTS, fallbackLanguage: 'fr-CA' })).toMatchObject({ language: 'fr-CA', languageChosen: false, contentsHeading: 'Table des matières' });
+    expect(buildBook(odd, { ...OPTS, fallbackLanguage: 'not a code' })).toMatchObject({ language: 'en', languageChosen: false });
+    const cased = book([scene('a')], { a: 'A.' }, { details: { language: 'pt-br' } });
+    expect(buildBook(cased, { ...OPTS, fallbackLanguage: 'en-gb' })).toMatchObject({ language: 'pt-BR', languageChosen: true });
+    expect(buildBook(book([scene('a')], { a: 'A.' }), { ...OPTS, fallbackLanguage: 'en-gb' }).language).toBe('en-GB');
+  });
+
   it('the contents heading by the language’s first subtag (F16); any other language: Contents', () => {
     const table: [string, string][] = [
       ['en-GB', 'Contents'],

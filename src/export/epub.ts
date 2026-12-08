@@ -14,7 +14,10 @@
 // only date is dcterms:modified, given by the caller (F21), and the identifier is given too
 // (bookIdentifier, F5). No clock and no random value here.
 import { strToU8, zipSync } from 'fflate';
-import { contentsOf, type BookPage, type BookParts, type ContentsEntry } from './book';
+import { contentsOf, languageTag, type BookPage, type BookParts, type ContentsEntry } from './book';
+
+// languageTag lives with the book model (which applies it for both formats); kept here for callers.
+export { languageTag };
 import { xmlEscape, zipTime } from './docx';
 import { renderChapter, renderContents, renderPage, wrapDocument } from './xhtml';
 import { isbnDigits, type BookDetails } from '../project/details';
@@ -93,50 +96,6 @@ export function isbnIdentifier(isbn: string | undefined): string | undefined {
   const digits = isbn === undefined ? undefined : isbnDigits(isbn);
   if (digits === undefined || (digits.length === 13 && !/^97[89]/.test(digits))) return undefined;
   return `urn:isbn:${digits}`;
-}
-
-/**
- * A language tag in its canonical case (`en-GB`, `zh-Hant-TW`) when it is well-formed by BCP 47's
- * grammar (language, extended language, script, region, variants, extensions, private use), else
- * null. What goes into dc:language and xml:lang must be well-formed (EPUBCheck).
- */
-export function languageTag(text: string): string | null {
-  const tags = text.split('-');
-  const out: string[] = [];
-  let i = 0;
-  const alpha = (s: string | undefined, min: number, max: number) => s !== undefined && s.length >= min && s.length <= max && /^[A-Za-z]+$/.test(s);
-  const alnum = (s: string | undefined, min: number, max: number) => s !== undefined && s.length >= min && s.length <= max && /^[A-Za-z0-9]+$/.test(s);
-  if (alpha(tags[0], 2, 3)) {
-    out.push(tags[i++]!.toLowerCase());
-    for (let n = 0; n < 3 && alpha(tags[i], 3, 3); n++) out.push(tags[i++]!.toLowerCase());
-  } else if (alpha(tags[0], 4, 8)) out.push(tags[i++]!.toLowerCase());
-  else return null;
-  if (alpha(tags[i], 4, 4)) {
-    const s = tags[i++]!;
-    out.push(s[0]!.toUpperCase() + s.slice(1).toLowerCase());
-  }
-  if (alpha(tags[i], 2, 2) || (tags[i] !== undefined && /^\d{3}$/.test(tags[i]!))) out.push(tags[i++]!.toUpperCase());
-  const variants = new Set<string>();
-  while (alnum(tags[i], 5, 8) || (tags[i] !== undefined && /^\d[A-Za-z0-9]{3}$/.test(tags[i]!))) {
-    const v = tags[i++]!.toLowerCase();
-    if (variants.has(v)) return null;
-    variants.add(v);
-    out.push(v);
-  }
-  const singletons = new Set<string>();
-  while (tags[i] !== undefined && /^[0-9A-WY-Za-wy-z]$/.test(tags[i]!)) {
-    const s = tags[i++]!.toLowerCase();
-    if (singletons.has(s) || !alnum(tags[i], 2, 8)) return null;
-    singletons.add(s);
-    out.push(s);
-    while (alnum(tags[i], 2, 8)) out.push(tags[i++]!.toLowerCase());
-  }
-  if (tags[i] !== undefined && /^[xX]$/.test(tags[i]!)) {
-    out.push(tags[i++]!.toLowerCase());
-    if (!alnum(tags[i], 1, 8)) return null;
-    while (alnum(tags[i], 1, 8)) out.push(tags[i++]!.toLowerCase());
-  }
-  return i === tags.length ? out.join('-') : null;
 }
 
 /** A picture's manifest id from its path: `img-<id>` (ids are an app's twelve letters and digits). */

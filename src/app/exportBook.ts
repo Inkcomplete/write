@@ -7,7 +7,7 @@
 import { getStore } from './store';
 import { loadBookScenes } from './bookScenes';
 import { gatherPictures } from './exportPictures';
-import { buildBook, contentsHeading } from '../export/book';
+import { buildBook } from '../export/book';
 import { bookIdentifier, buildEpub, languageTag } from '../export/epub';
 import { exportFileName } from '../export/fileName';
 import { chapterChoices } from '../export/manuscript';
@@ -56,11 +56,8 @@ export async function makeEpub(projectId: string, choices: EpubChoices): Promise
     if (!chapter) throw new Error('That folder is not in the book.');
   }
   const browser = languageTag(navigator.language) ?? 'en';
-  let book = buildBook(loaded, { sceneTitles: choices.sceneTitles, fallbackLanguage: browser, ...(chapter ? { chapterId: chapter.id } : {}) });
-  // The book's own language is a language code by shape (detailsOf); one that is not well-formed
-  // for an e-book (such as en-12) gives way to the browser's, as when none is chosen.
-  const own = languageTag(book.language);
-  book = own ? { ...book, language: own } : { ...book, language: browser, languageChosen: false, contentsHeading: contentsHeading(browser) };
+  // buildBook keeps the book's language only when well-formed (en-12 gives way to the browser's).
+  const book = buildBook(loaded, { sceneTitles: choices.sceneTitles, fallbackLanguage: browser, ...(chapter ? { chapterId: chapter.id } : {}) });
 
   const blocks = book.chapters.flatMap((c) => c.blocks);
   const printed = new Set(blocks.flatMap((b) => ((b.kind === 'para' || b.kind === 'picture') && b.scene ? [b.scene] : [])));
