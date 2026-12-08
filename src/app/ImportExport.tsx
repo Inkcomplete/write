@@ -45,7 +45,6 @@ export const pdfFileName = (title: string): string => exportFileName(title, 'pdf
 export const fdxFileName = (title: string): string => exportFileName(title, 'fdx');
 export const fountainFileName = (title: string): string => exportFileName(title, 'fountain');
 
-/** Said when the book zip had to be made without the pictures (final review I5). */
 /** Said after a zip of a book that has shared something: the backup holds the share records, links and all (preflight F13). */
 export const ZIP_HOLDS_SHARES = 'The backup also holds the list of what you have shared from this book, with the links.';
 
