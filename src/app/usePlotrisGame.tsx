@@ -72,6 +72,7 @@ export function usePlotrisGame(
   };
 
   const onViewKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Shift' || e.key === 'CapsLock') return; // capitals count
     const target = e.target as Element;
     if (isOpen.current || e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1 || target.closest(`${TEXT_FIELD}, [role="dialog"]`)) {
       letters.current = typed.none;

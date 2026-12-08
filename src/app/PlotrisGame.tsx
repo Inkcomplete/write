@@ -287,8 +287,8 @@ export default function PlotrisGame({ projectId, onClose, rng = Math.random }: {
                 )}
               </div>
               <div className="plotris-side">
-                <p className="plotris-label">{GAME_TEXT.next}</p>
-                {next && g && (
+                {!over && <p className="plotris-label">{GAME_TEXT.next}</p>}
+                {next && !over && (
                   <div className="plotris-next" aria-hidden="true" style={{ gridTemplateColumns: `repeat(${next.w}, var(--plotris-mini))`, gridTemplateRows: `repeat(${next.h}, var(--plotris-mini))` }}>
                     {Array.from({ length: next.h * next.w }, (_, i) => {
                       const filled = next.cells.some(([r, c]) => r * next.w + c === i);

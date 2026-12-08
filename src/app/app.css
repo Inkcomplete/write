@@ -2179,7 +2179,7 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
 .plotris-keys div { display: flex; flex-wrap: wrap; gap: 0 8px; }
 .plotris-keys dt { font-weight: 600; }
 .plotris-keys dd { margin: 0; color: var(--fg-soft); }
-.plotris-play { display: flex; gap: 12px; align-items: flex-start; justify-content: center; }
+.plotris-play { display: flex; gap: 12px; align-items: flex-start; justify-content: center; padding: 4px 0; }
 .plotris-well { position: relative; flex: none; }
 .plotris-board {
   display: grid;

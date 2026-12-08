@@ -104,6 +104,14 @@ describe('typing p l o t r i s', () => {
     await waitFor(() => expect(cell).toHaveFocus());
   });
 
+  it('in capitals too: Shift is not a letter that breaks the run', async () => {
+    const user = userEvent.setup();
+    await open();
+    (await screen.findByRole('button', { name: 'Debt, Low water: empty' })).focus();
+    await user.keyboard('{Shift>}PLOTRIS{/Shift}');
+    expect(await game()).toBeVisible();
+  });
+
   it('works in a screenplay too', async () => {
     cleanup();
     const sp = (await store.createProject('Night Shift', 'screenplay')).id;
