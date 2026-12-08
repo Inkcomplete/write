@@ -253,7 +253,7 @@ describe('thin', () => {
     expect(useHistoryNotice.getState().notice).toBeNull();
   });
 
-  it('when kept versions alone pass the cap, says once that earlier versions can no longer be kept', async () => {
+  it('when kept versions alone pass the cap, removes none of them and raises no notice: versions are still kept (T2 M6)', async () => {
     const { history, db } = fresh();
     const big = (await history.keep(P, PATH, scene('x'.repeat(200)), 'writing', 'Low water', T0))!;
     await history.markVersion(big.id, true);
@@ -262,7 +262,7 @@ describe('thin', () => {
     expect(big.bytes).toBeGreaterThan(newer.bytes + 10);
     expect(await new History(db, { capBytes: newer.bytes + 10 }).thin(P, at(2 * MIN))).toEqual({ removed: 0 });
     expect((await history.listVersions(P, ITEM)).map((v) => v.id)).toEqual([newer.id, big.id]);
-    expect(useHistoryNotice.getState().notice).toBe('cannot-keep');
+    expect(useHistoryNotice.getState().notice).toBeNull();
   });
 
   it('only touches the book it is asked about', async () => {

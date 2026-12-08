@@ -233,20 +233,17 @@ export class History {
    * Thins one book's history by the bands and the cap (F23), never a version held as the only
    * copy of a text removed on another device (`heldAsRemoved`). After a refused write (`refused`),
    * the cap is half of what the book's history holds now, so that room is made whatever the bands
-   * leave. When kept versions alone pass the cap, the space notice says versions can no longer be kept.
+   * leave. Kept versions alone passing the cap raise no notice: the others are still kept and
+   * thinned (T2 review M6); `cannot-keep` is raised only when a version could not be stored.
    */
   async thin(projectId: string, now: Date = new Date(), options: { refused?: boolean } = {}): Promise<{ removed: number }> {
     this.lastThin.set(projectId, now.getTime());
     const { db } = this;
-    const { removed, markedBytes } = await db.transaction('rw', [db.versions, db.texts], async () => {
+    const removed = await db.transaction('rw', [db.versions, db.texts], async () => {
       const rows = await db.versions.where('projectId').equals(projectId).toArray();
       const held = heldAsRemoved(rows);
       let total = 0; // of the versions thinning may remove: the cap is measured on these (F23)
-      let markedBytes = 0;
-      for (const r of rows) {
-        if (r.marked) markedBytes += r.bytes;
-        else if (!held.has(r.id)) total += r.bytes;
-      }
+      for (const r of rows) if (!r.marked && !held.has(r.id)) total += r.bytes;
       const cap = options.refused ? Math.min(this.capBytes, Math.floor(total / 2)) : this.capBytes;
       // To the bands and the cap a held version is a kept one: neither removed nor counted.
       const gone = toThin(
@@ -255,9 +252,8 @@ export class History {
         cap,
       );
       await this.remove(gone);
-      return { removed: gone.length, markedBytes };
+      return gone.length;
     });
-    if (markedBytes > this.capBytes) raiseHistoryNotice('cannot-keep');
     return { removed };
   }
 
