@@ -1,6 +1,6 @@
 # For you to check
 
-Inkcomplete's tests use stand-ins for Google Drive, OneDrive and the browser's folder picker, because they cannot sign in to real accounts. The checks below are the ones that need you, your accounts and your devices. They are in order of importance: the first ones stop people using Inkcomplete at all if they fail, the later ones would cause annoyance. Together they take about half an hour, plus about 40 minutes for section 7 (the Claude assistant), about 30 minutes for section 8 (the planning tools), about an hour for section 9 (screenplays), about two hours for section 11 (S3 storage and Word export), about an hour and a half for section 12 (how the page looks, and pictures), most of it setting up buckets, about an hour and a half for section 13 (earlier versions, the trash, and find and replace), about two hours for section 14 (the e-book and the printed book), and about two hours for section 16 (goals, the promise and focus mode), spread over two evenings because two checks need midnight.
+Inkcomplete's tests use stand-ins for Google Drive, OneDrive and the browser's folder picker, because they cannot sign in to real accounts. The checks below are the ones that need you, your accounts and your devices. They are in order of importance: the first ones stop people using Inkcomplete at all if they fail, the later ones would cause annoyance. Together they take about half an hour, plus about 40 minutes for section 7 (the Claude assistant), about 30 minutes for section 8 (the planning tools), about an hour for section 9 (screenplays), about two hours for section 11 (S3 storage and Word export), about an hour and a half for section 12 (how the page looks, and pictures), most of it setting up buckets, about an hour and a half for section 13 (earlier versions, the trash, and find and replace), about two hours for section 14 (the e-book and the printed book), about two hours for section 16 (goals, the promise and focus mode), spread over two evenings because two checks need midnight, and about two hours for section 17 (sharing, and deleting notes for good).
 
 Use a test book with two or three short scenes, not your real manuscript. If a check does not do what it says, note what you saw (the exact words on screen help most) and open an issue at https://github.com/Inkcomplete/write/issues. In every case your writing stays safe on the device.
 
@@ -401,6 +401,52 @@ These need two devices with a book on Google Drive (section 3), Chrome or Edge, 
 **The name.**
 
 - [ ] **The WORDICT trade mark.** Search the USPTO's trademark search (tmsearch.uspto.gov) for serial number 98319150, and the App Store for "Wordict". **Should happen:** note the mark's status (registered, pending, dead), its owner and the goods it covers, and whether the game is still listed. The owner kept the name knowing of both; "Wordict · stats" is the stated alternative if it ever needs to change.
+
+## 17. Sharing and deleting notes for good (step 11)
+
+These need a real Google account and a second, fresh Google account (or a private window that is not signed in), a personal Microsoft account and, if you have one, a work or school one, Word on a computer, a phone (an iPhone and an Android phone if you have both), and two devices with one book on Google Drive (section 3). Use a test novel with three chapters, a few open notes with a reply, and one note in the trash. **Sharing** is at the foot of the Write left column; **Share this chapter…** is in a chapter's menu. Everything Inkcomplete has assumed about Google's and Microsoft's answers is in `docs/superpowers/decisions/step-11-sharing.md`, "API details to verify by hand"; the number in brackets after a check is the row it settles. Note the result of each, whatever it is.
+
+**Google Docs.**
+
+1. [ ] **Share a chapter.** Choose **Share this chapter…**, **As a Google Docs link**, **Comment**, and **Share**. **Should happen:** a Google window asks for the two permissions the app already asks for (or none, if you are signed in); "Uploading to your Google Drive…", "Making the link…", then **Shared as a Google Doc** with the link, "Anyone who has this link can view and comment on this copy." and "It is kept in your Google Drive, in Inkcomplete › Shared copies." In Google Drive on the web there is `Inkcomplete / Shared copies / <book> - <chapter>` as a Google Doc. Note the link's address up to the first `/` after the host (G-10).
+2. [ ] **The link from another account.** Open the link in a private window that is not signed in, and in the second account. **Should happen:** the text is there; you can comment, and cannot edit. Share another chapter with **View**: there you cannot comment.
+3. [ ] **Update keeps the link.** Change a sentence of that chapter, open **Sharing** and choose **Update the shared copy**. **Should happen:** "Updated the shared copy of “…”. The link is the same." and the private window, reloaded, shows the new sentence. If instead it says Google had to make a new copy, the old link must fail and the new one work: note which happened (G-4); both are acceptable.
+4. [ ] **Change the access.** Choose **Change to View**. **Should happen:** the private window can no longer comment after a reload. Change back.
+5. [ ] **Stop, and delete.** Choose **Stop sharing**, tick **Also delete the shared copy from your Google Drive**, and confirm. **Should happen:** "Link removed · copy deleted"; the private window, reloaded, says the file does not exist or asks for access; the copy is in Google Drive's trash. Share once more and stop without ticking, then choose **Delete the copy**: the same (G-14 if you delete it in Drive first).
+6. [ ] **A large book.** Share the whole book with a few large pictures so the Word copy is over 5 MB (Export as Word shows its size). **Should happen:** it uploads and opens as a Google Doc, or "This copy is too large for Google Docs. …" before anything is uploaded. Note which, and the file's size (G-1 to G-3).
+7. [ ] **A copy kept in a shared folder.** In Google Drive, share the `Shared copies` folder with your second account, then choose **Stop sharing** on an entry. **Should happen:** "Stopped sharing … The link no longer works." and the link fails in the private window, but the second account can still open the copy through the folder (this is the known limit; stop sharing the folder there afterwards).
+8. [ ] **Another account.** Sign the storage in to your second Google account (or use a book kept in another), and choose **Stop sharing** on an entry made from the first. **Should happen:** "Inkcomplete cannot find this shared copy in the Google Drive you are signed in to. …" and nothing says stopped; **Remove from this list** then asks "Remove from this list?" first (G-13).
+9. [ ] **A work or school Google account** whose organisation forbids links that anyone can open, if you have one. **Should happen:** "Google did not allow a link that anyone can open. …"; the copy is in Drive, private (G-6).
+
+**OneDrive.**
+
+10. [ ] **A personal account.** Choose **As a OneDrive link** and **Share**. **Should happen, one of two:** **Shared as a OneDrive link** with a link (open it in a private window: the Word file opens without signing in), or **The copy is in your OneDrive** with **Open in OneDrive**. Note which; this decides what every OneDrive writer sees (M-1, M-2, M-17). In OneDrive on the web, the copy is in `Apps / Inkcomplete / Shared copies / <twelve letters and digits> / <name>.docx`.
+11. [ ] **The hand-over.** If you got **The copy is in your OneDrive**, choose **Open in OneDrive**, share the file there with a link, and open it in a private window. Then on the Sharing page choose **Delete the copy**. **Should happen:** the copy goes to OneDrive's recycle bin and the link you made no longer opens it (M-14).
+12. [ ] **Stop a OneDrive link.** If you got a link, choose **Stop sharing**. **Should happen:** "Stopped sharing … The link no longer works." and the link fails in the private window (M-6, M-7).
+13. [ ] **A copy over 4 MB.** Share the large book from check 6 to OneDrive. **Should happen:** it arrives whole and opens in Word (M-10, M-11).
+14. [ ] **A work or school account**, if you have one. Repeat check 10. **Should happen:** a link, the hand-over, or "Microsoft did not allow a link that anyone can open. …". Note which, and where **Open in OneDrive** on the Sharing page takes you (it opens onedrive.live.com, which is the known limit for work accounts) (M-3, M-5).
+
+**Notes in Word and Google Docs.**
+
+15. [ ] **Word.** Export the whole book as Word with **Include open notes** ticked, and open it in Word on a computer. **Should happen:** no question about repairing the file; each open note is a comment in the margin on the words it was on, with its replies, its name and its date; resolved notes are not there. Two notes on overlapping words both show (W-1, W-2). Export again without the box: no comments.
+16. [ ] **Google Docs.** Share a chapter with notes as a Google Docs link with **Include open notes** ticked. **Should happen:** the notes appear as comments in the Google Doc (G-12). The Sharing page says "Includes your open notes".
+
+**By email and on a phone.**
+
+17. [ ] **The share sheet on a phone.** On an iPhone in Safari, and on an Android phone in Chrome, choose **Share this chapter…**, **By email**, **Share**. **Should happen:** "The copy is ready." and **Send it…**; tapping it opens the phone's share sheet with a Word file; send it to yourself by mail and open it (W-3, W-4). The Sharing page lists it as "Your device’s share menu".
+18. [ ] **The fallback on a computer.** In Chrome or Edge on a computer, do the same. **Should happen:** the file downloads and "Send it by email" explains; **Write the email** opens your mail program with the title as the subject and one short sentence, and no attachment (W-5). The Sharing page lists it as "Email".
+
+**Deleting a note for good, on two real devices.**
+
+19. [ ] **Gone from both.** On device A, in Procrastinote's **In the trash**, choose **Delete for good** on a note with a reply and confirm. **Should happen:** "Deleting…", then "Deleted the note for good."; click into device B's window: within a few seconds the note is gone from B's trash and its count. In Google Drive on the web, the note's files are in Drive's trash, and one new small file is in the book's notes folder (the marker; it holds no words of yours).
+20. [ ] **Restored on the other device meanwhile.** Put a note in the trash on A and let it sync. On B, with A's tab in the background, choose **Restore**; at once on A choose **Delete for good**. **Should happen:** A says the note is no longer in the trash and was not deleted, or the note comes back on both as a loose note; it is never lost silently. Note which.
+21. [ ] **A device that was offline.** Turn B's network off, delete a trashed note for good on A, then turn B's network on and click into its window. **Should happen:** the note leaves B's trash and does not come back to A.
+22. [ ] **Delete all.** With three notes in the trash, choose **Delete all 3 notes in the trash for good…**. **Should happen:** "Deleted 3 notes for good." and the trash is empty on both devices.
+
+**On two devices, and when a book is deleted.**
+
+23. [ ] **The same list everywhere.** After the checks above, open **Sharing** on device B. **Should happen:** the same entries, with the same states, after a click into B's window. Nothing on the Sharing page contacted Google or Microsoft until you pressed a button (in the developer tools' Network tab, filter on `googleapis` and `graph.microsoft`: no request when the page opens).
+24. [ ] **Deleting a book with a working link.** On the home screen choose **Delete** on a book with an entry still "Link active". **Should happen:** the question adds "This book has 1 shared link that still works. Deleting the book does not remove it. …". Choose **Cancel**.
 
 ## Appendix: details written from memory (developer detail)
 
