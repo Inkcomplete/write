@@ -45,9 +45,12 @@ if (!Blob.prototype.arrayBuffer) {
 // The unsaved-text journal lives in localStorage; start every test without one.
 beforeEach(() => localStorage.clear());
 
-// The OneDrive sign-in is kept for the tab in sessionStorage (microsoftAuth.ts); start every test
-// without one, as a new tab does.
-beforeEach(() => sessionStorage.removeItem('inkcomplete.onedrive.signin'));
+// The OneDrive and Google Drive sign-ins are kept for the tab in sessionStorage (microsoftAuth.ts,
+// googleAuth.ts); start every test without one, as a new tab does.
+beforeEach(() => {
+  sessionStorage.removeItem('inkcomplete.onedrive.signin');
+  sessionStorage.removeItem('inkcomplete.gdrive.signin');
+});
 
 // Keep before you replace (step 8, constraint 1): in the suites that write through the store, a
 // test fails when a body was replaced, or a file deleted, that no earlier version held.

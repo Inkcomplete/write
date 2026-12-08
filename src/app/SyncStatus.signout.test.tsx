@@ -12,8 +12,11 @@ import SyncStatus from './SyncStatus';
 import { addScene, freshStore } from './testing';
 import { linkProject } from '../sync/syncEngine';
 import { requestSync, startSync, useSyncStatus, whenPicturesIdle, whenSyncIdle, type SyncStatusState } from '../sync/syncScheduler';
+import { GDriveProvider } from '../storage/gdriveProvider';
+import { GoogleAuth, type GisApi } from '../storage/googleAuth';
 import { MicrosoftAuth, type AuthMessage } from '../storage/microsoftAuth';
 import { OneDriveProvider } from '../storage/onedriveProvider';
+import { fakeDrive, type FakeDrive } from '../storage/testing/fakeDrive';
 import { fakeGraph, type FakeGraph } from '../storage/testing/fakeGraph';
 import type { ProjectStore } from '../store/projectStore';
 
@@ -248,6 +251,119 @@ describe('the page is reloaded while the book is kept in OneDrive', () => {
     expect(await screen.findByText('Saved to OneDrive')).toBeVisible();
     expect(screen.queryByText(SIGNED_OUT)).toBeNull();
     expect(sessionStorage.getItem(STORED)).toContain('M.R3_fake-refresh-');
+  });
+});
+
+// Decided by the owner on 8 December: the Google Drive sign-in is kept for the tab as well. Google
+// gives no way to renew it, so a reload keeps it only until Google's hour is up.
+describe('the page is reloaded while the book is kept in Google Drive', () => {
+  const STORED = 'inkcomplete.gdrive.signin';
+  const GOOGLE_SIGNED_OUT = 'Not signed in to Google Drive. Your work is saved on this device.';
+  const SCOPES = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata';
+  let drive: FakeDrive;
+  /** Every time the page asked Google for a token (each may open Google's window). */
+  let asked: number;
+  /** Whether Google answers a request made outside a click (false: the browser blocks its window). */
+  let quietAllowed: boolean;
+  let google: GoogleAuth;
+  let gdrive: GDriveProvider;
+
+  /** A page load: a sign-in object and a Drive provider with nothing in memory, and Google's script as the page would load it. */
+  function loadGooglePage() {
+    const api: GisApi = {
+      initTokenClient: (config) => ({
+        requestAccessToken: () => {
+          asked++;
+          if (quietAllowed) config.callback({ access_token: drive.issueToken(), expires_in: 3599, scope: SCOPES });
+          else config.error_callback({ type: 'popup_failed_to_open' });
+        },
+      }),
+      hasGrantedAllScopes: (response, ...scopes) => scopes.every((x) => (response.scope ?? '').split(' ').includes(x)),
+      revoke: () => {},
+    };
+    google = new GoogleAuth('test-client.apps.googleusercontent.com', async () => api);
+    gdrive = new GDriveProvider(google, drive.fetch, { sleep: async () => {} });
+  }
+
+  async function reloadGooglePage() {
+    await settle();
+    stop?.();
+    stop = null;
+    await whenSyncIdle();
+    cleanup();
+    loadGooglePage();
+    stop = startSync(pid, gdrive);
+    await settle();
+    render(<SyncStatus projectId={pid} />);
+  }
+
+  const driveFiles = () => [...drive.files.values()];
+  const driveText = () =>
+    driveFiles()
+      .filter((f) => f.name.endsWith('.md'))
+      .map((f) => drive.textOf(f.id))
+      .join('\n');
+  const drivePictures = () => driveFiles().filter((f) => f.name.endsWith('.jpg'));
+
+  /** Signed in, linked and saved; then an edit and a picture are made that have not gone up yet. */
+  async function signedInWithWorkWaiting() {
+    drive = fakeDrive();
+    asked = 0;
+    quietAllowed = true;
+    loadGooglePage();
+    await gdrive.connect();
+    expect(asked).toBe(1);
+    await linkProject(store, gdrive, pid);
+    stop = startSync(pid, gdrive);
+    await settle();
+    stop();
+    stop = null;
+    await whenSyncIdle();
+    await addScene(store, pid, null, 'High water', 'Written just before the reload.');
+    await store.addPicture(pid, { bytes: jpeg(), ext: 'jpg', width: 4, height: 3 }, 'A lighthouse');
+    expect(driveText()).not.toContain('Written just before the reload.');
+    expect(sessionStorage.getItem(STORED)).toContain('"accessToken"');
+    quietAllowed = false; // from here on, only a click may open Google's window
+  }
+
+  it('within the hour: no warning and Google is not asked; the waiting edit and picture go up', async () => {
+    await signedInWithWorkWaiting();
+
+    await reloadGooglePage();
+    await waitFor(() => expect(drivePictures()).toHaveLength(1));
+    await settle();
+
+    expect(driveText()).toContain('Written just before the reload.');
+    expect(await screen.findByText('Saved to Google Drive')).toBeVisible();
+    expect(screen.queryByText(GOOGLE_SIGNED_OUT)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Sign in to keep saving' })).toBeNull();
+    expect(useSyncStatus.getState()).toMatchObject({ state: 'saved', waiting: 0 });
+    expect(asked).toBe(1); // only the first sign-in: requestAccessToken was not called again
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it('when Google refuses the kept token (the hour is up): it is removed, the warning shows, and the work goes up after the click', async () => {
+    await signedInWithWorkWaiting();
+    drive.expireTokens();
+
+    await reloadGooglePage();
+
+    expect(useSyncStatus.getState().state).toBe('auth');
+    expect(screen.getByText(GOOGLE_SIGNED_OUT)).toBeVisible();
+    expect(screen.queryByText('Saved to Google Drive')).toBeNull();
+    expect(sessionStorage.getItem(STORED)).toBeNull();
+    expect(driveText()).not.toContain('Written just before the reload.');
+    expect(drivePictures()).toHaveLength(0);
+
+    quietAllowed = true; // the click
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in to keep saving' }));
+    await settle();
+    await waitFor(() => expect(drivePictures()).toHaveLength(1));
+    await settle();
+    expect(driveText()).toContain('Written just before the reload.');
+    expect(await screen.findByText('Saved to Google Drive')).toBeVisible();
+    expect(screen.queryByText(GOOGLE_SIGNED_OUT)).toBeNull();
+    expect(sessionStorage.getItem(STORED)).toContain('"accessToken"');
   });
 });
 

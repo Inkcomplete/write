@@ -186,7 +186,7 @@ describe('what the cards say about the sign-in ending (always, not only after a 
   const ONEDRIVE =
     'A sign-in to OneDrive from a web app does not last. Microsoft ends it after a while. Inkcomplete keeps it in this browser tab only, so reloading the page does not end it, but each tab or window signs in for itself and closing the tab ends it. When it ends, Inkcomplete keeps your work on this device and asks you to sign in again; nothing is lost.';
   const GOOGLE =
-    'A sign-in to Google Drive from a web app does not last. Google ends it after a while (usually about an hour). Inkcomplete does not store it, so it also ends when the page is reloaded or closed, and each tab or window signs in for itself. When it ends, Inkcomplete keeps your work on this device and asks you to sign in again; nothing is lost.';
+    'A sign-in to Google Drive from a web app does not last. Google ends it after about an hour, and gives an app with no server no way to renew it without you. Inkcomplete keeps it in this browser tab only, so reloading the page does not end it, but each tab or window signs in for itself and closing the tab ends it. When it ends, Inkcomplete keeps your work on this device and asks you to sign in again; nothing is lost.';
 
   it.each([
     ['the book’s storage screen', () => `#/p/${pid}/storage`],

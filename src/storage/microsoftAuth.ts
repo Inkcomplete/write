@@ -19,7 +19,10 @@
 //
 // The API details were written from memory (the Microsoft documentation could not be reached);
 // each one is listed in the Task 12 report.
+import { tabStorage, type SignInStorage } from './tabStorage';
 import { AuthRequiredError, OfflineError } from './types';
+
+export type { SignInStorage } from './tabStorage';
 
 export const AUTHORITY = 'https://login.microsoftonline.com/common/oauth2/v2.0';
 /** Exactly these two: the app's own folder in OneDrive, and a refresh token. */
@@ -38,9 +41,6 @@ const SIGN_IN_STORAGE_VERSION = 1;
 /** Longer than any refresh token; a value beyond it is not one. */
 const MAX_REFRESH_TOKEN_LENGTH = 16_384;
 
-/** The part of sessionStorage used here. */
-export type SignInStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
-
 /** What is stored under SIGN_IN_STORAGE_KEY, as JSON: only what a quiet renewal needs. */
 interface StoredSignIn {
   v: typeof SIGN_IN_STORAGE_VERSION;
@@ -49,14 +49,6 @@ interface StoredSignIn {
   refreshToken: string;
 }
 
-/** This tab's sessionStorage, or null where the browser has none or refuses it. */
-function tabStorage(): SignInStorage | null {
-  try {
-    return typeof window === 'undefined' ? null : window.sessionStorage;
-  } catch {
-    return null;
-  }
-}
 
 /** What public/auth.html posts to the window that opened it (or the frame's parent). */
 export interface AuthMessage {

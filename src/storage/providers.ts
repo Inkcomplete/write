@@ -35,9 +35,13 @@ export interface StorageOption {
   signInNote?: string;
 }
 
-/** Google ends the sign-in to Google Drive; the app holds it in the page's memory only (googleAuth.ts). */
+/**
+ * Google ends the sign-in to Google Drive when its token runs out (`expires_in`, about an hour);
+ * the app keeps the token for the tab (sessionStorage, see googleAuth.ts) and cannot renew it.
+ * The two notes have the same shape, so neither storage reads as singled out.
+ */
 const GOOGLE_SIGN_IN_NOTE =
-  'A sign-in to Google Drive from a web app does not last. Google ends it after a while (usually about an hour). Inkcomplete does not store it, so it also ends when the page is reloaded or closed, and each tab or window signs in for itself. When it ends, Inkcomplete keeps your work on this device and asks you to sign in again; nothing is lost.';
+  'A sign-in to Google Drive from a web app does not last. Google ends it after about an hour, and gives an app with no server no way to renew it without you. Inkcomplete keeps it in this browser tab only, so reloading the page does not end it, but each tab or window signs in for itself and closing the tab ends it. When it ends, Inkcomplete keeps your work on this device and asks you to sign in again; nothing is lost.';
 
 /**
  * Microsoft ends the sign-in to OneDrive; the app keeps it for the tab (sessionStorage, see
