@@ -3,6 +3,7 @@
 // Each assertion has a novel-side twin.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { addScene, findEditor, freshStore, openApp } from './testing';
 import { bookHref } from './router';
 import type { ProjectStore } from '../store/projectStore';
@@ -65,6 +66,17 @@ describe('a screenplay on the shared screens', () => {
     const card = within(document.querySelector<HTMLElement>('.inspector')!);
     expect(card.queryByLabelText('Word target')).toBeNull();
     for (const name of ['Synopsis', 'Status', 'POV', 'Place']) expect(card.getByLabelText(name)).toBeTruthy();
+  });
+
+  it('a folder’s menu has no Add scene (owner, 8 Dec), and still has Add note page', async () => {
+    const { pid, a } = await screenplay();
+    await store.createFolder(pid, null, 'Act one', 'chapter');
+    openApp(bookHref(pid, a));
+    await findEditor();
+    await userEvent.setup().click(await binder().findByRole('button', { name: 'Actions for Act one' }));
+    const menu = within(document.querySelector<HTMLElement>('.row-menu')!);
+    expect(menu.getByRole('button', { name: 'Add note page' })).toBeVisible();
+    expect(menu.queryByRole('button', { name: 'Add scene' })).toBeNull();
   });
 
   it('Import a manuscript is absent', async () => {

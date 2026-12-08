@@ -44,8 +44,8 @@ export interface RowContext {
   isNote(node: BinderNode): boolean;
   /** Adds a section to a chapter, or a note page to a folder (or the top level, null). */
   addSection(parentId: string): void;
-  /** A new scene at the end of a folder (the row's menu). */
-  addSceneIn(parentId: string): void;
+  /** A new scene at the end of a folder (the row's menu). Absent in a screenplay: its folders' menus have no Add scene (owner, 8 Dec). */
+  addSceneIn?(parentId: string): void;
   addNote(parentId: string | null): void;
   /** Turns a scene into a note page or back. */
   setPage(node: BinderNode, note: boolean): void;
@@ -223,8 +223,8 @@ function BinderRow({ node, place, count, ctx }: { node: BinderNode; place: Place
                 Add section
               </button>
             )}
-            {node.type === 'folder' && (
-              <button type="button" onClick={() => ctx.addSceneIn(node.id)}>
+            {node.type === 'folder' && ctx.addSceneIn && (
+              <button type="button" onClick={() => ctx.addSceneIn?.(node.id)}>
                 Add scene
               </button>
             )}

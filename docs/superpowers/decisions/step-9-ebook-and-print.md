@@ -131,6 +131,7 @@ Owner's wording, 8 Dec (the foot links of the Write left column):
 Owner's request, 8 Dec (the binder's row menu):
 
 - `Add scene`: a new item in the **⋯** menu of every folder row (a chapter, a section, and a screenplay's folders, which share the menu), directly above `Add note page`. It adds a scene at the end of that folder and opens it, the way **Add scene** at the top of the binder does; the wording is that control's own, so it reads as a pair with `Add note page` and `Add section`. The binder has no collapsed folders, so there is nothing to expand.
+- Later on 8 Dec the owner asked for `Add scene` to be hidden on a screenplay's folders: in a screenplay the folder menu goes from `Rename` (and `Add section` on a chapter) straight to `Add note page`, which stays. A novel's chapters and sections keep `Add scene`.
 
 Printed inside the writer's book (invented in the e-book task, for titles that cannot be shown at all):
 
