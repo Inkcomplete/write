@@ -6,7 +6,7 @@ import { bibleJournalEntry, journalDrop, journalEntry, journalHas, type DraftKin
 import { useProject } from '../app/useProject';
 import { parseSceneFile } from '../project/sceneFile';
 import { parseBibleFile } from '../project/bibleFile';
-import { parsePath } from '../project/paths';
+import { isStatsPath, parsePath } from '../project/paths';
 import { AuthRequiredError, OfflineError, type StorageProvider } from '../storage/types';
 import { DriveError } from '../storage/gdriveProvider';
 import { GraphError } from '../storage/onedriveProvider';
@@ -523,10 +523,15 @@ function sameFailures(a: readonly PictureFailure[], b: readonly PictureFailure[]
   return a.length === b.length && a.every((f, i) => f.path === b[i]!.path && f.reason === b[i]!.reason);
 }
 
-/** What waits to reach the storage: text files changed or deleted here, and pictures alike. */
+/**
+ * What waits to reach the storage: text files changed or deleted here, and pictures alike. A word
+ * record (step 10) is never counted: it is not the writer's text, and one the storage cannot take
+ * must neither keep the book "saving" nor ask for a pass every few seconds (T2 review I1); it goes
+ * with the next ordinary pass (an edit, the window's focus, the two-minute pull).
+ */
 async function countWaiting(store: ProjectStore, projectId: string): Promise<{ waiting: number; text: number }> {
   const snap = await store.syncSnapshot(projectId);
-  const text = snap.files.filter((f) => f.dirty).length + snap.tombstones.length;
+  const text = snap.files.filter((f) => f.dirty && !isStatsPath(f.path)).length + snap.tombstones.filter((t) => !isStatsPath(t.path)).length;
   let pictures = 0;
   try {
     const p = await store.pictureSyncSnapshot(projectId);

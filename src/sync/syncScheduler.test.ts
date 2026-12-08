@@ -20,6 +20,7 @@ import { useProgress } from '../goals/useProgress';
 import { countsSettled } from '../goals/counter';
 import { deviceId } from '../goals/device';
 import { localDay } from '../goals/days';
+import { statsPath } from '../goals/stats';
 import { countWords as countWordsInto } from './testing/countWords';
 import { PULL_EVERY_MS, PUSH_IDLE_MS, PUSH_MAX_MS, requestSync, signIn, startSync, useSyncStatus, whenSyncIdle } from './syncScheduler';
 
@@ -1023,4 +1024,43 @@ describe('Wordict: words through sync (step 10, F4, F16)', () => {
     expect(elsewhere).toBeTruthy();
     draft.unmount();
   });
+});
+
+describe('a word record that cannot be pushed (step 10, T2 review I1)', () => {
+  const DEV = 'k3j4h5g6f7d8';
+  for (const scenario of ['the storage refuses it', 'the storage holds a newer format'] as const) {
+    it(`${scenario}: the status reaches saved, no fast retry is asked, and the record is tried again by the next ordinary pass`, async () => {
+      await link();
+      await countWordsInto(store, pid, DEV, '2026-12-07', 400);
+      await syncOnce(store, provider, pid);
+      const r = await ref();
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const write = provider.write.bind(provider);
+      const tried: string[] = [];
+      if (scenario === 'the storage refuses it') {
+        provider.write = async (to, path, text, rev) => {
+          if (path.startsWith('stats/')) {
+            tried.push(path);
+            throw new Error('403 on this key');
+          }
+          return write(to, path, text, rev);
+        };
+      } else {
+        const got = await provider.read(r, statsPath(DEV));
+        await provider.write(r, statsPath(DEV), JSON.stringify({ formatVersion: 2, device: DEV, days: {} }), got.revision);
+      }
+      await countWordsInto(store, pid, DEV, '2026-12-08', 5);
+      vi.mocked(engine.syncOnce).mockClear();
+      fakeTimers();
+      await begin();
+      for (let i = 0; i < 60; i++) await advance(1000);
+      expect(vi.mocked(engine.syncOnce).mock.calls).toHaveLength(1);
+      expect(useSyncStatus.getState()).toMatchObject({ state: 'saved', waiting: 0 });
+      const before = tried.length;
+      await advance(PULL_EVERY_MS);
+      expect(vi.mocked(engine.syncOnce).mock.calls).toHaveLength(2);
+      if (scenario === 'the storage refuses it') expect(tried.length).toBeGreaterThan(before);
+      expect((await store.syncSnapshot(pid)).files.find((f) => f.path === statsPath(DEV))?.dirty).toBe(true);
+    });
+  }
 });
