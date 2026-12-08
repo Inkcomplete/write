@@ -86,6 +86,7 @@ export default function VersionView({
   const [missing, setMissing] = useState(false);
   const [changes, setChanges] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const script = isScriptPath(version.path);
   useEffect(() => {
     let live = true;
@@ -112,8 +113,10 @@ export default function VersionView({
     try {
       await navigator.clipboard.writeText(plainOf(text, script));
       setCopied(true);
+      setCopyFailed(false);
     } catch (e) {
       console.error(e);
+      setCopyFailed(true);
     }
   };
   return (
@@ -126,7 +129,7 @@ export default function VersionView({
         <input type="checkbox" role="switch" data-version-switch checked={changes} onChange={(e) => setChanges(e.target.checked)} />
         Show what changed since then
       </label>
-      <div className="version-body" tabIndex={0} aria-labelledby={titleId}>
+      <div className="version-body" role="region" tabIndex={0} aria-labelledby={titleId}>
         {missing ? (
           <p className="muted">This version is no longer on this device.</p>
         ) : text === null ? null : changes ? (
@@ -138,6 +141,11 @@ export default function VersionView({
       <p role="status" className="sr-only">
         {copied ? 'Copied the text.' : ''}
       </p>
+      {copyFailed && (
+        <p role="alert" className="error">
+          Could not copy the text. Try again.
+        </p>
+      )}
       <div className="dialog-actions">
         <button type="button" className="btn-primary" disabled={text === null} onClick={onRestore}>
           Restore this version

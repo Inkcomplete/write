@@ -1,5 +1,5 @@
 // Step 8, T6 (plan Task 7; preflight F10, F33): History on this device in Settings, and the space notice.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addScene, freshStore, openApp } from './testing';
@@ -26,6 +26,7 @@ beforeEach(async () => {
 afterEach(async () => {
   cleanup();
   await flushPendingSave();
+  vi.restoreAllMocks();
 });
 
 const section = () => within(screen.getByRole('region', { name: 'History on this device' }));
@@ -81,6 +82,16 @@ describe('History on this device (Settings)', () => {
     expect(section().queryByRole('button', { name: 'Clear history of The Salt Road' })).toBeNull();
     expect(await store.removedFromTrash(pid)).toHaveLength(1);
     expect(await store.history.listVersions(pid, sceneId)).toEqual([]);
+  });
+
+  it('says so when clearing fails (M3)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'clearBookHistory').mockRejectedValueOnce(new Error('out of reach'));
+    const user = userEvent.setup();
+    openApp(settingsHref(pid));
+    await user.click(await screen.findByRole('button', { name: 'Clear history of The Salt Road' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Clear history' }));
+    expect(await section().findByText('Could not clear the history of “The Salt Road”. Try again.')).toBeVisible();
   });
 
   it('without a book, lists every book and no trash line', async () => {

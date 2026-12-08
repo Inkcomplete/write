@@ -137,6 +137,36 @@ describe('the History tab', () => {
     expect(panel().queryByText(/^Restored the version/)).toBeNull();
   });
 
+  it('says so when the text is already that version (M5)', async () => {
+    await keepText('The tide was low.');
+    const user = await openHistory();
+    vi.mocked(restoring.restoreVersion).mockResolvedValueOnce('same');
+    await user.click(await panel().findByRole('button', { name: 'View' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Restore this version' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Restore this version' }));
+    expect(await panel().findByText('The text is already this version.')).toBeVisible();
+  });
+
+  it('says so when clearing, keeping a version or copying its text fails (M3)', async () => {
+    await keepText('The tide was low.');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const user = await openHistory();
+    vi.spyOn(store.history, 'markVersion').mockRejectedValueOnce(new Error('out of reach'));
+    await user.click(await panel().findByRole('button', { name: 'Keep this version' }));
+    expect(await panel().findByText('Could not change this version. Try again.')).toBeVisible();
+    vi.spyOn(store.history, 'clearHistory').mockRejectedValueOnce(new Error('out of reach'));
+    await user.click(panel().getByRole('button', { name: 'Clear this scene’s history' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Clear history' }));
+    expect(await panel().findByText('Could not clear this history. Try again.')).toBeVisible();
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn().mockRejectedValue(new Error('refused')) }, configurable: true });
+    await user.click(panel().getByRole('button', { name: 'View' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    await dialog.findByText('The tide was low.');
+    expect(dialog.getByRole('region', { name: /^Today / })).toHaveAttribute('tabindex', '0'); // M11
+    await user.click(dialog.getByRole('button', { name: 'Copy the text' }));
+    expect(await dialog.findByText('Could not copy the text. Try again.')).toBeVisible();
+  });
+
   it('says that notes on words stay when the scene has notes on selected words', async () => {
     await keepText('The tide was low.');
     await store.addNoteEvent(pid, {

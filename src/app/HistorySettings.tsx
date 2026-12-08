@@ -41,6 +41,7 @@ export default function HistorySettings({ projectId }: { projectId: string | nul
     [projectId, store],
   );
   const [clearing, setClearing] = useState<BookHistory | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   const backTo = (id: string) => requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-clear-history="${id}"]`)?.focus());
 
   return (
@@ -62,6 +63,11 @@ export default function HistorySettings({ projectId }: { projectId: string | nul
           </li>
         ))}
       </ul>
+      {failed && (
+        <p role="alert" className="error">
+          {failed}
+        </p>
+      )}
       {projectId && trash != null && (
         <p>
           <a href={trashHref(projectId)}>Trash: {formatSize(trash)}</a>
@@ -75,7 +81,11 @@ export default function HistorySettings({ projectId }: { projectId: string | nul
           onConfirm={() => {
             const b = clearing;
             setClearing(null);
-            void store.clearBookHistory(b.id).catch((e: unknown) => console.error(e));
+            setFailed(null);
+            void store.clearBookHistory(b.id).catch((e: unknown) => {
+              console.error(e);
+              setFailed(`Could not clear the history of “${b.title}”. Try again.`);
+            });
             requestAnimationFrame(() => document.getElementById('history-title')?.closest('section')?.querySelector<HTMLElement>('button, a')?.focus());
           }}
           onCancel={() => {

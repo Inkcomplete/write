@@ -25,8 +25,9 @@ import type { Version } from '../history/historyDb';
 /** How many versions are shown at first, and added by `Show older versions` (F29). */
 export const VERSIONS_PAGE = 50;
 
-/** What a restore that did not happen says; `restored` has its own sentence, `same` says nothing. */
+/** What a restore that did not happen says; `restored` has its own sentence. */
 const NOT_RESTORED: Partial<Record<RestoreResult, string>> = {
+  same: 'The text is already this version.',
   typed: 'Nothing was restored, because you were typing in it. Stop typing and try again.',
   gone: 'This version is no longer on this device.',
   unsaved: 'Your latest changes are still being saved. Try again in a moment.',
@@ -154,6 +155,7 @@ export default function HistoryPanel({
       await getStore().history.clearHistory(projectId, item.id);
     } catch (e) {
       console.error(e);
+      setSaid({ item: item.id, text: 'Could not clear this history. Try again.' });
     }
     requestAnimationFrame(() => panel.current?.querySelector<HTMLElement>('[data-history-intro]')?.focus());
   };
@@ -176,7 +178,14 @@ export default function HistoryPanel({
           <VersionList
             versions={list}
             onView={(v) => setViewing(v)}
-            onMark={(v) => void getStore().history.markVersion(v.id, !v.marked)}
+            onMark={(v) =>
+              void getStore()
+                .history.markVersion(v.id, !v.marked)
+                .catch((e: unknown) => {
+                  console.error(e);
+                  setSaid({ item: item.id, text: 'Could not change this version. Try again.' });
+                })
+            }
           />
           <div className="history-footer">
             <p className="muted">{versionsLine(list.length, bytes)}</p>
