@@ -3,7 +3,7 @@
 // exactly the files the marker names, in one transaction, and only for a note that is in the trash.
 import { describe, expect, it } from 'vitest';
 import { NotFoundError, NotInTrashError, ProjectStore } from './projectStore';
-import { foldNotes, goneOf, isForGood } from '../notes/fold';
+import { foldNotes, goneOf, isForGood, sumsOf, wordsSum } from '../notes/fold';
 import { parseNoteFile, serializeNoteFile } from '../notes/noteFile';
 import type { NoteEvent } from '../notes/types';
 import { noteIdOf, notePath } from '../project/paths';
@@ -208,5 +208,23 @@ describe('applyNoteGone (the sync engine: a file a marker names, on a device tha
     await expect(store.applyNoteGone(id, scene, row.localRev, null)).rejects.toThrow();
     await expect(store.applyNoteGone(id, 'project.json', 1, null)).rejects.toThrow();
     expect(await store.db.files.get([id, scene])).toEqual(row);
+  });
+});
+
+// Fix round 1 (review I1): the marker says what words each named file held.
+describe('the marker of deleteNoteForGood', () => {
+  it('gives a sum of the words of every file it names, in step with gone', async () => {
+    const { store, id, events, book } = await fresh();
+    await book();
+    await store.deleteNoteForGood(id, N1);
+    const marker = (await events()).find(isForGood)!;
+    const sums = sumsOf(marker);
+    expect([...sums.keys()].sort()).toEqual(goneOf(marker).sort());
+    expect(sums.get(N1)).toBe(wordsSum('Check the tide times.'));
+    expect(sums.get(R1)).toBe(wordsSum('Thursday, 06:12.'));
+    expect(sums.get(X1)).toBe(wordsSum(''));
+    // It survives the file: read back from its text.
+    const row = (await store.listNoteFiles(id)).find((f) => f.path === notePath(marker.id))!;
+    expect([...sumsOf(parseNoteFile(row.path, row.text)!)]).toEqual([...sums]);
   });
 });

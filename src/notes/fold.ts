@@ -105,6 +105,34 @@ export function goneOf(marker: NoteEvent): string[] {
   return Array.isArray(gone) ? gone.filter((id): id is string => typeof id === 'string' && id !== '') : [];
 }
 
+/**
+ * A short sum of an event's words, written into a marker beside each id it names (`sums`, in step
+ * with `gone`), so that every device can tell whether the file at a named path still holds the
+ * words the deleting device saw. Not a secret and not proof against intent: it only has to tell a
+ * hand edit or a duplicate from the event itself. It starts with a letter so no file reads it as a number.
+ */
+export function wordsSum(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return `s${text.length.toString(36)}x${h.toString(36)}`;
+}
+
+/** The sum a marker gives for each id it names; none for a marker without `sums` (hand-made), or one out of step with `gone`. */
+export function sumsOf(marker: NoteEvent): Map<string, string> {
+  const gone = marker.extra?.gone;
+  const sums = marker.extra?.sums;
+  const out = new Map<string, string>();
+  if (!Array.isArray(gone) || !Array.isArray(sums) || gone.length !== sums.length) return out;
+  gone.forEach((id, i) => {
+    const sum: unknown = sums[i];
+    if (typeof id === 'string' && id !== '' && typeof sum === 'string') out.set(id, sum);
+  });
+  return out;
+}
+
 /** An event that holds words of the writer's: a note, a reply or an edit; or anything else with text in its file. */
 const hasWords = (e: NoteEvent): boolean => e.kind === 'note' || e.kind === 'reply' || e.kind === 'edit' || e.text.trim() !== '';
 
@@ -224,19 +252,30 @@ function fold(events: NoteEvent[]): { notes: Note[]; files: Map<string, { note: 
   }
   const notes: Note[] = [];
   const files = new Map<string, { note: string; ids: string[] }>();
-  const forGood: ForGood = { named: new Map(), notes: new Set(), leftovers: new Set() };
+  const forGood: ForGood = { named: new Map(), notes: new Set(), leftovers: new Set(), sums: new Map(), restored: new Set() };
   for (const [noteId, list] of byNote) {
     const markers = list.filter(isForGood);
     if (markers.length) {
       // Deleted for good: final. Only words no marker names are shown, each as a loose note.
       forGood.notes.add(noteId);
-      for (const id of markers.flatMap(goneOf)) {
-        // A marker is never removed, whatever names it.
-        if (byId.get(id) && isForGood(byId.get(id)!)) continue;
-        const by = forGood.named.get(id);
-        if (by) by.add(noteId);
-        else forGood.named.set(id, new Set([noteId]));
+      const gone = new Set<string>();
+      for (const marker of markers) {
+        const sums = sumsOf(marker);
+        for (const id of goneOf(marker)) {
+          // A marker is never removed, whatever names it; nor a file that reads as another note's event.
+          const held = byId.get(id);
+          if (held && (isForGood(held) || held.note !== noteId)) continue;
+          gone.add(id);
+          const by = forGood.named.get(id);
+          if (by) by.add(noteId);
+          else forGood.named.set(id, new Set([noteId]));
+          // Unknown (a marker without sums) is told apart from known: null.
+          const known = forGood.sums.get(id) ?? forGood.sums.set(id, new Set()).get(id)!;
+          known.add(sums.get(id) ?? null);
+        }
       }
+      // A restore of the note itself that no marker names: the deleting device had not seen it.
+      if (list.some((e) => e.kind === 'restore' && !gone.has(e.id) && (e.about === undefined || e.about === noteId))) forGood.restored.add(noteId);
       const { roots, leftovers } = leftOf(list);
       for (const e of leftovers) forGood.leftovers.add(e.id);
       for (const { root, events } of roots) {
@@ -274,6 +313,14 @@ export interface ForGood {
   notes: Set<string>;
   /** The ids of events of those notes that no marker names, hold no words and are about nothing still shown. */
   leftovers: Set<string>;
+  /** For each named id, the sums its markers give for its words (wordsSum); null for a marker that gives none. */
+  sums: Map<string, Set<string | null>>;
+  /**
+   * The deleted notes that hold a restore of the note itself which no marker names: the note was
+   * restored somewhere the deleting device had not seen. The sync engine keeps the words of such
+   * a note as loose notes before its files go (fix round 1, I2).
+   */
+  restored: Set<string>;
 }
 
 /**

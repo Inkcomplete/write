@@ -195,35 +195,113 @@ describe('a note deleted for good, on two devices', () => {
     await settle(A, B);
     const [marker] = await markerOf(A);
     for (const d of [A, B]) {
+      // The other note's reply is no file of the deleted note: it stays where it is, as that note's reply (its note has not arrived).
       expect((await shown(d.store, id)).sort()).toEqual([
-        ['A reply of another note.', false, false],
+        ['A reply of another note.', false, true],
         ['Words typed over the note by hand.', false, false],
       ]);
-      expect((await noteIds(d.store, id)).includes(head.id) || (await noteIds(d.store, id)).includes(reply.id)).toBe(false);
+      expect((await noteIds(d.store, id)).includes(head.id)).toBe(false);
+      expect((await noteIds(d.store, id)).includes(reply.id)).toBe(true);
     }
     expect(remoteNotes()).toHaveLength(3);
     expect(remoteNotes()).toContain(marker!.id);
+    expect(remoteNotes()).toContain(reply.id);
   });
 
-  it('a marker that names a file of another note (not one the app writes) loses no words: they are kept as a loose note', async () => {
-    const { A, B, id, ref, sync, settle, backing } = await devices();
+  it('a marker that names files of another note (not one the app writes) removes none of them: that note keeps its place, state and thread (review M1)', async () => {
+    const { A, B, id, ref, sync, settle, remoteNotes, backing } = await devices();
     const mine = newNote('A note of its own.');
-    const victim = newNote('Words another marker tries to take.');
-    await A.store.addNoteEvent(id, mine);
-    await A.store.addNoteEvent(id, victim);
+    const victim = newNote('Victim head words.');
+    const reply = ev({ kind: 'reply', note: victim.id, text: 'Its reply.' });
+    const resolve = ev({ kind: 'resolve', note: victim.id });
+    for (const e of [mine, victim, reply, resolve]) await A.store.addNoteEvent(id, e);
     await settle(A, B);
-    const crafted = ev({ kind: 'trash', note: mine.id, extra: { forGood: true, gone: [mine.id, victim.id] } });
+    const crafted = ev({ kind: 'trash', note: mine.id, extra: { forGood: true, gone: [mine.id, victim.id, reply.id, resolve.id] } });
     await new MemoryProvider(backing).write(ref, notePath(crafted.id), serializeNoteFile(crafted), null);
     await settle(A, B);
-    // Each device that held the words keeps them itself (it cannot know another did): one loose note per device, the same on both.
     for (const d of [A, B]) {
-      const notes = await shown(d.store, id);
-      expect(notes.length).toBeGreaterThanOrEqual(1);
-      expect(notes.length).toBeLessThanOrEqual(2);
-      expect(new Set(notes.map((x) => JSON.stringify(x)))).toEqual(new Set([JSON.stringify(['Words another marker tries to take.', false, false])]));
+      const notes = await notesOf(d.store, id);
+      expect(notes.map((x) => [x.id, x.text, x.status, x.replies.map((r) => r.text)])).toEqual([[victim.id, 'Victim head words.', 'resolved', ['Its reply.']]]);
+      expect(await noteIds(d.store, id)).toEqual([victim.id, reply.id, resolve.id, crafted.id].sort());
     }
-    expect(await noteIds(A.store, id)).toEqual(await noteIds(B.store, id));
+    expect(remoteNotes()).toEqual([victim.id, reply.id, resolve.id, crafted.id].sort());
+    // A device that opens the book afterwards, holding nothing, gets the other note whole too.
+    const { C } = { C: { store: await newStore(), provider: new MemoryProvider(backing) } };
+    await openRemoteProject(C.store, C.provider, ref);
+    await settle(C, A, B);
+    expect((await notesOf(C.store, id)).map((x) => [x.id, x.status, x.replies.length])).toEqual([[victim.id, 'resolved', 1]]);
     await sync(A, B);
+  });
+
+  it('words typed by hand over a named file, its front matter kept, survive as a loose note on every device (review I1)', async () => {
+    const { A, B, id, ref, remote, remoteNotes, settle, trashedNote, markerOf, backing } = await devices();
+    const { head, reply } = await trashedNote();
+    await settle(A, B);
+    await A.store.deleteNoteForGood(id, head.id);
+    // Before any device's next pass the reply's file in the storage is changed by hand: same front matter, other words.
+    const stored = remote().get(notePath(reply.id))!;
+    const edited = serializeNoteFile({ ...parseNoteFile(notePath(reply.id), stored.text)!, text: 'HAND EDITED WORDS nobody saw.' });
+    expect(parseNoteFile(notePath(reply.id), edited)).toMatchObject({ id: reply.id, note: head.id, kind: 'reply' });
+    await new MemoryProvider(backing).write(ref, notePath(reply.id), edited, stored.revision);
+    await settle(A, B);
+    const [marker] = await markerOf(A);
+    for (const d of [A, B]) {
+      expect(await shown(d.store, id)).toEqual([['HAND EDITED WORDS nobody saw.', false, false]]);
+      expect((await noteIds(d.store, id)).includes(reply.id)).toBe(false);
+    }
+    expect(remoteNotes()).toHaveLength(2);
+    expect(remoteNotes()).toContain(marker!.id);
+  });
+
+  it('the same, when the other device meets the edited file first: it holds the reply as it was, and keeps the other words', async () => {
+    const { A, B, id, ref, remote, sync, settle, trashedNote, backing } = await devices();
+    const { head, reply } = await trashedNote();
+    await settle(A, B);
+    await A.store.deleteNoteForGood(id, head.id);
+    // Only the marker reaches the storage from A; then the hand edit; then B syncs before A does again.
+    class Cut extends MemoryProvider {
+      override async remove(): Promise<void> {
+        throw new OfflineError();
+      }
+    }
+    expect(await syncOnce(A.store, new Cut(backing), id)).toMatchObject({ outcome: 'offline' });
+    const stored = remote().get(notePath(reply.id))!;
+    const edited = serializeNoteFile({ ...parseNoteFile(notePath(reply.id), stored.text)!, text: 'HAND EDITED WORDS nobody saw.' });
+    await new MemoryProvider(backing).write(ref, notePath(reply.id), edited, stored.revision);
+    await sync(B);
+    await settle(A, B);
+    for (const d of [A, B]) expect(await shown(d.store, id)).toEqual([['HAND EDITED WORDS nobody saw.', false, false]]);
+  });
+
+  it('other words under a named id on a device, never pushed (a hand-made import), are kept as a loose note there before the file goes (review M2)', async () => {
+    const { A, B, id, remote, settle, trashedNote } = await devices();
+    const { head, reply } = await trashedNote();
+    await settle(A, B);
+    const text = remote().get(notePath(reply.id))!.text;
+    await A.store.deleteNoteForGood(id, head.id);
+    await settle(A, B);
+    await B.store.writeRawFile(id, notePath(reply.id), serializeNoteFile({ ...parseNoteFile(notePath(reply.id), text)!, text: 'Other words put here by hand.' }));
+    await settle(B, A);
+    for (const d of [A, B]) {
+      expect(await shown(d.store, id)).toEqual([['Other words put here by hand.', false, false]]);
+      expect((await noteIds(d.store, id)).includes(reply.id)).toBe(false);
+    }
+  });
+
+  it('a marker without sums (hand-made) still removes what it names; words in the storage that differ from this device’s are kept', async () => {
+    const { A, B, id, ref, remote, settle, trashedNote, backing } = await devices();
+    const { head, reply, trash } = await trashedNote();
+    await settle(A, B);
+    const raw = new MemoryProvider(backing);
+    const crafted = ev({ kind: 'trash', note: head.id, extra: { forGood: true, gone: [head.id, reply.id, trash.id] } });
+    await raw.write(ref, notePath(crafted.id), serializeNoteFile(crafted), null);
+    const stored = remote().get(notePath(reply.id))!;
+    await raw.write(ref, notePath(reply.id), serializeNoteFile({ ...parseNoteFile(notePath(reply.id), stored.text)!, text: 'HAND EDITED WORDS nobody saw.' }), stored.revision);
+    await settle(A, B);
+    for (const d of [A, B]) {
+      expect(await shown(d.store, id)).toEqual([['HAND EDITED WORDS nobody saw.', false, false]]);
+      expect(await noteIds(d.store, id)).toHaveLength(2);
+    }
   });
 
   it('a note file no marker names is still pushed again when the storage loses it, marker or no marker', async () => {
@@ -331,7 +409,7 @@ describe('a note deleted for good, on three devices', () => {
     }
   });
 
-  it('C offline with events that hold no words (resolve, colour, a restore): they are leftovers, removed everywhere, and the note does not come back', async () => {
+  it('C offline with events that hold no words (resolve, colour): they are leftovers, removed everywhere, and the note does not come back', async () => {
     const { A, B, C, id, remoteNotes, settle, trashedNote, markerOf } = await devices();
     const { head } = await trashedNote();
     await settle(A, B, C);
@@ -339,7 +417,6 @@ describe('a note deleted for good, on three devices', () => {
     await C.store.addNoteEvent(id, pushed);
     await A.store.deleteNoteForGood(id, head.id);
     // C pushes one of them before it hears of the deletion; the others are still on C alone.
-    await C.store.addNoteEvent(id, ev({ kind: 'restore', note: head.id }));
     await C.store.addNoteEvent(id, ev({ kind: 'resolve', note: head.id }));
     await settle(A, B);
     await settle(C, A, B);
@@ -350,6 +427,60 @@ describe('a note deleted for good, on three devices', () => {
       expect((await d.store.syncSnapshot(id)).tombstones).toEqual([]);
     }
     expect(remoteNotes()).toEqual([marker!.id]);
+  });
+
+  it('restored on C and pushed, deleted for good on A which had not pulled: the note’s words are kept as loose notes on every device (review I2)', async () => {
+    const { A, B, C, id, remoteNotes, sync, settle, trashedNote, markerOf } = await devices();
+    const { head, reply } = await trashedNote();
+    await settle(A, B, C);
+    const restore = ev({ kind: 'restore', note: head.id });
+    await C.store.addNoteEvent(id, restore);
+    await sync(C);
+    expect(await shown(C.store, id)).toEqual([['Check the tide times.', false, false]]);
+    // A still shows it in the trash, and deletes it for good.
+    await A.store.deleteNoteForGood(id, head.id);
+    const [marker] = await markerOf(A);
+    expect(goneOf(marker!)).not.toContain(restore.id);
+    await settle(A, B, C);
+    for (const d of [A, B, C]) {
+      const notes = (await shown(d.store, id)).sort();
+      // The words, each as a loose note; a device may keep its own copy of the same words, so each once or twice.
+      expect([...new Set(notes.map((x) => JSON.stringify(x)))]).toEqual([JSON.stringify(['Check the tide times.', false, false]), JSON.stringify(['Thursday, 06:12.', false, false])]);
+      expect(notes.length).toBeLessThanOrEqual(4);
+      const ids = await noteIds(d.store, id);
+      for (const gone of [head.id, reply.id, restore.id]) expect(ids).not.toContain(gone);
+      expect(ids).toContain(marker!.id);
+      expect(await noteIds(d.store, id)).toEqual(await noteIds(A.store, id));
+    }
+    expect(remoteNotes()).toEqual(await noteIds(A.store, id));
+    // And it stays so.
+    for (const d of [A, B, C]) expect(await syncOnce(d.store, d.provider, id)).toMatchObject({ pushed: 0, pulled: 0 });
+  });
+
+  it('restored on C, not yet pushed, when A’s deletion arrives: C keeps the words itself, and they reach every device', async () => {
+    const { A, B, C, id, settle, trashedNote } = await devices();
+    const { head } = await trashedNote();
+    await settle(A, B, C);
+    await A.store.deleteNoteForGood(id, head.id);
+    await settle(A, B);
+    await C.store.addNoteEvent(id, ev({ kind: 'restore', note: head.id }));
+    await settle(C, A, B);
+    for (const d of [A, B, C]) expect((await shown(d.store, id)).sort()).toEqual([['Check the tide times.', false, false], ['Thursday, 06:12.', false, false]]);
+  });
+
+  it('a restore the deleting device had seen (the note was moved to the trash again) keeps nothing: the deletion was meant', async () => {
+    const { A, B, C, id, settle, trashedNote, markerOf } = await devices();
+    const { head } = await trashedNote();
+    await settle(A, B, C);
+    const restore = ev({ kind: 'restore', note: head.id });
+    await C.store.addNoteEvent(id, restore);
+    await settle(C, A, B);
+    await A.store.addNoteEvent(id, ev({ kind: 'trash', note: head.id }));
+    await A.store.deleteNoteForGood(id, head.id);
+    const [marker] = await markerOf(A);
+    expect(goneOf(marker!)).toContain(restore.id);
+    await settle(A, B, C);
+    for (const d of [A, B, C]) expect(await shown(d.store, id)).toEqual([]);
   });
 
   it('C pushed a reply to the storage that A had not pulled when it deleted: the reply is never removed', async () => {

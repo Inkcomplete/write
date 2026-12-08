@@ -37,7 +37,7 @@ import { mergeManifest, TRASHED_NOTE } from './mergeManifest';
 import { deviceOfStatsPath, MAX_STATS_CHARS, mergeSameDevice, parseStats, serializeStats, type StatsFile } from '../goals/stats';
 import { mergeShareRecord } from './mergeShare';
 import { parseShareFile, serializeShareRecord } from '../share/shareRecord';
-import { deletedForGood, isForGood, type ForGood } from '../notes/fold';
+import { deletedForGood, isForGood, wordsSum, type ForGood } from '../notes/fold';
 import { parseNoteFile } from '../notes/noteFile';
 import type { NoteEvent } from '../notes/types';
 
@@ -588,9 +588,15 @@ class Pass {
     const tombs = new Map(fresh.tombstones.map((t) => [t.path, t.remoteRev]));
     gone = noteDeletions(rows.values());
     const all = [...new Set([...paths, ...rows.keys(), ...tombs.keys()])].sort();
+    const idOf = (path: string) => noteIdOf(path) ?? '';
+    // The named files first: a restore that no marker names (a leftover) is what tells this device
+    // to keep the words of the files it holds, so it must not go before every one of them was looked at.
+    const named = gone ? all.filter((path) => gone!.named.has(idOf(path))) : [];
+    for (const path of named) await this.removeNamed(path, rows.get(path), tombs.get(path), this.remote.get(path), gone!);
     for (const path of all) {
-      const id = noteIdOf(path);
-      if (gone && id !== null && (gone.named.has(id) || gone.leftovers.has(id))) await this.removeNamed(path, rows.get(path), tombs.get(path), this.remote.get(path), gone);
+      const id = idOf(path);
+      if (gone?.named.has(id)) continue;
+      if (gone?.leftovers.has(id)) await this.removeNamed(path, rows.get(path), tombs.get(path), this.remote.get(path), gone);
       else if (!arrived.has(path)) await this.handle(path, rows.get(path), tombs.get(path), this.remote.get(path));
     }
   }
@@ -605,37 +611,68 @@ class Pass {
    * - not here, in the storage: not pulled; removed from the storage;
    * - removed here already (a tombstone) while the storage holds another revision: removed at
    *   that revision.
-   * The writer's words are never lost for it: when what the path holds, here or in the storage,
-   * is not the event the marker names (a duplicate in Google Drive, a hand edit, a marker that
-   * names a file of another note), its text is first kept as a loose note (keepAsLooseNote, step
-   * 5b F5). A marker itself is never removed. With the storage's project.json refused, nothing is
-   * read from it: what cannot be settled without a read waits for a later pass.
+   * The writer's words are never lost for it (rule 4; fix round 1, review I1, I2, M1):
+   * - Other words. A marker gives, with each id, a sum of the words the deleting device saw
+   *   (wordsSum). Text at the path, here or in the storage, whose words have another sum (a hand
+   *   edit that kept the front matter), or that does not read as the named event at all (a
+   *   duplicate in Google Drive, a hand edit), is first kept as a loose note (keepAsLooseNote,
+   *   step 5b F5). The same when the storage's words differ from this device's, whatever the
+   *   marker says. What remains: a marker without sums (hand-made) on a device that holds only a
+   *   tombstone cannot tell an edit that kept the front matter from the event itself.
+   * - Another note's file. What reads as an event of a note the marker is not about, or as a
+   *   marker, is not removed at all: it is carried like any note file.
+   * - A restore the marker did not name (ForGood.restored): the note was restored somewhere the
+   *   deleting device had not seen. A device that holds a named file of such a note keeps its
+   *   words as a loose note before the file goes, so they reach every device.
+   * With the storage's project.json refused, nothing is read from it: what cannot be settled
+   * without a read waits for a later pass.
    */
   private async removeNamed(path: string, local: SyncFile | undefined, tomb: string | undefined, remote: RemoteFile | undefined, gone: ForGood): Promise<void> {
-    /** Whether `text` is the event a marker names, or the leftover: then nothing of it is kept. */
+    const about = (e: NoteEvent): boolean => gone.named.get(e.id)?.has(e.note) === true;
+    /** `e` is no file of a deleted note: a marker, or an event of another note than the markers that name the id are about. */
+    const anothers = (e: NoteEvent | null): boolean => e !== null && (isForGood(e) || (!about(e) && !(gone.leftovers.has(e.id) && gone.notes.has(e.note))));
+    /** Whether `text` is the event a marker names, with the words the marker saw, or the leftover: then nothing of it is kept. */
     const named = (text: string): boolean => {
       const e = parseNoteFile(path, text);
       if (!e || isForGood(e)) return false;
-      return gone.named.get(e.id)?.has(e.note) === true || (gone.leftovers.has(e.id) && isBlank(e.text));
+      if (about(e)) {
+        const sums = gone.sums.get(e.id);
+        return !sums || sums.has(null) || sums.has(wordsSum(e.text));
+      }
+      return gone.leftovers.has(e.id) && isBlank(e.text);
     };
-    const keep = async (text: string): Promise<void> => {
-      if (!isBlank(text) && !named(text)) await this.store.keepAsLooseNote(this.projectId, text, path);
+    /** A file this device holds of a note that was restored where the deleting device did not see it: its words stay. */
+    const restored = (text: string): boolean => {
+      const e = parseNoteFile(path, text);
+      return e !== null && about(e) && (e.kind === 'note' || e.kind === 'reply' || e.kind === 'edit') && [...gone.named.get(e.id)!].some((note) => gone.restored.has(note));
     };
+    const keep = async (text: string, force = false): Promise<void> => {
+      if (!isBlank(text) && (force || !named(text))) await this.store.keepAsLooseNote(this.projectId, text, path);
+    };
+    const words = (text: string): string | null => parseNoteFile(path, text)?.text ?? null;
     if (local) {
+      // Not a file of the deleted note after all (the id is also another note's): carried like any note file.
+      if (anothers(parseNoteFile(path, local.text))) return this.handle(path, local, tomb, remote);
       let revision: string | null = null;
       if (remote) {
         if (remote.revision === (local.remoteRev ?? tomb ?? null)) revision = remote.revision;
-        else {
+        else if (this.pushOnly) {
+          // The storage's copy cannot be read now: this device's words are kept if they must be, and the rest waits.
+          if (restored(local.text)) await keep(local.text, true);
+          return;
+        } else {
           // Not the copy this device last saw: what it holds is looked at before it goes.
-          if (this.pushOnly) return;
           const got = await this.read(path);
           if (got) {
-            if (got.text !== local.text) await keep(got.text);
-            revision = got.revision;
+            // Another note's event, or a marker, at this path in the storage: left there, and pulled once this device's file is gone.
+            if (!anothers(parseNoteFile(path, got.text))) {
+              if (got.text !== local.text) await keep(got.text, words(got.text) !== words(local.text));
+              revision = got.revision;
+            }
           }
         }
       }
-      await keep(local.text);
+      await keep(local.text, restored(local.text));
       if (!(await this.store.applyNoteGone(this.projectId, path, local.localRev, revision))) return; // changed meanwhile: the next pass looks again
       this.result.pulled++;
       this.localPaths.delete(path);
@@ -656,9 +693,8 @@ class Pass {
       if (tomb !== undefined) await this.store.clearTombstone(this.projectId, path);
       return;
     }
-    const event = parseNoteFile(path, got.text);
-    if (event && isForGood(event)) {
-      // A marker is never removed, whatever names it: it is pulled like any note file.
+    if (anothers(parseNoteFile(path, got.text))) {
+      // A marker is never removed, whatever names it, nor a file of another note: it is pulled like any note file.
       if (tomb !== undefined) await this.store.clearTombstone(this.projectId, path);
       if (await this.store.applyPull(this.projectId, path, got.text, got.revision, null)) this.pulled(path, got.text);
       return;

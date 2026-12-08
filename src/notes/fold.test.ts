@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { deletedForGood, filesOfNote, foldNotes, goneOf, isForGood, isRefresh } from './fold';
+import { deletedForGood, filesOfNote, foldNotes, goneOf, isForGood, isRefresh, sumsOf, wordsSum } from './fold';
 import type { Note } from './fold';
 import type { NoteEvent, NoteTarget } from './types';
 
@@ -604,5 +604,58 @@ describe('nothing that exports a book reads notes', () => {
     expect([reads("import { x } from '../notes';"), reads("import('../notes/fold')"), reads("from '../notesView'")]).toEqual([true, true, false]);
     const hits = files.filter(isExport).filter((f) => reads(readFileSync(f, 'utf8')));
     expect(hits.map((f) => relative(root, f))).toEqual([]);
+  });
+});
+
+// Step 11, T2 fix round 1 (review I1, I2, M1).
+describe('a marker of a note deleted for good: sums, a restore it did not name, another note’s file', () => {
+  const marker = (noteId: string, gone: string[], at: string, more: Record<string, unknown> = {}): NoteEvent =>
+    ev({ kind: 'trash', note: noteId, extra: { forGood: true, gone, ...more } }, at);
+
+  it('wordsSum tells other words apart, is the same for the same words, and never reads as a number', () => {
+    expect(wordsSum('Thursday, 06:12.')).toBe(wordsSum('Thursday, 06:12.'));
+    expect(wordsSum('Thursday, 06:12.')).not.toBe(wordsSum('Thursday, 06:13.'));
+    expect(wordsSum('ab')).not.toBe(wordsSum('ba'));
+    for (const t of ['', 'a', 'Thursday', '1e5']) expect(wordsSum(t)).toMatch(/^s[0-9a-z]+x[0-9a-z]+$/);
+  });
+
+  it('the sums of a marker go by id; a marker without sums, or with a list out of step, gives none', () => {
+    const m = marker('n1', ['n1', 'r1'], T(4), { sums: [wordsSum('Head.'), wordsSum('Reply.')] });
+    expect([...sumsOf(m)]).toEqual([['n1', wordsSum('Head.')], ['r1', wordsSum('Reply.')]]);
+    expect(sumsOf(marker('n1', ['n1', 'r1'], T(4))).size).toBe(0);
+    expect(sumsOf(marker('n1', ['n1', 'r1'], T(4), { sums: ['only one'] })).size).toBe(0);
+    const all = deletedForGood([m]);
+    expect([...all.sums.get('n1')!]).toEqual([wordsSum('Head.')]);
+    expect([...deletedForGood([marker('n1', ['n1'], T(4))]).sums.get('n1')!]).toEqual([null]);
+  });
+
+  it('a restore of the note that no marker names is told (restored); a named one, or a restore of a reply, is not', () => {
+    const head = note('n1', 'Check the tide times.', T(1));
+    const reply = ev({ kind: 'reply', note: 'n1', text: 'Done.' }, T(2));
+    const trash = ev({ kind: 'trash', note: 'n1' }, T(3));
+    const restore = ev({ kind: 'restore', note: 'n1' }, T(4));
+    const m = marker('n1', ['n1', reply.id, trash.id], T(5));
+    expect([...deletedForGood([head, reply, trash, restore, m]).restored]).toEqual(['n1']);
+    // Still shown nowhere: the fold does not bring it back; the engine keeps its words.
+    expect(foldNotes([head, reply, trash, restore, m])).toEqual([]);
+    const seen = marker('n1', ['n1', reply.id, trash.id, restore.id], T(5));
+    expect([...deletedForGood([head, reply, trash, restore, seen]).restored]).toEqual([]);
+    const ofReply = ev({ kind: 'restore', note: 'n1', about: reply.id }, T(4));
+    expect([...deletedForGood([head, reply, trash, ofReply, m]).restored]).toEqual([]);
+  });
+
+  it('a marker does not name a file that reads as another note’s event: that note stays whole', () => {
+    const mine = note('n1', 'A note of its own.', T(1));
+    const victim = note('n2', 'Victim head words.', T(2));
+    const reply = ev({ kind: 'reply', note: 'n2', text: 'Its reply.' }, T(3));
+    const resolve = ev({ kind: 'resolve', note: 'n2' }, T(4));
+    const crafted = marker('n1', ['n1', 'n2', reply.id, resolve.id], T(5));
+    const all = deletedForGood([mine, victim, reply, resolve, crafted]);
+    expect([...all.named.keys()]).toEqual(['n1']);
+    expect([...all.leftovers]).toEqual([]);
+    const [left] = foldNotes([mine, victim, reply, resolve, crafted]);
+    expect(left).toMatchObject({ id: 'n2', text: 'Victim head words.', status: 'resolved' });
+    expect(left!.replies.map((r) => r.text)).toEqual(['Its reply.']);
+    expect(left!.missingNote).toBeUndefined();
   });
 });

@@ -471,6 +471,11 @@ async function run(
       else if (p < 0.9) event = { ...base, kind: 'attach', note: note.id, target: target(), on: '' };
       else event = { ...base, kind: 'colour', note: note.id, colour: npick([...POSTIT_COLOURS]) };
     }
+    if (event.kind === 'restore') {
+      // The words of the note as this device holds them: owed for as long as no marker names this restore (see the oracle).
+      const held = (await d.store.listNoteFiles(id)).flatMap((f) => parseNoteFile(f.path, f.text) ?? []);
+      restores.set(event.id, { note: event.note, texts: held.filter((e) => e.note === event.note && e.text !== '').map((e) => e.text) });
+    }
     await d.store.addNoteEvent(id, event);
     if (event.text) noteTexts.add(event.text);
     written.set(event.id, event);
@@ -491,6 +496,16 @@ async function run(
   /** Every event id a marker names, and every note deleted for good. */
   const namedIds = new Set<string>();
   const deletedNotes = new Set<string>();
+  /** Every note a marker is about (the note of a loose note left of a deleted note included). */
+  const markedNotes = new Set<string>();
+  /**
+   * Each restore of a note written in this run: the note, and the words of it the restoring device
+   * held then. When the note is deleted for good by a marker that does not name the restore (the
+   * deleting device had not seen it), those words must be kept (fix round 1, I2).
+   */
+  const restores = new Map<string, { note: string; texts: string[] }>();
+  /** Words a device deleted for good on purpose after they were kept: a loose note the engine made, or words left of a deleted note. No longer owed. */
+  const keptThenDeleted = new Set<string>();
   const forGoodOp = async (d: Device, tag = '') => {
     const events = async () => (await d.store.listNoteFiles(id)).flatMap((f) => parseNoteFile(f.path, f.text) ?? []);
     let held = await events();
@@ -509,11 +524,31 @@ async function run(
       held = await events();
       if (!foldNotes(held).find((x) => x.id === note.id)?.trashed) return;
     }
+    // Now and then the other device restores the same note first, unseen here (fix round 1, I2):
+    // the deletion still goes through, and the words that device held must be kept.
+    const other = d === A ? B : A;
+    if (!note.missingNote && grand() < 0.35) {
+      const theirs = (await other.store.listNoteFiles(id)).flatMap((f) => parseNoteFile(f.path, f.text) ?? []);
+      if (foldNotes(theirs).find((x) => x.id === note.id && !x.missingNote)?.trashed) {
+        const eventId = `g${seed.toString(36).padStart(4, '0')}${(noteUid++).toString(36).padStart(7, '0')}`;
+        const event: NoteEvent = { id: eventId, kind: 'restore', note: note.id, source: 'writer', at: new Date(Date.now() + noteUid).toISOString(), text: '' };
+        restores.set(event.id, { note: note.id, texts: theirs.filter((e) => e.note === note.id && e.text !== '').map((e) => e.text) });
+        await other.store.addNoteEvent(id, event);
+        written.set(event.id, event);
+        log.push(`${tag}${name(other)} note restore ${note.id} ${event.id} (unseen by ${name(d)})`);
+      }
+    }
     const before = new Set(held.filter(isForGood).map((e) => e.id));
     await d.store.deleteNoteForGood(id, note.id);
     const marker = (await events()).find((e) => isForGood(e) && !before.has(e.id))!;
     written.set(marker.id, marker);
-    for (const gone of goneOf(marker)) namedIds.add(gone);
+    for (const gone of goneOf(marker)) {
+      namedIds.add(gone);
+      const event = held.find((e) => e.id === gone);
+      // Deleted on purpose: a loose note the engine kept, or words left of a note already deleted for good.
+      if (event && event.text !== '' && (!written.has(gone) || note.noteDeleted)) keptThenDeleted.add(event.text);
+    }
+    markedNotes.add(marker.note);
     if (!note.missingNote) deletedNotes.add(note.id);
     log.push(`${tag}${name(d)} note for good ${note.id} (${goneOf(marker).length} files) marker ${marker.id}`);
   };
@@ -1177,6 +1212,13 @@ async function run(
     }
     // Nothing else is gone: an event without text goes only as a leftover of a note deleted for good.
     if (!heldNotes.has(eventId) && !deletedNotes.has(e.note)) return fail(`a note event went though its note was not deleted for good: ${eventId} (${e.kind} of ${e.note})`);
+  }
+  // A note restored where the deleting device had not seen it (a restore no marker names, of a note
+  // a marker is about): the words the restoring device held are not lost. Each is in some note file
+  // still (kept as a loose note, or never named), unless a device then deleted that kept note for good.
+  for (const [restoreId, { note, texts }] of restores) {
+    if (namedIds.has(restoreId) || !markedNotes.has(note)) continue;
+    for (const t of texts) if (!eventTexts.has(t) && !keptThenDeleted.has(t)) return fail(`words of a note restored before it was deleted for good are lost: ${t} (restore ${restoreId} of ${note})`);
   }
   // Constraint 6: a text is in a live file, a trash file or a version on a device (no conflict
   // record is left by now), unless a device deleted that item for good.

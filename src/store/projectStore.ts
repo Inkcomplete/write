@@ -70,7 +70,7 @@ import {
   type SceneExt,
 } from '../project/paths';
 import { newId } from '../project/ids';
-import { filesOfNote, foldNotes, isForGood } from '../notes/fold';
+import { wordsSum, filesOfNote, foldNotes, isForGood } from '../notes/fold';
 import { parseNoteFile, serializeNoteFile } from '../notes/noteFile';
 import type { NoteEvent } from '../notes/types';
 import { latestTimeOf, parseShareFile, serializeShareRecord } from '../share/shareRecord';
@@ -1272,7 +1272,9 @@ export class ProjectStore {
       for (const { note, ids } of plans) {
         // A marker is never named: it is what keeps the note deleted.
         const gone = ids.filter((id) => !events.some((e) => e.id === id && isForGood(e)));
-        await this.addNoteEvent(projectId, { id: newId(), kind: 'trash', note, source: 'writer', at, text: '', extra: { forGood: true, gone } });
+        // With each id, a sum of the words its file held here: another device tells other words at that path by it.
+        const sums = gone.map((id) => wordsSum(events.find((e) => e.id === id)?.text ?? ''));
+        await this.addNoteEvent(projectId, { id: newId(), kind: 'trash', note, source: 'writer', at, text: '', extra: { forGood: true, gone, sums } });
         for (const id of gone) {
           const row = await db.files.get([projectId, notePath(id)]);
           if (!row) continue;

@@ -190,7 +190,7 @@ describe('a note deleted for good and a device on the build before it', () => {
       expect(await stored()).toEqual([other, marker.id].sort());
     });
 
-    it(`over ${name}: a restore and a reply written on the older device after the deletion: the note stays deleted, the reply survives as a loose note, the text is untouched`, async () => {
+    it(`over ${name}: a restore and a reply written on the older device after the deletion: the note stays deleted, the reply survives as a loose note, the text is untouched; once on this build that device keeps the restored note’s words as loose notes`, async () => {
       const { A, B, today, old, id, s1, head, other, marker, stored } = await deletedOnA(storage());
       expect(await syncOnce(A, today, id)).toMatchObject({ outcome: 'ok' });
       expect(await before.syncOnce(B, old, id)).toMatchObject({ outcome: 'ok' });
@@ -205,13 +205,19 @@ describe('a note deleted for good and a device on the build before it', () => {
       expect((await shown(A, id)).sort()).toEqual([['Another note.', false], ['Written on the older device.', false]]);
       expect(await noteIds(A, id)).toEqual([other, marker.id, late.id].sort());
       expect((await A.readScene(id, s1.id)).body).toBe('The lighthouse was lit.');
-      // The older device, once on this build, agrees.
-      for (let i = 0; i < 2; i++) for (const store of [B, A]) expect(await syncOnce(store, today, id)).toMatchObject({ outcome: 'ok', conflicts: 0 });
+      // The older device, once on this build: it holds the note's files and a restore the marker did
+      // not name (the writer restored the note there), so it keeps the note's words as loose notes
+      // before the files go (fix round 1, I2). The note itself stays deleted, and both devices agree.
+      for (let i = 0; i < 3; i++) for (const store of [B, A]) expect(await syncOnce(store, today, id)).toMatchObject({ outcome: 'ok', conflicts: 0 });
       for (const store of [A, B]) {
-        expect((await shown(store, id)).sort()).toEqual([['Another note.', false], ['Written on the older device.', false]]);
-        expect(await noteIds(store, id)).toEqual([other, marker.id, late.id].sort());
+        expect((await shown(store, id)).sort()).toEqual([['Another note.', false], ['Check the tide times.', false], ['Thursday, 06:12.', false], ['Written on the older device.', false]]);
+        const ids = await noteIds(store, id);
+        expect(ids).toHaveLength(5);
+        for (const kept of [other, marker.id, late.id]) expect(ids).toContain(kept);
+        for (const gone of [head.id, restore.id]) expect(ids).not.toContain(gone);
+        expect(ids).toEqual(await noteIds(A, id));
       }
-      expect(await stored()).toEqual([other, marker.id, late.id].sort());
+      expect(await stored()).toEqual(await noteIds(A, id));
     });
 
     it(`over ${name}: an older version open in another tab of the deleting device (the same database) finishes the deletion itself and loses nothing`, async () => {
