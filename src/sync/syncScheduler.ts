@@ -436,8 +436,9 @@ async function onePass(s: Session): Promise<void> {
     // A pass that failed after saving a merge carries that merge's clash sentences on the error.
     if ((result && result.pulled + result.pushed + result.conflicts + result.clashes.length > 0) || clashesOf(failure).length) {
       await useProject.getState().refreshBook(projectId);
-      // Word records may have come or gone out with the pass (step 10, F16); never rejects.
-      await useProgress.getState().refresh(projectId);
+      // Word records may have come or gone out with the pass (step 10, F16). Never rejects, and
+      // never waited for: a device-only database for statistics cannot hold back the book's sync.
+      void useProgress.getState().refresh(projectId);
     }
     if (s.stopped) return;
     const wasOffline = useSyncStatus.getState().state === 'offline';

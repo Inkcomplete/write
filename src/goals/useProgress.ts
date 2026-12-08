@@ -73,9 +73,15 @@ export const useProgress = create<ProgressState>()((set, get) => {
     const token = ++readToken;
     try {
       const store = getStore();
-      const [{ files, unreadable }, device] = await Promise.all([store.readStats(projectId), deviceId(store)]);
+      // The records first, from the book's own database; the device id (the Wordict database)
+      // after, so a Wordict database that does not answer never holds back the figures.
+      const { files, unreadable } = await store.readStats(projectId);
       if (token !== readToken || get().projectId !== projectId) return;
-      set({ files, unreadable, device, ownBlocked: unreadable.includes(statsPath(device)), totals: totalsOf(projectId, files) });
+      const known = get().device;
+      set({ files, unreadable, totals: totalsOf(projectId, files), ...(known ? { ownBlocked: unreadable.includes(statsPath(known)) } : {}) });
+      const device = await deviceId(store);
+      if (token !== readToken || get().projectId !== projectId) return;
+      set({ device, ownBlocked: unreadable.includes(statsPath(device)) });
     } catch (e) {
       console.error(e);
     }

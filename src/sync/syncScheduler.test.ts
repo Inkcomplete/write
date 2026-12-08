@@ -1026,6 +1026,28 @@ describe('Wordict: words through sync (step 10, F4, F16)', () => {
   });
 });
 
+describe('a Wordict database that never answers (step 10, T3 review I2)', () => {
+  it('sync goes on pass after pass, and the text reaches the storage', async () => {
+    await link();
+    vi.spyOn(store.wordict, 'transaction').mockReturnValue(new Promise(() => {}) as never);
+    void useProgress.getState().load(pid); // its device id never comes
+    try {
+      await begin();
+      const idle = () => Promise.race([whenSyncIdle().then(() => 'idle'), new Promise((r) => setTimeout(() => r('still in a pass'), 2000))]);
+      for (const body of ['The river dropped. More to push.', 'The river dropped. More to push. And more.']) {
+        const { meta } = await store.readScene(pid, sceneId);
+        await store.writeScene(pid, meta, body);
+        requestSync('now');
+        expect(await idle()).toBe('idle');
+        expect(await remote(scenePath(sceneId))).toContain(body);
+        expect((await store.syncSnapshot(pid)).files.filter((f) => f.dirty).map((f) => f.path)).toEqual([]);
+      }
+    } finally {
+      useProgress.getState().close(pid);
+    }
+  });
+});
+
 describe('a word record that cannot be pushed (step 10, T2 review I1)', () => {
   const DEV = 'k3j4h5g6f7d8';
   for (const scenario of ['the storage refuses it', 'the storage holds a newer format'] as const) {
