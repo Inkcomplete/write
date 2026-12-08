@@ -140,9 +140,11 @@ export function flushCounted(projectId: string, sceneId: string, seq: number): P
   try {
     const taken = waiting.filter((w) => w.projectId === projectId && w.sceneId === sceneId && w.seq <= seq);
     if (!taken.length) return Promise.resolve();
+    // The store first: if it cannot be had, nothing has been taken and the counts wait for the next save.
+    const store = getStore();
     waiting = waiting.filter((w) => !taken.includes(w));
     inFlight.push(...taken);
-    const done = writeCounts(getStore(), projectId, taken).finally(() => flushes.delete(done));
+    const done = writeCounts(store, projectId, taken).finally(() => flushes.delete(done));
     flushes.add(done);
     return done;
   } catch (e) {

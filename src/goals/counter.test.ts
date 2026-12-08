@@ -8,6 +8,7 @@ import { localDay } from './days';
 import { parseStats, statsPath } from './stats';
 import { asClaudesChange } from '../history/claudesChange';
 import { freshStore } from '../app/testing';
+import * as appStore from '../app/store';
 import type { ProjectStore } from '../store/projectStore';
 
 let store: ProjectStore;
@@ -138,6 +139,21 @@ describe('flushCounted', () => {
     await expect(flushCounted(pid, 's1', 1)).resolves.toBeUndefined();
     expect(error).toHaveBeenCalledTimes(2);
     expect(waitingCounts(pid)).toEqual([{ day: DAY, added: 2, removed: 0 }]);
+  });
+
+  it('when the store cannot be had at all, the counts wait for the next save and are written once (T3 review M7)', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    countedEdit(pid, 's1', 0, 4, 1, at);
+    vi.spyOn(appStore, 'getStore').mockImplementationOnce(() => {
+      throw new Error('no database here');
+    });
+    await expect(flushCounted(pid, 's1', 1)).resolves.toBeUndefined();
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(waitingCounts(pid)).toEqual([{ day: DAY, added: 4, removed: 0 }]);
+    countedEdit(pid, 's1', 4, 5, 2, at);
+    await flushCounted(pid, 's1', 2);
+    expect(await record()).toEqual({ [DAY]: { added: 5, removed: 0 } });
+    expect(waitingCounts(pid)).toEqual([]);
   });
 
   it('an unreadable record: nothing is written, the counts are dropped, and the listeners are told', async () => {
