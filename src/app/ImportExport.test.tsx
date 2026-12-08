@@ -230,6 +230,44 @@ describe('book view export', () => {
     expect(revoked).toEqual(['blob:test/0']);
   });
 
+  it('a book that has shared something: the zip holds the list with the links, and the screen says so (preflight F13)', async () => {
+    await addScene(store, pid, null, 'One', 'Hello there.');
+    const at = '2026-12-01T10:00:00.000Z';
+    await store.saveShare(pid, {
+      id: 'share0000001',
+      what: { kind: 'book' },
+      title: 'The Salt Road',
+      where: 'gdocs',
+      access: 'view',
+      link: 'https://docs.google.com/document/d/doc1/edit',
+      remoteId: 'doc1',
+      permissionId: 'anyoneWithLink',
+      fileName: 'The Salt Road.docx',
+      options: { sceneTitles: false, notes: false, paper: 'a4', cover: false },
+      sharedAt: at,
+      updatedAt: at,
+      linkCreatedAt: at,
+      accessChangedAt: at,
+      stoppedAt: null,
+      copyDeletedAt: null,
+      removedAt: null,
+    });
+    openApp(bookHref(pid));
+    await exportZipFromMenu();
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    expect(Object.keys(unzipSync(new Uint8Array(await downloads[0].blob.arrayBuffer())))).toContain('shares/share0000001.md');
+    const said = await screen.findByText('The backup also holds the list of what you have shared from this book, with the links.');
+    expect(said).toHaveAttribute('role', 'status');
+  });
+
+  it('a book that has shared nothing: no word about shared copies', async () => {
+    await addScene(store, pid, null, 'One', 'Hello there.');
+    openApp(bookHref(pid));
+    await exportZipFromMenu();
+    await waitFor(() => expect(downloads).toHaveLength(1));
+    expect(screen.queryByText(/what you have shared/)).toBeNull();
+  });
+
   it('with the picture database out of reach, the zip carries the text and says the pictures are not in it (final review I5)', async () => {
     const id = await addScene(store, pid, null, 'One', 'Hello there.');
     await store.addPicture(pid, { bytes: Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 1]), ext: 'jpg', width: 4, height: 4 }, 'A heron');
