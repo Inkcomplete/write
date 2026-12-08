@@ -9,6 +9,7 @@ import { forgetThumbnails } from './pictureThumbs';
 import { picturesChanged } from './pictureSource';
 import { BookPicturesFullError, type ProjectStore } from '../store/projectStore';
 import { useSyncStatus } from '../sync/syncScheduler';
+import { useProject } from './useProject';
 
 const intake = vi.hoisted(() => vi.fn());
 vi.mock('../project/imageIntake', async (importOriginal) => ({ ...(await importOriginal<typeof import('../project/imageIntake')>()), intake }));
@@ -104,6 +105,7 @@ describe('the cover picker', () => {
     await waitFor(() => expect(setCover).toHaveBeenCalledWith(pid, p.id));
     await waitFor(() => expect(requestSync).toHaveBeenCalledWith('edit'));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(useProject.getState().manifest?.cover).toBe(p.id));
     const changed = await binder().findByRole('button', { name: 'Cover of The Salt Road. Change the cover' });
     await waitFor(() => expect(changed).toHaveFocus());
   });
@@ -173,6 +175,8 @@ describe('the Pictures page', () => {
     await waitFor(() => expect(requestSync).toHaveBeenCalledWith('edit'));
     expect(await page().findByText('Cover')).toBeVisible();
     expect(await binder().findByRole('button', { name: 'Cover of The Salt Road. Change the cover' })).toBeVisible();
+    // The loaded book follows, so the export dialogs see the cover without a reload (step 9 T6).
+    await waitFor(() => expect(useProject.getState().manifest?.cover).toBe(p.id));
   });
 
   it('Edit description changes the list only, never a scene’s line (F18), and asks for a pass', async () => {

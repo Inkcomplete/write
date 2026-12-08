@@ -110,6 +110,8 @@ export function CoverPicker({ projectId, title, onDone }: { projectId: string; t
       try {
         await work();
         picturesEdited();
+        // The loaded book follows, so the export dialogs see the new cover (step 9 T6).
+        await useProject.getState().refreshBook(projectId);
         if (stillOpen.current) onDone();
       } catch (e) {
         if (!stillOpen.current) return;
@@ -117,7 +119,7 @@ export function CoverPicker({ projectId, title, onDone }: { projectId: string; t
         setProblem(e instanceof PictureError || e instanceof BookPicturesFullError ? e.message : NOT_CHANGED);
       }
     },
-    [onDone],
+    [onDone, projectId],
   );
 
   const fromFile = (f: File) =>
