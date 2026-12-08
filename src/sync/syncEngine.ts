@@ -627,7 +627,12 @@ class Pass {
       if (await this.store.applyPull(this.projectId, path, got.text, got.revision, null)) this.pulled(path);
       return;
     }
-    if (!remote) return this.push(path, local, null);
+    // The storage has none. A copy here that cannot be read stays here: other devices would only
+    // pull a file that is no record to them either (T1 review M4).
+    const putBack = async (): Promise<void> => {
+      if (parseShareFile(path, local.text) !== null) await this.push(path, local, null);
+    };
+    if (!remote) return putBack();
     if (remote.revision === local.remoteRev) {
       if (local.dirty) await this.push(path, local, local.remoteRev);
       else this.settled(path, remote.revision);
@@ -635,7 +640,7 @@ class Pass {
     }
     if (this.pushOnly) return;
     const got = await this.read(path);
-    if (!got) return this.push(path, local, null);
+    if (!got) return putBack();
     if (got.revision === local.remoteRev) {
       // The listing was late: the file is still the one this device last saw.
       if (local.dirty) await this.push(path, local, local.remoteRev);

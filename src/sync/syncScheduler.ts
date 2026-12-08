@@ -6,7 +6,7 @@ import { bibleJournalEntry, journalDrop, journalEntry, journalHas, type DraftKin
 import { useProject } from '../app/useProject';
 import { parseSceneFile } from '../project/sceneFile';
 import { parseBibleFile } from '../project/bibleFile';
-import { isStatsPath, parsePath } from '../project/paths';
+import { isSharePath, isStatsPath, parsePath } from '../project/paths';
 import { AuthRequiredError, OfflineError, type StorageProvider } from '../storage/types';
 import { DriveError } from '../storage/gdriveProvider';
 import { GraphError } from '../storage/onedriveProvider';
@@ -552,11 +552,13 @@ function sameFailures(a: readonly PictureFailure[], b: readonly PictureFailure[]
  * What waits to reach the storage: text files changed or deleted here, and pictures alike. A word
  * record (step 10) is never counted: it is not the writer's text, and one the storage cannot take
  * must neither keep the book "saving" nor ask for a pass every few seconds (T2 review I1); it goes
- * with the next ordinary pass (an edit, the window's focus, the two-minute pull).
+ * with the next ordinary pass (an edit, the window's focus, the two-minute pull). A share record
+ * (step 11) is left out in the same way and for the same reason (T1 review I1).
  */
 async function countWaiting(store: ProjectStore, projectId: string): Promise<{ waiting: number; text: number }> {
   const snap = await store.syncSnapshot(projectId);
-  const text = snap.files.filter((f) => f.dirty && !isStatsPath(f.path)).length + snap.tombstones.filter((t) => !isStatsPath(t.path)).length;
+  const record = (path: string): boolean => isStatsPath(path) || isSharePath(path);
+  const text = snap.files.filter((f) => f.dirty && !record(f.path)).length + snap.tombstones.filter((t) => !record(t.path)).length;
   let pictures = 0;
   try {
     const p = await store.pictureSyncSnapshot(projectId);

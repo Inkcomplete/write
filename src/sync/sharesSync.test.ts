@@ -242,6 +242,30 @@ describe('two devices change one share record: merged by rule, never a conflict'
     }
   });
 
+  it('review I2: two devices that hold a later build’s keys in different orders settle, and write nothing back and forth', async () => {
+    const all = await shared();
+    const { A, B, id, sync, remoteFiles } = all;
+    const base = (await row(A, id, P1))!.text;
+    const ordered = (keys: string) => base.replace('---\nShared', `${keys}---\nShared`);
+    // Each device first read the record from a different later build.
+    await A.store.writeRawFile(id, P1, ordered('password: x\nexpiresAt: y\n'));
+    await B.store.writeRawFile(id, P1, ordered('expiresAt: y\npassword: x\n'));
+    await settle(all);
+    const rev = remoteFiles().get(P1)!.revision;
+    for (let round = 0; round < 3; round++) {
+      for (const d of [A, B]) expect(await sync(d)).toMatchObject({ outcome: 'ok', pushed: 0, pulled: 0 });
+    }
+    expect(remoteFiles().get(P1)!.revision).toBe(rev);
+    for (const d of [A, B]) expect((await d.store.listShares(id))[0]!.extra).toEqual({ expiresAt: 'y', password: 'x' });
+  });
+
+  it('review M4: a copy here that cannot be read is not pushed to a storage that has none', async () => {
+    const { A, id, sync, remoteFiles } = await twoDevices();
+    await A.store.writeRawFile(id, P1, 'Somebody typed over this file.');
+    for (let i = 0; i < 2; i++) expect(await sync(A)).toMatchObject({ outcome: 'ok', pushed: 0, conflicts: 0 });
+    expect(remoteFiles().has(P1)).toBe(false);
+  });
+
   it('the record is saved again while its merge is under way: nothing is lost, the next pass finishes', async () => {
     const all = await shared();
     const { A, B, id, sync } = all;
