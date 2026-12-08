@@ -8,7 +8,7 @@ import { Editor as TiptapEditor, Extension, type Editor } from '@tiptap/core';
 import Document from '@tiptap/extension-document';
 import Paragraph from '@tiptap/extension-paragraph';
 import Text from '@tiptap/extension-text';
-import { TextSelection } from '@tiptap/pm/state';
+import { AllSelection, TextSelection } from '@tiptap/pm/state';
 import { undoDepth } from '@tiptap/pm/history';
 import SceneEditor from './SceneEditor';
 import ScriptEditor from './ScriptEditor';
@@ -138,6 +138,22 @@ describe.each(kinds)('$name with the focus extension', ({ mount, body, text }) =
     });
     expect(centred()).toHaveLength(0);
     key(editor, box, 'ArrowRight', () => editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 12))));
+    expect(centred()).not.toHaveLength(0);
+  });
+
+  it('does not jump to the end when everything is selected with the keyboard (Ctrl+A), nor while a selection is stretched', async () => {
+    const { editor, box } = await setup();
+    focusOn();
+    act(() => {
+      editor.commands.setTextSelection(3);
+    });
+    scrollBy.mockClear();
+    key(editor, box, 'a', () => editor.view.dispatch(editor.state.tr.setSelection(new AllSelection(editor.state.doc))));
+    expect(centred()).toHaveLength(0);
+    key(editor, box, 'ArrowRight', () => editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 2, 9))));
+    expect(centred()).toHaveLength(0);
+    // Typing over the selection changes the text: the line typed goes to the middle as ever.
+    key(editor, box, 'x', () => editor.view.dispatch(editor.state.tr.insertText('x')));
     expect(centred()).not.toHaveLength(0);
   });
 
@@ -288,6 +304,18 @@ describe('--focus-faded', () => {
 
   it('the two dark blocks agree', () => {
     expect(token(dark, 'focus-faded')).toBe(token(chosenDark, 'focus-faded'));
+  });
+
+  it('the focus bar’s own button colours leave the sign-in warning its warning colours (final review Minor 4)', () => {
+    const rule = css.split('\n').find((l) => l.startsWith('.focus-bar button.topbar-status-action'));
+    expect(rule).toBeDefined();
+    expect(rule).toMatch(/^\.focus-bar button\.topbar-status-action:not\(\.warn\) \{/);
+  });
+
+  it('a chosen excuse is shown by more than its colour (final review Minor 11)', () => {
+    const rule = css.split('\n').find((l) => l.startsWith(".promise-choices button[aria-pressed='true']"));
+    expect(rule).toMatch(/font-weight: 600/);
+    expect(rule).toMatch(/box-shadow: inset/);
   });
 
   it('fading has a transition only when motion is welcome', () => {

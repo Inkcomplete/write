@@ -83,6 +83,13 @@ export const isFocusChord = (e: KeyboardEvent): boolean =>
   e.code === 'KeyF' && e.altKey && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.getModifierState?.('AltGraph');
 
 /**
+ * The notes' chords in the text (Ctrl+Alt+M: a note here; Ctrl+Alt+N: go to the note), matched as
+ * the editor matches them. In focus mode the margin they open is hidden, so they leave it first.
+ */
+export const isNoteChord = (e: KeyboardEvent): boolean =>
+  (e.code === 'KeyM' || e.code === 'KeyN') && e.altKey && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.getModifierState?.('AltGraph');
+
+/**
  * Escapes the editor let through. ProseMirror marks every Escape pressed in the text as handled
  * (`preventDefault`), so the page cannot tell from the event alone whether something in the editor
  * (a suggested continuation) took it. The focus extension, asked last, marks those nobody took.

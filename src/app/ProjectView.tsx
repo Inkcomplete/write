@@ -30,7 +30,7 @@ import { useProgressFor } from '../goals/useProgress';
 import { usePromiseFor } from '../goals/usePromise';
 import { usePlaceTimeFor, type Place } from '../goals/placeTime';
 import { usePrefs } from '../goals/prefs';
-import { escapeIsFree, isFocusChord, useFocus } from '../focus/useFocus';
+import { escapeIsFree, isFocusChord, isNoteChord, useFocus } from '../focus/useFocus';
 import BibleEditor from './BibleEditor';
 import { LookButton, usePageColumn } from './LookSettings';
 import ConfirmDialog from './ConfirmDialog';
@@ -339,8 +339,18 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
       if (on) focusActions.current.leaveFocus();
       else focusActions.current.enterFocus();
     };
+    // A note's chord in the text while in focus mode: the margin it opens in is hidden there, so
+    // focus mode is left first (before the editor acts on the key) and the note is seen.
+    const onNoteChord = (e: KeyboardEvent) => {
+      if (!useFocus.getState().on || !isNoteChord(e) || document.querySelector('[aria-modal="true"], dialog[open]')) return;
+      if ((e.target as Element | null)?.closest?.('.manuscript')) void useFocus.getState().leave();
+    };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    document.addEventListener('keydown', onNoteChord, true);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onNoteChord, true);
+    };
   }, []);
   // Leaving the open scene or note page (another one, another screen or view) leaves focus mode; a
   // change of the query alone (`?note=`, a post-it) does not. So does closing the book.

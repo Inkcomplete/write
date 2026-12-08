@@ -125,6 +125,9 @@ export const FocusExtension = Extension.create({
             update(v, prev) {
               if (v.state.doc === prev.doc && v.state.selection.eq(prev.selection)) return;
               if (!choices().typewriter || input !== 'key' || composing || v.composing) return;
+              // A selection made or stretched with the keyboard (Ctrl+A, Shift+arrows) is not typing:
+              // its far end is not brought to the middle, so selecting everything does not jump to the end.
+              if (v.state.doc === prev.doc && !v.state.selection.empty) return;
               centreCaret(v);
             },
             destroy() {

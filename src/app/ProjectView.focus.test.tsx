@@ -269,6 +269,31 @@ describe('focus mode in a screenplay', () => {
   });
 });
 
+describe('the notes’ shortcuts in focus mode (final review Minor 6)', () => {
+  it('Ctrl+Alt+M leaves focus mode, so the box for the new note is seen and not opened in a hidden margin', async () => {
+    const user = userEvent.setup();
+    const { box } = await openScene();
+    await user.click(focusButton());
+    expect(useFocus.getState().on).toBe(true);
+    act(() => void fireEvent.keyDown(box, { key: 'm', code: 'KeyM', ctrlKey: true, altKey: true }));
+    expect(useFocus.getState().on).toBe(false);
+    const note = await screen.findByRole('textbox', { name: 'Note on the whole scene' });
+    expect(note).toBeVisible();
+    expect(note.closest('[hidden]')).toBeNull();
+  });
+
+  it('with AltGr (which types a letter) nothing happens, and focus mode stays', async () => {
+    const user = userEvent.setup();
+    const { box } = await openScene();
+    await user.click(focusButton());
+    const altGr = new KeyboardEvent('keydown', { key: 'µ', code: 'KeyM', ctrlKey: true, altKey: true, bubbles: true, cancelable: true });
+    Object.defineProperty(altGr, 'getModifierState', { value: (k: string) => k === 'AltGraph' });
+    act(() => void box.dispatchEvent(altGr));
+    expect(useFocus.getState().on).toBe(true);
+    expect(screen.queryByRole('textbox', { name: 'Note on the whole scene' })).toBeNull();
+  });
+});
+
 const chipIn = (where: HTMLElement) => where.querySelector<HTMLButtonElement>('.promise-chip-button');
 
 describe('the promise in the scene’s line and in the focus bar (T7)', () => {
