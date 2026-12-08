@@ -83,8 +83,10 @@ export function createShareHttp(getToken: (interactive: boolean) => Promise<stri
       return false;
     }
     if (url.protocol !== 'https:' || url.username !== '' || url.password !== '' || url.port !== '') return false;
+    // An address the service named for an upload carries its own grant, perhaps in its query; it is never sent the sign-in.
+    if (request.anonymous === true) return true;
     if (/[?&](access_token|oauth_token|key)=/i.test(url.search)) return false;
-    return request.anonymous === true || options.hosts.includes(url.hostname);
+    return options.hosts.includes(url.hostname);
   }
 
   async function once(request: ShareRequest, token: string | null): Promise<Response> {

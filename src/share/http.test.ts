@@ -214,6 +214,16 @@ describe('createShareHttp', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it('an upload address the service named may carry its own grant in the query: sent, without the sign-in', async () => {
+    const s = setup([answer(200)]);
+    await s.http.send({ method: 'PUT', url: 'https://upload.example.com/session/1?key=abc&access_token=its-own', anonymous: true, body: new Uint8Array([1]) });
+    expect(s.calls).toHaveLength(1);
+    expect(Object.keys(s.calls[0]!.headers).map((h) => h.toLowerCase())).not.toContain('authorization');
+    expect(s.tokens).toEqual([]);
+    // With the sign-in, such an address is still refused.
+    await expect(s.http.send({ method: 'GET', url: 'https://www.googleapis.com/x?key=abc' })).rejects.toThrow('Not a request sharing may make');
+  });
+
   it('never sends a request whose address holds the token', async () => {
     const s = setup([]);
     await expect(s.http.send({ method: 'GET', url: `https://www.googleapis.com/drive/v3/files?access_token=${TOKEN}` })).rejects.toThrow('Not a request sharing may make');
