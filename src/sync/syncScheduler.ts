@@ -412,15 +412,22 @@ async function onePass(s: Session): Promise<void> {
   };
   watched.applyRemoteDelete = async (pid, path, expectedLocalRev) => {
     const file = fileOf(path);
-    if (!file || !(await guarded(file))) return store.applyRemoteDelete(pid, path, expectedLocalRev);
+    // A twin beside the scene's own file (F22) is never the editor's: it goes straight to the store.
+    if (!file || !(file.kind === 'bible' || (await store.isSceneFile(projectId, path)))) return store.applyRemoteDelete(pid, path, expectedLocalRev);
     const { kind, id } = file;
+    const key = `${projectId}/${id}`;
     // Trashed on another device while typed in here: keep it; the edit is pushed back next pass.
     if (busy(id)) return false;
-    removed.add(`${projectId}/${id}`); // before the delete: a keystroke during it is kept (autosave)
+    // Before the delete, and whether or not the scene is open now: the writer may open it while it
+    // is being removed, and a keystroke during the delete is then kept (autosave).
+    removed.add(key);
     const gone = await store.applyRemoteDelete(pid, path, expectedLocalRev);
-    if (!gone) removed.delete(`${projectId}/${id}`);
-    else if (kind === 'bible') useProject.getState().closeBibleEntry(projectId, id);
-    else useProject.getState().closeScene(projectId, id);
+    if (!gone) removed.delete(key);
+    // Asked after the delete: open before it or opened during it, the editor must not stay on a file that is gone.
+    else if (id === openFileOf(projectId, kind)) {
+      if (kind === 'bible') useProject.getState().closeBibleEntry(projectId, id);
+      else useProject.getState().closeScene(projectId, id);
+    } else if (!busy(id)) removed.delete(key); // nobody has it: nothing can be typed into it any more
     return gone;
   };
 
