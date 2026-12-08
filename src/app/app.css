@@ -1316,6 +1316,19 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
 .export-paper input { flex: none; width: 18px; height: 18px; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); }
 .export-dialog .field-help:empty { display: none; }
 
+/* The Share dialog (step 11): built on the export dialog's look. */
+.share-how { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.share-how > legend { padding: 0; margin-bottom: 2px; font-size: var(--text-xs); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.share-choice > label { display: flex; align-items: center; gap: 10px; min-height: 36px; font-weight: 500; cursor: pointer; }
+.share-choice > label input { flex: none; width: 18px; height: 18px; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); }
+.share-choice > label:has(input:disabled) { cursor: default; color: var(--muted); }
+.share-choice > .field-help, .share-choice > .share-access { margin: 0 0 4px 28px; }
+.share-warning { margin: 0; padding: 10px 12px; border: 1px solid var(--warn-fg); border-radius: var(--radius); background: var(--warn-bg); color: var(--warn-fg); font-weight: 500; }
+.dialog p.share-warning { color: var(--warn-fg); }
+.share-dialog .dialog-actions .button-link.btn-primary { background: var(--primary-fill); border-color: var(--primary-fill); color: var(--on-primary); }
+.share-dialog .dialog-actions .button-link.btn-primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); color: var(--on-primary); }
+.share-dialog .dialog-actions .button-link { white-space: normal; text-align: center; }
+
 /* ---------- Post-it notes ---------- */
 /*
  * A note looks like a post-it (plan D16): square corners, a folded bottom-right corner, a soft shadow,
