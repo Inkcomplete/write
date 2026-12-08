@@ -61,7 +61,7 @@ function timeOf(v: unknown): string | null {
  * a host this place can have made; otherwise null. Google: docs.google.com, drive.google.com.
  * OneDrive: 1drv.ms, onedrive.live.com, or a host under sharepoint.com.
  */
-function linkOf(where: ShareWhere, v: unknown): string | null {
+export function linkOf(where: ShareWhere, v: unknown): string | null {
   if (typeof v !== 'string' || v === '' || v.length > 2000) return null;
   let url: URL;
   try {

@@ -32,7 +32,8 @@ import { detailsOf } from '../project/details';
 import { newId } from '../project/ids';
 import { requestSync } from '../sync/syncScheduler';
 import { canShare, emailFallbackLink, sendWithShareMenu } from '../share/emailShare';
-import { LINK_TARGETS, linkChoiceText, type LinkAccess, type LinkTarget, type LinkWhere } from '../share/targets';
+import { linkChoiceText, type LinkAccess, type LinkTarget, type LinkWhere } from '../share/targets';
+import { LINK_TARGETS } from './shareTargets';
 import { timeAfter } from '../share/shareRecord';
 import type { ShareRecord } from '../share/types';
 

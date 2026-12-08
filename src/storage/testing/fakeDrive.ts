@@ -429,6 +429,8 @@ export interface FakeDrive {
   permissionsOf(id: string): FakePermission[];
   /** A Google Doc's Word bytes as last uploaded (a copy). */
   importedBytesOf(id: string): Uint8Array;
+  /** Test setup: `count` people the owner shared the file with by name; permissions.list gives 100 a page, the "anyone" one last. */
+  addReaders(id: string, count: number): void;
   /** Test reading: whether the file is in the app-data folder. */
   inAppData(file: FakeDriveFile): boolean;
   /** Ends the search lag: every file becomes visible to files.list. */
@@ -465,6 +467,7 @@ export function fakeDrive(): FakeDrive {
   let networkFailures = 0;
   const hooks: Array<{ method: string; urlPart: string; hook: () => void }> = [];
   const permissions = new Map<string, FakePermission[]>();
+  const readers = new Map<string, number>();
   interface UploadSession {
     type: string;
     length: number;
@@ -700,13 +703,18 @@ export function fakeDrive(): FakeDrive {
     };
     const pick = (p: Record<string, unknown>, chosen: Set<string>) => Object.fromEntries(Object.entries(p).filter(([k]) => chosen.has(k)));
     if (permissionId === null && method === 'GET') {
-      allowParams(url, ['fields']);
+      allowParams(url, ['fields', 'pageToken']);
       const match = /^(?:nextPageToken,)?permissions\(([^()]*)\)$/.exec(url.searchParams.get('fields') ?? '');
       if (!match) bad('This fake requires fields=permissions(...) for permissions.list');
       const chosen = new Set(match[1]!.split(',').map((f) => f.trim()));
       for (const f of chosen) if (!['id', 'type', 'role', 'allowFileDiscovery'].includes(f)) bad(`Invalid field selection ${f}`);
-      const all: Array<Record<string, unknown>> = [{ id: OWNER_PERMISSION_ID, type: 'user', role: 'owner' }, ...held.map((p) => ({ ...p }))];
-      return json({ permissions: all.map((p) => pick(p, chosen)) });
+      const people = Array.from({ length: readers.get(file.id) ?? 0 }, (_, i) => ({ id: `fake-reader-${i + 1}`, type: 'user', role: 'reader' }));
+      const all: Array<Record<string, unknown>> = [{ id: OWNER_PERMISSION_ID, type: 'user', role: 'owner' }, ...people, ...held.map((p) => ({ ...p }))];
+      const token = url.searchParams.get('pageToken');
+      const offset = token === null ? 0 : Number(/^fake-permissions-page-(\d+)$/.exec(token)?.[1] ?? NaN);
+      if (!Number.isInteger(offset)) bad('Invalid pageToken');
+      const end = offset + PAGE_LIMIT;
+      return json({ permissions: all.slice(offset, end).map((p) => pick(p, chosen)), ...(end < all.length ? { nextPageToken: `fake-permissions-page-${end}` } : {}) });
     }
     if (permissionId === null && method === 'POST') {
       allowParams(url, ['fields']);
@@ -1047,6 +1055,9 @@ export function fakeDrive(): FakeDrive {
     refuseImport: false,
     permissionsOf(id) {
       return (permissions.get(id) ?? []).map((p) => ({ ...p }));
+    },
+    addReaders(id, count) {
+      readers.set(getFile(id).id, count);
     },
     importedBytesOf(id) {
       const from = getFile(id).importedFrom;

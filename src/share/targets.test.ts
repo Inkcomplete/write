@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { LINK_TARGETS, ShareError, linkChoiceText } from './targets';
+import { ShareError, linkChoiceText } from './targets';
 
 describe('link targets (step 11 T4; preflight B, F35)', () => {
-  it('none yet: the dialog offers email only until Google Docs and OneDrive are added', () => {
-    expect(LINK_TARGETS).toEqual([]);
-  });
 
   it('ShareError carries its code and a message that is its own, and is an Error', () => {
     const e = new ShareError('too-large', 'Too large.');
@@ -12,6 +9,8 @@ describe('link targets (step 11 T4; preflight B, F35)', () => {
     expect(e.code).toBe('too-large');
     expect(e.message).toBe('Too large.');
     expect(e.name).toBe('ShareError');
+    expect(e.left).toBeUndefined();
+    expect(e.stopped).toBeUndefined();
   });
 
   it('the plan’s words for each link choice', () => {

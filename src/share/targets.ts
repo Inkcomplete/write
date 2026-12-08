@@ -1,8 +1,9 @@
 // The places a shared copy can be put behind a link (step 11, plan Task 10's LinkTarget as changed
-// by preflight F1, F18, F20, F35). The Share dialog offers a link choice only for a target in
-// LINK_TARGETS, so while the list is empty it offers email alone; Google Docs (T5) and OneDrive (T6)
-// each add theirs. A target in the list that is not set up on this copy (no client id) is shown,
-// disabled, with its `notSetUp` sentence.
+// by preflight F1, F18, F20, F35): what a target is, and the words for its choice. The targets
+// this build offers are listed in src/app/shareTargets.ts (they need the app's sign-in, which
+// src/share/ does not import); the Share dialog offers a link choice only for a target in that
+// list. One that is not set up on this copy (no client id) is shown, disabled, with its
+// `notSetUp` sentence.
 //
 // This module makes no request and reads no store: a target does its own requests, only from the
 // writer's click on that action (F15, F24).
@@ -14,7 +15,28 @@ export type LinkAccess = 'view' | 'comment';
 /** Why a target could not do what it was asked (F18, F35). The message is for the screen: it never holds a token, a link or a response body. */
 export type ShareErrorCode = 'signin' | 'offline' | 'not-allowed' | 'gone' | 'full' | 'too-large' | 'refused';
 
+/**
+ * A copy that was uploaded before a failure. `linkState: 'none'`: it has no link, it is private.
+ * `'unknown'`: the request for the link was sent and its answer never came, so the copy may be
+ * open to anyone who has `link`: the caller records it as shared (so that it is listed and can be
+ * stopped) and tells the writer.
+ */
+export interface LeftCopy {
+  remoteId: string;
+  link: string | null;
+  linkState: 'none' | 'unknown';
+}
+
 export class ShareError extends Error {
+  /** Set by `create`, and by `update` when it had to make a new copy: the copy that was uploaded before the failure. */
+  left?: LeftCopy;
+  /**
+   * Set by `update` only: before the failure the old copy's link was removed (and the old copy
+   * moved to the trash when `copyDeleted`). The record's link no longer works: the caller stamps
+   * it as stopped (unless `left.linkState` is 'unknown', where the new copy is recorded as shared).
+   */
+  stopped?: { copyDeleted: boolean };
+
   constructor(
     readonly code: ShareErrorCode,
     message: string,
@@ -33,21 +55,48 @@ export interface LinkTarget {
   where: LinkWhere;
   /** False when this copy of Inkcomplete has no client id for it: the choice is shown disabled. */
   isConfigured(): boolean;
+  /**
+   * Loads what a later sign-in needs, so that its window can open inside the writer's click
+   * (F16). Called when the writer chooses this target; it asks the writer nothing.
+   */
+  preload?(): void;
+  /**
+   * Signs in if this tab is not signed in. Call it first thing inside the writer's click, before
+   * any awaited work (the browser only lets a sign-in window open from a click), and wait for it
+   * before `create`, `update`, `setAccess`, `stop` or `deleteCopy`. Rejects with ShareError('signin').
+   */
+  signIn?(): Promise<void>;
+  /**
+   * Uploads the copy (`step('upload')`), then makes the link (`step('link')`). `cancelled` is
+   * asked before the upload and before the link: when it says yes no link is made, a copy already
+   * uploaded is moved to the trash, and `create` rejects. A failure after the upload carries
+   * `ShareError.left`.
+   */
   create(
-    input: { shareId: string; bookId: string; name: string; docx: Uint8Array; access: LinkAccess },
+    input: { shareId: string; bookId: string; name: string; docx: Uint8Array; access: LinkAccess; cancelled?: () => boolean },
     step: (s: 'upload' | 'link') => void,
   ): Promise<MadeCopy>;
+  /**
+   * Replaces the copy's content. `linkChanged`: the service would not replace it in place, so
+   * there is a new copy behind a new link, and the old link was removed first (D16). A failure
+   * on that path may carry `ShareError.stopped` and `ShareError.left`.
+   */
   update(r: ShareRecord, docx: Uint8Array): Promise<{ remoteId: string; permissionId: string | null; link: string | null; linkChanged: boolean }>;
   /** Google Docs only: OneDrive links are view only. */
   setAccess?(r: ShareRecord, access: LinkAccess): Promise<void>;
-  /** Removes the "anyone with the link" permission; one already gone counts as done. */
+  /**
+   * Removes the "anyone with the link" permission and resolves only when the service has answered
+   * that the copy has none (one already gone counts as done). A copy the signed-in account cannot
+   * see is ShareError('gone'), never "stopped": it may be in another account, still shared.
+   */
   stop(r: ShareRecord): Promise<void>;
-  /** To the Drive trash or the OneDrive recycle bin, only after `stop` (F20); a copy already gone counts as done. */
+  /**
+   * To the Drive trash or the OneDrive recycle bin, only after `stop` (F20): a copy whose link
+   * still works is refused. One already in the trash counts as done; one the signed-in account
+   * cannot see is ShareError('gone').
+   */
   deleteCopy(r: ShareRecord): Promise<void>;
 }
-
-/** The link targets this build offers, in the order the dialog lists them. None yet (T5 and T6 add theirs). */
-export const LINK_TARGETS: readonly LinkTarget[] = [];
 
 /** The plan's words for each link choice in the Share dialog. */
 export const linkChoiceText: Record<LinkWhere, { label: string; notSetUp: string }> = {

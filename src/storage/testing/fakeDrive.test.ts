@@ -200,6 +200,22 @@ describe('permissions', () => {
     expect((await permission(s, 'no-such-file', { type: 'anyone', role: 'reader', allowFileDiscovery: false })).status).toBe(404);
   });
 
+  it('lists 100 a page: people the owner added by name first, the link’s permission last', async () => {
+    const s = setup();
+    const id = await makeDoc(s);
+    await permission(s, id, { type: 'anyone', role: 'reader', allowFileDiscovery: false });
+    s.drive.addReaders(id, 120);
+    const url = `${API}/files/${id}/permissions?fields=nextPageToken,permissions(id,type,role)`;
+    const first = (await (await s.call('GET', url)).json()) as { permissions: Array<{ type: string }>; nextPageToken?: string };
+    expect(first.permissions).toHaveLength(100);
+    expect(first.permissions.some((p) => p.type === 'anyone')).toBe(false);
+    const second = (await (await s.call('GET', `${url}&pageToken=${first.nextPageToken}`)).json()) as { permissions: Array<{ type: string }>; nextPageToken?: string };
+    expect(second.permissions).toHaveLength(22);
+    expect(second.permissions.at(-1)).toEqual({ id: 'anyoneWithLink', type: 'anyone', role: 'reader' });
+    expect(second.nextPageToken).toBeUndefined();
+    expect((await s.call('GET', `${url}&pageToken=nonsense`)).status).toBe(400);
+  });
+
   it('blockAnyoneLinks: 403 publishOutNotPermitted, nothing made', async () => {
     const s = setup();
     const id = await makeDoc(s);
