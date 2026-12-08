@@ -238,6 +238,27 @@ export function printCss(opts: PrintCssOptions): string {
   );
 }
 
+/**
+ * The faces the printed document needs, as `FontFaceSet.load` takes them (T4 review I1): regular,
+ * italic, bold and bold italic of the face for `text` (the printed text, printedText), and the
+ * margin boxes' italic, two points smaller, for the running heads and the page numbers. Margin
+ * boxes are laid out only when printing, so their file is never fetched by the preview: the print
+ * view loads every one of these on the frame's document before it prints. Each text holds the
+ * digits, which every face's Latin file has, so a face that is there is always found.
+ */
+export function printFontLoads(opts: Pick<PrintCssOptions, 'typeface' | 'sizePt' | 'title' | 'author'>, text: string): { font: string; text: string }[] {
+  const family = `"${PRINT_FACES[opts.typeface].family}"`;
+  const author = opts.author?.trim() ? opts.author : opts.title;
+  const body = `${text}\n0123456789`;
+  return [
+    { font: `normal 400 ${opts.sizePt}pt ${family}`, text: body },
+    { font: `italic 400 ${opts.sizePt}pt ${family}`, text: body },
+    { font: `normal 700 ${opts.sizePt}pt ${family}`, text: body },
+    { font: `italic 700 ${opts.sizePt}pt ${family}`, text: body },
+    { font: `italic 400 ${opts.sizePt - 2}pt ${family}`, text: `${opts.title}\n${author}\n0123456789` },
+  ];
+}
+
 /** A picture of the book for print: its `blob:` URL and its size in pixels. */
 export interface PrintPicture {
   href: string;

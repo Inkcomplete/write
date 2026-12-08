@@ -17,6 +17,7 @@ import {
   printDocument,
   printDocumentPieces,
   printedText,
+  printFontLoads,
   type PrintCssOptions,
   type PrintDocumentOptions,
 } from './print';
@@ -483,5 +484,32 @@ describe('printedText', () => {
       { char: 'Ω', count: 1 },
       { char: 'Ζ', count: 2 },
     ]);
+  });
+});
+
+describe('printFontLoads (T4 review I1)', () => {
+  it('names every face the document needs, the margin boxes’ italic with the heads and the digits among them', () => {
+    const loads = printFontLoads({ typeface: 'eb-garamond', sizePt: 11, title: 'Plain Book', author: 'Łucja Nowak' }, 'Roman words only.');
+    expect(loads.map((l) => l.font)).toEqual([
+      'normal 400 11pt "EB Garamond"',
+      'italic 400 11pt "EB Garamond"',
+      'normal 700 11pt "EB Garamond"',
+      'italic 700 11pt "EB Garamond"',
+      'italic 400 9pt "EB Garamond"',
+    ]);
+    for (const l of loads.slice(0, 4)) expect(l.text).toContain('Roman words only.');
+    // The margin boxes: their style is the one printCss gives them.
+    const box = loads[4]!;
+    expect(box.text).toContain('Plain Book');
+    expect(box.text).toContain('Łucja Nowak');
+    expect(box.text).toContain('0123456789');
+    expect(printCss({ ...CSS, typeface: 'eb-garamond', sizePt: 11 })).toContain("font-family: 'EB Garamond', serif; font-size: 9pt; font-style: italic;");
+    // Every load has text the Latin file covers, so a face that is there is always found.
+    for (const l of loads) expect(l.text).toMatch(/[0-9]/);
+  });
+
+  it('without an author the title stands in, as in the running heads', () => {
+    const loads = printFontLoads({ typeface: 'literata', sizePt: 10.5, title: 'Plain Book' }, '');
+    expect(loads.at(-1)).toEqual({ font: 'italic 400 8.5pt "Literata"', text: 'Plain Book\nPlain Book\n0123456789' });
   });
 });
