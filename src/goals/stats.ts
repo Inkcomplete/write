@@ -100,7 +100,7 @@ export function recordDelta(f: StatsFile, day: Day, delta: number): StatsFile {
 /**
  * Two copies of one device's file (D3, F12): per day the larger `added` and the larger `removed`,
  * so no counter goes down and no day is counted twice. `a`'s device is kept, and its unknown keys
- * win a clash with `b`'s.
+ * win a clash with `b`'s and come first, in `a`'s order.
  */
 export function mergeSameDevice(a: StatsFile, b: StatsFile): StatsFile {
   const days: Record<Day, DayCount> = { ...b.days };
@@ -109,7 +109,10 @@ export function mergeSameDevice(a: StatsFile, b: StatsFile): StatsFile {
     days[d] = o ? { added: Math.max(n.added, o.added), removed: Math.max(n.removed, o.removed) } : n;
   }
   const f: StatsFile = { formatVersion: 1, device: a.device, days: sortedDays(days) };
-  if (a.extra || b.extra) f.extra = { ...b.extra, ...a.extra };
+  // `a`'s keys first, in `a`'s order, then those only `b` has: the merge with the storage's copy as
+  // `a` then serializes as the storage's own text when nothing else differs, so two devices holding
+  // the same keys in two orders settle instead of pushing back and forth (T2 review I2).
+  if (a.extra || b.extra) f.extra = { ...a.extra, ...Object.fromEntries(Object.entries(b.extra ?? {}).filter(([k]) => !(a.extra && Object.hasOwn(a.extra, k)))) };
   return f;
 }
 

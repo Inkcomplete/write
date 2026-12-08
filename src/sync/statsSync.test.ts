@@ -211,6 +211,20 @@ describe('two copies of one device’s record (F12)', () => {
     expect(await sync(A)).toMatchObject({ pushed: 0, pulled: 0 });
   });
 
+  it('the same unknown keys in two orders on two devices settle in one pass each: no push back and forth (T2 review I2)', async () => {
+    const { A, B, id, sync, remoteFiles } = await twoDevices();
+    const withKeys = (first: string, second: string, n: number) =>
+      `{\n  "formatVersion": 1,\n  "device": "${DEV_A}",\n  "days": {\n    "${D1}": { "added": ${n}, "removed": 0 }\n  },\n  "${first}": 1,\n  "${second}": 1\n}\n`;
+    await A.store.writeRawFile(id, PA, withKeys('x', 'y', 5));
+    await B.store.writeRawFile(id, PA, withKeys('y', 'x', 9));
+    await sync(A);
+    await sync(B); // merges: the storage's order is kept
+    await sync(A);
+    expect((await row(A, id, PA))!.text).toBe((await row(B, id, PA))!.text);
+    for (let i = 0; i < 3; i++) for (const d of [A, B]) expect(await sync(d)).toMatchObject({ pushed: 0, pulled: 0 });
+    expect(parseStats(remoteFiles().get(PA)!.text)).toMatchObject({ days: { [D1]: { added: 9, removed: 0 } }, extra: { x: 1, y: 1 } });
+  });
+
   it('when the storage’s copy already holds everything this device has, it is taken as it is and nothing is pushed', async () => {
     const { A, B, id, sync, remoteFiles } = await twoDevices();
     await countWords(A.store, id, DEV_A, D1, 400);
