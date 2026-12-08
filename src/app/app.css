@@ -1731,3 +1731,44 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
 .history-books { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .history-books li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; overflow-wrap: anywhere; }
 .history-books button { min-height: 36px; padding: 0 12px; font-size: var(--text-sm); }
+
+/* Find and replace (step 8, T7). */
+.find-page { max-width: 960px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.find-page h1 { font-size: var(--text-h1); margin: 0; }
+.find-page h1:focus, .find-said:focus { outline: none; }
+.find-page h1:focus-visible, .find-said:focus-visible { outline: 2px solid var(--accent); }
+.find-form { display: flex; flex-direction: column; gap: 12px; padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.find-fields { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; align-items: center; }
+.find-fields label { font-weight: 600; }
+.find-fields input { min-height: 36px; width: 100%; box-sizing: border-box; }
+.find-options, .find-where { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.find-options label, .find-where label { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
+.find-options input, .find-where input { flex: none; width: 18px; height: 18px; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); }
+.find-where { margin: 0; padding: 0; border: 0; align-items: center; }
+.find-where legend { float: left; margin-right: 6px; font-weight: 600; }
+.find-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.find-said:empty { display: none; }
+.find-said { padding: 8px 12px; border-radius: var(--radius); background: var(--accent-soft); color: var(--fg); display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.find-said p { margin: 0; }
+.find-dry, .find-stale { margin: 0; color: var(--fg-soft); font-style: italic; }
+.find-results { display: flex; flex-direction: column; gap: 12px; }
+.find-summary { margin: 0; font-weight: 600; }
+.find-scene { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; }
+.find-scene-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.find-scene-head h2 { font-size: var(--text-md, 1rem); margin: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
+.find-number, .find-kind, .find-count { color: var(--muted); font-weight: 400; }
+.find-count { font-size: var(--text-sm); }
+.find-scene-actions, .find-match-actions { display: inline-flex; align-items: center; gap: 8px; }
+.find-scene-actions button, .find-match-actions button { min-height: 32px; padding: 0 10px; font-size: var(--text-sm); }
+.find-conflict { margin: 6px 0 0; color: var(--fg-soft); font-size: var(--text-sm); }
+.find-matches { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; }
+.find-matches li { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 6px 0; border-top: 1px solid var(--border); flex-wrap: wrap; }
+.find-context { flex: 1 1 260px; overflow-wrap: anywhere; color: var(--fg-soft); }
+.find-context mark { background: var(--postit-mark-bg, var(--accent-soft)); color: var(--fg); font-weight: 600; text-decoration: underline 2px; text-underline-offset: 3px; border-radius: 2px; padding: 0 1px; }
+.find-earlier h2 { font-size: var(--text-h2); margin: 0 0 6px; }
+.find-earlier ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.find-earlier li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; overflow-wrap: anywhere; }
+.find-earlier button { min-height: 32px; padding: 0 10px; font-size: var(--text-sm); }
+@media (max-width: 760px) {
+  .find-fields { grid-template-columns: 1fr; }
+}

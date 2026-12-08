@@ -4,6 +4,7 @@ import { ExportMenu, ImportFountain, ImportManuscript } from './ImportExport';
 import Binder from './Binder';
 import PicturesPanel from './PicturesPanel';
 import TrashScreen, { TrashLink } from './TrashScreen';
+import FindReplace, { FindLink } from './FindReplace';
 import HistoryPanel, { type HistoryItem } from './HistoryPanel';
 import HistoryNotice from './HistoryNotice';
 import CardDialog from './CardDialog';
@@ -47,7 +48,7 @@ import { getStore } from './store';
 import { currentBibleNames, bookContext } from './bookContext';
 import { deletedMachineFacts, mergeFacts } from '../assistant/notes';
 import { deletedFacts, rememberDeletedFacts } from '../editor/notesPlugin';
-import { bookHref, navigate, rememberBookTarget, useRoute, type BookView } from './router';
+import { bookHref, findHref, navigate, rememberBookTarget, useRoute, type BookView } from './router';
 import { scenePositionLabel } from '../project/binder';
 import { notePageIds } from '../project/corkboard';
 import { labelsOf } from '../project/manifest';
@@ -77,7 +78,7 @@ type BookProps = {
   /** The book's own views (the Write, Corkboard, Plot grid and Procrastinote tabs). */
   view?: BookView;
   /** Which screen of the book: the views above, or its conflicts or storage screen. */
-  screen?: 'book' | 'conflicts' | 'storage' | 'pictures' | 'trash';
+  screen?: 'book' | 'conflicts' | 'storage' | 'pictures' | 'trash' | 'find';
 };
 
 /**
@@ -216,8 +217,10 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
     // Focus was in the binder, which is now hidden: move it somewhere visible.
     // A new entry's title takes the focus itself; the Pictures page, its heading.
     if (!isSmallScreen()) return;
-    if (screen === 'pictures' || screen === 'trash')
-      requestAnimationFrame(() => pane.current?.querySelector<HTMLElement>(screen === 'trash' ? '.trash-page h1' : '.pictures-page h1')?.focus());
+    if (screen === 'pictures' || screen === 'trash' || screen === 'find')
+      requestAnimationFrame(() =>
+        pane.current?.querySelector<HTMLElement>(screen === 'trash' ? '.trash-page h1' : screen === 'find' ? '.find-page input' : '.pictures-page h1')?.focus(),
+      );
     else if (!(routedId && routedId === freshRef.current)) focusAfterFold.current = { id: routedId };
   }, [routedId, screen]);
   useEffect(() => {
@@ -236,6 +239,22 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   });
 
   useFlushOnLeave();
+
+  // Ctrl+Shift+F (⌘⇧F on a Mac) opens Find and replace from anywhere in a novel (G11); the browser's own Ctrl+F is left alone.
+  const openItem = useRef<string | null>(null);
+  openItem.current = sceneId ?? bibleId;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey || !(e.code === 'KeyF' || e.key.toLowerCase() === 'f')) return;
+      const m = useProject.getState().manifest;
+      if (m?.id !== projectId || m.kind === 'screenplay') return;
+      e.preventDefault();
+      if (screen === 'find') document.querySelector<HTMLElement>('.find-page input')?.focus();
+      else navigate(findHref(projectId, openItem.current));
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [projectId, screen]);
 
   // History has nothing to show once no scene, note page or entry is open (the Trash, the Pictures
   // page): on a small screen its panel folds away rather than hide the page.
@@ -600,6 +619,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           pictures={<BinderPictures projectId={projectId} title={manifest.title} />}
           bookFiles={
             <>
+              {!screenplay && <FindLink projectId={projectId} itemId={sceneId ?? bibleId} />}
               <ExportMenu projectId={projectId} title={manifest.title} kind={manifest.kind} />
               {/* Markdown and Word files are prose: they are not imported into a screenplay (D10). */}
               {screenplay ? <ImportFountain projectId={projectId} /> : <ImportManuscript projectId={projectId} />}
@@ -620,6 +640,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
             <PicturesPanel projectId={projectId} />
           ) : screen === 'trash' ? (
             <TrashScreen projectId={projectId} />
+          ) : screen === 'find' ? (
+            <FindReplace projectId={projectId} from={route.name === 'find' ? route.scene : null} />
           ) : draft && isScript ? (
             <TextNotesHost key={`scene:${draft.meta.id}`} projectId={projectId} kind={isNote ? 'notePage' : 'scene'} id={draft.meta.id} pane={pane} script>
               {(notes) => (

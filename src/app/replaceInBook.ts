@@ -26,7 +26,9 @@ import type { Query } from '../search/text';
 /**
  * How a replace or an undo went. `done`: the engine's counts; `typed` names the open items where
  * the writer typed while it ran: their editor is left alone and that typing is saved over the
- * text written (both texts are in History). `another-tab`, `screenplay`, `failed`: nothing written.
+ * text written, so the engine's counts still include them and the page reports them as not
+ * changed (T5 review M3). The text from before the replace is in History; the text the replace
+ * wrote there may not be. `another-tab`, `screenplay`, `failed`: nothing written.
  */
 export type ReplaceOutcome = { status: 'done'; result: ReplaceResult; typed: string[] } | { status: 'another-tab' | 'screenplay' | 'failed' };
 export type UndoOutcome = { status: 'done'; result: UndoResult; typed: string[] } | { status: 'another-tab' | 'screenplay' | 'failed' };
