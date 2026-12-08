@@ -73,6 +73,8 @@ export const GOOGLE_SHARE_TEXT = {
   stillShared: 'The link to this copy still works, so the copy was not deleted. Stop sharing it first.',
   /** setAccess, or update's new copy, for a copy that has no link: none is made. */
   notShared: 'This copy is not shared by a link any more, so nothing was changed.',
+  /** update's new copy, for a copy whose link is of a kind the app does not make (final review M4). */
+  linkChanged: 'This copy’s link was changed in Google Docs, so Inkcomplete did not update it. Check its sharing there.',
   signIn: 'Google sign-in did not finish. Try again.',
   signInAgain: 'Google needs you to sign in again.',
   notAnswering: 'Google Drive is not answering. Try again later.',
@@ -483,14 +485,14 @@ export function googleShareTarget(auth: GoogleShareAuth, options: GoogleShareOpt
         if (!isPlainRefusal(error, [400, 403])) throw failure(error);
       }
       const held = await anyoneOf(file.id);
+      // The old copy has no link (stopped elsewhere, or in Google Docs): none is made for a new one.
+      if (held.length === 0) throw new ShareError('refused', GOOGLE_SHARE_TEXT.notShared);
       const role = held.find((p) => p.role === 'commenter' || p.role === 'reader')?.role;
+      // A link of another kind (made "Editor" in Google Docs, T5 review M1): not the app's to follow or remove.
+      if (role === undefined) throw new ShareError('refused', GOOGLE_SHARE_TEXT.linkChanged);
+      // Only now, when a new copy will be kept, is one uploaded.
       const name = r.fileName.replace(/\.docx$/i, '').trim() || r.title.trim() || COPIES_NAME;
       const fresh = await upload({ shareId: r.id, bookId: file.bookId, name }, docx);
-      if (role === undefined) {
-        // The old copy has no link (stopped elsewhere, or in Google Docs): none is made for the new one.
-        await trashQuietly(fresh.id);
-        throw new ShareError('refused', GOOGLE_SHARE_TEXT.notShared);
-      }
       try {
         await removeLink(file.id);
       } catch (error) {

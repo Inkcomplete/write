@@ -620,7 +620,7 @@ describe('update', () => {
       expect(s.drive.permissionsOf(result.remoteId).map((p) => p.role)).toEqual(['commenter']);
     });
 
-    it('a copy whose link was already removed gets no new link: refused, the old copy as it was, the new one in the trash', async () => {
+    it('a copy whose link was already removed gets no new link: refused, the old copy as it was, no new copy made', async () => {
       const s = setup();
       const { made, record } = await shared(s);
       await s.target.stop(record);
@@ -631,6 +631,38 @@ describe('update', () => {
       expect(e.stopped).toBeUndefined();
       for (const doc of docs(s.drive)) expect(s.drive.permissionsOf(doc.id)).toEqual([]);
       expect(s.drive.files.get(made.remoteId)!.trashed).toBe(false);
+    });
+
+    it('a link whose role was changed in Google Docs (to editor) is not called “not shared”: said, nothing uploaded, the link left as it is (final review M4)', async () => {
+      // The fake makes only reader and commenter links: the listing is read as Google would show an editor link.
+      const s = setup((drive) => async (input, init) => {
+        const response = await drive.fetch(input, init);
+        if ((init?.method ?? 'GET') !== 'GET' || !String(input).includes('/permissions')) return response;
+        const body = (await response.json()) as { permissions?: Array<{ type: string; role: string }> };
+        for (const p of body.permissions ?? []) if (p.type === 'anyone') p.role = 'writer';
+        return new Response(JSON.stringify(body), { status: response.status, headers: { 'Content-Type': 'application/json' } });
+      });
+      const { made, record } = await shared(s);
+      s.drive.refuseDocUpdate = true;
+      const before = docs(s.drive).length;
+      const e = await caught(s.target.update(record, WORD_2));
+      expect(e.code).toBe('refused');
+      expect(e.message).toBe(GOOGLE_SHARE_TEXT.linkChanged);
+      expect(e.message).toBe('This copy’s link was changed in Google Docs, so Inkcomplete did not update it. Check its sharing there.');
+      expect(e.stopped).toBeUndefined();
+      expect(docs(s.drive)).toHaveLength(before);
+      expect(s.drive.permissionsOf(made.remoteId)).toHaveLength(1);
+      expect(s.drive.files.get(made.remoteId)!.trashed).toBe(false);
+    });
+
+    it('a copy with no link at all is still “not shared”, and nothing is uploaded for it', async () => {
+      const s = setup();
+      const { record } = await shared(s);
+      await s.target.stop(record);
+      s.drive.refuseDocUpdate = true;
+      const before = docs(s.drive).length;
+      expect((await caught(s.target.update(record, WORD_2))).message).toBe(GOOGLE_SHARE_TEXT.notShared);
+      expect(docs(s.drive)).toHaveLength(before);
     });
 
     it('the old link cannot be removed: nothing is reported as changed, the old link still works, the new copy has none and is trashed', async () => {
