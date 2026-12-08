@@ -9,6 +9,7 @@
 // reading the browser's own database, a push is brought forward with `page.clock.fastForward`.
 import { expect, test as base, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { APP_ORIGIN, APP_PORT } from './helpers/app';
 import { openStorage } from './helpers/book';
 import { FakeClaude, TEST_KEY } from './helpers/fakeClaude';
 import { FakeGoogle } from './helpers/fakeGoogle';
@@ -285,7 +286,7 @@ test('two devices over Google Drive: each counts in its own file, and both pages
   // Nothing went anywhere but the app and the fake Google (google.close() also fails on any stray request).
   for (const device of [a, b]) {
     const hosts = new Set(device.requested.map((u) => new URL(u).host));
-    expect([...hosts].filter((h) => !['localhost:4173', 'accounts.google.com', 'www.googleapis.com'].includes(h))).toEqual([]);
+    expect([...hosts].filter((h) => ![`localhost:${APP_PORT}`, 'accounts.google.com', 'www.googleapis.com'].includes(h))).toEqual([]);
   }
 });
 
@@ -407,7 +408,7 @@ test('nothing about goals, counts, promises or excuses goes to Claude, and nothi
   page.context().on('request', (r) => {
     const url = new URL(r.url());
     if (['data:', 'blob:'].includes(url.protocol)) return;
-    if (url.origin !== 'http://localhost:4173') away.push(r.url());
+    if (url.origin !== APP_ORIGIN) away.push(r.url());
   });
   await page.clock.install({ time: MORNING });
   await newBook(page, 'Herons');
