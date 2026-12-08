@@ -2,7 +2,8 @@
 // read here: the .docx unzipped and its word/document.xml read, the .md read as text, both checked
 // against the book's text. The book has a chapter with two scenes, a note page, a trashed scene, a
 // post-it note and an untouched "Untitled chapter". Nothing in the run changes the book's stored
-// rows. A screenplay still offers its own exports and not the new ones.
+// rows. A screenplay still offers its own exports and not the new ones. Step 11: with `Include open
+// notes` ticked the post-it note is a Word comment, the text is the same, and the box is off again.
 import { expect, test, type Page } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
 import { readFile } from 'node:fs/promises';
@@ -18,12 +19,13 @@ async function newBook(page: Page, title: string, kind: 'novel' | 'screenplay' =
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
 }
 
-async function exportAs(page: Page, item: 'Word document (.docx)' | 'Markdown (.md)', chooseChapter?: string) {
+async function exportAs(page: Page, item: 'Word document (.docx)' | 'Markdown (.md)', chooseChapter?: string, notes = false) {
   await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
   await page.getByRole('menuitem', { name: item }).click();
   const dialog = page.getByRole('dialog', { name: item === 'Markdown (.md)' ? 'Export as Markdown' : 'Export as a Word document' });
   await expect(dialog).toBeVisible();
   if (chooseChapter) await dialog.getByLabel('What to export').selectOption({ label: chooseChapter });
+  if (notes) await dialog.getByRole('checkbox', { name: 'Include open notes' }).check();
   const download = page.waitForEvent('download');
   await dialog.getByRole('button', { name: 'Export' }).click();
   const d = await download;
@@ -103,6 +105,19 @@ test('a novel exports as Word and as Markdown: the book’s text in binder order
   for (const text of [strFromU8(unzipSync(word.bytes)['word/document.xml']!), strFromU8(md.bytes)]) {
     for (const absent of ['This scene goes in the trash.', 'A post-it: check the tide.', 'A note page about tides.', 'Untitled note', 'Cut']) expect(text).not.toContain(absent);
   }
+  expect(Object.keys(unzipSync(word.bytes))).not.toContain('word/comments.xml');
+
+  // Word with `Include open notes` ticked (step 11): the post-it is a comment in the margin, the
+  // text is the same; the box is off again the next time.
+  const withNotes = await exportAs(page, 'Word document (.docx)', 'The whole book', true);
+  const parts = unzipSync(withNotes.bytes);
+  expect(strFromU8(parts['word/comments.xml']!)).toContain('A post-it: check the tide.');
+  expect(wordParagraphs(withNotes.bytes)).toEqual(wordParagraphs(word.bytes));
+  await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Word document (.docx)' }).click();
+  await expect(page.getByRole('dialog').getByRole('checkbox', { name: 'Include open notes' })).not.toBeChecked();
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+
   expect(await bookRows(page)).toBe(before);
 });
 
