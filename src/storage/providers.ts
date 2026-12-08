@@ -30,9 +30,16 @@ export interface StorageOption {
   note: string;
   /**
    * For a storage the writer signs in to: what happens to that sign-in and who ends it, shown on
-   * the storage's card at all times, so that being asked to sign in again is no surprise.
+   * the storage's card at all times, so that being asked to sign in again is no surprise. The
+   * card shows `short`, and `full` under it after "Read more".
    */
-  signInNote?: string;
+  signInNote?: SignInNote;
+}
+
+/** A sign-in storage's note: one short line, and the whole explanation behind "Read more". */
+export interface SignInNote {
+  short: string;
+  full: string;
 }
 
 /**
@@ -40,16 +47,20 @@ export interface StorageOption {
  * the app keeps the token for the tab (sessionStorage, see googleAuth.ts) and cannot renew it.
  * The two notes have the same shape, so neither storage reads as singled out.
  */
-const GOOGLE_SIGN_IN_NOTE =
-  'A sign-in to Google Drive from a web app does not last. Google ends it after about an hour, and gives an app with no server no way to renew it without you. Inkcomplete keeps it in this browser tab only, so reloading the page does not end it, but each tab or window signs in for itself and closing the tab ends it. When it ends, Inkcomplete keeps your work on this device and asks you to sign in again; nothing is lost.';
+const GOOGLE_SIGN_IN_NOTE: SignInNote = {
+  short: 'Google Drive ends a browser sign-in after about an hour, and you will need to sign in again.',
+  full: 'A sign-in to Google Drive from a web app does not last. Google ends it after about an hour, and gives an app with no server no way to renew it without you. Inkcomplete keeps it in this browser tab only, so reloading the page does not end it, but each tab or window signs in for itself and closing the tab ends it. When it ends, Inkcomplete keeps your work on this device and asks you to sign in again; nothing is lost.',
+};
 
 /**
  * Microsoft ends the sign-in to OneDrive; the app keeps it for the tab (sessionStorage, see
  * microsoftAuth.ts), so a reload renews it quietly. No length of time is named: the code cannot
  * know when Microsoft will end it.
  */
-const ONEDRIVE_SIGN_IN_NOTE =
-  'A sign-in to OneDrive from a web app does not last. Microsoft ends it after a while. Inkcomplete keeps it in this browser tab only, so reloading the page does not end it, but each tab or window signs in for itself and closing the tab ends it. When it ends, Inkcomplete keeps your work on this device and asks you to sign in again; nothing is lost.';
+const ONEDRIVE_SIGN_IN_NOTE: SignInNote = {
+  short: 'OneDrive ends a browser sign-in after a while, and you will need to sign in again.',
+  full: 'A sign-in to OneDrive from a web app does not last. Microsoft ends it after a while. Inkcomplete keeps it in this browser tab only, so reloading the page does not end it, but each tab or window signs in for itself and closing the tab ends it. When it ends, Inkcomplete keeps your work on this device and asks you to sign in again; nothing is lost.',
+};
 
 /** The places a book can be kept besides this device. A new provider is one more entry. */
 export const STORAGE_OPTIONS: StorageOption[] = [

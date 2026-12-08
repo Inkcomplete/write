@@ -1,5 +1,5 @@
 // Where a book is kept: link it to a storage, stop syncing it, or open a book from a storage.
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useReducer, useRef, useState } from 'react';
 import BrandMark from './BrandMark';
 import ConfirmDialog from './ConfirmDialog';
 import { flushPendingSave } from './autosave';
@@ -32,6 +32,7 @@ import {
   rememberFolder,
   unavailableReason,
   useStorageNotices,
+  type SignInNote as SignInNoteText,
   type StorageOption,
 } from '../storage/providers';
 import { AuthRequiredError, FileMissingError, type ProjectRef, type StorageProvider } from '../storage/types';
@@ -222,18 +223,34 @@ function S3CardLines({ keys }: { keys: StorageKeysView }) {
 /** What the S3 card's button does first: unlock, or connect, or nothing (already unlocked). */
 const s3Want = (keys: StorageKeysView) => (keys.state === 'none' ? 'form' : keys.state === 'locked' ? 'unlock' : undefined);
 
-/** The box on a sign-in storage's card that says its sign-in ends, whose rule that is, and that nothing is lost. */
-function SignInNote({ text }: { text: string | undefined }) {
-  if (!text) return null;
+/**
+ * The box on a sign-in storage's card that says its sign-in ends, whose rule that is, and that
+ * nothing is lost: one short line, with the whole explanation behind "Read more". Closed each
+ * time the screen opens; each card's box opens on its own.
+ */
+function SignInNote({ note }: { note: SignInNoteText | undefined }) {
+  const [open, setOpen] = useState(false);
+  const fullId = useId();
+  if (!note) return null;
   return (
-    <p className="storage-info" role="note">
+    <div className="storage-info" role="note">
       <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
         <circle cx="10" cy="10" r="7.6" />
         <path d="M10 9.2v4.6" />
         <path d="M10 6.2v.1" />
       </svg>
-      <span>{text}</span>
-    </p>
+      <div className="storage-info-text">
+        <p>
+          {note.short}{' '}
+          <button type="button" className="storage-info-more" aria-expanded={open} aria-controls={fullId} onClick={() => setOpen((o) => !o)}>
+            {open ? 'Show less' : 'Read more'}
+          </button>
+        </p>
+        <p id={fullId} hidden={!open}>
+          {note.full}
+        </p>
+      </div>
+    </div>
   );
 }
 
@@ -571,7 +588,7 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
                 <section className={`storage-card${inUse ? ' in-use' : ''}`} aria-labelledby={`storage-${option.id}`}>
                   <OptionHead option={option} inUse={inUse} />
                   <p className="storage-note">{option.note}</p>
-                  <SignInNote text={option.signInNote} />
+                  <SignInNote note={option.signInNote} />
                   {option.id === 's3' && <S3CardLines keys={keys} />}
                   {inUse && linked ? (
                     <>
@@ -833,7 +850,7 @@ export function OpenFromStorage() {
               <section className="storage-card" aria-labelledby={`storage-${option.id}`}>
                 <OptionHead option={option} inUse={false} />
                 <p className="storage-note">{option.note}</p>
-                <SignInNote text={option.signInNote} />
+                <SignInNote note={option.signInNote} />
                 {option.id === 's3' && <S3CardLines keys={keys} />}
                 {reason && (
                   <p className="storage-unavailable" id={reasonId}>

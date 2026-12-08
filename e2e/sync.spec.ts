@@ -713,6 +713,36 @@ test('a book linked to OneDrive on device A opens on device B', async ({ microso
   await expect(b.page.getByLabel('Scene text')).toHaveText('The ice let go.');
 });
 
+test('the sign-in box on the storage screen is one short line until Read more, light and dark, and fits a phone', async ({ microsoft }) => {
+  const a = await microsoft.device('A');
+  await newBook(a.page, 'Harbour Lights');
+  await linkToOneDrive(a.page);
+  await openStorage(a.page);
+  const card = a.page.getByRole('region', { name: 'OneDrive' });
+  const note = card.getByRole('note');
+  const full = card.getByText('A sign-in to OneDrive from a web app does not last.', { exact: false });
+  for (const scheme of ['light', 'dark'] as const) {
+    await a.page.emulateMedia({ colorScheme: scheme });
+    for (const width of [1280, 390]) {
+      await a.page.setViewportSize({ width, height: 900 });
+      await expect(note).toContainText('OneDrive ends a browser sign-in after a while, and you will need to sign in again.');
+      const more = note.getByRole('button', { name: 'Read more' });
+      await expect(more).toHaveAttribute('aria-expanded', 'false');
+      await expect(full).toBeHidden();
+      await more.focus();
+      await a.page.keyboard.press('Enter');
+      const less = note.getByRole('button', { name: 'Show less' });
+      await expect(less).toHaveAttribute('aria-expanded', 'true');
+      await expect(less).toBeFocused();
+      await expect(full).toBeVisible();
+      await expect(a.page.getByRole('region', { name: 'Google Drive' }).getByRole('button', { name: 'Read more' })).toHaveAttribute('aria-expanded', 'false');
+      expect(await a.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `no sideways scroll at ${width} px, ${scheme}`).toBe(true);
+      await less.click();
+      await expect(full).toBeHidden();
+    }
+  }
+});
+
 test('an edit on device A reaches device B through OneDrive', async ({ microsoft }) => {
   const { a, b } = await twoDevicesOnOneDrive(microsoft, 'Pier', [['Morning', 'Nets drying.']]);
   await openScene(a.page, 'Morning');
