@@ -14,7 +14,7 @@ import { bookHref, navigate, notesHref, targetParam } from './router';
 import { useProject } from './useProject';
 import { UNTITLED_NOTE, findNode, sceneIds } from '../project/binder';
 import { notePageIds } from '../project/corkboard';
-import { countWords } from '../project/wordCount';
+import { bookWordCount, countWords } from '../project/wordCount';
 import type { BibleMeta, BinderNode, Label } from '../project/types';
 import type { SceneIndexEntry } from '../store/projectStore';
 import type { NoteTarget } from '../notes/types';
@@ -321,7 +321,7 @@ export default function Binder({
   // Add section goes into the chosen chapter (or the chapter of the chosen section), else the open
   // scene's chapter. With none, it is off: a section is always inside a chapter.
   const sectionParent = chapterOf(selected && findNode(binder, selected)?.node.type === 'folder' ? selected : (openSceneId ?? null));
-  const total = index.reduce((sum, e) => sum + (e.page === 'note' ? 0 : e.words), 0);
+  const total = bookWordCount(index);
 
   return (
     <nav aria-label="Binder" id="binder" className="binder" ref={nav}>
