@@ -102,6 +102,8 @@ export const NOTE_DELETED_FOR_GOOD = 'Deleted the note for good.';
 /** What a deletion for good that failed says, on the post-it and in Note changes. */
 export const NOTE_DELETE_FAILED = 'Could not delete this note. Try again.';
 /** What it says when the note turned out not to be in the trash any more (restored on another device, seen by the sync that runs first). */
+/** Said while a deletion for good runs (it syncs first, which can take a few seconds). */
+export const NOTE_DELETING = 'Deleting…';
 export const NOTE_NOT_IN_TRASH = 'This note is no longer in the trash, so it was not deleted.';
 
 /**
@@ -171,6 +173,8 @@ export default function PostIt({
   const [asking, setAsking] = useState<Asking | null>(null);
   /** `Delete for good` is asking: the button that asked, for focus when the answer is no. */
   const [askingForGood, setAskingForGood] = useState<{ button: HTMLButtonElement | null } | null>(null);
+  /** A deletion for good is running: the trash's two buttons wait. */
+  const [deletingForGood, setDeletingForGood] = useState(false);
   /** The last write failed: what it says on the post-it until one succeeds (final review I3). */
   const [failed, setFailed] = useState<string | null>(null);
   /** Where focus goes back to when a box or the colour group closes. */
@@ -319,7 +323,10 @@ export default function PostIt({
         kept = true;
       }
     };
+    setDeletingForGood(true);
+    announceNote(NOTE_DELETING);
     const ok = await leaving(action, () => (kept ? NOTE_NOT_IN_TRASH : NOTE_DELETED_FOR_GOOD), true, { saidFailed: NOTE_DELETE_FAILED, anyList: true });
+    setDeletingForGood(false);
     if (!ok) back(button);
     else if (kept) onNotDeleted?.(NOTE_NOT_IN_TRASH);
   };
@@ -537,14 +544,26 @@ export default function PostIt({
             <button
               type="button"
               aria-label={`Restore: ${about}`}
-              onClick={() => void leaving(() => store().setTrashed(note.id, false), 'Note restored.')}
+              aria-disabled={deletingForGood || undefined}
+              onClick={() => {
+                if (!deletingForGood) void leaving(() => store().setTrashed(note.id, false), 'Note restored.');
+              }}
             >
               Restore
             </button>
           )}
           {canDeleteForGood && (
-            <button type="button" className="btn-danger-quiet" aria-label={`Delete for good: ${about}`} onClick={(e) => setAskingForGood({ button: e.currentTarget })}>
-              Delete for good
+            // Not `disabled` while it runs: the button keeps the focus it was given back when the question closed.
+            <button
+              type="button"
+              className="btn-danger-quiet"
+              aria-label={`${deletingForGood ? NOTE_DELETING : 'Delete for good'}: ${about}`}
+              aria-disabled={deletingForGood || undefined}
+              onClick={(e) => {
+                if (!deletingForGood) setAskingForGood({ button: e.currentTarget });
+              }}
+            >
+              {deletingForGood ? NOTE_DELETING : 'Delete for good'}
             </button>
           )}
           {actions && onGoTo && (

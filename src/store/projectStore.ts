@@ -1247,19 +1247,25 @@ export class ProjectStore {
     await this.removeNotesForGood(projectId, [noteId]);
   }
 
-  /** Deletes every note in the trash for good, as deleteNoteForGood, in one transaction. Resolves how many notes went. */
-  async deleteTrashedNotesForGood(projectId: string): Promise<{ removed: number }> {
-    return { removed: await this.removeNotesForGood(projectId, null) };
+  /**
+   * Deletes notes in the trash for good, as deleteNoteForGood, in one transaction. Resolves how
+   * many notes went. With `only` (the notes the writer was asked about): those of them that are
+   * in the trash now, and no other; one that is not in the trash any more, or not here, is left
+   * alone and not counted. Without it: every note in the trash.
+   */
+  async deleteTrashedNotesForGood(projectId: string, only?: readonly string[]): Promise<{ removed: number }> {
+    return { removed: await this.removeNotesForGood(projectId, null, only) };
   }
 
   /** `noteIds`, or every note in the trash that can be deleted for good. Resolves how many notes went. */
-  private async removeNotesForGood(projectId: string, noteIds: string[] | null): Promise<number> {
+  private async removeNotesForGood(projectId: string, noteIds: string[] | null, only?: readonly string[]): Promise<number> {
     const { db } = this;
     return this.tx('rw', [db.files, db.sceneIndex, db.tombstones], async () => {
       if (!(await db.files.get([projectId, MANIFEST_PATH]))) throw new NotFoundError(`Project ${projectId} not found`);
       const events = (await this.listNoteFiles(projectId)).flatMap((f) => parseNoteFile(f.path, f.text) ?? []);
       const notes = foldNotes(events);
-      const chosen = noteIds ?? notes.filter((n) => n.trashed && filesOfNote(events, n.id)).map((n) => n.id);
+      const asked = only ? new Set(only) : null;
+      const chosen = noteIds ?? notes.filter((n) => n.trashed && filesOfNote(events, n.id) && (!asked || asked.has(n.id))).map((n) => n.id);
       // Everything is checked before anything is written.
       const plans = chosen.map((noteId) => {
         const note = notes.find((n) => n.id === noteId);

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import ModuleName from './ModuleName';
-import PostIt, { NOTE_DELETED_FOR_GOOD } from './PostIt';
+import PostIt, { NOTE_DELETED_FOR_GOOD, NOTE_DELETING } from './PostIt';
 import ConfirmModal from './ConfirmModal';
 import { OWN_BIN } from './TrashScreen';
 import { NoteBox } from './NoteBox';
@@ -162,7 +162,13 @@ export default function ProcrastinoteView() {
 
   // Every note in the trash, whatever the other filters show of it: that is what the button deletes.
   const inTrash = useMemo(() => notes.filter(canDeleteForGood).length, [notes]);
-  const [askingAll, setAskingAll] = useState(false);
+  /**
+   * The question is open, about exactly these notes: the ones in the trash when it was asked.
+   * Only they can go by this press; a note that comes into the trash later (while the question is
+   * open, or by the sync that runs before the deletion) is not deleted (re-review N1).
+   */
+  const [askingAll, setAskingAll] = useState<string[] | null>(null);
+  const [deletingAll, setDeletingAll] = useState(false);
   const [deleteFailed, setDeleteFailed] = useState(false);
   const pane = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -170,11 +176,13 @@ export default function ProcrastinoteView() {
   /** A sentence about notes that were not deleted because they had left the trash: shown until the list is changed or something else is deleted. */
   const [notDeleted, setNotDeleted] = useState<string | null>(null);
   useEffect(() => setNotDeleted(null), [f.show, projectId]);
-  const deleteAll = async () => {
-    setAskingAll(false);
-    const asked = inTrash;
+  const deleteAll = async (ids: string[]) => {
+    setAskingAll(null);
+    const asked = ids.length;
+    setDeletingAll(true);
+    announceNote(NOTE_DELETING);
     try {
-      const removed = await useNotes.getState().deleteAllForGood();
+      const removed = await useNotes.getState().deleteAllForGood(ids);
       setDeleteFailed(false);
       const { said, kept } = deletedAllSaid(asked, removed);
       setNotDeleted(kept ? said : null);
@@ -192,6 +200,8 @@ export default function ProcrastinoteView() {
       setDeleteFailed(true);
       announceNote(NOTES_DELETE_FAILED);
       setTimeout(() => deleteAllButton.current?.focus());
+    } finally {
+      setDeletingAll(false);
     }
   };
 
@@ -328,8 +338,17 @@ export default function ProcrastinoteView() {
 
       {f.show === 'trash' && inTrash > 0 && (
         <p className="procrastinote-delete-all">
-          <button ref={deleteAllButton} type="button" className="btn-danger-quiet" onClick={() => setAskingAll(true)}>
-            {`${deleteAllLabel(inTrash)}…`}
+          {/* Not `disabled` while it runs: the button keeps its focus. */}
+          <button
+            ref={deleteAllButton}
+            type="button"
+            className="btn-danger-quiet"
+            aria-disabled={deletingAll || undefined}
+            onClick={() => {
+              if (!deletingAll) setAskingAll(notes.filter(canDeleteForGood).map((n) => n.id));
+            }}
+          >
+            {deletingAll ? NOTE_DELETING : `${deleteAllLabel(inTrash)}…`}
           </button>
           {deleteFailed && (
             <span className="error" role="alert">
@@ -373,16 +392,16 @@ export default function ProcrastinoteView() {
         </section>
       ))}
       {attaching && <AttachDialog note={attaching} onClose={() => setAttaching(null)} />}
-      {askingAll && inTrash > 0 && (
+      {askingAll && askingAll.length > 0 && (
         <ConfirmModal
-          // The count as the trash is now: a note that arrives while it asks goes too.
-          text={deleteAllQuestion(inTrash)}
+          // The count of the notes it asks about: one that arrives while it asks is not among them.
+          text={deleteAllQuestion(askingAll.length)}
           more={binSentence ? [binSentence] : undefined}
           confirmLabel="Delete for good"
           danger
-          onConfirm={() => void deleteAll()}
+          onConfirm={() => void deleteAll(askingAll)}
           onCancel={() => {
-            setAskingAll(false);
+            setAskingAll(null);
             setTimeout(() => deleteAllButton.current?.focus());
           }}
         />

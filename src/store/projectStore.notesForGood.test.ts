@@ -183,6 +183,27 @@ describe('deleteTrashedNotesForGood', () => {
   });
 });
 
+// Fix round 2 (re-review N1): only the notes that were asked about, and of those only what is still in the trash.
+describe('deleteTrashedNotesForGood, given the notes that were asked about', () => {
+  it('deletes those of them still in the trash; a note in the trash that was not asked about stays, as does one restored or unknown', async () => {
+    const { store, id, events, book } = await fresh();
+    await book();
+    const N3 = 'n3jjjjjjjjjj';
+    await store.addNoteEvent(id, head(N3, 'Trashed on another device.', T(6)));
+    await store.addNoteEvent(id, ev(X2, { kind: 'trash', note: N3 }, T(7)));
+    // Asked about N1 (in the trash), N2 (never in it) and a note that is not here at all; N3 was not asked about.
+    expect(await store.deleteTrashedNotesForGood(id, [N1, N2, 'nothere00000'])).toEqual({ removed: 1 });
+    const left = await events();
+    expect(left.filter(isForGood).map((m) => m.note)).toEqual([N1]);
+    expect(foldNotes(left).map((x) => [x.id, x.trashed]).sort()).toEqual([[N2, false], [N3, true]]);
+    // None of them in the trash any more: nothing written.
+    const was = await store.db.files.where('projectId').equals(id).toArray();
+    expect(await store.deleteTrashedNotesForGood(id, [N1, N2])).toEqual({ removed: 0 });
+    expect(await store.deleteTrashedNotesForGood(id, [])).toEqual({ removed: 0 });
+    expect(await store.db.files.where('projectId').equals(id).toArray()).toEqual(was);
+  });
+});
+
 describe('applyNoteGone (the sync engine: a file a marker names, on a device that still holds it)', () => {
   it('removes the row only as it was seen, with a tombstone at the revision given, and keeps nothing', async () => {
     const { store, id, book, pushed, tombstones } = await fresh();

@@ -752,6 +752,35 @@ describe('PostIt: Delete for good', () => {
     await waitFor(() => expect(screen.getByText('No notes match.').closest('[data-postit-empty]')).toHaveFocus());
   });
 
+  it('while the deletion runs it says Deleting…, and neither Restore nor Delete for good can be pressed (re-review N3)', async () => {
+    const note = await trashed('Slow storage');
+    render(<Trash />);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const real = store.deleteNoteForGood.bind(store);
+    const spy = vi.spyOn(store, 'deleteNoteForGood').mockImplementation(async (projectId, noteId) => {
+      await held;
+      return real(projectId, noteId);
+    });
+    fireEvent.click(screen.getByRole('article'));
+    fireEvent.click(screen.getByRole('button', { name: /^Delete for good:/ }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete for good' }));
+    await waitFor(() => expect(live()).toHaveTextContent('Deleting…'));
+    const busy = screen.getByRole('button', { name: /^Deleting…/ });
+    expect(busy).toHaveAttribute('aria-disabled', 'true');
+    const restore = screen.getByRole('button', { name: /^Restore/ });
+    expect(restore).toHaveAttribute('aria-disabled', 'true');
+    const count = (await events()).length;
+    fireEvent.click(restore);
+    fireEvent.click(busy);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(await events()).toHaveLength(count);
+    expect(spy).toHaveBeenCalledTimes(1);
+    release();
+    await waitFor(() => expect(live()).toHaveTextContent('Deleted the note for good.'));
+    expect(s().notes.find((x) => x.id === note.id)).toBeUndefined();
+  });
+
   it('a deletion that fails says so on the post-it, and the note stays in the trash', async () => {
     const note = await trashed('Stays');
     render(<Trash />);

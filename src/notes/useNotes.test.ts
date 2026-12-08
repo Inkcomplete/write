@@ -530,7 +530,7 @@ describe('a note in the trash deleted for good', () => {
     expect((await events()).filter((e) => e.extra?.forGood === true)).toHaveLength(2);
   });
 
-  it('deleteAllForGood deletes every note in the trash and says how many; with none it writes nothing and asks for no sync', async () => {
+  it('deleteAllForGood deletes the notes it is given that are in the trash and says how many; with none it writes nothing and asks for no sync', async () => {
     await s().load(pid);
     const a = await s().add({ target: null, on: '', text: 'A' });
     const b = await s().add({ target: scene, on: 'Scene 1', text: 'B' });
@@ -538,12 +538,13 @@ describe('a note in the trash deleted for good', () => {
     await s().setTrashed(a.id, true);
     await s().setTrashed(b.id, true);
     vi.mocked(requestSync).mockClear();
-    expect(await s().deleteAllForGood()).toBe(2);
+    expect(await s().deleteAllForGood([a.id, b.id])).toBe(2);
     expect(requestSync).toHaveBeenCalledTimes(1);
     expect(s().notes.map((x) => x.id)).toEqual([kept.id]);
     vi.mocked(requestSync).mockClear();
     const count = (await events()).length;
-    expect(await s().deleteAllForGood()).toBe(0);
+    expect(await s().deleteAllForGood([a.id, b.id, kept.id])).toBe(0);
+    expect(await s().deleteAllForGood([])).toBe(0);
     expect(await events()).toHaveLength(count);
     expect(requestSync).not.toHaveBeenCalled();
   });
@@ -584,15 +585,47 @@ describe('a note in the trash deleted for good', () => {
     vi.mocked(syncFirst).mockImplementationOnce(async () => {
       await store.addNoteEvent(pid, { id: 'restore00001', kind: 'restore', note: b.id, source: 'writer', at: await later(), text: '' });
     });
-    expect(await s().deleteAllForGood()).toBe(1);
+    expect(await s().deleteAllForGood([a.id, b.id])).toBe(1);
     expect(s().notes.map((x) => [x.text, x.trashed])).toEqual([['B', false]]);
     // All of them restored meanwhile: nothing is deleted, nothing written.
     await s().setTrashed(b.id, true);
     vi.mocked(syncFirst).mockImplementationOnce(async () => {
       await store.addNoteEvent(pid, { id: 'restore00002', kind: 'restore', note: b.id, source: 'writer', at: await later(), text: '' });
     });
-    expect(await s().deleteAllForGood()).toBe(0);
+    expect(await s().deleteAllForGood([b.id])).toBe(0);
     expect(s().notes.map((x) => [x.text, x.trashed])).toEqual([['B', false]]);
+  });
+
+  // Fix round 2 (re-review N1): the sync that runs first must not widen what one press deletes.
+  it('deleteAllForGood never deletes a note that came into the trash during its sync: one restored, one newly arrived', async () => {
+    await s().load(pid);
+    const a = await s().add({ target: null, on: '', text: 'A' });
+    const b = await s().add({ target: null, on: '', text: 'B' });
+    await s().setTrashed(a.id, true);
+    await s().setTrashed(b.id, true);
+    const asked = s().notes.filter((x) => x.trashed).map((x) => x.id);
+    // The pass brings another device's restore of B, and a note that device moved to its trash.
+    vi.mocked(syncFirst).mockImplementationOnce(async () => {
+      await store.addNoteEvent(pid, { id: 'restore00003', kind: 'restore', note: b.id, source: 'writer', at: await later(), text: '' });
+      await store.addNoteEvent(pid, { id: 'arrived00000', kind: 'note', note: 'arrived00000', target: null, on: '', source: 'writer', at: await later(), text: 'Trashed on the laptop, to think about' });
+      await store.addNoteEvent(pid, { id: 'arrivedtrash', kind: 'trash', note: 'arrived00000', source: 'writer', at: await later(), text: '' });
+    });
+    expect(await s().deleteAllForGood(asked)).toBe(1);
+    expect(s().notes.map((x) => [x.text, x.trashed]).sort()).toEqual([['B', false], ['Trashed on the laptop, to think about', true]]);
+    expect((await events()).filter((e) => e.extra?.forGood === true).map((e) => e.note)).toEqual([a.id]);
+  });
+
+  it('deleteAllForGood leaves alone notes trashed elsewhere since the last pull: only the ones asked about go', async () => {
+    await s().load(pid);
+    const a = await s().add({ target: null, on: '', text: 'A' });
+    const other = await s().add({ target: null, on: '', text: 'Open here, trashed on the laptop an hour ago' });
+    await s().setTrashed(a.id, true);
+    vi.mocked(syncFirst).mockImplementationOnce(async () => {
+      await store.addNoteEvent(pid, { id: 'elsetrash000', kind: 'trash', note: other.id, source: 'writer', at: await later(), text: '' });
+    });
+    expect(await s().deleteAllForGood([a.id])).toBe(1);
+    expect(s().notes.map((x) => [x.id, x.trashed])).toEqual([[other.id, true]]);
+    expect((await events()).map((e) => e.id)).toContain(other.id);
   });
 
   it('a pass that fails or never ends does not stop the deletion', async () => {
@@ -606,6 +639,6 @@ describe('a note in the trash deleted for good', () => {
 
   it('with no book open both throw and nothing is written', async () => {
     await expect(s().deleteForGood('nothing00000')).rejects.toThrow();
-    await expect(s().deleteAllForGood()).rejects.toThrow();
+    await expect(s().deleteAllForGood(['nothing00000'])).rejects.toThrow();
   });
 });

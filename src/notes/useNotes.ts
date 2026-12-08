@@ -56,8 +56,12 @@ export interface NotesState {
    * and pushed; the notes are read again either way.
    */
   deleteForGood(noteId: string): Promise<void>;
-  /** Deletes every note in the trash for good, after the same sync; resolves how many went. Nothing is written when there is none. */
-  deleteAllForGood(): Promise<number>;
+  /**
+   * Deletes for good those of `noteIds` (the notes the writer was asked about) that are still in
+   * the trash after the same sync; resolves how many went. No other note goes, whatever came into
+   * the trash meanwhile. Nothing is written, and nothing synced, when there is none.
+   */
+  deleteAllForGood(noteIds: readonly string[]): Promise<number>;
 }
 
 /** The parsed events of the loaded book, by path, with the text they were parsed from. */
@@ -197,18 +201,20 @@ export const useNotes: UseBoundStore<StoreApi<NotesState>> = create<NotesState>(
 
   /** A deletion for good under way, by what it deletes: asked for again meanwhile, the caller waits for the first. */
   const deleting = new Map<string, Promise<number>>();
-  const forGood = (projectId: string, noteId: string | null): Promise<number> => {
-    const key = JSON.stringify([projectId, noteId]);
+  const forGood = (projectId: string, noteId: string | readonly string[]): Promise<number> => {
+    if (typeof noteId !== 'string' && noteId.length === 0) return Promise.resolve(0);
+    const key = JSON.stringify([projectId, typeof noteId === 'string' ? noteId : [...noteId].sort()]);
     const running = deleting.get(key);
     if (running) return running;
     const done = (async () => {
       const store = getStore();
       // One sync pass first, when the book is linked and online: a note restored on another
       // device is then out of the trash here too, and is not deleted (the store refuses it; with
-      // all of them, it is not among them). Best effort: bounded, and a failure changes nothing.
+      // several, it is not among them). The pass may also bring notes into the trash: none of
+      // those goes, only what was asked about. Best effort: bounded, and a failure changes nothing.
       await syncFirst(projectId).catch((e: unknown) => console.error(e));
       try {
-        const removed = noteId === null ? (await store.deleteTrashedNotesForGood(projectId)).removed : (await store.deleteNoteForGood(projectId, noteId), 1);
+        const removed = typeof noteId === 'string' ? (await store.deleteNoteForGood(projectId, noteId), 1) : (await store.deleteTrashedNotesForGood(projectId, noteId)).removed;
         if (removed > 0) requestSync('edit');
         return removed;
       } finally {
@@ -231,8 +237,8 @@ export const useNotes: UseBoundStore<StoreApi<NotesState>> = create<NotesState>(
       await forGood(book(), noteId);
     },
 
-    async deleteAllForGood() {
-      return forGood(book(), null);
+    async deleteAllForGood(noteIds) {
+      return forGood(book(), noteIds);
     },
 
     async add({ target, on, text, colour, source, author }) {
