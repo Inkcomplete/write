@@ -22,6 +22,8 @@ import ConflictView from './ConflictView';
 import { BookStorage } from './StorageView';
 import { useBookSync } from './bookSync';
 import { useProgressFor } from '../goals/useProgress';
+import { usePromiseFor } from '../goals/usePromise';
+import { usePlaceTimeFor, type Place } from '../goals/placeTime';
 import BibleEditor from './BibleEditor';
 import { LookButton, usePageColumn } from './LookSettings';
 import ConfirmDialog from './ConfirmDialog';
@@ -306,6 +308,23 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   useBookSync(projectId, ready);
   // Wordict's session and the book's word records, while this tab holds the book (step 10, F16).
   useProgressFor(projectId, ready);
+  // The promise, and time by place, on this device while this tab holds the book (section H, F21).
+  usePromiseFor(projectId, ready);
+  const place: Place | null =
+    screen !== 'book'
+      ? null
+      : view === 'notes'
+        ? 'notes'
+        : view === 'corkboard' || view === 'plot'
+          ? 'planning'
+          : entry
+            ? 'sideworld'
+            : draft
+              ? draft.meta.page === 'note'
+                ? 'notes'
+                : 'book'
+              : null;
+  usePlaceTimeFor(projectId, ready, place);
 
   useEffect(() => {
     // Save the scene being left before reading the next one, so reopening a
