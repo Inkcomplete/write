@@ -210,6 +210,43 @@ export function providerContract(
       expect(await b.list(project)).toEqual([]);
     });
 
+    // Step 11 (preflight F12): the share records, shares/<id>.md, one per shared copy.
+    it('writes, lists, reads and overwrites a share record (shares/<id>.md), with the revision rules of any text file', async () => {
+      const { a, b, project } = await fresh();
+      const path = 'shares/k3j4h5g6f7d8.md';
+      const record = '---\nid: k3j4h5g6f7d8\nwhere: gdocs\nlink: https://docs.google.com/document/d/fake-doc-id-1/edit\n---\nShared copy of “The Crossing” on Google Docs, made on 5 December 2026.\n';
+      const w1 = await a.write(project, path, record, null);
+      await a.write(project, 'manuscript/s1.md', 'scene', null);
+      expect((await b.list(project)).map((f) => f.path).sort()).toEqual(['manuscript/s1.md', path]);
+      expect((await b.list(project)).find((f) => f.path === path)?.revision).toBe(w1.revision);
+      expect(await b.read(project, path)).toEqual({ text: record, revision: w1.revision });
+      await expect(b.write(project, path, 'again', null)).rejects.toBeInstanceOf(ConflictError);
+      await expect(b.write(project, path, 'again', 'stale')).rejects.toBeInstanceOf(ConflictError);
+      expect((await a.read(project, path)).text).toBe(record);
+      const stopped = record.replace('---\nShared', 'stoppedAt: 2026-12-06T09:00:00.000Z\n---\nShared');
+      const w2 = await b.write(project, path, stopped, w1.revision);
+      expect(w2.revision).not.toBe(w1.revision);
+      expect(await a.read(project, path)).toEqual({ text: stopped, revision: w2.revision });
+      expect((await a.list(project)).find((f) => f.path === path)?.revision).toBe(w2.revision);
+      // A second record sits beside it, written from the other instance.
+      const other = 'shares/zz9yy8xx7ww6.md';
+      await b.write(project, other, 'two', null);
+      for (const p of [a, b]) expect((await p.list(project)).map((f) => f.path).sort()).toEqual(['manuscript/s1.md', path, other]);
+    });
+
+    it('anything else under shares/ is not listed, before or after a record is written beside it', async () => {
+      const { a, b, project, putRaw } = await fresh();
+      expect(putRaw, 'the pair needs putRaw for the shares cases').toBeDefined();
+      const path = 'shares/k3j4h5g6f7d8.md';
+      // (No name differing from the record's only by case: several storages take those for one file.)
+      const strays = ['shares/notes.txt', 'shares/.DS_Store', 'shares/k3j4h5g6f7d8.md~', 'shares/readme.md', 'shares/k3j4h5g6f7d8.json', 'shares/zz9yy8xx7ww6.fountain', 'shares/The Crossing.docx'];
+      for (const stray of strays) await putRaw!(project, stray, new TextEncoder().encode('not the app’s'));
+      expect(await b.list(project)).toEqual([]);
+      const w = await a.write(project, path, 'record', null);
+      expect((await b.list(project)).map((f) => f.path)).toEqual([path]);
+      expect(await b.read(project, path)).toEqual({ text: 'record', revision: w.revision });
+    });
+
     it(options.contentRevisions ? 'changes the revision whenever the text changes' : 'changes the revision on every write', async () => {
       const { a, project } = await fresh();
       const first = await a.write(project, 'project.json', 'same', null);
