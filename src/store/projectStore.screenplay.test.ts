@@ -4,6 +4,7 @@ import { ProjectStore, NotFoundError } from './projectStore';
 import { parseSceneFile, serializeSceneFile } from '../project/sceneFile';
 import { sceneIds } from '../project/binder';
 import type { SceneMeta } from '../project/types';
+import { DETAIL_KEYS } from '../project/details';
 
 /** Settles a conflict as the writer would, after being shown its current versions. */
 async function resolve(store: ProjectStore, projectId: string, path: string, choice: 'local' | 'remote' | 'both') {
@@ -208,5 +209,67 @@ describe('setAuthor', () => {
     const m = await store.createProject('Book', 'novel');
     expect(await store.setAuthor(m.id, 'Someone')).toBe(false);
     expect(Object.hasOwn(await store.loadManifest(m.id), 'author')).toBe(false);
+  });
+});
+
+// Step 9 (preflight F1, constraint 8): book details are a novel's. A screenplay's file, and its author, are as before.
+describe('book details leave a screenplay alone', () => {
+  const file = async (store: ProjectStore, id: string) => (await store.db.files.get([id, 'project.json']))!;
+
+  it('project.json of a screenplay with an author is, byte for byte, what it was before step 9', async () => {
+    const { store, id } = await fresh();
+    await store.setAuthor(id, 'Mara Quill');
+    expect((await file(store, id)).text).toBe(
+      [
+        '{',
+        '  "formatVersion": 2,',
+        `  "id": "${id}",`,
+        '  "title": "Harbour Lights",',
+        '  "kind": "screenplay",',
+        '  "binder": [],',
+        '  "plotLines": [],',
+        '  "cells": {},',
+        '  "beatTemplate": null,',
+        '  "labels": [',
+        '    {',
+        '      "id": "needs-review",',
+        '      "title": "Needs review",',
+        '      "colour": "amber"',
+        '    },',
+        '    {',
+        '      "id": "rework",',
+        '      "title": "Rework",',
+        '      "colour": "red"',
+        '    },',
+        '    {',
+        '      "id": "sent-for-proofreading",',
+        '      "title": "Sent for proofreading",',
+        '      "colour": "blue"',
+        '    }',
+        '  ],',
+        '  "author": "Mara Quill"',
+        '}',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('setDetail and setTitle write nothing into a screenplay', async () => {
+    const { store, id } = await fresh();
+    await store.setAuthor(id, 'Mara Quill');
+    const before = await file(store, id);
+    for (const key of DETAIL_KEYS) expect(await store.setDetail(id, key, key === 'language' ? 'sv' : 'Someone')).toBe(false);
+    expect(await store.setTitle(id, 'Another Title')).toBe(false);
+    expect(await file(store, id)).toEqual(before);
+    expect((await store.loadManifest(id)).author).toBe('Mara Quill');
+    expect((await store.listProjects())[0]!.title).toBe('Harbour Lights');
+  });
+
+  it('setAuthor keeps a hand-written `details` as it is, and never reads it', async () => {
+    const { store, id } = await fresh();
+    const m = await store.loadManifest(id);
+    await store.saveManifest(id, { ...m, details: { author: 'Someone Else' } });
+    expect(await store.setAuthor(id, 'Mara Quill')).toBe(true);
+    expect(await store.loadManifest(id)).toMatchObject({ author: 'Mara Quill', details: { author: 'Someone Else' } });
   });
 });

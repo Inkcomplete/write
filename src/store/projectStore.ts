@@ -23,6 +23,7 @@ import {
   coverOf,
   picturesOf,
 } from '../project/manifest';
+import { cleanDetail, detailsRecord, isLanguageTag, type DetailKey } from '../project/details';
 import type { BeatTemplate } from '../project/beats';
 import { findNode, insertNode, removeNode, sceneIds, updateFolder } from '../project/binder';
 import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
@@ -153,6 +154,14 @@ export class StorageUnavailableError extends Error {
   constructor(message = 'Browser storage is unavailable') {
     super(message);
     this.name = 'StorageUnavailableError';
+  }
+}
+
+/** A book cannot be renamed to nothing. The message is the sentence shown to the writer. */
+export class EmptyTitleError extends Error {
+  constructor() {
+    super('Give the book a title first.');
+    this.name = 'EmptyTitleError';
   }
 }
 
@@ -661,6 +670,40 @@ export class ProjectStore {
       const { author: _old, ...rest } = m;
       return next === '' ? rest : { ...rest, author: next };
     });
+  }
+
+  /**
+   * Sets one of a novel's details (step 9, preflight F14): an ordinary edit of project.json. The
+   * value is stored as cleanDetail gives it; an empty one removes the key, and removes `details`
+   * when that leaves nothing in it (a book that never filled a detail in is never written). A
+   * language that is not a language code is not saved (F15); an ISBN is saved as typed (F36). Other
+   * keys of `details` are kept. A screenplay has no details. Resolves whether it wrote.
+   */
+  async setDetail(projectId: string, key: DetailKey, value: string): Promise<boolean> {
+    const next = cleanDetail(key, value);
+    if (key === 'language' && next !== '' && !isLanguageTag(next)) return false;
+    return this.updateManifest(projectId, (m) => {
+      if (m.kind !== 'novel') return m;
+      const old = detailsRecord(m) ?? {};
+      const had = Object.hasOwn(old, key);
+      if (next === '' ? !had : old[key] === next) return m;
+      const { [key]: _old, ...others } = old;
+      if (next !== '') return { ...m, details: { ...old, [key]: next } };
+      if (Object.keys(others).length) return { ...m, details: others };
+      const { details: _details, ...rest } = m;
+      return rest;
+    });
+  }
+
+  /**
+   * Renames a novel (step 9, preflight F2): the trimmed title goes into project.json and the book's
+   * row, so every list and heading follows. An empty title throws EmptyTitleError. A screenplay is
+   * not renamed. Resolves whether it wrote.
+   */
+  async setTitle(projectId: string, title: string): Promise<boolean> {
+    const next = title.trim();
+    if (next === '') throw new EmptyTitleError();
+    return this.updateManifest(projectId, (m) => (m.kind !== 'novel' || m.title === next ? m : { ...m, title: next }));
   }
 
   /** Sets a scene's beat (null clears it). Throws SceneNotFoundError if the scene is not in the binder. Resolves whether it wrote. */
