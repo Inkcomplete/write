@@ -81,6 +81,8 @@ export default function PlotrisGame({ projectId, onClose, rng = Math.random }: {
   const [best, setBest] = useState<number | null>(() => readBest());
   const [owedShown, setOwedShown] = useState(false);
   const [said, setSaid] = useState('');
+  /** Says `text` in the live region; the same sentence twice in a row is said again (a no-break space tells them apart). */
+  const say = useCallback((text: string) => setSaid((before) => (text && before === text ? `${text}\u00a0` : text)), []);
   const [soft, setSoft] = useState(false);
   /** Moves the fall timer on: each row fallen or piece dropped starts a fresh wait. */
   const [steps, step] = useReducer((n: number) => n + 1, 0);
@@ -119,8 +121,8 @@ export default function PlotrisGame({ projectId, onClose, rng = Math.random }: {
     handOver();
     setSoft(false);
     setStatus('paused');
-    setSaid(GAME_TEXT.paused + '.');
-  }, [handOver]);
+    say(GAME_TEXT.paused + '.');
+  }, [handOver, say]);
 
   const resume = () => {
     if (status !== 'paused') return;
@@ -142,11 +144,11 @@ export default function PlotrisGame({ projectId, onClose, rng = Math.random }: {
         handOver();
         setSoft(false);
         setBest(saveBest(after.score));
-        setSaid(overText(after.score));
-      } else if (after.cleared > 0) setSaid(tiedText(after.cleared));
+        say(overText(after.score));
+      } else if (after.cleared > 0) say(tiedText(after.cleared));
       redraw();
     },
-    [handOver],
+    [handOver, say],
   );
 
   const begin = () => {
