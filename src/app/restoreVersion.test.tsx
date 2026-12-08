@@ -21,6 +21,10 @@ import { resetVaultForTests, setApiKey } from '../vault/vault';
 import { fakePasskeys, TEST_API_KEY as KEY, TEST_PASSPHRASE as PASS } from '../vault/testing';
 import type { ProjectStore } from '../store/projectStore';
 import { parseSceneFile } from '../project/sceneFile';
+import { countsSettled } from '../goals/counter';
+import { deviceId } from '../goals/device';
+import { localDay } from '../goals/days';
+import { parseStats, statsPath } from '../goals/stats';
 
 vi.mock('../vault/params', () => ({ PBKDF2_ITERATIONS: 1000 }));
 
@@ -256,5 +260,29 @@ describe('history is not sent anywhere (F25)', () => {
     expect(sent).toContain('The river dropped.');
     expect(sent).not.toContain(secret);
     expect(sent).not.toContain('only history holds');
+  });
+});
+
+describe('a restored version is not counted (step 10, F4)', () => {
+  it('the words a restore takes out or brings back are not counted; typing after it is', async () => {
+    openApp(bookHref(pid, sceneId));
+    const first = await findEditor();
+    typeAtEnd(first.editor, ' The quay flooded.');
+    await act(() => flushPendingSave());
+    const original = (await kept()).find((v) => v.body === 'The tide rose.')!;
+    typeAtEnd(first.editor, ' Mara ran.');
+    await act(async () => {
+      expect(await restoreVersion(pid, original.id)).toBe('restored');
+    });
+    const { editor } = await findEditor();
+    await waitFor(() => expect(editor.getText()).toBe('The tide rose.'));
+    await act(() => flushPendingSave());
+    await countsSettled();
+    const own = async () => parseStats((await store.db.files.get([pid, statsPath(await deviceId(store))]))!.text).days;
+    expect(await own()).toEqual({ [localDay(new Date())]: { added: 5, removed: 0 } });
+    typeAtEnd(editor, ' Again.');
+    await act(() => flushPendingSave());
+    await countsSettled();
+    expect(await own()).toEqual({ [localDay(new Date())]: { added: 6, removed: 0 } });
   });
 });

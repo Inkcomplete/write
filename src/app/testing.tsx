@@ -5,6 +5,7 @@ import App from './App';
 import { setStore } from './store';
 import { resetProject } from './useProject';
 import { resetAutosave } from './autosave';
+import { resetCounter } from '../goals/counter';
 import { setProviders } from '../storage/providers';
 import { ProjectStore } from '../store/projectStore';
 import type { SceneMeta } from '../project/types';
@@ -18,6 +19,7 @@ export async function freshStore(): Promise<ProjectStore> {
   location.hash = '';
   resetProject();
   resetAutosave();
+  resetCounter();
   setProviders(null);
   return store;
 }

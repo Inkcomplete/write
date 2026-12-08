@@ -19,6 +19,10 @@ import { memoryLocks } from './testing';
 import type { BibleMeta, SceneMeta } from '../project/types';
 import { stringify } from 'yaml';
 import { parseSceneFile } from '../project/sceneFile';
+import { deviceId } from '../goals/device';
+import { localDay } from '../goals/days';
+import { setWordictPrefs } from '../goals/prefs';
+import { parseStats, statsPath } from '../goals/stats';
 
 let n = 0;
 let store: ProjectStore;
@@ -554,3 +558,51 @@ async function olderVersionRecoverUnsaved(s: ProjectStore): Promise<void> {
     localStorage.removeItem(key);
   }
 }
+
+describe('unsaved journal: words recovered after a crash are counted once (step 10, F15)', () => {
+  const ownRecord = async () => {
+    const row = await store.db.files.get([pid, statsPath(await deviceId(store))]);
+    return row ? parseStats(row.text).days : null;
+  };
+
+  it('counts the recovered words against the stored text, once, on the day of the recovery', async () => {
+    journalEdit(pid, meta, 'Stored. Typed but never saved.', 1);
+    expect(await recoverUnsaved(store)).toBe(1);
+    expect(await ownRecord()).toEqual({ [localDay(new Date())]: { added: 4, removed: 0 } });
+    // The same entry again (another tab wrote it back): the text is stored, no difference, nothing counted.
+    journalEdit(pid, meta, 'Stored. Typed but never saved.', 2);
+    await recoverUnsaved(store);
+    expect(await ownRecord()).toEqual({ [localDay(new Date())]: { added: 4, removed: 0 } });
+  });
+
+  it('counts nothing for a note page, for an entry holding Claude’s change, or while counting is off', async () => {
+    const note = await store.createScene(pid, null, 'Ideas', 'note');
+    journalEdit(pid, note, 'Words in a note page.', 1);
+    journalEdit(pid, meta, 'Stored. And Claude’s words.', 2, false, 'assistant');
+    await recoverUnsaved(store);
+    expect((await store.readScene(pid, note.id)).body).toBe('Words in a note page.');
+    expect(await ownRecord()).toBeNull();
+    setWordictPrefs({ count: false });
+    const fresh = (await store.readScene(pid, meta.id)).meta;
+    journalEdit(pid, fresh, 'Stored. And Claude’s words. Typed while off.', 3);
+    await recoverUnsaved(store);
+    expect(await ownRecord()).toBeNull();
+    setWordictPrefs({ count: true });
+  });
+
+  it('a record that cannot be written changes nothing about the recovery', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'addCounted').mockRejectedValue(new Error('quota'));
+    journalEdit(pid, meta, 'Stored. Recovered all the same.', 1);
+    expect(await recoverUnsaved(store)).toBe(1);
+    expect((await store.readScene(pid, meta.id)).body).toBe('Stored. Recovered all the same.');
+    expect(entry(meta.id)).toBeNull();
+  });
+
+  it('a story bible entry recovered is not counted', async () => {
+    const created = await store.createBibleEntry(pid, 'character', 'Mara');
+    journalBibleEdit(pid, created, 'Keeps the lighthouse, alone.', 1);
+    expect(await recoverUnsaved(store)).toBe(1);
+    expect(await ownRecord()).toBeNull();
+  });
+});

@@ -17,6 +17,9 @@ import {
 import { ProjectStore } from '../store/projectStore';
 import { setBookLocks } from './bookLock';
 import type { SceneMeta } from '../project/types';
+import { deviceId } from '../goals/device';
+import { localDay } from '../goals/days';
+import { parseStats, statsPath } from '../goals/stats';
 
 let n = 0;
 let store: ProjectStore;
@@ -95,7 +98,8 @@ describe('unsaved journal: screenplay scenes', () => {
     expect(await recoverUnsaved(store)).toBe(1);
     const read = await store.readScene(pid, meta.id);
     expect(read).toMatchObject({ body: SCRIPT, ext: 'fountain', meta: { labels: ['rework'] } });
-    expect((await store.filePaths(pid)).sort()).toEqual([`manuscript/${meta.id}.fountain`, 'project.json']);
+    // Besides the scene, only this device's word record (the recovered words are counted, step 10).
+    expect((await store.filePaths(pid)).filter((p) => !p.startsWith('stats/')).sort()).toEqual([`manuscript/${meta.id}.fountain`, 'project.json']);
     expect(localStorage.getItem(scriptKey(meta.id))).toBeNull();
   });
 
@@ -120,5 +124,14 @@ describe('unsaved journal: screenplay scenes', () => {
     expect(localStorage.getItem(scriptKey(meta.id))).not.toBeNull();
     expect(await recoverUnsaved(store)).toBe(1);
     expect((await store.readScene(pid, meta.id)).body).toBe(SCRIPT);
+  });
+});
+
+describe('screenplay journal: recovered words are counted like a scene’s (step 10, F15)', () => {
+  it('counts the words of a recovered script scene once', async () => {
+    journalScriptEdit(pid, meta, 'Stored.\n\nMARA\nLate again.\n', 1);
+    expect(await recoverUnsaved(store)).toBe(1);
+    const row = await store.db.files.get([pid, statsPath(await deviceId(store))]);
+    expect(parseStats(row!.text).days).toEqual({ [localDay(new Date())]: { added: 3, removed: 0 } });
   });
 });
