@@ -254,7 +254,7 @@ export default function Binder({
           setConfirm({
             node,
             title: notes.has(node.id) ? 'Move this note page to the trash?' : 'Move this scene to the trash?',
-            text: `“${name}” has ${formatWords(words)}. You can get it back from an exported zip.`,
+            text: `“${name}” has ${formatWords(words)}. You can get it back from the Trash page.`,
           });
           return;
         }
