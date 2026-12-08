@@ -436,6 +436,13 @@ export function googleShareTarget(auth: GoogleShareAuth, options: GoogleShareOpt
         await trashQuietly(copy.id);
         throw cancelled();
       }
+      // The caller records the copy before it can be public; a copy that cannot be recorded gets no link.
+      try {
+        await input.uploaded?.({ remoteId: copy.id, link: copy.link });
+      } catch (error) {
+        await trashQuietly(copy.id);
+        throw error;
+      }
       step('link');
       const permissionId = await makeLink(copy, input.access);
       return { remoteId: copy.id, permissionId, link: copy.link };

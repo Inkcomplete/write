@@ -1318,6 +1318,7 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
 .export-dialog .field-help:empty { display: none; }
 
 /* The Share dialog (step 11): built on the export dialog's look. */
+.share-fields { display: contents; margin: 0; padding: 0; border: 0; min-width: 0; }
 .share-how { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .share-how > legend { padding: 0; margin-bottom: 2px; font-size: var(--text-xs); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
 .share-choice > label { display: flex; align-items: center; gap: 10px; min-height: 36px; font-weight: 500; cursor: pointer; }

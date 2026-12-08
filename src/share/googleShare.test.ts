@@ -396,6 +396,34 @@ describe('create', () => {
     expect(s.drive.permissionsOf(doc!.id)).toEqual([]);
   });
 
+  it('`uploaded` is told of the copy after the upload and before the link is asked for: nothing is public yet (T5 review I1)', async () => {
+    const s = setup();
+    const seen: Array<{ copy: { remoteId: string; link: string | null }; permissions: unknown[]; linkAsked: boolean }> = [];
+    const made = await s.target.create(
+      input({
+        uploaded: async (copy) => {
+          seen.push({ copy, permissions: s.drive.permissionsOf(copy.remoteId), linkAsked: s.sent().some((r) => r.startsWith('POST') && r.includes('/permissions')) });
+        },
+      }),
+      () => {},
+    );
+    expect(seen).toEqual([{ copy: { remoteId: made.remoteId, link: made.link }, permissions: [], linkAsked: false }]);
+    expect(s.drive.permissionsOf(made.remoteId)).toHaveLength(1);
+  });
+
+  it('when `uploaded` rejects (the copy could not be recorded) no link is made, the copy goes to the trash, and its error is passed on', async () => {
+    const s = setup();
+    const refusal = new ShareError('refused', 'Not recorded.');
+    const steps: string[] = [];
+    const error = await caught(s.target.create(input({ uploaded: () => Promise.reject(refusal) }), (step) => steps.push(step)));
+    expect(error).toBe(refusal);
+    expect(steps).toEqual(['upload']);
+    const [doc] = docs(s.drive);
+    expect(doc!.trashed).toBe(true);
+    expect(s.drive.permissionsOf(doc!.id)).toEqual([]);
+    expect(s.sent().some((r) => r.startsWith('POST') && r.includes('/permissions'))).toBe(false);
+  });
+
   it('a share id the app could not have made is refused before any request; a book id of another shape is left out of the copy’s marks', async () => {
     const s = setup();
     await expect(s.target.create(input({ shareId: "x' or name = 'y" }), () => {})).rejects.toThrow();

@@ -51,6 +51,12 @@ export type MadeCopy =
   | { remoteId: string; permissionId: string; link: string }
   | { remoteId: string; permissionId: null; link: null; openUrl: string };
 
+/** A copy that is up and has no link yet. `link` is where its link will lead once made, when the service already says so (Google), else null. */
+export interface UploadedCopy {
+  remoteId: string;
+  link: string | null;
+}
+
 export interface LinkTarget {
   where: LinkWhere;
   /** False when this copy of Inkcomplete has no client id for it: the choice is shown disabled. */
@@ -68,12 +74,16 @@ export interface LinkTarget {
   signIn?(): Promise<void>;
   /**
    * Uploads the copy (`step('upload')`), then makes the link (`step('link')`). `cancelled` is
-   * asked before the upload and before the link: when it says yes no link is made, a copy already
-   * uploaded is moved to the trash, and `create` rejects. A failure after the upload carries
-   * `ShareError.left`.
+   * asked before the upload and once more when the copy is up: when it says yes no link is made,
+   * a copy already uploaded is moved to the trash, and `create` rejects.
+   *
+   * `uploaded` is awaited when the copy is up and before the link is asked for: the caller writes
+   * the share record there, so that no link ever exists that no record points at (a tab can die
+   * at any moment). When it rejects, no link is made, the copy is moved to the trash, and
+   * `create` rejects with what it rejected with. A failure after that carries `ShareError.left`.
    */
   create(
-    input: { shareId: string; bookId: string; name: string; docx: Uint8Array; access: LinkAccess; cancelled?: () => boolean },
+    input: { shareId: string; bookId: string; name: string; docx: Uint8Array; access: LinkAccess; cancelled?: () => boolean; uploaded?: (copy: UploadedCopy) => Promise<void> },
     step: (s: 'upload' | 'link') => void,
   ): Promise<MadeCopy>;
   /**

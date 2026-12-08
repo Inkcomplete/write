@@ -11,6 +11,7 @@ import { resetVaultForTests } from '../vault/vault';
 import { requestSync } from '../sync/syncScheduler';
 import ShareDialog, { SHARE_TEXT } from './ShareDialog';
 import { ShareNotSavedError } from '../store/projectStore';
+import { hasActiveLink } from '../share/shareRecord';
 import type { LinkTarget } from '../share/targets';
 import { googleShareTarget } from '../share/googleShare';
 import { fakeDrive, type FakeDrive } from '../storage/testing/fakeDrive';
@@ -549,7 +550,6 @@ describe('link choices (the dialog renders the targets it is given)', () => {
 describe('As a Google Docs link (T5; plan Task 10, preflight F16, F18, F20, F24)', () => {
   const SNAPSHOT = SNAPSHOT_LINK;
   const KEPT = 'It is kept in your Google Drive, in Inkcomplete › Shared copies.';
-  const NOT_LISTED = 'This copy could not be added to the list of what you have shared from this book.';
 
   /** The real Google target over the strict fake Drive; `hold` keeps a request waiting until released. */
   function google(over: { getToken?: (interactive: boolean) => Promise<string> } = {}) {
@@ -617,7 +617,6 @@ describe('As a Google Docs link (T5; plan Task 10, preflight F16, F18, F20, F24)
     expect(await within(dialog).findByText('Making the link…')).toHaveAttribute('role', 'status');
     const [doc] = docsIn(g.drive);
     expect(g.drive.permissionsOf(doc!.id)).toEqual([]);
-    expect(await shares()).toEqual([]);
     releaseLink();
 
     await within(dialog).findByRole('heading', { name: 'Shared as a Google Doc' });
@@ -663,9 +662,11 @@ describe('As a Google Docs link (T5; plan Task 10, preflight F16, F18, F20, F24)
       copyDeletedAt: null,
       removedAt: null,
     });
-    expect(record!.linkCreatedAt).toBe(record!.sharedAt);
-    expect(record!.accessChangedAt).toBe(record!.sharedAt);
+    // Recorded when the copy was up, then again as the link that was made (a new link, later than the first save).
+    expect(Date.parse(record!.linkCreatedAt!)).toBeGreaterThan(Date.parse(record!.sharedAt));
+    expect(record!.accessChangedAt).toBe(record!.linkCreatedAt);
     expect(doc!.appProperties).toEqual({ inkcompleteShare: record!.id, inkcompleteBook: pid });
+    expect(saveShare).toHaveBeenCalledTimes(2);
     expect(saveShare.mock.calls.every(([, , options]) => options?.newLink === true)).toBe(true);
     expect(requestSync).toHaveBeenCalledWith('edit');
 
@@ -674,6 +675,42 @@ describe('As a Google Docs link (T5; plan Task 10, preflight F16, F18, F20, F24)
     expect(await within(dialog).findByText('Copied.')).toHaveAttribute('role', 'status');
     await user.click(within(dialog).getByRole('button', { name: 'Done' }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('the copy is recorded before it can be public: a tab that dies while the link is made leaves a listed record of that copy, from which it can be stopped (T5 review I1)', async () => {
+    await salt();
+    const g = google();
+    const releaseLink = g.hold((url, method) => method === 'POST' && url.includes('/permissions'));
+    const { user, dialog } = await openWithGoogle(g);
+    await share(user, dialog);
+    await within(dialog).findByText('Making the link…');
+    // The request for the link has not been answered; whatever happens to the tab now, the list holds the copy.
+    const [doc] = docsIn(g.drive);
+    expect(g.drive.permissionsOf(doc!.id)).toEqual([]);
+    const [early] = await shares();
+    expect(early).toMatchObject({ where: 'gdocs', remoteId: doc!.id, link: linkOfDoc(doc!.id), permissionId: null, access: 'view', stoppedAt: null, copyDeletedAt: null });
+    expect(early!.linkCreatedAt).not.toBeNull();
+    expect(hasActiveLink(early!)).toBe(true);
+    expect(doc!.appProperties!.inkcompleteShare).toBe(early!.id);
+    // The tab is gone; Google makes the link. From the record alone, on a fresh start, the link can be removed.
+    cleanup();
+    releaseLink();
+    await waitFor(() => expect(g.drive.permissionsOf(doc!.id)).toHaveLength(1));
+    await g.target.stop(early!);
+    expect(g.drive.permissionsOf(doc!.id)).toEqual([]);
+  });
+
+  it('M4: while Share works the choices cannot be changed', async () => {
+    await salt();
+    const g = google();
+    const release = g.hold((url) => url.includes('/upload/'));
+    const { user, dialog } = await openWithGoogle(g);
+    await share(user, dialog);
+    await within(dialog).findByText('Uploading to your Google Drive…');
+    for (const control of [...within(dialog).getAllByRole('radio'), ...within(dialog).getAllByRole('checkbox'), within(dialog).getByRole('combobox')]) expect(control).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeEnabled();
+    release();
+    await within(dialog).findByRole('heading', { name: 'Shared as a Google Doc' });
   });
 
   it('Comment, with open notes: a commenter link, the notes in the copy, and the screen says both', async () => {
@@ -748,7 +785,7 @@ describe('As a Google Docs link (T5; plan Task 10, preflight F16, F18, F20, F24)
     expect(await shares()).toEqual([]);
   });
 
-  it('Google forbids a link anyone can open: the dialog says so and that the copy is in Drive, not shared; nothing is listed as shared', async () => {
+  it('Google forbids a link anyone can open: the dialog says so and that the copy is in Drive, not shared; the copy is listed, as not shared', async () => {
     await salt();
     const g = google();
     g.drive.blockAnyoneLinks = true;
@@ -760,7 +797,11 @@ describe('As a Google Docs link (T5; plan Task 10, preflight F16, F18, F20, F24)
     );
     const [doc] = docsIn(g.drive);
     expect(g.drive.permissionsOf(doc!.id)).toEqual([]);
-    expect(await shares()).toEqual([]);
+    // Listed, so that the copy can be deleted from the list of shared copies; and it does not read as shared.
+    const [record] = await shares();
+    expect(record).toMatchObject({ remoteId: doc!.id, permissionId: null, copyDeletedAt: null });
+    expect(record!.stoppedAt).not.toBeNull();
+    expect(hasActiveLink(record!)).toBe(false);
   });
 
   it('the connection goes after the upload and before the link: the sentence, and that the copy is in Drive, not shared', async () => {
@@ -771,7 +812,9 @@ describe('As a Google Docs link (T5; plan Task 10, preflight F16, F18, F20, F24)
     await share(user, dialog);
     expect((await within(dialog).findByRole('alert')).textContent).toBe('You seem to be offline. Try again when you are back online. The copy is in your Drive, not shared.');
     expect(g.drive.permissionsOf(docsIn(g.drive)[0]!.id)).toEqual([]);
-    expect(await shares()).toEqual([]);
+    const [record] = await shares();
+    expect(record!.remoteId).toBe(docsIn(g.drive)[0]!.id);
+    expect(hasActiveLink(record!)).toBe(false);
   });
 
   it('the answer about the link is lost for good: the screen says the link may work, shows it, and the copy is listed as shared', async () => {
@@ -800,7 +843,7 @@ describe('As a Google Docs link (T5; plan Task 10, preflight F16, F18, F20, F24)
     expect(record!.linkCreatedAt).toBe(record!.sharedAt);
   });
 
-  it('the record cannot be saved: read again, tried once more, then said plainly, with the link still on the screen; no link in a log', async () => {
+  it('the copy cannot be recorded: read again, tried once more, then no link is made, the copy goes to the trash, and it is said plainly; nothing of it in a log', async () => {
     await salt();
     const g = google();
     const saveShare = vi.spyOn(store, 'saveShare').mockRejectedValue(new ShareNotSavedError());
@@ -808,16 +851,34 @@ describe('As a Google Docs link (T5; plan Task 10, preflight F16, F18, F20, F24)
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { user, dialog } = await openWithGoogle(g);
     await share(user, dialog);
-    await within(dialog).findByRole('heading', { name: 'Shared as a Google Doc' });
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('This copy could not be added to the list of what you have shared from this book, so no link was made.');
     const [doc] = docsIn(g.drive);
-    expect(g.drive.permissionsOf(doc!.id)).toHaveLength(1);
-    expect(within(dialog).getByRole('textbox', { name: 'Link' })).toHaveValue(linkOfDoc(doc!.id));
-    expect(within(dialog).getByRole('alert')).toHaveTextContent(NOT_LISTED);
+    expect(g.drive.permissionsOf(doc!.id)).toEqual([]);
+    expect(doc!.trashed).toBe(true);
+    expect(g.drive.requests.some((r) => r.method === 'POST' && r.url.includes('/permissions'))).toBe(false);
+    expect(within(dialog).getByRole('heading', { name: 'Share “The Salt Road”' })).toBeInTheDocument();
     expect(saveShare).toHaveBeenCalledTimes(2);
     expect(list).toHaveBeenCalled();
-    expect(saveShare.mock.calls.every(([, , options]) => options?.newLink === true)).toBe(true);
     expect(JSON.stringify(logged.mock.calls)).not.toContain('docs.google.com');
     expect(JSON.stringify(logged.mock.calls)).not.toContain(doc!.id);
+  });
+
+  it('the link was made but cannot be added to the record: the link is on the screen, and the list already holds the copy as shared', async () => {
+    await salt();
+    const g = google();
+    const real = store.saveShare.bind(store);
+    vi.spyOn(store, 'saveShare').mockImplementationOnce(real).mockRejectedValue(new ShareNotSavedError());
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { user, dialog } = await openWithGoogle(g);
+    await share(user, dialog);
+    await within(dialog).findByRole('heading', { name: 'Shared as a Google Doc' });
+    const [doc] = docsIn(g.drive);
+    expect(within(dialog).getByRole('textbox', { name: 'Link' })).toHaveValue(linkOfDoc(doc!.id));
+    const [record] = await shares();
+    expect(record).toMatchObject({ remoteId: doc!.id, link: linkOfDoc(doc!.id), permissionId: null, stoppedAt: null });
+    expect(hasActiveLink(record!)).toBe(true);
+    // The list says what is true (shared, this link), so nothing more is said.
+    expect(within(dialog).queryByRole('alert')).toBeNull();
   });
 
   it('a save that fails once is tried again; the link is then in the list and nothing is said', async () => {

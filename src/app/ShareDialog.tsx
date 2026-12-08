@@ -21,11 +21,14 @@
 // target, which uploads it and makes the link. The done screen shows the link, who can open it and
 // where the copy is kept.
 //
-// A link is public, so it is never lost track of: once the target has made it (or may have: the
-// answer was lost), the record is written even if the dialog was closed meanwhile; if the record
-// cannot be written, the screen still shows the link and says it is not in the list. Closing the
-// dialog before the link is made means no link is made. Nothing about a link, a copy's name or the
-// text is logged.
+// A link is public, so it is never lost track of (T5 review I1): the record is written when the
+// copy is up and before the link is asked for, as a copy that is shared (so that, should the tab
+// die in that moment, the list holds the copy and it can be stopped from there). When the link is
+// made the record is written again with it; when the service says no, the record is stamped as
+// not shared, and the private copy stays listed so that it can be deleted. A copy that cannot be
+// recorded gets no link. All of this goes on whether or not the dialog is still open; closing it
+// before the copy is up means no link is made. Nothing about a link, a copy's name or the text is
+// logged.
 //
 // The email path makes no request. Requests on a link path are the target's own, from the click
 // on `Share`. Sharing writes only its share record (constraint 3), through the store's saveShare,
@@ -93,6 +96,8 @@ export const SHARE_TEXT = {
   nothing: 'There is nothing to share yet.',
   failed: 'Could not make the Word copy.',
   notListed: 'This copy could not be added to the list of what you have shared from this book.',
+  /** A copy behind a link is recorded before the link is made; one that cannot be recorded gets none. */
+  notListedNoLink: 'This copy could not be added to the list of what you have shared from this book, so no link was made.',
   makingLink: 'Making the link…',
   linkLabel: 'Link',
   copyLink: 'Copy link',
@@ -161,70 +166,66 @@ type Stage =
 /** What the status line says while `Share` works. */
 type Progress = 'making' | 'upload' | 'link';
 
-/** Where a copy went, for its record: handed over on this device, or put behind a link. */
-type Placed =
-  | { where: 'email' | 'device' }
-  | {
-      where: LinkWhere;
-      id: string;
-      access: LinkAccess;
-      remoteId: string;
-      permissionId: string | null;
-      /** As it can be shown and stored, or null. */
-      link: string | null;
-      /** Whether a link was made, or may have been: the record then counts as an active link. */
-      shared: boolean;
-    };
-
-/**
- * Writes the record of a copy: handed over (where: email or device), or behind a link. A save can
- * fail after the copy left or the link was made (a storage refusal, a record changed meanwhile:
- * ShareNotSavedError): the list is read again and the save tried once more before the writer is
- * told. Resolves whether the record is in the book.
- */
-async function recordShare(projectId: string, made: Made, placed: Placed): Promise<boolean> {
-  const at = timeAfter(null, new Date());
-  const linked = 'id' in placed ? placed : null;
-  const hasLink = linked !== null && linked.shared;
-  const record: ShareRecord = {
-    id: linked?.id ?? newId(),
+/** A new record for a copy made now, at `at`: with no link (email, device) unless `copy` is given. */
+function newRecord(
+  made: Made,
+  where: ShareRecord['where'],
+  at: string,
+  copy?: { id: string; access: LinkAccess; remoteId: string; permissionId: string | null; link: string | null },
+): ShareRecord {
+  return {
+    id: copy?.id ?? newId(),
     what: made.what,
     title: made.title,
-    where: placed.where,
-    access: hasLink ? linked.access : null,
-    link: linked?.link ?? null,
-    remoteId: linked?.remoteId ?? null,
-    permissionId: linked?.permissionId ?? null,
+    where,
+    access: copy?.access ?? null,
+    link: copy?.link ?? null,
+    remoteId: copy?.remoteId ?? null,
+    permissionId: copy?.permissionId ?? null,
     fileName: made.file.name,
     options: made.options,
     sharedAt: at,
     updatedAt: at,
-    linkCreatedAt: hasLink ? at : null,
-    accessChangedAt: hasLink ? at : null,
+    linkCreatedAt: copy ? at : null,
+    accessChangedAt: copy ? at : null,
     stoppedAt: null,
     copyDeletedAt: null,
     removedAt: null,
   };
+}
+
+/**
+ * Writes a share record: `make` builds it from the record as it is stored (null for a new one),
+ * stamping its changes with timeAfter. A save can fail (a storage refusal, a record changed
+ * meanwhile: ShareNotSavedError): the list is read again, the record built from what it holds and
+ * the save tried once more. Resolves with the record as stored, or null when it could not be
+ * written; the caller tells the writer.
+ */
+async function saveRecord(projectId: string, id: string, stored: ShareRecord | null, make: (stored: ShareRecord | null) => ShareRecord, newLink: boolean): Promise<ShareRecord | null> {
   const store = getStore();
-  const save = async () => {
-    await store.saveShare(projectId, record, { newLink: true });
+  const save = async (from: ShareRecord | null) => {
+    const saved = await store.saveShare(projectId, make(from), newLink ? { newLink: true } : {});
     requestSync('edit');
+    return saved;
   };
   try {
-    await save();
-    return true;
+    return await save(stored);
   } catch (first) {
     // Only what kind of error it was: a record holds a link, and nothing of one goes into a log.
     console.error('The share record was not saved.', first instanceof Error ? first.name : typeof first);
     try {
-      if ((await store.listShares(projectId)).some((r) => r.id === record.id)) return true;
-      await save();
-      return true;
+      return await save((await store.listShares(projectId)).find((r) => r.id === id) ?? null);
     } catch (second) {
       console.error('The share record was not saved.', second instanceof Error ? second.name : typeof second);
-      return false;
+      return null;
     }
   }
+}
+
+/** Writes the record of a copy handed over on this device (where: email or device). Resolves whether it is in the book. */
+async function recordShare(projectId: string, made: Made, where: 'email' | 'device'): Promise<boolean> {
+  const id = newId();
+  return (await saveRecord(projectId, id, null, (stored) => stored ?? { ...newRecord(made, where, timeAfter(null, new Date())), id }, true)) !== null;
 }
 
 export default function ShareDialog({
@@ -300,41 +301,76 @@ export default function ShareDialog({
   const fallBack = (made: Made) => {
     download(made.file.bytes, made.file.name, made.file.type);
     setStage({ kind: 'fallback', made, listed: null });
-    void recordShare(projectId, made, { where: 'email' }).then((listed) => {
+    void recordShare(projectId, made, 'email').then((listed) => {
       if (open.current) setStage((s) => (s.kind === 'fallback' && s.made === made ? { ...s, listed } : s));
     });
   };
 
   /**
-   * Hands the copy to a link target and records what came of it. A link that was made, or may have
-   * been, is recorded whether or not the dialog is still open; only the screen depends on that.
+   * Hands the copy to a link target and records what comes of it, in this order (T5 review I1):
+   * the copy is uploaded; it is recorded, as shared; only then is the link asked for; then the
+   * record gets the link, or the stamp that there is none. The record is written whether or not
+   * the dialog is still open; only the screen depends on that.
    */
   const shareByLink = async (target: LinkTarget, made: Made) => {
     const id = newId();
-    const access: LinkAccess = target.where === 'gdocs' ? choices.access : 'view';
-    const show = (copy: { remoteId: string; permissionId: string | null; link: string | null }, unsure: boolean) => {
+    const { where } = target;
+    const access: LinkAccess = where === 'gdocs' ? choices.access : 'view';
+    /** The record as it was last written; null until the copy is up and recorded. */
+    const held: { record: ShareRecord | null } = { record: null };
+    /** The copy as a new record that reads as shared: the link is being made, was made, or may have been. */
+    const asShared = (copy: { remoteId: string; permissionId: string | null; link: string | null }) => (from: ShareRecord | null) => {
+      const at = timeAfter(from, new Date());
       // Only a link the record can hold and the screen can show (https, on the target's own hosts).
-      const link = linkOf(target.where, copy.link);
-      return recordShare(projectId, made, { where: target.where, id, access, remoteId: copy.remoteId, permissionId: copy.permissionId, link, shared: unsure || copy.link !== null }).then((listed) => {
-        if (open.current) setStage({ kind: 'linked', made, where: target.where, access, link, unsure, listed });
-      });
+      const fresh = newRecord(made, where, at, { id, access, remoteId: copy.remoteId, permissionId: copy.permissionId, link: linkOf(where, copy.link) });
+      return from ? { ...fresh, sharedAt: from.sharedAt } : fresh;
+    };
+    /** No link was made: the copy is private, and stays listed so that it can be deleted. */
+    const asNotShared = (from: ShareRecord | null) => {
+      if (!from) throw new Error('No record to stamp');
+      const at = timeAfter(from, new Date());
+      return { ...from, stoppedAt: at, updatedAt: at };
+    };
+    const showLinked = (link: string | null, unsure: boolean, listed: boolean) => {
+      if (open.current) setStage({ kind: 'linked', made, where, access, link, unsure, listed });
     };
     try {
       const copy = await target.create(
-        // Closed before the link is made: no link is made.
-        { shareId: id, bookId: projectId, name: made.file.name.replace(/\.docx$/i, ''), docx: made.file.bytes, access, cancelled: () => !open.current },
+        {
+          shareId: id,
+          bookId: projectId,
+          name: made.file.name.replace(/\.docx$/i, ''),
+          docx: made.file.bytes,
+          access,
+          // Closed before the copy is up: no link is made.
+          cancelled: () => !open.current,
+          // Before the link is asked for: a copy that is not in the list gets no link.
+          uploaded: async (up) => {
+            held.record = await saveRecord(projectId, id, null, asShared({ remoteId: up.remoteId, permissionId: null, link: up.link }), true);
+            if (held.record === null) throw new ShareError('refused', SHARE_TEXT.notListedNoLink);
+          },
+        },
         (step) => {
           if (open.current) setProgress(step);
         },
       );
-      await show(copy, false);
+      const link = linkOf(where, copy.link);
+      const before = held.record;
+      const saved = await saveRecord(projectId, id, before, asShared(copy), true);
+      // Not saved, but the first record already says it truly (shared, this link): nothing is missing from the list.
+      showLinked(link, false, saved !== null || (before !== null && link !== null && before.link === link));
     } catch (err) {
       const left = err instanceof ShareError ? err.left : undefined;
-      // Sent, and no answer: the copy may be open to anyone who has the link. It is listed as shared, so that it can be stopped.
-      if (left?.linkState === 'unknown') {
-        await show({ remoteId: left.remoteId, permissionId: null, link: left.link }, true);
+      const before = held.record;
+      // The link was asked for and nobody said whether it was made (or something unforeseen happened after the copy
+      // was recorded): the copy may be open to anyone who has the link. It is, or stays, listed as shared, so that it can be stopped.
+      if (left?.linkState === 'unknown' || (before !== null && left === undefined)) {
+        const record = before ?? (left ? await saveRecord(projectId, id, null, asShared({ remoteId: left.remoteId, permissionId: null, link: left.link }), true) : null);
+        showLinked(record?.link ?? linkOf(where, left?.link ?? null), true, record !== null);
         return;
       }
+      // The service said no: there is no link, and the record says so.
+      if (before !== null) await saveRecord(projectId, id, before, asNotShared, false);
       if (!open.current) return;
       if (!(err instanceof ShareError)) {
         // Only what kind of error: its text is not logged.
@@ -342,7 +378,7 @@ export default function ShareDialog({
         setProblem(SHARE_TEXT.failedLink);
       } else if (left && err.code !== 'not-allowed') {
         // A private copy was left behind: say where it is.
-        setProblem(`${err.message} ${LINK_TEXT[target.where].leftPrivate}`);
+        setProblem(`${err.message} ${LINK_TEXT[where].leftPrivate}`);
       } else {
         setProblem(err.message);
       }
@@ -415,7 +451,7 @@ export default function ShareDialog({
       else if (result === 'refused') fallBack(made);
       else {
         setStage({ kind: 'done', made, listed: true });
-        const listed = await recordShare(projectId, made, { where: 'device' });
+        const listed = await recordShare(projectId, made, 'device');
         if (open.current && !listed) setStage({ kind: 'done', made, listed });
       }
     });
@@ -539,6 +575,8 @@ export default function ShareDialog({
     <Modal labelledBy={titleId} onClose={close} className="dialog export-dialog share-dialog">
       <h2 id={titleId}>{SHARE_TEXT.title(shareTitle)}</h2>
       <form className="dialog-form" noValidate onSubmit={(e) => void submit(e)}>
+        {/* While Share works the choices stand as they were at the click (T5 review M4). */}
+        <fieldset className="share-fields" disabled={busy}>
         <div className="field">
           <label htmlFor="share-what">{SHARE_TEXT.what}</label>
           <select id="share-what" value={choices.what} onChange={(e) => set('what', e.target.value)}>
@@ -613,6 +651,7 @@ export default function ShareDialog({
               {SHARE_TEXT[p]}
             </label>
           ))}
+        </fieldset>
         </fieldset>
         <p id={leftOutId} className="field-help">
           {choices.notes ? SHARE_TEXT.leftOutWithNotes : SHARE_TEXT.leftOut}
