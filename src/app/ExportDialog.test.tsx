@@ -573,6 +573,19 @@ describe('Include open notes (step 11, plan Task 8; F24, F25)', () => {
     expect(within(again).getByRole('checkbox', { name: NOTES_BOX })).not.toBeChecked();
   });
 
+  it('the general help is true either way: notes left out unticked, included as comments ticked (T3 owed)', async () => {
+    await salt();
+    const { user, dialog } = await openDialog('Word document (.docx)');
+    const exportButton = within(dialog).getByRole('button', { name: 'Export' });
+    expect(exportButton).toHaveAccessibleDescription('For sending to someone to read. Note pages, notes, the story bible and the trash are left out.');
+    await user.click(within(dialog).getByRole('checkbox', { name: NOTES_BOX }));
+    expect(exportButton).toHaveAccessibleDescription(
+      'For sending to someone to read. Note pages, the story bible and the trash are left out. Open notes are included as comments.',
+    );
+    await user.click(within(dialog).getByRole('checkbox', { name: NOTES_BOX }));
+    expect(exportButton).toHaveAccessibleDescription('For sending to someone to read. Note pages, notes, the story bible and the trash are left out.');
+  });
+
   it('a stored choice that says notes is ignored: the box starts off', async () => {
     await salt();
     localStorage.setItem(`${EXPORT_CHOICES_KEY_PREFIX}${pid}`, JSON.stringify({ what: 'book', sceneTitles: false, paper: 'a4', author: '', cover: true, notes: true }));

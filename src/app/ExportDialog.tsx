@@ -69,6 +69,7 @@ export const EXPORT_TEXT = {
   notes: 'Include open notes',
   notesHelp: 'Open notes on the text become Word comments in the margin, with their replies. Resolved notes are left out.',
   help: 'For sending to someone to read. Note pages, notes, the story bible and the trash are left out.',
+  helpWithNotes: 'For sending to someone to read. Note pages, the story bible and the trash are left out. Open notes are included as comments.',
   epubHelp: 'For e-readers, phones and e-book shops. The reader chooses the typeface and size. Note pages, notes, the story bible and the trash are left out.',
   checklist: 'Before you publish',
   openDetails: 'Open Book details',
@@ -353,7 +354,7 @@ export default function ExportDialog({
           </>
         )}
         <p id={helpId} className="field-help">
-          {epub ? EXPORT_TEXT.epubHelp : EXPORT_TEXT.help}
+          {epub ? EXPORT_TEXT.epubHelp : format === 'docx' && notes ? EXPORT_TEXT.helpWithNotes : EXPORT_TEXT.help}
         </p>
         {epub && (
           <div className="export-checklist">
