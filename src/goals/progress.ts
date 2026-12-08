@@ -182,15 +182,24 @@ export function projectedFinish(goals: Goals, bookWords: number, totals: Readonl
   return { kind: 'on', day: addDays(today, Math.ceil(remaining / mean)), days };
 }
 
-/** Words taken out, edit by edit, over all files; within `range` (both ends included) when given. */
-export function darlings(files: readonly StatsFile[], range?: { from?: Day; to?: Day }): number {
+function sumCounter(files: readonly StatsFile[], which: 'added' | 'removed', range?: { from?: Day; to?: Day }): number {
   let sum = 0;
   for (const f of files) {
     for (const [d, n] of Object.entries(f.days)) {
-      if ((range?.from === undefined || d >= range.from) && (range?.to === undefined || d <= range.to)) sum += n.removed;
+      if ((range?.from === undefined || d >= range.from) && (range?.to === undefined || d <= range.to)) sum += n[which];
     }
   }
   return sum;
+}
+
+/** Words taken out, edit by edit, over all files; within `range` (both ends included) when given. */
+export function darlings(files: readonly StatsFile[], range?: { from?: Day; to?: Day }): number {
+  return sumCounter(files, 'removed', range);
+}
+
+/** Words put in, edit by edit, over all files; within `range` (both ends included) when given. */
+export function wordsAdded(files: readonly StatsFile[], range?: { from?: Day; to?: Day }): number {
+  return sumCounter(files, 'added', range);
 }
 
 /**

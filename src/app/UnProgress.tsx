@@ -7,8 +7,8 @@ import { getStore } from './store';
 import { useProject } from './useProject';
 import { formatDay } from './format';
 import { num, words } from './wordictText';
-import { formatMonth, type Day } from '../goals/days';
-import { daysSinceLastWord, darlings, loreRatio, placeShare, projectedFinish, wordDebt, type Goals } from '../goals/progress';
+import { addDays, formatMonth, type Day } from '../goals/days';
+import { daysSinceLastWord, darlings, loreRatio, placeShare, projectedFinish, wordDebt, wordsAdded, type Goals } from '../goals/progress';
 import { readPlaceTime } from '../goals/placeTime';
 import type { StatsFile } from '../goals/stats';
 import { requestSync } from '../sync/syncScheduler';
@@ -70,8 +70,14 @@ export function unProgressItems(a: {
         ? {
             name: 'Projected finish date',
             figure: 'At this pace: never.',
-            // A mean of exactly 0 took nothing out: it is said as it is (ruling of 8 Dec).
-            line: f.mean < 0 ? `The last ${f.days} days took out more words than they put in.` : `Nothing has been written for ${f.days} days.`,
+            // A mean of exactly 0 is said as it is (rulings of 8 Dec): nothing written only when no
+            // word was put in on those days; words written and cut back again add up to nothing.
+            line:
+              f.mean < 0
+                ? `The last ${f.days} days took out more words than they put in.`
+                : wordsAdded(a.files, { from: addDays(a.today, -f.days), to: addDays(a.today, -1) }) > 0
+                  ? `The last ${f.days} days add up to nothing.`
+                  : `Nothing has been written for ${f.days} days.`,
           }
         : f.kind === 'too-early'
           ? { name: 'Projected finish date', figure: 'Too early to say.', line: 'Ask again after a week of counting.' }

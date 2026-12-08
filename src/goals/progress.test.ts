@@ -8,6 +8,7 @@ import {
   pace,
   placeShare,
   projectedFinish,
+  wordsAdded,
   series,
   streak,
   summary,
@@ -254,6 +255,12 @@ describe('darlings', () => {
   it('is every word taken out, edit by edit', () => {
     expect(darlings(files)).toBe(40);
     expect(darlings([])).toBe(0);
+  });
+
+  it('words put in are summed the same way', () => {
+    expect(wordsAdded(files)).toBe(51);
+    expect(wordsAdded(files, { from: ago(4) })).toBe(1);
+    expect(wordsAdded(files, { to: ago(5) })).toBe(50);
   });
 
   it('can be limited to a range of days, both ends included', () => {

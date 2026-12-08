@@ -157,6 +157,22 @@ describe('the six items, from the arithmetic', () => {
     });
     const idle = Object.fromEntries(Object.keys(week).map((d) => [d, 0]));
     expect(at({ target: 4000 }, totalsOf(idle))).toEqual({ name: 'Projected finish date', figure: 'At this pace: never.', line: 'Nothing has been written for 10 days.' });
+    // Written and cut back to nothing: words were written, so it does not say none were (ruling of 8 Dec).
+    const cutBack = unProgressItems({
+      ...base,
+      goals: { target: 4000 },
+      totals: totalsOf(idle),
+      files: [file({ [addDays('2026-12-08', -3)]: { added: 40, removed: 40 } })],
+    })[2];
+    expect(cutBack).toEqual({ name: 'Projected finish date', figure: 'At this pace: never.', line: 'The last 10 days add up to nothing.' });
+    // Words put in before the window, or today, do not count as written in it.
+    const outside = unProgressItems({
+      ...base,
+      goals: { target: 4000 },
+      totals: totalsOf(idle),
+      files: [file({ [addDays('2026-12-08', -11)]: { added: 40, removed: 40 }, '2026-12-08': { added: 5, removed: 5 } })],
+    })[2];
+    expect(outside?.line).toBe('Nothing has been written for 10 days.');
     expect(at({ target: 500 }, totalsOf(week))).toEqual({ name: 'Projected finish date', figure: 'Done. Apparently.', line: null });
   });
 
