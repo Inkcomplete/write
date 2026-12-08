@@ -408,6 +408,9 @@ test('OneDrive, when Microsoft makes the link at once: the link; deleting the bo
   await openSharing(a.page);
   const entry = entries(a.page);
   await expect(entry).toContainText('Link active');
+  // Final review M1: the entry's status line is in the accessibility tree before it says anything, so what it then says is read out.
+  await expect(entry.getByRole('status')).toHaveCount(1);
+  await expect(entry.getByRole('status')).toBeEmpty();
   await expect(entry.getByRole('button')).toHaveText(['Copy link', 'Update the shared copy', 'Stop sharing']);
   await entry.getByRole('button', { name: 'Stop sharing' }).click();
   await a.page.getByRole('dialog', { name: `Stop sharing “${COPY}”?` }).getByRole('button', { name: 'Stop sharing' }).click();

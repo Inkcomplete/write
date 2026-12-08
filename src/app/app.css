@@ -2140,7 +2140,8 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
 .sharing-entry .sharing-state { font-weight: 600; color: var(--fg); }
 .sharing-entry .sharing-link { margin: 0; min-width: 0; }
 .sharing-entry .sharing-link input { width: 100%; min-width: 0; box-sizing: border-box; }
-.sharing-said:empty { display: none; }
+/* Kept in the accessibility tree while empty, or what it then says is not read out (final review M1): it takes no room, its gap undone. */
+.sharing-said:empty { min-height: 0; margin-top: -6px; }
 .sharing-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .sharing-actions [aria-disabled="true"] { opacity: 0.6; cursor: not-allowed; }
 .share-see-all { margin: 10px 0 0; }
