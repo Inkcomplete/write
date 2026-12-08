@@ -552,6 +552,61 @@ test('text typed after the sign-in lapsed survives a reload and reaches B after 
   expect(google.duplicates()).toEqual([]);
 });
 
+/** The names of what the page's sessionStorage holds for the Google Drive sign-in (never its value). */
+const storedGoogleSignInFields = (page: Page) =>
+  page.evaluate(() => {
+    const raw = sessionStorage.getItem('inkcomplete.gdrive.signin');
+    return raw === null ? null : Object.keys(JSON.parse(raw) as object).sort();
+  });
+
+// Decided by the owner on 8 December 2026: the Google Drive sign-in is kept for the tab.
+test('a reload within the hour keeps the Google Drive sign-in (Google is not asked); a new tab signs in for itself', async ({ google }) => {
+  const { a, b } = await twoDevicesWithBook(google, 'Hour Glass', [['S', 'Base.']]);
+  await openScene(a.page, 'S');
+  await openScene(b.page, 'S');
+  const fields = ['accessToken', 'asked', 'clientId', 'expiry', 'granted', 'v'];
+  expect(await storedGoogleSignInFields(a.page)).toEqual(fields);
+  expect(await a.page.evaluate(() => Object.keys(localStorage).filter((k) => /gdrive|signin/i.test(k)))).toEqual([]);
+  const asked = a.tokenRequests;
+  const url = a.page.url();
+
+  await a.page.reload();
+  await expect(a.page.getByLabel('Scene text')).toHaveText('Base.');
+  await expect(status(a.page)).toHaveText(SAVED);
+  await typeAtEnd(a.page, ' After the reload.');
+  await a.page.clock.fastForward(5_000);
+  await expect(status(a.page)).toHaveText(SAVED);
+  await expect.poll(() => driveScenes(google, 'Hour Glass').join('\n')).toContain('Base. After the reload.');
+  expect(a.tokenRequests).toBe(asked);
+  expect(a.popupsBlocked).toBe(0);
+  await regainFocus(b.page);
+  await expect(b.page.getByLabel('Scene text')).toHaveText('Base. After the reload.');
+
+  // The hour is up: Drive refuses the kept token, it is removed, and a reload does not bring it back.
+  google.drive.expireTokens();
+  await typeAtEnd(a.page, ' Late.');
+  await a.page.clock.fastForward(5_000);
+  await expect(status(a.page)).toHaveText('Sign in to keep saving');
+  await expect(a.page.getByText('Not signed in to Google Drive. Your work is saved on this device.')).toBeVisible();
+  expect(await storedGoogleSignInFields(a.page)).toBeNull();
+  await a.page.reload();
+  await expect(status(a.page)).toHaveText('Sign in to keep saving');
+  await status(a.page).click();
+  await expect(status(a.page)).toHaveText(SAVED);
+  expect(await storedGoogleSignInFields(a.page)).toEqual(fields);
+
+  // The tab is closed and the book opened in a new one: nothing was kept for it, so it asks.
+  await a.page.close({ runBeforeUnload: true });
+  const tab = await a.newPage();
+  await tab.goto(url);
+  await expect(tab.getByLabel('Scene text')).toHaveText('Base. After the reload. Late.');
+  await expect(status(tab)).toHaveText('Sign in to keep saving');
+  expect(await storedGoogleSignInFields(tab)).toBeNull();
+  await status(tab).click();
+  await expect(status(tab)).toHaveText(SAVED);
+  expect(google.duplicates()).toEqual([]);
+});
+
 test('text typed offline just before the tab closed reaches B once the device is back online', async ({ google }) => {
   const { a, b } = await twoDevicesWithBook(google, 'Probe3', [['S', 'Base.']]);
   await openScene(a.page, 'S');
