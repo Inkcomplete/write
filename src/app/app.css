@@ -421,6 +421,7 @@ input[aria-invalid="true"]:focus-visible { outline-color: var(--danger); }
 .book-kind-choice input { margin: 0; accent-color: var(--accent); }
 
 .home-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; margin-top: 12px; padding-top: 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: var(--text-sm); }
+.home-footer-links { white-space: nowrap; }
 
 /* "Open in another tab", storage problems, "Opening…" */
 .home.notice { max-width: 600px; padding-top: 64px; }

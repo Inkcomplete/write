@@ -258,7 +258,11 @@ export default function ProjectList() {
           <br />
           Claude built most of this... Claude built himself in too. If you don't write, Claude might.
         </span>
-        <ExternalLink href={`${import.meta.env.BASE_URL}privacy.html`}>Privacy</ExternalLink>
+        <span className="home-footer-links">
+          <ExternalLink href={`${import.meta.env.BASE_URL}about/`}>About</ExternalLink>
+          <span aria-hidden="true"> · </span>
+          <ExternalLink href={`${import.meta.env.BASE_URL}privacy.html`}>Privacy</ExternalLink>
+        </span>
       </footer>
     </main>
   );
