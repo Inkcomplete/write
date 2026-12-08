@@ -331,6 +331,10 @@ export class PicturePass {
       // The same bytes as its trash copy here: the picture was trashed and this file is left over
       // (a removal whose answer was lost, a second file of the same name on Google Drive, a push
       // that landed after the picture was trashed). It is removed again, never taken as new.
+      // Unless the trash copy the listing showed is no longer there (a listing can be late): it
+      // was restored on another device, and this file is the restored picture. The next pass
+      // drops the trash copy here and takes the picture.
+      if (this.remote.has(trash) && !(await this.read(trash))) return;
       this.removals.push({ path, revision: got.revision, digest: this.digests.get(trash) });
       return;
     }

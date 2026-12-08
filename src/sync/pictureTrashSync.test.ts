@@ -763,4 +763,23 @@ describe('review round 1 (T4 review C1, I1, M1, M2)', () => {
     expect(await here(A)).toEqual([ip(p.id)]);
     expect(await tombs(A)).toEqual([]);
   });
+
+  it('M1: a listing that still shows the trash copy A removed when it restored: B does not remove the restored picture as a leftover', async () => {
+    const { A, B, C, id, ref, sync, settle, remote, here, trashedEverywhere } = await devices();
+    const p = await trashedEverywhere();
+    const stale = (await B.provider.list(ref)).find((f) => f.path === tp(p.id))!;
+    await A.store.restoreFromTrash(id, tp(p.id));
+    await sync(A);
+    expect(remote()).toEqual([ip(p.id)]);
+    const real = B.provider.list.bind(B.provider);
+    const late = vi.spyOn(B.provider, 'list').mockImplementation(async (r) => [...(await real(r)), stale]);
+    B.provider.log = [];
+    await sync(B);
+    expect(B.provider.log.filter((l) => l.startsWith('remove '))).toEqual([]);
+    expect(remote()).toEqual([ip(p.id)]);
+    late.mockRestore();
+    await settle();
+    expect(remote()).toEqual([ip(p.id)]);
+    for (const d of [A, B, C]) expect(await here(d)).toEqual([ip(p.id)]);
+  });
 });
