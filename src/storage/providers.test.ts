@@ -126,7 +126,7 @@ describe('getProvider', () => {
       'Amazon S3, Cloudflare R2, MinIO and others. For people who already have a bucket.',
     );
     expect(STORAGE_OPTIONS.find((o) => o.id === 'onedrive')!.note).toBe(
-      'Inkcomplete can only see its own folder in your OneDrive (Apps / Inkcomplete), not your other files.',
+      'Inkcomplete can only see its own folder in your OneDrive (in Apps), not your other files.',
     );
   });
 

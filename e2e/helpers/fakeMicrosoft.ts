@@ -165,7 +165,7 @@ export class FakeMicrosoft {
 
   // ---- Reading the fake OneDrive ----
 
-  /** Book folders in Apps / Inkcomplete. */
+  /** Book folders in the app's own folder (in Apps). */
   bookFolders(): FakeGraphItem[] {
     return this.graph.children(this.graph.approotId()).filter((i) => i.content === null);
   }

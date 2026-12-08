@@ -3,6 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, waitFor } from '@testing-library/react';
 import { addScene, findEditor, freshStore, openApp } from './testing';
 import { bookHref } from './router';
+import { flushPendingSave } from './autosave';
+import { getStore } from './store';
+import { countsSettled } from '../goals/counter';
+import { deviceId } from '../goals/device';
+import { localDay } from '../goals/days';
+import { parseStats, statsPath } from '../goals/stats';
 import { resetAssistantStoreForTests } from '../assistant/assistantStore';
 import { resetFixMemoryForTests } from '../editor/fixPlugin';
 import { resetContinueMemoryForTests } from '../editor/continuePlugin';
@@ -71,5 +77,27 @@ describe('fix as you type in the book', () => {
     });
     await waitFor(() => expect(editor.getText()).toContain('the end.'));
     expect(editor.getText()).toContain('The ferrymann hauled slat and rope, the end.');
+  });
+});
+
+describe('a fix is not counted as typing (step 10, F14)', () => {
+  it('counts the words typed, not the word a fix added', async () => {
+    // A fix never splits or joins words, but a space it puts after a mark makes one token two.
+    fake.script({ value: { fixes: [{ find: 'it.Then', replace: 'it. Then', kind: 'punctuation' }] } });
+    openApp(bookHref(pid, sceneId));
+    const { box, editor } = await findEditor();
+    act(() => {
+      box.focus();
+      editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+      editor.commands.insertContent(' I like it.Then more.');
+      editor.commands.splitBlock();
+      editor.commands.insertContent('Next.');
+    });
+    await waitFor(() => expect(editor.getText()).toContain('I like it. Then more.'));
+    await act(() => flushPendingSave());
+    await countsSettled();
+    const store = getStore();
+    const row = await store.db.files.get([pid, statsPath(await deviceId(store))]);
+    expect(parseStats(row!.text).days).toEqual({ [localDay(new Date())]: { added: 5, removed: 0 } }); // 4 + 1 typed; the fix's extra word left out
   });
 });

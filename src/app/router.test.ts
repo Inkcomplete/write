@@ -4,6 +4,7 @@ import {
   focusHeadingOnArrival,
   detailsHref,
   printHref,
+  progressHref,
   picturesHref,
   trashHref,
   findHref,
@@ -77,6 +78,13 @@ describe('parseHash', () => {
     expect(parseHash('#/p/x/trash')).toEqual({ name: 'trash', projectId: 'x' });
     expect(parseHash(trashHref('x'))).toEqual({ name: 'trash', projectId: 'x' });
   });
+  it('reads the Wordict page (step 10, preflight F1)', () => {
+    expect(parseHash('#/p/x/progress')).toEqual({ name: 'progress', projectId: 'x' });
+    expect(parseHash('#/p/x/progress/')).toEqual({ name: 'progress', projectId: 'x' });
+    expect(progressHref('x')).toBe('#/p/x/progress');
+    expect(parseHash(progressHref('x'))).toEqual({ name: 'progress', projectId: 'x' });
+  });
+
   it('reads Book details and the print view (step 9, preflight F2, F26)', () => {
     expect(parseHash('#/p/x/details')).toEqual({ name: 'details', projectId: 'x' });
     expect(parseHash(detailsHref('x'))).toEqual({ name: 'details', projectId: 'x' });

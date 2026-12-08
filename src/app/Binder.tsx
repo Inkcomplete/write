@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { DndContext, PointerSensor, pointerWithin, useSensor, useSensors } from '@dnd-kit/core';
 import type { DragEndEvent } from '@dnd-kit/core';
 import BibleSection from './BibleSection';
+import WordictLine from './WordictLine';
 import { BinderList } from './BinderRow';
 import type { Destination, Marks, Place, RowContext } from './BinderRow';
 import LabelDialogs, { labelUsage, type LabelTarget } from './LabelPicker';
@@ -14,7 +15,7 @@ import { bookHref, navigate, notesHref, targetParam } from './router';
 import { useProject } from './useProject';
 import { UNTITLED_NOTE, findNode, sceneIds } from '../project/binder';
 import { notePageIds } from '../project/corkboard';
-import { countWords } from '../project/wordCount';
+import { bookWordCount, countWords } from '../project/wordCount';
 import type { BibleMeta, BinderNode, Label } from '../project/types';
 import type { SceneIndexEntry } from '../store/projectStore';
 import type { NoteTarget } from '../notes/types';
@@ -35,6 +36,7 @@ export default function Binder({
   focusRow = null,
   bookFiles = null,
   pictures = null,
+  hidden = false,
 }: {
   projectId: string;
   binder: BinderNode[];
@@ -53,6 +55,8 @@ export default function Binder({
   bookFiles?: ReactNode;
   /** The cover and the Pictures link, between Sideworld and Export (step 7, preflight F10). */
   pictures?: ReactNode;
+  /** Focus mode (step 10): hidden, its state kept. */
+  hidden?: boolean;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
@@ -324,10 +328,10 @@ export default function Binder({
   // Add section goes into the chosen chapter (or the chapter of the chosen section), else the open
   // scene's chapter. With none, it is off: a section is always inside a chapter.
   const sectionParent = chapterOf(selected && findNode(binder, selected)?.node.type === 'folder' ? selected : (openSceneId ?? null));
-  const total = index.reduce((sum, e) => sum + (e.page === 'note' ? 0 : e.words), 0);
+  const total = bookWordCount(index);
 
   return (
-    <nav aria-label="Binder" id="binder" className="binder" ref={nav}>
+    <nav aria-label="Binder" id="binder" className="binder" ref={nav} hidden={hidden}>
       <div className="binder-actions">
         <button type="button" onClick={() => void actions().addFolder(null, 'chapter')}>
           Add chapter
@@ -371,6 +375,8 @@ export default function Binder({
       <BibleSection projectId={projectId} entries={bible} openBibleId={openBibleId} onAdded={onBibleAdded} />
       {pictures}
       {bookFiles && <div className="binder-files">{bookFiles}</div>}
+      {/* Wordict, directly above the book's total (step 10, preflight F1). */}
+      <WordictLine projectId={projectId} />
       <p className="binder-total">{pages === undefined ? formatWords(total) : pages === null ? '' : formatPages(pages)}</p>
       {labelTarget && (
         <LabelDialogs

@@ -1,3 +1,4 @@
+import { tabStorage, type SignInStorage } from './tabStorage';
 import { AuthRequiredError, OfflineError } from './types';
 
 export const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
@@ -6,6 +7,33 @@ export const DRIVE_APPDATA_SCOPE = 'https://www.googleapis.com/auth/drive.appdat
 
 /** Refresh this long before Google says the token expires. */
 const EXPIRY_MARGIN_MS = 60_000;
+
+/** The scopes asked of Google, as one string. */
+const REQUESTED_SCOPES = `${DRIVE_FILE_SCOPE} ${DRIVE_APPDATA_SCOPE}`;
+
+/** The one sessionStorage key that holds the Google Drive sign-in for this tab. */
+export const GOOGLE_SIGN_IN_STORAGE_KEY = 'inkcomplete.gdrive.signin';
+const SIGN_IN_STORAGE_VERSION = 1;
+/** Longer than any access token; a value beyond it is not one. */
+const MAX_TOKEN_LENGTH = 16_384;
+/** Google's tokens last about an hour; a stored end further away than this is not one of them. */
+const MAX_STORED_LIFETIME_MS = 24 * 60 * 60 * 1000;
+
+/** What is stored under GOOGLE_SIGN_IN_STORAGE_KEY, as JSON: the token Google gave and when it ends. */
+interface StoredSignIn {
+  v: typeof SIGN_IN_STORAGE_VERSION;
+  /** The client id the token was issued to; one for another client id is removed unread. */
+  clientId: string;
+  /** The scopes this version of the app asks for; a token asked for with other scopes is removed. */
+  asked: string;
+  /** The scopes Google granted with the token (it must hold drive.file, as when it was accepted). */
+  granted: string;
+  accessToken: string;
+  /** When Google's `expires_in` runs out, in milliseconds since 1970. */
+  expiry: number;
+}
+
+const grantsDriveFile = (scope: string) => scope.split(' ').includes(DRIVE_FILE_SCOPE);
 
 /** The subset of Google Identity Services (`google.accounts.oauth2`) used here. */
 export interface GisTokenResponse {
@@ -76,10 +104,19 @@ interface InFlight {
 }
 
 /**
- * Google access token for Drive via the token model. The token is kept in memory only.
+ * Google access token for Drive via the token model.
  *
- * The token model has no true silent refresh; a token lasts about an hour, after which the writer may
- * need to press Sign in once. Edits keep saving on the device meanwhile.
+ * The token model has no true silent refresh and no refresh token; a token lasts as long as Google's
+ * `expires_in` says (about an hour), after which the writer may need to press Sign in once. Edits
+ * keep saving on the device meanwhile.
+ *
+ * Since the owner's decision of 8 December 2026 the token and its end are kept in memory and in
+ * this tab's sessionStorage (one key, GOOGLE_SIGN_IN_STORAGE_KEY), so a reload or an automatic
+ * update in the same tab stays signed in until the token ends. Nothing renews it. It is never
+ * written to localStorage, IndexedDB or a cookie, another tab or window never sees it, and it is
+ * gone when the tab closes. setToken() is the only place that changes it, in memory and in storage
+ * together. Where sessionStorage is missing or throws, the token lives in memory only, as before.
+ * Nothing here is logged, and no error carries a token.
  *
  * `getToken(false)` and `getToken(true)` ask Google the same way (prompt ''): no account chooser or
  * consent when already granted, the needed screens otherwise. The difference is only that
@@ -95,11 +132,97 @@ export class GoogleAuth {
   private waiter: (Waiter & { generation: number }) | null = null;
   private generation = 0;
   private needConsent = false;
+  private readonly storage: SignInStorage | null;
 
   constructor(
     private readonly clientId: string,
     private readonly loadScript: () => Promise<GisApi> = loadGisScript,
-  ) {}
+    /** Where the sign-in is kept for the tab (default: this tab's sessionStorage); null keeps it in memory only. */
+    storage?: SignInStorage | null,
+  ) {
+    this.storage = storage === undefined ? tabStorage() : storage;
+    const stored = this.readStored();
+    if (stored) {
+      this.token = stored.accessToken;
+      this.expiry = stored.expiry;
+    }
+  }
+
+  /**
+   * The token this tab stored for this client id and these scopes, if it has not ended. Anything
+   * else under the key (ended, another client id, other scopes, another version, not JSON, not a
+   * token) is removed. Never throws.
+   */
+  private readStored(): { accessToken: string; expiry: number } | null {
+    if (!this.storage) return null;
+    try {
+      const raw = this.storage.getItem(GOOGLE_SIGN_IN_STORAGE_KEY);
+      if (raw === null) return null;
+      let stored: Partial<StoredSignIn> | null = null;
+      try {
+        stored = JSON.parse(raw) as Partial<StoredSignIn> | null;
+      } catch {
+        stored = null;
+      }
+      const now = Date.now();
+      if (
+        stored !== null &&
+        typeof stored === 'object' &&
+        stored.v === SIGN_IN_STORAGE_VERSION &&
+        this.clientId !== '' &&
+        stored.clientId === this.clientId &&
+        stored.asked === REQUESTED_SCOPES &&
+        typeof stored.granted === 'string' &&
+        grantsDriveFile(stored.granted) &&
+        typeof stored.accessToken === 'string' &&
+        stored.accessToken !== '' &&
+        stored.accessToken.length <= MAX_TOKEN_LENGTH &&
+        typeof stored.expiry === 'number' &&
+        Number.isFinite(stored.expiry) &&
+        now < stored.expiry - EXPIRY_MARGIN_MS &&
+        stored.expiry <= now + MAX_STORED_LIFETIME_MS
+      ) {
+        return { accessToken: stored.accessToken, expiry: stored.expiry };
+      }
+      this.storage.removeItem(GOOGLE_SIGN_IN_STORAGE_KEY);
+    } catch {
+      // Storage is blocked: memory only.
+    }
+    return null;
+  }
+
+  /**
+   * The only place the token changes: in memory and in the tab's storage together, so the two
+   * cannot disagree. null ends the sign-in held here. A storage that throws (private mode, no
+   * room, switched off) leaves the token in memory only; nothing is shown or logged.
+   */
+  private setToken(held: { accessToken: string; expiry: number; granted: string } | null): void {
+    this.token = held?.accessToken ?? null;
+    this.expiry = held?.expiry ?? 0;
+    if (!this.storage) return;
+    try {
+      if (held === null) {
+        this.storage.removeItem(GOOGLE_SIGN_IN_STORAGE_KEY);
+        return;
+      }
+      const stored: StoredSignIn = {
+        v: SIGN_IN_STORAGE_VERSION,
+        clientId: this.clientId,
+        asked: REQUESTED_SCOPES,
+        granted: held.granted,
+        accessToken: held.accessToken,
+        expiry: held.expiry,
+      };
+      this.storage.setItem(GOOGLE_SIGN_IN_STORAGE_KEY, JSON.stringify(stored));
+    } catch {
+      try {
+        // Could not be written: an older token must not stay behind in its place.
+        this.storage.removeItem(GOOGLE_SIGN_IN_STORAGE_KEY);
+      } catch {
+        // Storage is blocked: memory only.
+      }
+    }
+  }
 
   isConfigured(): boolean {
     return this.clientId !== '';
@@ -112,6 +235,8 @@ export class GoogleAuth {
     if (this.token && Date.now() < this.expiry - EXPIRY_MARGIN_MS) {
       return Promise.resolve(this.token);
     }
+    // Ended (or about to): it is of no more use, in memory or in the tab's storage.
+    if (this.token) this.setToken(null);
     const current = this.inFlight;
     if (current && current.generation !== this.generation) {
       // Invalidated while in flight: that response will be discarded, so wait for it and ask again.
@@ -143,10 +268,10 @@ export class GoogleAuth {
     return this.token !== null && Date.now() < this.expiry - EXPIRY_MARGIN_MS;
   }
 
+  /** The token was refused (a 401 from Drive) or must not be used: forget it, in memory and in the tab's storage. */
   invalidate(): void {
     this.generation += 1;
-    this.token = null;
-    this.expiry = 0;
+    this.setToken(null);
   }
 
   /**
@@ -183,7 +308,7 @@ export class GoogleAuth {
   private ask(api: GisApi, generation: number): Promise<string> {
     this.client ??= api.initTokenClient({
       client_id: this.clientId,
-      scope: `${DRIVE_FILE_SCOPE} ${DRIVE_APPDATA_SCOPE}`,
+      scope: REQUESTED_SCOPES,
       callback: (response) => this.onResponse(api, response),
       error_callback: (error) =>
         this.settle(
@@ -213,8 +338,12 @@ export class GoogleAuth {
       return;
     }
     this.needConsent = false;
-    this.token = response.access_token;
-    this.expiry = Date.now() + Number(response.expires_in) * 1000;
+    // A new sign-in (perhaps another account) replaces whatever was held.
+    this.setToken({
+      accessToken: response.access_token,
+      expiry: Date.now() + Number(response.expires_in) * 1000,
+      granted: response.scope ?? '',
+    });
     this.settle(response.access_token);
   }
 

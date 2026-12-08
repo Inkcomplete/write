@@ -24,6 +24,10 @@ import {
   picturesOf,
 } from '../project/manifest';
 import { bookLanguage, cleanDetail, detailsRecord, type DetailKey } from '../project/details';
+import { GOAL_KEYS, goalsRecord, isGoalValue, type GoalsChange } from '../goals/goals';
+import { isDay, localDay, type Day } from '../goals/days';
+import { deviceOfStatsPath, emptyStats, parseStats, recordDelta, serializeStats, statsPath, type StatsFile } from '../goals/stats';
+import { clearBook, WordictDb } from '../goals/wordictDb';
 import type { BeatTemplate } from '../project/beats';
 import { findNode, insertNode, removeNode, sceneIds, updateFolder } from '../project/binder';
 import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
@@ -48,13 +52,16 @@ import {
   trashPath,
   trashPathFor,
   trashPaths,
+  BIBLE_FOLDER,
   TRASH_FOLDER,
   manuscriptPath,
   PICTURE_FOLDER,
   picturePath,
   pictureTrashPath,
   isPicturePath,
+  isStatsPath,
   pictureExtOf,
+  STATS_FOLDER,
   type PictureExt,
   type SceneExt,
 } from '../project/paths';
@@ -299,6 +306,18 @@ function withoutLabel(f: FolderNode, id: string): FolderNode {
   return next;
 }
 
+/** Words counted on one day, to add to this device's record (addCounted). */
+export interface CountedDay {
+  day: Day;
+  /** Words put in, edit by edit (≥ 0). */
+  added: number;
+  /** Words taken out, edit by edit (≥ 0). */
+  removed: number;
+}
+
+/** What addCounted did: wrote the record (as it now stands), found nothing to add, found the record unreadable, or found no book. */
+export type AddCountedResult = { status: 'written'; file: StatsFile } | { status: 'nothing' } | { status: 'blocked' } | { status: 'gone' };
+
 /**
  * How a write of the writer's text keeps the stored text first (step 8, constraint 1). With no
  * `keep`, the writing rule: a version when the body changes and none of the item was kept in the
@@ -431,6 +450,13 @@ export class ProjectStore {
   /** Earlier versions of the book's texts, on this device only (step 8, preflight F1): its own database, opened on first use. */
   readonly history: History;
   /**
+   * Wordict's device-only database (step 10, preflight F3): the device id, promises and time by
+   * place. Its own database, opened on first use, never synced or zipped.
+   */
+  readonly wordict: WordictDb;
+  /** How long deleting a book waits for the Wordict database to clear its rows (tests shorten it). */
+  wordictClearMs = 3000;
+  /**
    * Records for the device-only `trashed` table (F3, F17), per transaction of the main database
    * that put the file in trash/: written once that transaction has committed, never inside it
    * (they are another database's).
@@ -442,6 +468,7 @@ export class ProjectStore {
     this.db = new InkDb(dbName);
     this.pictureDb = new PicturesDb(`${dbName}-pictures`);
     this.history = new History(new HistoryDb(`${dbName}-history`));
+    this.wordict = new WordictDb(`${dbName}-wordict`);
   }
 
   /** Runs a transaction; Dexie wraps errors thrown inside it, so unwrap our own errors. */
@@ -552,6 +579,18 @@ export class ProjectStore {
     } catch (e) {
       console.error(e);
     }
+    // Then what Wordict kept about it on this device (promises, excuses, time): best effort, and
+    // waited for only so long. A Wordict database that never answers does not keep this call (and
+    // the failure clean-ups that use it) from returning: the book is already gone, and the clearing
+    // goes on by itself if the database answers later.
+    const cleared = clearBook(this.wordict, projectId).then(
+      () => true,
+      (e) => (console.error(e), true),
+    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), this.wordictClearMs)));
+    if (!(await Promise.race([cleared, waited]))) console.error('The Wordict database did not answer while a book was deleted; its rows for the book are cleared when it does.');
+    clearTimeout(timer);
   }
 
   async loadManifest(projectId: string): Promise<Manifest> {
@@ -710,6 +749,39 @@ export class ProjectStore {
       if (next !== '') return { ...m, details: { ...old, [key]: next } };
       if (Object.keys(others).length) return { ...m, details: others };
       const { details: _details, ...rest } = m;
+      return rest;
+    });
+  }
+
+  /**
+   * Changes the book's goals (step 10, preflight F13): an ordinary edit of project.json, for a novel
+   * and a screenplay alike. A key `change` leaves out is not touched, so a goal set on another
+   * device and pulled meanwhile stays; null removes a key, and removing the last one removes
+   * `goals` (a book that never set a goal is never written). `dailySince` becomes `today` whenever
+   * the daily goal changes and goes when it goes; given alone, with a daily goal standing, it is the
+   * day the word debt was cleared. Other keys of `goals` are kept. A value this version would not
+   * read back (isGoalValue) throws RangeError and writes nothing. Resolves whether it wrote.
+   */
+  async setGoals(projectId: string, change: GoalsChange, today: Day = localDay(new Date())): Promise<boolean> {
+    if (!isDay(today)) throw new RangeError(`Not a day: ${JSON.stringify(today)}`);
+    for (const key of GOAL_KEYS) {
+      const value = change[key];
+      if (value !== undefined && value !== null && !isGoalValue(key, value)) throw new RangeError(`Not a ${key} a book can keep: ${JSON.stringify(value)}`);
+    }
+    return this.updateManifest(projectId, (m) => {
+      const old = goalsRecord(m) ?? {};
+      const next: Record<string, unknown> = { ...old };
+      for (const key of ['target', 'deadline', 'daily'] as const) {
+        const value = change[key];
+        if (value === null) delete next[key];
+        else if (value !== undefined) next[key] = value;
+      }
+      if (!Object.hasOwn(next, 'daily')) delete next.dailySince;
+      else if (next.daily !== old.daily) next.dailySince = today;
+      else if (change.dailySince !== undefined) next.dailySince = change.dailySince;
+      if (JSON.stringify(next) === JSON.stringify(old)) return m;
+      if (Object.keys(next).length) return { ...m, goals: next };
+      const { goals: _goals, ...rest } = m;
       return rest;
     });
   }
@@ -955,6 +1027,71 @@ export class ProjectStore {
       .between([projectId, `${NOTE_FOLDER}/`], [projectId, `${NOTE_FOLDER}/\uffff`])
       .toArray();
     return rows.map(({ path, text }) => ({ path, text }));
+  }
+
+  /**
+   * The book's word records (step 10, preflight F10): every stats/<device id>.json this device
+   * holds, its own and those pulled from the writer's storage, by path. A record that cannot be
+   * read, or that names another device than its path does, is left out of `files` and named in
+   * `unreadable`; it is never changed. Reads only; a book with no record has none and gains no file.
+   */
+  async readStats(projectId: string): Promise<{ files: StatsFile[]; unreadable: string[] }> {
+    const rows = await this.db.files
+      .where('[projectId+path]')
+      .between([projectId, `${STATS_FOLDER}/`], [projectId, `${STATS_FOLDER}/\uffff`])
+      .toArray();
+    const files: StatsFile[] = [];
+    const unreadable: string[] = [];
+    for (const { path, text } of rows) {
+      if (!isStatsPath(path)) continue;
+      try {
+        const file = parseStats(text);
+        if (file.device !== deviceOfStatsPath(path)) throw new Error(`${path} names another device`);
+        files.push(file);
+      } catch {
+        unreadable.push(path);
+      }
+    }
+    return { files, unreadable };
+  }
+
+  /**
+   * Adds words counted on this device (step 10, preflight F4) to its own record, stats/<device>.json,
+   * in a small transaction of its own, never inside a scene's save: each count is applied with
+   * recordDelta, the file written like any local change (dirty, to be pushed) and never kept in
+   * History. The record is made at the first counted word. `blocked`: this device's record exists
+   * and cannot be read (or names another device, or is a newer format), so it is left byte for
+   * byte and nothing is counted. `gone`: the book is not here. Another device's record is never
+   * touched.
+   */
+  async addCounted(projectId: string, device: string, counts: readonly CountedDay[]): Promise<AddCountedResult> {
+    const path = statsPath(device);
+    if (deviceOfStatsPath(path) !== device) throw new Error(`Not a device id: ${device}`);
+    if (!counts.some((c) => c.added !== 0 || c.removed !== 0)) return { status: 'nothing' };
+    const { db } = this;
+    return this.tx('rw', [db.files, db.sceneIndex], async (): Promise<AddCountedResult> => {
+      if (!(await db.files.get([projectId, MANIFEST_PATH]))) return { status: 'gone' };
+      const row = await db.files.get([projectId, path]);
+      let file: StatsFile;
+      try {
+        file = row ? parseStats(row.text) : emptyStats(device);
+      } catch {
+        return { status: 'blocked' };
+      }
+      if (file.device !== device) return { status: 'blocked' };
+      for (const { day, added, removed } of counts) file = recordDelta(recordDelta(file, day, added), day, -removed);
+      await this.putFile(projectId, path, serializeStats(file));
+      return { status: 'written', file };
+    });
+  }
+
+  /** The words of the story bible's entries as they stand (the lore ratio, step 10); the trash left out. */
+  async bibleWordCount(projectId: string): Promise<number> {
+    const rows = await this.db.files
+      .where('[projectId+path]')
+      .between([projectId, `${BIBLE_FOLDER}/`], [projectId, `${BIBLE_FOLDER}/\uffff`])
+      .toArray();
+    return rows.reduce((sum, r) => sum + (parsePath(r.path)?.area === 'bible' ? countWords(parseBibleFile(r.text).body) : 0), 0);
   }
 
   /**
@@ -2418,10 +2555,26 @@ export class ProjectStore {
   }
 
   async syncSnapshot(projectId: string): Promise<{ files: SyncFile[]; tombstones: { path: string; remoteRev: string }[] }> {
+    return this.snapshotOf(projectId, null);
+  }
+
+  /**
+   * The sync snapshot of the word records alone (stats/…), by key range: the record phase of a
+   * pass looks at a few small rows, not at every text of the book again (T2 review M3).
+   */
+  async recordsSnapshot(projectId: string): Promise<{ files: SyncFile[]; tombstones: { path: string; remoteRev: string }[] }> {
+    return this.snapshotOf(projectId, STATS_FOLDER);
+  }
+
+  private async snapshotOf(projectId: string, folder: string | null): Promise<{ files: SyncFile[]; tombstones: { path: string; remoteRev: string }[] }> {
     const { db } = this;
     return this.tx('r', [db.files, db.tombstones], async () => {
-      const files = await db.files.where('projectId').equals(projectId).toArray();
-      const tombstones = await db.tombstones.where('projectId').equals(projectId).toArray();
+      const inFolder = <T, K>(table: Dexie.Table<T, K>) =>
+        folder === null
+          ? table.where('projectId').equals(projectId)
+          : table.where('[projectId+path]').between([projectId, `${folder}/`], [projectId, `${folder}/\uffff`]);
+      const files = await inFolder(db.files).toArray();
+      const tombstones = await inFolder(db.tombstones).toArray();
       return {
         files: files.map(syncFileOf),
         tombstones: tombstones.map(({ path, remoteRev }) => ({ path, remoteRev })),
@@ -2545,6 +2698,24 @@ export class ProjectStore {
   }
 
   /**
+   * Saves a word record merged from this device's copy and the storage's copy at
+   * `remote.remoteRev` (step 10, preflight F12: two copies of one device's file): an edit over that
+   * revision, to be pushed; clean when the merged record is the storage's own text. Refuses (false)
+   * if the row changed since `expectedLocalRev` (words were counted meanwhile: the next pass looks
+   * again) or is gone. No version is kept: a record is counts, not the writer's text.
+   */
+  async saveMergedStats(projectId: string, path: string, text: string, expectedLocalRev: number, remote: { text: string; remoteRev: string }): Promise<boolean> {
+    if (!isStatsPath(path)) throw new Error(`Not a word record: ${JSON.stringify(path)}`);
+    const { db } = this;
+    return this.tx('rw', [db.files], async () => {
+      const row = await db.files.get([projectId, path]);
+      if (row?.localRev !== expectedLocalRev) return false;
+      await db.files.put({ ...row, text, localRev: row.localRev + 1, remoteRev: remote.remoteRev, dirty: text !== remote.text, pushing: null, at: this.stamp() });
+      return true;
+    });
+  }
+
+  /**
    * Pulls back a file deleted here but changed remotely since: written clean at `remoteRev`,
    * appended to the binder root if a scene not in it, tombstone cleared. Refuses (false) if a
    * file exists at the path again.
@@ -2653,7 +2824,8 @@ export class ProjectStore {
     const { db } = this;
     // Keep before you replace (constraint 1): the clean text the pull writes over is kept first.
     // The write below goes ahead only over the row that was kept (`expectedLocalRev`).
-    const seen = expectedLocalRev === null ? undefined : await db.files.get([projectId, path]);
+    // A word record is counts, not text (step 10, F11): nothing of it is kept.
+    const seen = expectedLocalRev === null || isStatsPath(path) ? undefined : await db.files.get([projectId, path]);
     if (seen && !seen.dirty && seen.localRev === expectedLocalRev) {
       if (path === MANIFEST_PATH) {
         if (seen.text !== text) await this.keepManifest(projectId, 'pull');
@@ -2671,7 +2843,7 @@ export class ProjectStore {
   async applyRemoteDelete(projectId: string, path: string, expectedLocalRev: number): Promise<boolean> {
     const { db } = this;
     // Kept first; the delete below goes ahead only for the row that was kept (`expectedLocalRev`).
-    const seen = await db.files.get([projectId, path]);
+    const seen = isStatsPath(path) ? undefined : await db.files.get([projectId, path]);
     if (seen && !seen.dirty && seen.localRev === expectedLocalRev) await this.keepText(projectId, seen, 'remote-delete');
     return this.tx('rw', [db.files, db.sceneIndex], async () => {
       const row = await db.files.get([projectId, path]);
@@ -2688,15 +2860,17 @@ export class ProjectStore {
     await this.db.tombstones.delete([projectId, path]);
   }
 
+  /** Records a conflict for the writer to settle. Never for a word record (step 10, F12): that is merged by rule, and nothing is recorded. */
   async recordConflict(projectId: string, path: string, remoteText: string, remoteRev: string): Promise<void> {
+    if (isStatsPath(path)) return;
     await this.db.conflicts.put({ projectId, path, remoteText, remoteRev, detectedAt: now() });
   }
 
-  /** The local side is read live from the file row (empty if the file is gone). */
+  /** The local side is read live from the file row (empty if the file is gone). A word record is never listed (step 10, constraint 5). */
   async listConflicts(projectId: string): Promise<Conflict[]> {
     const { db } = this;
     return this.tx('r', [db.files, db.conflicts], async () => {
-      const rows = await db.conflicts.where('projectId').equals(projectId).toArray();
+      const rows = (await db.conflicts.where('projectId').equals(projectId).toArray()).filter((c) => !isStatsPath(c.path));
       return Promise.all(
         rows.map(async ({ path, remoteText, remoteRev, detectedAt }) => ({
           path,

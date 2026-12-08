@@ -7,6 +7,7 @@ import type { ProjectStore, WriteOptions } from '../store/projectStore';
 import { BIBLE_TYPES, SCENE_STATUSES } from '../project/types';
 import { whileBookFree } from './bookLock';
 import type { BibleMeta, SceneMeta } from '../project/types';
+import { countRecovered } from '../goals/counter';
 
 export const JOURNAL_PREFIX = 'inkcomplete:unsaved:';
 /**
@@ -334,6 +335,9 @@ async function recoverEntry(store: ProjectStore, key: string): Promise<boolean> 
         if (wanted(entry, stored, sceneCard(entry.meta) !== sceneCard(stored.meta))) {
           await store.writeScene(projectId, entry.meta, entry.body, { keep: entry.keep });
           changed = true;
+          // Typed here and never saved: counted once, against the stored text (step 10, F15). Never
+          // rejects, and never waited for: recovering the writer's text cannot wait on counting.
+          void countRecovered(store, projectId, entry.meta, stored.body, entry.body, entry.keep);
         }
       }
     }

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { Editor } from '@tiptap/core';
 import TopBar from './TopBar';
 import { ExportMenu, ImportFountain, ImportManuscript } from './ImportExport';
 import Binder from './Binder';
@@ -7,6 +8,10 @@ import TrashScreen, { TrashLink } from './TrashScreen';
 import FindReplace, { FindLink } from './FindReplace';
 import BookDetails, { DetailsLink } from './BookDetails';
 import PrintView from './PrintView';
+import WordictView from './WordictView';
+import FocusBar from './FocusBar';
+import WritingTools from './WritingTools';
+import PromiseChip from './PromiseChip';
 import HistoryPanel, { type HistoryItem } from './HistoryPanel';
 import HistoryNotice from './HistoryNotice';
 import CardDialog from './CardDialog';
@@ -21,6 +26,11 @@ import { TextNotesHost } from './NotesMargin';
 import ConflictView from './ConflictView';
 import { BookStorage } from './StorageView';
 import { useBookSync } from './bookSync';
+import { useProgressFor } from '../goals/useProgress';
+import { usePromiseFor } from '../goals/usePromise';
+import { usePlaceTimeFor, type Place } from '../goals/placeTime';
+import { usePrefs } from '../goals/prefs';
+import { escapeIsFree, isFocusChord, isNoteChord, useFocus } from '../focus/useFocus';
 import BibleEditor from './BibleEditor';
 import { LookButton, usePageColumn } from './LookSettings';
 import ConfirmDialog from './ConfirmDialog';
@@ -80,7 +90,7 @@ type BookProps = {
   /** The book's own views (the Write, Corkboard, Plot grid and Procrastinote tabs). */
   view?: BookView;
   /** Which screen of the book: the views above, or its conflicts or storage screen. */
-  screen?: 'book' | 'conflicts' | 'storage' | 'pictures' | 'trash' | 'find' | 'details' | 'print';
+  screen?: 'book' | 'conflicts' | 'storage' | 'pictures' | 'trash' | 'find' | 'details' | 'print' | 'progress';
 };
 
 /**
@@ -219,11 +229,21 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
     // Focus was in the binder, which is now hidden: move it somewhere visible.
     // A new entry's title takes the focus itself; the Pictures page, its heading.
     if (!isSmallScreen()) return;
-    if (screen === 'pictures' || screen === 'trash' || screen === 'find' || screen === 'details' || screen === 'print')
+    if (screen === 'pictures' || screen === 'trash' || screen === 'find' || screen === 'details' || screen === 'print' || screen === 'progress')
       requestAnimationFrame(() =>
         pane.current
           ?.querySelector<HTMLElement>(
-            screen === 'trash' ? '.trash-page h1' : screen === 'find' ? '.find-page input' : screen === 'details' ? '.details-page h1' : screen === 'print' ? '.print-page h1' : '.pictures-page h1',
+            screen === 'trash'
+              ? '.trash-page h1'
+              : screen === 'find'
+                ? '.find-page input'
+                : screen === 'details'
+                  ? '.details-page h1'
+                  : screen === 'print'
+                    ? '.print-page h1'
+                    : screen === 'progress'
+                      ? '.wordict-page h1'
+                      : '.pictures-page h1',
           )
           ?.focus(),
       );
@@ -265,6 +285,84 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
     return () => document.removeEventListener('keydown', onKey);
   }, [projectId, screen]);
 
+  // Focus mode (step 10, preflight F2, F26–F29): for an open scene or note page in the Write view.
+  const focusOn = useFocus((s) => s.on);
+  const typewriter = usePrefs((s) => s.focus.typewriter);
+  const canFocus = useRef(false);
+  canFocus.current = screen === 'book' && view === 'write' && draft !== null;
+  // Editors the writer has been in (a click, a key, Tab): their caret is where the writer put it.
+  const visited = useRef(new WeakSet<Element>());
+  useEffect(() => {
+    const onFocusIn = (e: FocusEvent) => {
+      const text = (e.target as Element | null)?.closest?.('.manuscript');
+      if (text) visited.current.add(text);
+    };
+    document.addEventListener('focusin', onFocusIn);
+    return () => document.removeEventListener('focusin', onFocusIn);
+  }, []);
+  /**
+   * The text gets the focus back, at its own caret (the editor keeps its selection). A text the
+   * writer has not been in yet has no caret of theirs: it goes to the end, where typing carries on,
+   * not to the top of the scene (T8).
+   */
+  const focusText = () => {
+    const text = pane.current?.querySelector<HTMLElement & { editor?: Editor }>('.manuscript');
+    if (text?.editor) {
+      // Not `commands.focus('end')`: that focuses a frame later, and a key typed at once would be lost.
+      if (!visited.current.has(text)) text.editor.chain().setTextSelection(text.editor.state.doc.content.size).scrollIntoView().run();
+      text.editor.view.focus();
+    } else text?.focus();
+  };
+  const enterFocus = () => {
+    // A panel open over the text on a small screen folds away: the text is what focus mode shows.
+    setPanel(null);
+    void useFocus.getState().enter();
+    focusText();
+  };
+  const leaveFocus = () => {
+    void useFocus.getState().leave();
+    focusText();
+  };
+  const focusActions = useRef({ enterFocus, leaveFocus });
+  focusActions.current = { enterFocus, leaveFocus };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const on = useFocus.getState().on;
+      // Escape leaves, unless something took it first: a dialog, a popover, a suggestion, a composition (F27).
+      const escape = on && escapeIsFree(e);
+      if (!escape && !isFocusChord(e)) return;
+      // Never under an open dialog.
+      if (document.querySelector('[aria-modal="true"], dialog[open]')) return;
+      if (escape) return focusActions.current.leaveFocus();
+      if (!on && !canFocus.current) return;
+      e.preventDefault();
+      if (on) focusActions.current.leaveFocus();
+      else focusActions.current.enterFocus();
+    };
+    // A note's chord in the text while in focus mode: the margin it opens in is hidden there, so
+    // focus mode is left first (before the editor acts on the key) and the note is seen.
+    const onNoteChord = (e: KeyboardEvent) => {
+      if (!useFocus.getState().on || !isNoteChord(e) || document.querySelector('[aria-modal="true"], dialog[open]')) return;
+      if ((e.target as Element | null)?.closest?.('.manuscript')) void useFocus.getState().leave();
+    };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', onNoteChord, true);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onNoteChord, true);
+    };
+  }, []);
+  // Leaving the open scene or note page (another one, another screen or view) leaves focus mode; a
+  // change of the query alone (`?note=`, a post-it) does not. So does closing the book.
+  useEffect(() => {
+    void useFocus.getState().leave();
+  }, [projectId, sceneId, bibleId, view, screen]);
+  useEffect(() => () => void useFocus.getState().leave(), []);
+  const textOpen = draft !== null;
+  useEffect(() => {
+    if (!textOpen) void useFocus.getState().leave();
+  }, [textOpen]);
+
   // History has nothing to show once no scene, note page or entry is open (the Trash, the Pictures
   // page): on a small screen its panel folds away rather than hide the page.
   const historyShown = screen === 'book' && (draft !== null || entry !== null);
@@ -303,6 +401,25 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   // Rendered only while this tab holds the book and its journal has been applied (ProjectView).
   // The book, storage and conflict screens are one mounted Book, so moving between them keeps sync running.
   useBookSync(projectId, ready);
+  // Wordict's session and the book's word records, while this tab holds the book (step 10, F16).
+  useProgressFor(projectId, ready);
+  // The promise, and time by place, on this device while this tab holds the book (section H, F21).
+  usePromiseFor(projectId, ready);
+  const place: Place | null =
+    screen !== 'book'
+      ? null
+      : view === 'notes'
+        ? 'notes'
+        : view === 'corkboard' || view === 'plot'
+          ? 'planning'
+          : entry
+            ? 'sideworld'
+            : draft
+              ? draft.meta.page === 'note'
+                ? 'notes'
+                : 'book'
+              : null;
+  usePlaceTimeFor(projectId, ready, place);
 
   useEffect(() => {
     // Save the scene being left before reading the next one, so reopening a
@@ -514,6 +631,9 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   // screenplay (Task 8). A note page, a stray .fountain file in a novel or a .md file in a
   // screenplay gets none, so nothing of it is sent to Claude.
   const assisted = draft !== null && !isNote && isScript === screenplay;
+  // The promise chip: for a scene of the book only (typing on a note page does not run the clock,
+  // so its line shows none), and one at a time: in focus mode the bar's, not a hidden one in the line.
+  const promiseChip = draft && !isNote ? <PromiseChip projectId={projectId} onDone={focusText} /> : null;
   const assistant =
     draft && assisted
       ? {
@@ -559,8 +679,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
     redraw((n) => n + 1);
   };
   return (
-    <div className="book">
-      <TopBar title={manifest.title} projectId={projectId} kind={manifest.kind} view={view} />
+    <div className={focusOn ? `book focus-on${typewriter ? ' typewriter' : ''}` : 'book'}>
+      <TopBar title={manifest.title} projectId={projectId} kind={manifest.kind} view={view} hidden={focusOn} />
       {failed && readError}
       {saveFailed && (
         <p role="alert" className="banner error">
@@ -583,7 +703,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
       </p>
       {/* The notes' live region: one per book screen, named “Note changes”. */}
       <NoteLive />
-      <div className="panel-toggles">
+      <FocusSaid />
+      <div className="panel-toggles" hidden={focusOn}>
         <button
           ref={binderToggle}
           type="button"
@@ -626,6 +747,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           pages={screenplay ? (scriptPages?.pages ?? null) : undefined}
           focusRow={focusRow && (panel === 'binder' || !isSmallScreen()) ? focusRow : null}
           pictures={<BinderPictures projectId={projectId} title={manifest.title} />}
+          hidden={focusOn}
           bookFiles={
             <>
               {!screenplay && <DetailsLink projectId={projectId} />}
@@ -654,13 +776,15 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
             <BookDetails projectId={projectId} />
           ) : screen === 'print' && !screenplay ? (
             <PrintView projectId={projectId} />
+          ) : screen === 'progress' ? (
+            <WordictView projectId={projectId} />
           ) : screen === 'find' ? (
             <FindReplace projectId={projectId} from={route.name === 'find' ? route.scene : null} />
           ) : draft && isScript ? (
             <TextNotesHost key={`scene:${draft.meta.id}`} projectId={projectId} kind={isNote ? 'notePage' : 'scene'} id={draft.meta.id} pane={pane} script>
               {(notes) => (
                 <article className={notes.beside ? 'scene with-margin' : 'scene'}>
-                  <header className="scene-header">
+                  <header className="scene-header" hidden={focusOn}>
                     {isNote && <span>Note page</span>}
                     {position && <span>{position}</span>}
                     {!isNote ? (
@@ -670,7 +794,10 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                       <span>{formatWords(countWords(draft.body))}</span>
                     )}
                     <LineTypeSelect type={lineType} {...lineTypeActions} />
-                    {notes.bar}
+                    <span className="scene-tools">
+                      {notes.bar}
+                      <WritingTools onFocus={enterFocus} promise={focusOn ? null : promiseChip} />
+                    </span>
                   </header>
                   <div className="notes-columns">
                     <ScriptEditor
@@ -684,8 +811,9 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                       assistant={assistant}
                       noteMarks={notes.noteMarks}
                       onEditor={notes.onEditor}
+                      escapeLeaves={!focusOn}
                     />
-                    {notes.margin}
+                    <FocusHidden hidden={focusOn}>{notes.margin}</FocusHidden>
                   </div>
                 </article>
               )}
@@ -696,7 +824,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                 <PictureHostFor projectId={projectId} where={isNote ? 'page' : 'scene'}>
                   {(pictures) => (
                     <article className={notes.beside ? 'scene with-margin' : 'scene'} style={columnStyle}>
-                      <header className="scene-header">
+                      <header className="scene-header" hidden={focusOn}>
                         {isNote && <span>Note page</span>}
                         {position && <span>{position}</span>}
                         <span>{isNote ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
@@ -704,6 +832,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                           <LookButton />
                           {pictures.button}
                           {notes.bar}
+                          <WritingTools onFocus={enterFocus} promise={focusOn ? null : promiseChip} />
                         </span>
                       </header>
                       <div className="notes-columns">
@@ -721,7 +850,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                             pictures.onEditor(e);
                           }}
                         />
-                        {notes.margin}
+                        <FocusHidden hidden={focusOn}>{notes.margin}</FocusHidden>
                       </div>
                       {pictures.ui}
                     </article>
@@ -773,6 +902,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           }}
           tab={tab}
           onTab={setTab}
+          hidden={focusOn}
           labels={labels}
           onManageLabels={() => setManagingLabels(true)}
           lineType={isScript ? { type: lineType, ...lineTypeActions } : undefined}
@@ -798,6 +928,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           }
         />
       </div>
+      {focusOn && <FocusBar projectId={projectId} onLeave={leaveFocus} promise={promiseChip} />}
       {managingLabels && (
         <LabelDialogs
           target={null}
@@ -820,6 +951,26 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           }}
         />
       )}
+    </div>
+  );
+}
+
+/** What focus mode says to screen readers, once each time it is entered or left. */
+function FocusSaid() {
+  const said = useFocus((s) => s.said);
+  return (
+    <p role="status" className="sr-only">
+      {said.text && <span key={said.n}>{said.text}</span>}
+    </p>
+  );
+}
+
+/** The notes margin in focus mode: hidden with its state kept; no box of its own otherwise (`display: contents`). */
+function FocusHidden({ hidden, children }: { hidden: boolean; children: ReactNode }) {
+  if (!children) return null;
+  return (
+    <div className="focus-hide" hidden={hidden}>
+      {children}
     </div>
   );
 }

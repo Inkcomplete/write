@@ -11,15 +11,25 @@ Last updated: 8 December 2026.
 - **The binder.** The list of chapters and scenes on the left. Add, rename, reorder by dragging or with the keyboard, and move to the trash.
 - **The editor.** A clean page for the scene's text, with bold and italic. It saves as you type.
 - **The scene card.** For each scene: title, synopsis, status (To write, Outline, First draft, Revised, Final), a complete mark, labels, point of view, place and a word target.
-- **Word counts.** For the open scene, above its text, and for the whole book, at the foot of the binder. Note pages are not counted in the book's total.
+- **Word counts.** For the open scene, above its text, and for the whole book, at the foot of the binder. Note pages are not counted in the book's total. Above the total, Wordict · progress says how many words you wrote today, for example "120 of 500 words today".
 - **Light and dark.** The app follows your device's light or dark setting, or you choose Light or Dark in Settings for this device.
-- **One bar for the book.** The four views (Write, Make a Scene · corkboard, Plotris · plot grid, Procrastinote · notes) are large tabs at the top; beside them only whether your work is saved, which opens the book's storage screen, and Settings. Export and Import are in the binder under the story bible.
+- **One bar for the book.** The four views (Write, Make a Scene · corkboard, Plotris · plot grid, Procrastinote · notes) are large tabs at the top; beside them only whether your work is saved, which opens the book's storage screen, and Settings. Book details, Find and replace, Export (save a copy), Import and the Trash are in the binder under the story bible.
 - **Find and replace.** In a novel, find a word or phrase across the book, with Match case and Whole words only, and look in note pages and the story bible too if you tick them. Open each match in its scene, replace one, one scene's or all of them, and undo a whole replace afterwards (the last five, on this device). Every scene a replace changes keeps its earlier text first. Not in a screenplay.
+
+### Goals, promises and focus
+- **Wordict (progress).** Give a book a target, a deadline and a daily goal. The Wordict page shows the words you wrote today, this session and on each day (a chart, also as a table), a streak, how many words a day would finish the book on time, and six un-progress numbers in a sentence each: days since the last sentence, lore against story, a projected finish date, darlings killed, time in notes against time in the book, and word debt. Words are counted on each device as you type in a scene and added together once the devices have synced. Note pages, the story bible, imports, a version restored from History, find and replace and anything Claude wrote are not counted. The counts are in the book's files and your own storage, and are never sent to Claude. Counting can be turned off on a device in Settings.
+- **Promise to write.** Promise a time, a number of words, or both, for today or every day. The clock runs only while you type in the book. It shows how long until you may pause, then "Promise kept", then any unpaid overtime. Stop early with an excuse (Research, The cat, Needed a snack, or your own) or without one, and see the days that got away and your excuses, most used first. Promises and excuses are kept on this device only.
+- **Focus mode.** Just the text: the full screen, the line you are typing kept in the middle, and, if you like, every other paragraph faded. A small bar shows the promise, the words of this session, whether the book is saved, and the way out. Enter it with the Focus button or Ctrl+Alt+F; Escape leaves.
+
+### Publishing
+- **Book details.** A novel's title, subtitle, author, language, copyright notice, dedication, a page about the author, publisher and ISBN, saved in the book as you type. They go on the title page and into the e-book's details.
+- **An e-book.** Export the whole book or one part as an EPUB file with a title page, copyright page, dedication, table of contents, pictures, the cover and a page about the author. A list called Before you publish shows what is still missing. The e-book has not been checked with EPUBCheck.
+- **A printed book as PDF.** A typeset interior in a real book size (5 × 8 in to 6 × 9 in, A5 or B-format), in Literata, Source Serif 4 or EB Garamond, with running heads, page numbers and words divided at the line ends in the book's language. The PDF is made by your browser's own print dialog; Chrome and Edge give the best result, and the page says what another browser cannot do. Inkcomplete does not make the cover file a print service asks for.
 
 ### How it looks, and pictures
 - **How the page looks.** Choose the typeface (seven that come with the app, such as Literata, EB Garamond, Atkinson Hyperlegible and OpenDyslexic, or your device's own), the text size, the line spacing (up to double, with indented paragraphs like a manuscript) and the page width, from the Aa button above the text or in Settings. The look follows you to your other devices. The typefaces work offline.
-- **Pictures.** Put pictures in scenes, note pages and story bible entries: insert, paste or drop one, with a description for screen readers and an optional caption. Location and camera details are removed when a picture comes in. Pictures sync with the book, go into the zip and the Word export, and are never sent to Claude: Claude gets only the picture's description.
-- **A cover and a Pictures page.** Give the book a cover, shown on the home screen and, if you like, as the first page of the Word export. The Pictures page lists every picture in the book, where each is used, and lets you describe, download or trash it.
+- **Pictures.** Put pictures in scenes, note pages and story bible entries: insert, paste or drop one, with a description for screen readers and an optional caption. Location and camera details are removed when a picture comes in. Pictures sync with the book, go into the zip, the Word export, the e-book and the printed book, and are never sent to Claude: Claude gets only the picture's description.
+- **A cover and a Pictures page.** Give the book a cover, shown on the home screen and, if you like, as the first page of the Word export and the e-book. The Pictures page lists every picture in the book, where each is used, and lets you describe, download or trash it.
 
 ### Planning
 - **Sideworld (story bible).** Characters, places, notes and research, kept in the binder under the chapters. Each entry has a title, other names it goes by and its own text, saved as you type like a scene. An entry moved to the trash can be restored from the Trash screen.
@@ -32,7 +42,7 @@ Last updated: 8 December 2026.
 
 ### Keeping your work safe
 - **Saved on your device.** Every book lives in your browser's own storage. No account, no server.
-- **Your own storage.** Keep a book in a folder on your computer (Chrome and Edge on a computer), in your own Google Drive or in your own OneDrive as well. Inkcomplete saves it there as you write and the top bar says where it was last saved. Inkcomplete can see only its own files there, not the rest of your files.
+- **Your own storage.** Keep a book in a folder on your computer (Chrome and Edge on a computer), in your own Google Drive or in your own OneDrive as well. Inkcomplete saves it there as you write and the top bar says where it was last saved. Inkcomplete can see only its own files there, not the rest of your files. A sign-in to Google Drive or OneDrive from a web app does not last: Google ends it after about an hour, Microsoft after a while. Inkcomplete keeps it in the browser tab, so reloading the page does not end it; closing the tab does. When it ends, the top bar says, for example, "Not signed in to OneDrive. Your work is saved on this device.", with Sign in to keep saving, and your work waits on the device until you do.
 - **S3-compatible storage.** Keep a book in a bucket of your own: Amazon S3, or another storage that works the same way, such as Cloudflare R2, Backblaze B2 or MinIO (only Amazon S3's documentation was checked; none has yet been tried with a real account). Your browser talks straight to the address you type, with an access key you make for the bucket. The keys are encrypted on your device under a passphrase, kept on that device only, and never synced or put in a zip. Before anything is saved, Inkcomplete checks that the storage refuses a save when a file has changed on another device, and will not connect one that cannot. A [setup guide](s3-setup.md) gives the bucket settings to paste. Your provider bills you for the storage.
 - **Syncing between devices.** Open a book from your storage on another computer, phone or tablet and carry on writing. Changes made on one device reach the other within a few minutes while the book is open on both.
 - **Nothing thrown away when two devices disagree.** If the same scene was changed on two devices, a screen shows both versions side by side. You keep one, or for a scene in the book, both. The version you do not keep goes to the book's trash. If you removed a scene on one device and choose to keep it removed, the other device's version goes to the trash too, titled "… (other device)".
@@ -43,7 +53,9 @@ Last updated: 8 December 2026.
 - **Nothing typed is lost.** Text is noted down the instant you type it, so a closed tab, a crash or a full disk does not lose the last sentence; it is recovered the next time you open the book.
 - **One tab per book.** A book opens for editing in one tab at a time, so two tabs cannot overwrite each other.
 - **Works offline.** Once loaded, the app works without a connection and can be installed like an app.
+- **Which version is running.** Settings says which version of the app is running, with Check for a newer version. An open tab looks for a newer version when you come back to it.
 - **A manual on the site.** The user manual is published as plain pages at https://inkcomplete.github.io/write/manual/, linked from the storage screen. The pages load nothing from other sites. They need a connection; only the app itself works offline.
+- **An About page on the site.** https://inkcomplete.github.io/write/about/ is the README as one plain page, for people who would rather not read GitHub, linked from the foot of the home screen. The parts only developers need are left out, and it loads nothing from other sites.
 
 ### Screenplays
 - **A screenplay is a kind of book.** On the home screen, choose "A screenplay" under "What are you writing?". It is kept as plain Fountain text, and a book stays the kind it was made as.
@@ -80,8 +92,6 @@ In the order they will arrive. Each numbered step has a written plan in `docs/su
 
 | Step | What you get |
 |---|---|
-| 9. E-book and print | Export an EPUB e-book with cover and table of contents, and a typeset book interior as PDF in real book sizes. |
-| 10. Goals and focus | Daily and per-book word goals, writing statistics and a distraction-free mode. |
 | 11. Sharing | Share a chapter or the whole book by email, or as a Google Docs or OneDrive link, optionally with your open notes in the Word copy. Notes (the post-its) in the trash can be deleted for good. |
 
 ## Not planned
@@ -92,3 +102,11 @@ In the order they will arrive. Each numbered step has a written plan in `docs/su
 - Bringing a reader's comments back into the book from a Word file.
 - Find and replace in a screenplay, for now. Use your browser's own find (Ctrl+F) on the script.
 - Syncing earlier versions between devices. Each device keeps its own.
+- A print cover with a spine, or a typesetter inside the app. The printed book is made by your browser.
+- Typefaces inside the e-book. The reader's device chooses.
+- Right-to-left books in the e-book and the printed book, for now.
+- An e-book or a printed book of a screenplay, for now. A screenplay has its own PDF.
+- Deleting or editing the word counts in the app.
+- Goals per chapter, and a page target for a screenplay, for now.
+- Reminders and notifications. Inkcomplete never nags.
+- Syncing promises and excuses. They stay on the device.

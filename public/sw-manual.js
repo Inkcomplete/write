@@ -1,8 +1,8 @@
-// A copy of the app installed before the manual existed answers the manual's address with the app itself.
+// A copy of the app installed before the manual (or the About page) existed answers its address with the app itself.
 // A newer copy normally waits until every tab is closed, so that it never swaps the app under someone who
 // is writing. If the only open tabs are ones that asked for the manual, nobody is writing: take over at once
 // and send those tabs to the real page.
-const isManual = (tab) => /\/manual(\/|$)/.test(new URL(tab.url).pathname);
+const isManual = (tab) => /\/(manual|about)(\/|$)/.test(new URL(tab.url).pathname);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

@@ -35,8 +35,12 @@ export function syncLabel({ state, waiting, provider }: SyncStatusState, keys?: 
   }
 }
 
-/** The top-bar save status. A failed local save ("Not saved") wins over every sync status. */
-export default function SyncStatus({ projectId }: { projectId: string }) {
+/**
+ * The top-bar save status. A failed local save ("Not saved") wins over every sync status.
+ * `compact` (the focus bar, step 10 F31): nothing while the text is saved or being saved, so typing
+ * makes nothing come and go there; the same words and buttons when something needs saying.
+ */
+export default function SyncStatus({ projectId, compact = false }: { projectId: string; compact?: boolean }) {
   const saveFailed = useSaveStatus((s) => s.failed);
   const status = useSyncStatus();
   // The sign-in to Google Drive or OneDrive has ended (a folder and S3 have no sign-in to end).
@@ -52,7 +56,7 @@ export default function SyncStatus({ projectId }: { projectId: string }) {
           </>
         )}
       </span>
-      <Status projectId={projectId} saveFailed={saveFailed} status={status} warn={signedOut !== null} />
+      <Status projectId={projectId} saveFailed={saveFailed} status={status} warn={signedOut !== null} compact={compact} />
     </>
   );
 }
@@ -68,7 +72,7 @@ function WarningIcon() {
   );
 }
 
-function Status({ projectId, saveFailed, status, warn }: { projectId: string; saveFailed: boolean; status: SyncStatusState; warn: boolean }) {
+function Status({ projectId, saveFailed, status, warn, compact }: { projectId: string; saveFailed: boolean; status: SyncStatusState; warn: boolean; compact: boolean }) {
   const [signInFailed, setSignInFailed] = useState<string | null>(null);
   useEffect(() => {
     if (status.state !== 'auth') setSignInFailed(null);
@@ -80,6 +84,7 @@ function Status({ projectId, saveFailed, status, warn }: { projectId: string; sa
     </a>
   );
   if (saveFailed) return quiet('Not saved');
+  if (compact && (status.state === 'device' || status.state === 'saved' || status.state === 'saving')) return null;
   if (status.state === 'auth' && status.provider === 's3') return <S3KeysNeeded projectId={projectId} status={status} />;
   if (status.state === 'auth') {
     const provider = status.provider ?? 'gdrive';

@@ -81,6 +81,9 @@ describe('home screen', () => {
     const privacy = within(footer).getByRole('link', { name: /^Privacy ?\(opens in a new tab\)$/ });
     expect(privacy).toHaveAttribute('href', '/privacy.html');
     expect(privacy).toHaveAttribute('target', '_blank');
+    const about = within(footer).getByRole('link', { name: /^About ?\(opens in a new tab\)$/ });
+    expect(about).toHaveAttribute('href', '/about/');
+    expect(about).toHaveAttribute('target', '_blank');
     // The Manual moved to the top right corner (step 6b).
     expect(within(footer).queryByRole('link', { name: /^Manual/ })).toBeNull();
   });

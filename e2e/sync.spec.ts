@@ -60,9 +60,11 @@ async function addScene(page: Page, title: string, text: string) {
   await expect(sceneLink(page, title)).toBeVisible();
 }
 
-/** A scene's link in the left column; a one-letter title must not match the Book details, Pictures or Trash link there. */
+/** A scene's link in the left column; a one-letter title must not match the Book details, Pictures, Trash or Wordict link there. */
 function sceneLink(page: Page, title: string) {
-  return binder(page).getByRole('link', { name: title }).filter({ hasNotText: /^(Book details|Pictures|Trash( · \d+)?)$/ });
+  return binder(page)
+    .getByRole('link', { name: title })
+    .filter({ hasNotText: /^(Book details|Pictures|Trash( · \d+)?|Wordict · progress)$/ });
 }
 
 async function openScene(page: Page, title: string) {
@@ -550,6 +552,67 @@ test('text typed after the sign-in lapsed survives a reload and reaches B after 
   expect(google.duplicates()).toEqual([]);
 });
 
+/** The names of what the page's sessionStorage holds for the Google Drive sign-in (never its value). */
+const storedGoogleSignInFields = (page: Page) =>
+  page.evaluate(() => {
+    const raw = sessionStorage.getItem('inkcomplete.gdrive.signin');
+    return raw === null ? null : Object.keys(JSON.parse(raw) as object).sort();
+  });
+
+// Decided by the owner on 8 December 2026: the Google Drive sign-in is kept for the tab.
+test('a reload within the hour keeps the Google Drive sign-in (Google is not asked); a new tab signs in for itself', async ({ google }) => {
+  const { a, b } = await twoDevicesWithBook(google, 'Hour Glass', [['S', 'Base.']]);
+  await openScene(a.page, 'S');
+  await openScene(b.page, 'S');
+  const fields = ['accessToken', 'asked', 'clientId', 'expiry', 'granted', 'v'];
+  expect(await storedGoogleSignInFields(a.page)).toEqual(fields);
+  expect(await a.page.evaluate(() => Object.keys(localStorage).filter((k) => /gdrive|signin/i.test(k)))).toEqual([]);
+  const asked = a.tokenRequests;
+  const url = a.page.url();
+
+  await a.page.reload();
+  await expect(a.page.getByLabel('Scene text')).toHaveText('Base.');
+  await expect(status(a.page)).toHaveText(SAVED);
+  await typeAtEnd(a.page, ' After the reload.');
+  await a.page.clock.fastForward(5_000);
+  await expect(status(a.page)).toHaveText(SAVED);
+  await expect.poll(() => driveScenes(google, 'Hour Glass').join('\n')).toContain('Base. After the reload.');
+  expect(a.tokenRequests).toBe(asked);
+  expect(a.popupsBlocked).toBe(0);
+  await regainFocus(b.page);
+  await expect(b.page.getByLabel('Scene text')).toHaveText('Base. After the reload.');
+
+  // The hour is up: Drive refuses the kept token, it is removed, and a reload does not bring it back.
+  google.drive.expireTokens();
+  a.signIn = 'block'; // Google's window cannot open outside a click on the button
+  await typeAtEnd(a.page, ' Late.');
+  await a.page.clock.fastForward(5_000);
+  await expect(status(a.page)).toHaveText('Sign in to keep saving');
+  await expect(a.page.getByText('Not signed in to Google Drive. Your work is saved on this device.')).toBeVisible();
+  expect(await storedGoogleSignInFields(a.page)).toBeNull();
+  await a.page.reload();
+  await expect(status(a.page)).toHaveText('Sign in to keep saving');
+  a.signIn = 'grant';
+  await status(a.page).click();
+  await expect(status(a.page)).toHaveText(SAVED);
+  expect(await storedGoogleSignInFields(a.page)).toEqual(fields);
+
+  // The tab is closed and the book opened in a new one: nothing was kept for it, so it asks.
+  await a.page.close({ runBeforeUnload: true });
+  a.signIn = 'block';
+  const askedBefore = a.tokenRequests;
+  const tab = await a.newPage();
+  await tab.goto(url);
+  await expect(tab.getByLabel('Scene text')).toHaveText('Base. After the reload. Late.');
+  await expect(status(tab)).toHaveText('Sign in to keep saving');
+  expect(await storedGoogleSignInFields(tab)).toBeNull();
+  expect(a.tokenRequests).toBeGreaterThan(askedBefore); // the new tab had to ask Google
+  a.signIn = 'grant';
+  await status(tab).click();
+  await expect(status(tab)).toHaveText(SAVED);
+  expect(google.duplicates()).toEqual([]);
+});
+
 test('text typed offline just before the tab closed reaches B once the device is back online', async ({ google }) => {
   const { a, b } = await twoDevicesWithBook(google, 'Probe3', [['S', 'Base.']]);
   await openScene(a.page, 'S');
@@ -704,30 +767,83 @@ test('both devices edit the same scene on OneDrive: the conflict screen keeps bo
   expect(stored.join('\n')).toContain('Two roads. Right, said B.');
 });
 
-test('after a reload a OneDrive book asks to sign in; the click signs in and saving resumes', async ({ microsoft }) => {
+/** The names of what the page's sessionStorage holds for the OneDrive sign-in (never its value). */
+const storedSignInFields = (page: Page) =>
+  page.evaluate(() => {
+    const raw = sessionStorage.getItem('inkcomplete.onedrive.signin');
+    return raw === null ? null : Object.keys(JSON.parse(raw) as object).sort();
+  });
+
+// Decided by the owner on 8 December 2026: the OneDrive sign-in is kept for the tab.
+test('a reload keeps the OneDrive sign-in (no window, no hidden attempt); a new tab signs in for itself', async ({ microsoft }) => {
   const { a, b } = await twoDevicesOnOneDrive(microsoft, 'Night Shift', [['Clock', 'Midnight.']]);
   await openScene(b.page, 'Clock');
   await openScene(a.page, 'Clock');
+  expect(await storedSignInFields(a.page)).toEqual(['clientId', 'refreshToken', 'v']);
+  expect(await a.page.evaluate(() => Object.keys(localStorage).filter((k) => /onedrive|signin/i.test(k)))).toEqual([]);
+  const opened = a.windowsOpened;
+  const url = a.page.url();
+
   await a.page.reload();
   await expect(a.page.getByLabel('Scene text')).toHaveText('Midnight.');
+  await expect(status(a.page)).toHaveText(SAVED_OD);
+  await typeAtEnd(a.page, ' One o’clock.');
+  await a.page.clock.fastForward(5_000);
+  await expect(status(a.page)).toHaveText(SAVED_OD);
+  await expect.poll(() => oneDriveScenes(microsoft, 'Night Shift').join('\n')).toContain('Midnight. One o’clock.');
+  expect(a.silentAttempts).toBe(0);
+  expect(a.windowsOpened).toBe(opened);
+  expect(a.popupsBlocked).toBe(0);
+  expect(await storedSignInFields(a.page)).toEqual(['clientId', 'refreshToken', 'v']);
+
+  await regainFocus(b.page);
+  await expect(b.page.getByLabel('Scene text')).toHaveText('Midnight. One o’clock.');
+
+  // The tab is closed and the book opened in a new one: nothing was kept for it, so it asks.
+  await a.page.close({ runBeforeUnload: true });
+  const tab = await a.newPage();
+  await tab.goto(url);
+  await expect(tab.getByLabel('Scene text')).toHaveText('Midnight. One o’clock.');
+  await expect(status(tab)).toHaveText('Sign in to keep saving');
+  expect(await storedSignInFields(tab)).toBeNull();
   // One hidden attempt (Microsoft has no session it can use quietly), and no window without a click.
+  expect(a.silentAttempts).toBe(1);
+  expect(a.popupsBlocked).toBe(0);
+  expect(a.windowsOpened).toBe(opened);
+  await typeAtEnd(tab, ' Two o’clock.');
+  await tab.clock.fastForward(5_000);
+  await expect(status(tab)).toHaveText('Sign in to keep saving');
+
+  await status(tab).click();
+  await expect(status(tab)).toHaveText(SAVED_OD);
+  expect(a.windowsOpened).toBe(opened + 1);
+  expect(a.popupsBlocked).toBe(0);
+  expect(oneDriveScenes(microsoft, 'Night Shift')).toHaveLength(1);
+  expect(oneDriveScenes(microsoft, 'Night Shift')[0]).toContain('Midnight. One o’clock. Two o’clock.');
+  expect(await storedSignInFields(tab)).toEqual(['clientId', 'refreshToken', 'v']);
+});
+
+test('a kept OneDrive sign-in that Microsoft refuses after a reload is removed, and the click signs in again', async ({ microsoft }) => {
+  const { a } = await twoDevicesOnOneDrive(microsoft, 'Day Shift', [['Clock', 'Noon.']]);
+  await openScene(a.page, 'Clock');
+  microsoft.graph.expireTokens();
+  microsoft.graph.revokeRefreshTokens();
+  await a.page.reload();
+  await expect(a.page.getByLabel('Scene text')).toHaveText('Noon.');
   await expect(status(a.page)).toHaveText('Sign in to keep saving');
+  await expect(a.page.getByText('Not signed in to OneDrive. Your work is saved on this device.')).toBeVisible();
+  expect(await storedSignInFields(a.page)).toBeNull();
   expect(a.silentAttempts).toBe(1);
   expect(a.popupsBlocked).toBe(0);
   await typeAtEnd(a.page, ' One o’clock.');
   await a.page.clock.fastForward(5_000);
-  await expect(status(a.page)).toHaveText('Sign in to keep saving');
 
   const opened = a.windowsOpened;
   await status(a.page).click();
   await expect(status(a.page)).toHaveText(SAVED_OD);
   expect(a.windowsOpened).toBe(opened + 1);
-  expect(a.popupsBlocked).toBe(0);
-  expect(oneDriveScenes(microsoft, 'Night Shift')).toHaveLength(1);
-  expect(oneDriveScenes(microsoft, 'Night Shift')[0]).toContain('Midnight. One o’clock.');
-
-  await regainFocus(b.page);
-  await expect(b.page.getByLabel('Scene text')).toHaveText('Midnight. One o’clock.');
+  expect(oneDriveScenes(microsoft, 'Day Shift')[0]).toContain('Noon. One o’clock.');
+  expect(await storedSignInFields(a.page)).toEqual(['clientId', 'refreshToken', 'v']);
 });
 
 // Step 7, Task 2b (F31): the fakes carry a picture's bytes through the browser exactly as sent,

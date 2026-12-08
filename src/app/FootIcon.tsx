@@ -1,5 +1,5 @@
 // The small icons of the foot links in the Write left column (Book details, Find and replace,
-// Export, Trash), drawn like the one `Import a manuscript` has from the stylesheet
+// Export, Trash, Wordict), drawn like the one `Import a manuscript` has from the stylesheet
 // (.file-button::before): a 16-unit grid shown at 14 px, solid shapes in the text's colour, no
 // stroke. Decoration only: the link's words carry the meaning, so each is hidden from screen readers.
 const SHAPES = {
@@ -11,6 +11,8 @@ const SHAPES = {
   export: 'M8 11 3.5 6.5h3v-5h3v5h3z M2 12.5h12V15H2z',
   // A bin: handle, lid, body.
   trash: 'M6 1h4v2H6z M2 3h12v2.5H2z M3.5 6.5h9L11.75 15h-7.5z',
+  // Wordict: three bars of a chart on a base line.
+  progress: 'M2 13.5h12V15H2z M3 8h2.5v4.5H3z M6.75 4h2.5v8.5h-2.5z M10.5 1.5H13v11h-2.5z',
 } as const;
 
 export default function FootIcon({ name }: { name: keyof typeof SHAPES }) {

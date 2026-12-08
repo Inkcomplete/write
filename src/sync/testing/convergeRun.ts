@@ -16,6 +16,9 @@ import { isNotePath, isPicturePath, picturePath, pictureTrashPath } from '../../
 import { picturesOf } from '../../project/manifest';
 import { detailsOf, type DetailKey } from '../../project/details';
 import { pictureDigest } from '../../store/picturesDb';
+import { parseStats, statsPath, type StatsFile } from '../../goals/stats';
+import { isStatsPath } from '../../project/paths';
+import { countWords } from './countWords';
 import { resolve, TestProvider, type Hooked, type RemotePictures, type RemoteFiles, type ConvergeStorage, TestS3Provider, twoDevicesOn, sorted, row, binderScenes } from './syncHarness';
 
 /** Every folder id in a binder, at any depth. */
@@ -41,7 +44,22 @@ function prng(seed: number): () => number {
  * the middle of the pass. Then conflicts are resolved by a fixed rule and both devices sync
  * until quiet. Returns a description of the first broken promise, or null.
  */
-export async function convergeRun(
+export async function convergeRun(...args: Parameters<typeof run>): Promise<string | null> {
+  // The record phase logs what it swallows (a record never fails a pass). The failures this run
+  // injects are expected there: they are kept out of the test output; anything else is printed.
+  const real = console.error;
+  const injected = (e: unknown) => (e instanceof OfflineError || e instanceof AuthRequiredError) && (e.message === 'x' || e.message === 'picture');
+  console.error = (...a: unknown[]) => {
+    if (!injected(a[0])) real(...a);
+  };
+  try {
+    return await run(...args);
+  } finally {
+    console.error = real;
+  }
+}
+
+async function run(
   seed: number,
   kind: 'novel' | 'screenplay' = 'novel',
   storage?: ConvergeStorage,
@@ -692,6 +710,55 @@ export async function convergeRun(
     }
   };
   const trashDevices = olderB ? [A] : [A, B];
+  /**
+   * Word records (step 10, T2): each device counts words into its own record, stats/<its id>.json,
+   * before and during a pass, and now and then a record is removed from the storage by hand. They
+   * have their own generator, so the run above is drawn as before. A device on an older build
+   * counts nothing. The oracle: a counter never goes down on a device, no record ever reaches the
+   * conflict screen or the history, and at the end both devices and the storage hold, for each
+   * device, exactly what it counted.
+   */
+  const srand = prng(seed + 5_000_003);
+  const STAT_DAYS = ['2026-12-01', '2026-12-02', '2026-12-03'] as const;
+  const deviceIdOf = (d: Device) => (d === A ? 'devaaaaaaaaa' : 'devbbbbbbbbb');
+  const countDevices = olderB ? [A] : [A, B];
+  /** Per device id and day: the words it counted in and out. */
+  const counted = new Map<string, Record<string, { added: number; removed: number }>>();
+  const countOp = async (d: Device, tag = '') => {
+    const day = STAT_DAYS[Math.floor(srand() * STAT_DAYS.length)]!;
+    const delta = srand() < 0.3 ? -(1 + Math.floor(srand() * 20)) : 1 + Math.floor(srand() * 50);
+    if (!(await countWords(d.store, id, deviceIdOf(d), day, delta))) throw new Error(`${name(d)} could not read its own word record`);
+    const days = counted.get(deviceIdOf(d)) ?? {};
+    const was = days[day] ?? { added: 0, removed: 0 };
+    days[day] = delta > 0 ? { added: was.added + delta, removed: was.removed } : { added: was.added, removed: was.removed - delta };
+    counted.set(deviceIdOf(d), days);
+    log.push(`${tag}${name(d)} count ${day} ${delta}`);
+  };
+  /** The highest counters each device has held for each record; a later look may not find less. */
+  const heldStats = new Map<string, { added: number; removed: number }>();
+  const statsWentDown = async (): Promise<string | null> => {
+    for (const d of countDevices) {
+      for (const f of (await d.store.listFiles(id)).filter((f) => f.path.startsWith('stats/'))) {
+        let file: StatsFile;
+        try {
+          file = parseStats(f.text);
+        } catch {
+          return `${name(d)} holds a word record it cannot read: ${f.path}`;
+        }
+        for (const [day, n] of Object.entries(file.days)) {
+          const key = `${name(d)}|${f.path}|${day}`;
+          const was = heldStats.get(key);
+          if (was && (n.added < was.added || n.removed < was.removed)) return `${name(d)} ${f.path} ${day} went down: ${JSON.stringify(was)} -> ${JSON.stringify(n)}`;
+          heldStats.set(key, n);
+        }
+        for (const key of heldStats.keys()) {
+          const [who, path, day] = key.split('|') as [string, string, string];
+          if (who === name(d) && path === f.path && !file.days[day]) return `${name(d)} ${f.path} lost ${day}`;
+        }
+      }
+    }
+    return null;
+  };
 
   for (let round = 0; round < 12; round++) {
     for (const d of [A, B]) {
@@ -699,6 +766,7 @@ export async function convergeRun(
       for (let i = 0; i < ops; i++) await randomOp(d);
       if (trashDevices.includes(d) && trand() < 0.3) await trashOp(d);
       if (kind === 'novel' && drand() < 0.35) await detailOp(d);
+      if (countDevices.includes(d) && srand() < 0.5) await countOp(d);
       const notes = Math.floor(nrand() * 3);
       for (let i = 0; i < notes; i++) await noteOp(d);
       if (withPictures) {
@@ -773,8 +841,18 @@ export async function convergeRun(
         log.push(`HAND remove ${gone}`);
       }
     }
+    if (srand() < 0.1) {
+      // Someone removes a word record from the storage by hand: a device that holds it puts it back.
+      const records = [...remoteFiles().keys()].filter(isStatsPath);
+      if (records.length) {
+        const gone = records[Math.floor(srand() * records.length)]!;
+        remoteFiles().delete(gone);
+        log.push(`HAND remove ${gone}`);
+      }
+    }
     for (const d of rand() < 0.5 ? [A, B] : [B, A]) {
       d.provider.calls = 0;
+      const countAt = countDevices.includes(d) && srand() < 0.3 ? 1 + Math.floor(srand() * 12) : -1;
       const trashAt = trashDevices.includes(d) && trand() < 0.15 ? 1 + Math.floor(trand() * 8) : -1;
       const failAt = rand() < 0.4 ? 1 + Math.floor(rand() * 8) : -1;
       const failErr = rand() < 0.8 ? new OfflineError('x') : new AuthRequiredError('x');
@@ -782,6 +860,7 @@ export async function convergeRun(
       const editAt = rand() < 0.4 ? 1 + Math.floor(rand() * 8) : -1;
       d.provider.hook = async (op, path) => {
         if (d.provider.calls === editAt) await randomOp(d, 'MID ');
+        if (d.provider.calls === countAt) await countOp(d, 'MID ');
         if (d.provider.calls === trashAt) await trashOp(d, 'MID ');
         if (d.provider.calls === failAt) {
           if (failAfter && (op === 'write' || op === 'remove')) {
@@ -823,6 +902,8 @@ export async function convergeRun(
       log.push(`${name(d)} sync ${JSON.stringify(result)}`);
       await noteConflicts(d);
       if (typeof result === 'string') return fail(`sync threw ${result}`);
+      const down = await statsWentDown();
+      if (down) return fail(down);
       await disarm(d);
     }
   }
@@ -1084,6 +1165,32 @@ export async function convergeRun(
         const twin = f.path.startsWith('images/') ? snap.files.find((t) => t.path === f.path.replace('images/', 'trash/')) : undefined;
         if (twin && twin.digest === f.digest) return fail(`${name(d)} ${f.path} is in images/ and in the trash with the same bytes`);
       }
+    }
+  }
+  // Word records: never on the conflict screen, never in the history; no counter went down; and
+  // both devices and the storage hold exactly what each device counted.
+  if ([...conflicted].some((p) => p.startsWith('stats/'))) return fail('a word record went to the conflict screen');
+  const down = await statsWentDown();
+  if (down) return fail(down);
+  for (const d of countDevices) {
+    const kept = JSON.stringify([await d.store.history.db.versions.toArray(), await d.store.history.db.texts.toArray()]);
+    if (/deva{9}|devb{9}/.test(kept)) return fail(`${name(d)} keeps a word record in its history`);
+  }
+  for (const [device, days] of counted) {
+    const path = statsPath(device);
+    const want = JSON.stringify(Object.entries(days).sort(([a], [b]) => (a < b ? -1 : 1)));
+    const daysOf = (text: string | undefined) => {
+      try {
+        return text === undefined ? 'no file' : JSON.stringify(Object.entries(parseStats(text).days));
+      } catch {
+        return 'unreadable';
+      }
+    };
+    const inStorage = remoteFiles().get(path)?.text;
+    if (daysOf(inStorage) !== want) return fail(`the storage holds ${daysOf(inStorage)} for ${path}; ${device} counted ${want}`);
+    for (const d of countDevices) {
+      const held = (await row(d, id, path))?.text;
+      if (held !== inStorage) return fail(`${name(d)} and the storage hold different copies of ${path}: ${daysOf(held)}`);
     }
   }
   const broken = over?.check();

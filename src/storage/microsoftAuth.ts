@@ -4,13 +4,25 @@
 // own origin only) and closes. The code is exchanged at the token endpoint with a CORS POST and
 // the PKCE verifier; there is no client secret.
 //
-// Access and refresh tokens are kept in memory only. After a reload there is no refresh token, so
-// getToken(false) makes one hidden attempt (prompt=none in an invisible frame, which can never
-// show a window); when that fails, callers show "Sign in to keep saving" and the writer clicks.
+// The access token is kept in memory only. The refresh token is kept in memory and, since the
+// owner's decision of 8 December 2026, in this tab's sessionStorage (one key, SIGN_IN_STORAGE_KEY),
+// so a reload or an automatic update in the same tab renews quietly. It is never written to
+// localStorage, IndexedDB or a cookie, another tab or window never sees it, and it is gone when
+// the tab closes. setRefreshToken() is the only place that changes it, in memory and in storage
+// together. Where sessionStorage is missing or throws, the sign-in lives in memory only, as before.
+//
+// With no refresh token (or one Microsoft refuses), getToken(false) makes one hidden attempt
+// (prompt=none in an invisible frame, which can never show a window); when that fails, callers
+// show "Sign in to keep saving" and the writer clicks.
+//
+// Nothing here is logged, and no error carries a token: only a fixed sentence and a short code.
 //
 // The API details were written from memory (the Microsoft documentation could not be reached);
 // each one is listed in the Task 12 report.
+import { tabStorage, type SignInStorage } from './tabStorage';
 import { AuthRequiredError, OfflineError } from './types';
+
+export type { SignInStorage } from './tabStorage';
 
 export const AUTHORITY = 'https://login.microsoftonline.com/common/oauth2/v2.0';
 /** Exactly these two: the app's own folder in OneDrive, and a refresh token. */
@@ -22,6 +34,21 @@ const EXPIRY_MARGIN_MS = 60_000;
 const CLOSED_POLL_MS = 500;
 const SILENT_TIMEOUT_MS = 10_000;
 const REQUEST_TIMEOUT_MS = 30_000;
+
+/** The one sessionStorage key that holds the OneDrive sign-in for this tab. */
+export const SIGN_IN_STORAGE_KEY = 'inkcomplete.onedrive.signin';
+const SIGN_IN_STORAGE_VERSION = 1;
+/** Longer than any refresh token; a value beyond it is not one. */
+const MAX_REFRESH_TOKEN_LENGTH = 16_384;
+
+/** What is stored under SIGN_IN_STORAGE_KEY, as JSON: only what a quiet renewal needs. */
+interface StoredSignIn {
+  v: typeof SIGN_IN_STORAGE_VERSION;
+  /** The client id the refresh token was issued to; one for another client id is removed unread. */
+  clientId: string;
+  refreshToken: string;
+}
+
 
 /** What public/auth.html posts to the window that opened it (or the frame's parent). */
 export interface AuthMessage {
@@ -46,6 +73,8 @@ export interface MicrosoftAuthDeps {
   openFrame?: (url: string) => { remove(): void };
   /** Delivers messages from auth.html (same origin only); returns the unsubscribe. */
   listen?: (handler: (message: AuthMessage) => void) => () => void;
+  /** Where the sign-in is kept for the tab (default: this tab's sessionStorage); null keeps it in memory only. */
+  storage?: SignInStorage | null;
 }
 
 /** An AuthRequiredError that says why Microsoft sign-in failed, so the UI can word it. */
@@ -147,6 +176,7 @@ export class MicrosoftAuth {
   private readonly openWindow: (url: string) => SignInWindow | null;
   private readonly openFrame: (url: string) => { remove(): void };
   private readonly listen: (handler: (message: AuthMessage) => void) => () => void;
+  private readonly storage: SignInStorage | null;
 
   constructor(
     private readonly clientId: string,
@@ -157,6 +187,67 @@ export class MicrosoftAuth {
     this.openWindow = deps.openWindow ?? defaultOpenWindow;
     this.openFrame = deps.openFrame ?? defaultOpenFrame;
     this.listen = deps.listen ?? defaultListen;
+    this.storage = deps.storage === undefined ? tabStorage() : deps.storage;
+    this.refreshToken = this.readStored();
+  }
+
+  /**
+   * The refresh token this tab stored for this client id, or null. Anything else under the key
+   * (another client id, another version, not JSON, not a token) is removed. Never throws.
+   */
+  private readStored(): string | null {
+    if (!this.storage) return null;
+    try {
+      const raw = this.storage.getItem(SIGN_IN_STORAGE_KEY);
+      if (raw === null) return null;
+      let stored: Partial<StoredSignIn> | null = null;
+      try {
+        stored = JSON.parse(raw) as Partial<StoredSignIn> | null;
+      } catch {
+        stored = null;
+      }
+      if (
+        stored !== null &&
+        typeof stored === 'object' &&
+        stored.v === SIGN_IN_STORAGE_VERSION &&
+        this.clientId !== '' &&
+        stored.clientId === this.clientId &&
+        typeof stored.refreshToken === 'string' &&
+        stored.refreshToken !== '' &&
+        stored.refreshToken.length <= MAX_REFRESH_TOKEN_LENGTH
+      ) {
+        return stored.refreshToken;
+      }
+      this.storage.removeItem(SIGN_IN_STORAGE_KEY);
+    } catch {
+      // Storage is blocked: memory only.
+    }
+    return null;
+  }
+
+  /**
+   * The only place the refresh token changes: in memory and in the tab's storage together, so the
+   * two cannot disagree. null ends the remembered sign-in. A storage that throws (private mode,
+   * no room, switched off) leaves the sign-in in memory only; nothing is shown or logged.
+   */
+  private setRefreshToken(token: string | null): void {
+    this.refreshToken = token;
+    if (!this.storage) return;
+    try {
+      if (token === null) {
+        this.storage.removeItem(SIGN_IN_STORAGE_KEY);
+        return;
+      }
+      const stored: StoredSignIn = { v: SIGN_IN_STORAGE_VERSION, clientId: this.clientId, refreshToken: token };
+      this.storage.setItem(SIGN_IN_STORAGE_KEY, JSON.stringify(stored));
+    } catch {
+      try {
+        // Could not be written: an older token must not stay behind in its place.
+        this.storage.removeItem(SIGN_IN_STORAGE_KEY);
+      } catch {
+        // Storage is blocked: memory only.
+      }
+    }
   }
 
   isConfigured(): boolean {
@@ -193,11 +284,8 @@ export class MicrosoftAuth {
       return this.track('interactive', run);
     }
     if (this.inFlight.quiet) return this.inFlight.quiet;
-    if (this.refreshToken) return this.track('quiet', this.refresh());
-    if (!this.silentTried) {
-      this.silentTried = true;
-      return this.track('quiet', this.signInHidden());
-    }
+    if (this.refreshToken) return this.track('quiet', this.refreshThenHidden());
+    if (!this.silentTried) return this.track('quiet', this.signInHiddenOnce());
     return Promise.reject(new MicrosoftAuthRequiredError('Sign in to Microsoft to keep saving.', 'sign_in_needed'));
   }
 
@@ -213,13 +301,14 @@ export class MicrosoftAuth {
   }
 
   /**
-   * Forgets the sign-in held for this tab (access and refresh token), so the next interactive
-   * getToken opens the sign-in window with the account chooser, as a first sign-in does.
+   * Forgets the sign-in held for this tab (the access token, and the refresh token in memory and
+   * in the tab's storage), so the next interactive getToken opens the sign-in window with the
+   * account chooser, as a first sign-in does.
    */
   forget(): void {
     this.accessToken = null;
     this.expiry = 0;
-    this.refreshToken = null;
+    this.setRefreshToken(null);
   }
 
   private track(kind: 'interactive' | 'quiet', run: Promise<string>): Promise<string> {
@@ -238,6 +327,30 @@ export class MicrosoftAuth {
       // Opened after an await: the browser may block it; then the writer clicks again.
       return this.signInWithWindow();
     }
+  }
+
+  /**
+   * Quiet renewal: the refresh token first (after a reload, the one this tab stored). When
+   * Microsoft refuses it, it is gone from memory and storage, and the one hidden attempt follows,
+   * as on a page that never had a sign-in. Offline is not a refusal: the token is kept.
+   */
+  private async refreshThenHidden(): Promise<string> {
+    try {
+      return await this.refresh();
+    } catch (error) {
+      if (!(error instanceof AuthRequiredError) || this.silentTried) throw error;
+      try {
+        return await this.signInHiddenOnce();
+      } catch (hidden) {
+        // Say why the sign-in ended (Microsoft's refusal), not that the hidden attempt found none.
+        throw hidden instanceof AuthRequiredError ? error : hidden;
+      }
+    }
+  }
+
+  private signInHiddenOnce(): Promise<string> {
+    this.silentTried = true;
+    return this.signInHidden();
   }
 
   private authorizeUrl(attempt: Attempt, silent: boolean): string {
@@ -360,7 +473,8 @@ export class MicrosoftAuth {
       code_verifier: attempt.verifier,
       scope: MICROSOFT_SCOPES,
     });
-    return this.keep(response);
+    // A new sign-in (perhaps another account) replaces whatever was remembered, even with nothing.
+    return this.keep(response, true);
   }
 
   private async refresh(): Promise<string> {
@@ -373,21 +487,25 @@ export class MicrosoftAuth {
         refresh_token: refreshToken,
         scope: MICROSOFT_SCOPES,
       });
-      return this.keep(response);
+      // Microsoft sends a new refresh token with each renewal: it replaces the one just used.
+      return this.keep(response, false);
     } catch (error) {
-      if (error instanceof AuthRequiredError && this.refreshToken === refreshToken) this.refreshToken = null;
+      // Refused (invalid_grant: ended, withdrawn, already replaced): forget it everywhere.
+      if (error instanceof AuthRequiredError && this.refreshToken === refreshToken) this.setRefreshToken(null);
       throw error;
     }
   }
 
-  private keep(response: TokenResponse): string {
+  /** `fresh`: the answer to a new sign-in, whose refresh token (or lack of one) replaces the old. */
+  private keep(response: TokenResponse, fresh: boolean): string {
     if (!response.access_token) throw new MicrosoftAuthRequiredError('Microsoft sent no token.', 'no_token');
     if (!hasAppFolderScope(response.scope)) {
       throw new MicrosoftAuthRequiredError('OneDrive access was not granted.', 'missing_scope');
     }
     this.accessToken = response.access_token;
     this.expiry = Date.now() + Number(response.expires_in ?? 0) * 1000;
-    if (response.refresh_token) this.refreshToken = response.refresh_token;
+    if (response.refresh_token) this.setRefreshToken(response.refresh_token);
+    else if (fresh) this.setRefreshToken(null);
     return response.access_token;
   }
 

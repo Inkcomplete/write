@@ -25,6 +25,8 @@ import {
   isPicturePath,
   sceneExt,
   syncedFileKind,
+  isStatsPath,
+  STATS_FOLDER,
   scenePath,
   scenePaths,
   splitBookPath,
@@ -147,8 +149,8 @@ describe('paths', () => {
     }
   });
 
-  it('SYNCED_FOLDERS is the book folders, notes and images; BOOK_FOLDERS is unchanged', () => {
-    expect(SYNCED_FOLDERS).toEqual(['manuscript', 'bible', 'trash', 'notes', 'images']);
+  it('SYNCED_FOLDERS is the book folders, notes, images and stats; BOOK_FOLDERS is unchanged', () => {
+    expect(SYNCED_FOLDERS).toEqual(['manuscript', 'bible', 'trash', 'notes', 'images', 'stats']);
     expect(BOOK_FOLDERS).toEqual(['manuscript', 'bible', 'trash']);
   });
 
@@ -228,6 +230,35 @@ describe('paths', () => {
     for (const path of ['images/k3v9q2m8x1ab.jpg', 'trash/k3v9q2m8x1ab.jpg', 'trash/k3v9q2m8x1ab.png']) expect(syncedFileKind(path, old), path).toBeNull();
     for (const path of text) expect(syncedFileKind(path, old), path).toBe('text');
     expect(syncedFileKind('notes/a.md', ['manuscript', 'bible', 'trash'])).toBeNull();
+  });
+
+  it('F10: a word record is stats/<12 a-z0-9>.json and nothing else under stats/; it is text to a provider that lists stats/', () => {
+    const record = 'stats/k3j4h5g6f7d8.json';
+    expect(STATS_FOLDER).toBe('stats');
+    expect(SYNCED_FOLDERS).toEqual(['manuscript', 'bible', 'trash', 'notes', 'images', 'stats']);
+    expect(isStatsPath(record)).toBe(true);
+    expect(syncedFileKind(record)).toBe('text');
+    const strays = [
+      'stats/notes.txt', 'stats/.DS_Store', 'stats/k3j4h5g6f7d8.json~', 'stats/a/b.json', 'stats/k3j4h5g6f7d8/x.json', 'stats/K3J4H5G6F7D8.json',
+      'stats/k3j4h5g6f7d.json', 'stats/k3j4h5g6f7d8x.json', 'stats/k3j4h5g6f7d8.md', 'stats/k3j4h5g6f7d8.fountain', 'stats/a.md', 'stats/.json',
+      'manuscript/k3j4h5g6f7d8.json', 'trash/k3j4h5g6f7d8.json', 'k3j4h5g6f7d8.json', 'stats', 'stats/',
+    ];
+    for (const path of strays) {
+      expect(isStatsPath(path), path).toBe(false);
+      expect(syncedFileKind(path), path).toBeNull();
+    }
+    // Never a scene, an entry, a trash file, a note or a picture.
+    expect(parsePath(record)).toBeNull();
+    expect(splitBookPath(record)).toBeNull();
+    expect(isNotePath(record)).toBe(false);
+    expect(isPicturePath(record)).toBe(false);
+    expect(hasBookExtension(record)).toBe(false);
+    expect(isManuscriptPath(record) || isBiblePath(record) || isTrashPath(record)).toBe(false);
+    // A build before this step has no stats/ in its list: it sees no record, and everything else as before.
+    const old = ['manuscript', 'bible', 'trash', 'notes', 'images'];
+    expect(syncedFileKind(record, old)).toBeNull();
+    for (const path of ['project.json', 'manuscript/a.md', 'notes/a.md', 'trash/a.fountain']) expect(syncedFileKind(path, old), path).toBe('text');
+    expect(syncedFileKind('images/k3v9q2m8x1ab.jpg', old)).toBe('picture');
   });
 
   it('folder tests', () => {

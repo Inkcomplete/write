@@ -8,6 +8,10 @@ import { flushPendingSave } from './autosave';
 import { getStore } from './store';
 import { JOURNAL_PREFIX } from './unsavedJournal';
 import { bookHref } from './router';
+import { countsSettled } from '../goals/counter';
+import { deviceId } from '../goals/device';
+import { localDay } from '../goals/days';
+import { parseStats, statsPath } from '../goals/stats';
 import { resetAssistantStoreForTests } from '../assistant/assistantStore';
 import { resetFixMemoryForTests } from '../editor/fixPlugin';
 import { CONTINUE_TOO_LONG_NOTICE, resetContinueMemoryForTests } from '../editor/continuePlugin';
@@ -223,5 +227,26 @@ describe('continue with the story bible', () => {
     await act(() => new Promise((r) => setTimeout(r, 150)));
     expect(fake.requests).toHaveLength(0);
     expect(read).not.toHaveBeenCalled();
+  });
+});
+
+describe('Claude’s words are not counted (step 10, F14)', () => {
+  it('a continuation of 14 words accepted, then 6 typed: only the writer’s words count', async () => {
+    fake.script({ value: '', deltas: [' The quay flooded and the boats', ' rose with it, slowly, into the grey morning.'] });
+    const { box, editor } = await typeAtEndOfScene(' Then'); // one word typed, to be continued
+    await waitFor(() => expect(box.querySelector('.continue-ghost')).toHaveTextContent('The quay flooded'));
+    act(() => {
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    });
+    expect(editor.getText()).toBe('The tide rose. Then The quay flooded and the boats rose with it, slowly, into the grey morning.');
+    act(() => {
+      editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+      editor.commands.insertContent(' Six words the writer typed here.');
+    });
+    await act(() => flushPendingSave());
+    await countsSettled();
+    const store = getStore();
+    const row = await store.db.files.get([pid, statsPath(await deviceId(store))]);
+    expect(parseStats(row!.text).days).toEqual({ [localDay(new Date())]: { added: 7, removed: 0 } }); // 1 + 6; Claude’s 14 left out
   });
 });

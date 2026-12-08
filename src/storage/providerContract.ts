@@ -163,6 +163,53 @@ export function providerContract(
       expect((await a.list(project)).find((f) => f.path === 'notes/k3v9q2m8x1ab.md')?.revision).toBe(w2.revision);
     });
 
+    // Step 10 (preflight F10): the word records, stats/<device id>.json, one per device.
+    it('writes, lists, reads and overwrites a word record (stats/<device id>.json), with the revision rules of any text file', async () => {
+      const { a, b, project } = await fresh();
+      const path = 'stats/k3j4h5g6f7d8.json';
+      const record = '{\n  "formatVersion": 1,\n  "device": "k3j4h5g6f7d8",\n  "days": {\n    "2026-12-08": { "added": 412, "removed": 35 }\n  }\n}\n';
+      const w1 = await a.write(project, path, record, null);
+      await a.write(project, 'manuscript/s1.md', 'scene', null);
+      expect((await b.list(project)).map((f) => f.path).sort()).toEqual(['manuscript/s1.md', path]);
+      expect((await b.list(project)).find((f) => f.path === path)?.revision).toBe(w1.revision);
+      expect(await b.read(project, path)).toEqual({ text: record, revision: w1.revision });
+      await expect(b.write(project, path, 'again', null)).rejects.toBeInstanceOf(ConflictError);
+      await expect(b.write(project, path, 'again', 'stale')).rejects.toBeInstanceOf(ConflictError);
+      expect((await a.read(project, path)).text).toBe(record);
+      const grown = record.replace('412', '530');
+      const w2 = await b.write(project, path, grown, w1.revision);
+      expect(w2.revision).not.toBe(w1.revision);
+      expect(await a.read(project, path)).toEqual({ text: grown, revision: w2.revision });
+      await expect(a.remove(project, path, w1.revision)).rejects.toBeInstanceOf(ConflictError);
+      expect((await a.list(project)).find((f) => f.path === path)?.revision).toBe(w2.revision);
+    });
+
+    it('two devices’ word records sit side by side in one stats folder, written from either instance', async () => {
+      const { a, b, project } = await fresh();
+      const [one, two, three] = ['stats/k3j4h5g6f7d8.json', 'stats/zz9yy8xx7ww6.json', 'stats/000000000000.json'];
+      await a.write(project, one, 'one', null);
+      await b.write(project, two, 'two', null);
+      await a.write(project, three, 'three', null);
+      for (const p of [a, b]) expect((await p.list(project)).map((f) => f.path).sort()).toEqual([three, one, two]);
+      expect((await a.read(project, two)).text).toBe('two');
+      expect((await b.read(project, one)).text).toBe('one');
+    });
+
+    it('anything else under stats/ is not listed, before or after a record is written beside it', async () => {
+      const { a, b, project, putRaw } = await fresh();
+      expect(putRaw, 'the pair needs putRaw for the stats cases').toBeDefined();
+      const path = 'stats/k3j4h5g6f7d8.json';
+      // (No name differing from the record's only by case: several storages take those for one file.)
+      const strays = ['stats/notes.txt', 'stats/.DS_Store', 'stats/k3j4h5g6f7d8.json~', 'stats/short.json', 'stats/k3j4h5g6f7d8.md', 'stats/zz9yy8xx7ww6.fountain'];
+      for (const stray of strays) await putRaw!(project, stray, new TextEncoder().encode('not the app’s'));
+      expect(await b.list(project)).toEqual([]);
+      const w = await a.write(project, path, 'record', null);
+      expect((await b.list(project)).map((f) => f.path)).toEqual([path]);
+      expect(await b.read(project, path)).toEqual({ text: 'record', revision: w.revision });
+      await a.remove(project, path, w.revision);
+      expect(await b.list(project)).toEqual([]);
+    });
+
     it(options.contentRevisions ? 'changes the revision whenever the text changes' : 'changes the revision on every write', async () => {
       const { a, project } = await fresh();
       const first = await a.write(project, 'project.json', 'same', null);

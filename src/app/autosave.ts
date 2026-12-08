@@ -11,6 +11,7 @@ import { headingTitle } from '../project/sceneTitle';
 import { serializeBibleFile } from '../project/bibleFile';
 import type { WriteOptions } from '../store/projectStore';
 import { isClaudesChange, onBeforeClaudesChange } from '../history/claudesChange';
+import { DraftWords, flushCounted } from '../goals/counter';
 
 export const SAVE_DELAY_MS = 500;
 
@@ -82,8 +83,11 @@ async function write(save: QueuedSave): Promise<void> {
       save.kind === 'bible'
         ? await project.saveBibleEntry(save.meta, save.body, save.projectId, save.keep)
         : await project.saveScene(save.meta, save.body, save.projectId, save.keep);
-    if (written) journalSaved(save.projectId, save.meta.id, save.seq, kind);
-    else {
+    if (written) {
+      journalSaved(save.projectId, save.meta.id, save.seq, kind);
+      // Words counted at the edits this save holds go to this device's record, apart and never awaited (step 10, F4).
+      void flushCounted(save.projectId, save.meta.id, save.seq);
+    } else {
       // Sync removed the file (trashed on another device) under the writer: keep the words in the trash.
       if (removedBySync(save.projectId, save.meta.id)) {
         const text = save.kind === 'bible' ? serializeBibleFile(save.meta, save.body) : serializeSceneFile(save.meta, save.body);
@@ -237,8 +241,15 @@ let draftVersion = 0;
 export function useSceneDraft(projectId: string) {
   const scene = useProject((s) => s.scene);
   const openSceneId = useProject((s) => s.openSceneId);
-  const draft = useDraft(projectId, scene, openSceneId, pendingSaveFor, (meta, body, ext) =>
-    scheduleSave(ext === 'fountain' ? { kind: 'script', projectId, meta, body } : { projectId, meta, body }),
+  // Only a scene's draft counts words (step 10, F4): never a story bible entry's.
+  const [words] = useState(() => new DraftWords());
+  const draft = useDraft(
+    projectId,
+    scene,
+    openSceneId,
+    pendingSaveFor,
+    (meta, body, ext) => scheduleSave(ext === 'fountain' ? { kind: 'script', projectId, meta, body } : { projectId, meta, body }),
+    words,
   );
   // A screenplay scene's front-matter title follows its first scene heading, but only in a save that
   // changed the body, so opening and leaving never rewrites a file (F11). A scene with no heading
@@ -297,6 +308,8 @@ function useDraft<M extends SceneMeta | BibleMeta>(
   openId: string | null,
   pendingFor: (projectId: string, id: string) => { meta: M; body: string } | null,
   save: (meta: M, body: string, ext: 'fountain' | undefined) => void,
+  /** Counts the writer's words in a scene's body edits (step 10); absent for an entry. */
+  words?: DraftWords,
 ) {
   const [draft, setDraft] = useState<Draft<M> | null>(null);
   const [seen, setSeen] = useState<{ meta: M; body: string; ext?: 'fountain' } | null>(null);
@@ -329,6 +342,7 @@ function useDraft<M extends SceneMeta | BibleMeta>(
     latest.current = next;
     setDraft(next);
     save(next.meta, next.body, next.ext);
+    if (change.body !== undefined) words?.edit(projectId, cur, next.body, lastEditSeq(projectId, sceneId));
   };
 
   /**

@@ -16,11 +16,13 @@ import {
   hasBookExtension,
   isManuscriptPath,
   isPicturePath,
+  isStatsPath,
   isTrashPath,
   parsePath,
   picturePath,
   pictureTrashPath,
   scenePaths,
+  STATS_FOLDER,
   syncedFileKind,
   trashPathFor,
   trashPaths,
@@ -28,6 +30,7 @@ import {
 import type { Manifest } from '../project/types';
 import { mergeSceneMarks } from './mergeScene';
 import { mergeManifest, TRASHED_NOTE } from './mergeManifest';
+import { deviceOfStatsPath, MAX_STATS_CHARS, mergeSameDevice, parseStats, serializeStats, type StatsFile } from '../goals/stats';
 
 export interface SyncResult {
   /** Remote writes and removes made by this pass. */
@@ -99,6 +102,30 @@ const isTextTrash = (path: string): boolean => isTrashPath(path) && !isPicturePa
 const isTextFile = (f: { path: string }): boolean => syncedFileKind(f.path) === 'text';
 /** Empty or whitespace: a cut-off write holds no text, so it never replaces any. */
 const isBlank = (text: string) => text.trim() === '';
+/** Anything under stats/: a device's word record (isStatsPath), or a file that is not the app's and is never touched. */
+const inStatsFolder = (path: string): boolean => path.startsWith(`${STATS_FOLDER}/`);
+
+/**
+ * A word record's text as this version reads it (step 10, preflight F12): the record, when it
+ * parses and names the device its path does; 'newer' for a record in a later format, which this
+ * version must never write over; null for anything else (cut off, or not the app's).
+ */
+function readRecord(path: string, text: string): StatsFile | 'newer' | null {
+  // Too large to be a record: not parsed twice to ask its format.
+  if (text.length > MAX_STATS_CHARS) return null;
+  try {
+    const file = parseStats(text);
+    return file.device === deviceOfStatsPath(path) ? file : null;
+  } catch {
+    try {
+      const raw = JSON.parse(text) as unknown;
+      const version = typeof raw === 'object' && raw !== null ? (raw as { formatVersion?: unknown }).formatVersion : undefined;
+      return typeof version === 'number' && version > 1 ? 'newer' : null;
+    } catch {
+      return null;
+    }
+  }
+}
 
 /** Errors that end a pass; the files already handled stay handled. */
 function outcomeOf(e: unknown): SyncResult['outcome'] | null {
@@ -298,14 +325,16 @@ export async function openRemoteProject(store: ProjectStore, provider: StoragePr
   }
   try {
     for (const { path } of listed.filter((f) => f.path !== MANIFEST).sort(byPath)) {
-      let got: Got;
       try {
-        got = await provider.read(ref, path);
+        const got: Got = await provider.read(ref, path);
+        await store.applyPull(id, path, got.text, got.revision, null);
       } catch (e) {
         if (e instanceof FileMissingError) continue; // left to the first pass
-        throw e;
+        // A word record is not the book (step 10): one that cannot be read or stored never stops
+        // the book from opening. It is left to the first pass too.
+        if (!isStatsPath(path)) throw e;
+        console.error(e);
       }
-      await store.applyPull(id, path, got.text, got.revision, null);
     }
     await store.applyPull(id, MANIFEST, head.text, head.revision, null);
     await store.reconcileBinder(id, { add: () => false, prune: (sceneId) => !scenePaths(sceneId).some((p) => listedPaths.has(p)) });
@@ -452,7 +481,10 @@ class Pass {
       }
     }
     const tombstones = new Map(snap.tombstones.map((t) => [t.path, t.remoteRev]));
-    const paths = [...new Set([...files.keys(), ...this.remote.keys(), ...tombstones.keys()])].filter((p) => p !== MANIFEST && !isPicturePath(p)).sort();
+    const every = [...new Set([...files.keys(), ...this.remote.keys(), ...tombstones.keys()])].filter((p) => p !== MANIFEST && !isPicturePath(p)).sort();
+    // The word records (step 10) come last and apart, after the book's text; nothing else under stats/ is touched.
+    const records = every.filter(isStatsPath);
+    const paths = every.filter((p) => !inStatsFolder(p));
     const ordered = [...paths.filter((p) => isTextTrash(p)), ...paths.filter((p) => !isTextTrash(p))];
     for (const path of ordered) await this.handle(path, files.get(path), tombstones.get(path), this.remote.get(path));
     for (const { path, revision } of this.removals) await this.removeRemote(path, revision);
@@ -465,6 +497,102 @@ class Pass {
       await this.mendBinder();
     }
     await this.retireConflicts();
+    await this.syncRecords(records);
+  }
+
+  /**
+   * The word records (step 10, preflight F10–F12), once the book's text, its removals and
+   * project.json are done. A record is counts, not the writer's text, so nothing here may fail the
+   * pass: whatever goes wrong with one is logged and the next record is tried (the next pass tries
+   * again); when the storage itself is out of reach the rest are left to the next pass. The pass's
+   * outcome is the text's. A book with no record costs nothing: no snapshot, no call.
+   */
+  private async syncRecords(paths: string[]): Promise<void> {
+    if (!paths.length) return;
+    try {
+      // A fresh look at the records alone: words may have been counted while the text was synced.
+      const snap = await this.store.recordsSnapshot(this.projectId);
+      const files = new Map(snap.files.map((f) => [f.path, f]));
+      const tombstones = new Set(snap.tombstones.map((t) => t.path));
+      for (const path of paths) {
+        try {
+          // The app never deletes a record: a removal noted for one is dropped.
+          if (tombstones.has(path)) await this.store.clearTombstone(this.projectId, path);
+          await this.handleRecord(path, files.get(path), this.remote.get(path));
+        } catch (e) {
+          console.error(e);
+          if (outcomeOf(e)) return;
+        }
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  /**
+   * One word record. It is carried like a text file (pulled when new or changed in the storage,
+   * pushed when changed here, put back when the storage lost it), with three differences. It is
+   * never a conflict: when the storage's copy is not the one this device last saw and both copies
+   * can be read, each day keeps the larger of each counter (mergeSameDevice), so no counter ever
+   * goes down on either side; the result is saved (saveMergedStats) and, unless it is the
+   * storage's own text, pushed over it. A copy in the storage that cannot be read is written over
+   * with a readable one, as a blank file is; one in a newer format is left alone. A copy here that
+   * cannot be read, with changes not yet pushed, is left alone on both sides and nothing is
+   * recorded (the Wordict page tells the writer). Nothing of a record is kept in History.
+   */
+  private async handleRecord(path: string, local: SyncFile | undefined, remote: RemoteFile | undefined): Promise<void> {
+    if (!local) {
+      if (!remote || this.pushOnly) return;
+      const got = await this.read(path);
+      if (!got || isBlank(got.text)) return;
+      if (await this.store.applyPull(this.projectId, path, got.text, got.revision, null)) this.pulled(path);
+      return;
+    }
+    if (!remote) {
+      // The storage has none. A copy here that cannot be read stays here: other devices would
+      // only pull it and list it as unreadable (T2 review M5). One in a newer format is put back.
+      if (readRecord(path, local.text) === null) return;
+      return this.push(path, local, null);
+    }
+    if (remote.revision === local.remoteRev) {
+      if (local.dirty) await this.push(path, local, local.remoteRev);
+      else this.settled(path, remote.revision);
+      return;
+    }
+    if (this.pushOnly) return;
+    const got = await this.read(path);
+    if (!got) {
+      if (readRecord(path, local.text) === null) return;
+      return this.push(path, local, null);
+    }
+    if (got.revision === local.remoteRev) {
+      // The listing was late: the file is still the one this device last saw.
+      if (local.dirty) await this.push(path, local, local.remoteRev);
+      else this.settled(path, got.revision);
+      return;
+    }
+    const mine = readRecord(path, local.text);
+    if (mine === null || mine === 'newer') {
+      // Not readable here. A clean copy is only what the storage had: take what it has now.
+      if (!local.dirty && (await this.store.applyPull(this.projectId, path, got.text, got.revision, local.localRev))) this.pulled(path);
+      return;
+    }
+    const theirs = got.text === local.text ? mine : readRecord(path, got.text);
+    // Left alone, and nothing is settled: the revisions never agree, so every later pass reads
+    // this one record from the storage again (one request a pass) until this version is updated.
+    if (theirs === 'newer') return;
+    if (theirs === null) return this.push(path, local, got.revision);
+    const merged = mergeSameDevice(theirs, mine);
+    const same = serializeStats(merged) === serializeStats(theirs);
+    const text = same ? got.text : serializeStats(merged);
+    if (!(await this.store.saveMergedStats(this.projectId, path, text, local.localRev, { text: got.text, remoteRev: got.revision }))) return; // counted meanwhile: the next pass looks again
+    if (same) {
+      if (got.text === local.text) this.settled(path, got.revision);
+      else this.pulled(path);
+      return;
+    }
+    const saved = (await this.store.recordsSnapshot(this.projectId)).files.find((f) => f.path === path);
+    if (saved) await this.push(path, saved, got.revision);
   }
 
   private async handle(path: string, local: SyncFile | undefined, tomb: string | undefined, remote: RemoteFile | undefined): Promise<void> {

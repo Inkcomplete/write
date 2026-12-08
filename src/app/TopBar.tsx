@@ -14,14 +14,17 @@ export default function TopBar({
   projectId,
   kind = 'novel',
   view,
+  hidden = false,
 }: {
   title: string;
   projectId: string;
   kind?: ProjectKind;
   view?: BookView;
+  /** Focus mode (step 10): out of sight, the tab order and the accessibility tree. */
+  hidden?: boolean;
 }) {
   return (
-    <header className="topbar">
+    <header className="topbar" hidden={hidden}>
       <a href="#/" className="topbar-home">
         <BrandMark />
         All books

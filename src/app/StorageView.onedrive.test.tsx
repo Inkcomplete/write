@@ -105,15 +105,23 @@ describe('OneDrive refuses the connection', () => {
     await connectRefused();
     const exchanges = () => graph.tokenRequests.filter((r) => r.grant_type === 'authorization_code').length;
     expect(exchanges()).toBe(1);
+    const storedSignIn = () => sessionStorage.getItem('inkcomplete.onedrive.signin');
+    const refused = storedSignIn();
+    expect(refused).toContain('M.R3_fake-refresh-');
     await userEvent.click(within(card('OneDrive')).getByRole('button', { name: 'Sign in to OneDrive again' }));
-    // The remembered sign-in is gone: a new window at once (no quiet refresh), with the account chooser.
+    // The remembered sign-in is gone, from the tab's storage too: a new window at once (no quiet
+    // refresh), with the account chooser.
     expect(windows).toHaveLength(2);
+    expect(storedSignIn()).toBeNull();
     await waitFor(() => expect(windows[1]!.location.href).toMatch(/^https:\/\/login/));
     expect(new URL(windows[1]!.location.href).searchParams.get('prompt')).toBe('select_account');
     await finishSignIn();
     expect(await screen.findByText('This book is now saved to OneDrive.')).toBeVisible();
     expect(exchanges()).toBe(2);
     expect(graph.tokenRequests.some((r) => r.grant_type === 'refresh_token')).toBe(false);
+    // The new sign-in replaces it.
+    expect(storedSignIn()).toContain('M.R3_fake-refresh-');
+    expect(storedSignIn()).not.toBe(refused);
     expect((await store.getBinding(pid))?.provider).toBe('onedrive');
     expect(screen.queryByText(HINT)).toBeNull();
   });
@@ -176,9 +184,9 @@ describe('opening a book from OneDrive', () => {
 
 describe('what the cards say about the sign-in ending (always, not only after a failure)', () => {
   const ONEDRIVE =
-    'A sign-in to OneDrive from a web app does not last. Microsoft ends it after a while (usually about an hour). Inkcomplete does not store it, so it also ends when the page is reloaded or closed, and each tab or window signs in for itself. When it ends, Inkcomplete keeps your work on this device and asks you to sign in again; nothing is lost.';
+    'A sign-in to OneDrive from a web app does not last. Microsoft ends it after a while. Inkcomplete keeps it in this browser tab only, so reloading the page does not end it, but each tab or window signs in for itself and closing the tab ends it. When it ends, Inkcomplete keeps your work on this device and asks you to sign in again; nothing is lost.';
   const GOOGLE =
-    'A sign-in to Google Drive from a web app does not last. Google ends it after a while (usually about an hour). Inkcomplete does not store it, so it also ends when the page is reloaded or closed, and each tab or window signs in for itself. When it ends, Inkcomplete keeps your work on this device and asks you to sign in again; nothing is lost.';
+    'A sign-in to Google Drive from a web app does not last. Google ends it after about an hour, and gives an app with no server no way to renew it without you. Inkcomplete keeps it in this browser tab only, so reloading the page does not end it, but each tab or window signs in for itself and closing the tab ends it. When it ends, Inkcomplete keeps your work on this device and asks you to sign in again; nothing is lost.';
 
   it.each([
     ['the book’s storage screen', () => `#/p/${pid}/storage`],

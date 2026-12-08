@@ -10,6 +10,10 @@ import { findInOpenBook, replaceInOpenBook, undoReplaceInOpenBook } from './repl
 import { replaceAllOf } from '../search/book';
 import type { Query } from '../search/text';
 import type { ProjectStore } from '../store/projectStore';
+import { countsSettled } from '../goals/counter';
+import { deviceId } from '../goals/device';
+import { localDay } from '../goals/days';
+import { parseStats, statsPath } from '../goals/stats';
 
 let store: ProjectStore;
 let pid: string;
@@ -90,5 +94,25 @@ describe('find and replace in the open book', () => {
     const sp = (await store.createProject('Script', 'screenplay')).id;
     expect(await replaceInOpenBook(sp, q('x'), 'y', [])).toEqual({ status: 'screenplay' });
     await expect(findInOpenBook(sp, q('x'), SCOPE)).rejects.toThrow();
+  });
+});
+
+describe('find and replace is not counted (step 10, F4)', () => {
+  it('words a replace adds, in the open scene and elsewhere, are not counted; the typing before it is', async () => {
+    openApp(bookHref(pid, sceneId));
+    const first = await findEditor();
+    typeAtEnd(first.editor, ' Mara ran.'); // two words typed, not saved yet
+    const found = await findInOpenBook(pid, q('mara'), SCOPE);
+    await act(async () => {
+      await replaceInOpenBook(pid, q('mara'), 'Nell the brave and tall', replaceAllOf(found));
+    });
+    const { editor } = await findEditor();
+    await waitFor(() => expect(editor.getText()).toBe('The tide rose. Nell the brave and tall ran.'));
+    typeAtEnd(editor, ' Fast.'); // counted from the replaced text's own words
+    await act(() => flushPendingSave());
+    await countsSettled();
+    const row = await store.db.files.get([pid, statsPath(await deviceId(store))]);
+    expect(parseStats(row!.text).days).toEqual({ [localDay(new Date())]: { added: 3, removed: 0 } });
+    expect(await body(otherId)).toBe('Nell the brave and tall waited.');
   });
 });

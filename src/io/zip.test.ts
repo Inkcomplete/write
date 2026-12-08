@@ -551,3 +551,70 @@ describe('pictures in the zip (step 7, preflight F24)', () => {
     expect(await store.pictureDb.pictureBytes.count()).toBe(0);
   });
 });
+
+// Step 10, T2 (preflight F23, owner ruling G1): the word records, stats/<device id>.json, are in
+// the backup zip and come back exactly as they were.
+describe('word records in a zip', () => {
+  const [DA, DB] = ['k3j4h5g6f7d8', 'zz9yy8xx7ww6'];
+  const record = (device: string, added: number) => `{\n  "formatVersion": 1,\n  "device": "${device}",\n  "days": {\n    "2026-12-08": { "added": ${added}, "removed": 35 }\n  }\n}\n`;
+
+  it('a book with no record zips exactly as before: no stats entry, and none is made by importing', async () => {
+    const store = await fresh();
+    const { id } = await build(store);
+    const names = Object.keys(unzipSync(await exportZip(store, id)));
+    expect(names.filter((p) => p.startsWith('stats'))).toEqual([]);
+    const id2 = await importZip(store, await exportZip(store, id));
+    expect((await store.filePaths(id2)).filter((p) => p.startsWith('stats'))).toEqual([]);
+    expect(await store.readStats(id2)).toEqual({ files: [], unreadable: [] });
+  });
+
+  it('export holds every device’s stats/<id>.json; import brings each back byte for byte, readable or not, and the goals with them', async () => {
+    const store = await fresh();
+    const { id } = await build(store);
+    await store.setGoals(id, { target: 80000, daily: 500 }, '2026-12-08');
+    const texts = { [DA]: record(DA, 412), [DB]: '{ "formatVersion": 1, "device": "zz9yy8xx7ww6", "days": \r\n cut off “é”' };
+    for (const [device, text] of Object.entries(texts)) await store.writeRawFile(id, `stats/${device}.json`, text);
+    const files = unzipSync(await exportZip(store, id));
+    for (const [device, text] of Object.entries(texts)) expect(strFromU8(files[`stats/${device}.json`]!)).toBe(text);
+    const id2 = await importZip(store, await exportZip(store, id));
+    const imported = new Map((await store.listFiles(id2)).map((f) => [f.path, f.text]));
+    for (const [device, text] of Object.entries(texts)) expect(imported.get(`stats/${device}.json`)).toBe(text);
+    const read = await store.readStats(id2);
+    expect(read.files).toEqual([{ formatVersion: 1, device: DA, days: { '2026-12-08': { added: 412, removed: 35 } } }]);
+    expect(read.unreadable).toEqual([`stats/${DB}.json`]);
+    expect((await store.loadManifest(id2)).goals).toEqual({ target: 80000, daily: 500, dailySince: '2026-12-08' });
+    expect((await store.sceneIndex(id2)).map((s) => s.id).sort()).toEqual((await store.sceneIndex(id)).map((s) => s.id).sort());
+    // No version of a record is kept by an import.
+    expect(await store.history.db.versions.filter((v) => v.path.startsWith('stats/')).count()).toBe(0);
+  });
+
+  it('skips anything else under stats/: another name, another extension, a sub-folder, a backup file', async () => {
+    const store = await fresh();
+    const bytes = zipSync({
+      'project.json': strToU8(manifestText()),
+      'stats/notes.txt': strToU8('mine'),
+      'stats/.DS_Store': strToU8('x'),
+      [`stats/${DA}.json~`]: strToU8(record(DA, 1)),
+      [`stats/a/${DA}.json`]: strToU8(record(DA, 1)),
+      'stats/SHORT.json': strToU8(record(DA, 1)),
+      [`stats/${DA}.md`]: strToU8('x'),
+      [`manuscript/${DA}.json`]: strToU8(record(DA, 1)),
+      [`stats/${DB}.json`]: strToU8(record(DB, 7)),
+    });
+    const id = await importZip(store, bytes);
+    expect((await store.listFiles(id)).map((f) => f.path).sort()).toEqual(['project.json', `stats/${DB}.json`]);
+  });
+
+  it('a record that is not text (not UTF-8) is left out; the book still imports', async () => {
+    const store = await fresh();
+    const bytes = zipSync({
+      'project.json': strToU8(manifestText({ binder: [{ id: ID_A, type: 'scene' }] })),
+      [`manuscript/${ID_A}.md`]: strToU8(sceneText(ID_A, 'The words.')),
+      [`stats/${DA}.json`]: new Uint8Array([0xff, 0xfe, 0x00, 0x80]),
+      [`stats/${DB}.json`]: strToU8(record(DB, 7)),
+    });
+    const id = await importZip(store, bytes);
+    expect((await store.listFiles(id)).map((f) => f.path).sort()).toEqual([`manuscript/${ID_A}.md`, 'project.json', `stats/${DB}.json`]);
+    expect((await store.readScene(id, ID_A)).body).toBe('The words.');
+  });
+});
