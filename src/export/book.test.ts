@@ -327,3 +327,40 @@ describe('buildBook: chapter ids whatever the binder ids are (T2 review M5)', ()
     expect(buildBook(input, OPTS).chapters.map((c) => c.id)).toEqual(ids);
   });
 });
+
+describe('buildBook: titles and labels with nothing to show (T2 review M1)', () => {
+  it('a folder title made only of characters XML cannot carry, or invisible ones, gets its level word and number', () => {
+    const input = book(
+      [folder('p1', '\u200B', [folder('c1', '\u0001', [scene('s1')], 'chapter')], 'part'), folder('c2', '\u00AD', [scene('s2')])],
+      { s1: 'A.', s2: 'B.' },
+    );
+    const chapters = buildBook(input, OPTS).chapters;
+    expect(chapters.map((c) => [c.title, c.label])).toEqual([
+      ['Part 1', 'Part 1'],
+      ['Chapter 2', 'Chapter 2'],
+      ['Chapter 3', 'Chapter 3'],
+    ]);
+  });
+
+  it('an untitled chapter takes its label from the first block with something to show, else the book’s title', () => {
+    const input = book([scene('s1'), folder('c1', 'One', [scene('s2')], 'chapter'), scene('s3')], {
+      s1: '\u200B\n\nReal words here.',
+      s2: 'A.',
+      s3: '\u2060',
+    });
+    expect(buildBook(input, OPTS).chapters.map((c) => c.label)).toEqual(['Real words here.', 'One', 'The Salt Road']);
+  });
+
+  it('a book title with nothing to show is Untitled, on the title page and as a label', () => {
+    const input = book([scene('s1')], { s1: '\u200B' });
+    const parts = buildBook({ ...input, manifest: { ...input.manifest, title: '\u0001\u200B' } }, OPTS);
+    expect(parts.title).toBe('Untitled');
+    expect(parts.front[0]).toMatchObject({ role: 'title', title: 'Untitled' });
+    expect(parts.chapters.map((c) => c.label)).toEqual(['Untitled']);
+  });
+
+  it('scene titles as chapters (a book without folders): one with nothing to show gets a number', () => {
+    const input = book([scene('s1'), scene('s2')], { s1: 'A.', s2: 'B.' }, { titles: { s1: 'Dawn', s2: '\u200B' } });
+    expect(buildBook(input, { ...OPTS, sceneTitles: true }).chapters.map((c) => c.title)).toEqual(['Dawn', 'Chapter 2']);
+  });
+});

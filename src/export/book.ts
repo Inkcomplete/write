@@ -20,6 +20,7 @@
 // Novels only: buildManuscript refuses a screenplay, and so does this (F35).
 import { buildManuscript, NotANovelError, type Block, type ManuscriptInput } from './manuscript';
 import { detailsOf, isLanguageTag } from '../project/details';
+import { xmlSafe } from './docx';
 import type { BinderNode, FolderLevel } from '../project/types';
 import type { PictureExt } from '../project/paths';
 
@@ -115,6 +116,13 @@ export function contentsOf(book: Pick<BookParts, 'chapters'>): ContentsEntry[] {
 
 const LABEL_MAX = 40;
 
+const LEVEL_WORD: Record<FolderLevel, string> = { act: 'Act', part: 'Part', chapter: 'Chapter', section: 'Section' };
+
+/** Whether text shows anything in XML: more than characters XML cannot carry, format characters and spaces. */
+function shows(text: string): boolean {
+  return xmlSafe(text).replace(/\p{Cf}/gu, '').trim() !== '';
+}
+
 /** Text cut at a word end within 40 characters, with … when cut; a single long word is cut at 40. */
 function firstWords(text: string): string {
   const words = text.replace(/\s+/g, ' ').trim();
@@ -130,8 +138,7 @@ function firstWords(text: string): string {
 function labelFromBlocks(blocks: readonly Block[]): string {
   for (const b of blocks) {
     const text = b.kind === 'para' ? b.runs.map((r) => r.text).join('') : b.kind === 'sceneTitle' || b.kind === 'heading' ? b.text : '';
-    const words = firstWords(text);
-    if (words) return words;
+    if (shows(text)) return firstWords(text);
   }
   return '';
 }
@@ -209,6 +216,8 @@ function chaptersOf(blocks: readonly Block[], roots: readonly BinderNode[], opts
   let current: Chapter | null = null;
   let currentOwner: string | null = null;
   const seenOwners = new Set<string>();
+  /** The folder level of a chapter that starts at a folder's heading. */
+  const levels = new Map<Chapter, FolderLevel>();
 
   const start = (c: Omit<Chapter, 'label' | 'blocks'>, owner: string): Chapter => {
     const chapter: Chapter = { ...c, label: '', blocks: [] };
@@ -234,6 +243,7 @@ function chaptersOf(blocks: readonly Block[], roots: readonly BinderNode[], opts
         // Rules 1 and 2: a folder that starts a chapter.
         const kind = b.depth === 1 && (b.level === 'act' || b.level === 'part') ? 'part' : 'chapter';
         current = start({ id: `ch-${b.id}`, title: b.text, depth: b.depth === 1 ? 1 : 2, kind }, b.id);
+        if (b.level) levels.set(current, b.level);
         continue;
       }
     }
@@ -254,7 +264,12 @@ function chaptersOf(blocks: readonly Block[], roots: readonly BinderNode[], opts
     } else if (breakBefore) current.blocks.push(breakBefore);
     current.blocks.push(b);
   }
-  for (const c of chapters) c.label = c.title?.trim() ? c.title : labelFromBlocks(c.blocks) || bookTitle;
+  // A title with nothing to show (only characters XML cannot carry, or invisible ones) would give an
+  // empty heading and contents entry (review M1): it becomes the level word and the chapter's number.
+  chapters.forEach((c, i) => {
+    if (c.title !== null && !shows(c.title)) c.title = `${LEVEL_WORD[levels.get(c) ?? 'chapter']} ${i + 1}`;
+  });
+  for (const c of chapters) c.label = c.title !== null && shows(c.title) ? c.title : labelFromBlocks(c.blocks) || bookTitle;
   // Ids from the binder are an app's twelve letters and digits, but a hand-edited book may hold any
   // text, or one id twice (review M5): make each a valid XML id (an NCName), unique, the same in
   // every build.
@@ -302,6 +317,8 @@ function pagesOf(input: ManuscriptInput): { front: BookPage[]; back: BookPage[] 
  */
 export function buildBook(input: ManuscriptInput, opts: BookOptions): BookParts {
   if (input.manifest.kind !== 'novel') throw new NotANovelError();
+  // A title with nothing to show would give an empty title page heading and document titles (M1).
+  if (!shows(input.manifest.title)) input = { ...input, manifest: { ...input.manifest, title: 'Untitled' } };
   const blocks = buildManuscript(input, { sceneTitles: opts.sceneTitles, titleBlock: false, withIds: true, ...(opts.chapterId !== undefined ? { chapterId: opts.chapterId } : {}) });
   let roots: readonly BinderNode[] = input.manifest.binder;
   if (opts.chapterId !== undefined) {
