@@ -394,11 +394,19 @@ export class PicturePass {
     let revision = remote.revision;
     if (revision !== tomb.remoteRev) {
       // Another revision: only the bytes say whether this is still what was deleted.
-      const got = await this.read(path);
+      // A file there that is too large or no picture is not the bytes that were deleted, and no
+      // device can take it for their trash copy: it does not hold back the restored picture's push.
+      const got = await this.read(path).catch((e: unknown) => {
+        if (e instanceof PictureProblem || e instanceof PictureTooLargeError) this.leaving.delete(path);
+        throw e;
+      });
       if (!got) return this.gone(path);
       const digest = got.bytes.byteLength === 0 ? undefined : await pictureDigest(got.bytes);
       if (digest !== undefined && digest !== tomb.digest) {
-        if (!isPictureOf(path, got.bytes)) throw new PictureProblem('not-a-picture');
+        if (!isPictureOf(path, got.bytes)) {
+          this.leaving.delete(path);
+          throw new PictureProblem('not-a-picture');
+        }
         if (!(await this.stored(() => this.store.applyPicturePull(this.projectId, path, got.bytes, got.revision, null, true)))) return;
         this.pulled(path, digest);
         if (inImages(path)) this.arrived.add(path);

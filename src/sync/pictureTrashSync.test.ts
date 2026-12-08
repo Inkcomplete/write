@@ -782,4 +782,14 @@ describe('review round 1 (T4 review C1, I1, M1, M2)', () => {
     expect(remote()).toEqual([ip(p.id)]);
     for (const d of [A, B, C]) expect(await here(d)).toEqual([ip(p.id)]);
   });
+
+  it('M2: the trash copy was replaced by hand with something that is no picture: the restored picture is pushed all the same', async () => {
+    const { A, id, ref, sync, remote, trashedEverywhere } = await devices();
+    const p = await trashedEverywhere();
+    const was = (await A.provider.list(ref)).find((f) => f.path === tp(p.id))!;
+    await A.provider.writeBytes(ref, tp(p.id), new TextEncoder().encode('not a picture at all'), 'image/jpeg', was.revision);
+    await A.store.restoreFromTrash(id, tp(p.id));
+    expect((await sync(A)).pictureFailures).toEqual([{ path: tp(p.id), reason: 'not-a-picture' }]);
+    expect(remote()).toEqual([ip(p.id), tp(p.id)]);
+  });
 });
