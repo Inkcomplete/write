@@ -161,10 +161,10 @@ describe('App', () => {
     render(<App />);
     const trigger = await screen.findByRole('button', { name: 'Delete The Salt Road' });
     await user.click(trigger);
-    const dialog = screen.getByRole('dialog');
+    const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveAttribute('aria-modal', 'true');
     expect(dialog).toHaveTextContent('Delete “The Salt Road”? This removes it from this device and cannot be undone.');
-    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
     await user.click(within(dialog).getByRole('button', { name: 'Delete book' }));
     await waitFor(() => expect(screen.queryByRole('link', { name: /The Salt Road/ })).toBeNull());
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -186,7 +186,7 @@ describe('App', () => {
     const user = userEvent.setup();
     render(<App />);
     await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete book' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete book' }));
     await waitFor(() => expect(screen.queryByRole('link', { name: /The Salt Road/ })).toBeNull());
     expect(localStorage.getItem(`inkcomplete:note-draft:${gone.id}:reply:abc`)).toBeNull();
     expect(localStorage.getItem(`inkcomplete:ask-notes:${gone.id}`)).toBeNull();
@@ -202,7 +202,7 @@ describe('App', () => {
     const user = userEvent.setup();
     render(<App />);
     await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
-    expect(screen.getByRole('dialog')).toHaveTextContent(
+    expect(await screen.findByRole('dialog')).toHaveTextContent(
       'Delete “The Salt Road”? This removes it from this device and cannot be undone. Its copy in Google Drive is left as it is, but changes not yet saved there are lost with the book.',
     );
   });
@@ -300,7 +300,7 @@ describe('App', () => {
     const user = userEvent.setup();
     render(<App />);
     await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
-    expect(screen.getByRole('dialog')).not.toHaveTextContent('shared link');
+    expect(await screen.findByRole('dialog')).not.toHaveTextContent('shared link');
   });
 
   it('the delete dialog names S3 storage for a book kept there, and a storage this version does not know plainly', async () => {
@@ -311,12 +311,12 @@ describe('App', () => {
     const user = userEvent.setup();
     render(<App />);
     await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
-    expect(screen.getByRole('dialog')).toHaveTextContent(
+    expect(await screen.findByRole('dialog')).toHaveTextContent(
       'Delete “The Salt Road”? This removes it from this device and cannot be undone. Its copy in your S3 storage is left as it is, but changes not yet saved there are lost with the book.',
     );
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     await user.click(await screen.findByRole('button', { name: 'Delete Later Book' }));
-    expect(screen.getByRole('dialog')).toHaveTextContent('Its copy in its storage is left as it is');
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Its copy in its storage is left as it is');
   });
 
   it('deleting a book while its last sync pass is still running does not bring it back', async () => {
@@ -342,7 +342,7 @@ describe('App', () => {
     const user = userEvent.setup();
     render(<App />);
     await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete book' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete book' }));
     release();
     await waitFor(() => expect(screen.queryByRole('link', { name: /The Salt Road/ })).toBeNull());
     await whenSyncIdle();
@@ -379,7 +379,7 @@ describe('App', () => {
     const user = userEvent.setup();
     render(<App />);
     await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete book' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete book' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Could not save on this device. Your browser may be out of space or blocking storage.',
     );
