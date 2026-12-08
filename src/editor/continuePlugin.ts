@@ -25,6 +25,7 @@ import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import { closeHistory } from '@tiptap/pm/history';
+import { asClaudesChange } from '../history/claudesChange';
 import type { Node as PmNode } from '@tiptap/pm/model';
 import { docToMd } from './markdown';
 import { carriesPicture } from '../project/pictures';
@@ -442,7 +443,7 @@ export class ContinueController {
     tr.setSelection(TextSelection.create(tr.doc, req.pos + text.length))
       .setMeta(ghostKey, { ghost: null })
       .scrollIntoView();
-    this.view.dispatch(closeHistory(tr));
+    asClaudesChange(() => this.view.dispatch(closeHistory(tr)));
     // Typing that follows starts an undo step of its own.
     this.view.dispatch(closeHistory(this.view.state.tr));
     return true;
@@ -464,7 +465,7 @@ export class ContinueController {
     }
     this.req = null;
     if (!req.done) req.abort.abort();
-    this.view.dispatch(closeHistory(tr.setMeta(ghostKey, { ghost: null }).scrollIntoView()));
+    asClaudesChange(() => this.view.dispatch(closeHistory(tr.setMeta(ghostKey, { ghost: null }).scrollIntoView())));
     this.view.dispatch(closeHistory(this.view.state.tr));
     return true;
   }

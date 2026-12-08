@@ -21,6 +21,9 @@ export interface BookPath {
 /** The folders of a book, besides project.json at its top. */
 export const BOOK_FOLDERS: readonly BookArea[] = ['manuscript', 'bible', 'trash'];
 
+/** The trash folder: trash/<id>.<ext> for text, trash/<id>.<jpg|png> for pictures. */
+export const TRASH_FOLDER: BookArea = 'trash';
+
 /** The folder of note event files (step 5b): notes/<id>.md, written once, never changed by the app. */
 export const NOTE_FOLDER = 'notes';
 
@@ -48,7 +51,12 @@ export function sceneExt(kind: ProjectKind): SceneExt {
 
 /** Where a new scene (or note page) of a book of this kind is created. */
 export function scenePath(kind: ProjectKind, id: string): string {
-  return `manuscript/${id}.${sceneExt(kind)}`;
+  return manuscriptPath(id, sceneExt(kind));
+}
+
+/** A scene's (or note page's) path with a given extension: for a file that already has one, such as a scene coming back from the trash. */
+export function manuscriptPath(id: string, ext: SceneExt): string {
+  return `manuscript/${id}.${ext}`;
 }
 
 /** A trash copy's path. */

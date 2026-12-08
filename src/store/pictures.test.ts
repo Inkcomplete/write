@@ -113,7 +113,8 @@ describe('pictures in the store', () => {
     // 144,000,000 in images/ + 3,000,000 in trash/ + 2,999,000 listed = 149,999,000: room for 1,000 bytes, not 1,001.
     const err = await store.addPicture(m.id, file(jpeg(1_001)), 'd').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(BookPicturesFullError);
-    expect((err as Error).message).toBe('This book’s pictures have reached 150 MB, the trash included. No more can be added for now.');
+    // Step 8 (F21): the trash holds a picture, so the sentence says what makes room.
+    expect((err as Error).message).toBe('This book’s pictures have reached 150 MB, the trash included. Empty the trash to make room.');
     await expect(store.addPicture(m.id, file(jpeg(1_000)), 'd')).resolves.toMatchObject({ bytes: 1_000 });
   });
 

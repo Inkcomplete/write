@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { takeUnkept } from '../testing/keepGuard';
 import { ProjectStore, NotFoundError } from './projectStore';
 import { parseSceneFile, serializeSceneFile } from '../project/sceneFile';
 import { sceneIds } from '../project/binder';
@@ -170,6 +171,7 @@ describe('ProjectStore with a screenplay', () => {
         expect(await store.isSceneFile(id, other)).toBe(false);
         expect(await store.isSceneFile(id, 'project.json')).toBe(true);
         await store.db.files.delete([id, own]);
+        takeUnkept(); // the test takes the file away itself, as no code path does
         expect(await store.isSceneFile(id, other)).toBe(true);
         expect(await store.isSceneFile(id, own)).toBe(true);
       });

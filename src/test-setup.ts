@@ -1,7 +1,8 @@
-import { beforeEach } from 'vitest';
+import { afterEach, beforeEach, expect } from 'vitest';
 import 'fake-indexeddb/auto';
 import '@testing-library/jest-dom/vitest';
 import { configure } from '@testing-library/react';
+import { keepGuardCovers, takeUnkept } from './testing/keepGuard';
 
 // findBy and waitFor give up after 1 s by default, too soon on a loaded machine.
 configure({ asyncUtilTimeout: 5000 });
@@ -43,3 +44,11 @@ if (!Blob.prototype.arrayBuffer) {
 
 // The unsaved-text journal lives in localStorage; start every test without one.
 beforeEach(() => localStorage.clear());
+
+// Keep before you replace (step 8, constraint 1): in the suites that write through the store, a
+// test fails when a body was replaced, or a file deleted, that no earlier version held.
+beforeEach(() => void takeUnkept());
+afterEach(() => {
+  const unkept = takeUnkept();
+  if (keepGuardCovers(expect.getState().testPath ?? '')) expect(unkept, 'text replaced or deleted with no version kept first').toEqual([]);
+});

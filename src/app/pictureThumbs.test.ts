@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { bookPictures, coverThumbnail, forgetThumbnails, needsDescription, thumbnail } from './pictureThumbs';
+import { bookPictures, coverThumbnail, forgetThumbnails, needsDescription, thumbnail, thumbnailAt } from './pictureThumbs';
 import { freshStore } from './testing';
 import type { ProjectStore } from '../store/projectStore';
 
@@ -31,6 +31,19 @@ describe('small copies of the book’s pictures', () => {
     expect(a).toBe(b);
     expect(a).toMatch(/^blob:/);
     expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('a picture in the trash: a small copy made once by its path, none when its bytes are not here (M7)', async () => {
+    const p = await store.addPicture(pid, { bytes: JPEG(), ext: 'jpg', width: 4, height: 3 }, 'A heron');
+    await store.trashPicture(pid, p.id);
+    const path = `trash/${p.id}.jpg`;
+    expect(await store.pictureBytesAt(pid, path)).not.toBeNull();
+    const read = vi.spyOn(store, 'pictureBytesAt');
+    const a = await thumbnailAt(pid, path);
+    expect(a).toMatch(/^blob:/);
+    expect(await thumbnailAt(pid, path)).toBe(a);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(await thumbnailAt(pid, 'trash/abcdefghij12.jpg')).toBeNull();
   });
 
   it('a picture not here has none, and is tried again once it is', async () => {

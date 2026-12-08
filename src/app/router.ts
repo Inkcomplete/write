@@ -19,6 +19,10 @@ export type Route =
   | { name: 'storage'; projectId: string }
   /** The book's Pictures page, in the Write view's main pane (step 7, preflight F10). */
   | { name: 'pictures'; projectId: string }
+  /** The book's Trash, in the Write view's main pane (step 8, preflight F10). */
+  | { name: 'trash'; projectId: string }
+  /** Find and replace (step 8, T7; preflight F9, section H), in the Write view's main pane; `scene` is the item open when it was opened (`?scene=<id>`), for `Look in: This scene`. */
+  | { name: 'find'; projectId: string; scene: string | null }
   | { name: 'settings'; projectId: string | null }
   | { name: 'open' };
 
@@ -31,8 +35,10 @@ export function parseHash(whole: string): Route {
   if (/^#\/settings\/?$/.test(hash)) return { name: 'settings', projectId: null };
   const st = /^#\/p\/([^/]+)\/settings\/?$/.exec(hash);
   if (st) return { name: 'settings', projectId: st[1]! };
-  const c = /^#\/p\/([^/]+)\/(conflicts|storage|pictures)\/?$/.exec(hash);
-  if (c) return { name: c[2] as 'conflicts' | 'storage' | 'pictures', projectId: c[1]! };
+  const f = /^#\/p\/([^/]+)\/find\/?$/.exec(hash);
+  if (f) return { name: 'find', projectId: f[1]!, scene: query.get('scene') || null };
+  const c = /^#\/p\/([^/]+)\/(conflicts|storage|pictures|trash)\/?$/.exec(hash);
+  if (c) return { name: c[2] as 'conflicts' | 'storage' | 'pictures' | 'trash', projectId: c[1]! };
   const v = /^#\/p\/([^/]+)\/(corkboard|plot|notes)\/?$/.exec(hash);
   if (v) return { name: 'book', projectId: v[1]!, view: v[2] as BookView, sceneId: null, bibleId: null, query };
   const m = /^#\/p\/([^/]+)(?:\/([sb])\/([^/]+))?\/?$/.exec(hash);
@@ -160,6 +166,34 @@ export function storageHref(projectId: string): string {
 
 export function picturesHref(projectId: string): string {
   return `#/p/${projectId}/pictures`;
+}
+
+export function trashHref(projectId: string): string {
+  return `#/p/${projectId}/trash`;
+}
+
+/** The Find and replace page; `itemId` is the scene, note page or entry open when it was opened. */
+export function findHref(projectId: string, itemId?: string | null): string {
+  return `#/p/${projectId}/find${itemId ? `?${new URLSearchParams({ scene: itemId }).toString()}` : ''}`;
+}
+
+/** A match's `Open`: its scene, note page or entry, with `?find=<paragraph>:<from>:<to>` so the editor selects it. */
+export function findAtHref(
+  projectId: string,
+  item: { itemId: string; kind: 'scene' | 'note-page' | 'entry' },
+  match: { paragraph: number; from: number; to: number },
+): string {
+  const at = item.kind === 'entry' ? bookHref(projectId, { bibleId: item.itemId }) : bookHref(projectId, item.itemId);
+  return `${at}?${new URLSearchParams({ find: `${match.paragraph}:${match.from}:${match.to}` }).toString()}`;
+}
+
+/** The plain-text range in a book route's `?find=`; null when there is none or it cannot be read. */
+export function findParam(query: URLSearchParams): { from: number; to: number } | null {
+  const m = /^(\d+):(\d+):(\d+)$/.exec(query.get('find') ?? '');
+  if (!m) return null;
+  const from = Number(m[2]);
+  const to = Number(m[3]);
+  return to >= from ? { from, to } : null;
 }
 
 export function settingsHref(projectId?: string | null): string {

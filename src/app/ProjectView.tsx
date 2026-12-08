@@ -3,6 +3,10 @@ import TopBar from './TopBar';
 import { ExportMenu, ImportFountain, ImportManuscript } from './ImportExport';
 import Binder from './Binder';
 import PicturesPanel from './PicturesPanel';
+import TrashScreen, { TrashLink } from './TrashScreen';
+import FindReplace, { FindLink } from './FindReplace';
+import HistoryPanel, { type HistoryItem } from './HistoryPanel';
+import HistoryNotice from './HistoryNotice';
 import CardDialog from './CardDialog';
 import { BinderPictures } from './CoverPicker';
 import Inspector, { editingFacts, rememberTab, rememberedTab, tabPanelId, type CardChange, type InspectorTab } from './Inspector';
@@ -35,6 +39,7 @@ import {
   useSceneDraft,
 } from './autosave';
 import { UNTITLED_ENTRY } from './bibleLabels';
+import { UNTITLED_NOTE } from '../project/binder';
 import { formatWords } from './format';
 import { useProject } from './useProject';
 import { holdBook } from './bookLock';
@@ -43,7 +48,7 @@ import { getStore } from './store';
 import { currentBibleNames, bookContext } from './bookContext';
 import { deletedMachineFacts, mergeFacts } from '../assistant/notes';
 import { deletedFacts, rememberDeletedFacts } from '../editor/notesPlugin';
-import { bookHref, navigate, rememberBookTarget, useRoute, type BookView } from './router';
+import { bookHref, findHref, navigate, rememberBookTarget, useRoute, type BookView } from './router';
 import { scenePositionLabel } from '../project/binder';
 import { notePageIds } from '../project/corkboard';
 import { labelsOf } from '../project/manifest';
@@ -62,7 +67,7 @@ function countLabel(body: string, meta: SceneMeta): string {
 const SMALL_SCREEN = '(max-width: 760px)';
 const isSmallScreen = () => typeof window.matchMedia === 'function' && window.matchMedia(SMALL_SCREEN).matches;
 
-type Panel = 'binder' | 'inspector' | 'assistant';
+type Panel = 'binder' | 'inspector' | 'assistant' | 'history';
 
 const RELEASE_TIMEOUT_MS = 5_000;
 
@@ -73,7 +78,7 @@ type BookProps = {
   /** The book's own views (the Write, Corkboard, Plot grid and Procrastinote tabs). */
   view?: BookView;
   /** Which screen of the book: the views above, or its conflicts or storage screen. */
-  screen?: 'book' | 'conflicts' | 'storage' | 'pictures';
+  screen?: 'book' | 'conflicts' | 'storage' | 'pictures' | 'trash' | 'find';
 };
 
 /**
@@ -197,7 +202,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   const toggle = (which: Panel) => {
     const opening = panel !== which;
     setPanel(opening ? which : null);
-    if (opening && which !== 'binder') setTab(which === 'assistant' ? 'assistant' : 'card');
+    if (opening && which !== 'binder') setTab(which === 'inspector' ? 'card' : which);
   };
   const pane = useRef<HTMLElement>(null);
   const binderToggle = useRef<HTMLButtonElement>(null);
@@ -212,7 +217,10 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
     // Focus was in the binder, which is now hidden: move it somewhere visible.
     // A new entry's title takes the focus itself; the Pictures page, its heading.
     if (!isSmallScreen()) return;
-    if (screen === 'pictures') requestAnimationFrame(() => pane.current?.querySelector<HTMLElement>('.pictures-page h1')?.focus());
+    if (screen === 'pictures' || screen === 'trash' || screen === 'find')
+      requestAnimationFrame(() =>
+        pane.current?.querySelector<HTMLElement>(screen === 'trash' ? '.trash-page h1' : screen === 'find' ? '.find-page input' : '.pictures-page h1')?.focus(),
+      );
     else if (!(routedId && routedId === freshRef.current)) focusAfterFold.current = { id: routedId };
   }, [routedId, screen]);
   useEffect(() => {
@@ -231,6 +239,32 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   });
 
   useFlushOnLeave();
+
+  // Ctrl+Shift+F (⌘⇧F on a Mac) opens Find and replace from anywhere in a novel (G11); the browser's own Ctrl+F is left alone.
+  const openItem = useRef<string | null>(null);
+  openItem.current = sceneId ?? bibleId;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // By the letter typed (`key`), never the key's place (`code`): on another layout one combination only (M6).
+      if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f') return;
+      // Never under an open dialog: it would navigate away beneath it.
+      if (document.querySelector('[aria-modal="true"]')) return;
+      const m = useProject.getState().manifest;
+      if (m?.id !== projectId || m.kind === 'screenplay') return;
+      e.preventDefault();
+      if (screen === 'find') document.querySelector<HTMLElement>('.find-page input')?.focus();
+      else navigate(findHref(projectId, openItem.current));
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [projectId, screen]);
+
+  // History has nothing to show once no scene, note page or entry is open (the Trash, the Pictures
+  // page): on a small screen its panel folds away rather than hide the page.
+  const historyShown = screen === 'book' && (draft !== null || entry !== null);
+  useEffect(() => {
+    if (!historyShown && panelNow.current === 'history') setPanel(null);
+  }, [historyShown]);
 
   // `?row=<id>` (a chapter or section note's Go to): the binder shows that row, opened as a panel on a small screen.
   const route = useRoute();
@@ -418,6 +452,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
             {notice}
           </p>
         )}
+        <HistoryNotice />
         {view === 'notes' ? (
           <ProcrastinoteView />
         ) : view === 'corkboard' ? (
@@ -499,6 +534,24 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           },
         }
       : undefined;
+  // The open scene, note page or entry, for the History tab (F28); none while nothing is open.
+  const historyItem: HistoryItem | null = draft
+    ? {
+        id: draft.meta.id,
+        kind: isNote ? 'note-page' : 'scene',
+        title: index.find((e) => e.id === draft.meta.id)?.title || draft.meta.title || (isNote ? UNTITLED_NOTE : 'Untitled scene'),
+      }
+    : entry
+      ? { id: entry.meta.id, kind: 'entry', title: entryTitle }
+      : null;
+  const historyBody = draft?.body ?? entry?.body ?? '';
+  /** After a restore: on a small screen the panel folds away, and focus goes back into the text (F16). */
+  const afterRestore = () => {
+    const id = historyItem?.id ?? null;
+    if (panelNow.current === 'history') setPanel(null);
+    focusAfterFold.current = { id };
+    redraw((n) => n + 1);
+  };
   return (
     <div className="book">
       <TopBar title={manifest.title} projectId={projectId} kind={manifest.kind} view={view} />
@@ -513,6 +566,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           {notice}
         </p>
       )}
+      <HistoryNotice />
       {trashFailed && (
         <p role="alert" className="banner error">
           Could not move this entry to the trash.
@@ -550,6 +604,11 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
         >
           Assistant
         </button>
+        {historyItem && (
+          <button type="button" aria-expanded={panel === 'history'} aria-controls={tabPanelId('history')} onClick={() => toggle('history')}>
+            History
+          </button>
+        )}
       </div>
       <AssistantGate projectId={projectId} />
       <div className={`book-body${panel ? ` show-${panel}` : ''}`}>
@@ -563,9 +622,11 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           pictures={<BinderPictures projectId={projectId} title={manifest.title} />}
           bookFiles={
             <>
+              {!screenplay && <FindLink projectId={projectId} itemId={sceneId ?? bibleId} />}
               <ExportMenu projectId={projectId} title={manifest.title} kind={manifest.kind} />
               {/* Markdown and Word files are prose: they are not imported into a screenplay (D10). */}
               {screenplay ? <ImportFountain projectId={projectId} /> : <ImportManuscript projectId={projectId} />}
+              <TrashLink projectId={projectId} />
             </>
           }
           bible={bible}
@@ -580,6 +641,10 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
         <main className="editor-pane" ref={pane}>
           {screen === 'pictures' ? (
             <PicturesPanel projectId={projectId} />
+          ) : screen === 'trash' ? (
+            <TrashScreen projectId={projectId} />
+          ) : screen === 'find' ? (
+            <FindReplace projectId={projectId} from={route.name === 'find' ? route.scene : null} />
           ) : draft && isScript ? (
             <TextNotesHost key={`scene:${draft.meta.id}`} projectId={projectId} kind={isNote ? 'notePage' : 'scene'} id={draft.meta.id} pane={pane} script>
               {(notes) => (
@@ -700,6 +765,11 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           labels={labels}
           onManageLabels={() => setManagingLabels(true)}
           lineType={isScript ? { type: lineType, ...lineTypeActions } : undefined}
+          history={
+            historyItem && historyShown ? (
+              <HistoryPanel projectId={projectId} item={historyItem} current={historyBody} onRestored={afterRestore} />
+            ) : null
+          }
           assistant={
             <AssistantPanel
               projectId={projectId}

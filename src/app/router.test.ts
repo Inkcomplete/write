@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   picturesHref,
+  trashHref,
+  findHref,
+  findAtHref,
+  findParam,
   bookHref,
   notesFilters,
   notesHref,
@@ -66,6 +70,24 @@ describe('parseHash', () => {
   it('reads the Pictures page (step 7, preflight F10)', () => {
     expect(parseHash('#/p/x/pictures')).toEqual({ name: 'pictures', projectId: 'x' });
     expect(parseHash(picturesHref('x'))).toEqual({ name: 'pictures', projectId: 'x' });
+    expect(parseHash('#/p/x/trash')).toEqual({ name: 'trash', projectId: 'x' });
+    expect(parseHash(trashHref('x'))).toEqual({ name: 'trash', projectId: 'x' });
+  });
+  it('reads the Find and replace page, with the item open when it was opened (step 8, T7)', () => {
+    expect(parseHash('#/p/x/find')).toEqual({ name: 'find', projectId: 'x', scene: null });
+    expect(findHref('x')).toBe('#/p/x/find');
+    expect(findHref('x', 's1')).toBe('#/p/x/find?scene=s1');
+    expect(parseHash(findHref('x', 's1'))).toEqual({ name: 'find', projectId: 'x', scene: 's1' });
+  });
+  it('opens a scene or an entry at a match, and reads the match back', () => {
+    expect(findAtHref('x', { itemId: 's1', kind: 'scene' }, { paragraph: 2, from: 10, to: 14 })).toBe('#/p/x/s/s1?find=2%3A10%3A14');
+    expect(findAtHref('x', { itemId: 'e1', kind: 'entry' }, { paragraph: 0, from: 0, to: 3 })).toBe('#/p/x/b/e1?find=0%3A0%3A3');
+    const r = parseHash(findAtHref('x', { itemId: 's1', kind: 'note-page' }, { paragraph: 2, from: 10, to: 14 }));
+    expect(r.name === 'book' && r.sceneId).toBe('s1');
+    expect(r.name === 'book' && findParam(r.query)).toEqual({ from: 10, to: 14 });
+    expect(findParam(new URLSearchParams('find=2:14:10'))).toBeNull();
+    expect(findParam(new URLSearchParams('find=x'))).toBeNull();
+    expect(findParam(new URLSearchParams(''))).toBeNull();
   });
 });
 

@@ -9,6 +9,13 @@
 //   is in the listing and in step; anything else (removed by hand, even with a twin of the same
 //   bytes in the trash) is pushed again;
 // - a picture is removed from images/ in the storage only once its trash copy is there;
+// - a trash copy leaves the storage only by a tombstone marked `forGood` (step 8, preflight F4: the
+//   writer restored the picture, deleted it for good or emptied the trash). Such a removal needs no
+//   trash copy, runs where the path is handled (the trash first), and holds back the push of
+//   images/<id> until trash/<id> is gone, so that no other device ever sees the two together;
+// - a clean, synced trash copy the storage no longer has was restored or deleted for good on
+//   another device (or removed by hand): it is removed here too (D6), when the listing showed this
+//   book's project.json and a direct read confirms it is gone. Never a picture in images/;
 // - one picture's failure (offline, sign-in, too large, not an image, no room here) is recorded
 //   for that picture and the phase goes on to the next.
 import type { PictureSyncFile, PictureSyncTombstone, ProjectStore } from '../store/projectStore';
@@ -155,6 +162,13 @@ export class PicturePass {
   private arrived = new Set<string>();
   /** Removals from the storage, run after every push. */
   private removals: { path: string; revision: string; digest: string | undefined }[] = [];
+  /** Trash paths this device deleted for good whose file may still be in the storage: images/<id> is not pushed meanwhile. */
+  private leaving = new Set<string>();
+  /**
+   * Trash paths this device deleted for good, restored or emptied, as this pass found them. A list
+   * entry whose file is nowhere and whose trash copy went this way is not on its way from anywhere.
+   */
+  private deletedHere = new Set<string>();
   /** Pictures in a row that failed as offline or for a sign-in. */
   private unreachable = 0;
   private stopped = false;
@@ -167,6 +181,12 @@ export class PicturePass {
     listing: RemoteFile[],
     private readonly aborted: () => boolean = () => false,
     private readonly retries: PictureRetries | null = null,
+    /**
+     * Whether the listing showed this book's own, readable project.json (the text pass knows): what
+     * tells a folder where a trash picture was removed from one that was emptied or is not (yet)
+     * this book's. Without it nothing is removed here on the strength of an absence (D6, F5).
+     */
+    private readonly bookListed = false,
   ) {
     for (const f of listing) {
       this.remote.set(f.path, f);
@@ -194,6 +214,11 @@ export class PicturePass {
       if (!f.dirty && f.remoteRev !== null) this.cleanAtStart.add(f.path);
     }
     const tombstones = new Map(snap.tombstones.map((t) => [t.path, t]));
+    for (const t of snap.tombstones) {
+      if (!t.forGood || !isTrashPath(t.path)) continue;
+      this.leaving.add(t.path);
+      this.deletedHere.add(t.path);
+    }
     const paths = [...new Set([...files.keys(), ...this.remote.keys(), ...tombstones.keys()])].sort();
     // The trash first: a picture leaves images/ only after its trash copy is in step.
     const ordered = [...paths.filter(isTrashPath), ...paths.filter((p) => !isTrashPath(p))];
@@ -252,6 +277,7 @@ export class PicturePass {
     if (local && tomb !== undefined) {
       // The path holds a picture again after a deletion: the file wins.
       await this.store.clearPictureTombstone(this.projectId, path);
+      this.leaving.delete(path);
       tomb = undefined;
     }
     if (!local) {
@@ -305,6 +331,10 @@ export class PicturePass {
       // The same bytes as its trash copy here: the picture was trashed and this file is left over
       // (a removal whose answer was lost, a second file of the same name on Google Drive, a push
       // that landed after the picture was trashed). It is removed again, never taken as new.
+      // Unless the trash copy the listing showed is no longer there (a listing can be late): it
+      // was restored on another device, and this file is the restored picture. The next pass
+      // drops the trash copy here and takes the picture.
+      if (this.remote.has(trash) && !(await this.read(trash))) return;
       this.removals.push({ path, revision: got.revision, digest: this.digests.get(trash) });
       return;
     }
@@ -323,6 +353,7 @@ export class PicturePass {
    * Anything else (removed by hand, an emptied folder, a new picture) is pushed.
    */
   private async handleRemotelyAbsent(path: string, local: PictureSyncFile): Promise<void> {
+    if (isTrashPath(path)) return this.removedFromTrash(path, local);
     const trashedElsewhere =
       !local.dirty &&
       local.remoteRev !== null &&
@@ -337,11 +368,77 @@ export class PicturePass {
   }
 
   /**
+   * A picture in the trash here that the storage does not have (D6 for pictures, F4, F5, G7):
+   * another device restored it or deleted it for good, or it was removed by hand. This device's
+   * copy goes too, and from the digests this phase goes by, before any path in images/ is handled.
+   * Only a copy that is clean and was synced (one changed or never pushed is this device's own and
+   * is pushed), only when the listing showed this book's project.json (an emptied or new folder
+   * gets everything pushed, as ever), and only when a direct read confirms the file is gone (a
+   * listing can be late). Pictures have no history: nothing is kept.
+   */
+  private async removedFromTrash(path: string, local: PictureSyncFile): Promise<void> {
+    if (local.dirty || local.remoteRev === null || !this.bookListed) return this.push(path, local, null);
+    // The listing was late: the file is there, and is handled as any file that is.
+    if (await this.read(path)) return this.handle(path, local, undefined, this.remote.get(path));
+    if (!(await this.store.applyPictureTrashRemoved(this.projectId, path, local.localRev))) return;
+    this.result.pulled++;
+    this.digests.delete(path);
+  }
+
+  /**
+   * A picture this device deleted for good, restored from the trash or emptied with it (F4): its
+   * file leaves the storage now, with no trash copy to wait for, while it still holds the bytes
+   * that were deleted. A file changed outside the app since then is not those bytes: it comes back.
+   */
+  private async handleForGood(path: string, tomb: PictureSyncTombstone, remote: RemoteFile): Promise<void> {
+    let revision = remote.revision;
+    if (revision !== tomb.remoteRev) {
+      // Another revision: only the bytes say whether this is still what was deleted.
+      // A file there that is too large or no picture is not the bytes that were deleted, and no
+      // device can take it for their trash copy: it does not hold back the restored picture's push.
+      const got = await this.read(path).catch((e: unknown) => {
+        if (e instanceof PictureProblem || e instanceof PictureTooLargeError) this.leaving.delete(path);
+        throw e;
+      });
+      if (!got) return this.gone(path);
+      const digest = got.bytes.byteLength === 0 ? undefined : await pictureDigest(got.bytes);
+      if (digest !== undefined && digest !== tomb.digest) {
+        if (!isPictureOf(path, got.bytes)) {
+          this.leaving.delete(path);
+          throw new PictureProblem('not-a-picture');
+        }
+        if (!(await this.stored(() => this.store.applyPicturePull(this.projectId, path, got.bytes, got.revision, null, true)))) return;
+        this.pulled(path, digest);
+        if (inImages(path)) this.arrived.add(path);
+        this.leaving.delete(path);
+        return;
+      }
+      revision = got.revision;
+    }
+    try {
+      await this.provider.remove(this.ref, path, revision);
+    } catch (e) {
+      if (e instanceof ConflictError) return; // another revision meanwhile: the next pass compares the bytes
+      throw e;
+    }
+    this.remote.delete(path);
+    this.result.pushed++;
+    await this.gone(path);
+  }
+
+  /** The file of a tombstone is not in the storage (any more): the tombstone has done its work. */
+  private async gone(path: string): Promise<void> {
+    await this.store.clearPictureTombstone(this.projectId, path);
+    this.leaving.delete(path);
+  }
+
+  /**
    * A picture deleted here (moved to the trash) that the storage still had when it was. The
    * tombstone carries the picture's digest: the remote file goes only while it holds those bytes.
    */
   private async handleTombstone(path: string, tomb: PictureSyncTombstone, remote: RemoteFile | undefined): Promise<void> {
-    if (!remote) return this.store.clearPictureTombstone(this.projectId, path);
+    if (!remote) return this.gone(path);
+    if (tomb.forGood) return this.handleForGood(path, tomb, remote);
     if (remote.revision === tomb.remoteRev) {
       this.removals.push({ path, revision: remote.revision, digest: tomb.digest });
       return;
@@ -373,7 +470,7 @@ export class PicturePass {
     }
     // Changed outside the app after this device trashed it: the changed picture comes back.
     if (!isPictureOf(path, got.bytes)) throw new PictureProblem('not-a-picture');
-    if (!(await this.stored(() => this.store.applyPicturePull(this.projectId, path, got.bytes, got.revision, null)))) return;
+    if (!(await this.stored(() => this.store.applyPicturePull(this.projectId, path, got.bytes, got.revision, null, true)))) return;
     this.pulled(path, digest);
     this.arrived.add(path);
   }
@@ -405,7 +502,8 @@ export class PicturePass {
    * Mends the picture list (preflight F17); the files are the truth for existence. A picture file
    * here with no entry gets one, unless it is this device's own new picture (its entry is being
    * written) or arrived in this phase (its entry may be on its way). An entry goes when its file
-   * is in images/ on neither side and in the trash on either: it was trashed. An entry whose file
+   * is in images/ on neither side and in the trash on either, or was in this device's trash until
+   * the writer deleted it for good: it was trashed. An entry whose file
    * is nowhere is kept (its bytes may still be on their way from the device that added it). A
    * cover naming a picture the list lacks goes. Any change is a local edit of project.json.
    */
@@ -427,7 +525,7 @@ export class PicturePass {
         const [file, trash] = [picturePath(p.id, p.ext), pictureTrashPath(p.id, p.ext)];
         const other = picturePath(p.id, p.ext === 'jpg' ? 'png' : 'jpg');
         if (here.has(file) || this.remote.has(file) || here.has(other) || this.remote.has(other)) return false;
-        return here.has(trash) || this.remote.has(trash);
+        return here.has(trash) || this.remote.has(trash) || this.deletedHere.has(trash);
       })
       .map((p) => p.id);
     const cover = coverOf(manifest);
@@ -437,6 +535,10 @@ export class PicturePass {
   }
 
   private async push(path: string, local: PictureSyncFile, ifRevision: string | null): Promise<void> {
+    // Its trash copy, deleted for good here (the picture was restored), is still in the storage:
+    // the next pass removes that first, then pushes this.
+    const trash = trashCopyOf(path);
+    if (trash && this.leaving.has(trash)) return;
     const bytes = await this.store.pictureBytesAt(this.projectId, path);
     if (!bytes) {
       // Moved to the trash since the snapshot: nothing to push from this path any more.

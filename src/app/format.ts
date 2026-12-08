@@ -19,3 +19,10 @@ export function formatNoteDate(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? '' : `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 }
+
+/** `340 kB`, `8.4 MB`: decimal units, as the storage counts them. */
+export function formatSize(bytes: number): string {
+  if (bytes === 0) return '0 kB';
+  if (bytes < 1_000_000) return `${Math.max(1, Math.round(bytes / 1000))} kB`;
+  return `${(bytes / 1_000_000).toFixed(1)} MB`;
+}

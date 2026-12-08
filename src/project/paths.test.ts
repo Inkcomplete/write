@@ -6,7 +6,9 @@ import {
   NOTE_FOLDER,
   PICTURE_FOLDER,
   SYNCED_FOLDERS,
+  TRASH_FOLDER,
   biblePath,
+  manuscriptPath,
   hasBookExtension,
   isBiblePath,
   isBookFileName,
@@ -47,6 +49,12 @@ describe('paths', () => {
   });
 
   it('biblePath', () => expect(biblePath('e1')).toBe('bible/e1.md'));
+
+  it('manuscriptPath keeps the extension it is given; TRASH_FOLDER is the trash folder', () => {
+    expect(manuscriptPath('abc', 'md')).toBe('manuscript/abc.md');
+    expect(manuscriptPath('abc', 'fountain')).toBe('manuscript/abc.fountain');
+    expect(TRASH_FOLDER).toBe('trash');
+  });
 
   it('parsePath reads the three folders and both extensions', () => {
     expect(parsePath('manuscript/abc.md')).toEqual({ area: 'manuscript', id: 'abc', ext: 'md' });

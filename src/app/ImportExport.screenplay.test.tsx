@@ -330,11 +330,12 @@ describe('Import a Fountain file', () => {
     const { pid } = await screenplay();
     openApp(bookHref(pid));
     await screen.findByLabelText('Import a Fountain file');
-    const write = store.writeScene.bind(store);
+    // Since step 8 an import makes each scene with its text (createScene), with no writeScene after it.
+    const create = store.createScene.bind(store);
     let n = 0;
-    vi.spyOn(store, 'writeScene').mockImplementation(async (...args) => {
+    vi.spyOn(store, 'createScene').mockImplementation(async (...args) => {
       if (++n === 2) throw new Error('disk full');
-      return write(...args);
+      return create(...args);
     });
     vi.spyOn(store, 'trash').mockRejectedValue(new Error('disk full'));
     vi.spyOn(console, 'error').mockImplementation(() => {});

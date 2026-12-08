@@ -561,7 +561,7 @@ async function settleFile(
     const leftover = bibleJournalEntry(projectId, id);
     if (leftover) {
       await keepBase();
-      await store.writeBibleEntry(projectId, leftover.meta, leftover.body);
+      await store.writeBibleEntry(projectId, leftover.meta, leftover.body, { keep: leftover.keep });
       // As for a scene below: typing during those writes leaves the journal and the editor alone.
       if (typedIn(id)) return;
       const now = bibleJournalEntry(projectId, id);
@@ -578,7 +578,7 @@ async function settleFile(
   const leftover = journalEntry(projectId, id, kind);
   if (leftover) {
     await keepBase();
-    await store.writeScene(projectId, leftover.meta, leftover.body);
+    await store.writeScene(projectId, leftover.meta, leftover.body, { keep: leftover.keep });
     // The writer may have typed during those writes: their text is in the journal and on its way to
     // the store, so neither the journal nor the editor is touched.
     if (typedIn(id)) return;

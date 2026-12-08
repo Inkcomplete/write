@@ -17,6 +17,7 @@ import { announceNote } from './NoteLive';
 import { layoutMargin } from './marginLayout';
 import { useBookShape } from './bookShape';
 import { useRoute } from './router';
+import { useFindSelection } from './findSelection';
 import { useNotes } from '../notes/useNotes';
 import { onText } from '../notes/place';
 import { makeAnchor, plainTextOfDoc, type Placement } from '../notes/anchor';
@@ -370,6 +371,9 @@ export function TextNotesHost({
       article.focus();
     }
   });
+
+  // `?find=…` (Find and replace's `Open`): the match selected.
+  useFindSelection(editor);
 
   // `?note=<id>`: the note's words selected and its post-it open and focused.
   const route = useRoute();

@@ -3,7 +3,7 @@
 // applied to the store at the next start (recoverUnsaved). If localStorage is
 // missing or throws (privacy mode, quota), every function here quietly does nothing.
 import { NotFoundError } from '../store/projectStore';
-import type { ProjectStore } from '../store/projectStore';
+import type { ProjectStore, WriteOptions } from '../store/projectStore';
 import { BIBLE_TYPES, SCENE_STATUSES } from '../project/types';
 import { whileBookFree } from './bookLock';
 import type { BibleMeta, SceneMeta } from '../project/types';
@@ -41,7 +41,18 @@ interface Entry<M = SceneMeta | BibleMeta> {
    * is stored; the flag is still written, for older versions of the app.
    */
   duringWrite?: boolean;
+  /**
+   * The reason the save must keep the stored text first whatever the ten minutes say (Claude's
+   * change, a restore, a replace): recovery writes with it, so Claude's change applied from the
+   * journal after a crash still keeps the writer's text first (T2 review M1).
+   */
+  keep?: Keep;
 }
+
+type Keep = WriteOptions['keep'];
+const KEEPS: readonly string[] = ['assistant', 'restore', 'replace'];
+/** Of two reasons, the one that always keeps (`restore`, `replace`) before `assistant`. */
+const strongerKeep = (a: Keep, b: Keep): Keep => (a && a !== 'assistant' ? a : b && b !== 'assistant' ? b : (a ?? b));
 
 const TAB = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const tokenOf = (seq: number) => `${TAB}:${seq}`;
@@ -83,8 +94,10 @@ function parseEntry(raw: string | null, id: string, kind: DraftKind): Entry | nu
   if (!v || typeof v !== 'object') return null;
   const { meta, body, at, token } = v as Record<string, unknown>;
   if (!isString(body) || !isString(at) || Number.isNaN(Date.parse(at)) || !isString(token)) return null;
-  const { duringWrite } = v as Record<string, unknown>;
+  const { duringWrite, keep: rawKeep } = v as Record<string, unknown>;
   if (duringWrite !== undefined && typeof duringWrite !== 'boolean') return null;
+  // A reason this version does not know is ignored: the text is still recovered, under the writing rule.
+  const keep = typeof rawKeep === 'string' && KEEPS.includes(rawKeep) ? { keep: rawKeep as Keep } : {};
   if (!meta || typeof meta !== 'object') return null;
   const m = meta as Record<string, unknown>;
   const extraOk = m.extra === undefined || (typeof m.extra === 'object' && m.extra !== null);
@@ -97,7 +110,7 @@ function parseEntry(raw: string | null, id: string, kind: DraftKind): Entry | nu
       m.aliases.every(isString) &&
       extraOk;
     if (!valid) return null;
-    return { meta: meta as BibleMeta, body, at, token, ...(duringWrite ? { duringWrite } : {}) };
+    return { meta: meta as BibleMeta, body, at, token, ...(duringWrite ? { duringWrite } : {}), ...keep };
   }
   const valid =
     m.id === id &&
@@ -111,7 +124,7 @@ function parseEntry(raw: string | null, id: string, kind: DraftKind): Entry | nu
     extraOk;
   if (!valid) return null;
   const read = withMarks({ ...(meta as SceneMeta), factsEdited: (m.factsEdited as string[] | undefined) ?? [] });
-  return { meta: read, body, at, token, ...(duringWrite ? { duringWrite } : {}) };
+  return { meta: read, body, at, token, ...(duringWrite ? { duringWrite } : {}), ...keep };
 }
 
 const isLabelList = (v: unknown): v is string[] => Array.isArray(v) && v.every(isString);
@@ -163,24 +176,29 @@ function ownSeq(token: string): number | null {
  * cannot be written (quota), the scene's older entry is removed rather than
  * left to stand for text it no longer matches.
  */
-export function journalEdit(projectId: string, meta: SceneMeta, body: string, seq: number, duringWrite = false): void {
-  record('scene', projectId, meta, body, seq, duringWrite);
+export function journalEdit(projectId: string, meta: SceneMeta, body: string, seq: number, duringWrite = false, keep?: Keep): void {
+  record('scene', projectId, meta, body, seq, duringWrite, keep);
 }
 
 /** As journalEdit, for a screenplay scene (its own prefix, preflight F5). */
-export function journalScriptEdit(projectId: string, meta: SceneMeta, body: string, seq: number, duringWrite = false): void {
-  record('script', projectId, meta, body, seq, duringWrite);
+export function journalScriptEdit(projectId: string, meta: SceneMeta, body: string, seq: number, duringWrite = false, keep?: Keep): void {
+  record('script', projectId, meta, body, seq, duringWrite, keep);
 }
 
 /** As journalEdit, for a story bible entry. */
-export function journalBibleEdit(projectId: string, meta: BibleMeta, body: string, seq: number, duringWrite = false): void {
-  record('bible', projectId, meta, body, seq, duringWrite);
+export function journalBibleEdit(projectId: string, meta: BibleMeta, body: string, seq: number, duringWrite = false, keep?: Keep): void {
+  record('bible', projectId, meta, body, seq, duringWrite, keep);
 }
 
-function record(kind: DraftKind, projectId: string, meta: SceneMeta | BibleMeta, body: string, seq: number, duringWrite: boolean): void {
+function record(kind: DraftKind, projectId: string, meta: SceneMeta | BibleMeta, body: string, seq: number, duringWrite: boolean, keep: Keep): void {
   const entry: Entry = { meta: kind === 'bible' ? meta : mirrorMarks(meta as SceneMeta), body, at: new Date().toISOString(), token: tokenOf(seq) };
   if (duringWrite) entry.duringWrite = true;
   const key = keyOf(projectId, meta.id, kind);
+  // A reason to keep stays with the record until it is recovered or its save lands: an earlier
+  // edit's save may still be on its way, its text not yet stored.
+  const before = parseEntry(attempt((s) => s.getItem(key)), meta.id, kind);
+  const kept = strongerKeep(keep, before?.keep);
+  if (kept) entry.keep = kept;
   if (attempt((s) => s.setItem(key, JSON.stringify(entry))) === null) attempt((s) => s.removeItem(key));
 }
 
@@ -208,15 +226,15 @@ export function journalHas(projectId: string, id: string): boolean {
 }
 
 /** The scene's journalled text, if any (`kind` 'script' for a screenplay scene). */
-export function journalEntry(projectId: string, sceneId: string, kind: 'scene' | 'script' = 'scene'): { meta: SceneMeta; body: string } | null {
+export function journalEntry(projectId: string, sceneId: string, kind: 'scene' | 'script' = 'scene'): { meta: SceneMeta; body: string; keep?: Keep } | null {
   const entry = parseEntry(attempt((s) => s.getItem(keyOf(projectId, sceneId, kind))), sceneId, kind);
-  return entry && { meta: entry.meta, body: entry.body };
+  return entry && { meta: entry.meta, body: entry.body, ...(entry.keep ? { keep: entry.keep } : {}) };
 }
 
 /** The story bible entry's journalled text, if any. */
-export function bibleJournalEntry(projectId: string, id: string): { meta: BibleMeta; body: string } | null {
+export function bibleJournalEntry(projectId: string, id: string): { meta: BibleMeta; body: string; keep?: Keep } | null {
   const entry = parseEntry(attempt((s) => s.getItem(keyOf(projectId, id, 'bible'))), id, 'bible');
-  return entry && { meta: entry.meta, body: entry.body };
+  return entry && { meta: entry.meta, body: entry.body, ...(entry.keep ? { keep: entry.keep } : {}) };
 }
 
 /** The scene (or entry) no longer exists, so its unsaved text has nowhere to go. */
@@ -305,7 +323,7 @@ async function recoverEntry(store: ProjectStore, key: string): Promise<boolean> 
       if (entry) {
         const stored = await store.readBibleEntry(projectId, id);
         if (wanted(entry, stored, bibleCard(entry.meta) !== bibleCard(stored.meta))) {
-          await store.writeBibleEntry(projectId, entry.meta, entry.body);
+          await store.writeBibleEntry(projectId, entry.meta, entry.body, { keep: entry.keep });
           changed = true;
         }
       }
@@ -314,7 +332,7 @@ async function recoverEntry(store: ProjectStore, key: string): Promise<boolean> 
       if (entry) {
         const stored = await store.readScene(projectId, id);
         if (wanted(entry, stored, sceneCard(entry.meta) !== sceneCard(stored.meta))) {
-          await store.writeScene(projectId, entry.meta, entry.body);
+          await store.writeScene(projectId, entry.meta, entry.body, { keep: entry.keep });
           changed = true;
         }
       }

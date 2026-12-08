@@ -248,7 +248,7 @@ describe('Binder', () => {
     await user.click(await binder().findByRole('button', { name: 'Actions for Low water' }));
     await user.click(binder().getByRole('button', { name: 'Move to trash' }));
     const dialog = screen.getByRole('dialog', { name: 'Move this scene to the trash?' });
-    expect(dialog).toHaveTextContent('“Low water” has 3 words. You can get it back from an exported zip.');
+    expect(dialog).toHaveTextContent('“Low water” has 3 words. You can get it back from the Trash page.');
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(outline()).toEqual(['Low water', 'B']);
 

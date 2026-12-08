@@ -44,6 +44,12 @@ export interface PictureTombstoneRow {
    * the storage. Absent when the bytes never reached this device.
    */
   digest?: string;
+  /**
+   * The writer deleted these bytes for good, restored the picture, or emptied the trash (step 8,
+   * preflight F4): the remote file goes while it still holds `digest`, with no trash copy to wait
+   * for. Not indexed, so the database stays at version 1.
+   */
+  forGood?: boolean;
 }
 
 export class PicturesDb extends Dexie {

@@ -21,6 +21,7 @@ import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey, TextSelection, type Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import { closeHistory } from '@tiptap/pm/history';
+import { asClaudesChange } from '../history/claudesChange';
 import type { Node as PmNode } from '@tiptap/pm/model';
 import { docToMd } from './markdown';
 import { estimateTokens, type ContextLoader } from './continuePlugin';
@@ -726,7 +727,7 @@ export class NotesController {
       tr = kept;
     }
     this.settle(id, tr);
-    this.view.dispatch(closeHistory(tr));
+    asClaudesChange(() => this.view.dispatch(closeHistory(tr)));
     // Typing that follows starts an undo step of its own.
     this.view.dispatch(closeHistory(this.view.state.tr));
     this.publish();

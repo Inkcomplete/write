@@ -2,6 +2,7 @@
 // extension). The step 2 trash and deletion scenarios, the round 2 text-loss scenarios, the
 // front-matter guard (preflight F8) and the format 2 guard (F1), each run on a screenplay.
 import { describe, it, expect } from 'vitest';
+import { takeUnkept } from '../testing/keepGuard';
 import { zipSync, strToU8 } from 'fflate';
 import { ProjectStore } from '../store/projectStore';
 import { MemoryProvider, type MemoryBacking } from '../storage/memoryProvider';
@@ -276,6 +277,7 @@ describe('syncEngine with a screenplay', () => {
     await A.store.trash(id, metas[0]!.id);
     await resolve(A.store, id, path, 'local');
     await A.store.db.files.delete([id, trashPath(metas[0]!.id)]);
+    takeUnkept(); // the test takes the trash copy away itself, as no code path does
     await sync(A);
     expect(remoteFiles().has(path)).toBe(false);
     expect((await A.store.syncSnapshot(id)).tombstones).toEqual([]);
@@ -318,8 +320,13 @@ describe('syncEngine with a screenplay', () => {
     expect(await body(B, id, X.id)).toBe('T2 newer words.\n');
     expect(remoteFiles().get(trashPath(X.id))!.text).toContain('Opening words of scene 1.');
     remoteFiles().delete(scenePath(X.id));
-    await sync(A);
-    await sync(B);
+    // Since step 8 A, which pulled the trash copy after it wrote T2, takes the removal for a trashing
+    // (the copy and the removal can come in different passes) and keeps its text in the trash and as a
+    // version; B, which made that trash copy, pushes the scene again, and A gets it back.
+    for (let i = 0; i < 2; i++) {
+      await sync(A);
+      await sync(B);
+    }
     for (const d of [A, B]) expect(await body(d, id, X.id)).toBe('T2 newer words.\n');
     expect(remoteFiles().get(scenePath(X.id))!.text).toContain('T2 newer words.');
   });

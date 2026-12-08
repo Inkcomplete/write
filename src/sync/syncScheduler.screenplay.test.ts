@@ -2,6 +2,7 @@
 // trashes or settles manuscript/<id>.fountain treats it as it treats a novel's manuscript/<id>.md,
 // and a leftover journal record under the screenplay prefix is honoured, never thrown away.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { takeUnkept } from '../testing/keepGuard';
 import { act, renderHook } from '@testing-library/react';
 import { addScene, freshStore } from '../app/testing';
 import { flushPendingSave, scheduleSave, useSceneDraft } from '../app/autosave';
@@ -295,6 +296,7 @@ describe('the own file arriving while the writer types in a scene that had only 
     // a legacy binder entry whose only file has the other extension
     await store.writeRawFile(pid, twin, (await store.db.files.get([pid, own]))!.text);
     await store.db.files.delete([pid, own]);
+    takeUnkept(); // the test takes the file away itself, as no code path does
     await openBook();
     const { meta } = await store.readScene(pid, sceneId);
     const theirs = serializeSceneFile({ ...meta, title: 'Theirs' }, 'Words only the other device has.\n');

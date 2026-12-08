@@ -9,6 +9,8 @@ import { getStore } from './store';
 import { serializeSceneFile } from '../project/sceneFile';
 import { headingTitle } from '../project/sceneTitle';
 import { serializeBibleFile } from '../project/bibleFile';
+import type { WriteOptions } from '../store/projectStore';
+import { isClaudesChange, onBeforeClaudesChange } from '../history/claudesChange';
 
 export const SAVE_DELAY_MS = 500;
 
@@ -18,9 +20,18 @@ export const SAVE_DELAY_MS = 500;
  * own prefix) or a story bible entry (`kind: 'bible'`). All share one map and one queue,
  * so every flush (navigation, trash, sync pass, letting go of the book, page hide) covers them all.
  */
-export type PendingSave =
+export type PendingSave = (
   | { kind?: 'scene' | 'script'; projectId: string; meta: SceneMeta; body: string }
-  | { kind: 'bible'; projectId: string; meta: BibleMeta; body: string };
+  | { kind: 'bible'; projectId: string; meta: BibleMeta; body: string }
+) & {
+  /**
+   * The stored text is kept as a version before this save is written, whatever the ten minutes of
+   * the writing rule say (step 8, F11): `assistant` for Claude's change, set by itself for a save
+   * scheduled while the editor applies one. Once set for a file it stays until a save of that file
+   * has been written: a newer save takes it over, and so does the next save after a failed one.
+   */
+  keep?: WriteOptions['keep'];
+};
 
 type QueuedSave = PendingSave & {
   /** Increases with every scheduled save; the highest per file is its newest text. */
@@ -34,6 +45,10 @@ const kindOf = (save: PendingSave): DraftKind => save.kind ?? 'scene';
  * collide), so no file's unsaved text is ever dropped.
  */
 const pending = new Map<string, QueuedSave>();
+/** The newest save scheduled per file, waiting or already queued: where the `keep` of a failed older save goes. */
+const newest = new Map<string, QueuedSave>();
+/** Of two reasons to keep, the one that always keeps (`restore`, `replace`) before the one a minute can hold back. */
+const stronger = (a: WriteOptions['keep'], b: WriteOptions['keep']): WriteOptions['keep'] => (a && a !== 'assistant' ? a : b && b !== 'assistant' ? b : (a ?? b));
 /** Highest seq ever scheduled per scene, including saves already taken out of `pending`. */
 const latestSeq = new Map<string, number>();
 let seqCounter = 0;
@@ -65,8 +80,8 @@ async function write(save: QueuedSave): Promise<void> {
     const project = useProject.getState();
     const written =
       save.kind === 'bible'
-        ? await project.saveBibleEntry(save.meta, save.body, save.projectId)
-        : await project.saveScene(save.meta, save.body, save.projectId);
+        ? await project.saveBibleEntry(save.meta, save.body, save.projectId, save.keep)
+        : await project.saveScene(save.meta, save.body, save.projectId, save.keep);
     if (written) journalSaved(save.projectId, save.meta.id, save.seq, kind);
     else {
       // Sync removed the file (trashed on another device) under the writer: keep the words in the trash.
@@ -76,6 +91,8 @@ async function write(save: QueuedSave): Promise<void> {
       }
       journalDrop(save.projectId, save.meta.id, kind);
     }
+    // Written: no older save can hand its `keep` to this one any more (T2 review M8).
+    if (newest.get(key) === save) newest.delete(key);
     useSaveStatus.setState({ failed: false });
     savedListeners.forEach((fn) => fn(save.projectId, save.meta.id));
   } catch (e) {
@@ -84,10 +101,20 @@ async function write(save: QueuedSave): Promise<void> {
     // Keep it for the next flush only if it is still the newest text for its
     // scene: a newer save may be pending or already queued behind this one.
     if (latestSeq.get(key) === save.seq) pending.set(key, save);
+    else if (save.keep) {
+      // The newer save, waiting or queued behind this one, is now the one that replaces the stored text.
+      const later = newest.get(key);
+      if (later && later !== save) later.keep = stronger(later.keep, save.keep);
+    }
   } finally {
     bump(key, -1);
   }
 }
+
+// Before the editor applies a change of Claude's, what the writer typed up to it is written, so
+// the version kept "before Claude's change" holds every word of the writer's (F11). Writes run in
+// order, so the save of the change itself lands after this one.
+onBeforeClaudesChange(() => void flushPendingSave());
 
 /** Writes every pending save now. Resolves when every write so far has finished. */
 export function flushPendingSave(): Promise<void> {
@@ -107,13 +134,17 @@ export function scheduleSave(save: PendingSave): void {
   const key = keyOf(save.projectId, save.meta.id);
   const seq = ++seqCounter;
   latestSeq.set(key, seq);
-  pending.set(key, { ...save, seq });
+  // A save that has not been written yet hands its `keep` on: the stored text is still the one to keep.
+  const keep = stronger(save.keep ?? (isClaudesChange() ? 'assistant' : undefined), pending.get(key)?.keep);
+  const queued: QueuedSave = keep ? { ...save, keep, seq } : { ...save, seq };
+  pending.set(key, queued);
+  newest.set(key, queued);
   // Survives a tab closing before the IndexedDB write lands; see unsavedJournal.
   // An edit made while an earlier save of the file is unfinished may be dated
   // before that save's stamp; the journal marks it so recovery still applies it.
-  if (save.kind === 'bible') journalBibleEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key));
-  else if (save.kind === 'script') journalScriptEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key));
-  else journalEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key));
+  if (save.kind === 'bible') journalBibleEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key), keep);
+  else if (save.kind === 'script') journalScriptEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key), keep);
+  else journalEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key), keep);
   if (timer !== null) clearTimeout(timer);
   timer = setTimeout(() => void flushPendingSave(), SAVE_DELAY_MS);
   // A linked book pushes 5 s after the last edit (every pass first writes pending saves).
@@ -159,6 +190,7 @@ export function resetAutosave(): void {
   if (timer !== null) clearTimeout(timer);
   timer = null;
   pending.clear();
+  newest.clear();
   latestSeq.clear();
   outstanding.clear();
   queue = Promise.resolve();

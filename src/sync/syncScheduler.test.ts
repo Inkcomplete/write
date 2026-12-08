@@ -614,6 +614,21 @@ describe('a pull into the open scene', () => {
     expect(useProject.getState().scene?.body).toBe('The river rose.');
   });
 
+  it('a leftover journal entry of Claude’s change is stored with its reason to keep (T2 M1)', async () => {
+    await openBook();
+    const { meta } = await store.readScene(pid, sceneId);
+    localStorage.setItem(
+      `${JOURNAL_PREFIX}${pid}/${sceneId}`,
+      JSON.stringify({ meta, body: 'Claude’s words, left by another tab.', at: meta.updated, token: 'gone:1', keep: 'assistant' }),
+    );
+    await (await otherDevice()).write(sceneId, 'The river rose.');
+    const spy = vi.spyOn(store, 'writeScene');
+    requestSync('now');
+    await whenSyncIdle();
+    expect(spy).toHaveBeenCalledWith(pid, expect.anything(), 'Claude’s words, left by another tab.', { keep: 'assistant' });
+    localStorage.clear();
+  });
+
   it('typed in while a leftover journal entry is being stored: the typing is kept and the editor is not reloaded', async () => {
     await openBook();
     const { meta } = await store.readScene(pid, sceneId);

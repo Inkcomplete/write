@@ -370,7 +370,7 @@ describe('inspector tabs', () => {
     openApp(bookHref(pid, sceneId));
     await findEditor();
     const tabs = screen.getAllByRole('tab');
-    expect(tabs.map((t) => t.textContent)).toEqual(['Scene card', 'Assistant']);
+    expect(tabs.map((t) => t.textContent)).toEqual(['Scene card', 'Assistant', 'History']);
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tabpanel', { name: 'Scene card' })).toBeVisible();
     expect(screen.getByLabelText('Scene title')).toBeVisible();
@@ -382,9 +382,10 @@ describe('inspector tabs', () => {
     await findEditor();
     // Named for what it holds, not a second "Inspector" beside the column's own name.
     expect(screen.getByRole('tablist', { name: 'Inspector sections' })).toBeVisible();
-    const [card, assistant] = screen.getAllByRole('tab');
+    const [card, assistant, history] = screen.getAllByRole('tab');
     expect(card).toHaveAttribute('tabindex', '0');
     expect(assistant).toHaveAttribute('tabindex', '-1');
+    expect(history).toHaveAttribute('tabindex', '-1');
     act(() => card!.focus());
     await user.keyboard('{ArrowRight}');
     expect(assistant).toHaveFocus();
@@ -395,14 +396,19 @@ describe('inspector tabs', () => {
     expect(assistant).toHaveAttribute('aria-controls', assistantPanel.id);
     expect(assistantPanel).toHaveAttribute('aria-labelledby', assistant!.id);
     expect(screen.queryByRole('tabpanel', { name: 'Scene card' })).toBeNull(); // hidden
+    await user.keyboard('{ArrowRight}');
+    expect(history).toHaveFocus();
+    expect(history).toHaveAttribute('tabindex', '0');
+    const historyPanel = screen.getByRole('tabpanel', { name: 'History' });
+    expect(historyPanel).toHaveAttribute('aria-labelledby', history!.id);
     await user.keyboard('{ArrowRight}'); // wraps
     expect(card).toHaveFocus();
-    await user.keyboard('{ArrowLeft}');
-    expect(assistant).toHaveFocus();
+    await user.keyboard('{ArrowLeft}'); // wraps back
+    expect(history).toHaveFocus();
     await user.keyboard('{Home}');
     expect(card).toHaveFocus();
     await user.keyboard('{End}');
-    expect(assistant).toHaveFocus();
+    expect(history).toHaveFocus();
   });
 
   it('the panel can be collapsed and remembers that per device', async () => {

@@ -13,6 +13,7 @@ import {
   recoverUnsaved,
 } from './unsavedJournal';
 import { ProjectStore } from '../store/projectStore';
+import { takeUnkept } from '../testing/keepGuard';
 import { setBookLocks } from './bookLock';
 import { memoryLocks } from './testing';
 import type { BibleMeta, SceneMeta } from '../project/types';
@@ -65,6 +66,7 @@ describe('unsaved journal: labels and the complete mark', () => {
     const { id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited, extra } = { ...record.meta };
     const front = { ...extra, id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited };
     await store.writeRawFile(pid, `manuscript/${meta.id}.md`, `---\n${stringify(front)}---\n${record.body}`);
+    takeUnkept(); // the older app's own write, made here by hand: it keeps no version
     const { meta: read, body } = await store.readScene(pid, meta.id);
     expect(body).toBe('Typed in the new version.');
     expect(read.labels).toEqual(['rework']);
@@ -102,6 +104,7 @@ describe('unsaved journal: note pages', () => {
     const { id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited, extra } = { ...record.meta };
     const front = { ...extra, id, title, synopsis, status, pov, place, wordTarget, updated, facts, factsEdited };
     await store.writeRawFile(pid, `manuscript/${meta.id}.md`, `---\n${stringify(front)}---\n${record.body}`);
+    takeUnkept(); // the older app's own write, made here by hand: it keeps no version
     const read = await store.readScene(pid, meta.id);
     expect(read.body).toBe('Typed in the new version.');
     expect(read.meta.page).toBe('note');
@@ -168,6 +171,30 @@ describe('unsaved journal', () => {
     expect(scene.body).toBe('Recovered.');
     expect(scene.meta.title).toBe('Saved late');
     expect(entry(meta.id)).toBeNull();
+  });
+
+  it('Claude’s change recovered from the journal keeps the writer’s text first, within the ten minutes too (T2 M1)', async () => {
+    await store.writeScene(pid, meta, 'The writer’s own words.');
+    meta = (await store.readScene(pid, meta.id)).meta;
+    const versions = (await store.history.listVersions(pid, meta.id)).length;
+    journalEdit(pid, { ...meta }, 'Claude’s words.', 1, false, 'assistant');
+    // A later edit of the writer’s, before the save landed, does not lose the reason.
+    journalEdit(pid, { ...meta }, 'Claude’s words, and more.', 2);
+    expect(entry(meta.id).keep).toBe('assistant');
+    expect(journalEntry(pid, meta.id)?.keep).toBe('assistant');
+    expect(await recoverUnsaved(store)).toBe(1);
+    const list = await store.history.listVersions(pid, meta.id);
+    expect(list).toHaveLength(versions + 1);
+    expect(list[0]!.reason).toBe('assistant');
+    expect((await store.history.readVersion(list[0]!.id))!.text).toContain('The writer’s own words.');
+    expect((await store.readScene(pid, meta.id)).body).toBe('Claude’s words, and more.');
+  });
+
+  it('a record whose reason to keep this version does not know is still recovered, under the writing rule', async () => {
+    localStorage.setItem(keyFor(meta.id), JSON.stringify({ meta, body: 'Recovered.', at: later(meta.updated, 1000), token: 'x', keep: 'someday' }));
+    expect(journalEntry(pid, meta.id)).toEqual({ meta: expect.anything(), body: 'Recovered.' });
+    expect(await recoverUnsaved(store)).toBe(1);
+    expect((await store.readScene(pid, meta.id)).body).toBe('Recovered.');
   });
 
   it('an entry from before writer-edited facts were tracked is still recovered, with no fact marked as edited', async () => {

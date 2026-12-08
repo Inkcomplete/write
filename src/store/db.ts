@@ -21,6 +21,13 @@ export interface FileRow {
   baseText: string | null;
   /** The text of a push in flight (sent, response not yet recorded); null when none. */
   pushing: string | null;
+  /**
+   * When this device last wrote or pulled the file's text (ms, strictly increasing within a
+   * session). Not indexed, so no database version (step 8, carry-forward (a)): it tells a trash
+   * copy that arrived after the live file was last written from one that was here before.
+   * Absent in rows written before step 8.
+   */
+  at?: number;
 }
 
 export interface SceneIndexRow {
