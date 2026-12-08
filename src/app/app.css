@@ -1982,6 +1982,49 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
   text-align: left;
 }
 .focus-settings-pop h2 { font-size: var(--text-lg); }
+/* ---------- The promise (step 10, T7, section H) ---------- */
+/* The chip: quiet, the same colours in every state (the words and a shape say which). In the
+   scene's line it keeps one width whatever it says, so the line never reflows as the clock runs;
+   the whole sentence is in its name, its tooltip and the popover. */
+.promise-chip { display: inline-flex; min-width: 0; max-width: 100%; }
+.promise-chip-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: var(--text-sm);
+}
+.scene-header .promise-chip-button.has-promise { width: 24em; justify-content: flex-start; }
+.promise-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.promise-icon { flex: none; }
+.promise-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(320px, 100%);
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  color: var(--fg);
+  font-size: var(--text-md);
+  text-align: left;
+  white-space: normal;
+}
+.promise-pop p { margin: 0; }
+.promise-pop-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* In the focus bar it opens upwards, from the bar's start. */
+.focus-bar .promise-chip-button { max-width: 100%; }
+.focus-bar .promise-pop { top: auto; bottom: calc(100% + 6px); left: 16px; right: auto; width: min(340px, calc(100vw - 32px)); }
+.focus-bar .promise-pop button { min-height: var(--control); padding: 0 14px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--fg); font-size: var(--text-md); }
 @media (max-width: 760px) {
   .focus-bar { justify-content: center; padding: 2px 8px; gap: 0 6px; }
   .focus-bar-promise { flex-basis: 100%; margin-right: 0; text-align: center; }
