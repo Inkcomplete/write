@@ -55,6 +55,7 @@ Last updated: 8 December 2026.
 - **Works offline.** Once loaded, the app works without a connection and can be installed like an app.
 - **Which version is running.** Settings says which version of the app is running, with Check for a newer version. An open tab looks for a newer version when you come back to it.
 - **A manual on the site.** The user manual is published as plain pages at https://inkcomplete.github.io/write/manual/, linked from the storage screen. The pages load nothing from other sites. They need a connection; only the app itself works offline.
+- **An About page on the site.** https://inkcomplete.github.io/write/about/ is the README as one plain page, for people who would rather not read GitHub, linked from the foot of the home screen. The parts only developers need are left out, and it loads nothing from other sites.
 
 ### Screenplays
 - **A screenplay is a kind of book.** On the home screen, choose "A screenplay" under "What are you writing?". It is kept as plain Fountain text, and a book stays the kind it was made as.
