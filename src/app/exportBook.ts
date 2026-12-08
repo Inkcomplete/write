@@ -11,6 +11,7 @@ import { buildBook } from '../export/book';
 import { bookIdentifier, buildEpub, languageTag } from '../export/epub';
 import { exportFileName } from '../export/fileName';
 import { chapterChoices } from '../export/manuscript';
+import { isDecoration } from '../export/xhtml';
 import { detailsOf } from '../project/details';
 import { countWords } from '../project/wordCount';
 
@@ -92,5 +93,5 @@ export async function decorativePictures(projectId: string, what: string): Promi
   const loaded = await loadBookScenes(projectId);
   if (what !== 'book' && !chapterChoices(loaded).some((c) => c.id === what)) return 0;
   const book = buildBook(loaded, { sceneTitles: false, fallbackLanguage: 'en', ...(what !== 'book' ? { chapterId: what } : {}) });
-  return book.chapters.reduce((n, c) => n + c.blocks.filter((b) => b.kind === 'picture' && b.description === '').length, 0);
+  return book.chapters.reduce((n, c) => n + c.blocks.filter((b) => b.kind === 'picture' && isDecoration(b)).length, 0);
 }

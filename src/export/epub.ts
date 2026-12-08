@@ -19,7 +19,7 @@ import { contentsOf, languageTag, type BookPage, type BookParts, type ContentsEn
 // languageTag lives with the book model (which applies it for both formats); kept here for callers.
 export { languageTag };
 import { xmlEscape, zipTime } from './docx';
-import { renderChapter, renderContents, renderPage, wrapDocument } from './xhtml';
+import { isDecoration, renderChapter, renderContents, renderPage, wrapDocument } from './xhtml';
 import { isbnDigits, type BookDetails } from '../project/details';
 import { pictureExtOf, picturePath } from '../project/paths';
 
@@ -60,12 +60,12 @@ h1, h2, h3, h4, h5, h6 { text-align: center; page-break-after: avoid; break-afte
 h1 { margin: 2em 0 1.5em; }
 section.chapter, section.part { page-break-before: always; break-before: page; }
 section.part > h1 { margin-top: 6em; }
-hr.scene-break { border: none; margin: 1em 0; height: auto; text-align: center; overflow: visible; }
-hr.scene-break::after { content: "* * *"; }
+p.scene-break { margin: 1em 0; text-align: center; text-indent: 0; }
 figure { margin: 1em 0; text-align: center; page-break-inside: avoid; break-inside: avoid; }
 img { max-width: 100%; height: auto; }
 figcaption { margin-top: 0.5em; font-style: italic; }
 .cover { margin: 0; padding: 0; text-align: center; }
+.cover img { width: auto; max-height: 100vh; }
 .titlepage { text-align: center; }
 .titlepage .title { margin-top: 4em; }
 .titlepage p { text-indent: 0; margin-top: 1em; }
@@ -156,7 +156,7 @@ export function buildEpub(book: BookParts, details: BookDetails, pictures: Reado
       const path = picturePath(b.id, b.ext);
       const bytes = pictures.get(path);
       if (!bytes) continue;
-      textPictures.push({ described: b.description.trim() !== '' });
+      textPictures.push({ described: !isDecoration(b) });
       if (!images.has(path)) images.set(path, bytes);
     }
   }
@@ -188,7 +188,7 @@ export function buildEpub(book: BookParts, details: BookDetails, pictures: Reado
     renderContents(book.contentsHeading, entries, { href: (id) => `${id}.xhtml`, headingBase: 1, epubTypes: true }) +
     `<nav epub:type="landmarks" id="landmarks" hidden="">\n<ol>\n${landmarks.join('\n')}\n</ol>\n</nav>\n`;
   const nav = doc(book.contentsHeading, navBody);
-  for (const c of book.chapters) pages.push([c.id, `${c.id}.xhtml`, doc(c.label, renderChapter(c, { picture, headingBase: 1, epubTypes: true }))]);
+  for (const c of book.chapters) pages.push([c.id, `${c.id}.xhtml`, doc(c.label, renderChapter(c, { picture, headingBase: 1, epubTypes: true, sceneBreakText: true }))]);
   for (const p of book.back) pages.push([p.id, `${p.id}.xhtml`, doc(book.title, renderPage(p, { headingBase: 1, epubTypes: true }))]);
   // The contents page follows the front pages.
   const spine = [...pages.map(([id]) => id)];

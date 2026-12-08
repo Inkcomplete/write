@@ -116,6 +116,12 @@ describe('makeEpub', () => {
     expect(requestSync).not.toHaveBeenCalled();
   });
 
+  it('a description of spaces only is decoration in the count, as it is in the file (final review m8)', async () => {
+    const { ch } = await salt();
+    await addScene(store, pid, ch, 'Pics', ['Words.', line('decor0000001', 'jpg', '  '), line('decor0000002', 'jpg', ''), line('described001', 'jpg', 'A map')].join('\n\n'));
+    expect(await decorativePictures(pid, 'book')).toBe(2);
+  });
+
   it('no language chosen: the browser’s, said in the result; a chosen one is the book’s', async () => {
     await salt();
     vi.spyOn(navigator, 'language', 'get').mockReturnValue('sv-SE');

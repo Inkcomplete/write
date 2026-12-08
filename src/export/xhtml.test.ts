@@ -67,6 +67,13 @@ describe('wrapDocument', () => {
 });
 
 describe('renderChapter', () => {
+  it('in the e-book a scene break is real text with the break’s role, so a reader that ignores the stylesheet still shows it (T3 review m2)', () => {
+    const html = renderChapter(chapter([para('A.', true), { kind: 'break' }, para('C.', true)]), { ...EPUB, sceneBreakText: true });
+    expect(html).toContain('<p class="first">A.</p>\n<p class="scene-break" role="separator">* * *</p>\n<p class="first">C.</p>');
+    expect(html).not.toContain('<hr');
+    expect(parse(doc(html, true)).error).toBeNull();
+  });
+
   it('a titled chapter: a section with its id, one h1, paragraphs with class first after a heading or break, the scene break', () => {
     const html = renderChapter(chapter([para('A.', true), para('B.'), { kind: 'break' }, para('C.', true)]), PRINT);
     expect(html).toBe('<section id="ch-c1" class="chapter">\n<h1>One</h1>\n<p class="first">A.</p>\n<p>B.</p>\n<hr class="scene-break"/>\n<p class="first">C.</p>\n</section>\n');

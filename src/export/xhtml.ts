@@ -8,7 +8,10 @@
 // - italic is `<i>`, bold `<b>` (the writer's marks are typographic, as in Word); a line end inside
 //   a run is `<br/>`, a tab stays a tab: the stylesheets set `white-space: pre-wrap` on paragraphs
 //   so every space the writer typed is kept;
-// - a scene break is `<hr class="scene-break"/>` (the element's own role; the stars are styling);
+// - a scene break is `<hr class="scene-break"/>` in print (the element's own role; the stars are
+//   styling, or nothing with Plain scene breaks). In the e-book it is real text with the same role,
+//   `<p class="scene-break" role="separator">* * *</p>`: a reader that ignores the stylesheet (or
+//   generated content) still shows the break, and a screen reader meets a separator, not three stars;
 // - one heading at `headingBase` per chapter (its title); deeper headings and scene titles follow
 //   one level at a time, never skipping a level downward; a chapter without a title has no heading
 //   and its section is labelled with its contents label;
@@ -31,6 +34,8 @@ export interface RenderContext {
   headingBase: 1 | 2;
   /** `epub:type` and ARIA roles on sections (the e-book); wrapDocument must then be given `epubTypes` too. */
   epubTypes: boolean;
+  /** The scene break as text in the page (the e-book), not an empty rule the stylesheet draws on (print). */
+  sceneBreakText?: boolean;
 }
 
 const esc = xmlEscape;
@@ -54,11 +59,15 @@ function types(ctx: Pick<RenderContext, 'epubTypes'>, epubType: string, role?: s
   return ` epub:type="${epubType}"${role ? ` role="${role}"` : ''}`;
 }
 
+/** Whether a picture line is decoration only (F13): no description, or one of spaces. The one rule for the page, the package and the checklist. */
+export function isDecoration(b: Pick<Extract<Block, { kind: 'picture' }>, 'description'>): boolean {
+  return b.description.trim() === '';
+}
+
 function picture(b: Extract<Block, { kind: 'picture' }>, ctx: RenderContext): string {
   const where = ctx.picture(b.id, b.ext);
   if (!where) return '';
-  const decoration = b.description.trim() === '';
-  const alt = decoration ? 'alt="" role="presentation"' : `alt="${esc(b.description)}"`;
+  const alt = isDecoration(b) ? 'alt="" role="presentation"' : `alt="${esc(b.description)}"`;
   const size = where.width !== undefined && where.height !== undefined ? ` width="${where.width}" height="${where.height}"` : '';
   const caption = b.caption ? `<figcaption>${lines(b.caption)}</figcaption>` : '';
   return `<figure><img src="${esc(where.href)}" ${alt}${size}/>${caption}</figure>\n`;
@@ -88,7 +97,7 @@ export function renderChapter(chapter: Chapter, ctx: RenderContext): string {
         html += `<p${b.first ? ' class="first"' : ''}>${b.runs.map(run).join('')}</p>\n`;
         break;
       case 'break':
-        html += '<hr class="scene-break"/>\n';
+        html += ctx.sceneBreakText ? '<p class="scene-break" role="separator">* * *</p>\n' : '<hr class="scene-break"/>\n';
         break;
       case 'picture':
         html += picture(b, ctx);

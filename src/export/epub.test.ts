@@ -439,10 +439,23 @@ describe('the e-book’s stylesheet', () => {
     expect(css).toMatch(/p\s*\{[^}]*white-space:\s*pre-wrap/);
     expect(css).toMatch(/p\s*\{[^}]*text-indent:\s*1\.5em/);
     expect(css).toMatch(/p\.first\s*\{[^}]*text-indent:\s*0/);
-    expect(css).toMatch(/hr\.scene-break::after\s*\{[^}]*content:\s*"\* \* \*"/);
-    expect(css).toMatch(/hr\.scene-break\s*\{[^}]*text-align:\s*center/);
+    // The stars are text in the page (T3 review m2), so the stylesheet only centres them.
+    expect(css).not.toMatch(/::after|content\s*:/);
+    expect(css).toMatch(/p\.scene-break\s*\{[^}]*text-align:\s*center[^}]*text-indent:\s*0/);
     expect(css).toMatch(/img\s*\{[^}]*max-width:\s*100%[^}]*height:\s*auto/);
     expect(css).toMatch(/section\.chapter,\s*section\.part\s*\{[^}]*page-break-before:\s*always/);
+  });
+
+  it('the cover fits one screen: never taller than it, never wider, its shape kept (T3 review m1)', () => {
+    expect(css).toMatch(/\.cover img\s*\{[^}]*max-height:\s*100vh/);
+    expect(css).toMatch(/\.cover img\s*\{[^}]*width:\s*auto/);
+    expect(css).toMatch(/img\s*\{[^}]*max-width:\s*100%[^}]*height:\s*auto/);
+  });
+
+  it('a scene break in a chapter file is the three stars as text, not an empty rule (T3 review m2)', () => {
+    const chapter = text(build(sample()), 'OEBPS/ch-c1.xhtml');
+    expect(chapter).toContain('<p class="scene-break" role="separator">* * *</p>');
+    expect(chapter).not.toContain('<hr');
   });
 
   it('is the e-book’s style.css', () => {
