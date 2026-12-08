@@ -10,7 +10,8 @@ import { fakeGraph } from '../storage/testing/fakeGraph';
 import { linkProject, openRemoteProject, syncOnce } from './syncEngine';
 import { S3Provider } from '../storage/s3/s3Provider';
 import { createFakeS3, FAKE_S3_BUCKET, FAKE_S3_ENDPOINT, FAKE_S3_KEYS, FAKE_S3_REGION } from '../storage/testing/fakeS3';
-import { sorted, nextStoreNumber } from './testing/syncHarness';
+import { sorted, nextStoreNumber, TestProvider } from './testing/syncHarness';
+import type { MemoryBacking } from '../storage/memoryProvider';
 
 describe('over Google Drive while one device’s search lags', () => {
   /** A on one GDriveProvider, B on another, one fake Drive; B's listings leave out `hidden` ids. */
@@ -137,61 +138,61 @@ describe('over Google Drive when an answer is cut off on the way', () => {
   });
 });
 
-describe('a book with story bible entries over each storage', () => {
-  /** Per storage: a factory of connected providers that all reach the same fake storage. */
-  const storages: [string, () => () => Promise<StorageProvider>][] = [
-    [
-      'a local folder',
-      () => {
-        const { root } = createFakeDirectory();
-        return async () => {
-          let saved: DirectoryHandleLike | null = null;
-          const p = new LocalProvider({ pick: async () => root, handles: { load: async () => saved, save: async (h) => void (saved = h) } });
-          await p.connect();
-          return p;
-        };
-      },
-    ],
-    [
-      'Google Drive',
-      () => {
-        const drive = fakeDrive();
-        return async () => {
-          const p = new GDriveProvider(drive.auth(), drive.fetch, { sleep: async () => {} });
-          await p.connect();
-          return p;
-        };
-      },
-    ],
-    [
-      'OneDrive',
-      () => {
-        const graph = fakeGraph();
-        return async () => {
-          const p = new OneDriveProvider(graph.auth(), (i, init) => graph.fetch(i, init), { sleep: async () => {} });
-          await p.connect();
-          return p;
-        };
-      },
-    ],
-    [
-      'S3-compatible storage',
-      () => {
-        const s3 = createFakeS3();
-        return async () => {
-          const p = new S3Provider({
-            connection: async () => ({ endpoint: FAKE_S3_ENDPOINT, region: FAKE_S3_REGION, bucket: FAKE_S3_BUCKET, prefix: 'inkcomplete', pathStyle: true, conditionalDelete: true }),
-            keys: async () => FAKE_S3_KEYS,
-            fetch: s3.fetch,
-            sleep: async () => {},
-          });
-          await p.connect();
-          return p;
-        };
-      },
-    ],
-  ];
+/** Per storage: a factory of connected providers that all reach the same fake storage. */
+const storages: [string, () => () => Promise<StorageProvider>][] = [
+  [
+    'a local folder',
+    () => {
+      const { root } = createFakeDirectory();
+      return async () => {
+        let saved: DirectoryHandleLike | null = null;
+        const p = new LocalProvider({ pick: async () => root, handles: { load: async () => saved, save: async (h) => void (saved = h) } });
+        await p.connect();
+        return p;
+      };
+    },
+  ],
+  [
+    'Google Drive',
+    () => {
+      const drive = fakeDrive();
+      return async () => {
+        const p = new GDriveProvider(drive.auth(), drive.fetch, { sleep: async () => {} });
+        await p.connect();
+        return p;
+      };
+    },
+  ],
+  [
+    'OneDrive',
+    () => {
+      const graph = fakeGraph();
+      return async () => {
+        const p = new OneDriveProvider(graph.auth(), (i, init) => graph.fetch(i, init), { sleep: async () => {} });
+        await p.connect();
+        return p;
+      };
+    },
+  ],
+  [
+    'S3-compatible storage',
+    () => {
+      const s3 = createFakeS3();
+      return async () => {
+        const p = new S3Provider({
+          connection: async () => ({ endpoint: FAKE_S3_ENDPOINT, region: FAKE_S3_REGION, bucket: FAKE_S3_BUCKET, prefix: 'inkcomplete', pathStyle: true, conditionalDelete: true }),
+          keys: async () => FAKE_S3_KEYS,
+          fetch: s3.fetch,
+          sleep: async () => {},
+        });
+        await p.connect();
+        return p;
+      };
+    },
+  ],
+];
 
+describe('a book with story bible entries over each storage', () => {
   for (const [name, storage] of storages) {
     it(`over ${name}: the bible folder is made, listed, pulled and trashed`, async () => {
       const connect = storage();
@@ -234,4 +235,82 @@ describe('a book with story bible entries over each storage', () => {
       expect(sorted(await A.store.listFiles(m.id))).toEqual(sorted(await B.store.listFiles(m.id)));
     });
   }
+});
+
+describe('a renamed book that is linked again (step 9 fix wave, I1)', () => {
+  const memory: [string, () => () => Promise<StorageProvider>] = [
+    'storage in memory',
+    () => {
+      const backing: MemoryBacking = new Map();
+      return async () => {
+        const p = new TestProvider(backing);
+        await p.connect();
+        return p;
+      };
+    },
+  ];
+
+  for (const [name, storage] of [memory, ...storages]) {
+    it(`over ${name}: the book keeps its one folder, and the other device still receives`, async () => {
+      const connect = storage();
+      const make = async () => {
+        const store = new ProjectStore(`relink-${Date.now()}-${nextStoreNumber()}`);
+        await store.open();
+        return { store, provider: await connect() };
+      };
+      const A = await make();
+      const B = await make();
+      const m = await A.store.createProject('Draft', 'novel');
+      const scene = await A.store.createScene(m.id, null, 'One');
+      await A.store.writeScene(m.id, scene, 'First words.');
+      const ref = (await linkProject(A.store, A.provider, m.id)).ref;
+      await openRemoteProject(B.store, B.provider, ref);
+
+      expect(await A.store.setTitle(m.id, 'The Salt Road')).toBe(true);
+      await syncOnce(A.store, A.provider, m.id);
+      await A.store.clearBinding(m.id); // Stop syncing
+      const again = (await linkProject(A.store, A.provider, m.id)).ref;
+
+      expect(again.id).toBe(ref.id);
+      expect(await A.provider.listProjects()).toHaveLength(1);
+      await A.store.writeScene(m.id, scene, 'Words typed after linking again.');
+      await syncOnce(A.store, A.provider, m.id);
+      await syncOnce(B.store, B.provider, m.id);
+      expect((await B.store.readScene(m.id, scene.id)).body).toBe('Words typed after linking again.');
+      expect((await B.store.loadManifest(m.id)).title).toBe('The Salt Road');
+    });
+  }
+
+  it('another book with the new title is never taken for this one, and a folder with the right title is read first', async () => {
+    const backing: MemoryBacking = new Map();
+    const provider = new TestProvider(backing);
+    await provider.connect();
+    const store = new ProjectStore(`relink-${Date.now()}-${nextStoreNumber()}`);
+    await store.open();
+    const other = await store.createProject('The Salt Road', 'novel');
+    const otherRef = (await linkProject(store, provider, other.id)).ref;
+    const more = await store.createProject('Something else', 'novel');
+    await linkProject(store, provider, more.id);
+    const m = await store.createProject('Draft', 'novel');
+    const ref = (await linkProject(store, provider, m.id)).ref;
+    await store.setTitle(m.id, 'The Salt Road');
+    await syncOnce(store, provider, m.id);
+    await store.clearBinding(m.id);
+
+    const again = (await linkProject(store, provider, m.id)).ref;
+    expect(again.id).toBe(ref.id);
+    expect(again.id).not.toBe(otherRef.id);
+    expect(await provider.listProjects()).toHaveLength(3);
+
+    // A book whose folder has its title: only that folder's project.json is read to find it.
+    await store.clearBinding(other.id);
+    const before: string[] = [];
+    let chosen = false;
+    provider.hook = (op, path) => {
+      if (op === 'list') chosen = true; // the first pass has begun: the folder is chosen
+      if (!chosen) before.push(path ? `${op} ${path}` : op);
+    };
+    expect((await linkProject(store, provider, other.id)).ref.id).toBe(otherRef.id);
+    expect(before).toEqual(['listProjects', 'read project.json']);
+  });
 });

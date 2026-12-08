@@ -236,18 +236,25 @@ export async function linkProject(
   return { ref, result };
 }
 
-/** A remote folder with the book's title whose project.json carries the book's id. */
+/**
+ * The remote folder whose project.json carries the book's id. Folders with the book's title are
+ * read first, so the usual case costs one read; the others follow only when none of those is the
+ * book's, because a folder keeps the name the book had when it was linked (a book renamed since,
+ * or a title the storage could not use as a name). The title alone never decides: a different book
+ * with the same title has another id.
+ */
 async function findFolderOf(provider: StorageProvider, manifest: Manifest): Promise<ProjectRef | null> {
-  for (const ref of await provider.listProjects()) {
-    if (ref.title !== manifest.title) continue;
+  const refs = await provider.listProjects();
+  const holdsBook = async (ref: ProjectRef): Promise<boolean> => {
     try {
-      if (parseManifest((await provider.read(ref, MANIFEST)).text).id === manifest.id) return ref;
+      return parseManifest((await provider.read(ref, MANIFEST)).text).id === manifest.id;
     } catch (e) {
-      if (!(e instanceof FileMissingError || e instanceof RemoteGoneError || e instanceof InvalidProjectError || e instanceof UnsupportedVersionError)) {
-        throw e;
-      }
+      if (e instanceof FileMissingError || e instanceof RemoteGoneError || e instanceof InvalidProjectError || e instanceof UnsupportedVersionError) return false;
+      throw e;
     }
-  }
+  };
+  const titled = (ref: ProjectRef) => ref.title === manifest.title;
+  for (const ref of [...refs.filter(titled), ...refs.filter((r) => !titled(r))]) if (await holdsBook(ref)) return ref;
   return null;
 }
 
