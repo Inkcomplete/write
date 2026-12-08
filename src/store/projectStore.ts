@@ -440,6 +440,8 @@ export class ProjectStore {
    * place. Its own database, opened on first use, never synced or zipped.
    */
   readonly wordict: WordictDb;
+  /** How long deleting a book waits for the Wordict database to clear its rows (tests shorten it). */
+  wordictClearMs = 3000;
   /**
    * Records for the device-only `trashed` table (F3, F17), per transaction of the main database
    * that put the file in trash/: written once that transaction has committed, never inside it
@@ -563,12 +565,18 @@ export class ProjectStore {
     } catch (e) {
       console.error(e);
     }
-    // Then what Wordict kept about it on this device (promises, excuses, time), the same way.
-    try {
-      await clearBook(this.wordict, projectId);
-    } catch (e) {
-      console.error(e);
-    }
+    // Then what Wordict kept about it on this device (promises, excuses, time): best effort, and
+    // waited for only so long. A Wordict database that never answers does not keep this call (and
+    // the failure clean-ups that use it) from returning: the book is already gone, and the clearing
+    // goes on by itself if the database answers later.
+    const cleared = clearBook(this.wordict, projectId).then(
+      () => true,
+      (e) => (console.error(e), true),
+    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), this.wordictClearMs)));
+    if (!(await Promise.race([cleared, waited]))) console.error('The Wordict database did not answer while a book was deleted; its rows for the book are cleared when it does.');
+    clearTimeout(timer);
   }
 
   async loadManifest(projectId: string): Promise<Manifest> {

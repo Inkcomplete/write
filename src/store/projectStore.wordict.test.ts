@@ -142,6 +142,33 @@ describe('deleteProject and the Wordict database', () => {
   });
 });
 
+describe('deleteProject never waits for ever on the Wordict database (T3 review M8)', () => {
+  it('a Wordict database that never answers: the book is deleted and the call returns', async () => {
+    const { store, id } = await fresh();
+    store.wordictClearMs = 30;
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const asked = vi.spyOn(store.wordict, 'transaction').mockReturnValue(new Promise(() => {}) as never);
+    const done = await Promise.race([store.deleteProject(id).then(() => 'deleted'), new Promise((r) => setTimeout(() => r('still waiting'), 2000))]);
+    expect(done).toBe('deleted');
+    expect(asked).toHaveBeenCalled();
+    expect(await store.listProjects()).toEqual([]);
+    expect(error).toHaveBeenCalledWith(expect.stringMatching(/Wordict/));
+    vi.restoreAllMocks();
+  });
+
+  it('a slow Wordict database is still cleared after the call has returned', async () => {
+    const { store, id } = await fresh();
+    store.wordictClearMs = 10;
+    await store.wordict.local.put({ key: `standing:${id}`, value: {} });
+    const real = store.wordict.transaction.bind(store.wordict);
+    vi.spyOn(store.wordict, 'transaction').mockImplementation(((...args: Parameters<typeof real>) => new Promise((r) => setTimeout(r, 80)).then(() => real(...args))) as never);
+    await store.deleteProject(id);
+    expect(await store.listProjects()).toEqual([]);
+    await vi.waitFor(async () => expect(await store.wordict.local.get(`standing:${id}`)).toBeUndefined());
+    vi.restoreAllMocks();
+  });
+});
+
 describe('the Wordict database stays on the device (constraint 6)', () => {
   it('nothing of it is in the book’s files, a sync snapshot or a zip', async () => {
     const { store, id } = await fresh();
