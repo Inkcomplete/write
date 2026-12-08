@@ -128,6 +128,10 @@ Owner's wording, 8 Dec (the foot links of the Write left column):
 - `Export (save a copy)`: the visible text and the accessible name of the button that opens the Export menu, in a novel and in a screenplay. It was `Export`. The menu itself is still named `Export`, and the dialogs' own `Export` buttons are unchanged.
 - **Find and replace**, **Export (save a copy)** and **Trash** now each have a small icon before the text (a magnifying glass, an arrow down into a tray, a bin), drawn like the one **Import a manuscript** already had (an arrow up out of a tray): 14 px, one colour, the text's own colour, hidden from screen readers. Their four texts start at the same place. **Book details**, above them, has no icon and its text starts further left; the owner did not ask for one.
 
+Owner's request, 8 Dec (the binder's row menu):
+
+- `Add scene`: a new item in the **⋯** menu of every folder row (a chapter, a section, and a screenplay's folders, which share the menu), directly above `Add note page`. It adds a scene at the end of that folder and opens it, the way **Add scene** at the top of the binder does; the wording is that control's own, so it reads as a pair with `Add note page` and `Add section`. The binder has no collapsed folders, so there is nothing to expand.
+
 Printed inside the writer's book (invented in the e-book task, for titles that cannot be shown at all):
 
 - `Part <n>`, `Chapter <n>` and, for a book title made only of invisible characters, `Untitled`.
@@ -146,6 +150,7 @@ Pre-flight section K, in full, plus two items. MANUAL `##` headings are never re
 - **README:** "Publish your book" under "Get going" (e-book; printed book; that a cover file is separate); one sentence in "Your books are yours" (both are made in the browser, nothing is uploaded; details are in the book and never sent to Claude); "What's next" updated.
 - **`public/privacy.html`:** book details are stored with the book in the writer's own storage; the e-book and the PDF are made on the device; print options are remembered in this browser only.
 - **The old label `Export` (now `Export (save a copy)`, owner, 8 Dec):** MANUAL lines 67, 73, 132, 658, 807, 863, 1033, 1037 and 1059 name the binder's control as **Export**; README lines 51 (a picture's description), 130, 146 and 161 too; `docs/screenshots/import-export.png` shows the old label and no icons. FEATURES does not name the control. The menu and the dialogs' buttons are still `Export`, so sentences about those stand.
+- **The row menu's new `Add scene` (owner, 8 Dec):** MANUAL line 84 lists the items of a row's **⋯** menu and needs `Add scene` (folders only) before `Add note page`; line 83 says a scene is added with **Add scene** at the top of the binder; line 86 (reorder) and section 28's "Add a section" (line 585 onwards) describe filling a section by moving scenes into it and can now say a scene can be added in it from its menu.
 - **Screenshots:** Book details; the e-book dialog with its checklist; the print view at 1280 px in light and dark; a printed chapter opening and a page spread.
 - **Font credits:** the manual's page on print names the three typefaces and their licence, as step 7's batch does for the look.
 - **Claims to re-check on the day:** the Kindle sentence; the browser versions (Chrome and Edge 131, Safari 18.2, Firefox).
