@@ -1,5 +1,5 @@
 // The sync engine over S3-compatible storage (step 6, Task 4a): what the engine relies on, checked
-// through the engine against the fake S3. The random runs are in syncEngine.test.ts.
+// through the engine against the fake S3. The random runs are in syncEngine.converge.s3.test.ts.
 import { describe, expect, it } from 'vitest';
 import { ProjectStore } from '../store/projectStore';
 import { S3Provider, type S3BookRef } from '../storage/s3/s3Provider';
