@@ -221,6 +221,23 @@ export function navigate(hash: string): void {
   location.hash = hash;
 }
 
+let headingWanted = false;
+
+/**
+ * Call when a menu or a dialog sends the writer to another page of the main pane: its controls
+ * are gone or far away, so the page's heading takes the focus when it shows (final review m6).
+ */
+export function focusHeadingOnArrival(): void {
+  headingWanted = true;
+}
+
+/** Whether the page now showing was asked to focus its heading; true once per asking. */
+export function arrivedForHeading(): boolean {
+  const wanted = headingWanted;
+  headingWanted = false;
+  return wanted;
+}
+
 function subscribe(onChange: () => void): () => void {
   window.addEventListener('hashchange', onChange);
   return () => window.removeEventListener('hashchange', onChange);

@@ -30,7 +30,7 @@ import { exportFileName } from '../export/fileName';
 import type { ProjectKind } from '../project/types';
 import { download } from './download';
 import ExportDialog, { type ManuscriptFormat } from './ExportDialog';
-import { navigate, printHref } from './router';
+import { focusHeadingOnArrival, navigate, printHref } from './router';
 
 type Message = { kind: 'status' | 'alert'; text: string } | null;
 
@@ -324,6 +324,7 @@ export function ExportMenu({ projectId, title, kind = 'screenplay' }: { projectI
               close();
               setFailed(null);
               setDone(null);
+              focusHeadingOnArrival();
               navigate(printHref(projectId));
             },
           },

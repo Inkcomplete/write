@@ -18,7 +18,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import Modal from './Modal';
 import ConfirmDialog from './ConfirmDialog';
-import { detailsHref } from './router';
+import { detailsHref, focusHeadingOnArrival } from './router';
 import { decorativePictures, makeEpub, type MadeEpub } from './exportBook';
 import { detailsOf, languageName } from '../project/details';
 import { languageTag } from '../export/book';
@@ -366,7 +366,13 @@ export default function ExportDialog({
                 </li>
               ))}
             </ul>
-            <a href={detailsHref(projectId)} onClick={close}>
+            <a
+              href={detailsHref(projectId)}
+              onClick={() => {
+                close();
+                focusHeadingOnArrival();
+              }}
+            >
               {EXPORT_TEXT.openDetails}
             </a>
             <p className="field-help">{EXPORT_TEXT.kindle}</p>

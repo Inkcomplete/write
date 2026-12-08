@@ -9,7 +9,7 @@
 // `Start chapters on a right-hand page` is not offered (controller ruling: Chromium ignores it).
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useProject } from './useProject';
-import { writeHref } from './router';
+import { arrivedForHeading, writeHref } from './router';
 import { loadPrintBook, printCapabilities, type PrintBook } from './printBook';
 import { onPicturesChange } from './pictureSource';
 import { willLeaveOutText } from './exportPictures';
@@ -123,7 +123,8 @@ function missingText(missing: readonly { char: string; count: number }[], face: 
 /** The grey ground around the sheet, each side, in CSS pixels (printCss's screen sheet has a 24 px margin). */
 const GROUND = 24;
 
-type Loaded = { state: 'loading' } | { state: 'empty' } | { state: 'failed' } | { state: 'ready'; print: PrintBook };
+/** `signature`: the binder, details, cards and counts the book was read under. */
+type Loaded = { state: 'loading' } | { state: 'empty' } | { state: 'failed' } | { state: 'ready'; print: PrintBook; signature: string };
 
 export default function PrintView({ projectId }: { projectId: string }) {
   const titleId = useId();
@@ -141,6 +142,11 @@ export default function PrintView({ projectId }: { projectId: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Opened from the Export menu, which has closed in the left column: the heading takes the focus.
+  useEffect(() => {
+    if (arrivedForHeading()) heading.current?.focus();
+  }, []);
 
   // The book is read again only when it changed (a sync, another tab's pictures): not for an option.
   const signature = manifest ? JSON.stringify([manifest, index]) : '';
@@ -156,7 +162,7 @@ export default function PrintView({ projectId }: { projectId: string }) {
           return;
         }
         mine = p;
-        setLoaded(p ? { state: 'ready', print: p } : { state: 'empty' });
+        setLoaded(p ? { state: 'ready', print: p, signature } : { state: 'empty' });
       },
       (e: unknown) => {
         console.error(e);
@@ -172,6 +178,23 @@ export default function PrintView({ projectId }: { projectId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, signature, turn]);
 
+  // The loaded book was read again (a sync pass, another screen's change) and looks the same by its
+  // binder, cards and counts: the words may still differ (one word for another, from another
+  // device), so the text is compared, and only a real difference reads the book for print again.
+  useEffect(() => {
+    if (loaded.state !== 'ready' || loaded.signature !== signature) return;
+    let live = true;
+    loaded.print.textChanged().then(
+      (changed) => live && changed && setTurn((n) => n + 1),
+      (e: unknown) => console.error(e),
+    );
+    return () => {
+      live = false;
+    };
+    // Runs when the store's book is replaced, not when a load ends: that one has just read the text.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [manifest, index]);
+
   const print = loaded.state === 'ready' ? loaded.print : null;
   const book = useMemo(() => print?.rebuild({ sceneTitles: options.sceneTitles }) ?? null, [print, options.sceneTitles]);
   const author = book?.front.find((p) => p.role === 'title')?.author;
@@ -182,6 +205,8 @@ export default function PrintView({ projectId }: { projectId: string }) {
     if (!book || !print) return;
     let stale = false;
     setDoc(null);
+    // The frame goes with its document: a new one, even with the same text, has to load first (final review m4).
+    setFrameDoc(null);
     void buildInChunks(
       printDocumentPieces(book, { ...options, rightHandChapters: false, mirrored: caps.leftRight, fontBase, pictures: print.pictures }),
       nextTask,
@@ -203,6 +228,10 @@ export default function PrintView({ projectId }: { projectId: string }) {
     return () => watch.disconnect();
   }, [loaded.state]);
 
+  // The whole book's text, scanned for letters the face lacks: once per book and typeface, not per render.
+  const text = useMemo(() => (book && print ? printedText(book, { contents: options.contents, pictures: print.pictures }) : ''), [book, print, options.contents]);
+  const missing = useMemo(() => (book ? missingFromFace(text, options.typeface) : []), [book, text, options.typeface]);
+
   if (!manifest || manifest.kind !== 'novel') return null;
 
   const set = <K extends keyof ViewOptions>(key: K, value: ViewOptions[K]) => {
@@ -212,8 +241,6 @@ export default function PrintView({ projectId }: { projectId: string }) {
     savePrintChoices(projectId, next);
   };
 
-  const text = book && print ? printedText(book, { contents: options.contents, pictures: print.pictures }) : '';
-  const missing = book ? missingFromFace(text, options.typeface) : [];
   const ready = doc !== null && frameDoc === doc && !printing;
 
   const printNow = async () => {
@@ -282,7 +309,7 @@ export default function PrintView({ projectId }: { projectId: string }) {
 
   return (
     <section className="print-page" aria-labelledby={titleId}>
-      <h1 id={titleId} tabIndex={-1}>
+      <h1 id={titleId} tabIndex={-1} ref={heading}>
         {PRINT_TEXT.heading}
       </h1>
       <p className="print-intro">{PRINT_TEXT.intro}</p>

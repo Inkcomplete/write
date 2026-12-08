@@ -9,12 +9,18 @@ import { forgetExportChoices, EXPORT_CHOICES_KEY_PREFIX, PRINT_CHOICES_KEY_PREFI
 import { buildInChunks } from './PrintView';
 import type { PrintCapabilities } from './printBook';
 import type { ProjectStore } from '../store/projectStore';
+import { missingFromFace, printedText } from '../export/print';
+import { useProject } from './useProject';
 import { requestSync } from '../sync/syncScheduler';
 
 let caps: PrintCapabilities = { size: true, leftRight: true, marginBoxes: true };
 vi.mock('./printBook', async (original) => {
   const real = await original<typeof import('./printBook')>();
   return { ...real, printCapabilities: () => caps };
+});
+vi.mock('../export/print', async (original) => {
+  const real = await original<typeof import('../export/print')>();
+  return { ...real, missingFromFace: vi.fn(real.missingFromFace), printedText: vi.fn(real.printedText) };
 });
 vi.mock('../sync/syncScheduler', async (original) => ({ ...(await original<typeof import('../sync/syncScheduler')>()), requestSync: vi.fn() }));
 
@@ -75,6 +81,8 @@ describe('the print view', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Printed book (PDF)' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Printed book' })).toBeVisible();
     expect(location.hash).toBe(printHref(pid));
+    // The pane changed under a menu in the left column: the new page's heading takes the focus (final review m6).
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Printed book' })).toHaveFocus());
     expect(
       page().getByText(
         'A typeset interior in a real book size, for a proof copy or a print service. The PDF is made by your browser’s own print dialog; Chrome and Edge give the best result.',
@@ -160,6 +168,60 @@ describe('the print view', () => {
     await openPrint();
     expect(page().getByRole('combobox', { name: 'Typeface' })).toHaveDisplayValue('EB Garamond');
     expect(page().getByRole('checkbox', { name: 'Include scene titles' })).toBeChecked();
+  });
+
+  it('follows a text edit that leaves every count as it was, when the book is read again after a sync (final review m3)', async () => {
+    const ch = await store.createFolder(pid, null, 'The Crossing', 'chapter');
+    const scene = await addScene(store, pid, ch, 'Dawn', 'The river dropped overnight.');
+    await openPrint();
+    expect(srcdoc()).toContain('The river dropped overnight.');
+    // Another device replaced one word by another: same title, same word count, same binder.
+    await store.writeScene(pid, (await store.readScene(pid, scene)).meta, 'The river climbed overnight.');
+    await act(() => useProject.getState().refreshBook(pid));
+    await waitFor(() => expect(srcdoc()).toContain('The river climbed overnight.'));
+    // A refresh that brought nothing new leaves the frame alone.
+    const reads = vi.spyOn(store, 'readScene');
+    const before = srcdoc();
+    await act(() => useProject.getState().refreshBook(pid));
+    await waitFor(() => expect(reads).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(frame().getAttribute('srcdoc')).toBe(before);
+    expect(screen.queryByText('Preparing the pages…')).toBeNull();
+  });
+
+  it('the button waits for the new frame to load, also when an option is switched and switched back (final review m4)', async () => {
+    await salt();
+    const user = userEvent.setup();
+    await openPrint();
+    const button = () => page().getByRole('button', { name: 'Print or save as PDF' });
+    fireEvent.load(frame());
+    await waitFor(() => expect(button()).not.toHaveAttribute('aria-disabled'));
+    await user.click(page().getByRole('checkbox', { name: 'Plain scene breaks' }));
+    await waitFor(() => expect(srcdoc()).not.toContain('content: "* * *"'));
+    await user.click(page().getByRole('checkbox', { name: 'Plain scene breaks' }));
+    await waitFor(() => expect(srcdoc()).toContain('content: "* * *"'));
+    // The same document as the first one, in a frame that has not loaded yet.
+    expect(button()).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.load(frame());
+    await waitFor(() => expect(button()).not.toHaveAttribute('aria-disabled'));
+  });
+
+  it('scans the book’s text for missing letters once, not on every render (final review m5)', async () => {
+    await salt();
+    const user = userEvent.setup();
+    await openPrint();
+    const scans = vi.mocked(missingFromFace).mock.calls.length;
+    const texts = vi.mocked(printedText).mock.calls.length;
+    await user.click(page().getByRole('checkbox', { name: 'Plain scene breaks' }));
+    await waitFor(() => expect(srcdoc()).not.toContain('content: "* * *"'));
+    await user.selectOptions(page().getByRole('combobox', { name: 'Text size' }), '12 pt');
+    await waitFor(() => expect(srcdoc()).toContain('12pt'));
+    expect(vi.mocked(missingFromFace).mock.calls.length).toBe(scans);
+    expect(vi.mocked(printedText).mock.calls.length).toBe(texts);
+    // Another typeface has other letters: one more scan.
+    await user.selectOptions(page().getByRole('combobox', { name: 'Typeface' }), 'EB Garamond');
+    await waitFor(() => expect(srcdoc()).toContain("font-family: 'EB Garamond', serif"));
+    expect(vi.mocked(missingFromFace).mock.calls.length).toBe(scans + 1);
   });
 
   it('options stored badly read as the defaults', async () => {

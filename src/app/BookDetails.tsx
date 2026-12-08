@@ -6,7 +6,7 @@
 // the book to write back. Opening the page writes nothing. A screenplay never shows it (F35).
 import { useEffect, useId, useRef, useState } from 'react';
 import { getStore } from './store';
-import { detailsHref, useRoute } from './router';
+import { arrivedForHeading, detailsHref, useRoute } from './router';
 import { useProject } from './useProject';
 import { rememberedAuthor } from './ExportDialog';
 import { requestSync } from '../sync/syncScheduler';
@@ -72,6 +72,12 @@ export default function BookDetails({ projectId }: { projectId: string }) {
   const [code, setCode] = useState(() => (lang && !listed(lang) ? lang : ''));
   const [failed, setFailed] = useState(false);
   const [remembered] = useState(() => rememberedAuthor(projectId));
+
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Opened from the e-book dialog, whose controls are gone: the heading takes the focus.
+  useEffect(() => {
+    if (arrivedForHeading()) heading.current?.focus();
+  }, []);
 
   const live = useRef(true);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -257,7 +263,7 @@ export default function BookDetails({ projectId }: { projectId: string }) {
   const codeId = `${id}-language-code`;
   return (
     <section className="details-page" aria-labelledby={titleId}>
-      <h1 id={titleId} tabIndex={-1}>
+      <h1 id={titleId} tabIndex={-1} ref={heading}>
         {DETAILS_TEXT.heading}
       </h1>
       <p className="details-intro">{DETAILS_TEXT.intro}</p>

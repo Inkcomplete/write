@@ -20,9 +20,14 @@ export interface PrintBook {
   /** Pictures left out (F11): listed in the book but not on this device yet, and not in the book at all. */
   away: number;
   notInBook: number;
+  /** Reads the book's scenes again and says whether their text is no longer what was loaded. Writes nothing. */
+  textChanged(): Promise<boolean>;
   /** Frees the pictures' `blob:` URLs; call when the view leaves or loads the book again. */
   release(): void;
 }
+
+/** The scenes' text, to tell one reading of the book from another. */
+const textOf = (loaded: BookScenes): string => JSON.stringify(loaded.scenes.map((s) => [s.meta.id, s.meta.title, s.body]));
 
 function bookOf(loaded: BookScenes, sceneTitles: boolean): BookParts {
   // The browser's language when the book has none (F15); buildBook keeps the book's own only when well-formed.
@@ -50,6 +55,7 @@ export async function loadPrintBook(projectId: string, opts: { sceneTitles: bool
     book,
     rebuild: ({ sceneTitles }) => (sceneTitles === opts.sceneTitles ? book : bookOf(loaded, sceneTitles)),
     pictures,
+    textChanged: async () => textOf(await loadBookScenes(projectId)) !== textOf(loaded),
     away: gathered.away,
     notInBook: gathered.notInBook,
     release: () => {

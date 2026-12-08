@@ -210,6 +210,8 @@ describe('the e-book dialog', () => {
     await user.click(within(dialog).getByRole('link', { name: 'Open Book details' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Book details' })).toBeVisible();
     expect(screen.queryByRole('dialog')).toBeNull();
+    // The dialog is gone and the pane is another page: its heading takes the focus (final review m6).
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Book details' })).toHaveFocus());
   });
 });
 
