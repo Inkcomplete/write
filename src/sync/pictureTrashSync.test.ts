@@ -340,6 +340,31 @@ describe('restore against delete for good (constraint 4: a delete never reaches 
     for (const d of [A, B, C]) expect(await here(d)).toEqual([ip(p.id)]);
   });
 
+  it('restored on B while the pass that brought its trash copy is still under way: B does not delete its live picture on the strength of a copy that is gone', async () => {
+    const { A, B, C, id, sync, settle, remote, here, bytesAt, add } = await devices();
+    const p = await add(A, jpeg(1));
+    await settle();
+    await A.store.trashPicture(id, p.id);
+    await sync(A);
+    // B's pass pulls trash/<id>; before it reaches images/<id> the writer on B restores the picture from the trash.
+    const pull = B.store.applyPicturePull.bind(B.store);
+    vi.spyOn(B.store, 'applyPicturePull').mockImplementation(async (...args) => {
+      const stored = await pull(...args);
+      if (args[1] === tp(p.id)) expect(await B.store.restoreFromTrash(id, tp(p.id))).toMatchObject({ where: 'already-there' });
+      return stored;
+    });
+    await sync(B);
+    vi.restoreAllMocks();
+    // The bytes are still on B, whatever the pass had seen in the trash.
+    expect(await bytesAt(B, ip(p.id))).toEqual([...jpeg(1)]);
+    await settle([B, A, C], 4);
+    expect(remote()).toEqual([ip(p.id)]);
+    for (const d of [A, B, C]) {
+      expect(await here(d)).toEqual([ip(p.id)]);
+      expect(await bytesAt(d, ip(p.id))).toEqual([...jpeg(1)]);
+    }
+  });
+
   it('A restores while B, which never saw the trashing, still holds the picture live: one picture, no second upload on B', async () => {
     const { A, B, id, sync, remote, here, add } = await devices();
     const p = await add(A, jpeg(1));
@@ -454,6 +479,31 @@ describe('D6 for trash pictures: only behind its guards (F4, F5, G7)', () => {
     expect(await tombs(B)).toEqual([]);
     expect(await here(A)).toEqual(await here(B));
     expect(remote()).toEqual(await here(A));
+  });
+});
+
+describe('the trash copy and the removal arrive in different passes (carry-forward (a), for pictures)', () => {
+  it('B takes the trash copy in one pass and the removal from images/ in a later one: the picture ends in the trash on both, never pushed back', async () => {
+    const { A, B, id, sync, remote, here, list, add } = await devices();
+    const p = await add(A, jpeg(1));
+    await sync(A);
+    await sync(B);
+    await A.store.trashPicture(id, p.id);
+    A.provider.fail = (op, path) => (op === 'remove' && path === ip(p.id) ? new OfflineError() : null);
+    await sync(A);
+    A.provider.fail = null;
+    await sync(B); // the trash copy arrives; images/<id> is still in the storage
+    expect(await here(B)).toEqual([ip(p.id), tp(p.id)]);
+    await sync(A); // now the removal goes through
+    expect(remote()).toEqual([tp(p.id)]);
+    B.provider.log = [];
+    await sync(B);
+    expect(B.provider.log.filter((l) => l.startsWith('writeBytes '))).toEqual([]);
+    expect(remote()).toEqual([tp(p.id)]);
+    for (const d of [A, B]) {
+      expect(await here(d)).toEqual([tp(p.id)]);
+      expect(await list(d)).toEqual([]);
+    }
   });
 });
 

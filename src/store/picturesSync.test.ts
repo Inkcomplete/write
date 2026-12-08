@@ -87,10 +87,16 @@ describe('the picture rows a sync pass works on', () => {
   it('a picture trashed on another device is deleted here only while it is clean and unchanged', async () => {
     const { store, id } = await fresh();
     await store.applyPicturePull(id, P, jpeg(1), 'r1', null);
+    // Step 8: and only while its bytes are in the trash on this device (the writer may have restored
+    // or deleted the trash copy since the pass looked).
+    expect(await store.applyPictureRemoteDelete(id, P, 1)).toBe(false);
+    await store.applyPicturePull(id, pictureTrashPath('othername001', 'jpg'), jpeg(2), 't1', null);
+    expect(await store.applyPictureRemoteDelete(id, P, 1)).toBe(false);
+    await store.applyPicturePull(id, pictureTrashPath('k3v9q2m8x1ab', 'jpg'), jpeg(1), 't2', null);
     expect(await store.applyPictureRemoteDelete(id, P, 9)).toBe(false);
     expect(await store.applyPictureRemoteDelete(id, P, 1)).toBe(true);
     expect(await store.pictureBytesAt(id, P)).toBeNull();
-    expect((await store.pictureSyncSnapshot(id)).files).toEqual([]);
+    expect((await store.pictureSyncSnapshot(id)).files.map((f) => f.path).filter((path) => path.startsWith('images/'))).toEqual([]);
     const p = await store.addPicture(id, file(jpeg(2)), 'd');
     expect(await store.applyPictureRemoteDelete(id, picturePath(p.id, 'jpg'), 1)).toBe(false); // dirty
   });

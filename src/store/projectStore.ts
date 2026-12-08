@@ -2095,12 +2095,18 @@ export class ProjectStore {
     return stored;
   }
 
-  /** Deletes a picture another device moved to the trash, only while the row is the clean one the pass saw. */
+  /**
+   * Deletes a picture another device moved to the trash, only while the row is the clean one the
+   * pass saw and, checked here in the same transaction, this device holds a trash copy with its
+   * bytes: the pass saw one, but the writer may have restored it or deleted it for good since
+   * (step 8), and then these would be the last copy of the bytes on this device.
+   */
   async applyPictureRemoteDelete(projectId: string, path: string, expectedLocalRev: number): Promise<boolean> {
     const pdb = this.pictureDb;
     return pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes], async () => {
       const row = await pdb.pictures.get([projectId, path]);
       if (!row || row.dirty || row.localRev !== expectedLocalRev) return false;
+      if (!(await this.pictureRowsIn(projectId, 'trash')).some((r) => r.digest === row.digest)) return false;
       await pdb.pictures.delete([projectId, path]);
       await pdb.pictureBytes.delete([projectId, path]);
       return true;

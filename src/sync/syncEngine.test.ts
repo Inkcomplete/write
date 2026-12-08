@@ -13,6 +13,7 @@ import { LocalProvider, type DirectoryHandleLike } from '../storage/localProvide
 import { OneDriveProvider } from '../storage/onedriveProvider';
 import type { StorageProvider } from '../storage/types';
 import * as before from './testing/engineBeforePictures';
+import { syncOnceBeforeTrash } from './testing/picturePhaseBeforeTrash';
 import { createFakeDirectory } from '../storage/testing/fakeDirectory';
 import { fakeDrive } from '../storage/testing/fakeDrive';
 import { fakeGraph } from '../storage/testing/fakeGraph';
@@ -1796,6 +1797,18 @@ describe('convergence with pictures (step 7): the same random runs, with picture
       expect(failures).toEqual([]);
     }, Math.max(360_000, seeds * 1600));
   }
+
+  // Step 8 (constraint 6, F27): device B still runs the step 7 build. It knows pictures but none of the picture trash's
+  // rules: it pushes a clean trash copy back and removes a restored picture as a leftover of its trash copy. A restore or
+  // a deletion need not stick; the book must converge all the same, and no picture's bytes may be lost that way.
+  it('converges with one device on the step 7 build: the Trash screen used on the newer device only', async () => {
+    const failures: string[] = [];
+    for (let seed = from; seed < from + seeds; seed++) {
+      const failure = await convergeRun(seed, 'novel', undefined, true, 'step7');
+      if (failure) failures.push(`step 7 build ${failure}`);
+    }
+    expect(failures).toEqual([]);
+  }, Math.max(360_000, seeds * 1600));
 });
 
 function folderIdsOf(nodes: BinderNode[]): string[] {
@@ -1825,8 +1838,12 @@ async function convergeRun(
   kind: 'novel' | 'screenplay' = 'novel',
   storage?: ConvergeStorage,
   withPictures = false,
-  /** Device B syncs with the engine of an older build and does nothing from the Trash screen. */
-  olderB = false,
+  /**
+   * Device B syncs as an older build does and does nothing from the Trash screen: `true` is the
+   * engine frozen before step 7 (it knows no pictures); `'step7'` is today's text pass with the
+   * picture phase frozen as step 7 shipped it (it knows pictures, and none of the picture trash's rules).
+   */
+  olderB: boolean | 'step7' = false,
 ): Promise<string | null> {
   // A scene's file in this run's book: manuscript/<id>.md in a novel, manuscript/<id>.fountain in a screenplay.
   const scenePath = (sceneId: string) => `manuscript/${sceneId}.${kind === 'screenplay' ? 'fountain' : 'md'}`;
@@ -1837,7 +1854,8 @@ async function convergeRun(
   const { A, B, id, ref, sync: syncNow, remoteFiles: allRemoteFiles } = over
     ? await twoDevicesOn(over.provider, over.remote, 3, kind)
     : await twoDevicesOn(() => new TestProvider(memory), (r) => memory.get(r.id)!.files as RemoteFiles, 3, kind);
-  const sync = (d: { store: ProjectStore; provider: StorageProvider }) => (olderB && d === B ? before.syncOnce(d.store, d.provider, id) : syncNow(d));
+  const sync = (d: { store: ProjectStore; provider: StorageProvider }) =>
+    olderB && d === B ? (olderB === 'step7' ? syncOnceBeforeTrash(d.store, d.provider, id) : before.syncOnce(d.store, d.provider, id)) : syncNow(d);
   /** The book's text files in the storage (a picture file is never text). */
   const remoteFiles = (): RemoteFiles => {
     const all = allRemoteFiles();
@@ -2235,7 +2253,8 @@ async function convergeRun(
    * storage by hand, from their own generator, so the book's random run above is drawn as before.
    * The oracle: no picture's bytes are ever lost or altered. Every picture a device added is, at
    * every moment, in the storage (images/ or trash/) or on a device, byte for byte, unless someone
-   * replaced its file by hand after both devices had it in step.
+   * replaced its file by hand after both devices had it in step, or (step 8, constraint 6) a device
+   * deleted it for good from the trash, or its trash copy was removed from the storage by hand.
    */
   const prand = prng(seed + 2_000_003);
   const ppick = <T,>(list: T[]): T => list[Math.floor(prand() * list.length)]!;
@@ -2243,6 +2262,8 @@ async function convergeRun(
   const pictureBytes = new Map<string, string>();
   /** Digests whose file was replaced by hand while both devices held it in step: no longer owed. */
   const replacedByHand = new Set<string>();
+  /** Digests a device deleted for good from the trash, or whose trash copy was removed from the storage by hand: no longer owed (F4, G7). */
+  const deletedPictures = new Set<string>();
   /** Files put in the storage by hand that are no picture (no bytes, or other bytes): path → digest. Left alone. */
   const junk = new Map<string, string>();
   let pictureUid = 0;
@@ -2325,6 +2346,8 @@ async function convergeRun(
       const both = there.filter(inStep);
       if (!both.length) return;
       const path = ppick(both);
+      // Out of images/ it is pushed again; out of the trash it is as good as deleted for good (G7).
+      if (path.startsWith('trash/')) deletedPictures.add(await pictureDigest(remotePictures.bytes(path)!));
       remotePictures.delete(path);
       log.push(`HAND remove ${path}`);
     }
@@ -2345,7 +2368,7 @@ async function convergeRun(
       }
       if ((await d.store.filePaths(id)).some(isPicturePath)) return `${name(d)} has a picture in the files table`;
     }
-    for (const [digest, what] of pictureBytes) if (!held.has(digest) && !replacedByHand.has(digest)) return `picture lost: ${what}`;
+    for (const [digest, what] of pictureBytes) if (!held.has(digest) && !replacedByHand.has(digest) && !deletedPictures.has(digest)) return `picture lost: ${what}`;
     for (const [path, digest] of junk) {
       const bytes = remotePictures.bytes(path);
       if (!bytes || (await pictureDigest(bytes)) !== digest) return `a file that is no picture was changed or removed: ${path}`;
@@ -2358,7 +2381,8 @@ async function convergeRun(
    * device (never on a device of the older build), and a trash file removed from the storage by
    * hand, from their own generator, so the book's random run above is drawn as before. The oracle
    * (constraint 6): every text a device wrote is in a live file, a trash file or a version on a
-   * device, unless a device deleted that item for good.
+   * device, unless a device deleted that item for good. In a run with pictures the trash list
+   * holds the trashed pictures too, and the same three actions fall on them.
    */
   const trand = prng(seed + 3_000_003);
   const tpick = <T,>(list: T[]): T => list[Math.floor(trand() * list.length)]!;
@@ -2373,8 +2397,31 @@ async function convergeRun(
     if (!items.length) return;
     const texts = new Map((await d.store.listFiles(id)).map((f) => [f.path, f.text]));
     const p = trand();
-    if (p < 0.5) {
-      const item = tpick(items);
+    const picturesBefore = await pictureRows(d);
+    const trashedPictures = new Map([...picturesBefore].filter(([path]) => path.startsWith('trash/')));
+    /** The picture's bytes are no longer owed: the writer deleted them for good. */
+    const forgetPicture = (path: string) => deletedPictures.add(trashedPictures.get(path)!.digest);
+    if (withPictures && p < 0.85 && tpick(items).kind === 'picture') {
+      // A picture drawn from the list: restored (same id, or a new one beside a changed picture), or deleted for good.
+      const item = tpick(items.filter((i) => i.kind === 'picture'));
+      const [digest, lineIds] = [trashedPictures.get(item.path)!.digest, new Set((await d.store.listPictures(id)).map((e) => e.picture.id))];
+      if (p < 0.5) {
+        const r = await d.store.restoreFromTrash(id, item.path);
+        const rows = await pictureRows(d);
+        if (r.kind !== 'picture' || rows.has(item.path)) throw new Error(`restoring ${item.path} left it in the trash`);
+        if (rows.get(r.restoredTo)?.digest !== digest && r.where !== 'already-there') throw new Error(`restoring ${item.path} did not put its bytes at ${r.restoredTo}`);
+        if (r.asNew ? lineIds.has(r.id) : r.id !== item.id) throw new Error(`restoring ${item.path} gave it the id ${r.id}`);
+        if (!(await d.store.listPictures(id)).some((e) => e.picture.id === r.id && e.here)) throw new Error(`restoring ${item.path} left ${r.id} out of the pictures`);
+        log.push(`${tag}${name(d)} restore ${item.path} -> ${r.restoredTo} (${r.where}${r.asNew ? ', as new' : ''})`);
+      } else {
+        forgetPicture(item.path);
+        await d.store.deleteForGood(id, item.path);
+        if ((await pictureRows(d)).has(item.path)) throw new Error(`deleting ${item.path} for good left it in the trash`);
+        log.push(`${tag}${name(d)} delete for good ${item.path}`);
+      }
+    } else if (p < 0.5) {
+      const item = tpick(items.filter((i) => i.kind !== 'picture'));
+      if (!item) return;
       const r = await d.store.restoreFromTrash(id, item.path);
       for (const one of [r.id, r.restoredTo]) {
         outOfTrash.add(one);
@@ -2388,22 +2435,32 @@ async function convergeRun(
       if (!texts.has(item.path) || (await d.store.filePaths(id)).includes(item.path)) throw new Error(`restoring ${item.path} left it in the trash`);
       log.push(`${tag}${name(d)} restore ${item.path} -> ${r.restoredTo} (${r.where}${r.asNew ? ', as new' : ''})`);
     } else if (p < 0.85) {
-      const item = tpick(items);
+      const item = tpick(items.filter((i) => i.kind !== 'picture'));
+      if (!item) return;
       forgetTexts(texts.get(item.path)!);
       outOfTrash.add(item.id);
       await d.store.deleteForGood(id, item.path);
       log.push(`${tag}${name(d)} delete for good ${item.path}`);
     } else {
       for (const item of items) {
+        if (item.kind === 'picture') {
+          forgetPicture(item.path);
+          continue;
+        }
         forgetTexts(texts.get(item.path)!);
         outOfTrash.add(item.id);
       }
       const { removed } = await d.store.emptyTrash(id);
       if (removed !== items.length) throw new Error(`emptying the trash removed ${removed} of ${items.length}`);
+      if ((await d.store.trashIndex(id)).length) throw new Error('emptying the trash left something in it');
       log.push(`${tag}${name(d)} empty the trash (${removed})`);
     }
-    // Nothing from the Trash screen changes a live file; only a restore changes project.json.
+    // Nothing from the Trash screen changes a live file; only a restore changes project.json; no live picture is touched.
     const after = new Map((await d.store.listFiles(id)).map((f) => [f.path, f.text]));
+    const picturesAfter = await pictureRows(d);
+    for (const [path, row] of picturesBefore) {
+      if (!path.startsWith('trash/') && picturesAfter.get(path)?.digest !== row.digest) throw new Error(`a Trash screen action changed ${path}`);
+    }
     for (const [path, text] of texts) {
       if (path.startsWith('trash/') || (path === 'project.json' && p < 0.5)) continue; // a restore puts the scene in the binder
       if (after.get(path) !== text) throw new Error(`a Trash screen action changed ${path}`);
@@ -2518,9 +2575,12 @@ async function convergeRun(
         const pFailErr = prand() < 0.8 ? new OfflineError('picture') : new AuthRequiredError('picture');
         const pFailAfter = prand() < 0.5;
         const pEditAt = prand() < 0.3 ? 1 + Math.floor(prand() * 6) : -1;
+        const pTrashAt = prand() < 0.25 ? 1 + Math.floor(prand() * 6) : -1;
         d.provider.pictureHook = async (op) => {
           pictureCalls++;
           if (pictureCalls === pEditAt) await pictureOp(d, 'MID ');
+          // The Trash screen used while the picture phase is under way (never on a device of the older build).
+          if (pictureCalls === pTrashAt && trashDevices.includes(d)) await trashOp(d, 'MID ');
           if (pictureCalls !== pFailAt) return;
           if (pFailAfter && op !== 'readBytes') return pFailErr;
           throw pFailErr;
@@ -2781,7 +2841,9 @@ async function convergeRun(
       const listedPaths = picturesOf(m).map((e) => picturePath(e.id, e.ext)).sort();
       if (JSON.stringify(inImages) !== JSON.stringify(listedPaths)) return fail(`${name(d)} picture list ${listedPaths} != files ${inImages}`);
       if (typeof m.cover === 'string' && !picturesOf(m).some((e) => e.id === m.cover)) return fail(`${name(d)} cover names a picture not in the list`);
-      for (const f of snap.files) {
+      // A device on the step 7 build pushes a clean trash copy back after the picture was restored here: the picture can
+      // then be live and in the trash at once, the same on both devices and in the storage (F27: accepted, nothing is lost).
+      for (const f of olderB === 'step7' ? [] : snap.files) {
         const twin = f.path.startsWith('images/') ? snap.files.find((t) => t.path === f.path.replace('images/', 'trash/')) : undefined;
         if (twin && twin.digest === f.digest) return fail(`${name(d)} ${f.path} is in images/ and in the trash with the same bytes`);
       }

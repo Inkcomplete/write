@@ -8,7 +8,7 @@
 // - the pull over a removal in handleTombstone passes `overRemoval` (the store now refuses any
 //   other pull into a path where a removal waits; the step 7 store allowed all);
 // - `syncOnceBeforeTrash` at the end stands in for the step 7 `syncOnce`: today's text pass, then
-//   this phase on a listing of its own, then the text pass again when the picture list changed.
+//   this phase on the listing that pass took, then the text pass again when the picture list changed.
 // A device on it must not call the store's restore, delete for good or empty: that build had none.
 // Do not edit to follow the live engine.
 import { syncedFileKind } from '../../project/paths';
@@ -505,11 +505,15 @@ export class PicturePassBeforeTrash {
 
 /** One whole pass as a device on the step 7 build runs it (see the head of this file). */
 export async function syncOnceBeforeTrash(store: ProjectStore, provider: StorageProvider, projectId: string): Promise<SyncResult> {
-  const { result, pictures } = await syncText(store, provider, projectId);
+  // The listing the text pass took is the phase's, as it was in step 7: no call of its own.
+  let listed: RemoteFile[] = [];
+  const watching: StorageProvider = Object.create(provider) as StorageProvider;
+  watching.list = async (ref) => (listed = await provider.list(ref));
+  const { result, pictures } = await syncText(store, watching, projectId);
   if (!pictures) return result;
   const binding = await store.getBinding(projectId);
   const ref = binding!.ref as ProjectRef;
-  const listing = (await provider.list(ref)).filter((f) => syncedFileKind(f.path) === 'picture');
+  const listing = listed.filter((f) => syncedFileKind(f.path) === 'picture');
   const done = await new PicturePassBeforeTrash(store, provider, projectId, ref, listing).run();
   result.pushed += done.pushed;
   result.pulled += done.pulled;
