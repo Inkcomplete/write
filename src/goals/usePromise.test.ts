@@ -371,6 +371,41 @@ describe('kept on this device', () => {
 });
 
 describe('two tabs of one book', () => {
+  it('leaving one book for another in the same moment keeps the first book’s last seconds of credit', async () => {
+    const other = (await store.createProject('Second Book', 'novel')).id;
+    await state().load(pid);
+    await state().make(25, null, false);
+    const id = current()!.id;
+    edit();
+    await typeFor(5); // five seconds of credit, not yet written (the write is every 10 s)
+    expect((await stored(id))!.typedMs).toBe(0);
+    // As the book view does when the route changes: close and load with nothing in between.
+    state().close(pid);
+    const loaded = state().load(other);
+    await loaded;
+    await promiseSettled();
+    expect((await stored(id))!.typedMs).toBe(5 * S);
+    expect(state().projectId).toBe(other);
+    expect(state().rows).toEqual([]);
+  });
+
+  it('a day whose removal fails for a book already left does not mark the next book as failed', async () => {
+    const other = (await store.createProject('Second Book', 'novel')).id;
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await state().load(pid);
+    await state().make(25, null, false);
+    const id = current()!.id;
+    vi.spyOn(store.wordict.promises, 'delete').mockRejectedValueOnce(new Error('blocked'));
+    const removed = state().removeDay(id);
+    state().close(pid);
+    await state().load(other);
+    await removed;
+    await promiseSettled();
+    expect(error).toHaveBeenCalled();
+    expect(state().projectId).toBe(other);
+    expect(state().failed).toBe(false);
+  });
+
   it('a row changed by another tab is taken as stored: never overwritten, never credited twice', async () => {
     await state().load(pid);
     await state().make(30, null, false);

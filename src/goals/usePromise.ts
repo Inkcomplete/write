@@ -99,8 +99,8 @@ const initial = () => ({
 
 /** The store the open book was loaded from. */
 let bookStore: ProjectStore | null = null;
-/** Each row as this tab last read or wrote it (JSON): the compare-and-set of every write. */
-let known = new Map<string, string>();
+/** Each row of the open book as this tab last read or wrote it (JSON): the compare-and-set of every write. A new map per load. */
+let knownRows = new Map<string, string>();
 /** Writes, one after another. */
 let queue: Promise<unknown> = Promise.resolve();
 let stops: (() => void)[] = [];
@@ -127,6 +127,9 @@ export const usePromise = create<PromiseState>()((set, get) => {
   /** Writes rows (compare-and-set) in one transaction. Resolves false, never rejects, when it failed. */
   const write = (projectId: string, rows: PromiseRow[]): Promise<boolean> => {
     const store = bookStore;
+    // The rows as this book's load knew them, taken now: a write queued as the book is left (its last
+    // seconds of credit) is not compared against the next book's empty map and dropped as "changed".
+    const known = knownRows;
     return enqueue(async () => {
       if (!store || !rows.length) return true;
       try {
@@ -144,7 +147,7 @@ export const usePromise = create<PromiseState>()((set, get) => {
           }
         });
         for (const row of rows) if (!theirs.has(row.id)) known.set(row.id, JSON.stringify(row));
-        if (theirs.size && get().projectId === projectId) adopt(theirs);
+        if (theirs.size && get().projectId === projectId && known === knownRows) adopt(theirs);
         if (get().failed && get().projectId === projectId) set({ failed: false });
         return true;
       } catch (e) {
@@ -160,8 +163,8 @@ export const usePromise = create<PromiseState>()((set, get) => {
     const current = currentPromise(get());
     let rows = get().rows;
     for (const [id, stored] of theirs) {
-      if (stored) known.set(id, JSON.stringify(stored));
-      else known.delete(id);
+      if (stored) knownRows.set(id, JSON.stringify(stored));
+      else knownRows.delete(id);
       rows = stored ? rows.map((r) => (r.id === id ? stored : r)) : rows.filter((r) => r.id !== id);
     }
     set({ rows: [...rows].sort(byDay), ...(current && theirs.has(current.id) ? { clock: STOPPED } : {}) });
@@ -199,7 +202,7 @@ export const usePromise = create<PromiseState>()((set, get) => {
     const s = settle(row, get().clock, now);
     if (s.row !== row) replace(s.row);
     set({ clock: s.clock });
-    if (known.get(s.row.id) === JSON.stringify(s.row)) return Promise.resolve(true);
+    if (knownRows.get(s.row.id) === JSON.stringify(s.row)) return Promise.resolve(true);
     return write(projectId, [s.row]);
   };
 
@@ -286,7 +289,7 @@ export const usePromise = create<PromiseState>()((set, get) => {
       // Writes are queued per database: one that never answered does not hold back another.
       if (store !== bookStore) queue = Promise.resolve();
       bookStore = store;
-      known = new Map();
+      knownRows = new Map();
       const token = ++loading;
       set({ ...initial(), projectId });
       const onInput = (e: { projectId: string; at: number }) => onEdit(e.projectId, e.at, 0);
@@ -303,7 +306,7 @@ export const usePromise = create<PromiseState>()((set, get) => {
         const db = store.wordict;
         const [rows, entry] = await Promise.all([db.promises.where('projectId').equals(projectId).toArray(), db.local.get(standingKey(projectId))]);
         if (token !== loading || get().projectId !== projectId) return;
-        for (const r of rows) known.set(r.id, JSON.stringify(r));
+        for (const r of rows) knownRows.set(r.id, JSON.stringify(r));
         set({ rows: rows.sort(byDay), standing: isStanding(entry?.value) ? entry.value : null, today: localDay(new Date()) });
       } catch (e) {
         console.error(e);
@@ -378,13 +381,14 @@ export const usePromise = create<PromiseState>()((set, get) => {
       const { projectId } = get();
       if (!projectId) return;
       set({ rows: get().rows.filter((r) => r.id !== id) });
-      known.delete(id);
+      knownRows.delete(id);
+      const store = bookStore;
       await enqueue(async () => {
         try {
-          await bookStore!.wordict.promises.delete(id);
+          await store!.wordict.promises.delete(id);
         } catch (e) {
           console.error(e);
-          set({ failed: true });
+          if (get().projectId === projectId) set({ failed: true });
         }
       });
     },
@@ -394,17 +398,18 @@ export const usePromise = create<PromiseState>()((set, get) => {
       if (!projectId) return;
       clearTimers();
       set({ rows: [], standing: null, clock: STOPPED });
-      known = new Map();
+      knownRows = new Map();
+      const store = bookStore;
       await enqueue(async () => {
         try {
-          const db = bookStore!.wordict;
+          const db = store!.wordict;
           await db.transaction('rw', [db.local, db.promises], async () => {
             await db.local.delete(standingKey(projectId));
             await db.promises.where('projectId').equals(projectId).delete();
           });
         } catch (e) {
           console.error(e);
-          set({ failed: true });
+          if (get().projectId === projectId) set({ failed: true });
         }
       });
     },
