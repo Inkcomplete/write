@@ -455,7 +455,12 @@ These need a real Google account and a second, fresh Google account (or a privat
 **On two devices, and when a book is deleted.**
 
 23. [ ] **The same list everywhere.** After the checks above, open **Sharing** on device B. **Should happen:** the same entries, with the same states, after a click into B's window. Nothing on the Sharing page contacted Google or Microsoft until you pressed a button (in the developer tools' Network tab, filter on `googleapis` and `graph.microsoft`: no request when the page opens).
-24. [ ] **Deleting a book with a working link.** On the home screen choose **Delete** on a book with an entry still "Link active". **Should happen:** the question adds "This book has 1 shared link that still works. Deleting the book does not remove it. …". Choose **Cancel**.
+24. [ ] **Deleting a book with a working link.** On the home screen choose **Delete** on a book with an entry still "Link active". **Should happen:** the question shows, from the moment it opens, "This book has 1 shared link that still works. Deleting the book does not remove it. …", and **Cancel** has the focus, so pressing Enter at once keeps the book. Choose **Cancel**.
+
+**OneDrive, two more (added by the final review).**
+
+25. [ ] **Update keeps the OneDrive link.** With a OneDrive entry that has a link (check 10), change a sentence of that chapter and choose **Update the shared copy**. **Should happen:** "Updated the shared copy of “…”. The link is the same."; the same link, opened again in the private window, shows the new sentence (M-15).
+26. [ ] **A OneDrive copy in a shared folder.** In OneDrive on the web, share the `Shared copies` folder (or the copy's own folder inside it) with your second account, then choose **Stop sharing** on that entry. **Should happen:** "Stopped sharing “…”. The link no longer works." and the link fails in the private window, but the second account can still open the copy through the folder: this is the known limit (F22). Stop sharing the folder in OneDrive (**Manage access**) afterwards.
 
 ## Appendix: details written from memory (developer detail)
 
