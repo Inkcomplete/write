@@ -1041,6 +1041,9 @@ button.topbar-status-action.warn:hover:not(:disabled) { background: var(--warn-b
 .storage-warn { color: var(--warn-fg); }
 .storage-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 4px; }
 .storage-actions button { white-space: normal; text-align: center; }
+/* "Signed out in this tab." on a sign-in card; while empty it takes no room (nor the card's gap). */
+.storage-said { color: var(--accent-strong); font-weight: 600; }
+.storage-said:empty { margin-top: -10px; }
 .storage-failure { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .storage-failure [role='alert'] { color: var(--danger-strong); background: var(--danger-bg); padding: 8px 10px; border-radius: var(--radius-sm); }
 .storage-more { font-size: var(--text-sm); }

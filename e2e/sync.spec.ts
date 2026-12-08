@@ -846,6 +846,64 @@ test('a kept OneDrive sign-in that Microsoft refuses after a reload is removed, 
   expect(await storedSignInFields(a.page)).toEqual(['clientId', 'refreshToken', 'v']);
 });
 
+// Owner, 9 December 2026: "Sign out in this tab" on the OneDrive card. It forgets the sign-in kept
+// for this tab (nothing is revoked at Microsoft), a reload does not bring it back, and nothing more
+// is asked of Microsoft until the writer signs in again.
+test('"Sign out in this tab" forgets the OneDrive sign-in for the tab; a reload stays signed out and Microsoft is asked nothing', async ({ microsoft }) => {
+  const a = await microsoft.device('A');
+  await newBook(a.page, 'Last Train');
+  await addScene(a.page, 'Platform', 'The doors closed.');
+  await linkToOneDrive(a.page);
+  await openStorage(a.page);
+  const card = a.page.getByRole('region', { name: 'OneDrive' });
+  await expect(card.getByText(SAVED_OD)).toBeVisible();
+  const signOut = card.getByRole('button', { name: 'Sign out in this tab' });
+  await expect(signOut).toBeVisible();
+  expect(await storedSignInFields(a.page)).toEqual(['clientId', 'refreshToken', 'v']);
+  // Let what the link started (the settings, the vault) finish: from here on, nothing may leave.
+  const microsoftRequests = () => a.requested.filter((u) => new URL(u).origin !== APP_ORIGIN).length;
+  let seen = -1;
+  await expect
+    .poll(() => {
+      const now = microsoftRequests();
+      const still = now === seen;
+      seen = now;
+      return still;
+    }, { intervals: [400] })
+    .toBe(true);
+  const windows = a.windowsOpened;
+
+  await signOut.focus();
+  await a.page.keyboard.press('Enter');
+  await expect(card.getByRole('status')).toHaveText('Signed out in this tab. Your work is saved on this device.');
+  await expect(signOut).toHaveCount(0);
+  await expect(card.getByRole('heading', { name: 'OneDrive' })).toBeFocused();
+  expect(await storedSignInFields(a.page)).toBeNull();
+  await expect(card.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+
+  await a.page.reload();
+  await expect(a.page.getByRole('heading', { level: 1, name: 'Where this book is kept' })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  await expect(signOut).toHaveCount(0);
+  expect(await storedSignInFields(a.page)).toBeNull();
+
+  await a.page.getByRole('link', { name: 'Back to the book' }).click();
+  await openScene(a.page, 'Platform');
+  await expect(a.page.getByLabel('Scene text')).toHaveText('The doors closed.');
+  await expect(status(a.page)).toHaveText('Sign in to keep saving');
+  await expect(a.page.getByText('Not signed in to OneDrive. Your work is saved on this device.')).toBeVisible();
+  await typeAtEnd(a.page, ' Too late.');
+  await a.page.clock.fastForward(5_000);
+  await expect(status(a.page)).toHaveText('Sign in to keep saving');
+  await expect(a.page.getByLabel('Scene text')).toHaveText('The doors closed. Too late.');
+
+  expect(microsoftRequests(), 'no request to Microsoft after signing out').toBe(seen);
+  expect(a.silentAttempts).toBe(0);
+  expect(a.windowsOpened).toBe(windows);
+  expect(a.popupsBlocked).toBe(0);
+  expect(oneDriveScenes(microsoft, 'Last Train').join('\n')).not.toContain('Too late.');
+});
+
 // Step 7, Task 2b (F31): the fakes carry a picture's bytes through the browser exactly as sent,
 // both ways, so a later picture test over Drive or OneDrive cannot be fooled by a text decode.
 // Every byte value, and sequences that are not valid UTF-8 (a lone continuation byte, an overlong

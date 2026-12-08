@@ -57,7 +57,11 @@ const RATE_LIMIT_REASONS = ['userRateLimitExceeded', 'rateLimitExceeded'];
 const RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 
 /** The part of GoogleAuth the provider uses (a GoogleAuth fits). */
-export type DriveAuth = Pick<GoogleAuth, 'getToken' | 'invalidate'> & { hasToken?(): boolean };
+export type DriveAuth = Pick<GoogleAuth, 'getToken' | 'invalidate'> & {
+  hasToken?(): boolean;
+  signOut?(): void;
+  subscribe?(listener: () => void): () => void;
+};
 
 /** Two Drive files share one path; `keptId` (the most recently modified) is the one used. */
 export interface DuplicateReport {
@@ -341,6 +345,16 @@ export class GDriveProvider implements StorageProvider {
   /** Whether a token is held, so a request now cannot open Google's sign-in window. */
   hasToken(): boolean {
     return this.auth.hasToken?.() ?? false;
+  }
+
+  /** "Sign out in this tab" (see StorageProvider.signOutHere). */
+  signOutHere(): void {
+    this.auth.signOut?.();
+    this.connected = false;
+  }
+
+  watchSignIn(listener: () => void): () => void {
+    return this.auth.subscribe?.(listener) ?? (() => undefined);
   }
 
   async listProjects(): Promise<ProjectRef[]> {

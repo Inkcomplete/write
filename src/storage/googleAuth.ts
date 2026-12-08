@@ -13,6 +13,11 @@ const REQUESTED_SCOPES = `${DRIVE_FILE_SCOPE} ${DRIVE_APPDATA_SCOPE}`;
 
 /** The one sessionStorage key that holds the Google Drive sign-in for this tab. */
 export const GOOGLE_SIGN_IN_STORAGE_KEY = 'inkcomplete.gdrive.signin';
+/**
+ * Set (to '1', never a token) while the writer has pressed "Sign out in this tab" and not signed in
+ * again since, so a reload in the tab does not ask Google quietly either.
+ */
+export const GOOGLE_SIGNED_OUT_STORAGE_KEY = 'inkcomplete.gdrive.signedout';
 const SIGN_IN_STORAGE_VERSION = 1;
 /** Longer than any access token; a value beyond it is not one. */
 const MAX_TOKEN_LENGTH = 16_384;
@@ -132,6 +137,9 @@ export class GoogleAuth {
   private waiter: (Waiter & { generation: number }) | null = null;
   private generation = 0;
   private needConsent = false;
+  /** "Sign out in this tab" was pressed: only the writer's click may ask Google for a token. */
+  private signedOut = false;
+  private readonly listeners = new Set<() => void>();
   private readonly storage: SignInStorage | null;
 
   constructor(
@@ -141,6 +149,7 @@ export class GoogleAuth {
     storage?: SignInStorage | null,
   ) {
     this.storage = storage === undefined ? tabStorage() : storage;
+    this.signedOut = this.readSignedOut();
     const stored = this.readStored();
     if (stored) {
       this.token = stored.accessToken;
@@ -191,6 +200,30 @@ export class GoogleAuth {
     return null;
   }
 
+  private readSignedOut(): boolean {
+    try {
+      return this.storage?.getItem(GOOGLE_SIGNED_OUT_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  private markSignedOut(value: boolean): void {
+    this.signedOut = value;
+    try {
+      if (value) this.storage?.setItem(GOOGLE_SIGNED_OUT_STORAGE_KEY, '1');
+      else this.storage?.removeItem(GOOGLE_SIGNED_OUT_STORAGE_KEY);
+    } catch {
+      // Storage is blocked: this page remembers it, a reload does not.
+    }
+  }
+
+  /** Calls `listener` whenever the sign-in held here starts or ends; returns the unsubscribe. */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  }
+
   /**
    * The only place the token changes: in memory and in the tab's storage together, so the two
    * cannot disagree. null ends the sign-in held here. A storage that throws (private mode, no
@@ -199,6 +232,7 @@ export class GoogleAuth {
   private setToken(held: { accessToken: string; expiry: number; granted: string } | null): void {
     this.token = held?.accessToken ?? null;
     this.expiry = held?.expiry ?? 0;
+    for (const listener of [...this.listeners]) listener();
     if (!this.storage) return;
     try {
       if (held === null) {
@@ -237,6 +271,9 @@ export class GoogleAuth {
     }
     // Ended (or about to): it is of no more use, in memory or in the tab's storage.
     if (this.token) this.setToken(null);
+    if (this.signedOut && !interactive) {
+      return Promise.reject(new GoogleAuthRequiredError('Signed out in this tab. Sign in to keep saving.', 'signed_out'));
+    }
     const current = this.inFlight;
     if (current && current.generation !== this.generation) {
       // Invalidated while in flight: that response will be discarded, so wait for it and ask again.
@@ -272,6 +309,17 @@ export class GoogleAuth {
   invalidate(): void {
     this.generation += 1;
     this.setToken(null);
+  }
+
+  /**
+   * "Sign out in this tab": forgets the token (as invalidate() does, so an answer already on its way
+   * is discarded) and asks Google for nothing until the writer clicks to sign in, on this page or
+   * after a reload in this tab. Nothing is revoked at Google and no request is made: other tabs
+   * and devices stay signed in.
+   */
+  signOut(): void {
+    this.markSignedOut(true);
+    this.invalidate();
   }
 
   /**
@@ -338,6 +386,7 @@ export class GoogleAuth {
       return;
     }
     this.needConsent = false;
+    if (this.signedOut) this.markSignedOut(false);
     // A new sign-in (perhaps another account) replaces whatever was held.
     this.setToken({
       accessToken: response.access_token,

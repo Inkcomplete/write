@@ -664,3 +664,111 @@ describe('the sign-in kept for the tab (sessionStorage)', () => {
     expect(said()).toEqual([]);
   });
 });
+
+// "Sign out in this tab" (owner, 9 December 2026): the writer forgets the OneDrive sign-in held by
+// this tab on purpose. Nothing is revoked at Microsoft and no request is made; every token here is
+// the fake's own.
+describe('signOut(): "Sign out in this tab"', () => {
+  /** Requests to Microsoft go through `gate`: open (the fake answers), held (wait), or refused. */
+  function gated() {
+    const graph = fakeGraph();
+    const state = { mode: 'open' as 'open' | 'refuse' | 'hold', held: [] as Array<() => void>, calls: 0 };
+    const fetchThrough: typeof fetch = async (input, init) => {
+      state.calls++;
+      if (state.mode === 'refuse') throw new Error('no request may be made after signing out');
+      if (state.mode === 'hold') await new Promise<void>((go) => state.held.push(go));
+      return graph.fetch(input, init);
+    };
+    return { graph: { ...graph, fetch: fetchThrough } as FakeGraph, state, raw: graph };
+  }
+
+  it('forgets the access token, the refresh token and the stored record, and asks Microsoft for nothing', async () => {
+    const { graph, state } = gated();
+    const s = await signedIn(setup(graph));
+    await s.auth.getToken(false);
+    expect(sessionStorage.getItem(SIGN_IN_STORAGE_KEY)).toContain('M.R3_fake-refresh-');
+    state.mode = 'refuse';
+    const calls = state.calls;
+
+    s.auth.signOut();
+
+    expect(s.auth.hasToken()).toBe(false);
+    expect(sessionStorage.getItem(SIGN_IN_STORAGE_KEY)).toBeNull();
+    const error = await s.auth.getToken(false).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AuthRequiredError);
+    expect(state.calls).toBe(calls); // no request: not to revoke, not to renew
+    expect(s.frames).toEqual([]); // no hidden attempt either
+    expect(s.windows).toHaveLength(1);
+  });
+
+  it('a renewal already on its way when the writer signs out cannot bring the sign-in back', async () => {
+    const { graph, state } = gated();
+    await signedIn(setup(graph));
+    const reloaded = setup(graph); // the refresh token only, as after a reload
+    state.mode = 'hold';
+    const renewing = reloaded.auth.getToken(false);
+    await vi.waitFor(() => expect(state.held).toHaveLength(1));
+
+    reloaded.auth.signOut();
+    state.mode = 'open';
+    state.held.forEach((go) => go());
+
+    await expect(renewing).rejects.toBeInstanceOf(AuthRequiredError);
+    expect(reloaded.auth.hasToken()).toBe(false);
+    expect(sessionStorage.getItem(SIGN_IN_STORAGE_KEY)).toBeNull();
+    await expect(reloaded.auth.getToken(false)).rejects.toBeInstanceOf(AuthRequiredError);
+    expect(reloaded.frames).toEqual([]);
+  });
+
+  it('a sign-in window still open when the writer signs out cannot bring it back either', async () => {
+    const s = setup();
+    await s.auth.preload();
+    const signingIn = s.auth.getToken(true);
+    s.auth.signOut();
+    await s.finishSignIn();
+    await expect(signingIn).rejects.toBeInstanceOf(AuthRequiredError);
+    expect(s.auth.hasToken()).toBe(false);
+    expect(sessionStorage.getItem(SIGN_IN_STORAGE_KEY)).toBeNull();
+  });
+
+  it('a reload stays signed out with no hidden attempt; the next click signs in as usual', async () => {
+    const { graph, state } = gated();
+    const s = await signedIn(setup(graph));
+    s.auth.signOut();
+    state.mode = 'refuse';
+
+    const reloaded = setup(graph);
+    expect(reloaded.auth.hasToken()).toBe(false);
+    await expect(reloaded.auth.getToken(false)).rejects.toBeInstanceOf(AuthRequiredError);
+    expect(reloaded.frames).toEqual([]);
+    expect(reloaded.windows).toEqual([]);
+    expect(Object.keys(sessionStorage).join(' ')).not.toMatch(/M\.R3_|EwB-/);
+
+    state.mode = 'open';
+    const token = reloaded.auth.getToken(true);
+    expect(reloaded.windows).toHaveLength(1); // opened inside the click
+    await reloaded.finishSignIn();
+    await expect(token).resolves.toMatch(/^EwB-fake-access-/);
+    expect(sessionStorage.getItem(SIGN_IN_STORAGE_KEY)).toContain('M.R3_fake-refresh-');
+    // Signed in again: a later reload renews quietly once more, and does not count as signed out.
+    expect(setup(graph).auth.hasToken()).toBe(true);
+  });
+
+  it('tells who listens when the sign-in held here starts and ends', async () => {
+    const s = setup();
+    const heard = vi.fn();
+    const stop = s.auth.subscribe(heard);
+    await s.auth.preload();
+    const token = s.auth.getToken(true);
+    await s.finishSignIn();
+    await token;
+    expect(heard).toHaveBeenCalled();
+    heard.mockClear();
+    s.auth.signOut();
+    expect(heard).toHaveBeenCalled();
+    stop();
+    heard.mockClear();
+    s.auth.forget();
+    expect(heard).not.toHaveBeenCalled();
+  });
+});

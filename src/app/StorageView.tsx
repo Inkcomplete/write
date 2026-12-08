@@ -1,5 +1,5 @@
 // Where a book is kept: link it to a storage, stop syncing it, or open a book from a storage.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import BrandMark from './BrandMark';
 import ConfirmDialog from './ConfirmDialog';
 import { flushPendingSave } from './autosave';
@@ -195,7 +195,9 @@ function Ownership() {
 function OptionHead({ option, inUse }: { option: { id: string; name: string }; inUse: boolean }) {
   return (
     <div className="storage-card-head">
-      <h2 id={`storage-${option.id}`}>{option.name}</h2>
+      <h2 id={`storage-${option.id}`} tabIndex={-1}>
+        {option.name}
+      </h2>
       {inUse && <span className="storage-badge">In use</span>}
     </div>
   );
@@ -231,6 +233,67 @@ function SignInNote({ text }: { text: string | undefined }) {
         <path d="M10 6.2v.1" />
       </svg>
       <span>{text}</span>
+    </p>
+  );
+}
+
+/** Said on the Google Drive or OneDrive card after "Sign out in this tab". */
+export const SIGNED_OUT_HERE_TEXT = 'Signed out in this tab. Your work is saved on this device.';
+
+/** The storages whose card offers "Sign out in this tab": those the writer signs in to. */
+const signsIn = (id: ProviderId): id is 'gdrive' | 'onedrive' => id === 'gdrive' || id === 'onedrive';
+
+/**
+ * "Sign out in this tab" for the screen's cards: whether this tab holds a sign-in for a storage
+ * (followed as it starts and ends, so the button comes and goes without a reload), what to say
+ * after signing out, and the signing out itself. Nothing is revoked and no request is made.
+ */
+function useSignOutHere(onSignedOut?: (id: ProviderId) => void) {
+  const [, recheck] = useReducer((n: number) => n + 1, 0);
+  const [said, setSaid] = useState<Partial<Record<ProviderId, string>>>({});
+  const gdrive = getProvider('gdrive');
+  const onedrive = getProvider('onedrive');
+  useEffect(() => {
+    const stops = [gdrive.watchSignIn?.(recheck), onedrive.watchSignIn?.(recheck)];
+    // A sign-in also ends with time (Google's hour) without any event: look again now and then.
+    const timer = setInterval(recheck, 30_000);
+    return () => {
+      for (const stop of stops) stop?.();
+      clearInterval(timer);
+    };
+  }, [gdrive, onedrive]);
+  const signedIn = (id: ProviderId) => signsIn(id) && (getProvider(id).hasToken?.() ?? false);
+  return {
+    signedIn,
+    /** What the card's live region says: nothing again once signed in again. */
+    said: (id: ProviderId) => (signedIn(id) ? '' : (said[id] ?? '')),
+    /** The button goes: keyboard focus moves to the card's heading. */
+    signOut(id: ProviderId, button: HTMLElement) {
+      const heading = button.closest('section')?.querySelector<HTMLElement>('h2');
+      getProvider(id).signOutHere?.();
+      setSaid((now) => ({ ...now, [id]: SIGNED_OUT_HERE_TEXT }));
+      heading?.focus();
+      recheck();
+      onSignedOut?.(id);
+    },
+  };
+}
+
+function SignOutButton({ id, here }: { id: ProviderId; here: ReturnType<typeof useSignOutHere> }) {
+  if (!here.signedIn(id)) return null;
+  return (
+    <button type="button" onClick={(e) => here.signOut(id, e.currentTarget)}>
+      Sign out in this tab
+    </button>
+  );
+}
+
+/** The card's polite live region for "Sign out in this tab", there before anything is said in it. */
+function SignedOutSaid({ id, here }: { id: ProviderId; here: ReturnType<typeof useSignOutHere> }) {
+  if (!signsIn(id)) return null;
+  return (
+    <p className="storage-said" role="status">
+      {here.said(id)}
     </p>
   );
 }
@@ -297,6 +360,10 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
   const s3 = useS3Access(heading);
   /** `Connected to <bucket>.` after the S3 form, said before the link's own words. */
   const [connected, setConnected] = useState<string | null>(null);
+  // A pass now finds no sign-in and asks for none: the top bar says the work waits on this device.
+  const here = useSignOutHere((id) => {
+    if (binding?.provider === id) syncNow();
+  });
 
   const reload = useCallback(async () => {
     const b = await getStore().getBinding(projectId);
@@ -560,6 +627,7 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
                         <button ref={stopButton} type="button" onClick={() => void askToStop()}>
                           Stop syncing
                         </button>
+                        <SignOutButton id={option.id} here={here} />
                       </div>
                     </>
                   ) : (
@@ -589,9 +657,11 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
                         >
                           {words.use}
                         </button>
+                        <SignOutButton id={option.id} here={here} />
                       </div>
                     </>
                   )}
+                  <SignedOutSaid id={option.id} here={here} />
                   {failure?.provider === option.id && (
                     <FailureNote
                       failure={failure}
@@ -695,6 +765,7 @@ export function OpenFromStorage() {
   const keys = useStorageKeys();
   const s3 = useS3Access(heading);
   const [connected, setConnected] = useState<string | null>(null);
+  const here = useSignOutHere();
 
   const browse = (option: StorageOption, another = false) => {
     const id = option.id;
@@ -788,7 +859,9 @@ export function OpenFromStorage() {
                   >
                     {WORDS[option.id].browse}
                   </button>
+                  <SignOutButton id={option.id} here={here} />
                 </div>
+                <SignedOutSaid id={option.id} here={here} />
                 {failure?.provider === option.id && (
                   <FailureNote
                     failure={failure}
