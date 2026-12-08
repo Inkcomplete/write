@@ -14,12 +14,19 @@
 // `Send it by email` offers a mail link with the title only (F30); the record (where: email) is
 // written when the file was downloaded: it says a copy was handed over, not that it was sent.
 //
-// Link choices (Google Docs; OneDrive comes in T6) are the targets of shareTargets.ts; the dialog
+// Link choices (Google Docs, OneDrive) are the targets of shareTargets.ts; the dialog
 // shows such a choice, its access and the link warning before `Share` (F24). Choosing one loads
 // its sign-in script and nothing more (F16). `Share` then, inside that click, asks the target to
 // sign in (the only moment a sign-in window may open), makes the Word copy, and hands it to the
 // target, which uploads it and makes the link. The done screen shows the link, who can open it and
 // where the copy is kept.
+//
+// OneDrive (preflight F1): the app asks Microsoft for the link once, with the access it has (its
+// own folder), and never for more. When Microsoft will not make it, the copy is in the writer's
+// OneDrive with no link, and the screen `The copy is in your OneDrive` hands over: the writer can
+// open the copy there and share it themselves. That screen never says "shared", shows no link of
+// the app's, and says that the app cannot see or remove a link made in OneDrive. The record is of
+// a copy that is not shared.
 //
 // A link is public, so it is never lost track of (T5 review I1): the record is written when the
 // copy is up and before the link is asked for, as a copy that is shared (so that, should the tab
@@ -111,6 +118,13 @@ export const SHARE_TEXT = {
   failedLink: 'Something went wrong. Try again.',
   /** The link request was sent and its answer never came: the copy may be open to anyone with the link. */
   unsureHeading: 'The link may have been made',
+  /** Preflight F1.3: Microsoft would not make the link, and the app asks for no more access. */
+  handoverHeading: 'The copy is in your OneDrive',
+  handoverText:
+    'Microsoft does not let Inkcomplete make a sharing link with the access it has, and Inkcomplete will not ask for access to all your files. Open the copy in OneDrive and choose Share there.',
+  /** What the app cannot do for a link the writer makes themselves (the list's sentence is F1.3's `If you made a link in OneDrive, remove it there.`). */
+  handoverOwnLink: 'Inkcomplete cannot see or remove a link you make in OneDrive. If you make one, remove it there.',
+  openInOneDrive: 'Open in OneDrive',
 } as const;
 
 /** The words of each link target's own screens. */
@@ -132,6 +146,9 @@ export const LINK_TEXT: Record<LinkWhere, { uploading: string; doneHeading: stri
       'The copy is in your OneDrive, but the connection was lost before Microsoft said whether the link was made. Treat the link as working: anyone who has it may be able to open this copy.',
   },
 };
+
+/** Where `Open in OneDrive` leads when the copy's own address cannot be used. */
+const ONEDRIVE_HOME = 'https://onedrive.live.com/';
 
 type How = 'email' | LinkWhere;
 
@@ -160,8 +177,14 @@ type Stage =
   | { kind: 'ready'; made: Made; sending: boolean }
   | { kind: 'done'; made: Made; listed: boolean }
   | { kind: 'fallback'; made: Made; listed: boolean | null }
-  /** A copy behind a link. `unsure`: the link may have been made (the answer was lost). `link` is null when it cannot be shown. */
-  | { kind: 'linked'; made: Made; where: LinkWhere; access: LinkAccess; link: string | null; unsure: boolean; listed: boolean };
+  /**
+   * A copy behind a link. `unsure`: the link may have been made (the answer was lost), or was made
+   * and cannot be shown; `why` is then the sentence to say instead of the target's usual one.
+   * `link` is null when it cannot be shown.
+   */
+  | { kind: 'linked'; made: Made; where: LinkWhere; access: LinkAccess; link: string | null; unsure: boolean; why: string | null; listed: boolean }
+  /** F1.3: the copy is in the writer's OneDrive and has no link of the app's. `openUrl` is https on a OneDrive host. */
+  | { kind: 'handover'; made: Made; openUrl: string; listed: boolean };
 
 /** What the status line says while `Share` works. */
 type Progress = 'making' | 'upload' | 'link';
@@ -325,14 +348,19 @@ export default function ShareDialog({
       const fresh = newRecord(made, where, at, { id, access, remoteId: copy.remoteId, permissionId: copy.permissionId, link: linkOf(where, copy.link) });
       return from ? { ...fresh, sharedAt: from.sharedAt } : fresh;
     };
-    /** No link was made: the copy is private, and stays listed so that it can be deleted. */
-    const asNotShared = (from: ShareRecord | null) => {
-      if (!from) throw new Error('No record to stamp');
-      const at = timeAfter(from, new Date());
-      return { ...from, stoppedAt: at, updatedAt: at };
+    /**
+     * No link was made: the copy is private, and stays listed so that it can be deleted. `handedOver`
+     * (F1.3): nor will the app make one, so the record says no access either; a link the writer makes
+     * in OneDrive is theirs, and the record knows nothing of it.
+     */
+    const asNotShared = (remoteId: string | null, handedOver: boolean) => (from: ShareRecord | null) => {
+      const base = from ?? (remoteId !== null ? asShared({ remoteId, permissionId: null, link: null })(null) : null);
+      if (!base) throw new Error('No record to stamp');
+      const at = timeAfter(base, new Date());
+      return { ...base, stoppedAt: at, updatedAt: at, ...(handedOver ? { access: null, accessChangedAt: at } : {}) };
     };
-    const showLinked = (link: string | null, unsure: boolean, listed: boolean) => {
-      if (open.current) setStage({ kind: 'linked', made, where, access, link, unsure, listed });
+    const showLinked = (link: string | null, unsure: boolean, listed: boolean, why: string | null = null) => {
+      if (open.current) setStage({ kind: 'linked', made, where, access, link, unsure, why, listed });
     };
     try {
       const copy = await target.create(
@@ -354,8 +382,14 @@ export default function ShareDialog({
           if (open.current) setProgress(step);
         },
       );
-      const link = linkOf(where, copy.link);
       const before = held.record;
+      if (copy.link === null) {
+        // F1.3: no link was made. Never the "shared" screen: the copy is the writer's to share in OneDrive.
+        const saved = await saveRecord(projectId, id, before, asNotShared(copy.remoteId, true), false);
+        if (open.current) setStage({ kind: 'handover', made, openUrl: linkOf('onedrive', copy.openUrl) ?? ONEDRIVE_HOME, listed: saved !== null || before !== null });
+        return;
+      }
+      const link = linkOf(where, copy.link);
       const saved = await saveRecord(projectId, id, before, asShared(copy), true);
       // Not saved, but the first record already says it truly (shared, this link): nothing is missing from the list.
       showLinked(link, false, saved !== null || (before !== null && link !== null && before.link === link));
@@ -366,11 +400,12 @@ export default function ShareDialog({
       // was recorded): the copy may be open to anyone who has the link. It is, or stays, listed as shared, so that it can be stopped.
       if (left?.linkState === 'unknown' || (before !== null && left === undefined)) {
         const record = before ?? (left ? await saveRecord(projectId, id, null, asShared({ remoteId: left.remoteId, permissionId: null, link: left.link }), true) : null);
-        showLinked(record?.link ?? linkOf(where, left?.link ?? null), true, record !== null);
+        // Lost on the way: the target's usual sentence. Anything else the target says itself (a link made that cannot be shown).
+        showLinked(record?.link ?? linkOf(where, left?.link ?? null), true, record !== null, err instanceof ShareError && err.code !== 'offline' ? err.message : null);
         return;
       }
       // The service said no: there is no link, and the record says so.
-      if (before !== null) await saveRecord(projectId, id, before, asNotShared, false);
+      if (before !== null) await saveRecord(projectId, id, before, asNotShared(null, false), false);
       if (!open.current) return;
       if (!(err instanceof ShareError)) {
         // Only what kind of error: its text is not logged.
@@ -484,6 +519,35 @@ export default function ShareDialog({
     );
   }
 
+  if (stage.kind === 'handover') {
+    const { made } = stage;
+    return (
+      <Modal labelledBy={titleId} onClose={close} className="dialog export-dialog share-dialog">
+        <h2 id={titleId}>{SHARE_TEXT.handoverHeading}</h2>
+        <p>{SHARE_TEXT.handoverText}</p>
+        <p>{SHARE_TEXT.handoverOwnLink}</p>
+        {made.options.notes && <p>{SHARE_TEXT.withNotes}</p>}
+        <p className="field-help">{SHARE_TEXT.snapshotLink}</p>
+        <p className="field-help">{LINK_TEXT.onedrive.kept}</p>
+        {made.file.leftOut && <p className="field-help">{made.file.leftOut}</p>}
+        {!stage.listed && (
+          <p role="alert" className="error">
+            {SHARE_TEXT.notListed}
+          </p>
+        )}
+        {/* Focus starts on the link (ExternalLink takes no ref: it is found in its row). */}
+        <div className="dialog-actions" ref={(el) => void (firstAction.current = el?.querySelector('a') ?? null)}>
+          <ExternalLink href={stage.openUrl} className="button-link btn-primary">
+            {SHARE_TEXT.openInOneDrive}
+          </ExternalLink>
+          <button type="button" onClick={close}>
+            {SHARE_TEXT.done}
+          </button>
+        </div>
+      </Modal>
+    );
+  }
+
   if (stage.kind === 'linked') {
     const { made, link } = stage;
     const text = LINK_TEXT[stage.where];
@@ -492,7 +556,7 @@ export default function ShareDialog({
         <h2 id={titleId}>{stage.unsure ? SHARE_TEXT.unsureHeading : text.doneHeading}</h2>
         {stage.unsure && (
           <p role="alert" className="share-warning">
-            {text.unsure}
+            {stage.why ?? text.unsure}
           </p>
         )}
         {link !== null && (

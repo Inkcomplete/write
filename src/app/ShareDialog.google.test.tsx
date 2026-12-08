@@ -74,8 +74,9 @@ describe('a share sign-in in a book kept on this device only (F17)', () => {
     const view = render(<ShareDialog projectId={pid} onClose={onClose} />);
     const dialog = await screen.findByRole('dialog');
 
-    // The one target of this build is Google Docs, set up here by the fake client id.
-    expect(LINK_TARGETS.map((t) => t.where)).toEqual(['gdocs']);
+    // The targets of this build; Google Docs is set up here by the fake client id, OneDrive is not (no client id in a test).
+    expect(LINK_TARGETS.map((t) => t.where)).toEqual(['gdocs', 'onedrive']);
+    expect(within(dialog).getByRole('radio', { name: 'As a OneDrive link' })).toBeDisabled();
     const google = within(dialog).getByRole('radio', { name: 'As a Google Docs link' });
     expect(google).toBeEnabled();
     expect(loadScript).not.toHaveBeenCalled();

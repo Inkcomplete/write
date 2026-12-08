@@ -4,10 +4,14 @@
 //
 // Google Docs uses the one Google sign-in of this tab, the same as a book kept in Google Drive
 // (F17, F36): nothing is asked of Google until the writer chooses the Google radio (the sign-in
-// script) and presses Share. Making this list makes no request and no sign-in object.
+// script) and presses Share. OneDrive uses the one Microsoft sign-in of this tab, with the
+// permission it has for the app's own folder and no other (preflight F1): choosing its radio makes
+// the values a sign-in needs and asks Microsoft nothing. Making this list makes no request and no
+// sign-in object.
 import { googleShareTarget } from '../share/googleShare';
 import type { LinkTarget } from '../share/targets';
-import { explainError, getGoogleAuth } from '../storage/providers';
+import { onedriveShareTarget } from '../share/onedriveShare';
+import { explainError, getGoogleAuth, getMicrosoftAuth } from '../storage/providers';
 
 export const LINK_TARGETS: readonly LinkTarget[] = [
   googleShareTarget(
@@ -18,5 +22,14 @@ export const LINK_TARGETS: readonly LinkTarget[] = [
       preload: () => getGoogleAuth().preload(),
     },
     { explainSignIn: (error) => explainError(error, 'gdrive') },
+  ),
+  onedriveShareTarget(
+    {
+      getToken: (interactive) => getMicrosoftAuth().getToken(interactive),
+      invalidate: () => getMicrosoftAuth().invalidate(),
+      isConfigured: () => getMicrosoftAuth().isConfigured(),
+      preload: () => getMicrosoftAuth().preload(),
+    },
+    { explainSignIn: (error) => explainError(error, 'onedrive') },
   ),
 ];

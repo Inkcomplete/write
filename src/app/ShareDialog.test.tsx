@@ -12,6 +12,9 @@ import { requestSync } from '../sync/syncScheduler';
 import ShareDialog, { SHARE_TEXT } from './ShareDialog';
 import { ShareNotSavedError } from '../store/projectStore';
 import { hasActiveLink } from '../share/shareRecord';
+import { isHandedOver, onedriveShareTarget } from '../share/onedriveShare';
+import { fakeGraph, type FakeGraph } from '../storage/testing/fakeGraph';
+import { LINK_TARGETS } from './shareTargets';
 import type { LinkTarget } from '../share/targets';
 import { googleShareTarget } from '../share/googleShare';
 import { fakeDrive, type FakeDrive } from '../storage/testing/fakeDrive';
@@ -167,8 +170,11 @@ describe('the choose screen', () => {
     expect(what).toHaveValue(ch);
     expect(what).toHaveFocus();
     const how = within(dialog).getByRole('radiogroup', { name: 'How to share' });
-    // This copy of the app has no Google client id in a test: the link choice is there, switched off, and says why.
-    expect(within(how).getAllByRole('radio').map((r) => r.closest('label')!.textContent)).toEqual(['By email', 'As a Google Docs link']);
+    // This copy of the app has no Google or Microsoft client id in a test: the link choices are there, switched off, and say why.
+    expect(within(how).getAllByRole('radio').map((r) => r.closest('label')!.textContent)).toEqual(['By email', 'As a Google Docs link', 'As a OneDrive link']);
+    const onedrive = within(how).getByRole('radio', { name: 'As a OneDrive link' });
+    expect(onedrive).toBeDisabled();
+    expect(onedrive).toHaveAccessibleDescription('OneDrive links are not set up on this copy of Inkcomplete.');
     const google = within(how).getByRole('radio', { name: 'As a Google Docs link' });
     expect(google).toBeDisabled();
     expect(google).toHaveAccessibleDescription('Google Docs links are not set up on this copy of Inkcomplete.');
@@ -271,7 +277,7 @@ describe('By email, where the browser cannot share a Word file (the fallback, D1
       'href',
       'mailto:?subject=The%20Salt%20Road%20-%20The%20Crossing&body=I%20am%20sending%20you%20%E2%80%9CThe%20Salt%20Road%20-%20The%20Crossing%E2%80%9D%20as%20a%20Word%20document.%20It%20is%20attached%20to%20this%20email.',
     );
-    expect(write).toHaveFocus();
+    await waitFor(() => expect(write).toHaveFocus());
     expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(['Download again', 'Done']);
 
     const [record] = await shares();
@@ -946,6 +952,270 @@ describe('As a Google Docs link (T5; plan Task 10, preflight F16, F18, F20, F24)
     await within(dialog).findByRole('heading', { name: 'Shared as a Google Doc' });
     expect(document.body.innerHTML).not.toContain('fake-token');
     expect(JSON.stringify(await shares())).not.toContain('fake-token');
+  });
+});
+
+describe('As a OneDrive link, inside the permission the app has (T6; preflight F1, F21)', () => {
+  const KEPT = 'It is kept in your OneDrive, in Inkcomplete’s own folder in Apps, in Shared copies.';
+  const HANDOVER =
+    'Microsoft does not let Inkcomplete make a sharing link with the access it has, and Inkcomplete will not ask for access to all your files. Open the copy in OneDrive and choose Share there.';
+  const OWN_LINK = 'Inkcomplete cannot see or remove a link you make in OneDrive. If you make one, remove it there.';
+
+  /** The real OneDrive target over the strict fake Graph; `hold` keeps a request waiting until released. */
+  function onedrive(options: { mayLink?: boolean; answer?: (url: string, method: string, real: () => Promise<Response>) => Promise<Response> | null } = {}) {
+    const graph = fakeGraph();
+    graph.appFolderMayCreateLinks = options.mayLink === true;
+    const auth = graph.auth();
+    const preload = vi.fn();
+    const holds: Array<{ match: (url: string, method: string) => boolean; wait: Promise<void> }> = [];
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      for (const h of holds) if (h.match(url, method)) await h.wait;
+      return options.answer?.(url, method, () => graph.fetch(input, init)) ?? graph.fetch(input, init);
+    }) as typeof fetch;
+    const target = onedriveShareTarget(
+      { getToken: auth.getToken, invalidate: auth.invalidate, isConfigured: () => true, preload },
+      { fetchImpl, sleep: async () => {}, explainSignIn: (e) => explainError(e, 'onedrive') },
+    );
+    const hold = (match: (url: string, method: string) => boolean) => {
+      let release!: () => void;
+      holds.push({ match, wait: new Promise<void>((r) => (release = r)) });
+      return release;
+    };
+    return { graph, auth, preload, target, hold };
+  }
+  const copiesIn = (graph: FakeGraph) => {
+    const folder = graph.children(graph.approotId()).find((i) => i.name === 'Shared copies');
+    return folder ? graph.children(folder.id) : [];
+  };
+  async function openWithOneDrive(o: ReturnType<typeof onedrive>, props: Partial<Parameters<typeof ShareDialog>[0]> = {}) {
+    const opened = await openAlone({ targets: [o.target], ...props });
+    await opened.user.click(within(opened.dialog).getByRole('radio', { name: 'As a OneDrive link' }));
+    return opened;
+  }
+  const share = (user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) => user.click(within(dialog).getByRole('button', { name: 'Share' }));
+
+  it('is one of the app’s own link choices, after Google Docs', () => {
+    expect(LINK_TARGETS.map((t) => t.where)).toEqual(['gdocs', 'onedrive']);
+    expect(LINK_TARGETS[1]!.setAccess).toBeUndefined();
+  });
+
+  it('choosing the radio gets the sign-in ready and asks nothing; it says who can open a link, and the warning, before Share', async () => {
+    await salt();
+    const o = onedrive();
+    const { dialog } = await openWithOneDrive(o);
+    expect(o.preload).toHaveBeenCalledTimes(1);
+    expect(o.auth.interactiveCalls).toBe(0);
+    expect(o.graph.requests).toEqual([]);
+    expect(dialog).toHaveTextContent('Anyone with the link can view.');
+    expect(dialog).toHaveTextContent(LINK_WARNING);
+    expect(within(dialog).queryByRole('radio', { name: 'Comment' })).toBeNull();
+    expect(await shares()).toEqual([]);
+  });
+
+  it('Microsoft will not make the link: the copy is in OneDrive, the screen hands over and says what the app cannot do; it is never called shared', async () => {
+    const { ch } = await salt();
+    const o = onedrive();
+    const releaseUpload = o.hold((url, method) => method === 'PUT' && url.includes('/content'));
+    const releaseLink = o.hold((url) => url.includes('/createLink'));
+    const { user, dialog, onClose } = await openWithOneDrive(o, { chapterId: ch });
+    const signIn = vi.spyOn(o.target, 'signIn');
+    await share(user, dialog);
+    expect(signIn).toHaveBeenCalledTimes(1);
+    expect(o.auth.interactiveCalls).toBe(1);
+    expect(await within(dialog).findByText('Uploading to your OneDrive…')).toHaveAttribute('role', 'status');
+    releaseUpload();
+    expect(await within(dialog).findByText('Making the link…')).toHaveAttribute('role', 'status');
+    releaseLink();
+
+    await within(dialog).findByRole('heading', { name: 'The copy is in your OneDrive' });
+    const [copy] = copiesIn(o.graph);
+    expect(copy!.name).toBe('The Salt Road - The Crossing.docx');
+    expect(strFromU8(unzipSync(o.graph.bytesOf(copy!.id))['word/document.xml']!)).toContain('dropped');
+    expect(o.graph.linksOf(copy!.id)).toEqual([]);
+    expect(dialog).toHaveTextContent(HANDOVER);
+    expect(dialog).toHaveTextContent(OWN_LINK);
+    expect(dialog).toHaveTextContent(SNAPSHOT_LINK);
+    expect(dialog).toHaveTextContent(KEPT);
+    // Not one word that says it is shared, and no link of the app's to copy.
+    expect(dialog).not.toHaveTextContent('Shared as a OneDrive link');
+    expect(dialog).not.toHaveTextContent('Anyone who has this link');
+    expect(within(dialog).queryByRole('textbox', { name: 'Link' })).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: 'Copy link' })).toBeNull();
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+    const open = within(dialog).getByRole('link', { name: /^Open in OneDrive ?\(opens in a new tab\)$/ });
+    expect(open).toHaveAttribute('href', `https://onedrive.live.com/?id=${copy!.id}`);
+    expect(open).toHaveAttribute('target', '_blank');
+    expect(open).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(['Done']);
+    await waitFor(() => expect(open).toHaveFocus());
+
+    // Asked once, with the sign-in the app has; nothing wider was asked for.
+    expect(o.graph.requests.filter((r) => r.url.includes('/createLink'))).toHaveLength(1);
+    expect(o.graph.tokenRequests).toEqual([]);
+    expect(o.auth.interactiveCalls).toBe(1);
+
+    // The record: the copy, with no link, no access and not shared; the list can tell it is a handed-over copy.
+    const [record] = await shares();
+    expect(record).toMatchObject({
+      what: { kind: 'chapter', chapterId: ch },
+      where: 'onedrive',
+      access: null,
+      link: null,
+      remoteId: copy!.id,
+      permissionId: null,
+      fileName: 'The Salt Road - The Crossing.docx',
+      copyDeletedAt: null,
+      removedAt: null,
+    });
+    expect(hasActiveLink(record!)).toBe(false);
+    expect(isHandedOver(record!)).toBe(true);
+    expect(document.body.innerHTML).not.toContain('EwB-fake');
+    expect(JSON.stringify(record)).not.toContain('EwB-fake');
+    await user.click(within(dialog).getByRole('button', { name: 'Done' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('with open notes: the hand-over screen says so', async () => {
+    await salt();
+    const o = onedrive();
+    const { user, dialog } = await openWithOneDrive(o);
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Include open notes' }));
+    await share(user, dialog);
+    await within(dialog).findByRole('heading', { name: 'The copy is in your OneDrive' });
+    expect(dialog).toHaveTextContent('Includes your open notes');
+  });
+
+  it('Microsoft makes the link: the link with Copy link and Open, who can open it and where the copy is kept', async () => {
+    await salt();
+    const o = onedrive({ mayLink: true });
+    const { user, dialog } = await openWithOneDrive(o);
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    await share(user, dialog);
+    await within(dialog).findByRole('heading', { name: 'Shared as a OneDrive link' });
+    const [copy] = copiesIn(o.graph);
+    const [link] = o.graph.linksOf(copy!.id);
+    expect(new URL(link!).hostname).toBe('1drv.ms');
+    expect(within(dialog).getByRole('textbox', { name: 'Link' })).toHaveValue(link);
+    const open = within(dialog).getByRole('link', { name: /^Open ?\(opens in a new tab\)$/ });
+    expect(open).toHaveAttribute('href', link);
+    expect(open).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(dialog).toHaveTextContent('Anyone who has this link can view this copy.');
+    expect(dialog).not.toHaveTextContent('comment');
+    expect(dialog).toHaveTextContent(SNAPSHOT_LINK);
+    expect(dialog).toHaveTextContent(KEPT);
+    expect(dialog).not.toHaveTextContent('The copy is in your OneDrive');
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'Copy link' }));
+    expect(writeText).toHaveBeenCalledWith(link);
+    const [record] = await shares();
+    expect(record).toMatchObject({ where: 'onedrive', access: 'view', link, remoteId: copy!.id, stoppedAt: null });
+    expect(record!.permissionId).toMatch(/^PERM/);
+    expect(hasActiveLink(record!)).toBe(true);
+    expect(isHandedOver(record!)).toBe(false);
+  });
+
+  it('the copy is recorded before the link is asked for: a tab that dies in that moment leaves it listed, as shared, so that it can be stopped', async () => {
+    await salt();
+    const o = onedrive({ mayLink: true });
+    const release = o.hold((url) => url.includes('/createLink'));
+    const { user, dialog } = await openWithOneDrive(o);
+    await share(user, dialog);
+    await within(dialog).findByText('Making the link…');
+    const [copy] = copiesIn(o.graph);
+    const [early] = await shares();
+    expect(early).toMatchObject({ where: 'onedrive', remoteId: copy!.id, link: null, permissionId: null, stoppedAt: null });
+    expect(hasActiveLink(early!)).toBe(true);
+    cleanup();
+    release();
+    await waitFor(() => expect(o.graph.linksOf(copy!.id)).toHaveLength(1));
+    await o.target.stop(early!);
+    expect(o.graph.linksOf(copy!.id)).toEqual([]);
+  });
+
+  it('an organisation forbids such links: said in the plan’s sentence, once; the copy is listed as not shared', async () => {
+    await salt();
+    const o = onedrive({ mayLink: true });
+    o.graph.blockAnonymousLinks = true;
+    const { user, dialog } = await openWithOneDrive(o);
+    await share(user, dialog);
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'Microsoft did not allow a link that anyone can open. If this is a work or school account, your organisation may have turned such links off. The copy is in your OneDrive, not shared.',
+    );
+    const [record] = await shares();
+    expect(record!.remoteId).toBe(copiesIn(o.graph)[0]!.id);
+    expect(hasActiveLink(record!)).toBe(false);
+  });
+
+  it('offline before the upload: the sentence, nothing in OneDrive, nothing recorded', async () => {
+    await salt();
+    const o = onedrive();
+    o.graph.failNetwork(1);
+    const { user, dialog } = await openWithOneDrive(o);
+    await share(user, dialog);
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('You seem to be offline. Try again when you are back online.');
+    expect(o.graph.items.size).toBe(0);
+    expect(await shares()).toEqual([]);
+  });
+
+  it('the answer about the link is lost for good: the screen says the link may work; with no link to show, the copy is listed as shared', async () => {
+    await salt();
+    let dead = false;
+    const o = onedrive({
+      mayLink: true,
+      answer: (url, _method, real) => {
+        if (dead) return Promise.reject(new TypeError('Failed to fetch'));
+        if (!url.includes('/createLink')) return null;
+        dead = true;
+        return real().then(() => Promise.reject(new TypeError('Failed to fetch')));
+      },
+    });
+    const { user, dialog } = await openWithOneDrive(o);
+    await share(user, dialog);
+    await within(dialog).findByRole('heading', { name: 'The link may have been made' });
+    expect(within(dialog).getByRole('alert').textContent).toBe(
+      'The copy is in your OneDrive, but the connection was lost before Microsoft said whether the link was made. Treat the link as working: anyone who has it may be able to open this copy.',
+    );
+    expect(within(dialog).queryByRole('textbox', { name: 'Link' })).toBeNull();
+    expect(dialog).not.toHaveTextContent('Anyone who has this link can view this copy.');
+    const [record] = await shares();
+    expect(record).toMatchObject({ where: 'onedrive', link: null, permissionId: null, stoppedAt: null });
+    expect(hasActiveLink(record!)).toBe(true);
+  });
+
+  it('a link Microsoft returns that is not a OneDrive link is never shown or stored: the screen says a link exists and where to find it', async () => {
+    await salt();
+    const o = onedrive({
+      mayLink: true,
+      answer: (url, _method, real) =>
+        url.includes('/createLink')
+          ? real().then(async (r) => Response.json({ ...((await r.json()) as object), link: { type: 'view', scope: 'anonymous', webUrl: 'https://evil.example.com/s/1' } }, { status: 201 }))
+          : null,
+    });
+    const { user, dialog } = await openWithOneDrive(o);
+    await share(user, dialog);
+    await within(dialog).findByRole('heading', { name: 'The link may have been made' });
+    expect(within(dialog).getByRole('alert').textContent).toBe('OneDrive made a link to this copy, but Inkcomplete could not read it. Open the copy in OneDrive to see the link or to remove it.');
+    expect(dialog.innerHTML).not.toContain('evil.example.com');
+    expect(within(dialog).queryByRole('link')).toBeNull();
+    const [record] = await shares();
+    expect(record!.link).toBeNull();
+    expect(hasActiveLink(record!)).toBe(true);
+  });
+
+  it('a target that hands over without having told of the upload is recorded all the same, and an address that is not OneDrive’s is not used', async () => {
+    await salt();
+    const o = onedrive();
+    vi.spyOn(o.target, 'create').mockResolvedValue({ remoteId: 'ITEM000009', permissionId: null, link: null, openUrl: 'javascript:alert(1)' });
+    const { user, dialog } = await openWithOneDrive(o);
+    await share(user, dialog);
+    await within(dialog).findByRole('heading', { name: 'The copy is in your OneDrive' });
+    expect(dialog.innerHTML).not.toContain('javascript:');
+    expect(within(dialog).getByRole('link', { name: /^Open in OneDrive/ })).toHaveAttribute('href', 'https://onedrive.live.com/');
+    const [record] = await shares();
+    expect(record).toMatchObject({ remoteId: 'ITEM000009', link: null, access: null });
+    expect(isHandedOver(record!)).toBe(true);
   });
 });
 
