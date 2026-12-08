@@ -7,8 +7,8 @@ import { usePrefs } from '../goals/prefs';
 
 // Typewriter scrolling and fading (step 10, preflight F26, F30), in both editors. Installed always;
 // it reads focus mode and this device's choices at run time, so switching either never remounts
-// the editor. It reads and scrolls the window, and adds one decoration: it never changes the text,
-// the selection or the undo history (its one transaction carries no step and stays out of History).
+// the editor. It reads and scrolls the text's scroll area (or the window), and adds one decoration:
+// it never changes the text, the selection or the undo history (its one transaction carries no step and stays out of History).
 
 const focusKey = new PluginKey('focusMode');
 
@@ -36,13 +36,32 @@ function choices(): { typewriter: boolean; fade: boolean } {
   return { typewriter: on && prefs.typewriter, fade: on && prefs.fade };
 }
 
-/** Scrolls the window so the caret line is in the middle of what can be seen; never animated. */
+/**
+ * The box the text scrolls in: its nearest ancestor that scrolls (the Write page's middle column on a
+ * wide screen), or null for the window (a phone, where the page scrolls as one).
+ */
+export function scrollBox(dom: Element): HTMLElement | null {
+  for (let el = dom.parentElement; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+    const y = getComputedStyle(el).overflowY;
+    if ((y === 'auto' || y === 'scroll') && el.scrollHeight > el.clientHeight) return el;
+  }
+  return null;
+}
+
+/** Scrolls the text's scroll area (or the window) so the caret line is in the middle of what can be seen; never animated. */
 export function centreCaret(view: EditorView): void {
   let caret: { top: number; bottom: number };
   try {
     caret = view.coordsAtPos(view.state.selection.head);
   } catch {
     return; // no layout to read
+  }
+  const box = scrollBox(view.dom);
+  if (box) {
+    const rect = box.getBoundingClientRect();
+    const delta = centreDelta(caret, { top: rect.top + box.clientTop, height: box.clientHeight });
+    if (delta !== 0) box.scrollBy({ top: delta, left: 0, behavior: 'instant' });
+    return;
   }
   const visual = window.visualViewport;
   const viewport = visual ? { top: visual.offsetTop, height: visual.height } : { top: 0, height: window.innerHeight };

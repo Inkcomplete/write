@@ -127,6 +127,27 @@ describe.each(kinds)('$name with the focus extension', ({ mount, body, text }) =
     after('ArrowUp', () => editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 3))));
   });
 
+  it('scrolls the column the text scrolls in (the Write page on a wide screen), not the window', async () => {
+    const { editor, box } = await setup();
+    // The middle column: a scroll area 400 px high, 100 px from the top of the window.
+    const column = box.closest('.scene-text')!.parentElement!;
+    column.style.overflowY = 'auto';
+    Object.defineProperty(column, 'scrollHeight', { value: 3000, configurable: true });
+    Object.defineProperty(column, 'clientHeight', { value: 400, configurable: true });
+    column.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 100, width: 600, height: 400 });
+    const columnScroll = vi.fn();
+    column.scrollBy = columnScroll as unknown as typeof column.scrollBy;
+    focusOn();
+    act(() => {
+      editor.commands.setTextSelection(lastParagraph(editor));
+    });
+    scrollBy.mockClear();
+    key(editor, box, 'a', () => editor.view.dispatch(editor.state.tr.insertText('a')));
+    // The caret line's middle (710) to the column's middle (100 + 200).
+    expect(columnScroll).toHaveBeenLastCalledWith({ top: 410, left: 0, behavior: 'instant' });
+    expect(centred()).toHaveLength(0);
+  });
+
   it('does not scroll after a mouse selection, until the next key', async () => {
     const { editor, box } = await setup();
     focusOn();

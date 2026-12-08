@@ -682,7 +682,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
     redraw((n) => n + 1);
   };
   return (
-    <div className={focusOn ? `book focus-on${typewriter ? ' typewriter' : ''}` : 'book'}>
+    <div className={focusOn ? `book book-write focus-on${typewriter ? ' typewriter' : ''}` : 'book book-write'}>
       <TopBar title={manifest.title} projectId={projectId} kind={manifest.kind} view={view} hidden={focusOn} />
       {failed && readError}
       {saveFailed && (

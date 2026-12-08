@@ -116,7 +116,9 @@ test('focus mode: Ctrl+Alt+F hides the rest and goes full screen, the line stays
     }
   }
   expect(Math.max(...offsets), 'the caret within one line of the middle').toBeLessThanOrEqual(1);
-  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  // On a wide screen the text scrolls in its own column, not the page.
+  expect(await page.locator('main.editor-pane').evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
 
   // Fading: exactly one paragraph keeps its colour, the others take --focus-faded.
   await turnOnFading(page);
