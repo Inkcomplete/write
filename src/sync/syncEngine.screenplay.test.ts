@@ -320,8 +320,13 @@ describe('syncEngine with a screenplay', () => {
     expect(await body(B, id, X.id)).toBe('T2 newer words.\n');
     expect(remoteFiles().get(trashPath(X.id))!.text).toContain('Opening words of scene 1.');
     remoteFiles().delete(scenePath(X.id));
-    await sync(A);
-    await sync(B);
+    // Since step 8 A, which pulled the trash copy after it wrote T2, takes the removal for a trashing
+    // (the copy and the removal can come in different passes) and keeps its text in the trash and as a
+    // version; B, which made that trash copy, pushes the scene again, and A gets it back.
+    for (let i = 0; i < 2; i++) {
+      await sync(A);
+      await sync(B);
+    }
     for (const d of [A, B]) expect(await body(d, id, X.id)).toBe('T2 newer words.\n');
     expect(remoteFiles().get(scenePath(X.id))!.text).toContain('T2 newer words.');
   });
