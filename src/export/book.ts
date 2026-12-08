@@ -11,7 +11,8 @@
 //    the above: a run of top-level scenes, the text of a top-level folder that prints no heading,
 //    or a part's text after its last chapter;
 // 4. only in a book with no folders at all and with scene titles on: every scene title.
-// Ids: `ch-<folder id>`; for a run of scenes `ch-<id of its first scene>`.
+// Ids: `ch-<folder id>`; for a run of scenes `ch-<id of its first scene>` (made a valid, unique XML
+// id when the binder's id is not an app id).
 //
 // Front and back pages are plain text from the book's details (detailsOf), never Markdown (F18).
 // No clock and no random value here: the same book gives the same model.
@@ -192,6 +193,15 @@ function nodeOf(b: Block): string | undefined {
   }
 }
 
+/**
+ * Text as part of an XML id: letters a–z, A–Z and digits are kept; every other character becomes
+ * `_<hex code>_`, so two different texts never give the same part, and none holds `-` (left free
+ * for the numbers that tell repeated ids apart).
+ */
+function xmlIdPart(text: string): string {
+  return text.replace(/[^A-Za-z0-9]/gu, (c) => `_${c.codePointAt(0)!.toString(16)}_`);
+}
+
 function chaptersOf(blocks: readonly Block[], roots: readonly BinderNode[], opts: BookOptions, bookTitle: string): Chapter[] {
   const places = placesOf(roots);
   const folderless = !roots.some((n) => n.type === 'folder');
@@ -245,6 +255,17 @@ function chaptersOf(blocks: readonly Block[], roots: readonly BinderNode[], opts
     current.blocks.push(b);
   }
   for (const c of chapters) c.label = c.title?.trim() ? c.title : labelFromBlocks(c.blocks) || bookTitle;
+  // Ids from the binder are an app's twelve letters and digits, but a hand-edited book may hold any
+  // text, or one id twice (review M5): make each a valid XML id (an NCName), unique, the same in
+  // every build.
+  const used = new Set<string>();
+  for (const c of chapters) {
+    const safe = `ch-${xmlIdPart(c.id.slice('ch-'.length))}`;
+    let id = safe;
+    for (let n = 2; used.has(id); n++) id = `${safe}-${n}`;
+    used.add(id);
+    c.id = id;
+  }
   return chapters;
 }
 

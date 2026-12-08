@@ -306,3 +306,24 @@ describe('buildBook: pictures, language, contents', () => {
     ]);
   });
 });
+
+describe('buildBook: chapter ids whatever the binder ids are (T2 review M5)', () => {
+  it('a hand-edited folder or scene id gives a valid XML id; app ids are kept; ids are unique and the same in two builds', () => {
+    const input = book(
+      [
+        folder('a b:c', 'One', [scene('s1')], 'chapter'),
+        scene('1 x'),
+        folder('ab', 'Two', [scene('s2')], 'chapter'),
+        folder('ab', 'Three', [scene('s3')], 'chapter'),
+        folder(X, 'Four', [scene('s4')], 'chapter'),
+        folder('a_b', 'Five', [scene('s5')], 'chapter'),
+      ],
+      { s1: 'A.', '1 x': 'B.', s2: 'C.', s3: 'D.', s4: 'E.', s5: 'F.' },
+    );
+    const ids = buildBook(input, OPTS).chapters.map((c) => c.id);
+    for (const id of ids) expect(id).toMatch(/^[A-Za-z_][\w.-]*$/);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toContain(`ch-${X}`);
+    expect(buildBook(input, OPTS).chapters.map((c) => c.id)).toEqual(ids);
+  });
+});
