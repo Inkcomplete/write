@@ -48,10 +48,15 @@ test('a novel: double-click opens it, keys move and drop, P pauses, Escape close
   await expect(dialog(page).getByText('Words: 0')).toBeVisible();
   await expect(dialog(page).getByText('Lines tied up: 0')).toBeVisible();
 
-  // Left moves the piece: every piece starts clear of the left wall.
-  const first = await cardPlaces(page);
+  // Left moves the piece one column (every piece starts clear of the left wall); falling never changes its columns.
+  const leftmost = async () => Math.min(...(await cardPlaces(page)).map((i) => i % 8));
+  const first = await leftmost();
   await page.keyboard.press('ArrowLeft');
-  await expect.poll(() => cardPlaces(page)).not.toEqual(first);
+  await expect.poll(leftmost).toBe(first - 1);
+  // A click on the dialog's text (not a button) leaves the keys working.
+  await dialog(page).getByText('Lines tied up: 0').click();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(leftmost).toBe(first);
   await page.keyboard.press('Space');
   await expect(dialog(page).getByText(/^Words: [1-9]/)).toBeVisible();
 
@@ -60,6 +65,15 @@ test('a novel: double-click opens it, keys move and drop, P pauses, Escape close
   await expect(dialog(page).getByRole('status')).toHaveText('Paused.');
   await page.keyboard.press('p');
   await expect(dialog(page).getByText('Paused', { exact: true })).toBeHidden();
+
+  // A run of Space presses past the end does not start a new game: the end stays to be read.
+  const end = dialog(page).getByText(/^The plot got away from you\. [\d,]+ words\.$/).first();
+  for (let i = 0; i < 60 && !(await end.isVisible()); i++) await page.keyboard.press('Space');
+  await expect(end).toBeVisible();
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Space');
+  await page.keyboard.press('Enter');
+  await expect(end).toBeVisible();
+  await expect(end).toBeFocused();
 
   await page.keyboard.press('Escape');
   await expect(dialog(page)).toBeHidden();

@@ -45,6 +45,8 @@ describe('the heading', () => {
     expect(h).not.toHaveAttribute('role');
     expect(h.querySelector('[title], [role], [tabindex], button, a')).toBeNull();
     expect(h.textContent).toBe('Plotris · plot grid');
+    // A double-tap on the word must not zoom the page.
+    expect(within(h).getByText('Plotris').style.touchAction).toBe('manipulation');
   });
 
   it('a double-click on “Plotris” opens the game; the second press selects nothing', async () => {

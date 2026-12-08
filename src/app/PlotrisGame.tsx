@@ -98,7 +98,7 @@ export default function PlotrisGame({ projectId, onClose, rng = Math.random }: {
     const ms = clock.current.take(Date.now());
     if (ms <= 0) return;
     void addOwedTime(projectId, ms).then((owed) => {
-      if (owed !== null && mounted.current) setOwedShown(true);
+      if (owed !== null && owed > 0 && mounted.current) setOwedShown(true); // time was added (not to a words-only promise)
     });
   }, [projectId]);
 
@@ -171,6 +171,7 @@ export default function PlotrisGame({ projectId, onClose, rng = Math.random }: {
   useEffect(() => {
     if (status !== 'running' || over) return;
     const t = setTimeout(() => {
+      clock.current.beat(Date.now()); // played time in beats of at most 2 s
       apply((g) => tick(g, rng));
       step();
     }, delay);
@@ -180,7 +181,9 @@ export default function PlotrisGame({ projectId, onClose, rng = Math.random }: {
   // Focus on the board once a game starts; on Play again once it ends.
   useEffect(() => {
     if (status === 'running' && !over) board.current?.focus();
-    if (over) document.querySelector<HTMLElement>('[data-play-again]')?.focus();
+    // At the end, the sentence takes focus (it is read), not Play again: the next Space of a run of
+    // drops must not start a new game before the end can be read.
+    if (over) document.querySelector<HTMLElement>('[data-game-over]')?.focus();
   }, [status, over]);
 
   // The game pauses itself when the page is hidden, is left, or the window loses focus.
@@ -242,14 +245,21 @@ export default function PlotrisGame({ projectId, onClose, rng = Math.random }: {
   const next = g ? PIECES[g.next.kind] : null;
 
   return (
-    <Modal labelledBy={titleId} onClose={onClose} className="dialog plotris-dialog scroll-dialog" initialFocus="[data-start]">
+    <Modal
+      labelledBy={titleId}
+      onClose={onClose}
+      className="dialog plotris-dialog scroll-dialog"
+      initialFocus="[data-start]"
+      onKeys={{ down: onKeyDown, up: onKeyUp }}
+      keepFocusOnBackdrop
+    >
       <div className="dialog-head">
         <h2 id={titleId}>{GAME_TEXT.title}</h2>
         <button type="button" className="dialog-close" onClick={onClose}>
           {GAME_TEXT.close}
         </button>
       </div>
-      <div className="dialog-body plotris" onKeyDown={onKeyDown} onKeyUp={onKeyUp}>
+      <div className="dialog-body plotris">
         {status === 'start' || !g ? (
           <div className="plotris-start">
             <p>{GAME_TEXT.intro}</p>
@@ -278,8 +288,10 @@ export default function PlotrisGame({ projectId, onClose, rng = Math.random }: {
                 )}
                 {over && (
                   <div className="plotris-over-board">
-                    <p className="plotris-big">{overText(g.score)}</p>
-                    <button type="button" className="btn-primary" data-play-again onClick={begin}>
+                    <p className="plotris-big" data-game-over tabIndex={-1}>
+                      {overText(g.score)}
+                    </p>
+                    <button type="button" className="btn-primary" onClick={begin}>
                       {GAME_TEXT.playAgain}
                     </button>
                     <button type="button" onClick={onClose}>
@@ -308,7 +320,9 @@ export default function PlotrisGame({ projectId, onClose, rng = Math.random }: {
               <button type="button" onClick={right}>Right</button>
               <button type="button" onClick={down}>Down</button>
               <button type="button" onClick={drop}>Drop</button>
-              <button type="button" onClick={togglePause} disabled={over}>Pause</button>
+              <button type="button" onClick={togglePause} disabled={over}>
+                {status === 'paused' ? GAME_TEXT.resume : 'Pause'}
+              </button>
             </div>
           </>
         )}

@@ -56,6 +56,8 @@ export function usePlotrisGame(
   }, [open, root]);
 
   const nameProps: HTMLAttributes<HTMLSpanElement> = {
+    // A double-tap opens the game; it must not zoom the page.
+    style: { touchAction: 'manipulation' },
     onDoubleClick: openGame,
     // The second press of a double-click would select the heading's words: not here.
     onMouseDown: (e) => {
