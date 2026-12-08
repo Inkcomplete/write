@@ -114,12 +114,17 @@ test('with an open promise the game’s time shows on the chip as (Plotris: +0:0
     .toBe(true);
   await dialog(page).getByRole('button', { name: 'Start' }).click();
   await expect(board(page)).toBeFocused();
-  await page.clock.runFor(4000);
+  // Played time is counted in beats of at most 2 s from the fall timer, so the clock is moved in
+  // small steps, as real time passes, not in one jump (which counts as a machine asleep).
+  const play = async (ms: number) => {
+    for (let t = 0; t < ms; t += 100) await page.clock.runFor(100);
+  };
+  await play(4000);
   // A pause hands the time over; with a promise open, the game says where it goes.
   await page.keyboard.press('p');
   await expect(dialog(page).getByText('Time in here is added to today’s promise.')).toBeVisible();
   await page.keyboard.press('p');
-  await page.clock.runFor(1000);
+  await play(1000);
   await page.keyboard.press('Escape');
   await expect(dialog(page)).toBeHidden();
 
