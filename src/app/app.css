@@ -2171,8 +2171,11 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
 .plotris-dialog {
   max-width: 460px;
   --plotris-cell: clamp(14px, min(calc((100vw - 190px) / 8), calc((100vh - 330px) / 14)), 28px);
-  --plotris-cell: clamp(14px, min(calc((100vw - 190px) / 8), calc((100dvh - 330px) / 14)), 28px);
   --plotris-mini: 12px;
+}
+/* A custom property takes any value, so a second line would not fall back: the dvh one only where dvh works. */
+@supports (height: 1dvh) {
+  .plotris-dialog { --plotris-cell: clamp(14px, min(calc((100vw - 190px) / 8), calc((100dvh - 330px) / 14)), 28px); }
 }
 .plotris-dialog .dialog-body { overflow-x: hidden; }
 .plotris-start { display: flex; flex-direction: column; gap: 12px; }

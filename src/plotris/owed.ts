@@ -2,9 +2,10 @@
 // counts while the game runs (not paused, not over, the page visible) and hands each counted ms
 // over once: `take` gives what is counted and starts again from nothing.
 //
-// It counts in beats (the fall timer calls `beat` at least every 800 ms while a game runs), each at
-// most 2 s: a machine put to sleep with the game running, and no hidden-page event, would otherwise
-// hand the whole sleep over as played time on waking.
+// It counts in beats, each at most 2 s: the game calls `beat` on every input it applies, each time
+// the fall timer is started again, and on each row the timer drops, so a running game beats at least
+// every 800 ms. A machine put to sleep with the game running, and no hidden-page event, would
+// otherwise hand the whole sleep over as played time on waking.
 
 /** The most one beat (or a stop) can add. */
 export const OWED_BEAT_CAP_MS = 2000;

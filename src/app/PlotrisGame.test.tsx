@@ -6,6 +6,9 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { useState } from 'react';
 import PlotrisGame, { GAME_TEXT } from './PlotrisGame';
 import { BEST_KEY } from '../plotris/best';
+import { seededRng } from '../plotris/game';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 const hooks = vi.hoisted(() => ({
   addOwedTime: vi.fn<(projectId: string, ms: number) => Promise<number | null>>(),
@@ -249,6 +252,27 @@ describe('playing', () => {
 });
 
 describe('keys wherever focus is in the dialog', () => {
+  it('Space and Enter on Close close the dialog, as a button does; they do not drop', async () => {
+    await started();
+    const close = screen.getByRole('button', { name: 'Close' });
+    close.focus();
+    expect(fireEvent.keyDown(close, { key: ' ' })).toBe(true); // not taken by the game
+    expect(fireEvent.keyUp(close, { key: ' ' })).toBe(true);
+    expect(screen.getByText('Words: 0')).toBeVisible();
+    expect(fireEvent.keyDown(close, { key: 'Enter' })).toBe(true);
+  });
+
+  it('at game over, Space on the sentence does not scroll the dialog and presses nothing', async () => {
+    await started();
+    for (let i = 0; i < 40 && !isOver(); i++) key(' ');
+    const sentence = dialog().querySelector<HTMLElement>('[data-game-over]')!;
+    expect(sentence).toHaveFocus();
+    expect(fireEvent.keyDown(sentence, { key: ' ' })).toBe(false);
+    expect(isOver()).toBe(true);
+    // Enter, Tab and Escape keep their usual work.
+    expect(fireEvent.keyDown(sentence, { key: 'Enter' })).toBe(true);
+  });
+
   it('a click on text in the dialog leaves focus on the dialog: the keys still play', async () => {
     await started();
     dialog().focus();
@@ -346,6 +370,21 @@ describe('time in the game', () => {
     expect(handed).toBeLessThanOrEqual(1800 + 2000);
   });
 
+  it('quick play is counted in full: a Space every 700 ms for 6 s hands over about 6 s', async () => {
+    // The pieces are spread left, middle and right so nine drops do not end the game.
+    await started(seededRng(11));
+    for (let t = 0, n = 0; t < 6000; t += 700, n++) {
+      await play(700);
+      for (let i = 0; i < 4; i++) key(n % 3 === 0 ? 'ArrowLeft' : n % 3 === 1 ? 'ArrowRight' : 'Shift');
+      key(' ');
+      expect(isOver()).toBe(false);
+    }
+    key('p');
+    const handed = hooks.addOwedTime.mock.calls.reduce((n, [, ms]) => n + ms, 0);
+    expect(handed).toBeGreaterThanOrEqual(6000);
+    expect(handed).toBeLessThanOrEqual(6400);
+  });
+
   it('a promise of words only gains no time: nothing is said about time', async () => {
     hooks.addOwedTime.mockResolvedValue(0);
     await started();
@@ -368,5 +407,18 @@ describe('time in the game', () => {
     key('p');
     await settle();
     expect(screen.getByText('Time in here is added to today’s promise.')).toBeVisible();
+  });
+});
+
+describe('the board size in CSS', () => {
+  it('the vh form is the plain declaration; the dvh form only under @supports (a custom property never falls back)', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/app/app.css'), 'utf8');
+    const lines = css.split('\n').filter((l) => l.includes('--plotris-cell:'));
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain('100vh');
+    const dvh = css.indexOf('100dvh - 330px');
+    const supports = css.lastIndexOf('@supports (height: 1dvh) {', dvh);
+    expect(supports).toBeGreaterThan(-1);
+    expect(css.slice(supports, dvh)).not.toContain('}');
   });
 });

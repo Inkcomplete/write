@@ -137,6 +137,8 @@ export default function PlotrisGame({ projectId, onClose, rng = Math.random }: {
     (rule: (g: Game) => Game) => {
       const before = game.current;
       if (!before || before.over || statusRef.current !== 'running') return;
+      // Every input is a beat of the played-time clock, so quick play never starves it.
+      clock.current.beat(Date.now());
       const after = rule(before);
       if (after === before) return;
       game.current = after;
@@ -170,8 +172,9 @@ export default function PlotrisGame({ projectId, onClose, rng = Math.random }: {
   // The fall: one timer, a row each `delay`.
   useEffect(() => {
     if (status !== 'running' || over) return;
+    // Each (re)start of the timer and each row is a beat of the played-time clock (at most 2 s each).
+    clock.current.beat(Date.now());
     const t = setTimeout(() => {
-      clock.current.beat(Date.now()); // played time in beats of at most 2 s
       apply((g) => tick(g, rng));
       step();
     }, delay);
@@ -209,8 +212,15 @@ export default function PlotrisGame({ projectId, onClose, rng = Math.random }: {
   };
   const togglePause = () => (status === 'running' ? pause() : resume());
 
+  /** Space on the Close button closes, as a button does: the game does not take it. */
+  const isCloseSpace = (e: KeyboardEvent) => e.key === ' ' && (e.target as Element).matches?.('[data-close]');
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.altKey || e.ctrlKey || e.metaKey || status === 'start' || over) return;
+    if (e.altKey || e.ctrlKey || e.metaKey || status === 'start' || isCloseSpace(e)) return;
+    if (over) {
+      // Space on the end sentence would scroll the dialog; on a button it still presses it.
+      if (e.key === ' ' && !(e.target as Element).closest?.('button')) e.preventDefault();
+      return;
+    }
     const k = e.key;
     if (k === 'p' || k === 'P') {
       e.preventDefault();
@@ -237,7 +247,7 @@ export default function PlotrisGame({ projectId, onClose, rng = Math.random }: {
   const onKeyUp = (e: KeyboardEvent) => {
     if (e.key === 'ArrowDown') setSoft(false);
     // A Space that dropped a piece never also presses the button it is on.
-    if (e.key === ' ' && status === 'running' && !over) e.preventDefault();
+    if (e.key === ' ' && status === 'running' && !over && !isCloseSpace(e)) e.preventDefault();
   };
 
   const g = game.current;
@@ -255,7 +265,7 @@ export default function PlotrisGame({ projectId, onClose, rng = Math.random }: {
     >
       <div className="dialog-head">
         <h2 id={titleId}>{GAME_TEXT.title}</h2>
-        <button type="button" className="dialog-close" onClick={onClose}>
+        <button type="button" className="dialog-close" data-close onClick={onClose}>
           {GAME_TEXT.close}
         </button>
       </div>
