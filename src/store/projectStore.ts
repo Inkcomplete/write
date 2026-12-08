@@ -1338,6 +1338,12 @@ export class ProjectStore {
     return false;
   }
 
+  /** A text file of the trash as it is (the Trash screen's `View`), or null when it is not there. Reads only; throws NotInTrashError for any other path. */
+  async readTrashText(projectId: string, path: string): Promise<string | null> {
+    if (!textTrashOf(path)) throw new NotInTrashError(path);
+    return (await this.db.files.get([projectId, path]))?.text ?? null;
+  }
+
   /**
    * The text files in the trash (F18): scenes, note pages, story bible entries and the extra
    * copies syncing kept, newest in the trash first; those with no date known last (F17).

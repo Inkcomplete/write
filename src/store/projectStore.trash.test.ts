@@ -578,3 +578,15 @@ describe('the guard and the trash', () => {
     expect(takeUnkept()).toEqual([{ projectId: id, path: tp(a), what: 'deleted', body: 'Words of A.' }]);
   });
 });
+
+describe('reading a text file of the trash for the Trash screen’s View (T6)', () => {
+  it('gives the trash file’s text, and nothing for a path outside the trash', async () => {
+    const { store, id, b, text, sp, tp } = await book();
+    const before = (await text(sp(b)))!;
+    await store.trash(id, b.id);
+    expect(await store.readTrashText(id, tp(b))).toBe(before);
+    expect(await store.readTrashText(id, tp('nothing-here'))).toBeNull();
+    await expect(store.readTrashText(id, sp(b))).rejects.toThrow(NotInTrashError);
+    await expect(store.readTrashText(id, 'project.json')).rejects.toThrow(NotInTrashError);
+  });
+});
