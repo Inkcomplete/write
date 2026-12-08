@@ -66,7 +66,7 @@ describe('replaceBody', () => {
     expect(body).toBe('Nell waited.');
     expect(meta).toMatchObject({ title: 'Low water', synopsis: 'She waits.', id: s.id });
     expect((await versions()).at(-1)).toEqual(['replace', 'Mara waited.']);
-    const version = await store.history.readVersion(done.versionId);
+    const version = await store.history.readVersion(done.versionId!);
     expect(version!.text).toBe(before.text);
   });
 
@@ -136,5 +136,19 @@ describe('replaceBody', () => {
     const seen = (await row())!;
     await store.replaceBody(id, path, seen.localRev, 'Nell waited.', 'restore');
     expect((await versions()).at(-1)).toEqual(['restore', 'Mara waited.']);
+  });
+});
+
+describe('an undo over a blank text (T5 review I1)', () => {
+  it('writes without a version: a blank text is nothing to keep, not a refused keep', async () => {
+    const { store, id } = await book();
+    const s = await store.createScene(id, null, 'Empty', 'text', 'TK');
+    const before = (await store.readItem(id, s.id))!;
+    const emptied = await store.replaceBody(id, before.path, before.localRev, '', 'replace');
+    expect(emptied).toMatchObject({ status: 'written' });
+    const blank = (await store.readItem(id, s.id))!;
+    const back = await store.replaceBody(id, blank.path, blank.localRev, 'TK', 'restore');
+    expect(back).toMatchObject({ status: 'written', versionId: null });
+    expect(parseSceneFile((await store.readItem(id, s.id))!.text).body).toBe('TK');
   });
 });

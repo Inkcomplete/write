@@ -22,7 +22,7 @@ function itemIdOf(path: string): string | null {
 }
 
 /** Whether a scene's, note page's or entry's file holds no text: its body is empty or white space (the card is not text). */
-function isBlankBody(text: string): boolean {
+export function isBlankBody(text: string): boolean {
   return parseSceneFile(text).body.trim() === '';
 }
 
@@ -84,8 +84,10 @@ export class History {
    * the browser is out of space, by the bands otherwise) and the write tried once more; then the space notice is raised and the caller's write goes ahead (F1).
    * After a kept version, the book is thinned at most once an hour.
    * A blank text (a body of nothing but white space) is never kept: there is nothing to go back
-   * to. The one exception is a text removed on another device (`remote-delete`), whose version is
-   * what lists the item as removed (F6).
+   * to. The exceptions: a text removed on another device (`remote-delete`), whose version is
+   * what lists the item as removed (F6); and the text a find and replace changes (`replace`), which
+   * the replace is promised to put back (F43) — a text of no-break spaces is blank to `trim()` but
+   * not to the editor (T5 review I1).
    */
   async keep(
     projectId: string,
@@ -99,7 +101,7 @@ export class History {
   ): Promise<Version | null> {
     const itemId = itemIdOf(path);
     if (itemId === null) return null;
-    if (reason !== 'remote-delete' && itemId !== MANIFEST && isBlankBody(text)) return null;
+    if (reason !== 'remote-delete' && reason !== 'replace' && itemId !== MANIFEST && isBlankBody(text)) return null;
     const put = async () => {
       const version = await this.put({ projectId, itemId, path, reason, title }, text, now);
       this.keptHere.set(`${projectId}/${itemId}`, now.getTime());

@@ -3,7 +3,7 @@ import type { Table, Transaction } from 'dexie';
 import { InkDb } from './db';
 import type { FileRow, ProviderId, SceneIndexRow } from './db';
 import { pictureDigest, PicturesDb, type PictureRow } from './picturesDb';
-import { History, isQuotaError, type SaveBudget } from '../history/history';
+import { History, isBlankBody, isQuotaError, type SaveBudget } from '../history/history';
 import { HistoryDb, type KeepReason, type TrashedRow, type Version } from '../history/historyDb';
 import { raiseHistoryNotice } from '../history/notice';
 import { ASSISTANT_GAP_MS, MANIFEST_GAP_MS, shouldKeepWhileWriting } from '../history/policy';
@@ -1164,7 +1164,7 @@ export class ProjectStore {
     expectedLocalRev: number,
     body: string,
     reason: Extract<KeepReason, 'replace' | 'restore'>,
-  ): Promise<{ status: 'written'; versionId: string; text: string } | { status: 'changed' | 'conflict' | 'gone' | 'not-kept' }> {
+  ): Promise<{ status: 'written'; versionId: string | null; text: string } | { status: 'changed' | 'conflict' | 'gone' | 'not-kept' }> {
     const { db } = this;
     const p = parsePath(path);
     if (!p || p.area === 'trash') return { status: 'gone' };
@@ -1176,7 +1176,10 @@ export class ProjectStore {
     if (seen.row.localRev !== expectedLocalRev) return { status: 'changed' };
     if (seen.conflict) return { status: 'conflict' };
     const version = await this.keepText(projectId, seen.row, reason);
-    if (!version) return { status: 'not-kept' };
+    // A blank text is not kept, by rule, for an undo (`restore`): there is nothing to go back to, so
+    // nothing is lost by writing (T5 review I1); `versionId` is then null. Otherwise null is a
+    // history that could not keep, and nothing is written. A `replace` keeps even a blank text.
+    if (!version && !(reason === 'restore' && isBlankBody(seen.row.text))) return { status: 'not-kept' };
     return this.tx('rw', [db.projects, db.files, db.sceneIndex, db.conflicts], async () => {
       if (!(await db.projects.get(projectId))) return { status: 'gone' as const };
       const row = await db.files.get([projectId, path]);
@@ -1193,7 +1196,7 @@ export class ProjectStore {
             })();
       await this.putFile(projectId, path, text);
       await db.projects.update(projectId, { updated });
-      return { status: 'written' as const, versionId: version.id, text };
+      return { status: 'written' as const, versionId: version?.id ?? null, text };
     });
   }
 

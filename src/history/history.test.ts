@@ -554,9 +554,9 @@ describe('the notice', () => {
 });
 
 describe('a blank text is never kept as a version (controller ruling on T2 ruling 1)', () => {
-  it('keeps nothing for a body with no words, whatever the card says, on every reason but one', async () => {
+  it('keeps nothing for a body with no words, whatever the card says, on every reason but two', async () => {
     const { history, db } = fresh();
-    for (const reason of ['writing', 'pull', 'conflict', 'assistant', 'restore', 'replace'] as const) {
+    for (const reason of ['writing', 'pull', 'conflict', 'assistant', 'restore'] as const) {
       for (const body of ['', '   ', '\n\n \t\n']) {
         expect(await history.keep(P, PATH, scene(body, 'A title is not text'), reason, 'A title is not text', T0), `${reason} ${JSON.stringify(body)}`).toBeNull();
       }
@@ -571,6 +571,11 @@ describe('a blank text is never kept as a version (controller ruling on T2 rulin
     const v = await history.keep(P, 'trash/scene0000001.md', scene(''), 'remote-delete', 'Low water', T0);
     expect(v).toMatchObject({ reason: 'remote-delete', words: 0 });
     expect((await history.listRemoved(P, new Set())).map((r) => r.itemId)).toEqual([ITEM]);
+  });
+
+  it('keeps a blank text a find and replace changes, so the replace can be undone (T5 review I1)', async () => {
+    const { history } = fresh();
+    expect(await history.keep(P, PATH, scene('\u00a0'), 'replace', 'Low water', T0)).toMatchObject({ reason: 'replace' });
   });
 
   it('a picture line alone is text to keep, and project.json is kept as ever', async () => {

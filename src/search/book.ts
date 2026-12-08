@@ -264,7 +264,8 @@ export async function replaceInBook(store: ProjectStore, projectId: string, quer
       }
       const done = await store.replaceBody(projectId, file.path, file.localRev, replaced.body, 'replace');
       if (done.status === 'written') {
-        batch.items.push({ itemId: choice.itemId, versionId: done.versionId, afterDigest: await textDigest(bodyOf(done.text)) });
+        // A replace is always kept first (replaceBody writes nothing otherwise), so its version is known.
+        batch.items.push({ itemId: choice.itemId, versionId: done.versionId!, afterDigest: await textDigest(bodyOf(done.text)) });
         result.scenes++;
         result.matches += replaced.replaced;
         result.written.push(choice.itemId);

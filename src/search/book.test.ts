@@ -340,3 +340,42 @@ describe('listReplaces: earlier replaces on this device', () => {
     expect(await listReplaces(b.store, b.other)).toEqual([]);
   });
 });
+
+describe('a replace that leaves a text blank, or starts from one (T5 review I1)', () => {
+  const S = { notePages: false, bible: false };
+  async function blankBook(first: string) {
+    const store = new ProjectStore(`search-blank-${Date.now()}-${n++}`);
+    await store.open();
+    const id = (await store.createProject('B', 'novel')).id;
+    const a = await store.createScene(id, null, 'A', 'text', first);
+    const b = await store.createScene(id, null, 'B', 'text', 'Mara TK ran.');
+    const body = async (x: string) => parseSceneFile((await store.readItem(id, x))!.text).body;
+    return { store, id, a, b, body };
+  }
+
+  it('a replace that empties a scene can be undone as a whole: both scenes come back', async () => {
+    const { store, id, a, b, body } = await blankBook('TK');
+    const found = await findInBook(store, id, q('TK'), S);
+    const r = await replaceInBook(store, id, q('TK'), '', replaceAllOf(found));
+    expect(r).toMatchObject({ scenes: 2, stopped: false });
+    expect(await body(a.id)).toBe('');
+    const u = await undoReplace(store, r.batchId!);
+    expect(u).toMatchObject({ restored: 2, stopped: false, skipped: 0 });
+    expect(await body(a.id)).toBe('TK');
+    expect(await body(b.id)).toBe('Mara TK ran.');
+  });
+
+  it('a replace in a text the editor reads as words but trim() calls blank (no-break spaces) does not stop the run, and is undone', async () => {
+    const { store, id, a, b, body } = await blankBook('  ');
+    const found = await findInBook(store, id, q(' '), S);
+    expect(found.scenes.map((s) => s.itemId)).toEqual([a.id]);
+    const r = await replaceInBook(store, id, q(' '), 'x', replaceAllOf(found));
+    expect(r).toMatchObject({ scenes: 1, stopped: false });
+    const kept = await store.history.listVersions(id, a.id);
+    expect(kept[0]).toMatchObject({ reason: 'replace' });
+    expect(await body(a.id)).toBe('xx');
+    expect(await undoReplace(store, r.batchId!)).toMatchObject({ restored: 1, stopped: false });
+    expect(await body(a.id)).toBe('  ');
+    expect(await body(b.id)).toBe('Mara TK ran.');
+  });
+});
