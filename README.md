@@ -186,6 +186,8 @@ Cost: fixes and continuations use a small, cheap model and cost very little. Not
 
 Choose Export (save a copy), then Book as a zip file, to download the book as a zip file. On the other device, choose Open a book from a zip file on the home screen. For a book kept only in the browser, the zip is the only backup: clearing your browser's data deletes it, and a browser may also clear it by itself if you have not visited for a while or the device runs low on space (Inkcomplete asks the browser to keep your books, but the browser decides). Export the ones you care about, or keep them in your own storage. The zip holds the book's pictures and its trash, but not its earlier versions: History stays in the browser it was made in, so it is no backup. A book can be open for editing in one tab at a time.
 
+<!-- about:skip -->
+
 ### Developer and want to contribute?
 
 PRs are welcome, but please first [open an issue](https://github.com/Inkcomplete/write/issues) so we can discuss the details. Thank you!
@@ -194,6 +196,8 @@ If you don't agree with me you can always run your own copy 👇
 ### Run your own copy
 
 Fork this repository, enable GitHub Pages with the source set to "GitHub Actions", and push to main. The deploy workflow tests, builds and publishes the site. If your repository is not named `write`, change `base` in `vite.config.ts` (and `start_url` and `scope` in the manifest there) to match.
+
+<!-- about:end -->
 
 See [the user manual](https://inkcomplete.github.io/write/manual/) (its source is [docs/MANUAL.md](docs/MANUAL.md)) for the full guide and [the feature list](docs/FEATURES.md) for what is available and what is planned.
 
@@ -215,6 +219,8 @@ The typefaces come with the app, in `public/fonts`, each with its licence (`OFL.
 - Courier Prime, by the Courier Prime Project Authors (also the script page of a screenplay)
 - OpenDyslexic, by Abbie Gonzalez (Reserved Font Name "OpenDyslexic")
 
+<!-- about:skip -->
+
 ## Develop
 
 Requires Node 20 or newer.
@@ -229,6 +235,8 @@ npm run e2e        # end-to-end tests (Playwright) against the production build
 ```
 
 The end-to-end tests need a Chromium for Playwright (`npx playwright install chromium`).
+
+<!-- about:end -->
 
 ## Licence
 

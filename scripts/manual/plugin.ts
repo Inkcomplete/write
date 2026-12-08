@@ -1,7 +1,9 @@
-// Vite plugin: builds the manual site from docs/MANUAL.md. The Markdown file stays the only source.
+// Vite plugin: builds the manual site from docs/MANUAL.md and the About page from README.md.
+// The Markdown files stay the only source.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { Plugin } from 'vite';
+import { ABOUT_CSS, buildAbout, renderAbout } from './about.ts';
 import { buildManual, MANUAL_CSS, MANUAL_JS, renderDocument, REPO_BLOB } from './manual.ts';
 
 const TYPES: Record<string, string> = {
@@ -29,6 +31,18 @@ export function manualSite(root = process.cwd()): Plugin {
     for (const asset of manual.assets) files.set(asset.to, readFileSync(resolve(root, asset.from)));
     return { files, unresolved: manual.unresolved };
   };
+  const loadAbout = () => {
+    const about = buildAbout(readFileSync(resolve(root, 'README.md'), 'utf8'));
+    const files = new Map<string, string | Buffer>();
+    files.set('index.html', renderAbout(about));
+    files.set('about.css', ABOUT_CSS);
+    for (const asset of about.assets) files.set(asset.to, readFileSync(resolve(root, asset.from)));
+    return files;
+  };
+  const sites: Record<string, () => Map<string, string | Buffer>> = {
+    manual: () => load().files,
+    about: loadAbout,
+  };
 
   return {
     name: 'inkcomplete-manual',
@@ -36,23 +50,36 @@ export function manualSite(root = process.cwd()): Plugin {
       const { files, unresolved } = load();
       for (const link of unresolved) this.warn(`docs/MANUAL.md links to ${link}, but no heading has that anchor.`);
       for (const [name, source] of files) this.emitFile({ type: 'asset', fileName: `manual/${name}`, source });
+      for (const [name, source] of loadAbout()) this.emitFile({ type: 'asset', fileName: `about/${name}`, source });
     },
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const url = (req.url ?? '').split('?')[0]!;
-        const m = /^(?:\/write)?\/manual(?:\/(.*))?$/.exec(url);
+        const m = /^(?:\/write)?\/(manual|about)(?:\/(.*))?$/.exec(url);
         if (!m) return next();
-        if (m[1] === undefined) {
+        if (m[2] === undefined) {
           res.statusCode = 301;
-          res.setHeader('Location', '/write/manual/');
+          res.setHeader('Location', `/write/${m[1]}/`);
           return res.end();
         }
-        const name = decodeURIComponent(m[1]) || 'index.html';
-        const file = load().files.get(name);
+        const name = decodeURIComponent(m[2]) || 'index.html';
+        const file = sites[m[1]!]!().get(name);
         if (file === undefined) return next();
         const ext = name.slice(name.lastIndexOf('.'));
         res.setHeader('Content-Type', TYPES[ext] ?? 'application/octet-stream');
         res.end(file);
+      });
+    },
+    configurePreviewServer(server) {
+      // The built pages are served from dist/ as they are; like GitHub Pages, the folder's address
+      // without its slash moves to the one with it (otherwise preview would answer with the app).
+      server.middlewares.use((req, res, next) => {
+        const url = (req.url ?? '').split('?')[0]!;
+        const m = /^\/write\/(manual|about)$/.exec(url);
+        if (!m) return next();
+        res.statusCode = 301;
+        res.setHeader('Location', `/write/${m[1]}/`);
+        res.end();
       });
     },
   };
