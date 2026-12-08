@@ -2,6 +2,8 @@
 
 *Every book starts unfinished.*
 
+![The Inkcomplete home screen in the dark look: three books, one with its cover, then Start a new book with Book title, the choice between a novel and a screenplay, Create book, Open a book from a zip file, Open a book from storage and Settings](docs/screenshots/overview.png)
+
 ## May I ask a favor?
 
 Inkcomplete does not track you or how you use it, in any way. So I have no idea whether anyone other than me is using it.
@@ -22,7 +24,7 @@ I'm sure the writing will get done as soon as the tool is perfected.
 
 *Claude built most of this... Claude built himself in too. If you don't write, Claude might.*
 
-![Inkcomplete's writing view: the four views as large tabs across the top, the binder of chapters, scenes and the story bible on the left, a scene in the middle with Aa, Insert picture and Add a note above its text, and the scene card with its status, complete mark and labels on the right, beside the Assistant and History tabs](docs/screenshots/write.png)
+![Inkcomplete's writing view in the dark look: the four views as large tabs across the top, the binder of chapters, scenes and the story bible on the left with Book details, Find and replace, Export (save a copy), Import a manuscript, Trash and Wordict · progress at its foot, a scene in the middle with Aa, Insert picture, Add a note, Make a promise and Focus above its text, and the scene card with its status, complete mark and labels on the right, beside the Assistant and History tabs](docs/screenshots/write.png)
 
 ![A scene with a picture: a red and white lighthouse on a rock at dusk, set between two paragraphs, with its caption under it](docs/screenshots/picture.png)
 
@@ -36,7 +38,7 @@ I'm sure the writing will get done as soon as the tool is perfected.
 
 ![Find and replace: "lamp" found 3 times in 3 scenes, each match shown with the words around it, with Open, Replace and Replace in this scene, and the Match case, Whole words only, Note pages too and Sideworld (story bible) too boxes above](docs/screenshots/find.png)
 
-![Inkcomplete's script editor in the dark look: a short scene with a scene heading, action, a character, a parenthetical and dialogue, the binder on the left, and the Line type choices beside it](docs/screenshots/screenplay.png)
+![Inkcomplete's script editor: a short scene with a scene heading, action, a character, a parenthetical and dialogue, the binder on the left, and the Line type choices beside it](docs/screenshots/screenplay.png)
 
 ![Make a Scene, the corkboard: a card for each scene, grouped by chapter, with its number, status, synopsis, labels and complete marks](docs/screenshots/corkboard.png)
 
@@ -48,7 +50,15 @@ I'm sure the writing will get done as soon as the tool is perfected.
 
 ![The Inkcomplete home screen: three books listed first, one with its cover, then Start a new book with the choice between a novel and a screenplay, and the Manual in the top right corner](docs/screenshots/books.png)
 
-![Importing a Markdown manuscript into a book: Find and replace, Export, Import a manuscript and Trash in the binder under the story bible and the cover, with the import result shown under them](docs/screenshots/import-export.png)
+![The Export (save a copy) menu open in the binder, under Book details and Find and replace, with Word document (.docx), Markdown (.md), E-book (.epub) and Printed book (PDF)](docs/screenshots/export-menu.png)
+
+![Export as an e-book: What to export, Include scene titles, Include the cover, and the list Before you publish with the author, language, copyright notice and cover, and Open Book details](docs/screenshots/ebook.png)
+
+![The Printed book page: book size, typeface, text size and the running heads, Table of contents and scene title boxes, with Print or save as PDF and a preview of the first page](docs/screenshots/print.png)
+
+![Wordict, the progress page: today's words against the daily goal, the book's target and deadline, a chart of the words written each day with the goal as a dashed line, and the first un-progress numbers](docs/screenshots/wordict.png)
+
+![Focus mode: the text alone in the middle of the screen, the earlier paragraph faded, and a bar at the foot with the promise clock, the words of this session, Focus settings and Leave focus mode](docs/screenshots/focus.png)
 
 ![Export as a Word document: the dialog with What to export set to The whole book, Include scene titles, the paper size A4 or US Letter, the author's name, Include the cover, and the note that note pages, notes, the story bible and the trash are left out](docs/screenshots/export.png)
 
@@ -61,6 +71,8 @@ Inkcomplete is a free, open-source writing studio that runs in your browser. Eve
 Inkcomplete also helps you plan. Sideworld (the story bible) keeps your characters, places, notes and research beside the book. Make a Scene (the corkboard) shows a card for every scene, chapter by chapter, and moving a card moves the scene. Plotris (the plot grid) lines your scenes up against the threads of your story and points out where a thread goes quiet. Labels such as "Needs review", a complete mark, sections inside chapters and note pages that are not part of the book keep the rest in order. Procrastinote (notes) lets you stick a post-it note on almost anything, and lists them all on one page.
 
 You can choose how the page looks (the typeface, the size, the spacing and the width, and light or dark), put pictures in your scenes and give the book a cover. Inkcomplete keeps earlier versions of every scene on your device so you can go back, has a trash you can restore from, and can find and replace a word across the whole book.
+
+When the book is done, Book details holds its title page, copyright notice, dedication and the page about the author, and Inkcomplete makes an e-book (EPUB) or a typeset printed book you save as a PDF from your browser. Wordict (progress) keeps a target, a deadline and a daily goal, and counts what you write each day; a promise puts a clock on today's writing that runs only while you type; and focus mode hides everything but the text.
 
 A book can also be a screenplay. Its script editor changes the line type with Tab and starts the line that usually follows with Enter, counts pages as you write, and exports to PDF, Final Draft and Fountain.
 
@@ -79,6 +91,8 @@ If you add a Claude API key and switch the assistant on, the text it works on is
 Earlier versions of your scenes (the History tab) are kept in your browser on this device only. They are not encrypted there, never synced, never put in a zip and never sent to Claude, and clearing the browser's data removes them.
 
 Pictures are part of the book and are kept where it is kept. When you add one, its location and camera details are removed. Claude never gets a picture, only the description you wrote for it.
+
+Book details and the word counts of Wordict are part of the book and are kept where it is kept; the counts are never sent to Claude. An e-book or a printed book is made on your device and goes nowhere until you send it. Promises and excuses, how the printed book is set, and the focus mode and counting switches are kept in this browser only.
 
 Your notes are saved in the book, in your own storage, like the rest of it. They are sent to Claude only if you tick “Include the notes on this scene” when you ask a question; the box is remembered for each book on the device where you ticked it.
 
@@ -107,7 +121,19 @@ If something does not work, or you are missing something, please [open an issue]
 
 - **How the page looks.** Choose Aa above the text, or go to Settings, How the page looks, to pick the typeface, text size, line spacing and page width. Back to the usual look undoes it. The look follows you to your other devices; light or dark (in Settings) is chosen per device.
 - **Pictures.** Choose Insert picture above the text, or paste or drop a picture, in a scene, a note page or a story bible entry. Describe it for screen readers (or tick This picture is decoration only) and add a caption if you like. A picture can be up to 4,000,000 bytes once scaled down, and a book can hold 150 MB of pictures, the trash included.
-- **A cover and Pictures.** Add a cover under the story bible; it shows on the home screen and can be the first page of the Word export. Pictures, beside it, lists every picture in the book and where it is used.
+- **A cover and Pictures.** Add a cover under the story bible; it shows on the home screen and can be the first page of the Word export and the e-book. Pictures, beside it, lists every picture in the book and where it is used.
+
+### Publish your book
+
+- **Book details.** In a novel, choose Book details in the binder. Fill in the title, subtitle, author, language, copyright notice (Use the usual wording writes it for you), dedication, about the author, publisher and ISBN. They are saved in the book as you type.
+- **An e-book.** Choose Export (save a copy), then E-book (.epub). Before you publish shows what is still missing, such as an author or a cover. The e-book has a title page, a copyright page, the dedication, a table of contents, your chapters with their pictures, and the page about the author. It has not been checked with EPUBCheck, so open it in an e-reader app before you sell it.
+- **A printed book.** Choose Export (save a copy), then Printed book (PDF). Pick a book size, a typeface and a text size, then Print or save as PDF, and choose Save as PDF in your browser's print dialog. Chrome and Edge give the best result; the page says what another browser cannot do. It is the inside of the book: a print service also asks for a cover file, which Inkcomplete does not make yet.
+
+### Goals, promises and focus
+
+- **Wordict · progress.** At the foot of the binder, it says how many words you wrote today. Choose it for the Wordict page: words today and this session, the book's target and deadline, a chart of the days, a streak, and six un-progress numbers such as Darlings killed and Word debt. Set goals… gives the book a target, a deadline and a daily goal. Words are counted on each device as you type in a scene, and added together once your devices have synced. Settings can turn counting off on a device.
+- **Promise to write.** Above the text, choose Make a promise and promise a time, a number of words, or both. The clock runs only while you type. Stop early, and you may log an excuse; the Wordict page keeps the days that got away. Promises and excuses stay on this device.
+- **Focus mode.** Choose Focus above the text, or press Ctrl+Alt+F (Cmd+Option+F on a Mac). The text fills the screen, the line you type stays in the middle, and other paragraphs can fade. Escape leaves.
 
 ### Go back to an earlier version
 
@@ -127,7 +153,7 @@ On the home screen, give the book a title, choose A screenplay under "What are y
 
 - **Tab and Enter.** Tab changes the line you are on: scene heading, action, character, dialogue, parenthetical, transition. Shift+Tab goes back. Enter starts the line that usually follows (after a character, the dialogue). Shift+Enter breaks the line inside the same block. To leave the script with the keyboard, press Escape, then Tab. On a new line, use Tab or the Line type picker for a scene heading or a character name; typing the words does not change the type.
 - **Pages.** The scene shows "Page 3 of 12 · about 12 minutes", and the binder shows the total. A line of `===` starts a new page.
-- **Export.** The Export menu has PDF, Final Draft (.fdx), Fountain (.fountain) and Book as a zip file. The PDF is set in the standard Courier and cannot print every character: it uses "?" for letters outside Western European alphabets and tells you which before it downloads. The Fountain file keeps every character. The Final Draft file has not been tried in Final Draft yet. Note pages are left out of these three exports.
+- **Export.** The Export (save a copy) menu has PDF, Final Draft (.fdx), Fountain (.fountain) and Book as a zip file. The PDF is set in the standard Courier and cannot print every character: it uses "?" for letters outside Western European alphabets and tells you which before it downloads. The Fountain file keeps every character. The Final Draft file has not been tried in Final Draft yet. Note pages are left out of these three exports.
 - **Import.** Import a Fountain file adds a scene for every scene heading and reads the author from the title page. Set the author's name under Settings; it is printed on the PDF's title page.
 - **Claude.** With your own key, typo fixes, Continue and notes work in a script too, with one added kind of note, Unfilmable, for a thought the camera cannot show.
 
@@ -139,11 +165,11 @@ Use Import a manuscript in a book's binder, under the story bible, to bring in a
 
 ### Keep a book in your own storage
 
-Inside a book, choose the save status at the top right (or Settings, then Where this book is kept). Pick Google Drive, OneDrive, a folder on your computer (the folder option works in Chrome and Edge on a computer) or S3-compatible storage (Amazon S3 and others; for people who already have a bucket, with a [setup guide](docs/s3-setup.md)). From then on Inkcomplete saves the book there as you write, and the top bar says where it was last saved. On another device, choose Open a book from storage on the home screen, find the book and open it. The [manual](docs/MANUAL.md) explains each step and what to do if the top bar asks for your attention.
+Inside a book, choose the save status at the top right (or Settings, then Where this book is kept). Pick Google Drive, OneDrive, a folder on your computer (the folder option works in Chrome and Edge on a computer) or S3-compatible storage (Amazon S3 and others; for people who already have a bucket, with a [setup guide](docs/s3-setup.md)). From then on Inkcomplete saves the book there as you write, and the top bar says where it was last saved. On another device, choose Open a book from storage on the home screen, find the book and open it. In OneDrive the book's folder is in the Apps folder, in a folder named after the app. OneDrive may show that folder and the files in it as "Shared". To check who has access, use **Manage access** on the folder in OneDrive. The [manual](docs/MANUAL.md) explains each step and what to do if the top bar asks for your attention.
 
 ### Send your book to someone
 
-Choose Export in the binder, then Word document (.docx) or Markdown (.md), to make one file of the whole book or of one chapter for someone to read. The Word file has a title page, each chapter on a new page and a manuscript layout, on A4 or US Letter. The pictures go in with their descriptions and captions, and the cover can be the first page. A Markdown export of a part with pictures is a zip with the pictures beside the text. Note pages, notes, Claude's notes, the story bible and the trash are left out, and the book itself is not changed. A screenplay keeps its own Export menu.
+Choose Export (save a copy) in the binder, then Word document (.docx) or Markdown (.md), to make one file of the whole book or of one chapter for someone to read. The Word file has a title page, each chapter on a new page and a manuscript layout, on A4 or US Letter. The pictures go in with their descriptions and captions, and the cover can be the first page. A Markdown export of a part with pictures is a zip with the pictures beside the text. Note pages, notes, Claude's notes, the story bible and the trash are left out, and the book itself is not changed. A screenplay keeps its own Export (save a copy) menu.
 
 ### Use Claude (optional)
 
@@ -158,7 +184,7 @@ Cost: fixes and continuations use a small, cheap model and cost very little. Not
 
 ### Back up or move devices
 
-Choose Export, then Book as a zip file, to download the book as a zip file. On the other device, choose Open a book from a zip file on the home screen. For a book kept only in the browser, the zip is the only backup: clearing your browser's data deletes it, and a browser may also clear it by itself if you have not visited for a while or the device runs low on space (Inkcomplete asks the browser to keep your books, but the browser decides). Export the ones you care about, or keep them in your own storage. The zip holds the book's pictures and its trash, but not its earlier versions: History stays in the browser it was made in, so it is no backup. A book can be open for editing in one tab at a time.
+Choose Export (save a copy), then Book as a zip file, to download the book as a zip file. On the other device, choose Open a book from a zip file on the home screen. For a book kept only in the browser, the zip is the only backup: clearing your browser's data deletes it, and a browser may also clear it by itself if you have not visited for a while or the device runs low on space (Inkcomplete asks the browser to keep your books, but the browser decides). Export the ones you care about, or keep them in your own storage. The zip holds the book's pictures and its trash, but not its earlier versions: History stays in the browser it was made in, so it is no backup. A book can be open for editing in one tab at a time.
 
 ### Developer and want to contribute?
 
@@ -173,10 +199,8 @@ See [the user manual](https://inkcomplete.github.io/write/manual/) (its source i
 
 ## What's next
 
-Planned, not available yet, roughly in this order:
+Planned, not available yet:
 
-- E-book and print-ready PDF
-- Writing goals, statistics and a distraction-free mode
 - Sharing a chapter or a book
 
 ## Typefaces
