@@ -2,7 +2,7 @@
 
 This manual covers what is live today at https://inkcomplete.github.io/write/. It grows with every release. For what is coming, see [FEATURES.md](FEATURES.md).
 
-Last updated: 7 December 2026.
+Last updated: 8 December 2026.
 
 ## Contents
 
@@ -43,6 +43,12 @@ Last updated: 7 December 2026.
 35. [Procrastinote: notes](#35-procrastinote-notes)
 36. [Keep a book in S3-compatible storage](#36-keep-a-book-in-s3-compatible-storage)
 37. [Send your book to someone: Word and Markdown](#37-send-your-book-to-someone-word-and-markdown)
+38. [How the page looks](#38-how-the-page-looks)
+39. [Pictures](#39-pictures)
+40. [The cover and the Pictures page](#40-the-cover-and-the-pictures-page)
+41. [Go back to an earlier version](#41-go-back-to-an-earlier-version)
+42. [The trash](#42-the-trash)
+43. [Find and replace](#43-find-and-replace)
 
 ## 1. Start a book
 
@@ -58,17 +64,17 @@ The home screen, under the name Inkcomplete and the line "Every book starts unfi
 
 The screen has three parts.
 
-- **Binder** (left): your book's chapters, sections, scenes and note pages, in order, and under them the story bible (section 24). Under the story bible are **Export** (a menu: **Word document (.docx)**, **Markdown (.md)** and **Book as a zip file**; sections 7 and 37) and **Import a manuscript** (section 6). The book's total word count is at the foot of the binder.
-- **Editor** (middle): the scene you are writing, with its place in the book (for example "Chapter 2 · Scene 3") and its word count above the text. Above the text is also **Add a note**, and, once the scene has notes, **Notes · 2** (the number counts the scene's open notes); on a wide window your notes show beside the text (section 35).
-- **Inspector** (right): two tabs, **Scene card** for the open scene and **Assistant** for Claude's help (sections 17 to 23).
+- **Binder** (left): your book's chapters, sections, scenes and note pages, in order, and under them the story bible (section 24). Under the story bible are the book's cover and **Pictures** (section 40), then **Find and replace** (section 43), **Export** (a menu: **Word document (.docx)**, **Markdown (.md)** and **Book as a zip file**; sections 7 and 37), **Import a manuscript** (section 6) and **Trash** (section 42). The book's total word count is at the foot of the binder.
+- **Editor** (middle): the scene you are writing, with its place in the book (for example "Chapter 2 · Scene 3") and its word count above the text. Above the text are also **Aa** (how the page looks, section 38), **Insert picture** (section 39) and **Add a note**, and, once the scene has notes, **Notes · 2** (the number counts the scene's open notes); on a wide window your notes show beside the text (section 35).
+- **Inspector** (right): three tabs, **Scene card** for the open scene, **Assistant** for Claude's help (sections 17 to 23) and **History** for the scene's earlier versions (section 41).
 
 The bar at the top shows **All books**, the book's title and its four views as large tabs: **Write** (this screen), **Make a Scene · corkboard** (section 25), **Plotris · plot grid** (section 26) and **Procrastinote · notes** (section 35). The one you are in is highlighted. At the right are whether your work is saved (section 11) and **Settings**. The words that say whether your work is saved are also a link to the book's storage screen (section 9). On a phone the tabs show only the module names, and the bar takes more than one row.
 
-A screenplay's writing screen is the same with a few differences: the first view is called **Script**, the **Export** menu has the screenplay's own items, the binder has **Import a Fountain file**, and pages are counted in place of words (section 32).
+A screenplay's writing screen is the same with a few differences: the first view is called **Script**, the **Export** menu has the screenplay's own items, the binder has **Import a Fountain file** and no **Find and replace**, there is no **Aa** or **Insert picture** above the script, and pages are counted in place of words (section 32).
 
 On a phone or a narrow window the binder and the inspector fold away so the page has room. Open them with the **Binder** and **Scene card** buttons under the top bar.
 
-The app follows your device's light or dark setting.
+The app follows your device's light or dark setting, unless you choose **Light** or **Dark** in **Settings** (section 38).
 
 ## 3. Chapters and scenes
 
@@ -78,7 +84,7 @@ A book is a tree. Folders can be acts, parts, chapters or sections, and can sit 
 - **Every row has a ⋯ button** that opens its menu: **Move up**, **Move down**, **Move into…**, **Rename** (folders only), **Add section** (chapters only), **Add note page** (folders only), **Labels…** (scenes, note pages, chapters and sections) and **Mark as complete** (scenes, chapters and sections; section 27), **Turn into a note page** or **Turn into a scene** (scenes and note pages, section 29), **Add a note…** and, once it has notes, **See its notes** (section 35), and **Move to trash**.
 - **Rename** a chapter with **Rename** in its menu. A scene's name is its **Scene title** on the scene card.
 - **Reorder** by dragging a row up or down, or onto a chapter. With the keyboard, use **Move up**, **Move down** or **Move into…** in the row's menu.
-- **Remove** a scene or a chapter with **Move to trash** in its menu. If the scene has any words, Inkcomplete first asks "Move this scene to the trash?". If a chapter has scenes or note pages in it, Inkcomplete first asks whether to move the chapter and what it holds to the trash, for example "Move “The ferry” and its 2 scenes and 1 note page to trash?". A scene with no words goes straight away. A trashed scene leaves the binder but stays inside the book's files (see section 7), so its text is not destroyed. The app has no screen for the trash yet.
+- **Remove** a scene or a chapter with **Move to trash** in its menu. If the scene has any words, Inkcomplete first asks "Move this scene to the trash?". If a chapter has scenes or note pages in it, Inkcomplete first asks whether to move the chapter and what it holds to the trash, for example "Move “The ferry” and its 2 scenes and 1 note page to trash?". A scene with no words goes straight away. A trashed scene leaves the binder but stays in the book's trash, so its text is not destroyed. **Trash** in the binder shows it, and brings it back (section 42). (The question still says "You can get it back from an exported zip."; that works too, but the Trash screen is the easier way.)
 
 Scene numbers such as 3.2 are worked out from the order. You never type them. Section 28 explains how sections and note pages affect them.
 
@@ -130,10 +136,12 @@ To open it elsewhere, go to the home screen on the other device and choose **Ope
 Inside the zip, every scene is a plain text file you can open in any text editor, so your writing is never locked inside Inkcomplete:
 
 ```
-project.json     the book's title, the order of chapters and scenes, the plot grid and the labels
+project.json     the book's title, the order of chapters and scenes, the plot grid, the labels,
+                 the list of pictures with their descriptions, and which one is the cover
 manuscript/      one file per scene and note page (.md for a novel, .fountain for a screenplay)
 bible/           one file per story bible entry
-trash/           scenes and entries you moved to the trash, and the copies described in section 13
+images/          your pictures and the cover, as JPEG or PNG files (section 39)
+trash/           scenes, entries and pictures you moved to the trash, and the copies described in section 13
 notes/           your notes (the post-its), one small file for each change (section 35)
 settings.json    your Inkcomplete settings: the assistant switches and models
 ```
@@ -142,7 +150,9 @@ Each scene file starts with a few lines between `---` marks that hold the scene 
 
 **Settings in the zip.** The zip also holds your settings (section 18), but never your Claude API key, and never your S3 storage keys or the address of your bucket. When you open a zip whose settings are newer than the ones in use, Inkcomplete asks "Use the settings in this zip?". Choose **Use these settings** to take them, or **Cancel** to keep yours. If the assistant was turned off for the book where you exported it, it stays off for the opened book, without asking.
 
-**Export the books you care about regularly**, unless you keep them in your own storage (section 9). For a book kept on this device only, the zip is the only copy outside your browser.
+**Export the books you care about regularly**, unless you keep them in your own storage (section 9). For a book kept on this device only, the zip is the only copy outside your browser. The zip holds the book as it is now, its trash included, but not its earlier versions: those stay in this browser only (section 41).
+
+**Pictures in the zip.** The zip holds the book's pictures and its cover, in `images/` (and the trashed ones in `trash/`), and opening the zip brings them in. If the pictures could not be read on this device, the zip holds the text alone and says so: "The zip holds the book’s text but not its pictures: they could not be read on this device." When you open a zip, a picture file larger than 4,000,000 bytes, or one that is not the kind of picture its name says, is skipped without a word; its line stays in the text and shows "Picture not on this device yet." Inkcomplete never makes such a zip; only a zip changed by hand can hold one.
 
 ## 8. Where your books are kept
 
@@ -227,7 +237,7 @@ The words at the right of the top bar tell you where your latest changes are. Ch
 | Saved to folder | Everything is saved on this device and in the folder. | Nothing. |
 | Saved to S3 storage | Everything is saved on this device and in your bucket. | Nothing. |
 | Saving… | Your latest changes are saved on this device and are on their way to your storage. | Nothing. It changes to "Saved to …" once they arrive. |
-| Offline · 1 change waiting (or "Offline · 3 changes waiting") | Inkcomplete cannot reach your storage, usually because you are offline. Your changes are safe on this device. The number counts the scenes and other book files waiting to be sent. | Keep writing. They are sent when you are back online. |
+| Offline · 1 change waiting (or "Offline · 3 changes waiting") | Inkcomplete cannot reach your storage, usually because you are offline. Your changes are safe on this device. The number counts the scenes, pictures and other book files waiting to be sent. | Keep writing. They are sent when you are back online. |
 | Sign in to keep saving | Inkcomplete needs you to sign in again, or, for a folder, to allow it to use the folder again. Your changes are safe on this device meanwhile. | Click the words. A Google or Microsoft window may open, or your browser asks about the folder. Section 15 explains why this happens. |
 | Unlock to keep saving | The book is kept in S3-compatible storage and your storage keys are locked on this device. Your changes are safe on this device meanwhile. | Click the words, choose **Unlock** and type your passphrase (section 36). |
 | Enter your storage keys to keep saving | The book is kept in S3-compatible storage, but this device has no storage keys (they were removed, or this is a new device). Your changes are safe on this device meanwhile. | Click the words, choose **Enter the keys** and fill in the form (section 36). |
@@ -269,7 +279,7 @@ Inkcomplete never quietly throws text away. When text has to give way, it is kep
 - **"*title* (this device)"**: this device's version of a scene, kept when you chose **Keep other device**, when you settled a scene that was in the trash, or when another device moved a scene to the trash while you were typing in it here (your words are kept).
 - **"*title* (duplicate in Google Drive)"**: Google Drive sometimes ends up with two copies of the same scene file. The storage screen then says "Google Drive holds two copies of … Inkcomplete uses the newer one." Choose **OK** to close the note. If the two copies hold different words, the copy not used is kept in the trash under this title. "Newer" means the copy Google Drive dates later, which is not always the one with your latest words, so if a scene looks older than you expect, look at this copy. If Google Drive holds two copies of a note's file that differ, the copy not used becomes a loose note in Procrastinote, not a copy in the trash (section 35).
 
-The app has no screen for the trash yet. To read these copies, export the book (section 7) and open the files in the `trash` folder of the zip, or open the `trash` folder of the book in your storage. The title is near the top of each file.
+These copies are listed on the Trash screen as **Extra copy** ("A second copy that syncing kept so no text was lost."), where you can read them, restore one as a new scene or entry, or delete it for good (section 42). They are also in the `trash` folder of a zip export (section 7) and of the book in your storage; the title is near the top of each file.
 
 ## 14. Stop syncing, or move a book to another folder
 
@@ -457,6 +467,8 @@ The story bible goes the same way. A continuation, notes and a question include 
 
 **Note pages are never sent**: not as other scenes, not in a whole-book check, and the assistant is off while one is open (section 29). Labels, complete marks, the corkboard and the plot grid are not sent either. An older version of Inkcomplete open on another device does not know note pages and can send them (section 31).
 
+**Pictures are never sent.** Where the text sent holds a picture, Claude gets only "[picture: *description*]", with the description written for the picture in that place, or "[picture]" for a picture without one: not the picture, not its caption, not its file name (section 39). Earlier versions (section 41) and the trash are never sent either. An older version of Inkcomplete, open on another device or in another tab, does not know pictures and sends a picture's line as it is written: its description, its caption and the picture's file name in the book, never the picture itself (section 31).
+
 Other scenes and bible entries are read afresh for each request, so a change you made, or one that arrived by sync, is what Claude sees.
 
 In a screenplay the same rules hold, and the text sent is the script as Fountain; section 34 says what that includes.
@@ -486,9 +498,9 @@ An entry saves as you type, exactly as a scene does: each keystroke is noted dow
 
 **No assistant inside an entry.** Typo fixes, Continue and notes do not run while you write in an entry, and **Ask Claude** says "Open a scene to ask about it."
 
-**Notes on an entry.** Each entry's row in the binder has a **⋯** button ("Actions for …") with **Add a note…** and, once the entry has notes, **See its notes**. Inside an open entry, **Add a note** sits just above **Entry text** (with **Notes · 1** beside it once the entry has notes), so you can put a note on selected words of the entry too (section 35).
+**Notes on an entry.** Each entry's row in the binder has a **⋯** button ("Actions for …") with **Add a note…** and, once the entry has notes, **See its notes**. Inside an open entry, **Add a note** sits just above **Entry text** (with **Notes · 1** beside it once the entry has notes), so you can put a note on selected words of the entry too (section 35). **Aa** (section 38) and **Insert picture** (section 39) sit there as well: an entry can hold pictures, such as a map or a face, in a screenplay's story bible too. Its earlier versions are in the **History** tab (section 41).
 
-**Move an entry to the trash.** Choose **Move to trash** under the entry. Inkcomplete always asks first: "Move “*title*” to the trash?". The entry leaves the binder but stays in the book's files, in the `trash` folder (section 7). If it cannot be moved, a banner says "Could not move this entry to the trash." and the entry stays open with its text.
+**Move an entry to the trash.** Choose **Move to trash** under the entry. Inkcomplete always asks first: "Move “*title*” to the trash?". The entry leaves the binder but stays in the book's trash, where **Restore** brings it back to the story bible (section 42). If it cannot be moved, a banner says "Could not move this entry to the trash." and the entry stays open with its text.
 
 **What Claude is sent from it.** Only with the assistant on (sections 17 to 23). A continuation, notes and a question send the entries whose title or other name appears in the scene (in its title, synopsis or text, as a whole word, whatever the capital letters): each such entry's title, other names and text. At most about 6,000 tokens of entries go with one request. When more are named, the ones named nearest the end of the scene go first, and an entry is sent whole or not at all, so an entry larger than about 6,000 tokens on its own is never sent with these. A whole-book check sends every entry (section 22). A typo check sends no entry; it only uses the titles and other names, here in your browser, so that a fix does not change them.
 
@@ -500,7 +512,7 @@ Make a Scene (the corkboard) shows the book as cards, one per scene, so you can 
 
 **Groups.** Cards are grouped by the folders at the top of the binder, usually chapters, in book order. Scenes that sit at the top level, outside any folder, are in a group called **No chapter**, which comes first. Each group has a heading such as "Chapter 1 · The Longest Winter · 3 scenes · 1,203 words". A group with no words yet says "outline only" instead of a word count. Once at least one scene in the group is marked complete, the heading ends with, for example, "2 of 3 complete"; until then that part is not shown. A chapter's labels show beside its heading. The scenes of a section stay in their chapter's group, each with a caption such as "Section 2.1 · The storm" (section 28).
 
-**Cards.** Each card shows the scene's number (such as 1.2), its status, a tick if it is complete, its title, its labels, its synopsis, its point of view and its word count. Choose the title to open the scene in the writing screen. Note pages have no card (section 29). A scene with open notes (section 35) shows how many at the top of the card, and up to two of them as small post-its (the first 60 characters); choose one to go to it in the scene. More than two adds a link, for example "and 3 more", to the rest on the Procrastinote page. The small **+** button on each card ("Add a note") adds a note on the whole scene.
+**Cards.** Each card shows the scene's number (such as 1.2), its status, a tick if it is complete, its title, its labels, its synopsis, its point of view and its word count. Choose the title to open the scene's card in place: a window called **Scene card** (on a phone it fills the screen) with the same fields as the **Scene card** tab of the writing screen (section 5), saved as you type. **Open in Write** opens the scene's text in the writing screen; **Close** (or **Escape**) goes back to the corkboard. If the scene goes while the card is open, for example to the trash on another device, the window says "This scene is not here any more." Note pages have no card (section 29). A scene with open notes (section 35) shows how many at the top of the card, and up to two of them as small post-its (the first 60 characters); choose one to go to it in the scene. More than two adds a link, for example "and 3 more", to the rest on the Procrastinote page. The small **+** button on each card ("Add a note") adds a note on the whole scene.
 
 **Move a card with the mouse or a finger.** Drag the handle (⠿) on the card. Dropping it on another card puts it before that card, or after it when you drag down within the same group. Dropping it on the empty part of a group puts it at the end of that group. Dropping it anywhere else moves nothing. Moving a card moves the scene in the book: the binder and the numbers change with it.
 
@@ -535,6 +547,8 @@ These cell notes are the plot grid's own short texts. You can also stick one of 
 | Hero’s journey | Ordinary world, Call to adventure, Refusal of the call, Meeting the mentor, Crossing the threshold, Tests, allies and enemies, Approach, Ordeal, Reward, The road back, Resurrection, Return with the elixir |
 
 A scene's beat is kept when you switch to another template; it shows "—" there, and comes back when you switch back.
+
+**About the beats.** The small "i" in a ring beside **Beat template** opens **About the beats**: where each template comes from, and one sentence on what each beat is for, in our own words. The chosen template comes first; buttons at the top show the others. **Close**, at the top right, or **Escape** closes it.
 
 **Where a thread goes quiet.** Once a plot line has a note, every run of three or more scenes in a row without a note in that line is shaded, and listed under **Noticed** below the grid, for example "“Debt” is not in 4 scenes in a row, from 2.1 Wreckage to 3.2 Burning the Pages." When a line has no note after a certain scene, it says "“Debt” has no scene after 2.2 The Stranger. Does it return, or does it end there?" The scene numbers are links to the scenes. Nothing is noticed before a line's first note, in a line with no notes, or in a book of fewer than three scenes. For a screen reader, the first shaded cell of each stretch says how long it is, as part of its name, so you hear it when the arrow keys reach it: for example "Debt, Mist: empty. Quiet stretch, 4 scenes". The **Noticed** list under the grid says the same in words. This is simple counting on your device; nothing is sent anywhere.
 
@@ -594,7 +608,9 @@ A note page can carry labels but has no complete mark. (A complete mark it had a
 
 A note page is kept in the zip export and synced to your storage like a scene. If one device turns a scene into a note page while the other edits it, the **Needs your attention** screen shows both, with a **Page** row ("Scene" or "Note page").
 
-**Move to trash** asks "Move this note page to the trash?" when the page has words. Moving a folder asks, counting scenes and note pages apart, for example "Move “The ferry” and its 2 scenes and 1 note page to trash?" or "Move “Research” and its 1 note page to trash?".
+**Move to trash** asks "Move this note page to the trash?" when the page has words. Moving a folder asks, counting scenes and note pages apart, for example "Move “The ferry” and its 2 scenes and 1 note page to trash?" or "Move “Research” and its 1 note page to trash?". A trashed note page is listed on the Trash screen as a **Note page** (section 42).
+
+In a novel, a note page has **Aa**, **Insert picture** and the **History** tab, as a scene does (sections 38, 39 and 41). In a screenplay it has the **History** tab only. Find and replace looks in note pages only when you tick **Note pages too** (section 43).
 
 ## 30. If something looks wrong
 
@@ -695,18 +711,44 @@ A note page is kept in the zip export and synced to your storage like a scene. I
 | "This book is kept in a storage this version of Inkcomplete does not know. Reload the page to update." | The book was linked by a newer Inkcomplete. Reload the page to get the newest version. Nothing is sent or lost meanwhile (section 31). |
 | "Could not save the keys on this device." | The browser refused to store your storage keys. Check that you are not in a private window and that the device has space, then connect again. |
 | The storage screen is blank in a tab of an older Inkcomplete | The book is kept in S3-compatible storage, which that older copy does not know. Reload the page. Nothing is lost (section 31). |
+| A picture shows an empty frame with "Picture not on this device yet." | The picture has not arrived from your storage yet, or it was moved to the trash. Wait for the book to sync; if it stays, look in **Trash** (section 42). Its line in the text is kept either way. |
+| A picture shows an empty frame with "This picture is not in the book." | The text names a picture the book does not hold, for example after importing a Markdown file exported with pictures. Remove the frame, or insert the picture again (section 39). |
+| "This file is not a picture Inkcomplete can use. Try a JPEG or PNG." | The file is not a picture this browser can read. HEIC pictures from an iPhone open in Safari only; elsewhere, save them as JPEG first. |
+| "This picture is too large to open in the browser." or "This picture is too large to store, even scaled down." | The file is over 60 MB or 40 megapixels, or it cannot be made small enough. Make it smaller in another program first (section 39). |
+| "There is not enough room in this browser’s storage for this picture." | Free some space on the device, or empty the book's trash (section 42). |
+| "This book’s pictures have reached 150 MB, the trash included. Empty the trash to make room." (or "… No more can be added for now.") | A book holds up to 150 MB of pictures, and pictures in the trash count. Delete pictures in the trash for good (section 42), or move unused pictures to the trash and then empty it. |
+| "The copy of this picture in your storage is too large to use. It is left as it is." or "… is not a picture Inkcomplete can use. It is left as it is." | The file in the book's `images` folder in your storage was put there or changed by another program. Inkcomplete does not touch it. Put the right file back, or insert the picture again. |
+| "This picture could not be copied to or from your storage. It will be tried again." | Nothing to do: it is tried again by itself. The storage screen counts such pictures. |
+| "A picture was changed in two places. Both are kept in Pictures." on **Needs your attention** | A picture file was changed outside Inkcomplete. Both are kept; move the one you do not want to the trash on the Pictures page (section 40). |
+| A picture you moved to the trash is back in Pictures | Another device restored it, or a device still runs an older Inkcomplete (section 31). Move it to the trash again if you meant to. |
+| A version you expected is not in **History** | Earlier versions are kept on the device where the writing happened, at most one every ten minutes while you write, and older ones are thinned out (section 41). Look on the device you wrote on. A book opened from a zip or from storage starts with no history on this device. |
+| "This browser is short of space, so the oldest earlier versions were removed. Your current text is safe." (or "… earlier versions can no longer be kept.") | Free some space on the device, clear the history of books you do not need it for (**Settings**, **History on this device**), or empty the trash. Your text keeps saving either way. |
+| "Nothing was restored, because you were typing in it. Stop typing and try again." | Your typing won, and both texts are in **History**. Stop typing and choose **Restore this version** again. |
+| The trash came back after you emptied it, or something you deleted for good is back | Another device still runs an older Inkcomplete, or was offline when you emptied it, and put its copy back (section 31). Nothing is lost. Reload Inkcomplete on every device, then empty the trash again. |
+| A scene came back at the end of the book | A device restored it from the trash where the scene's old place was not known, or it came back from another device's trash (section 42). Drag it to where it belongs. |
+| Items under "Removed from the trash on another device" | Another device restored them or deleted them for good, and this device kept their text in its history (section 42). Choose **Delete for good** here too if you want them gone. |
+| A note says "The words have changed since this note was made." after a replace | Find and replace changed words the note was on. The note stays on them; check that it still fits (section 43). |
+| A paragraph looks the same but your storage shows it changed after a replace | A replace writes the paragraphs it changes in the editor's usual form, for example `_x_` as `*x*` (section 43). The words and emphasis are the same. |
+| **Find and replace** is not in the binder | It is offered in novels only, not in a screenplay (section 43). |
 
 Found a bug or want to ask for something? Open an issue at https://github.com/Inkcomplete/write/issues.
 
 ## 31. Known limits
 
-- **Deleting files by hand in your storage.** If you delete or empty a scene's file yourself in your storage (in Google Drive, OneDrive, the folder or your bucket), and another device has not synced for a while, that device can put its older text back on top of newer text when it next syncs. Delete scenes inside Inkcomplete instead, where they go to the trash.
+- **Deleting files by hand in your storage.** If you delete or empty a scene's file yourself in your storage (in Google Drive, OneDrive, the folder or your bucket), and another device has not synced for a while, that device can put its older text back on top of newer text when it next syncs. The newer text is not lost: it is in **History** on the device it was overwritten on (section 41), but only there. If a device holds an older copy of that scene in its trash, the scene can instead come back at the end of the book, or stay in the trash with the newer text kept beside it as "(this device)". Pictures are different: a trashed picture whose file you remove from the storage's `trash` folder is gone on every device, because pictures have no history. Delete scenes and pictures inside Inkcomplete instead, with **Move to trash** and the Trash screen (section 42).
 - **A folder on your computer has no bin or version history.** Google Drive and OneDrive keep deleted files in their bin, and earlier versions of files, for a while, so you can get older text back there. A folder on your computer keeps nothing like that: a file overwritten or deleted there is gone. Nor does an S3 bucket, unless you turn on versioning there (the [setup guide](s3-setup.md) recommends it). Keep backups: export the book as a zip now and then (section 7).
 - **The assistant is a helper, not an editor.** Typo fixes miss real-word slips and some British and American spelling pairs (section 19). Notes and answers can be wrong. Nothing the assistant writes is saved except the fixes, continuations and notes you let it apply, which are ordinary edits in your book.
 - **The key and a shared address.** Every site published under the same GitHub account address, `inkcomplete.github.io`, can read this app's browser storage. While your key is remembered on the device (section 17), such a site could also use it. The same goes for your S3 storage keys while they are remembered (section 36), and the address of your bucket is stored in plain form. This matters only if someone publishes another site under that account; if you run your own copy, publish it under an account or domain that holds nothing else.
 - **An older version of Inkcomplete on another device, or in a tab left open.** Reload Inkcomplete on every device, and in every open tab, after an update. An older version knows nothing of what this step added. When it merges the book's details with a change from this device, it leaves out the beats of the plot grid, the book's list of labels, and the labels, label notes and complete marks on chapters and sections. This version notices and keeps them, so with one older copy and one current copy nothing is dropped. With a third device that has not synced since, a beat, a label, or a label or complete mark on a chapter or section can still be lost, or one you removed can come back; check them once every device has reloaded. It can bring back a story bible entry you moved to the trash on this device; move it to the trash again. It shows sections as plain folders, and starts the scene numbers again inside them. It shows note pages as ordinary scenes: it counts them in the word total, numbers them, runs the assistant inside them, and **may send them to Claude** as other scenes and in a whole-book check. With two devices on different versions, that is a privacy point: a note page you never meant for Claude can reach it from the older device. It does not show your notes (the post-its) at all; see below.
 - **A plot note on a scene trashed elsewhere.** If one device moves a scene to the trash while the other writes a plot grid note for it, the note is kept in the book's details but is not shown anywhere, and nothing says so.
-- **A trashed scene or entry can come back.** If its copy in the trash and its removal reach another device in different syncs, a scene or story bible entry you moved to the trash can reappear. No text is lost. Move it to the trash again.
+- **Something trashed or deleted for good can come back.** No text is lost in any of these; move it to the trash, or delete it for good, again:
+  - A device that was offline while you moved a scene to the trash and then deleted it for good puts its live scene back when it comes online.
+  - A device on the version of Inkcomplete before the Trash screen puts trash files back into your storage when they are gone from it. While any device runs that version, an emptied trash or an item deleted for good can come back, a restored picture can go back to the trash, a deleted picture can return, and a picture can show in Pictures and in the trash at the same time. Reload Inkcomplete on every device after an update.
+  - If you move a picture to the trash and delete it for good before another device has synced, that device still has the picture in the book and sends it back. It returns everywhere with an empty description, and the room is freed on this device only. Let the other device sync between the two steps.
+  - After another device deletes a picture for good, a copy left in the storage (if that device's removal failed, or it runs an older version) can come back into the book with an empty description.
+  - A picture restored on a device that did not move it to the trash has an empty description there. Describe it again on the Pictures page (section 40).
+- **Earlier versions are kept on one device only.** History (section 41) lives in this browser on this device. It is not synced, not in the zip and not in your storage, and clearing the browser's data, or deleting the book from this device, removes it. Each device keeps its own versions of what changed there and of what arrived from other devices.
+- **"Delete for good" is for good on this device.** Another device that had the same thing in its trash keeps its text in its own history and lists it under **Removed from the trash on another device** until you delete it for good there too (section 42). Google Drive and OneDrive also keep deleted files in their own bin for a while, and a bucket with versioning keeps old versions; Inkcomplete does not use them.
 - **The last words of a plot note.** A plot grid note is saved when you press Enter or leave the cell, not on every keystroke like a scene. If the browser crashes while you are typing in a cell, the words typed since the cell opened can be lost.
 - **A label deleted on one device while it is used on the other.** If you delete a label on one device while the other device puts that label on a scene, the label disappears from view on both. The scene's file still names it, but no pill shows. Make the label again and tick it on the scene.
 - **A label or complete mark taken off can come back.** If you take a label or a complete mark off a scene on one device, and the other device changed that scene's marks (or saved the scene) before the two synced, the mark comes back, because marks from both devices are joined (section 27). Take it off again.
@@ -723,11 +765,11 @@ Found a bug or want to ask for something? Open an issue at https://github.com/In
 - **Importing a Fountain file splits it at scene headings.** A file made from a script whose scene files each held several scene headings comes back as more, smaller scenes. The words are all there, in the same order.
 - **Exports leave things out.** The PDF, Final Draft and Fountain files leave out note pages and the names of folders (acts, chapters and sections). The PDF and Final Draft files also leave out comments between `/*` and `*/`, notes in `[[` and `]]`, section lines starting with `#`, synopsis lines starting with `=`, a title page typed at the top of a scene, and scene numbers such as `#12#` typed in a heading; the Fountain file keeps those in the text. The zip export holds everything.
 - **Final Draft files have not been tested in Final Draft.** The Final Draft export follows the file format as far as it could be checked here, but nobody has yet opened one in Final Draft itself. If you try it, the list of what to look for is in the owner's checks (docs/manual-checks.md, section 9), and an issue telling us what you saw helps.
-- **No font is bundled.** The script is shown in Courier Prime if your device has it, otherwise in Courier New, Courier or your device's own monospaced typeface, so line lengths can differ a little between devices. The PDF is set in the standard Courier of whatever reads it.
+- **The script page and the PDF use different typefaces.** The script is shown in Courier Prime, which comes with the app, whatever you chose under **How the page looks** (section 38). The PDF is set in the standard Courier of whatever reads it and embeds no typeface, so its lines can break a little differently from the screen.
 - **Notes in an older version of Inkcomplete.** An older version, on another device, does not show your notes (section 35) at all, but leaves them alone and keeps syncing the book's text. A zip it exports has no notes, and if it moves the book to another folder, the notes stay in the old folder (and on your updated devices). A zip from this version opened in an older version loses its notes there. Update every device and nothing is lost: the notes are still in your storage.
 - **A tab of an older Inkcomplete left open in the same browser.** It does not know notes. In a book that has notes it cannot finish saving to your storage when the book is kept in Google Drive or OneDrive: it says the save failed, every time it tries. (With a folder on your computer it saves as before.) Nothing is lost. Reload that tab.
 - **A book with many notes takes longer to open on a new device the first time.** Each note change is its own small file, and each is fetched once.
-- **Notes cannot be deleted for good yet.** **Move to trash** hides a note everywhere but in the **In the trash** list of the Procrastinote page, where **Restore** brings it back. Its files stay in the book.
+- **Notes cannot be deleted for good yet.** **Move to trash** hides a note everywhere but in the **In the trash** list of the Procrastinote page, where **Restore** brings it back. Its files stay in the book. Notes are not on the Trash screen, and **Empty the trash** does not touch them; "delete for good" for notes is planned.
 - **Two identical loose notes.** When a note's file was changed outside Inkcomplete and two devices both settled it, or Google Drive held two copies of it, the same text can come back as two loose notes. Nothing is lost; move one to the trash.
 - **A highlight can be lost when a word changes.** Inkcomplete would rather lose a note's highlight than put it on the wrong words. A note on a whole paragraph, or on a short line of speech on its own, has no words around it to be found by, so changing a word in it can lose the highlight. The note stays on the scene, with its words quoted (section 35).
 - **Tab does not reach every line type everywhere.** It skips a type the saved file could not keep in that place, for example Dialogue with no Character above it, and a second Parenthetical straight under another cannot be reached with it. Type the brackets yourself, or use **Line type**, which refuses a type the file cannot keep and says so to screen readers.
@@ -741,6 +783,11 @@ Found a bug or want to ask for something? Open an issue at https://github.com/In
 - **Right-to-left text in Word.** Hebrew or Arabic paragraphs go into the Word file with every character, but are not marked as right-to-left, so Word may set them left to right. The Word file names its fonts (Times New Roman) but does not include them.
 - **The Word file has not been opened in Microsoft Word by us.** It was checked against the file format and in LibreOffice. If Word asks to repair it, please open an issue.
 - **Your S3 storage costs what your provider charges.** Inkcomplete makes small requests every few seconds to minutes while a book is open (the [setup guide](s3-setup.md) has the detail). Your provider bills them, not Inkcomplete.
+- **Pictures in an older version of Inkcomplete.** A device or tab still on the version before pictures shows a picture's line as text, such as `![A lighthouse at night](images/…)`, and keeps it as it is, but does not sync or zip the pictures themselves. If its assistant is on, it sends that line to Claude as written: the description, the caption and the picture's file name, never the picture. Reload Inkcomplete on every device after an update.
+- **A Markdown export with pictures cannot be imported with them.** It is a zip (section 37). Importing its `book.md` keeps the picture lines, which then show "This picture is not in the book." To move a book with its pictures, use the book zip (section 7).
+- **A large export is made in memory.** Every picture is read and copied into the file at once. Near the 150 MB limit, a phone browser may run out of memory and say only "Could not export …".
+- **Colours of a picture.** The browser writes its own colour profile into a stored JPEG, not the camera's, so colours on a wide-colour screen can differ slightly from the original.
+- **Letters outside the Latin alphabets** (Greek, Cyrillic and others) are shown in your device's own typeface, whatever you chose under **How the page looks**: the typefaces that come with Inkcomplete hold Western and Central European letters only.
 
 ## 32. Write a screenplay
 
@@ -755,6 +802,7 @@ A screenplay is written in a script editor, where **Tab** changes a line's type 
 - The scene's name in the binder, the corkboard and the plot grid is its first scene heading, without a scene number such as `#12#` at its end. A scene with no heading is called "Untitled scene". The scene card has no **Scene title** and no **Word target**; its other fields are the same. A line under the card says the scene is stored as a Fountain text file.
 - Pages are counted in place of words (below).
 - **Settings** has an **Author** field for the book (section 33).
+- There is no **Aa**, **Insert picture** or **Find and replace** for the script. The script page is always in Courier Prime and does not follow **How the page looks** (section 38); a screenplay's note pages are in the script editor too. Story bible entries work as in a novel, pictures and look included. A screenplay can have a cover and a Pictures page (section 40), and its **History** tab and **Trash** work as in a novel (sections 41 and 42).
 
 **The line types.** The picker offers seven.
 
@@ -875,7 +923,7 @@ Choose a note, or move to it with **Tab**, to open it. Its buttons are:
 - **Edit**: changes the text. An edited note says "(edited)" after its date. Replies have **Edit** and **Move to trash** too.
 - **Colour**: **Yellow** (the default), **Green**, **Blue** or **Pink**; the cursor goes to the colour it has now. Colour means whatever you want it to mean; Inkcomplete gives it no meaning.
 - **Attach to…**: moves the note to something else (below).
-- **Move to trash**: asks first, for example "Move this note and its 2 replies to the trash?". The note disappears from everywhere except the **In the trash** list on the Procrastinote page. There, **Restore** brings it back where it was. A note cannot be deleted for good yet.
+- **Move to trash**: asks first, for example "Move this note and its 2 replies to the trash?". The note disappears from everywhere except the **In the trash** list on the Procrastinote page. There, **Restore** brings it back where it was. A note cannot be deleted for good yet, and notes are not on the book's Trash screen (section 42).
 - **Go to text** beside the text, or **Go to** on the Procrastinote page, takes you to its words or to what it is on.
 
 A long note shows its first lines and **Show all**. A note that came from Claude (**Keep as a note**, section 21) says **From Claude** and carries the name Claude.
@@ -983,23 +1031,191 @@ A novel's **Export** menu has three items: **Word document (.docx)**, **Markdown
 1. In the binder, under the story bible, choose **Export**, then **Word document (.docx)** or **Markdown (.md)**. A dialog opens, called **Export as a Word document** or **Export as Markdown**. It says: "For sending to someone to read. Note pages, notes, the story bible and the trash are left out."
 2. Under **What to export**, choose **The whole book**, or one of the book's top-level chapters (or acts or parts). A chapter that holds only note pages is not listed.
 3. Tick **Include scene titles** if you want each scene's title printed as a small heading. It is off at first; then scenes are separated by a break.
-4. For Word only: choose the **Paper size**, **A4** (chosen at first) or **US Letter**, and type an **Author** if you want one on the title page.
+4. For Word only: choose the **Paper size**, **A4** (chosen at first) or **US Letter**, and type an **Author** if you want one on the title page. When you export the whole book and the book has a cover (section 40), **Include the cover** is there too, ticked at first.
 5. Choose **Export**. While the file is made it says "Exporting…". The file downloads, and the line beside **Export** says, for example, "Exported 4,512 words to My Book.docx." The count is the words of the scenes in the file; headings are not counted.
 
 Your latest typing is saved first, so the file has what is on screen. Exporting changes nothing in the book and sends nothing anywhere: the file is made in your browser. If there is nothing to put in the file, the dialog says "There is nothing to export yet." and makes no file.
 
 **What the file holds.** Your scenes' text in the order of the binder, with bold and italic, and the names of your chapters and sections as headings. A scene with no text is left out. A scene outside any chapter is printed where it stands in the binder: after a chapter, it reads as part of that chapter, and a file imported again puts it there.
 
+**Pictures.** The pictures in the scenes exported go into the file, where they stand in the text (below). A picture not on this device yet, or one the book does not hold, is left out, and the line beside **Export** says so, for example "1 picture not on this device yet was left out." or "2 pictures not in the book were left out." Each picture goes in exactly as it is stored in the book.
+
 **What it never holds.** Note pages, your notes (the post-its), Claude's notes, the story bible, scenes in the trash, the scene card (synopsis, status, labels, POV, place, facts), the plot grid, your settings and any key.
 
 **Chapter headings.** A chapter's heading is its title exactly as the binder shows it. Only when the title is empty, or is still "Untitled chapter" (or "Untitled act", "Untitled part", "Untitled section"), the heading is the word and number instead, such as "Chapter 3", "Act 1" or "Section 2.1", numbered as in section 28. A folder that holds only note pages prints nothing and takes no number. An empty chapter prints its heading. No scene numbers are printed.
 
-**The Word file.** A title page with the book's title and, if you typed one, the author. Each top-level folder (a chapter, or an act or part) starts on a new page as a Heading 1; a folder inside it (a section, or a chapter inside an act) is a Heading 2, and anything deeper a Heading 3, so Word's navigation pane shows your structure. With **Include scene titles**, a scene's title is a heading one level below its folder. Scenes are separated by a centred `* * *`. The text is set as a manuscript: Times New Roman 12 point, double-spaced, the first line of each paragraph indented 1.27 cm, except the first paragraph after a heading or a break. Page numbers are at the top right from the second page. A file of one chapter has no title page and starts with the chapter. The file is named after the book, for example "My Book.docx", or "My Book - Chapter 2.docx" for one chapter.
+**The Word file.** A title page with the book's title and, if you typed one, the author. Each top-level folder (a chapter, or an act or part) starts on a new page as a Heading 1; a folder inside it (a section, or a chapter inside an act) is a Heading 2, and anything deeper a Heading 3, so Word's navigation pane shows your structure. With **Include scene titles**, a scene's title is a heading one level below its folder. Scenes are separated by a centred `* * *`. The text is set as a manuscript: Times New Roman 12 point, double-spaced, the first line of each paragraph indented 1.27 cm, except the first paragraph after a heading or a break. Page numbers are at the top right from the second page. A file of one chapter has no title page and starts with the chapter. A picture is a centred paragraph, made to fit the page, with its description as the alt text that screen readers read, and its caption, if it has one, centred under it. With **Include the cover**, the cover is the first page, before the title page. The file is named after the book, for example "My Book.docx", or "My Book - Chapter 2.docx" for one chapter.
 
-**The Markdown file.** One plain text `.md` file. Top-level folders are `#` headings, folders inside them `##`, deeper ones `###`, and scenes are separated by a line `***`. With **Include scene titles**, a scene's title is a heading one level below its folder. The text of each scene is written as Inkcomplete stores it, with `**bold**` and `*italic*`. There is no title and no author line. One thing is added: a backslash in front of anything a Markdown program would read as something other than your words, so the file shows the same text as the Word file. At the start of a line that is `#`, `>`, a dash, plus or star before a space (dialogue that starts with a dash stays dialogue, not a list), a number before `.` or `)` (`1986. That year`), and a line made only of dashes, `=`, `***` or `___`; anywhere in a line it is `<` (so `<Run>` is not taken for a tag and dropped), a backtick, `[`, `~`, `|`, and an `&` that would start a character such as `&copy;`. Inkcomplete and its own import read `\-` as `-`, so nothing changes in the book. Two things are left out because a Markdown program would not show them anyway: white space at the end of a line, and an indent of four spaces or a tab at the start of one (it would turn the paragraph into code).
+**The Markdown file.** One plain text `.md` file. When the part you export has pictures, you get a zip instead, named after the book (for example "My Book.zip"), holding `book.md` and a folder `images` with the pictures; in `book.md` each picture is a standard Markdown picture line, `![description](images/… "caption")`, that most Markdown programs show. The cover is not in it. Such a zip is for reading: it cannot be imported back with its pictures (section 31). Top-level folders are `#` headings, folders inside them `##`, deeper ones `###`, and scenes are separated by a line `***`. With **Include scene titles**, a scene's title is a heading one level below its folder. The text of each scene is written as Inkcomplete stores it, with `**bold**` and `*italic*`. There is no title and no author line. One thing is added: a backslash in front of anything a Markdown program would read as something other than your words, so the file shows the same text as the Word file. At the start of a line that is `#`, `>`, a dash, plus or star before a space (dialogue that starts with a dash stays dialogue, not a list), a number before `.` or `)` (`1986. That year`), and a line made only of dashes, `=`, `***` or `___`; anywhere in a line it is `<` (so `<Run>` is not taken for a tag and dropped), a backtick, `[`, `~`, `|`, and an `&` that would start a character such as `&copy;`. Inkcomplete and its own import read `\-` as `-`, so nothing changes in the book. Two things are left out because a Markdown program would not show them anyway: white space at the end of a line, and an indent of four spaces or a tab at the start of one (it would turn the paragraph into code).
 
 **Remembered on this device.** Your choices in the dialog, the author included, are remembered for each book on this device. They are not saved in the book, not synced to your other devices and not in a zip. If a chosen chapter is gone, the dialog goes back to **The whole book**.
 
 **Screenplays** keep their own **Export** menu (PDF, Final Draft, Fountain and the zip; section 33). Word and Markdown are offered for novels only.
 
 Importing a Word or Markdown file made this way gives the chapters and scenes back, but not everything (section 31).
+
+## 38. How the page looks
+
+Choose **Aa** in the line above the text of a scene, a note page or a story bible entry. A small window, **How the page looks**, opens with four controls; **Escape**, or a click outside it, closes it. The same controls are in **Settings**, under **How the page looks**, with a sample paragraph that shows your choice.
+
+- **Typeface**: **Literata** (the usual one), **Source Serif 4**, **EB Garamond**, **IBM Plex Sans**, **Atkinson Hyperlegible**, **Courier Prime (typewriter)**, **OpenDyslexic**, **Your device's serif** or **Your device's sans-serif**.
+- **Text size**: a slider from 14 to 28 px, with the size beside it, for example "18 px".
+- **Line spacing**: **Tight**, **Normal**, **Loose** or **Double**. **Double** also indents the first line of each paragraph and leaves no gap between paragraphs, like a typed manuscript.
+- **Page width**: **Narrow**, **Normal** or **Wide**, the width of the column of text.
+
+**Back to the usual look** puts back Literata, 18 px, **Normal** spacing and **Normal** width. It is greyed out while the usual look is in use.
+
+The look is saved as you choose it, and it is one of your settings, so it follows you to your other devices with them (section 17), and a size chosen at a desk applies on your phone too. It changes only how the text looks on your screen: never the text itself, and never an export. It applies to scenes, note pages and story bible entries in a novel, and to story bible entries in a screenplay. The script page of a screenplay, and a screenplay's note pages, stay in Courier Prime (section 32).
+
+**Light or dark.** In **Settings**, under **How the page looks**, **Light or dark** offers **Same as this device** (chosen at first), **Light** and **Dark**. It changes the whole app. Unlike the look, it is "Kept on this device only.": a phone at night and a screen at a desk can differ. This manual and the privacy page follow your device's own light or dark setting, not this choice.
+
+**The typefaces come with Inkcomplete.** They are downloaded once with the app, about 1.5 MB, and work offline; nothing is fetched from another site to show your text. They hold the letters of Western and Central European languages; other alphabets are shown in your device's own typeface (section 31). The interface itself is set in IBM Plex Sans. All the typefaces are free, under the SIL Open Font License; the README lists them with their makers, and the licence of each is in the app's `fonts` folder.
+
+## 39. Pictures
+
+A scene, a note page or a story bible entry can hold pictures: a map, a face, a photo of a place. A picture is a line of its own in the text, with a description and, if you like, a caption under it. The script of a screenplay holds no pictures, but its story bible entries can.
+
+**Insert a picture.**
+
+1. Put the cursor where the picture should go, or select some words: the picture then goes after the paragraph they are in, and the words stay. With no words selected, the picture goes at the cursor; in the middle of a paragraph it splits the paragraph there.
+2. Choose **Insert picture** above the text. A window, **Insert a picture**, opens. You can also paste a picture, or drop a picture file on the text: the same window opens with it.
+3. Choose **Choose a file**, or one of the **Pictures in this book** to use a picture the book already has. "Location and camera details are removed from pictures you add."
+4. Type a description under **Describe the picture**: "Read aloud by screen readers and shown if the picture cannot load." For a picture that is only there to look nice, tick **This picture is decoration only** instead.
+5. Type a **Caption (optional)** if you want words shown under the picture.
+6. Choose **Insert**. While the picture is made ready it says "Getting the picture ready…". **Cancel** inserts nothing.
+
+Without a description or the tick, it says "Describe the picture, or tick “This picture is decoration only”."; without a picture, "Choose a file or a picture in this book." If it could not be stored, "Could not add the picture. Try again."
+
+**A picture in the text.** Choose a picture to select it. A bar called **Picture** appears with:
+
+- **Edit description**: changes the description and caption of this one use of the picture. The same picture elsewhere keeps its own.
+- **Remove from this scene** (or **Remove from this page**, **Remove from this entry**): takes it out of the text. The picture stays in the book, on the Pictures page.
+- **Move to trash**: moves the picture itself to the book's trash. If it is used anywhere, Inkcomplete first says, for example, "This picture is used in 2 places. They will show an empty frame." Those places keep the picture's line, so it shows again if you restore it from the trash (section 42).
+
+**What happens to a picture on the way in.** Your browser draws the picture again, and only that new picture is kept: its location, camera make and model, date and every other detail stored inside the file are removed, and the original file is not kept. It is stored as a JPEG (or as a PNG when it has see-through parts), at most 2,400 pixels on its longest side (3,000 for a cover), and scaled down further if it would be larger than 4,000,000 bytes. You can bring in JPEG, PNG, WebP, GIF (its first frame), AVIF, and HEIC where the browser can read it (Safari); never SVG.
+
+**The limits.**
+
+| The limit | What it says |
+|---|---|
+| A file of up to 60 MB, and up to 40 megapixels | "This picture is too large to open in the browser." |
+| Each picture at most 4,000,000 bytes once scaled down | "This picture is too large to store, even scaled down." when even a small version is too large |
+| 150 MB of pictures in a book, the pictures in the trash included | "This book’s pictures have reached 150 MB, the trash included. Empty the trash to make room." when the trash holds a picture; otherwise "… No more can be added for now." |
+| Room in this browser's storage | "There is not enough room in this browser’s storage for this picture." |
+| A file that is not a picture | "This file is not a picture Inkcomplete can use. Try a JPEG or PNG." |
+
+**Pictures and your storage.** Pictures are part of the book, like its text, and are synced to your storage, in a folder called `images` inside the book's folder. The text goes first and pictures follow, so on another device a picture can show an empty frame with "Picture not on this device yet." for a while; the count of changes waiting in the top bar includes pictures (section 11). A picture is never changed in place: to change one, insert the new picture and move the old one to the trash. If a picture's file in your storage was changed by another program, both are kept, with "A picture was changed in two places. Both are kept in Pictures." on **Needs your attention**. A file there that is too large, or not a picture, is left as it is, and the picture says so. If a picture could not be copied to or from your storage, the picture says "This picture could not be copied to or from your storage. It will be tried again.", and the storage screen counts them: "1 picture could not be copied to or from your storage yet. The picture itself says why."
+
+A picture whose line names a picture the book does not hold shows an empty frame with "This picture is not in the book."
+
+**Pictures and Claude.** Claude never gets a picture. Where the text sent holds one, Claude gets only "[picture: *description*]", with the description written for the picture in that place, or "[picture]" without one: not the picture, its caption or its file name (section 23). Continue offers nothing when a scene ends with a picture, and a suggestion that would write a picture's marker or file name into your text is thrown away.
+
+**Pictures in exports.** The book zip holds every picture and the cover (section 7). The Word export puts the pictures in, with their descriptions as alt text and their captions, and, if you like, the cover; the Markdown export of a part with pictures is a zip with the pictures beside it (section 37).
+
+## 40. The cover and the Pictures page
+
+**The cover.** In the binder, under the story bible, choose **Add a cover**. A window, **Cover**, offers **Choose a file** or one of the **Pictures in this book**. A cover from a file is described "Cover of *your book's title*". Once a book has a cover, a small picture of it takes the button's place; choose it to change the cover, or choose **No cover** in the window to have none. The cover also shows at the start of the book's row on the home screen. It can be the first page of a Word export (section 37). If it cannot be changed, the window says "Could not change the cover. Try again."
+
+**The Pictures page.** Beside the cover, **Pictures** (with the number of pictures, for example **Pictures (3)**) opens a page listing every picture in the book, with a line such as "3 pictures · 147 kB". With none, it says "No pictures yet. Add cover art or pictures for your scenes."
+
+- **Add pictures** adds one or more picture files at once, to use later. They have no description yet, and say **Needs a description** until you give one.
+- The cover is marked **Cover**.
+- Each picture's **⋯** menu has:
+  - **Use as cover**, or **Stop using as cover**;
+  - **Edit description**: "This changes the description in Pictures only. Scenes keep the description they were given.";
+  - **Where it is used**: the scenes, note pages and entries that show it, or "Not used in any scene, note page or entry yet.";
+  - **Download**, when the picture is on this device: the picture as it is stored in the book;
+  - **Move to trash**: asks "Move this picture to the trash?", or, when it is used, says how many places will show an empty frame.
+
+If a change cannot be saved, the page says "Could not change the picture. Try again." A picture moved to the trash is listed on the Trash screen, where you can restore it or delete it for good (section 42).
+
+## 41. Go back to an earlier version
+
+Inkcomplete keeps earlier versions of your scenes, note pages and story bible entries **on this device**, so you can go back. Open one and choose the **History** tab in the inspector: "Earlier versions of this scene, kept on this device only."
+
+**What is kept, and when.**
+
+- **While you write:** when you start changing a scene, and then at most once every ten minutes while you keep changing it. The text as it stood before the change is kept. So typing within ten minutes of the last version changes the text without a new version.
+- **Before anything else replaces the text**, whatever the time: changes that arrive from another device, a scene removed on another device, settling a conflict (section 12), Claude's change (at most one version a minute), restoring an earlier version, and find and replace (section 43).
+- A blank page is not kept, except when another device removed the text or a replace emptied it.
+
+Each row says when it was kept (for example "Today 14:32", "Yesterday 09:10" or "3 March 2027 21:05", with the clock as your device shows it), why ("While you were writing", "Before changes arrived from another device", "Before it was removed on another device", "Before you settled a conflict", "Before Claude’s change", "Before you restored an older version" or "Before find and replace") and how many words it had. The list shows 50 at a time; **Show older versions** shows more. With none yet, it says "No earlier versions yet. Inkcomplete keeps one when you start changing a scene, and every ten minutes while you write."
+
+**Thinning.** Everything from the last 24 hours is kept. Older versions are thinned out: one an hour for the last week, one a day for the last month, then one a week. A book's history is kept under 50 MB of text; past that, the oldest versions go first. **Keep this version** on a row marks it with a pin and **Kept**: a kept version is never thinned out, and **Stop keeping** takes the mark off.
+
+**Look at a version.** **View** opens it: when and why it was kept, and its text. **Show what changed since then** marks what has changed between that version and the text now. **Copy the text** copies its words as plain text, without bold, italic or pictures.
+
+**Restore a version.** In the version's window, choose **Restore this version**. Inkcomplete asks, for example, "Replace the current text with the version from today 14:32? The current text is kept as a version first." Choose **Restore this version** again, and the tab says "Restored the version from today 14:32." Restoring brings back **the text only**: the title, synopsis, status, labels and the rest of the scene card stay as they are now. The current text is kept as a version first ("Before you restored an older version"), so a restore can itself be undone from History. **Ctrl+Z** cannot undo a restore: the editor starts afresh. When the text has notes on words (section 35), the question adds "Notes on words that are not in that version stay in the book and say so." A restore reaches your other devices like any change.
+
+It is refused, and says why, if you are typing in the text at that moment ("Nothing was restored, because you were typing in it. Stop typing and try again."), while your last changes are still being saved, or while the book is open in another tab.
+
+**Where history lives.** Only in this browser, on this device. It is not synced to your storage or your other devices, not in the zip, and never sent to Claude or anywhere else. It is not encrypted, like the book itself in the browser (section 8). Clearing the browser's data removes it, and so does deleting the book from this device. A book opened on a new device, from your storage or from a zip, starts with no history there. Each device keeps its own: the versions on your laptop are of what changed on your laptop, and of what arrived there from your other devices.
+
+**Clear history.** **Clear this scene’s history** at the foot of the tab (with "2 versions · 2 kB on this device") deletes every earlier version of that scene on this device, the kept ones too, after asking: "Delete all 2 earlier versions of “The Storm”? Versions you chose to keep are deleted too." In **Settings**, **History on this device** lists every book with its versions and their size, each with **Clear history**: "Your current text, the trash and unsettled conflicts are not touched." The same section links to the book's trash and says how large it is.
+
+**When the browser is short of space.** Your current text always comes first. If the browser has no room for a version, Inkcomplete thins out the history and tries again, and if there is still no room, it saves your text without a version. A notice says so once: "This browser is short of space, so the oldest earlier versions were removed. Your current text is safe." or "This browser is short of space, and earlier versions can no longer be kept. Your current text is safe." Choose **Dismiss** to close it. Free some space, clear the history of books you no longer need it for, or empty the trash.
+
+## 42. The trash
+
+Choose **Trash** in the binder (it says, for example, **Trash · 3** when the trash holds 3 things). "Things you moved to the trash stay here until you delete them for good." Nothing in the trash is ever emptied by itself.
+
+The screen lists what is in the book's trash, with its size, for example "3 items · 31 kB", and a table: **Name**, **Kind** (**Scene**, **Note page**, **Story bible entry**, **Picture** or **Extra copy**), **Moved to trash** (when; a thing moved to the trash before this screen existed shows "—", and one that arrived from another device shows when it arrived) and **Size**. A picture shows a small copy of itself and its description. An **Extra copy** is "A second copy that syncing kept so no text was lost." (section 13). With nothing in the trash it says "Nothing regretted. Yet." and "The trash is empty."
+
+Your notes (the post-its) are not here: "Notes you moved to the trash are on the Procrastinote page, under “In the trash”." (section 35).
+
+**View** shows what is in the trash: the text (or the picture), and, for a text, its **Earlier versions** on this device.
+
+**Restore** puts it back, and says where, with a link, **Open it**:
+
+- A scene or note page goes back after the scene that was before it, if this device moved it to the trash and that scene is still there ("Restored “The Storm” to its place in “Chapter 2”."); else to the end of its old chapter; else to the end of the book. A scene moved to the trash on another device goes to the end of the book. The scenes of a trashed chapter come back one by one.
+- A story bible entry goes back to the story bible.
+- A picture goes back to the pictures, and every place that showed it shows it again. Its description is the one this device remembers, or none, and it is not made the cover again.
+- An extra copy comes back as a new scene at the end of the book, or as a new entry.
+
+Restoring never writes over the book. If the book already has that scene with other text, the copy from the trash comes back as a new scene at the end of the book. If the text is the same, only the trash copy goes, and the screen says "“The Storm” is already in the book."
+
+**Delete for good** asks first, for example "Delete “The Storm” for good? This cannot be undone. Its earlier versions are deleted too." (for a picture, "Delete this picture for good? This cannot be undone."). **Empty the trash** deletes everything in it for good, after asking "Delete all 3 items in the trash for good? This cannot be undone." These are the only things in Inkcomplete that cannot be undone. They reach only what is in the trash: never the book, a note or another book. After it, the screen says, for example, "Deleted “The Storm” for good." or "Deleted 3 items for good."
+
+**What "for good" means.**
+
+- **On this device**, the text is gone, with its earlier versions.
+- **In your storage**, the file is removed from the book's `trash` folder at the next sync. Google Drive and OneDrive keep deleted files in their own bin for a while, and the screen says so under **Empty the trash** for a book kept there. A bucket with versioning keeps old versions. Inkcomplete does not use either.
+- **On your other devices**, a picture deleted for good goes from their trash too. A scene, note page or entry goes from their trash, but each other device keeps its text in its own history, so that a file removed from the storage by mistake never takes your words with it. It is listed there under **Removed from the trash on another device**: "Another device restored these or deleted them for good. This device kept their text." Each has **View**, **Restore as new** and **Delete for good**. To remove a text from every device, delete it for good on each, or clear the history there (section 41).
+
+The same list shows things another device restored. They are back in the book already; **Delete for good** here removes only this device's copy of the old text.
+
+**Pictures in the trash count** toward the book's 150 MB of pictures (section 39). Empty the trash, or delete pictures there for good, to make room.
+
+If something goes wrong partway, the screen says "Something went wrong. What is still listed here is still in the trash."
+
+A few rare cases can bring something back after you deleted it for good or emptied the trash, mostly while a device runs an older version of Inkcomplete. Nothing is lost when that happens; section 31 lists them.
+
+## 43. Find and replace
+
+*Find the word you used forty times.*
+
+In a novel, choose **Find and replace** in the binder, under the story bible, or press **Ctrl+Shift+F** (⌘⇧F on a Mac) anywhere in the book. Your browser's own **Ctrl+F** is left alone. A screenplay has no **Find and replace**.
+
+1. Type what to look for under **Find**, and the new words under **Replace with** (leave it empty to remove what you find).
+2. Tick **Match case** to find only the same capital letters, and **Whole words only** to skip the word inside longer words.
+3. **What is searched.** The text of every scene, always. Tick **Note pages too** and **Sideworld (story bible) too** to search those as well. Titles, synopses and the rest of the scene card, the plot grid, your notes (the post-its), the trash and other books are never searched. If you opened the page from a scene, note page or entry, **Look in** offers **The whole book** and **This scene** (or **This note page**, **This entry**).
+4. Choose **Find**. The page says, for example, "3 matches in 3 scenes." or "Nothing found.", and lists the matches scene by scene, in book order, with the words around each and the match marked. At most 5,000 matches are listed ("Showing the first 5,000 of …"); **Replace all** still replaces every one.
+
+**Open** beside a scene or a match opens the scene with the match selected.
+
+**Replace** beside a match replaces that one; **Replace in this scene** replaces every match in that scene. **Replace all…** asks first, for example "Replace 12 matches of “Mara” with “Marta” in 5 scenes? Each scene’s text is kept as a version first, and you can undo the whole replace afterwards." If notes are on words the replace changes, it says how many: they stay in the book and say the words have changed (section 35). Choose **Replace all**, or **Cancel**.
+
+After a replace, the page says, for example, "Replaced 12 matches in 5 scenes.", with **Undo this replace**, and finds again by itself. If you change the words in **Find** or the ticks meanwhile, the buttons wait: "Press Find again to replace with these settings."
+
+**Undo.** Every scene a replace changes keeps its text in **History** first ("Before find and replace", section 41), so any scene can be put back from there. **Undo this replace** puts back the whole replace at once, and **Earlier replaces on this device**, at the foot of the page, keeps the last 5 replaces with **Undo this replace** on each; older ones are not kept there, only in each scene's History. An undo leaves alone any scene you have changed since, and says so ("1 scene was left alone because you changed it since.").
+
+**What a replace does to the text.**
+
+- It replaces your words exactly as you typed them, in the paragraphs where they were found. It never matches across two paragraphs, and never changes a picture.
+- A paragraph it changes is written again in the editor's usual form. On screen nothing looks different, but in the file in your storage, `_word_` becomes `*word*`, and lines of one paragraph are joined into one line. Links, code and HTML typed into the text are plain text to Inkcomplete, so their words are found and replaced too.
+- A scene that changed between **Find** and the replace is left alone, and so is a scene waiting on **Needs your attention** ("This scene has an unsettled conflict, so a replace leaves it alone."). The page says how many were left alone.
+- Replacing words with the same words changes nothing: "Nothing was changed, because the replacement is the same as the text found."
+- Your latest typing is saved first. A replace is refused while the book is open in another tab: "This book is open in another tab. Close it there to replace text here."
+- If this device has no room to keep a scene's text as a version first, the replace stops there and changes nothing after it, and the page names the scene it stopped at.
+
+A replace is an ordinary change: it reaches your other devices when the book syncs.
