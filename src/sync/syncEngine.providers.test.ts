@@ -3,7 +3,7 @@ import { ProjectStore } from '../store/projectStore';
 import { GDriveProvider } from '../storage/gdriveProvider';
 import { LocalProvider, type DirectoryHandleLike } from '../storage/localProvider';
 import { OneDriveProvider } from '../storage/onedriveProvider';
-import type { StorageProvider } from '../storage/types';
+import { AuthRequiredError, OfflineError, type StorageProvider } from '../storage/types';
 import { createFakeDirectory } from '../storage/testing/fakeDirectory';
 import { fakeDrive } from '../storage/testing/fakeDrive';
 import { fakeGraph } from '../storage/testing/fakeGraph';
@@ -287,10 +287,13 @@ describe('a renamed book that is linked again (step 9 fix wave, I1)', () => {
     await provider.connect();
     const store = new ProjectStore(`relink-${Date.now()}-${nextStoreNumber()}`);
     await store.open();
-    const other = await store.createProject('The Salt Road', 'novel');
-    const otherRef = (await linkProject(store, provider, other.id)).ref;
+    // The same-titled book's folder is not the first in the storage's listing, so an unordered
+    // search would read `Something else` before it.
     const more = await store.createProject('Something else', 'novel');
     await linkProject(store, provider, more.id);
+    const other = await store.createProject('The Salt Road', 'novel');
+    const otherRef = (await linkProject(store, provider, other.id)).ref;
+    expect((await provider.listProjects())[0].title).toBe('Something else');
     const m = await store.createProject('Draft', 'novel');
     const ref = (await linkProject(store, provider, m.id)).ref;
     await store.setTitle(m.id, 'The Salt Road');
@@ -312,5 +315,45 @@ describe('a renamed book that is linked again (step 9 fix wave, I1)', () => {
     };
     expect((await linkProject(store, provider, other.id)).ref.id).toBe(otherRef.id);
     expect(before).toEqual(['listProjects', 'read project.json']);
+  });
+
+  /** Three linked books (A, B, C) in one storage; reading B's project.json fails with `error`. */
+  async function threeBooksOneBroken(error: () => Error) {
+    const backing: MemoryBacking = new Map();
+    let broken: string | null = null;
+    class Flaky extends TestProvider {
+      override async read(project: Parameters<TestProvider['read']>[0], path: string) {
+        if (project.id === broken && path === 'project.json') throw error();
+        return super.read(project, path);
+      }
+    }
+    const provider = new Flaky(backing);
+    await provider.connect();
+    const store = new ProjectStore(`relink-${Date.now()}-${nextStoreNumber()}`);
+    await store.open();
+    const refs: string[] = [];
+    for (const title of ['A', 'B', 'C']) refs.push((await linkProject(store, provider, (await store.createProject(title, 'novel')).id)).ref.id);
+    broken = refs[1];
+    return { store, provider };
+  }
+
+  it('a folder of another book that cannot be read does not stop a new book from being linked (re-review N1)', async () => {
+    const notReadable = () => Object.assign(new Error('The file could not be read.'), { name: 'NotReadableError' });
+    const { store, provider } = await threeBooksOneBroken(notReadable);
+    const fresh = await store.createProject('A new book', 'novel');
+    const { ref } = await linkProject(store, provider, fresh.id);
+    expect(ref.title).toBe('A new book');
+    expect(await provider.listProjects()).toHaveLength(4);
+    expect(await store.getBinding(fresh.id)).not.toBeNull();
+  });
+
+  it('but not signed in, or offline, while looking through the other folders still stops the link', async () => {
+    for (const error of [() => new AuthRequiredError(), () => new OfflineError()]) {
+      const { store, provider } = await threeBooksOneBroken(error);
+      const fresh = await store.createProject('A new book', 'novel');
+      await expect(linkProject(store, provider, fresh.id)).rejects.toBeInstanceOf(error().constructor);
+      expect(await provider.listProjects()).toHaveLength(3);
+      expect(await store.getBinding(fresh.id)).toBeNull();
+    }
   });
 });

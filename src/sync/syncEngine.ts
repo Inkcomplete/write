@@ -242,19 +242,26 @@ export async function linkProject(
  * book's, because a folder keeps the name the book had when it was linked (a book renamed since,
  * or a title the storage could not use as a name). The title alone never decides: a different book
  * with the same title has another id.
+ *
+ * The others are other books' folders nearly always, and a new book reads them all. So one of them
+ * that cannot be read, for whatever reason, is only "not this book": it must not stop the link.
+ * Not signed in and offline are about the whole storage and still stop it.
  */
 async function findFolderOf(provider: StorageProvider, manifest: Manifest): Promise<ProjectRef | null> {
   const refs = await provider.listProjects();
-  const holdsBook = async (ref: ProjectRef): Promise<boolean> => {
+  const holdsBook = async (ref: ProjectRef, named: boolean): Promise<boolean> => {
     try {
       return parseManifest((await provider.read(ref, MANIFEST)).text).id === manifest.id;
     } catch (e) {
       if (e instanceof FileMissingError || e instanceof RemoteGoneError || e instanceof InvalidProjectError || e instanceof UnsupportedVersionError) return false;
-      throw e;
+      if (named || e instanceof AuthRequiredError || e instanceof OfflineError) throw e;
+      console.error(e); // another book's folder that cannot be read
+      return false;
     }
   };
   const titled = (ref: ProjectRef) => ref.title === manifest.title;
-  for (const ref of [...refs.filter(titled), ...refs.filter((r) => !titled(r))]) if (await holdsBook(ref)) return ref;
+  for (const ref of refs.filter(titled)) if (await holdsBook(ref, true)) return ref;
+  for (const ref of refs.filter((r) => !titled(r))) if (await holdsBook(ref, false)) return ref;
   return null;
 }
 
