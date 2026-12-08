@@ -267,3 +267,102 @@ describe('focus mode in a screenplay', () => {
     expect(fireEvent.keyDown(box, { key: 'Tab' })).toBe(true);
   });
 });
+
+const chipIn = (where: HTMLElement) => where.querySelector<HTMLButtonElement>('.promise-chip-button');
+
+describe('the promise in the scene’s line and in the focus bar (T7)', () => {
+
+  it('sits before Focus in the scene’s line; in focus mode it is in the bar’s slot, the line’s copy hidden with the line', async () => {
+    const user = userEvent.setup();
+    await openScene();
+    const line = document.querySelector<HTMLElement>('.scene-header')!;
+    const make = await within(line).findByRole('button', { name: 'Make a promise' });
+    expect(make.closest('.writing-tools')!.lastElementChild).toBe(focusButton());
+    await user.click(focusButton());
+    const slot = document.querySelector<HTMLElement>('.focus-bar-promise[data-slot="promise"]')!;
+    expect(within(slot).getByRole('button', { name: 'Make a promise' })).toBeVisible();
+    expect(screen.getAllByRole('button', { name: 'Make a promise' })).toHaveLength(1);
+  });
+
+  it('with counting off there is nothing in the line or the bar', async () => {
+    setWordictPrefs({ count: false });
+    const user = userEvent.setup();
+    await openScene();
+    expect(screen.queryByRole('button', { name: 'Make a promise' })).toBeNull();
+    await user.click(focusButton());
+    expect(document.querySelector('.focus-bar-promise')!.childElementCount).toBe(0);
+  });
+
+  it('in focus mode Escape closes the dialog, then the popover, and only then leaves; a promise made gives the text the focus', async () => {
+    const user = userEvent.setup();
+    const { box } = await openScene();
+    await user.click(focusButton());
+    const slot = document.querySelector<HTMLElement>('.focus-bar-promise')!;
+    await user.click(within(slot).getByRole('button', { name: 'Make a promise' }));
+    expect(screen.getByRole('dialog', { name: 'A promise' })).toBeVisible();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'A promise' })).toBeNull();
+    expect(useFocus.getState().on).toBe(true);
+    expect(chipIn(slot)).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await user.type(screen.getByLabelText('Time'), '25');
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(chipIn(slot)).toHaveTextContent('Promise: Paused at 0:25:00. It runs when you type.'));
+    expect(box).toHaveFocus();
+    expect(useFocus.getState().on).toBe(true);
+    // The popover: its Escape closes it and gives the chip the focus; focus mode stays.
+    await user.click(chipIn(slot)!);
+    expect(screen.getByRole('dialog', { name: 'You promised 25 minutes today.' })).toBeVisible();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'You promised 25 minutes today.' })).toBeNull();
+    expect(chipIn(slot)).toHaveFocus();
+    expect(useFocus.getState().on).toBe(true);
+    // Stopping early: Escape closes it; the promise still runs; focus mode stays.
+    await user.click(chipIn(slot)!);
+    await user.click(screen.getByRole('button', { name: 'Stop early…' }));
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Stopping early' })).toBeNull();
+    expect(useFocus.getState().on).toBe(true);
+    // Then Escape leaves.
+    await user.keyboard('{Escape}');
+    expect(useFocus.getState().on).toBe(false);
+    expect(box).toHaveFocus();
+    // Out of focus mode, the line’s chip shows the same promise.
+    expect(chipIn(document.querySelector<HTMLElement>('.scene-header')!)).toHaveTextContent('Promise: Paused at 0:25:00. It runs when you type.');
+  });
+
+  it('typing in the scene runs the chip’s clock', async () => {
+    const user = userEvent.setup();
+    const { box, editor } = await openScene();
+    await user.click(await screen.findByRole('button', { name: 'Make a promise' }));
+    await user.type(screen.getByLabelText('Words'), '3');
+    await user.keyboard('{Enter}');
+    expect(box).toHaveFocus();
+    typeAtEnd(editor, ' It rose again.');
+    const chip = chipIn(document.querySelector<HTMLElement>('.scene-header')!)!;
+    // Kept at that edit; while the writer is still typing the chip shows the overtime (T4's rule).
+    await waitFor(() => expect(document.querySelector('.scene-header .promise-chip [role="status"]')).toHaveTextContent('Promise kept. You may now procrastinate with a clear conscience.'));
+    expect(chip.querySelector('svg')).toHaveAttribute('data-icon', 'kept');
+  });
+});
+
+describe('the promise in a screenplay', () => {
+  it('the script’s line has the same chip, and typing in the script runs it', async () => {
+    const user = userEvent.setup();
+    const book = (await store.createProject('Harbour Lights', 'screenplay')).id;
+    const id = await addScene(store, book, null, 'Dock', 'INT. DOCK - NIGHT\n\nRain on the boards.\n');
+    openApp(bookHref(book, id));
+    const { editor } = await findEditor();
+    const line = document.querySelector<HTMLElement>('.scene-header')!;
+    await user.click(await within(line).findByRole('button', { name: 'Make a promise' }));
+    await user.type(screen.getByLabelText('Words'), '2');
+    await user.keyboard('{Enter}');
+    const chip = chipIn(line)!;
+    expect(chip).toHaveTextContent('Promise: 2 words to go');
+    act(() => {
+      editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+      editor.commands.insertContent(' Then thunder.');
+    });
+    await waitFor(() => expect(chip.querySelector('svg')).toHaveAttribute('data-icon', 'kept'));
+  });
+});

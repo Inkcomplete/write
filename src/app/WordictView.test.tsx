@@ -129,6 +129,33 @@ describe('Wordict in the left column', () => {
     expect(renders).toEqual(before);
   });
 
+  it('a running promise re-renders neither the book view nor the editor: not on its one-second tick, not on a key (T7)', async () => {
+    openApp(bookHref(pid, sceneId));
+    const { editor } = await findEditor();
+    await waitFor(() => expect(usePromise.getState().projectId).toBe(pid));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Make a promise' })).toBeVisible());
+    /** The renders one key costs, its save included. */
+    const key = async (text: string) => {
+      await act(() => flushPendingSave());
+      const before = { ...renders };
+      typeAtEnd(editor, text);
+      await act(() => flushPendingSave());
+      await act(() => new Promise((r) => setTimeout(r, 30)));
+      return { book: renders.book - before.book, editor: renders.editor - before.editor };
+    };
+    const withoutPromise = await key(' a');
+    await act(async () => void (await usePromise.getState().make(25, null, false)));
+    await key(' b'); // the clock starts
+    expect(await key(' c')).toEqual(withoutPromise);
+    const chip = document.querySelector('.scene-header .promise-chip-button')!;
+    const shown = chip.textContent;
+    expect(shown).toMatch(/^Promise: You can pause in: 0:2[45]:\d\d$/);
+    const before = { ...renders };
+    await act(() => new Promise((r) => setTimeout(r, 2100)));
+    expect(chip.textContent).not.toBe(shown);
+    expect(renders).toEqual(before);
+  }, 15_000);
+
   it('is marked as the current page on the Wordict page', async () => {
     await openPage();
     expect(binder().getByRole('link', { name: 'Wordict progress' })).toHaveAttribute('aria-current', 'page');

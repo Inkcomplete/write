@@ -10,6 +10,7 @@ import PrintView from './PrintView';
 import WordictView from './WordictView';
 import FocusBar from './FocusBar';
 import WritingTools from './WritingTools';
+import PromiseChip from './PromiseChip';
 import HistoryPanel, { type HistoryItem } from './HistoryPanel';
 import HistoryNotice from './HistoryNotice';
 import CardDialog from './CardDialog';
@@ -764,7 +765,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                     <LineTypeSelect type={lineType} {...lineTypeActions} />
                     <span className="scene-tools">
                       {notes.bar}
-                      <WritingTools onFocus={enterFocus} />
+                      <WritingTools onFocus={enterFocus} promise={<PromiseChip projectId={projectId} onDone={focusText} />} />
                     </span>
                   </header>
                   <div className="notes-columns">
@@ -800,7 +801,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                           <LookButton />
                           {pictures.button}
                           {notes.bar}
-                          <WritingTools onFocus={enterFocus} />
+                          <WritingTools onFocus={enterFocus} promise={<PromiseChip projectId={projectId} onDone={focusText} />} />
                         </span>
                       </header>
                       <div className="notes-columns">
@@ -896,7 +897,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           }
         />
       </div>
-      {focusOn && <FocusBar projectId={projectId} onLeave={leaveFocus} />}
+      {focusOn && <FocusBar projectId={projectId} onLeave={leaveFocus} promise={<PromiseChip projectId={projectId} onDone={focusText} />} />}
       {managingLabels && (
         <LabelDialogs
           target={null}
