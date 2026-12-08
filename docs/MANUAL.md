@@ -1708,14 +1708,14 @@ The keys (also listed on the start screen and while paused):
 - **P**: pause or go on;
 - **Escape**: close.
 
-Under the board are buttons for a phone or tablet, which work with a mouse too: **Left**, **Rotate**, **Right**, **Down**, **Drop** and **Pause**. While paused, choose **Resume** or press **P** to go on. The game pauses itself when you switch to another tab or window.
+Under the board are buttons for a phone or tablet, which work with a mouse too: **Left**, **Rotate**, **Right**, **Down**, **Drop** and **Pause**. While paused, choose **Resume** (on the board, or the **Pause** button, which then reads **Resume**) or press **P** to go on. The game pauses itself when you switch to another tab or window.
 
 **Words.** The score is counted in words: 100 words for a plot line tied up, 400 for two at once, 900 for three, and 1 word for each row a piece falls when you drop it with **Space**. The side of the board shows, for example, "Words: 1,200" and "Lines tied up: 12".
 
-**The end.** When a new piece has no room, the game ends: "The plot got away from you. 1,200 words." Choose **Play again** or **Back to the plot grid**.
+**The end.** When a new piece has no room, the game ends: "The plot got away from you. 1,200 words." The cursor is on that sentence, so a key still pressed from the last drop does nothing; choose **Play again** or **Back to the plot grid** (Tab reaches them).
 
 **Loose ends.** If promises got away from you in the last seven days (section 48), the game starts with up to three rows of loose ends at the bottom of the board, each with two gaps. It then says "Loose ends from this week are already on the board."
 
-**Time in the game.** While a promise of time is open today (section 48), the time you spend playing (not while paused, or while the page is hidden) is added to it: "Time in here is added to today’s promise." The promise then reads, for example, "You can pause in: 0:24:12 (Plotris: +4:12)". The time counts as game time on the Wordict page, not as time in the plot grid. With no promise open, the game says nothing about it.
+**Time in the game.** While a promise of time is open today (section 48), the time you spend playing (not while paused, or while the page is hidden) is added to it: "Time in here is added to today’s promise." The promise then reads, for example, "You can pause in: 0:24:12 (Plotris: +4:12)". The time counts as game time on the Wordict page, not as time in the plot grid. With no promise open, or a promise of words only, the game says nothing about it.
 
 **What it keeps.** Only your best score, on this device: "Best on this device: 1,200 words". It is kept in your browser's local storage, never in the book, never synced and never sent anywhere. The game changes nothing in your book.
