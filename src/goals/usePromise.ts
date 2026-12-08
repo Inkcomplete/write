@@ -283,6 +283,8 @@ export const usePromise = create<PromiseState>()((set, get) => {
     async load(projectId) {
       stopAll();
       const store = getStore();
+      // Writes are queued per database: one that never answered does not hold back another.
+      if (store !== bookStore) queue = Promise.resolve();
       bookStore = store;
       known = new Map();
       const token = ++loading;
@@ -425,13 +427,16 @@ export const usePromise = create<PromiseState>()((set, get) => {
 export function usePromiseFor(projectId: string, ready: boolean): void {
   useEffect(() => {
     if (!ready) return;
-    void usePromise.getState().load(projectId);
+    lastLoad = usePromise.getState().load(projectId);
     return () => usePromise.getState().close(projectId);
   }, [projectId, ready]);
 }
 
-/** Test-only: resolves once every write started so far has finished. */
+let lastLoad: Promise<void> = Promise.resolve();
+
+/** Test-only: resolves once the book view's load and every write started so far have finished. */
 export async function promiseSettled(): Promise<void> {
+  await lastLoad;
   let seen: Promise<unknown>;
   do {
     seen = queue;
