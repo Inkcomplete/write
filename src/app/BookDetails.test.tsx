@@ -232,6 +232,46 @@ describe('the Book details page', () => {
     expect(page().queryByRole('button', { name: 'Use the usual wording' })).toBeNull();
   });
 
+  it('a field whose save is on its way keeps what was typed when the book is read again (final review m1)', async () => {
+    const user = userEvent.setup();
+    const real = store.setDetail.bind(store);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    vi.spyOn(store, 'setDetail').mockImplementation(async (...args) => {
+      if (args[1] === 'subtitle') await held;
+      return real(...args);
+    });
+    await openDetails();
+    await user.type(page().getByLabelText('Subtitle'), 'A river story');
+    await user.tab(); // the save has left the form and is not written yet
+    await real(pid, 'publisher', 'River House'); // another device's change arrives
+    const { useProject } = await import('./useProject');
+    await useProject.getState().refreshBook(pid);
+    await waitFor(() => expect(page().getByLabelText('Publisher')).toHaveValue('River House'));
+    expect(page().getByLabelText('Subtitle')).toHaveValue('A river story');
+    release();
+    await waitFor(async () => expect((await details()).subtitle).toBe('A river story'));
+    expect(page().getByLabelText('Subtitle')).toHaveValue('A river story');
+  });
+
+  it('Other… stays chosen while its code is empty or not yet a code, whatever else is saved (final review m2)', async () => {
+    await store.setDetail(pid, 'language', 'en-GB');
+    const user = userEvent.setup();
+    await openDetails();
+    await user.selectOptions(page().getByLabelText('Language'), 'Other…');
+    await user.type(page().getByLabelText('Publisher'), 'Salt Press');
+    await waitFor(async () => expect((await details()).publisher).toBe('Salt Press'));
+    expect(page().getByLabelText('Language')).toHaveValue('other');
+    await user.type(page().getByLabelText('Language code'), 'pt-');
+    await user.type(page().getByLabelText('Subtitle'), 'A river story');
+    await waitFor(async () => expect((await details()).subtitle).toBe('A river story'));
+    expect(page().getByLabelText('Language')).toHaveValue('other');
+    expect(page().getByLabelText('Language code')).toHaveValue('pt-');
+    expect((await details()).language).toBe('en-GB');
+    await user.type(page().getByLabelText('Language code'), 'BR');
+    await waitFor(async () => expect((await details()).language).toBe('pt-BR'));
+  });
+
   it('the author’s heading is stored only when it differs from the default (F16)', async () => {
     const user = userEvent.setup();
     await openDetails();

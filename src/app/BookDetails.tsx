@@ -78,11 +78,26 @@ export default function BookDetails({ projectId }: { projectId: string }) {
   const timers = useRef(new Map<Field | 'language', ReturnType<typeof setTimeout>>());
   const waiting = useRef(new Map<Field | 'language', () => void>());
 
+  /** The fields with a save that has left `waiting` and is not written yet, each with how many. */
+  const inFlight = useRef(new Map<Field | 'language', number>());
+
   /** One store write after another, in the order typed; a sync is asked for only when it wrote. */
-  const write = (work: () => Promise<boolean>) => {
+  const write = (key: Field | 'language', work: () => Promise<boolean>) => {
+    inFlight.current.set(key, (inFlight.current.get(key) ?? 0) + 1);
+    const landed = () => {
+      const left = (inFlight.current.get(key) ?? 1) - 1;
+      if (left > 0) inFlight.current.set(key, left);
+      else inFlight.current.delete(key);
+    };
     queue.current = queue.current
       .then(async () => {
-        if (await work()) {
+        let wrote = false;
+        try {
+          wrote = await work();
+        } finally {
+          landed();
+        }
+        if (wrote) {
           requestSync('edit');
           await useProject.getState().refreshBook(projectId);
         }
@@ -136,8 +151,8 @@ export default function BookDetails({ projectId }: { projectId: string }) {
     const value = stored(field, text);
     if (field === 'title') {
       if (value === '') return;
-      write(() => getStore().setTitle(projectId, value));
-    } else write(() => getStore().setDetail(projectId, field, value));
+      write(field, () => getStore().setTitle(projectId, value));
+    } else write(field, () => getStore().setDetail(projectId, field, value));
   };
 
   const edit = (field: Field, text: string, now = false) => {
@@ -146,21 +161,26 @@ export default function BookDetails({ projectId }: { projectId: string }) {
   };
 
   // A change that did not come from this form (a sync, another device) shows in every field that
-  // has no save waiting; what is typed stays as typed while it means the same as what is stored.
+  // has no save waiting or on its way to the store; what is typed stays as typed while it means
+  // the same as what is stored.
+  const busy = (key: Field | 'language') => waiting.current.has(key) || inFlight.current.has(key);
   const signature = book ? JSON.stringify(book) : '';
   useEffect(() => {
     if (!book) return;
     setDrafts((d) => {
       let next = d;
       for (const f of FIELDS) {
-        if (waiting.current.has(f)) continue;
+        if (busy(f)) continue;
         if (f === 'title' && d.title.trim() === '') continue;
         const now = book[f] ?? '';
         if (stored(f, d[f]) !== now) next = { ...next, [f]: now };
       }
       return next;
     });
-    if (!waiting.current.has('language')) {
+    // Other… with no code yet, or one still being typed, is the writer's choice in the making:
+    // nothing was written for it, so nothing stored may take it back (final review m2).
+    const choosing = choice === 'other' && !goodLanguage(typedLanguage(code));
+    if (!busy('language') && !choosing) {
       const l = book.language ?? '';
       if (l && listed(l)) setChoice(listed(l)!);
       else if (l) {
@@ -185,7 +205,7 @@ export default function BookDetails({ projectId }: { projectId: string }) {
       setCode((c) => c || (lang && !listed(lang) ? lang : ''));
       return;
     }
-    schedule('language', () => write(() => getStore().setDetail(projectId, 'language', value)), true);
+    schedule('language', () => write('language', () => getStore().setDetail(projectId, 'language', value)), true);
   };
   const typeCode = (text: string) => {
     setCode(text);
@@ -197,7 +217,7 @@ export default function BookDetails({ projectId }: { projectId: string }) {
       waiting.current.delete('language');
       return;
     }
-    schedule('language', () => write(() => getStore().setDetail(projectId, 'language', next)));
+    schedule('language', () => write('language', () => getStore().setDetail(projectId, 'language', next)));
   };
 
   const input = (field: Field, label: string, opts: { help?: string; error?: string | false; placeholder?: string; many?: boolean; autoComplete?: string } = {}) => {
