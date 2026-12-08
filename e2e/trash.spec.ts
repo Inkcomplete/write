@@ -226,7 +226,7 @@ test('A empties the trash; B lists the scene as removed on another device, keeps
   await trashLink(b.page).click();
   await expect(trashPage(b.page)).toContainText('The trash is empty.');
   await expect(trashPage(b.page).getByRole('heading', { name: 'Removed from the trash on another device' })).toBeVisible();
-  await expect(trashPage(b.page)).toContainText('Another device restored these or deleted them for good. This device kept their text.');
+  await expect(trashPage(b.page)).toContainText('Another device deleted these for good. This device kept their text.');
   const row = trashPage(b.page).getByRole('row', { name: /^Cut/ });
   await expect(row.getByRole('cell').first()).toHaveText('Scene');
   expect(await sideways(b.page)).toBe(false);

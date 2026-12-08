@@ -346,7 +346,7 @@ export default function TrashScreen({ projectId }: { projectId: string }) {
       {others.length > 0 && (
         <section className="trash-removed" aria-labelledby={removedId}>
           <h2 id={removedId}>Removed from the trash on another device</h2>
-          <p className="muted">Another device restored these or deleted them for good. This device kept their text.</p>
+          <p className="muted">Another device deleted these for good. This device kept their text.</p>
           <table className="trash-table" role="table" data-trash-table="removed" aria-labelledby={removedId}>
             <thead role="rowgroup">
               <tr role="row">
