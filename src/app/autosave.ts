@@ -142,9 +142,9 @@ export function scheduleSave(save: PendingSave): void {
   // Survives a tab closing before the IndexedDB write lands; see unsavedJournal.
   // An edit made while an earlier save of the file is unfinished may be dated
   // before that save's stamp; the journal marks it so recovery still applies it.
-  if (save.kind === 'bible') journalBibleEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key));
-  else if (save.kind === 'script') journalScriptEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key));
-  else journalEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key));
+  if (save.kind === 'bible') journalBibleEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key), keep);
+  else if (save.kind === 'script') journalScriptEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key), keep);
+  else journalEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key), keep);
   if (timer !== null) clearTimeout(timer);
   timer = setTimeout(() => void flushPendingSave(), SAVE_DELAY_MS);
   // A linked book pushes 5 s after the last edit (every pass first writes pending saves).
