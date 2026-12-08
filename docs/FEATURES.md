@@ -37,7 +37,7 @@ Last updated: 8 December 2026.
 - **Plotris (plot grid).** Scenes down the side, plot lines across the top, and a short note in each cell where a thread touches a scene. Choose a beat template (Three acts, Save the Cat or Hero’s journey) to give each scene a beat. About the beats explains each template and beat in a sentence. Under the grid, Noticed points out where a thread is missing for three scenes or more, or ends early.
 - **Labels and complete marks.** Put labels such as “Needs review”, “Rework” and “Sent for proofreading” on scenes and chapters, make your own, and dim the binder rows that do not have a chosen label. A complete mark is your own tick for a scene or chapter, beside its status.
 - **Sections.** A chapter can hold sections, numbered like 2.1, with their scenes numbered like 2.1.3.
-- **Procrastinote (notes).** Post-it notes on selected words, a scene, a chapter or section, a story bible entry, a plot grid cell or a whole plot line, shown beside the text like a review pane and on corkboard cards. Reply, resolve, recolour, attach to something else, or move a note to the trash and back. The Procrastinote page lists every note, your loose notes and your note pages, with filters and search. Notes are saved in the book and sync like it; the app never changes or deletes a note's file, and a change made on one device is never undone by another device's fast clock. A book without notes shows only Add a note: no counts, no empty panels. They work in screenplays too.
+- **Procrastinote (notes).** Post-it notes on selected words, a scene, a chapter or section, a story bible entry, a plot grid cell or a whole plot line, shown beside the text like a review pane and on corkboard cards. Reply, resolve, recolour, attach to something else, or move a note to the trash and back. Notes in the trash can be deleted for good: the note and its replies go from this device, from your storage and from your other devices when they next sync, and cannot be brought back. The Procrastinote page lists every note, your loose notes and your note pages, with filters and search. Notes are saved in the book and sync like it; the app changes no note's file, and deletes one only when you delete its note for good. A change made on one device is never undone by another device's fast clock. A book without notes shows only Add a note: no counts, no empty panels. They work in screenplays too.
 - **Note pages.** Pages for ideas, research and scraps that sit in the binder but are not part of the book: not counted, not numbered, not on the corkboard or plot grid, and left out of what is sent to Claude.
 
 ### Keeping your work safe
@@ -49,7 +49,7 @@ Last updated: 8 December 2026.
 - **Saving waits while you are offline.** Changes wait on the device and are saved to your storage when you are back online. The top bar says how many are waiting.
 - **Stop syncing at any time.** The book stays on your device, and its copy in your storage is left as it was.
 - **Earlier versions.** The History tab keeps earlier versions of every scene, note page and story bible entry: one every ten minutes while you write, and one before anything else replaces the text, such as a change from another device, Claude or a replace. See what changed since, copy the text, or restore it (the text only; the scene card stays as it is). Mark versions to keep; the rest thin out over time. History is kept on this device only: not synced, not in the zip, and gone if the browser's data is cleared.
-- **The trash, with a screen of its own.** Scenes, note pages, story bible entries and pictures you move to the trash stay there until you delete them for good. Restore puts a scene back where it was when this device knows the place, otherwise at the end of the book. The trash is never emptied by itself. Notes (the post-its) have their own trash on the Procrastinote page.
+- **The trash, with a screen of its own.** Scenes, note pages, story bible entries and pictures you move to the trash stay there until you delete them for good. Restore puts a scene back where it was when this device knows the place, otherwise at the end of the book. The trash is never emptied by itself. Notes (the post-its) have their own trash on the Procrastinote page, where they can be deleted for good.
 - **Nothing typed is lost.** Text is noted down the instant you type it, so a closed tab, a crash or a full disk does not lose the last sentence; it is recovered the next time you open the book.
 - **One tab per book.** A book opens for editing in one tab at a time, so two tabs cannot overwrite each other.
 - **Works offline.** Once loaded, the app works without a connection and can be installed like an app.
@@ -67,8 +67,9 @@ Last updated: 8 December 2026.
 
 ### Bringing work in and out
 - **Import a manuscript.** In the binder, under the story bible: Word (.docx), Markdown or plain text. Headings become chapters and scenes. (A screenplay imports a Fountain file instead.)
-- **Send a novel to someone as Word or Markdown.** Export the whole book or one chapter as a Word document (a title page, chapters on new pages, a manuscript layout, A4 or US Letter, pictures with their descriptions and captions, and the cover if you like) or as one Markdown file (a zip with the pictures when the part has any). Note pages, notes, Claude's notes, the story bible and the trash are left out. Chapter titles are used as written. Exporting changes nothing in the book.
-- **Export a book as a zip file,** and open a zip on another device. The zip holds the whole book as plain text files you can read without Inkcomplete, its pictures, its trash, and your settings (never your Claude key). A book with the assistant turned off stays off when it is opened from the zip.
+- **Send a novel to someone as Word or Markdown.** Export the whole book or one chapter as a Word document (a title page, chapters on new pages, a manuscript layout, A4 or US Letter, pictures with their descriptions and captions, and the cover if you like) or as one Markdown file (a zip with the pictures when the part has any). Note pages, Claude's notes, the story bible and the trash are left out. Your notes are left out too, unless you tick Include open notes for a Word file: then the open notes on the text become Word comments in the margin, with their replies. The box is off each time. Chapter titles are used as written. Exporting changes nothing in the book.
+- **Sharing.** Share a chapter or the whole book of a novel as a Word copy: by email, or as a Google Docs or OneDrive link that anyone with the link can open. A shared copy is the text as it was when you shared it, until you choose Update the shared copy. Your open notes go in as comments only if you tick Include open notes. The Sharing page, at the foot of the binder, lists everything you have shared from the book, on all your devices, and lets you update a copy, change a Google Doc between view and comment, stop sharing and delete the copy. Stop sharing removes the link Inkcomplete made; it cannot take back a copy someone already opened or downloaded. OneDrive may not let Inkcomplete make the link with the narrow access it has: then the copy is left in your OneDrive and you share it from there. Not yet tried with real Google or Microsoft accounts.
+- **Export a book as a zip file,** and open a zip on another device. The zip holds the whole book as plain text files you can read without Inkcomplete, its pictures, its trash, the list of what you have shared (with the links), and your settings (never your Claude key). A book with the assistant turned off stays off when it is opened from the zip.
 
 ### Claude, with your own key
 Everything here is optional, has its own switch in Settings, and does nothing until you add your own Claude API key. Anthropic bills your key.
@@ -84,15 +85,11 @@ Everything here is optional, has its own switch in Settings, and does nothing un
 
 ### Yours
 - **Free and open source** (AGPL-3.0). You can run your own copy.
-- **No tracking.** No analytics and no advertising. The app talks only to its own address, to Google or Microsoft when you use Google Drive or OneDrive, to the storage address you type when you use S3-compatible storage, and to Anthropic when you have added a Claude key and switched an assistant feature on.
+- **No tracking.** No analytics and no advertising. The app talks only to its own address, to Google or Microsoft when you use Google Drive or OneDrive, to the storage address you type when you use S3-compatible storage, to Google or Microsoft when you share a copy as a link, and to Anthropic when you have added a Claude key and switched an assistant feature on.
 
 ## Planned
 
-In the order they will arrive. Each numbered step has a written plan in `docs/superpowers/plans/`.
-
-| Step | What you get |
-|---|---|
-| 11. Sharing | Share a chapter or the whole book by email, or as a Google Docs or OneDrive link, optionally with your open notes in the Word copy. Notes (the post-its) in the trash can be deleted for good. |
+Nothing is planned right now.
 
 ## Not planned
 
