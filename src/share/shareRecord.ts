@@ -3,6 +3,20 @@
 // hand edit in the storage, so it is input, not truth: parseShareRecord is its only reader, never
 // throws, and lets no link or id through that the app could not have written (F8). The sentence is
 // made from the record each time it is written and is never read.
+//
+// The file carries no format version, and devices running an older build keep merging and writing
+// the records they hold. So every later build keeps to these rules (T1 review, Minor 2 and 3):
+// - It only adds keys. A key in KNOWN_KEYS keeps its name, its type and its meaning for ever.
+// - It adds no value to `where` or to `what.kind`, widens no pattern (the record's id, the copy's
+//   and the permission's id, the hosts of a link, the form of a time) and writes no file longer
+//   than MAX_SHARE_CHARS: an older build reads such a record as no record at all, shows nothing
+//   of it, and writes its own older copy over it.
+// - A key it adds must be safe to hold an older value for a while and must move one way only,
+//   like the times here. An older build keeps a key it does not know as it first read it (`extra`),
+//   merges it with its own copy winning, and writes that back whenever it has a change of its own;
+//   a value that may go back and forth (a flag switched off again) cannot be carried by such a key.
+// - Keys it adds are written after the known ones in the order of their names (serializeShareRecord),
+//   so two builds never write one record in two ways.
 import { parse, stringify } from 'yaml';
 import { isAppId } from '../project/ids';
 import { shareIdOf } from '../project/paths';
@@ -147,11 +161,17 @@ function sentenceOf(r: ShareRecord): string {
   return `Shared copy of “${r.title.replace(/\s+/g, ' ').trim()}” ${place}, made on ${day}.`;
 }
 
-/** The file for a record: its known keys in their fixed order, then the keys it does not know, then the sentence. */
+/**
+ * The file for a record: its known keys in their fixed order, then the keys it does not know in
+ * the order of their names, then the sentence. One record is one text, whichever device writes it
+ * and in whatever order it first read those keys: otherwise two devices would each write the
+ * record back in their own order for ever (T1 review I2).
+ */
 export function serializeShareRecord(r: ShareRecord): string {
   const front: Record<string, unknown> = {};
   for (const key of KNOWN_KEYS) front[key] = r[key];
-  for (const [k, v] of Object.entries(r.extra ?? {})) if (!isKnown(k) && k !== '__proto__') front[k] = v;
+  const extra = Object.entries(r.extra ?? {}).filter(([k]) => !isKnown(k) && k !== '__proto__');
+  for (const [k, v] of extra.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) front[k] = v;
   return `---\n${stringify(front, { lineWidth: 0 })}---\n${sentenceOf(r)}\n`;
 }
 
@@ -163,4 +183,28 @@ export function serializeShareRecord(r: ShareRecord): string {
  */
 export function hasActiveLink(r: ShareRecord): boolean {
   return (r.where === 'gdocs' || r.where === 'onedrive') && r.linkCreatedAt !== null && r.stoppedAt === null && r.copyDeletedAt === null;
+}
+
+const TIME_KEYS = ['sharedAt', 'updatedAt', 'linkCreatedAt', 'accessChangedAt', 'stoppedAt', 'copyDeletedAt', 'removedAt'] as const;
+
+/** The latest moment a record holds, in milliseconds; -Infinity for none. */
+export function latestTimeOf(r: ShareRecord | null): number {
+  let latest = -Infinity;
+  for (const key of TIME_KEYS) {
+    const at = r?.[key] ?? null;
+    const n = at === null ? NaN : Date.parse(at);
+    if (Number.isFinite(n) && n > latest) latest = n;
+  }
+  return latest;
+}
+
+/**
+ * The time to stamp a change to `record` with: now, or one millisecond after the latest time the
+ * record holds when that is not earlier than now. The merge decides by times, and the record may
+ * have been written by a device whose clock runs ahead of this one's; a change stamped with this
+ * device's plain clock would then lose to what it changes (T1 review I3). Every change a screen
+ * makes to a record it has read is stamped with this. For a new record (null): now.
+ */
+export function timeAfter(record: ShareRecord | null, now: Date = new Date()): string {
+  return new Date(Math.max(now.getTime(), latestTimeOf(record) + 1)).toISOString();
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasActiveLink, MAX_SHARE_CHARS, parseShareFile, parseShareRecord, serializeShareRecord } from './shareRecord';
+import { hasActiveLink, MAX_SHARE_CHARS, parseShareFile, parseShareRecord, serializeShareRecord, timeAfter } from './shareRecord';
 import type { ShareRecord } from './types';
 
 const ID = 'k3j4h5g6f7d8';
@@ -84,6 +84,23 @@ describe('share record file', () => {
     expect(parseShareRecord(again)).toEqual({ ...r, stoppedAt: T1 });
     // A known key hidden in `extra` never shadows the record's own.
     expect(parseShareRecord(serializeShareRecord({ ...record(), extra: { link: 'https://example.com/', note: 'x' } }))).toEqual({ ...record(), extra: { note: 'x' } });
+  });
+
+  it('review I2: unknown keys are written in one order, whatever order the record holds them in', () => {
+    const a = serializeShareRecord({ ...record(), extra: { password: 'x', expiresAt: 'y', b: 1 } });
+    const b = serializeShareRecord({ ...record(), extra: { b: 1, expiresAt: 'y', password: 'x' } });
+    expect(a).toBe(b);
+    expect(a.indexOf('\nb: 1')).toBeLessThan(a.indexOf('\nexpiresAt:'));
+    expect(a.indexOf('\nexpiresAt:')).toBeLessThan(a.indexOf('\npassword:'));
+    expect(a.indexOf('\nremovedAt:')).toBeLessThan(a.indexOf('\nb: 1'));
+  });
+
+  it('timeAfter gives now, or just after the latest time the record holds when a clock elsewhere ran ahead', () => {
+    const now = new Date('2026-12-05T10:05:00.000Z');
+    expect(timeAfter(null, now)).toBe('2026-12-05T10:05:00.000Z');
+    expect(timeAfter(record(), now)).toBe('2026-12-05T10:05:00.000Z');
+    expect(timeAfter(record({ linkCreatedAt: '2026-12-05T10:15:00.000Z' }), now)).toBe('2026-12-05T10:15:00.001Z');
+    expect(timeAfter(record({ stoppedAt: '2026-12-05T12:20:00+02:00' }), now)).toBe('2026-12-05T10:20:00.001Z');
   });
 
   it('the sentence is made from the record alone: whatever a file says under its front matter is not read', () => {
