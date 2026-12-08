@@ -9,6 +9,8 @@ export const MODULES = {
   plot: { name: 'Plotris', plain: 'plot grid' },
   bible: { name: 'Sideworld', plain: 'story bible' },
   notes: { name: 'Procrastinote', plain: 'notes' },
+  /** The progress module (step 10). Its label is spelled here and nowhere else (preflight F5). */
+  wordict: { name: 'Wordict', plain: 'progress' },
 } as const;
 
 export default function ModuleName({ module }: { module: keyof typeof MODULES }) {

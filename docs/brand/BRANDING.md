@@ -15,7 +15,7 @@ Sarcastic, and deliberately so. The tool laughs with the writer, never at them, 
 | **Sideworld** | World building and story bible: places, characters, history, magic systems, maps | The fun sidequest you do instead of the main quest (the book) |
 | **Make a Scene** | Scene builder: plan, order and write scenes | Drama, literally |
 | **Plotris** | Plot structure: fit chapters, scenes and subplots together | Tetris for plots: making it all fit |
-| **Wordn't** | Progress and statistics, shown as "un-progress" | Stats on the writing that didn't happen |
+| **Wordict** | Progress and statistics, shown as "un-progress" | Word + verdict: stats on the writing that didn't happen |
 
 ### Sideworld
 
@@ -26,7 +26,7 @@ Header and tagline:
 
 Story-bible sections may use biblical names where they fit, for example **Genesis** for origins and history, and **Revelations** for plot secrets and twists.
 
-### Wordn't: un-progress stats
+### Wordict: un-progress stats
 
 Real, useful data, presented as gentle mockery:
 
@@ -39,9 +39,9 @@ Real, useful data, presented as gentle mockery:
 
 ## Full line-up
 
-*Inkcomplete, with Procrastinote, Sideworld, Make a Scene, Plotris and Wordn't.*
+*Inkcomplete, with Procrastinote, Sideworld, Make a Scene, Plotris and Wordict.*
 
-## Name check (2026-12-05)
+## Name check (2026-12-05; Wordict: 2026-12-07)
 
 | Name | npm | GitHub | Web |
 |---|---|---|---|
@@ -49,10 +49,10 @@ Real, useful data, presented as gentle mockery:
 | Procrastinote | Free | A few small hobby repos (5 stars at most) | Nothing in writing software |
 | Sideworld | Free | Small game and AR hobby repos | An early-stage 2D game on itch.io (2019) |
 | Plotris | Free | "Tetris on Plotly" (3 stars) | Nothing relevant |
-| Wordn't | Free (`wordnt`) | A few small word games | Nothing relevant |
+| Wordict | Not checked | Not checked | An iPhone word game “Wordict” (SimeGreen Software) exists, and a US trade mark WORDICT, serial 98319150, for downloadable game software (a third-party tracker says registered November 2024; not confirmed at the USPTO). The owner chose to keep the name on 8 December 2026, knowing this. |
 | Make a Scene | Free (`make-a-scene`) | Nothing in writing tools | Not checked (common phrase) |
 
-Module names only appear inside the app, so the small overlaps above don't matter.
+Module names only appear inside the app, so the small overlaps above don't matter. Wordict is the exception: the overlap is a registered mark for games, and the name is kept by the owner's decision.
 
 ## Still to do
 
