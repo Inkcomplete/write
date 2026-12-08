@@ -8,7 +8,7 @@ import { HistoryDb, type KeepReason, type TrashedRow, type Version } from '../hi
 import { raiseHistoryNotice } from '../history/notice';
 import { ASSISTANT_GAP_MS, MANIFEST_GAP_MS, shouldKeepWhileWriting } from '../history/policy';
 import { MAX_PICTURE_BYTES, PictureTooLargeError } from '../storage/types';
-import { pictureExtOfBytes, pictureText, usesPicture } from '../project/pictures';
+import { pictureExtOfBytes, pictureSizeOfBytes, pictureText, usesPicture } from '../project/pictures';
 import {
   beatsOf,
   cellKey,
@@ -129,6 +129,8 @@ export interface PictureSyncTombstone {
   path: string;
   remoteRev: string;
   digest?: string;
+  /** Deleted for good, restored or emptied here (F4): the remote file goes with no trash copy to wait for. */
+  forGood?: boolean;
 }
 
 /**
@@ -198,8 +200,9 @@ export const MAX_BOOK_PICTURE_BYTES = 150_000_000;
 
 /** Adding a picture would take the book's pictures past MAX_BOOK_PICTURE_BYTES. */
 export class BookPicturesFullError extends Error {
-  constructor() {
-    super('This book’s pictures have reached 150 MB, the trash included. No more can be added for now.');
+  /** `trashHoldsPictures`: emptying the trash would make room, and the sentence says so (F21). */
+  constructor(trashHoldsPictures = false) {
+    super(`This book’s pictures have reached 150 MB, the trash included. ${trashHoldsPictures ? 'Empty the trash to make room.' : 'No more can be added for now.'}`);
     this.name = 'BookPicturesFullError';
   }
 }
@@ -301,7 +304,7 @@ export interface WriteOptions {
  */
 const KEEP_TRIES = 4;
 
-/** What a text file in the trash is (F18); `picture` is the picture trash's (T4). */
+/** What a file in the trash is (F18): a text file's kind is read from its text; `picture` is a picture file. */
 export type TrashKind = 'scene' | 'note-page' | 'entry' | 'picture' | 'copy';
 
 /** One row of the trash list. */
@@ -310,32 +313,36 @@ export interface TrashItem {
   path: string;
   id: string;
   kind: TrashKind;
+  /** A picture's is its description as this device remembers it, or empty when it does not know it (F19: shown as `Picture`). */
   title: string;
   /** When it was moved to the trash here or arrived in it by sync (ISO); null when this device has no record (F17: shown as `—`, sorted last). */
   trashedAt: string | null;
+  /** 0 for a picture. */
   words: number;
-  /** UTF-8 bytes of the file. */
+  /** UTF-8 bytes of the file; a picture's bytes. */
   bytes: number;
 }
 
 /** Where a file restored from the trash went, for the sentence after it (section F). */
 export interface TrashRestore {
-  kind: 'scene' | 'bible';
+  kind: 'scene' | 'bible' | 'picture';
   /** The id it has in the book now: a new one when `asNew`. */
   id: string;
   /** The path of the file in the book now. */
   restoredTo: string;
+  /** A picture's is its description, empty when this device does not know it. */
   title: string;
   /**
    * `place`: back where it was (after its former neighbour, or first where it was first);
    * `end-of-folder`: the end of its former folder; `end-of-book`; `bible`: the story bible;
-   * `already-there`: the book already held this text under this id, so only the trash copy went (F37).
+   * `pictures`: the book's pictures;
+   * `already-there`: the book already held this text, or this picture, under this id, so only the trash copy went (F37).
    */
-  where: 'place' | 'end-of-folder' | 'end-of-book' | 'bible' | 'already-there';
+  where: 'place' | 'end-of-folder' | 'end-of-book' | 'bible' | 'pictures' | 'already-there';
   /** The folder it is in now, and its title; null at the top of the book and for an entry. */
   folderId: string | null;
   folderTitle: string | null;
-  /** True when the book already held other text under its id, so it came back as a new scene or entry (F37). */
+  /** True when the book already held other text, or another picture, under its id, so it came back as a new scene, entry or picture (F37, F4). */
   asNew: boolean;
 }
 
@@ -352,10 +359,10 @@ export interface RemovedItem {
   bytes: number;
 }
 
-/** A path is not a text file in the trash: nothing outside trash/ is ever deleted for good or restored from it (constraint 4). */
+/** A path is not a file in the trash: nothing outside trash/ is ever deleted for good or restored from it (constraint 4). */
 export class NotInTrashError extends Error {
   constructor(path: string) {
-    super(`Not a text file in the trash: ${JSON.stringify(path)}`);
+    super(`Not a file in the trash: ${JSON.stringify(path)}`);
     this.name = 'NotInTrashError';
   }
 }
@@ -368,6 +375,9 @@ const textTrashOf = (path: string) => {
   const p = parsePath(path);
   return p?.area === 'trash' ? p : null;
 };
+
+/** A picture's file in the trash: trash/<id>.jpg or .png, by the path grammar of `paths.ts`. */
+const isPictureTrash = (path: string): boolean => isTrashPath(path) && isPicturePath(path);
 
 /** What a text file in the trash holds: a story bible entry (a Markdown file with an entry's card) or a scene. */
 const trashHolds = (path: string, text: string): 'scene' | 'bible' => (parsePath(path)?.ext === 'md' && isBibleText(text) ? 'bible' : 'scene');
@@ -1253,13 +1263,14 @@ export class ProjectStore {
   /**
    * The text files in the trash (F18): scenes, note pages, story bible entries and the extra
    * copies syncing kept, newest in the trash first; those with no date known last (F17).
-   * Pictures in the trash are the picture trash's (T4).
+   * With them, the pictures in the trash (F19, F32): rows only, never a picture's bytes. A picture's
+   * title is the description this device remembers, empty when it knows none.
    */
   async trashIndex(projectId: string): Promise<TrashItem[]> {
     const rows = await this.textTrashRows(projectId);
-    const times = new Map<string, string>();
+    const records = new Map<string, TrashedRow>();
     try {
-      for (const t of await this.history.db.trashed.where('projectId').equals(projectId).toArray()) times.set(t.path, t.at);
+      for (const t of await this.history.db.trashed.where('projectId').equals(projectId).toArray()) records.set(t.path, t);
     } catch (e) {
       console.error(e); // the history database is out of reach: the list stands, without dates
     }
@@ -1268,10 +1279,18 @@ export class ProjectStore {
       id: parsePath(r.path)!.id,
       kind: trashKindOf(r.path, r.text),
       title: titleOfFile(r.path, r.text),
-      trashedAt: times.get(r.path) ?? null,
+      trashedAt: records.get(r.path)?.at ?? null,
       words: countWords(bodyOf(r.text)),
       bytes: utf8Length(r.text),
     }));
+    try {
+      for (const r of await this.pictureRowsIn(projectId, 'trash')) {
+        const record = records.get(r.path);
+        items.push({ path: r.path, id: unlistedId(r.path), kind: 'picture', title: record?.description ?? '', trashedAt: record?.at ?? null, words: 0, bytes: r.size });
+      }
+    } catch (e) {
+      console.error(e); // the picture database is out of reach: the text list stands
+    }
     const order = (a: TrashItem, b: TrashItem) =>
       a.trashedAt === b.trashedAt ? a.path.localeCompare(b.path) : a.trashedAt === null ? 1 : b.trashedAt === null ? -1 : a.trashedAt < b.trashedAt ? 1 : -1;
     return items.sort(order);
@@ -1287,11 +1306,13 @@ export class ProjectStore {
    * - the book holds the same text under its id: only the trash copy goes (`already-there`);
    * - the book holds other text under its id: it comes back as a new scene or entry, with a new
    *   id, at the end of the book (`asNew`). Both are kept.
-   * Throws NotInTrashError for any path that is not a text file in trash/, NotFoundError when the
+   * A picture in the trash goes back to the book's pictures: see restorePicture.
+   * Throws NotInTrashError for any path that is not a file in trash/, NotFoundError when the
    * file is not there (any more).
    */
   async restoreFromTrash(projectId: string, path: string): Promise<TrashRestore> {
     const { db } = this;
+    if (isPictureTrash(path)) return this.restorePicture(projectId, path);
     const p = textTrashOf(path);
     if (!p) throw new NotInTrashError(path);
     let record: TrashedRow | undefined;
@@ -1384,28 +1405,53 @@ export class ProjectStore {
    * goes here, and from the storage by a tombstone when it was ever pushed; then the item's earlier
    * versions on this device go too, unless a file of the book still carries its id (the scene is
    * live again, or its other trash copy remains): those versions are that file's.
-   * Throws NotInTrashError, changing nothing, for any path that is not a text file in trash/.
+   * A picture in the trash goes with its bytes (pictures have no history); a copy that was ever
+   * pushed leaves a tombstone marked `forGood`, which is what removes it from the storage (F4).
+   * Throws NotInTrashError, changing nothing, for any path that is not a file in trash/.
    * A file that is not there (any more) is not an error. Rejects when the earlier versions could
    * not be deleted (the trash file is gone by then).
    */
   async deleteForGood(projectId: string, path: string): Promise<void> {
+    if (isPictureTrash(path)) {
+      await this.forgetTrashed(projectId, await this.removePicturesFromTrash(projectId, [path]));
+      return;
+    }
     if (!textTrashOf(path)) throw new NotInTrashError(path);
-    await this.removeFromTrash(projectId, [path]);
+    const { gone, orphans } = await this.removeFromTrash(projectId, [path]);
+    await this.forgetTrashed(projectId, gone);
+    for (const itemId of orphans) await this.history.clearHistory(projectId, itemId);
   }
 
   /**
-   * Deletes every text file in the trash for good (F39): one transaction for the files and their
-   * tombstones, then the history of those items. Resolves how many files were removed.
-   * (The pictures in the trash come between the two in T4.)
+   * Deletes everything in the trash for good (F39), text first: one transaction for the text
+   * files and their tombstones in the main database; then the pictures, in one transaction of the
+   * picture database; then the history rows of what went. A failure part-way leaves the rest in
+   * the trash, never a half-deleted item: if the pictures cannot be removed they all stay, the
+   * history of the text that did go is still deleted, and the call rejects. Resolves how many
+   * files were removed.
    */
   async emptyTrash(projectId: string): Promise<{ removed: number }> {
-    return { removed: await this.removeFromTrash(projectId, null) };
+    const { gone, orphans } = await this.removeFromTrash(projectId, null);
+    let pictures: string[] = [];
+    let failed: { error: unknown } | null = null;
+    try {
+      pictures = await this.removePicturesFromTrash(projectId, null);
+    } catch (error) {
+      failed = { error };
+    }
+    await this.forgetTrashed(projectId, [...gone, ...pictures]);
+    for (const itemId of orphans) await this.history.clearHistory(projectId, itemId);
+    if (failed) throw failed.error;
+    return { removed: gone.length + pictures.length };
   }
 
-  /** Deletes text files of trash/ for good: `paths`, or all of them. Resolves how many went. */
-  private async removeFromTrash(projectId: string, paths: string[] | null): Promise<number> {
+  /**
+   * Deletes text files of trash/ for good: `paths`, or all of them. Resolves the paths that went
+   * and the items no file of the book carries any more, whose history the caller deletes.
+   */
+  private async removeFromTrash(projectId: string, paths: string[] | null): Promise<{ gone: string[]; orphans: string[] }> {
     const { db } = this;
-    const { gone, orphans } = await this.tx('rw', [db.files, db.tombstones], async () => {
+    return this.tx('rw', [db.files, db.tombstones], async () => {
       const found = paths ? await Promise.all(paths.map((path) => db.files.get([projectId, path]))) : await this.textTrashRows(projectId);
       const rows = found.filter((r): r is FileRow => r !== undefined && textTrashOf(r.path) !== null);
       for (const row of rows) {
@@ -1417,9 +1463,139 @@ export class ProjectStore {
       for (const id of new Set(rows.map((r) => parsePath(r.path)!.id))) if (!(await this.itemPresent(projectId, id))) orphans.push(id);
       return { gone: rows.map((r) => r.path), orphans };
     });
-    await this.forgetTrashed(projectId, gone);
-    for (const itemId of orphans) await this.history.clearHistory(projectId, itemId);
-    return gone.length;
+  }
+
+  /**
+   * Deletes pictures of trash/ for good, rows and bytes, in one transaction of the picture
+   * database: `paths`, or all of them. A copy that was ever pushed leaves a tombstone marked
+   * `forGood`: the sync pass removes the remote file on its strength alone (F4). A removal from
+   * images/ that was waiting for a trash copy with these bytes is marked too once no such copy is
+   * left here: it would wait for ever otherwise, and the bytes were deleted for good. Resolves the
+   * paths that went. Never a path outside trash/.
+   */
+  private async removePicturesFromTrash(projectId: string, paths: string[] | null): Promise<string[]> {
+    const pdb = this.pictureDb;
+    return pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes, pdb.tombstones], async () => {
+      const found = paths ? await Promise.all(paths.map((path) => pdb.pictures.get([projectId, path]))) : await this.pictureRowsIn(projectId, 'trash');
+      const rows = found.filter((r): r is PictureRow => r !== undefined && isPictureTrash(r.path));
+      for (const row of rows) {
+        // The tombstone first: it is what carries this device's own deletion to the storage.
+        if (row.remoteRev != null) await pdb.tombstones.put({ projectId, path: row.path, remoteRev: row.remoteRev, digest: row.digest, forGood: true });
+        await pdb.pictures.delete([projectId, row.path]);
+        await pdb.pictureBytes.delete([projectId, row.path]);
+      }
+      const left = new Set((await this.pictureRowsIn(projectId, 'trash')).map((r) => r.digest));
+      const deleted = new Set(rows.map((r) => r.digest).filter((d) => !left.has(d)));
+      if (deleted.size) {
+        await pdb.tombstones
+          .where('projectId')
+          .equals(projectId)
+          .filter((t) => !isTrashPath(t.path) && t.digest !== undefined && deleted.has(t.digest) && !t.forGood)
+          .modify({ forGood: true });
+      }
+      return rows.map((r) => r.path);
+    });
+  }
+
+  /**
+   * Puts a picture of the trash back in the book's pictures (F4, constraint 2), under the id it
+   * had, so that every picture line that names it shows it again; nothing rewrites a line. In this
+   * order: its bytes into images/<id>.<ext>, to be pushed; then its list entry, with the
+   * description this device remembers from the trashing, else an empty one; then the trash copy is
+   * deleted here, leaving a tombstone marked `forGood` when it was ever pushed. It is not made the
+   * cover again. It never writes over a live picture:
+   * - the book holds the same bytes under its id: only the trash copy goes (`already-there`);
+   * - the book holds other bytes under its id: it comes back as a new picture with a new id
+   *   (`asNew`). Both are kept.
+   * A failure part-way leaves the trash copy where it is; calling again finishes the restore.
+   */
+  private async restorePicture(projectId: string, path: string): Promise<TrashRestore> {
+    const pdb = this.pictureDb;
+    const ext = pictureExtOf(path)!;
+    const wasId = unlistedId(path);
+    let record: TrashedRow | undefined;
+    try {
+      record = await this.history.db.trashed.get([projectId, path]);
+    } catch (e) {
+      console.error(e); // the history database is out of reach: the picture comes back without its description
+    }
+    const placed = await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes, pdb.tombstones], async () => {
+      const row = await pdb.pictures.get([projectId, path]);
+      const stored = await pdb.pictureBytes.get([projectId, path]);
+      if (!row || !stored) return null;
+      const all = await pdb.pictures.where('projectId').equals(projectId).toArray();
+      const live = all.find((r) => !isTrashPath(r.path) && unlistedId(r.path) === wasId);
+      if (live?.digest === row.digest) return { id: wasId, ext: pictureExtOf(live.path)!, row, bytes: stored.bytes, where: 'already-there' as const };
+      let id = wasId;
+      if (live) {
+        const taken = new Set(all.map((r) => unlistedId(r.path)));
+        do id = newId();
+        while (taken.has(id));
+      }
+      const at = picturePath(id, ext);
+      await pdb.pictureBytes.put({ projectId, path: at, bytes: stored.bytes });
+      await pdb.pictures.put({ projectId, path: at, digest: row.digest, size: row.size, localRev: 1, remoteRev: null, dirty: true, pushing: null });
+      // A removal of this file still waiting: the picture is back, the file wins.
+      await pdb.tombstones.delete([projectId, at]);
+      return { id, ext, row, bytes: stored.bytes, where: 'pictures' as const };
+    });
+    if (!placed) throw new NotFoundError(`${path} is not in the trash`);
+    const { id } = placed;
+    const size = pictureSizeOfBytes(placed.bytes) ?? { width: 0, height: 0 };
+    const entry: Picture = { id, ext: placed.ext, description: record?.description ?? '', ...size, bytes: placed.row.size };
+    await this.updateManifest(projectId, (m) => {
+      const list: unknown[] = Array.isArray(m.pictures) ? m.pictures : [];
+      return list.some((v) => isEntryOf(v, id)) ? m : { ...m, pictures: [...list, entry] };
+    });
+    await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes, pdb.tombstones], async () => {
+      const row = await pdb.pictures.get([projectId, path]);
+      if (!row) return;
+      if (row.remoteRev != null) await pdb.tombstones.put({ projectId, path, remoteRev: row.remoteRev, digest: row.digest, forGood: true });
+      await pdb.pictures.delete([projectId, path]);
+      await pdb.pictureBytes.delete([projectId, path]);
+    });
+    await this.forgetTrashed(projectId, [path]);
+    const description = picturesOf(await this.loadManifest(projectId)).find((p) => p.id === id)?.description ?? entry.description;
+    return { kind: 'picture', id, restoredTo: picturePath(id, placed.ext), title: description, where: placed.where, folderId: null, folderTitle: null, asNew: id !== wasId };
+  }
+
+  /**
+   * Removes this device's clean copy of a trash picture that another device restored or deleted
+   * for good, or that was removed from the storage by hand (D6 for pictures, F4, G7), with its
+   * bytes and its record. Pictures have no history: nothing is kept. It refuses (false, the copy
+   * stays) a copy still to be pushed, never synced, or changed since `expectedLocalRev`. True when
+   * the copy is gone. Throws NotInTrashError for any path that is not a picture in trash/.
+   */
+  async applyPictureTrashRemoved(projectId: string, path: string, expectedLocalRev: number): Promise<boolean> {
+    if (!isPictureTrash(path)) throw new NotInTrashError(path);
+    const pdb = this.pictureDb;
+    const gone = await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes], async () => {
+      const row = await pdb.pictures.get([projectId, path]);
+      if (!row) return true;
+      if (row.dirty || row.remoteRev === null || row.localRev !== expectedLocalRev) return false;
+      await pdb.pictures.delete([projectId, path]);
+      await pdb.pictureBytes.delete([projectId, path]);
+      return true;
+    });
+    if (gone) await this.forgetTrashed(projectId, [path]);
+    return gone;
+  }
+
+  /**
+   * Remembers, on this device only (F17, F19), that a picture went to the trash: when, and with
+   * `known` its description and whether it was the cover. Without `known` it simply arrived there
+   * (pulled by sync): the time is noted unless this device already has a record. Written straight
+   * to the history database, after the picture's own write: it never rides on a transaction of
+   * the main database (as `noteTrashed` does for text). Never throws.
+   */
+  private async notePictureTrashed(projectId: string, path: string, known?: { description: string; wasCover: boolean }): Promise<void> {
+    const { trashed } = this.history.db;
+    try {
+      if (!known && (await trashed.get([projectId, path]))) return;
+      await trashed.put({ projectId, path, at: now(), parentId: null, afterId: null, ...known });
+    } catch (e) {
+      console.error(e);
+    }
   }
 
   /**
@@ -1548,7 +1724,7 @@ export class ProjectStore {
       const inBook =
         rows.reduce((sum, r) => sum + r.size, 0) +
         listed.filter((p) => !here.has(picturePath(p.id, p.ext))).reduce((sum, p) => sum + p.bytes, 0);
-      if (inBook + bytes.byteLength > MAX_BOOK_PICTURE_BYTES) throw new BookPicturesFullError();
+      if (inBook + bytes.byteLength > MAX_BOOK_PICTURE_BYTES) throw new BookPicturesFullError(rows.some((r) => isTrashPath(r.path)));
       const taken = new Set([...listed.map((p) => p.id), ...rows.map((r) => r.path.replace(/^.*\/|\..*$/g, ''))]);
       do picture.id = newId();
       while (taken.has(picture.id));
@@ -1643,9 +1819,12 @@ export class ProjectStore {
       const entry = picturesOf({ pictures: removed.entries })[0];
       if (entry && (await this.getBinding(projectId))) {
         await pdb.tombstones.put({ projectId, path: picturePath(entry.id, entry.ext), remoteRev: UNSEEN_PICTURE_REV });
+        // The description waits at the path the pass will give the trash copy (keepPictureInTrash).
+        await this.notePictureTrashed(projectId, pictureTrashPath(entry.id, entry.ext), { description: entry.description, wasCover: removed.cover });
       }
       return;
     }
+    let trashedAt = '';
     try {
       await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes, pdb.tombstones], async () => {
         const stored = await pdb.pictureBytes.get([projectId, row.path]);
@@ -1673,6 +1852,7 @@ export class ProjectStore {
         if (row.remoteRev != null) await pdb.tombstones.put({ projectId, path: row.path, remoteRev: row.remoteRev, digest: row.digest });
         await pdb.pictures.delete([projectId, row.path]);
         await pdb.pictureBytes.delete([projectId, row.path]);
+        trashedAt = trash;
       });
     } catch (e) {
       // The entry goes back where it was (review M4). If even that fails, the caller is told both.
@@ -1692,6 +1872,9 @@ export class ProjectStore {
       const why = (x: unknown) => (x instanceof Error ? x.message : String(x));
       throw new Error(`${why(e)} The picture's entry could not be put back in the list: ${why(restored)}`);
     }
+    // What the list said of it goes with the entry: kept on this device, for the trash and a restore (F19).
+    const entry = picturesOf({ pictures: removed.entries })[0];
+    await this.notePictureTrashed(projectId, trashedAt, { description: entry?.description ?? '', wasCover: removed.cover });
   }
 
   /**
@@ -1827,7 +2010,7 @@ export class ProjectStore {
       const tombstones = await pdb.tombstones.where('projectId').equals(projectId).toArray();
       return {
         files: rows.map(({ path, digest, size, localRev, remoteRev, dirty }) => ({ path, digest, size, localRev, remoteRev, dirty })),
-        tombstones: tombstones.map(({ path, remoteRev, digest }) => ({ path, remoteRev, ...(digest === undefined ? {} : { digest }) })),
+        tombstones: tombstones.map(({ path, remoteRev, digest, forGood }) => ({ path, remoteRev, ...(digest === undefined ? {} : { digest }), ...(forGood ? { forGood: true } : {}) })),
       };
     });
   }
@@ -1840,8 +2023,8 @@ export class ProjectStore {
   /**
    * Records that the picture with `digest` (the row at `pushedLocalRev`) is in the storage as
    * `remoteRev`. If the file has gone from its path meanwhile (moved to the trash while its push
-   * was on the way), a tombstone for the pushed revision is left instead; a row that now holds
-   * other bytes is left alone.
+   * was on the way), a tombstone for the pushed revision is left instead, marked `forGood` for a
+   * path in trash/; a row that now holds other bytes is left alone.
    */
   async markPicturePushed(projectId: string, path: string, pushedLocalRev: number, remoteRev: string, digest: string): Promise<void> {
     const exists = (await this.db.projects.get(projectId)) !== undefined;
@@ -1849,7 +2032,9 @@ export class ProjectStore {
     await pdb.transaction('rw', [pdb.pictures, pdb.tombstones], async () => {
       const row = await pdb.pictures.get([projectId, path]);
       if (!row) {
-        if (exists) await pdb.tombstones.put({ projectId, path, remoteRev, digest });
+        // A trash copy leaves its path only for good (restored, deleted for good, the trash
+        // emptied): so does the file this push put in the storage (F4).
+        if (exists) await pdb.tombstones.put({ projectId, path, remoteRev, digest, ...(isTrashPath(path) ? { forGood: true } : {}) });
         return;
       }
       if (row.digest !== digest) return;
@@ -1861,23 +2046,36 @@ export class ProjectStore {
    * Stores a picture pulled from the storage: clean at `remoteRev`, its bytes in a buffer of their
    * own, its digest taken from the bytes as stored. With `expectedLocalRev` null the path must be
    * free; otherwise the row there must be the clean one the pass saw (a file changed outside the
-   * app). A tombstone at the path goes (the picture is back). False, storing nothing, when that
-   * does not hold or the book is not on this device.
+   * app). A free path where a removal waits (the picture was trashed, or deleted for good, here
+   * while this pull was on its way) is not free: only the pass that settles that removal pulls
+   * over it, with `overRemoval` (step 7, 3b review M1); the tombstone then goes (the picture is
+   * back). False, storing nothing, when that does not hold or the book is not on this device.
+   * A picture that arrives in trash/ gets its arrival time on this device (F17).
    */
-  async applyPicturePull(projectId: string, path: string, bytes: Uint8Array, remoteRev: string, expectedLocalRev: number | null): Promise<boolean> {
+  async applyPicturePull(
+    projectId: string,
+    path: string,
+    bytes: Uint8Array,
+    remoteRev: string,
+    expectedLocalRev: number | null,
+    overRemoval = false,
+  ): Promise<boolean> {
     if (!isPicturePath(path)) throw new Error(`Not a picture path: ${JSON.stringify(path)}`);
     if (!(await this.db.projects.get(projectId))) return false;
     const own = bytes.slice();
     const digest = await pictureDigest(own);
     const pdb = this.pictureDb;
-    return pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes, pdb.tombstones], async () => {
+    const stored = await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes, pdb.tombstones], async () => {
       const row = await pdb.pictures.get([projectId, path]);
       if (expectedLocalRev === null ? row : !row || row.dirty || row.localRev !== expectedLocalRev) return false;
+      if (!row && !overRemoval && (await pdb.tombstones.get([projectId, path]))) return false;
       await pdb.pictureBytes.put({ projectId, path, bytes: own });
       await pdb.pictures.put({ projectId, path, digest, size: own.byteLength, localRev: (row?.localRev ?? 0) + 1, remoteRev, dirty: false, pushing: null });
       await pdb.tombstones.delete([projectId, path]);
       return true;
     });
+    if (stored && isTrashPath(path)) await this.notePictureTrashed(projectId, path);
+    return stored;
   }
 
   /** Deletes a picture another device moved to the trash, only while the row is the clean one the pass saw. */
@@ -1910,13 +2108,16 @@ export class ProjectStore {
     const digest = await pictureDigest(own);
     const trash = pictureTrashPath(unlistedId(path), ext);
     const pdb = this.pictureDb;
-    return pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes], async () => {
+    const kept = await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes], async () => {
       const earlier = await pdb.pictures.get([projectId, trash]);
       if (earlier) return earlier.digest === digest ? trash : null;
       await pdb.pictureBytes.put({ projectId, path: trash, bytes: own });
       await pdb.pictures.put({ projectId, path: trash, digest, size: own.byteLength, localRev: 1, remoteRev: null, dirty: true, pushing: null });
       return trash;
     });
+    // trashPicture left the description there when it trashed the picture unseen; else only the time is known.
+    if (kept) await this.notePictureTrashed(projectId, kept);
+    return kept;
   }
 
   /**

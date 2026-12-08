@@ -75,10 +75,12 @@ describe('the picture rows a sync pass works on', () => {
     expect(await store.pictureDb.pictures.where('projectId').equals('nosuchbook00').count()).toBe(0);
   });
 
-  it('a pull at a path deleted here clears the tombstone (the picture is back)', async () => {
+  it('a pull at a path deleted here, by the pass that settles the removal, clears the tombstone (the picture is back)', async () => {
     const { store, id } = await fresh();
     await store.pictureDb.tombstones.put({ projectId: id, path: P, remoteRev: 'r1' });
-    expect(await store.applyPicturePull(id, P, jpeg(5), 'r2', null)).toBe(true);
+    // Step 8: any other pull into the path is refused while the removal waits (3b review M1).
+    expect(await store.applyPicturePull(id, P, jpeg(5), 'r2', null)).toBe(false);
+    expect(await store.applyPicturePull(id, P, jpeg(5), 'r2', null, true)).toBe(true);
     expect((await store.pictureSyncSnapshot(id)).tombstones).toEqual([]);
   });
 
@@ -130,7 +132,7 @@ describe('the picture rows a sync pass works on', () => {
     await store.trashPicture(id, p.id);
     expect((await store.pictureSyncSnapshot(id)).tombstones).toEqual([{ path: at, remoteRev: 'r1', digest: await pictureDigest(jpeg(1)) }]);
     // It comes back with other bytes (changed outside the app) and is trashed again.
-    await store.applyPicturePull(id, at, jpeg(2), 'r2', null);
+    await store.applyPicturePull(id, at, jpeg(2), 'r2', null, true);
     await store.trashPicture(id, p.id);
     const rows = (await store.pictureSyncSnapshot(id)).files;
     expect(rows.map((r) => r.path.startsWith('trash/'))).toEqual([true, true]);

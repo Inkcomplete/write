@@ -160,7 +160,7 @@ describe('trashIndex (F18)', () => {
     expect(list.find((t) => t.id === 'plain0000000')).toMatchObject({ kind: 'scene', title: 'INT. FERRY - DAY' });
   });
 
-  it('leaves out pictures, notes and everything outside trash/', async () => {
+  it('leaves out notes and everything outside trash/', async () => {
     const { store, id } = await book();
     await store.addNoteEvent(id, { id: 'note00000001', kind: 'trash', note: 'note00000001', source: 'writer', at: new Date().toISOString(), text: '' });
     expect(await store.trashIndex(id)).toEqual([]);
@@ -325,10 +325,11 @@ describe('restoreFromTrash (D5, F20, F37)', () => {
     expect(await tombstones()).toEqual([{ path: tp(a), remoteRev: 'r7' }]);
   });
 
-  it('refuses a path outside trash/, a picture or a note, and a file that is not there, changing nothing', async () => {
+  it('refuses a path outside trash/, a live picture or a note, and a file that is not there, changing nothing', async () => {
     const { store, id, a, sp } = await book();
     const before = await store.listFiles(id);
-    for (const path of [sp(a), 'project.json', 'trash/abcdefghijkl.jpg', notePath('note00000001'), 'bible/x.md', 'trash/../manuscript/x.md']) {
+    // A picture in trash/ is the picture trash's since T4 (projectStore.pictureTrash.test.ts).
+    for (const path of [sp(a), 'project.json', 'images/abcdefghijkl.jpg', 'trash/abcdefghijkl.gif', notePath('note00000001'), 'bible/x.md', 'trash/../manuscript/x.md']) {
       await expect(store.restoreFromTrash(id, path), path).rejects.toBeInstanceOf(NotInTrashError);
     }
     await expect(store.restoreFromTrash(id, 'trash/nothere00000.md')).rejects.toBeInstanceOf(NotFoundError);
@@ -369,14 +370,14 @@ describe('deleteForGood and emptyTrash (constraint 4, F38, F39)', () => {
     expect(await store.history.db.texts.count()).toBe(0);
   });
 
-  it('throws for any path that is not a text file in trash/ and changes nothing', async () => {
+  it('throws for any path that is not a file in trash/ and changes nothing', async () => {
     const { store, id, a, sp } = await book();
     const e = await store.createBibleEntry(id, 'character', 'Mara');
     await store.addNoteEvent(id, { id: 'note00000001', kind: 'note', note: 'note00000001', target: null, on: '', source: 'writer', at: new Date().toISOString(), text: 'A thought.' });
     await store.writeScene(id, a, 'A, rewritten.');
     const files = await store.listFiles(id);
     const versions = await store.history.db.versions.count();
-    for (const path of [sp(a), biblePath(e.id), notePath('note00000001'), 'project.json', 'trash/abcdefghijkl.png', `trash/../${sp(a)}`, 'images/abcdefghijkl.jpg', '']) {
+    for (const path of [sp(a), biblePath(e.id), notePath('note00000001'), 'project.json', 'trash/abcdefghijkl.gif', 'trash/short.png', `trash/../${sp(a)}`, 'images/abcdefghijkl.jpg', '']) {
       await expect(store.deleteForGood(id, path), path).rejects.toBeInstanceOf(NotInTrashError);
     }
     expect(await store.listFiles(id)).toEqual(files);
