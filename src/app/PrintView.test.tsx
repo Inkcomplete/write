@@ -77,7 +77,7 @@ describe('the print view', () => {
     await salt();
     const user = userEvent.setup();
     openApp(bookHref(pid));
-    await user.click(await screen.findByRole('button', { name: 'Export' }));
+    await user.click(await screen.findByRole('button', { name: 'Export (save a copy)' }));
     await user.click(screen.getByRole('menuitem', { name: 'Printed book (PDF)' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Printed book' })).toBeVisible();
     expect(location.hash).toBe(printHref(pid));

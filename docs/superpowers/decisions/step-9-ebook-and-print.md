@@ -123,6 +123,11 @@ Changed in the fix wave (no sentence was invented; these are the places where wh
 - `No language is chosen in Book details, so words are divided as in <language>.` (print view) and `No language chosen. This export will say <language>.` (e-book checklist): for a browser language outside the fourteen of the list, `<language>` is now its English name from the browser's own list (`Japanese`, `Japanese (ja-JP)`) instead of the bare code (`ja`). A code the browser has no name for is still shown as it is.
 - `This browser cannot print page numbers or running heads. Chrome and Edge can.` is **unchanged** and reads oddly in a Chrome or Edge before 131 (see G9 above); the owner may want `Chrome and Edge 131 or later can.`
 
+Owner's wording, 8 Dec (the foot links of the Write left column):
+
+- `Export (save a copy)`: the visible text and the accessible name of the button that opens the Export menu, in a novel and in a screenplay. It was `Export`. The menu itself is still named `Export`, and the dialogs' own `Export` buttons are unchanged.
+- **Find and replace**, **Export (save a copy)** and **Trash** now each have a small icon before the text (a magnifying glass, an arrow down into a tray, a bin), drawn like the one **Import a manuscript** already had (an arrow up out of a tray): 14 px, one colour, the text's own colour, hidden from screen readers. Their four texts start at the same place. **Book details**, above them, has no icon and its text starts further left; the owner did not ask for one.
+
 Printed inside the writer's book (invented in the e-book task, for titles that cannot be shown at all):
 
 - `Part <n>`, `Chapter <n>` and, for a book title made only of invisible characters, `Untitled`.
@@ -140,6 +145,7 @@ Pre-flight section K, in full, plus two items. MANUAL `##` headings are never re
 - **MANUAL, "Known limits" rows:** chapter openers and blank pages carry the running head; front pages are counted in the numbering; no page numbers in a printed contents; the e-book is built in memory; older builds and details (G7, with its true cost above); the folder in the storage keeps the book's first name; a book opened from a zip gets a new e-book identifier; right-to-left books.
 - **README:** "Publish your book" under "Get going" (e-book; printed book; that a cover file is separate); one sentence in "Your books are yours" (both are made in the browser, nothing is uploaded; details are in the book and never sent to Claude); "What's next" updated.
 - **`public/privacy.html`:** book details are stored with the book in the writer's own storage; the e-book and the PDF are made on the device; print options are remembered in this browser only.
+- **The old label `Export` (now `Export (save a copy)`, owner, 8 Dec):** MANUAL lines 67, 73, 132, 658, 807, 863, 1033, 1037 and 1059 name the binder's control as **Export**; README lines 51 (a picture's description), 130, 146 and 161 too; `docs/screenshots/import-export.png` shows the old label and no icons. FEATURES does not name the control. The menu and the dialogs' buttons are still `Export`, so sentences about those stand.
 - **Screenshots:** Book details; the e-book dialog with its checklist; the print view at 1280 px in light and dark; a printed chapter opening and a page spread.
 - **Font credits:** the manual's page on print names the three typefaces and their licence, as step 7's batch does for the look.
 - **Claims to re-check on the day:** the Kindle sentence; the browser versions (Chrome and Edge 131, Safari 18.2, Firefox).

@@ -3,6 +3,7 @@
 // (./replaceInBook.ts): the counts shown are the find's, the replace takes exactly what the find
 // listed, and after a replace or an undo the page finds again, as revisions have moved on. Not
 // offered in a screenplay.
+import FootIcon from './FootIcon';
 import { memo, useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import ConfirmModal from './ConfirmModal';
 import { getStore } from './store';
@@ -457,6 +458,7 @@ export function FindLink({ projectId, itemId }: { projectId: string; itemId: str
   const route = useRoute();
   return (
     <a className="binder-trash-link" href={findHref(projectId, itemId)} aria-current={route.name === 'find' ? 'page' : undefined}>
+      <FootIcon name="find" />
       Find and replace
     </a>
   );

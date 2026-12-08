@@ -60,7 +60,7 @@ async function insertPicture(page: Page, how: { description: string; caption?: s
 const checklist = (page: Page) => page.getByRole('dialog', { name: 'Export as an e-book' }).getByRole('list', { name: 'Before you publish' }).getByRole('listitem');
 
 async function openEbookDialog(page: Page) {
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
   await page.getByRole('menuitem', { name: 'E-book (.epub)' }).click();
   const dialog = page.getByRole('dialog', { name: 'Export as an e-book' });
   await expect(dialog).toBeVisible();
@@ -176,7 +176,7 @@ test('a novel’s e-book: the checklist says what is missing, then the downloade
   await expect(page.locator('.topbar-status')).toHaveText('Saved on this device');
 
   // The novel's Export menu.
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
   await expect(page.getByRole('menuitem')).toHaveText(['Word document (.docx)', 'Markdown (.md)', 'E-book (.epub)', 'Printed book (PDF)', 'Book as a zip file']);
   await page.keyboard.press('Escape');
 
@@ -355,6 +355,6 @@ test('a novel’s e-book: the checklist says what is missing, then the downloade
 
 test('a screenplay’s Export menu lists PDF, Final Draft, Fountain and the zip only', async ({ page }) => {
   await newBook(page, 'Harbour Lights', 'screenplay');
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
   await expect(page.getByRole('menuitem')).toHaveText(['PDF', 'Final Draft (.fdx)', 'Fountain (.fountain)', 'Book as a zip file']);
 });

@@ -1,0 +1,20 @@
+// The small icons of the foot links in the Write left column (Find and replace, Export, Trash),
+// drawn like the one `Import a manuscript` has from the stylesheet (.file-button::before): a
+// 16-unit grid shown at 14 px, solid shapes in the text's colour, no stroke. Decoration only: the
+// link's words carry the meaning, so each is hidden from screen readers.
+const SHAPES = {
+  // A lens and its handle.
+  find: 'M6.75 1.5a5.25 5.25 0 1 0 0 10.5 5.25 5.25 0 0 0 0-10.5zm0 2.5a2.75 2.75 0 1 1 0 5.5 2.75 2.75 0 0 1 0-5.5z M10.2 11.95l1.75-1.75 3.05 3.05-1.75 1.75z',
+  // Import's mirror: its arrow points up from the tray, this one down into it.
+  export: 'M8 11 3.5 6.5h3v-5h3v5h3z M2 12.5h12V15H2z',
+  // A bin: handle, lid, body.
+  trash: 'M6 1h4v2H6z M2 3h12v2.5H2z M3.5 6.5h9L11.75 15h-7.5z',
+} as const;
+
+export default function FootIcon({ name }: { name: keyof typeof SHAPES }) {
+  return (
+    <svg className="foot-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+      <path d={SHAPES[name]} fill="currentColor" fillRule="evenodd" />
+    </svg>
+  );
+}

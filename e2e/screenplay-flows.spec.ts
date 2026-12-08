@@ -76,7 +76,7 @@ const savedScene = (page: Page) => async () => {
 };
 
 async function download(page: Page, item: string): Promise<{ name: string; bytes: Buffer }> {
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
   const pending = page.waitForEvent('download');
   await page.getByRole('menuitem', { name: item }).click();
   const d = await pending;
@@ -199,7 +199,7 @@ test('(3, 5) a script exports as PDF, Final Draft and Fountain, and as a zip tha
 
   // The whole book as a zip: scenes are .fountain files, and a copy opened from it exports the same script.
   const pending = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Book as a zip file' }).click();
   const file = test.info().outputPath('book.zip');
   await (await pending).saveAs(file);
@@ -448,7 +448,7 @@ test('(9) at 390 px wide no screenplay screen scrolls sideways', async ({ page, 
   expect(await noSideScroll(page)).toBe(true); // the script
   // Export is in the Write view's left column, a drawer at this width (step 6b).
   await page.getByRole('button', { name: 'Binder' }).click();
-  await page.getByRole('navigation', { name: 'Binder' }).getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Binder' }).getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'PDF' })).toBeVisible();
   expect(await noSideScroll(page)).toBe(true); // the open Export menu
   await page.keyboard.press('Escape');

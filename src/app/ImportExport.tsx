@@ -31,6 +31,7 @@ import type { ProjectKind } from '../project/types';
 import { download } from './download';
 import ExportDialog, { type ManuscriptFormat } from './ExportDialog';
 import { focusHeadingOnArrival, navigate, printHref } from './router';
+import FootIcon from './FootIcon';
 
 type Message = { kind: 'status' | 'alert'; text: string } | null;
 
@@ -233,6 +234,9 @@ export function unprintableText(unprintable: readonly Unprintable[]): string {
 /** How long the "Exported …" line stays beside the Export menu. */
 export const EXPORTED_LINE_MS = 10_000;
 
+/** The Export menu's button in the left column (owner's wording, 8 December 2026). The menu itself is still named Export. */
+export const EXPORT_LABEL = 'Export (save a copy)';
+
 /**
  * A book's export menu. Opens on its button with focus on the first item; arrows, Home and End
  * step through the items; Escape closes and returns to the button, and so does choosing an item.
@@ -355,7 +359,8 @@ export function ExportMenu({ projectId, title, kind = 'screenplay' }: { projectI
           setOpen((o) => !o);
         }}
       >
-        Export
+        <FootIcon name="export" />
+        {EXPORT_LABEL}
       </button>
       {open && (
         <div className="export-menu-list" id="export-menu-list" role="menu" aria-label="Export" {...menuProps}>

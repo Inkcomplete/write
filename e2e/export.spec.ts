@@ -19,7 +19,7 @@ async function newBook(page: Page, title: string, kind: 'novel' | 'screenplay' =
 }
 
 async function exportAs(page: Page, item: 'Word document (.docx)' | 'Markdown (.md)', chooseChapter?: string) {
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
   await page.getByRole('menuitem', { name: item }).click();
   const dialog = page.getByRole('dialog', { name: item === 'Markdown (.md)' ? 'Export as Markdown' : 'Export as a Word document' });
   await expect(dialog).toBeVisible();
@@ -30,7 +30,7 @@ async function exportAs(page: Page, item: 'Word document (.docx)' | 'Markdown (.
   const file = test.info().outputPath(d.suggestedFilename());
   await d.saveAs(file);
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole('button', { name: 'Export', exact: true })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Export (save a copy)', exact: true })).toBeFocused();
   return { name: d.suggestedFilename(), bytes: new Uint8Array(await readFile(file)) };
 }
 
@@ -108,7 +108,7 @@ test('a novel exports as Word and as Markdown: the book’s text in binder order
 
 test('a screenplay still offers exactly its own exports, not the Word and Markdown ones', async ({ page }) => {
   await newBook(page, 'Harbour Lights', 'screenplay');
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
   await expect(page.getByRole('menuitem')).toHaveText(['PDF', 'Final Draft (.fdx)', 'Fountain (.fountain)', 'Book as a zip file']);
 });
 

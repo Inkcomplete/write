@@ -71,7 +71,7 @@ async function salt() {
 async function openEpub() {
   const user = userEvent.setup();
   openApp(bookHref(pid));
-  const button = await screen.findByRole('button', { name: 'Export' });
+  const button = await screen.findByRole('button', { name: 'Export (save a copy)' });
   await user.click(button);
   await user.click(screen.getByRole('menuitem', { name: 'E-book (.epub)' }));
   const dialog = await screen.findByRole('dialog', { name: 'Export as an e-book' });
@@ -221,7 +221,7 @@ describe('the Word dialog’s author (F1, F23)', () => {
     await store.setDetail(pid, 'author', 'Ann Writer');
     const user = userEvent.setup();
     openApp(bookHref(pid));
-    await user.click(await screen.findByRole('button', { name: 'Export' }));
+    await user.click(await screen.findByRole('button', { name: 'Export (save a copy)' }));
     await user.click(screen.getByRole('menuitem', { name: 'Word document (.docx)' }));
     const dialog = await screen.findByRole('dialog', { name: 'Export as a Word document' });
     expect(within(dialog).getByRole('textbox', { name: 'Author' })).toHaveValue('Ann Writer');
@@ -233,7 +233,7 @@ describe('the Word dialog’s author (F1, F23)', () => {
     localStorage.setItem(`${EXPORT_CHOICES_KEY_PREFIX}${pid}`, JSON.stringify({ author: 'A. W.' }));
     const user = userEvent.setup();
     openApp(bookHref(pid));
-    await user.click(await screen.findByRole('button', { name: 'Export' }));
+    await user.click(await screen.findByRole('button', { name: 'Export (save a copy)' }));
     await user.click(screen.getByRole('menuitem', { name: 'Word document (.docx)' }));
     const dialog = await screen.findByRole('dialog', { name: 'Export as a Word document' });
     expect(within(dialog).getByRole('textbox', { name: 'Author' })).toHaveValue('A. W.');

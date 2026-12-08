@@ -205,7 +205,7 @@ describe('plain text import', () => {
 
 /** Export → Book as a zip file (the novel's Export book button became this menu item, G6). */
 async function exportZipFromMenu() {
-  fireEvent.click(await screen.findByRole('button', { name: 'Export' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Export (save a copy)' }));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Book as a zip file' }));
 }
 
@@ -262,7 +262,7 @@ describe('book view export', () => {
     const id = await addScene(store, pid, null, 'One', 'Start.');
     openApp(bookHref(pid, id));
     const { editor } = await findEditor();
-    fireEvent.click(await screen.findByRole('button', { name: 'Export' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Export (save a copy)' }));
     const item = screen.getByRole('menuitem', { name: 'Book as a zip file' });
     typeAtEnd(editor, ' Fresh words.');
     expect(SAVE_DELAY_MS).toBe(500);
@@ -278,7 +278,7 @@ describe('book view export', () => {
 describe('manuscript import', () => {
   const open = async () => {
     openApp(bookHref(pid));
-    await screen.findByRole('button', { name: 'Export' });
+    await screen.findByRole('button', { name: 'Export (save a copy)' });
   };
 
   it('importing a .md file adds chapters and reports the result', async () => {

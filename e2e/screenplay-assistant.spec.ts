@@ -26,7 +26,7 @@ const shown = (page: Page) =>
     );
 
 async function exportFountain(page: Page): Promise<string> {
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
   const download = page.waitForEvent('download');
   await page.getByRole('menuitem', { name: 'Fountain (.fountain)' }).click();
   const chunks: Buffer[] = [];

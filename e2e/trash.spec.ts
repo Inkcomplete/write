@@ -116,7 +116,7 @@ test('trash a scene and an entry; restore the scene to its place; delete the ent
   await expect(trashPage(page)).toContainText('The trash is empty.');
 
   // The book's zip holds only what is left.
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
   const done = page.waitForEvent('download');
   await page.getByRole('menuitem', { name: 'Book as a zip file' }).click();
   const file = test.info().outputPath('book.zip');

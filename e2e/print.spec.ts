@@ -32,7 +32,7 @@ async function bookToPrint(page: Page) {
   await page.getByLabel('Author', { exact: true }).fill(AUTHOR);
   await page.getByLabel('Author', { exact: true }).blur();
   await expect(page.getByLabel('Author', { exact: true })).toHaveValue(AUTHOR);
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Printed book (PDF)' }).click();
   await expect(page).toHaveURL(/#\/p\/[^/]+\/print$/);
   await expect(page.getByRole('region', { name: 'Printed book' })).toBeVisible();

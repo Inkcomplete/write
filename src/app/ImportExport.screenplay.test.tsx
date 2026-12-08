@@ -60,7 +60,7 @@ describe('Export in a screenplay', () => {
     const user = userEvent.setup();
     const { pid } = await screenplay();
     openApp(bookHref(pid));
-    const button = await screen.findByRole('button', { name: 'Export' });
+    const button = await screen.findByRole('button', { name: 'Export (save a copy)' });
     expect(screen.queryByRole('button', { name: 'Export book' })).toBeNull();
     expect(button).toHaveAttribute('aria-haspopup', 'menu');
     expect(button).toHaveAttribute('aria-expanded', 'false');
@@ -74,7 +74,7 @@ describe('Export in a screenplay', () => {
     cleanup();
     const novel = (await store.createProject('The Salt Road', 'novel')).id;
     openApp(bookHref(novel));
-    await user.click(await screen.findByRole('button', { name: 'Export' }));
+    await user.click(await screen.findByRole('button', { name: 'Export (save a copy)' }));
     expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Word document (.docx)', 'Markdown (.md)', 'E-book (.epub)', 'Printed book (PDF)', 'Book as a zip file']);
   });
 
@@ -82,7 +82,7 @@ describe('Export in a screenplay', () => {
     const user = userEvent.setup();
     const { pid } = await screenplay();
     openApp(bookHref(pid));
-    const button = await screen.findByRole('button', { name: 'Export' });
+    const button = await screen.findByRole('button', { name: 'Export (save a copy)' });
     button.focus();
     await user.keyboard('{Enter}');
     expect(screen.getByRole('menuitem', { name: 'PDF' })).toHaveFocus();
@@ -102,10 +102,10 @@ describe('Export in a screenplay', () => {
     const user = userEvent.setup();
     const { pid } = await screenplay();
     openApp(bookHref(pid));
-    await user.click(await screen.findByRole('button', { name: 'Export' }));
+    await user.click(await screen.findByRole('button', { name: 'Export (save a copy)' }));
     await user.tab();
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
-    await user.click(screen.getByRole('button', { name: 'Export' }));
+    await user.click(screen.getByRole('button', { name: 'Export (save a copy)' }));
     expect(screen.getByRole('menu')).toBeInTheDocument();
     fireEvent.pointerDown(document.body);
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
@@ -115,7 +115,7 @@ describe('Export in a screenplay', () => {
     const user = userEvent.setup();
     const { pid } = await screenplay();
     openApp(bookHref(pid));
-    const button = await screen.findByRole('button', { name: 'Export' });
+    const button = await screen.findByRole('button', { name: 'Export (save a copy)' });
     await user.click(button);
     expect(screen.getByRole('menuitem', { name: 'PDF' })).toHaveFocus();
     await user.tab({ shift: true });
@@ -127,7 +127,7 @@ describe('Export in a screenplay', () => {
     const user = userEvent.setup();
     const { pid } = await screenplay();
     const { rerender } = render(<ExportMenu projectId={pid} title="Harbour Lights" />);
-    await user.click(screen.getByRole('button', { name: 'Export' }));
+    await user.click(screen.getByRole('button', { name: 'Export (save a copy)' }));
     const add = vi.spyOn(document, 'addEventListener');
     rerender(<ExportMenu projectId={pid} title="Harbour Lights II" />);
     expect(screen.getByRole('menu')).toBeInTheDocument();
@@ -142,7 +142,7 @@ describe('Export in a screenplay', () => {
     const user = userEvent.setup();
     const { pid } = await screenplay();
     openApp(bookHref(pid));
-    const button = await screen.findByRole('button', { name: 'Export' });
+    const button = await screen.findByRole('button', { name: 'Export (save a copy)' });
     vi.spyOn(store, 'readScene').mockRejectedValue(new Error('storage failed'));
     vi.spyOn(console, 'error').mockImplementation(() => {});
     await user.click(button);
@@ -156,7 +156,7 @@ describe('Export in a screenplay', () => {
     const { pid } = await screenplay();
     await store.setAuthor(pid, 'Mara Quill');
     openApp(bookHref(pid));
-    const button = await screen.findByRole('button', { name: 'Export' });
+    const button = await screen.findByRole('button', { name: 'Export (save a copy)' });
     await user.click(button);
     await user.click(screen.getByRole('menuitem', { name: 'PDF' }));
     await waitFor(() => expect(downloads).toHaveLength(1));
@@ -177,7 +177,7 @@ describe('Export in a screenplay', () => {
     const loose = await store.createScene(pid, null, 'Ideas', 'note');
     await store.writeScene(pid, loose, 'An idea.');
     openApp(bookHref(pid));
-    await userEvent.setup().click(await screen.findByRole('button', { name: 'Export' }));
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Export (save a copy)' }));
     await userEvent.setup().click(screen.getByRole('menuitem', { name: 'PDF' }));
     await waitFor(() => expect(downloads).toHaveLength(1));
     const pdf = parsePdf(await bytesOf(downloads[0]!.blob));
@@ -191,7 +191,7 @@ describe('Export in a screenplay', () => {
   it('prints no Written by without an author', async () => {
     const { pid } = await screenplay();
     openApp(bookHref(pid));
-    await userEvent.setup().click(await screen.findByRole('button', { name: 'Export' }));
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Export (save a copy)' }));
     await userEvent.setup().click(screen.getByRole('menuitem', { name: 'PDF' }));
     await waitFor(() => expect(downloads).toHaveLength(1));
     const pdf = parsePdf(await bytesOf(downloads[0]!.blob));
@@ -203,7 +203,7 @@ describe('Export in a screenplay', () => {
     const { pid, dock } = await screenplay();
     openApp(bookHref(pid, dock));
     const { editor } = await findEditor();
-    const button = await screen.findByRole('button', { name: 'Export' });
+    const button = await screen.findByRole('button', { name: 'Export (save a copy)' });
     typeAtEndOfScript(editor, ' Fresh words.');
     fireEvent.click(button);
     fireEvent.click(await screen.findByRole('menuitem', { name: 'PDF' }));
@@ -224,7 +224,7 @@ describe('Export in a screenplay', () => {
     const { editor } = await findEditor();
     typeAtEndOfScript(editor, ' Fresh *words*.');
     const choose = async (name: string) => {
-      fireEvent.click(await screen.findByRole('button', { name: 'Export' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Export (save a copy)' }));
       fireEvent.click(await screen.findByRole('menuitem', { name }));
     };
     await choose('Final Draft (.fdx)');
@@ -245,7 +245,7 @@ describe('Export in a screenplay', () => {
     const user = userEvent.setup();
     const { pid } = await screenplay();
     openApp(bookHref(pid));
-    await user.click(await screen.findByRole('button', { name: 'Export' }));
+    await user.click(await screen.findByRole('button', { name: 'Export (save a copy)' }));
     await user.click(screen.getByRole('menuitem', { name: 'Book as a zip file' }));
     await waitFor(() => expect(downloads).toHaveLength(1));
     expect(downloads[0]!.name).toBe('Harbour Lights.zip');
@@ -257,7 +257,7 @@ describe('Export in a screenplay', () => {
     const pid = (await store.createProject('Smile', 'screenplay')).id;
     await addScene(store, pid, null, 'a', 'INT. DOCK - NIGHT\n\nMara ☺ smiles ☺ and ★ nods.');
     openApp(bookHref(pid));
-    await user.click(await screen.findByRole('button', { name: 'Export' }));
+    await user.click(await screen.findByRole('button', { name: 'Export (save a copy)' }));
     await user.click(screen.getByRole('menuitem', { name: 'PDF' }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent(
@@ -267,8 +267,8 @@ describe('Export in a screenplay', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(downloads).toHaveLength(0);
-    expect(screen.getByRole('button', { name: 'Export' })).toHaveFocus();
-    await user.click(screen.getByRole('button', { name: 'Export' }));
+    expect(screen.getByRole('button', { name: 'Export (save a copy)' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Export (save a copy)' }));
     await user.click(screen.getByRole('menuitem', { name: 'PDF' }));
     await user.click(await screen.findByRole('button', { name: 'Export anyway' }));
     await waitFor(() => expect(downloads).toHaveLength(1));

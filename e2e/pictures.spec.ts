@@ -333,7 +333,7 @@ async function bookWithPictureAndCover(page: Page, title: string) {
 }
 
 async function download(page: Page, item: string, dialogName?: string) {
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
   const done = page.waitForEvent('download');
   await page.getByRole('menuitem', { name: item }).click();
   if (dialogName) await page.getByRole('dialog', { name: dialogName }).getByRole('button', { name: 'Export' }).click();

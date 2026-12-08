@@ -2,6 +2,7 @@
 // #/p/<id>/trash in the Write view's main pane: the text files and pictures in the trash, and the
 // texts this device kept of items another device removed from it. Every action calls one reviewed
 // store method; the lists follow the databases (a sync pass, another tab) by themselves.
+import FootIcon from './FootIcon';
 import { useEffect, useId, useRef, useState } from 'react';
 import Modal from './Modal';
 import ConfirmModal from './ConfirmModal';
@@ -62,6 +63,7 @@ export function TrashLink({ projectId }: { projectId: string }) {
   const n = items?.length ?? 0;
   return (
     <a className="binder-trash-link" href={trashHref(projectId)} aria-current={route.name === 'trash' ? 'page' : undefined}>
+      <FootIcon name="trash" />
       {n > 0 ? `Trash · ${n.toLocaleString('en-US')}` : 'Trash'}
     </a>
   );

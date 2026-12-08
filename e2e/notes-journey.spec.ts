@@ -102,7 +102,7 @@ test('a zip carries the notes: export, open the zip as a new book, the note, its
   await savedHere(page);
 
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Book as a zip file' }).click();
   const file = test.info().outputPath('book.zip');
   await (await download).saveAs(file);
@@ -313,7 +313,7 @@ test('a screenplay: a note on words in a dialogue line is there after a reload, 
   await page.keyboard.type('Late again.');
   await savedHere(page);
   const fountain = async () => {
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
     const download = page.waitForEvent('download');
     await page.getByRole('menuitem', { name: 'Fountain (.fountain)' }).click();
     const chunks: Buffer[] = [];

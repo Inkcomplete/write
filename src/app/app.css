@@ -686,6 +686,8 @@ button.topbar-status-action:hover:not(:disabled) { background: var(--accent-soft
 .binder-files .export-menu > button:hover:not(:disabled),
 .binder-files .file-input:not(:disabled) + .file-button:hover { background: var(--hover); color: var(--fg); }
 .binder-files .export-menu > button[aria-expanded='true'] { background: var(--hover); color: var(--fg); }
+/* The foot links' icons (FootIcon): the size and colour of Import's own, never squeezed by a long label. */
+.foot-icon { flex: none; }
 .binder-files .io-status { padding: 0 10px; }
 
 /* Editor column: the manuscript measure */
@@ -1680,7 +1682,7 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
 @media (forced-colors: active) { .version-diff ins, .version-diff del { background: none; color: CanvasText; } }
 
 /* The Trash link: the last of the left column's book links. */
-.binder-files .binder-trash-link { display: inline-flex; align-items: center; min-height: 36px; padding: 0 10px; color: var(--fg-soft); font-size: var(--text-sm); text-decoration: none; border-radius: var(--radius); }
+.binder-files .binder-trash-link { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 10px; border: 1px solid transparent; color: var(--fg-soft); font-size: var(--text-sm); text-decoration: none; border-radius: var(--radius); }
 .binder-files .binder-trash-link:hover { background: var(--hover); color: var(--fg); }
 .binder-files .binder-trash-link[aria-current='page'] { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
 
