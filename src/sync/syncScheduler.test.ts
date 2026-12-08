@@ -659,6 +659,48 @@ describe('a pull into the open scene', () => {
     draft.unmount();
   });
 
+  /** Marked differently on both devices, the scene not open here; the writer opens it while the merge is being saved. */
+  async function openWhileMergeIsSaved(then: () => Promise<void> = async () => {}) {
+    await link();
+    await useProject.getState().load(pid);
+    await begin();
+    await (await otherDevice()).label(sceneId, 'needs-review');
+    await store.setLabel(pid, sceneId, 'rework', true);
+    const saveMergedScene = store.saveMergedScene.bind(store);
+    vi.spyOn(store, 'saveMergedScene').mockImplementation(async (...a) => {
+      await useProject.getState().openScene(sceneId);
+      await then();
+      return saveMergedScene(...a);
+    });
+  }
+
+  it('opened while the merge is being saved: the card shows both devices’ labels, not the ones from before the merge', async () => {
+    await openWhileMergeIsSaved();
+    requestSync('now');
+    await whenSyncIdle();
+    expect(useProject.getState().scene?.meta.labels).toEqual(['rework', 'needs-review']);
+  });
+
+  it('opened and typed in while the merge is being saved: the words and both devices’ labels are kept, with no conflict', async () => {
+    const draft = renderHook(() => useSceneDraft(pid));
+    await openWhileMergeIsSaved(async () => {
+      await act(async () => {});
+      act(() => draft.result.current.edit(sceneId, { body: 'The river dropped. Typed in the gap.' }));
+    });
+    requestSync('now');
+    await whenSyncIdle();
+    await flushPendingSave();
+    requestSync('now');
+    await whenSyncIdle();
+    const stored = await store.readScene(pid, sceneId);
+    expect(stored.body).toBe('The river dropped. Typed in the gap.');
+    expect(new Set(stored.meta.labels)).toEqual(new Set(['rework', 'needs-review']));
+    expect(await remote(scenePath(sceneId))).toContain('needs-review');
+    expect(await remote(scenePath(sceneId))).toContain('Typed in the gap.');
+    expect(await store.listConflicts(pid)).toEqual([]);
+    draft.unmount();
+  });
+
   it('a scene typed in and then left (not open) is not merged under its pending save: the other device’s labels are not overwritten', async () => {
     await link();
     await useProject.getState().load(pid);

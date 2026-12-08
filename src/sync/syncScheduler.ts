@@ -388,13 +388,15 @@ async function onePass(s: Session): Promise<void> {
   };
   watched.saveMergedScene = async (pid, path, text, expectedLocalRev, remoteRev) => {
     const file = fileOf(path);
-    if (!file || !(await guarded(file))) return store.saveMergedScene(pid, path, text, expectedLocalRev, remoteRev);
+    // A twin beside the scene's own file (F22) is never the editor's: it goes straight to the store.
+    if (!file || !(await store.isSceneFile(projectId, path))) return store.saveMergedScene(pid, path, text, expectedLocalRev, remoteRev);
     // Another tab's unsaved words for this scene: leave it for a later pass (they reach the store first).
     if (!typedIn(file.id) && journalHas(projectId, file.id)) return false;
     // Typed in and then left (a pending save for a scene that is not open): the save would overwrite
     // the merged marks, and no card is there to join them into. Wait for the save, then merge.
     if (typedIn(file.id) && file.id !== openFileOf(projectId, 'scene')) return false;
     if (!(await store.saveMergedScene(pid, path, text, expectedLocalRev, remoteRev))) return false;
+    // Asked after the save: open before it or opened during it, the card must not stay as it was before the merge.
     if (file.id !== openFileOf(projectId, 'scene')) return true;
     const merged = parseSceneFile(text);
     // From this check on nothing is awaited. Typing since the pass began: the joined marks go into
