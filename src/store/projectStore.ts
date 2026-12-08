@@ -47,6 +47,8 @@ import {
   trashPath,
   trashPathFor,
   trashPaths,
+  TRASH_FOLDER,
+  manuscriptPath,
   PICTURE_FOLDER,
   picturePath,
   pictureTrashPath,
@@ -1249,7 +1251,7 @@ export class ProjectStore {
   private textTrashRows(projectId: string): Promise<FileRow[]> {
     return this.db.files
       .where('[projectId+path]')
-      .between([projectId, 'trash/'], [projectId, 'trash/\uffff'])
+      .between([projectId, `${TRASH_FOLDER}/`], [projectId, `${TRASH_FOLDER}/\uffff`])
       .filter((r) => textTrashOf(r.path) !== null)
       .toArray();
   }
@@ -1365,7 +1367,7 @@ export class ProjectStore {
         return { kind, id: p.id, restoredTo: live.path, title: titleOfFile(live.path, live.text), where: 'already-there', ...folderOf(m.binder, p.id), asNew: false };
       }
       const id = live ? newId() : p.id;
-      const target = `manuscript/${id}.${p.ext}`;
+      const target = manuscriptPath(id, p.ext);
       const parsed = parseSceneFile(row.text);
       const text = live ? serializeSceneFile({ ...parsed.meta, id }, parsed.body) : row.text;
       const node: BinderNode = { id, type: 'scene' };
@@ -1681,7 +1683,7 @@ export class ProjectStore {
         return { kind, id, restoredTo: biblePath(id), title: meta.title, where: 'bible', folderId: null, folderTitle: null, asNew: true };
       }
       const { meta, body } = parseSceneFile(got.text);
-      const target = `manuscript/${id}.${from.ext}`;
+      const target = manuscriptPath(id, from.ext);
       const text = serializeSceneFile({ ...meta, id, updated: now() }, body);
       await this.putFile(projectId, target, text);
       await this.putManifest(projectId, { ...m, binder: [...m.binder, { id, type: 'scene' }] });
