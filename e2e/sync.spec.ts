@@ -584,6 +584,7 @@ test('a reload within the hour keeps the Google Drive sign-in (Google is not ask
 
   // The hour is up: Drive refuses the kept token, it is removed, and a reload does not bring it back.
   google.drive.expireTokens();
+  a.signIn = 'block'; // Google's window cannot open outside a click on the button
   await typeAtEnd(a.page, ' Late.');
   await a.page.clock.fastForward(5_000);
   await expect(status(a.page)).toHaveText('Sign in to keep saving');
@@ -591,17 +592,22 @@ test('a reload within the hour keeps the Google Drive sign-in (Google is not ask
   expect(await storedGoogleSignInFields(a.page)).toBeNull();
   await a.page.reload();
   await expect(status(a.page)).toHaveText('Sign in to keep saving');
+  a.signIn = 'grant';
   await status(a.page).click();
   await expect(status(a.page)).toHaveText(SAVED);
   expect(await storedGoogleSignInFields(a.page)).toEqual(fields);
 
   // The tab is closed and the book opened in a new one: nothing was kept for it, so it asks.
   await a.page.close({ runBeforeUnload: true });
+  a.signIn = 'block';
+  const askedBefore = a.tokenRequests;
   const tab = await a.newPage();
   await tab.goto(url);
   await expect(tab.getByLabel('Scene text')).toHaveText('Base. After the reload. Late.');
   await expect(status(tab)).toHaveText('Sign in to keep saving');
   expect(await storedGoogleSignInFields(tab)).toBeNull();
+  expect(a.tokenRequests).toBeGreaterThan(askedBefore); // the new tab had to ask Google
+  a.signIn = 'grant';
   await status(tab).click();
   await expect(status(tab)).toHaveText(SAVED);
   expect(google.duplicates()).toEqual([]);
