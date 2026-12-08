@@ -38,6 +38,24 @@ export function isQuotaError(e: unknown): boolean {
   return false;
 }
 
+/**
+ * The versions thinning never removes because they may be the only copy of a text: the newest
+ * version kept as `remote-delete` of each item. That version is what lists the item under
+ * "Removed from the trash on another device" and what `Restore as new` reads (F6); it leaves only
+ * by the writer's own delete for good or `Clear history`, or with the book. History does not know
+ * which items still have a file, so it holds the version for every item: at most one more version
+ * an item.
+ */
+function heldAsRemoved(rows: readonly Version[]): Set<string> {
+  const newest = new Map<string, Version>();
+  for (const r of rows) {
+    if (r.reason !== 'remote-delete') continue;
+    const seen = newest.get(r.itemId);
+    if (!seen || r.at > seen.at) newest.set(r.itemId, r);
+  }
+  return new Set([...newest.values()].map((v) => v.id));
+}
+
 /** What one save has already cost the history: passed to every `keep` and thinning the save causes. */
 export interface SaveBudget {
   /** Half of the book's history was given up for this save: further refusals thin by the bands only. */
@@ -210,7 +228,8 @@ export class History {
   }
 
   /**
-   * Thins one book's history by the bands and the cap (F23). After a refused write (`refused`),
+   * Thins one book's history by the bands and the cap (F23), never a version held as the only
+   * copy of a text removed on another device (`heldAsRemoved`). After a refused write (`refused`),
    * the cap is half of what the book's history holds now, so that room is made whatever the bands
    * leave. When kept versions alone pass the cap, the space notice says versions can no longer be kept.
    */
@@ -219,14 +238,20 @@ export class History {
     const { db } = this;
     const { removed, markedBytes } = await db.transaction('rw', [db.versions, db.texts], async () => {
       const rows = await db.versions.where('projectId').equals(projectId).toArray();
+      const held = heldAsRemoved(rows);
       let total = 0; // of the versions thinning may remove: the cap is measured on these (F23)
       let markedBytes = 0;
       for (const r of rows) {
         if (r.marked) markedBytes += r.bytes;
-        else total += r.bytes;
+        else if (!held.has(r.id)) total += r.bytes;
       }
       const cap = options.refused ? Math.min(this.capBytes, Math.floor(total / 2)) : this.capBytes;
-      const gone = toThin(rows, now, cap);
+      // To the bands and the cap a held version is a kept one: neither removed nor counted.
+      const gone = toThin(
+        rows.map((r) => (held.has(r.id) ? { ...r, marked: true } : r)),
+        now,
+        cap,
+      );
       await this.remove(gone);
       return { removed: gone.length, markedBytes };
     });

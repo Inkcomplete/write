@@ -444,6 +444,92 @@ describe('listRemoved', () => {
   });
 });
 
+describe('a text removed on another device is never thinned while its version is what lists it (controller ruling on T3)', () => {
+  const GONE = 'trash/gone00000001.md';
+  const goneScene = (body: string) => scene(body, 'Gone');
+
+  it('the bands leave it, even with a newer version of the item in the same hour', async () => {
+    const { history } = fresh();
+    const removed = (await history.keep(P, GONE, goneScene('the only copy'), 'remote-delete', 'Gone', at(-3 * DAY - 50 * MIN)))!;
+    // The file came back and was replaced once more, in the same hour: by the bands alone the older of the two would go.
+    const later = (await history.keep(P, GONE, goneScene('came back, then changed'), 'pull', 'Gone', at(-3 * DAY - 40 * MIN)))!;
+    expect(await history.thin(P, T0)).toEqual({ removed: 0 });
+    expect((await history.listVersions(P, 'gone00000001')).map((v) => v.id)).toEqual([later.id, removed.id]);
+    expect(await history.listRemoved(P, new Set())).toEqual([removed]);
+  });
+
+  it('the cap never takes it, and it does not count towards the cap', async () => {
+    const { history, db } = fresh();
+    const removed = (await history.keep(P, GONE, goneScene('x'.repeat(400)), 'remote-delete', 'Gone', at(-MIN)))!;
+    for (let i = 0; i < 4; i++) await history.keep(P, PATH, scene(`version ${i}`), 'writing', 'Low water', at(i * MIN));
+    const one = new TextEncoder().encode(scene('version 0')).length;
+    // Room for two of the scene's versions: the removed text is far larger than the whole cap.
+    expect(await new History(db, { capBytes: Math.floor(one * 2.5) }).thin(P, at(10 * MIN))).toEqual({ removed: 2 });
+    expect(await history.listRemoved(P, new Set())).toEqual([removed]);
+    expect((await history.readVersion(removed.id))!.text).toBe(goneScene('x'.repeat(400)));
+    expect(await history.listVersions(P, ITEM)).toHaveLength(2);
+    expect(useHistoryNotice.getState().notice).toBeNull();
+  });
+
+  it('a cap of nothing takes every other version before it, and still not it', async () => {
+    const { history, db } = fresh();
+    const removed = (await history.keep(P, GONE, goneScene('the only copy'), 'remote-delete', 'Gone', at(-MIN)))!;
+    await history.keep(P, PATH, scene('one'), 'writing', 'Low water', T0);
+    await new History(db, { capBytes: 0 }).thin(P, at(MIN));
+    expect(await history.listVersions(P, ITEM)).toHaveLength(0);
+    expect(await history.listRemoved(P, new Set())).toEqual([removed]);
+  });
+
+  it('a refused save that gives up half of the history does not give it up', async () => {
+    const { history, db } = fresh();
+    const removed = (await history.keep(P, GONE, goneScene('the only copy, and more than half of the history. '.repeat(40)), 'remote-delete', 'Gone', at(-HOUR)))!;
+    for (let i = 0; i < 6; i++) await history.keep(P, PATH, scene(`old ${i}`), 'writing', 'Low water', at(i * MIN));
+    const add = db.versions.add.bind(db.versions);
+    vi.spyOn(db.versions, 'add').mockRejectedValueOnce(quota()).mockImplementation(add);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await history.keep(P, PATH, scene('new'), 'writing', 'Low water', at(10 * MIN))).not.toBeNull();
+    expect((await history.listVersions(P, ITEM)).length).toBeLessThan(7);
+    expect(await history.listRemoved(P, new Set())).toEqual([removed]);
+  });
+
+  it('only the newest removal of an item is held: an older one thins like any version', async () => {
+    const { history } = fresh();
+    const first = (await history.keep(P, GONE, goneScene('removed once'), 'remote-delete', 'Gone', at(-3 * DAY - 50 * MIN)))!;
+    const second = (await history.keep(P, GONE, goneScene('came back, removed again'), 'remote-delete', 'Gone', at(-3 * DAY - 40 * MIN)))!;
+    expect(await history.thin(P, T0)).toEqual({ removed: 1 });
+    expect((await history.listVersions(P, 'gone00000001')).map((v) => v.id)).toEqual([second.id]);
+    expect(first.id).not.toBe(second.id);
+  });
+
+  it('it leaves by the writer’s own delete for good or clear, and with the book', async () => {
+    const { history } = fresh();
+    await history.keep(P, GONE, goneScene('one'), 'remote-delete', 'Gone', T0);
+    await history.clearHistory(P, 'gone00000001');
+    expect(await history.listRemoved(P, new Set())).toEqual([]);
+    await history.keep(P, GONE, goneScene('two'), 'remote-delete', 'Gone', at(MIN));
+    await history.clearHistory(P);
+    expect(await history.listRemoved(P, new Set())).toEqual([]);
+    await history.keep(P, GONE, goneScene('three'), 'remote-delete', 'Gone', at(2 * MIN));
+    await history.deleteBook(P);
+    expect(await history.listRemoved(P, new Set())).toEqual([]);
+  });
+
+  it('no later keep stands in for it or takes its place: the same text under another reason gives it back, and it stays listed', async () => {
+    const { history } = fresh();
+    const removed = (await history.keep(P, GONE, goneScene('the only copy'), 'remote-delete', 'Gone', T0))!;
+    // The file came back with the same text and is replaced by a pull: the version that holds the text is still the removal.
+    expect(await history.keep(P, GONE, goneScene('the only copy'), 'pull', 'Gone', at(MIN))).toEqual(removed);
+    // Removed again with the same text: still one version, still listed.
+    expect(await history.keep(P, GONE, goneScene('the only copy'), 'remote-delete', 'Gone', at(2 * MIN))).toEqual(removed);
+    // Removed with a text an older, ordinary version already holds: stored as a removal all the same.
+    await history.keep(P, GONE, goneScene('other'), 'pull', 'Gone', at(3 * MIN));
+    await history.keep(P, GONE, goneScene('third'), 'pull', 'Gone', at(4 * MIN));
+    const again = (await history.keep(P, GONE, goneScene('other'), 'remote-delete', 'Gone', at(5 * MIN)))!;
+    expect(again.reason).toBe('remote-delete');
+    expect(await history.listRemoved(P, new Set())).toEqual([again]);
+  });
+});
+
 describe('the notice', () => {
   it('has the exact sentences', () => {
     expect(HISTORY_THINNED).toBe('This browser is short of space, so the oldest earlier versions were removed. Your current text is safe.');
