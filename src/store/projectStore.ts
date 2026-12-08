@@ -1484,17 +1484,28 @@ export class ProjectStore {
         await pdb.pictures.delete([projectId, row.path]);
         await pdb.pictureBytes.delete([projectId, row.path]);
       }
-      const left = new Set((await this.pictureRowsIn(projectId, 'trash')).map((r) => r.digest));
-      const deleted = new Set(rows.map((r) => r.digest).filter((d) => !left.has(d)));
-      if (deleted.size) {
-        await pdb.tombstones
-          .where('projectId')
-          .equals(projectId)
-          .filter((t) => !isTrashPath(t.path) && t.digest !== undefined && deleted.has(t.digest) && !t.forGood)
-          .modify({ forGood: true });
-      }
+      await this.releaseWaitingRemovals(projectId);
       return rows.map((r) => r.path);
     });
+  }
+
+  /**
+   * A removal from images/ waits for a trash copy with its bytes to be in the storage (step 7). When
+   * this device holds no trash copy with those bytes any more (deleted for good, emptied,
+   * restored, or removed on another device), the removal would wait for ever, with the picture
+   * out of reach of this device: it is marked `forGood` and goes ahead on its own. Call inside a
+   * transaction over the pictures and tombstones of the picture database, after the trash rows changed.
+   */
+  private async releaseWaitingRemovals(projectId: string): Promise<void> {
+    const pdb = this.pictureDb;
+    const waiting = await pdb.tombstones
+      .where('projectId')
+      .equals(projectId)
+      .filter((t) => !isTrashPath(t.path) && t.digest !== undefined && !t.forGood)
+      .toArray();
+    if (!waiting.length) return;
+    const inTrash = new Set((await this.pictureRowsIn(projectId, 'trash')).map((r) => r.digest));
+    for (const t of waiting) if (!inTrash.has(t.digest!)) await pdb.tombstones.put({ ...t, forGood: true });
   }
 
   /**
@@ -1553,6 +1564,7 @@ export class ProjectStore {
       if (row.remoteRev != null) await pdb.tombstones.put({ projectId, path, remoteRev: row.remoteRev, digest: row.digest, forGood: true });
       await pdb.pictures.delete([projectId, path]);
       await pdb.pictureBytes.delete([projectId, path]);
+      await this.releaseWaitingRemovals(projectId);
     });
     await this.forgetTrashed(projectId, [path]);
     const description = picturesOf(await this.loadManifest(projectId)).find((p) => p.id === id)?.description ?? entry.description;
@@ -1569,12 +1581,13 @@ export class ProjectStore {
   async applyPictureTrashRemoved(projectId: string, path: string, expectedLocalRev: number): Promise<boolean> {
     if (!isPictureTrash(path)) throw new NotInTrashError(path);
     const pdb = this.pictureDb;
-    const gone = await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes], async () => {
+    const gone = await pdb.transaction('rw', [pdb.pictures, pdb.pictureBytes, pdb.tombstones], async () => {
       const row = await pdb.pictures.get([projectId, path]);
       if (!row) return true;
       if (row.dirty || row.remoteRev === null || row.localRev !== expectedLocalRev) return false;
       await pdb.pictures.delete([projectId, path]);
       await pdb.pictureBytes.delete([projectId, path]);
+      await this.releaseWaitingRemovals(projectId);
       return true;
     });
     if (gone) await this.forgetTrashed(projectId, [path]);
@@ -2033,8 +2046,12 @@ export class ProjectStore {
       const row = await pdb.pictures.get([projectId, path]);
       if (!row) {
         // A trash copy leaves its path only for good (restored, deleted for good, the trash
-        // emptied): so does the file this push put in the storage (F4).
-        if (exists) await pdb.tombstones.put({ projectId, path, remoteRev, digest, ...(isTrashPath(path) ? { forGood: true } : {}) });
+        // emptied): so does the file this push put in the storage (F4). In images/ the removal
+        // waits for the trash copy the trashing made; with none here (the picture was withdrawn
+        // while this push was on its way, step 7 final review M13) there is nothing to wait for.
+        if (!exists) return;
+        const waits = !isTrashPath(path) && (await this.pictureRowsIn(projectId, 'trash')).some((r) => r.digest === digest);
+        await pdb.tombstones.put({ projectId, path, remoteRev, digest, ...(waits ? {} : { forGood: true }) });
         return;
       }
       if (row.digest !== digest) return;

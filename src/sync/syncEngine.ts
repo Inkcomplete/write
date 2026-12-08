@@ -209,7 +209,7 @@ export async function syncText(store: ProjectStore, provider: StorageProvider, p
   const pictures =
     result.outcome === 'ok' && !result.problem && listing
       ? (options?: { aborted?: () => boolean; retries?: PictureRetries }) =>
-          new PicturePass(store, provider, projectId, ref, listing, options?.aborted, options?.retries ?? null).run()
+          new PicturePass(store, provider, projectId, ref, listing, options?.aborted, options?.retries ?? null, pass.listingShowsBook).run()
       : null;
   return { result, pictures };
 }
@@ -383,6 +383,10 @@ class Pass {
    * trash file was removed from one that was emptied or is not (yet) this book's (D6, F5).
    */
   private manifestListed = false;
+  /** For the picture phase's own D6: whether this pass's listing showed this book's project.json. */
+  get listingShowsBook(): boolean {
+    return this.manifestListed;
+  }
   /** The picture files in the listing, for the picture phase; null until the folder was listed. */
   pictureListing: RemoteFile[] | null = null;
 
