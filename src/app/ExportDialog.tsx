@@ -81,6 +81,11 @@ function loadChoices(projectId: string): Choices {
   }
 }
 
+/** The author this device remembers from the Word export, or '' (Book details suggests it, F1). */
+export function rememberedAuthor(projectId: string): string {
+  return loadChoices(projectId).author.trim();
+}
+
 function saveChoices(projectId: string, choices: Choices): void {
   try {
     localStorage.setItem(`${EXPORT_CHOICES_KEY_PREFIX}${projectId}`, JSON.stringify(choices));

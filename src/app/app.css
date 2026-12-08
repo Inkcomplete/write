@@ -1772,3 +1772,19 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
 @media (max-width: 760px) {
   .find-fields { grid-template-columns: 1fr; }
 }
+
+/* Book details (step 9, T5): a novel's title page and e-book details, in the main pane. */
+.details-page { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.details-page h1 { font-size: var(--text-h1); margin: 0; }
+.details-page h1:focus { outline: none; }
+.details-page h1:focus-visible { outline: 2px solid var(--accent); }
+.details-intro { margin: 0; color: var(--fg-soft); }
+.details-form { display: flex; flex-direction: column; gap: 16px; padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.details-form input, .details-form select, .details-form textarea { width: 100%; box-sizing: border-box; min-height: 36px; }
+.details-form textarea { resize: vertical; field-sizing: content; min-height: calc(3lh + 18px); }
+.details-form .field-help, .details-form .field-error { margin: 0; }
+.details-author, .details-notice { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.details-author > .field, .details-notice > .field { align-self: stretch; }
+.details-notice > button, .details-suggestion button { min-height: 36px; padding: 0 12px; font-size: var(--text-sm); }
+.details-suggestion { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; border-radius: var(--radius); background: var(--accent-soft); color: var(--fg); overflow-wrap: anywhere; }
+.details-code { margin-top: -6px; }
