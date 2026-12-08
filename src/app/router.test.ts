@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  arrivedForHeading,
+  focusHeadingOnArrival,
   detailsHref,
   printHref,
   picturesHref,
@@ -218,5 +220,19 @@ describe('noteTargetHref', () => {
   });
   it('has no place for a loose note', () => {
     expect(noteTargetHref('x', note(null))).toBeNull();
+  });
+});
+
+describe('focusHeadingOnArrival (final review m6, re-review N6)', () => {
+  it('asks once for the page it is going to', () => {
+    location.hash = bookHref('x');
+    focusHeadingOnArrival(printHref('x'));
+    expect(arrivedForHeading()).toBe(true);
+    expect(arrivedForHeading()).toBe(false);
+  });
+  it('asks for nothing when that page is already showing: no page will arrive to take it', () => {
+    location.hash = printHref('x');
+    focusHeadingOnArrival(printHref('x'));
+    expect(arrivedForHeading()).toBe(false);
   });
 });

@@ -368,7 +368,7 @@ export default function ExportDialog({
               href={detailsHref(projectId)}
               onClick={() => {
                 close();
-                focusHeadingOnArrival();
+                focusHeadingOnArrival(detailsHref(projectId));
               }}
             >
               {EXPORT_TEXT.openDetails}

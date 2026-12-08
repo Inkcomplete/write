@@ -328,7 +328,7 @@ export function ExportMenu({ projectId, title, kind = 'screenplay' }: { projectI
               close();
               setFailed(null);
               setDone(null);
-              focusHeadingOnArrival();
+              focusHeadingOnArrival(printHref(projectId));
               navigate(printHref(projectId));
             },
           },

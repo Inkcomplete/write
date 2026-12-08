@@ -226,9 +226,11 @@ let headingWanted = false;
 /**
  * Call when a menu or a dialog sends the writer to another page of the main pane: its controls
  * are gone or far away, so the page's heading takes the focus when it shows (final review m6).
+ * `href` is where they are sent. When that page is already showing, no page arrives to take the
+ * focus, so nothing is asked: it would wait for whichever page opened next (re-review N6).
  */
-export function focusHeadingOnArrival(): void {
-  headingWanted = true;
+export function focusHeadingOnArrival(href: string): void {
+  headingWanted = location.hash !== href;
 }
 
 /** Whether the page now showing was asked to focus its heading; true once per asking. */
