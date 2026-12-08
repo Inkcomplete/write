@@ -980,6 +980,25 @@ button.topbar-status-action.warn:hover:not(:disabled) { background: var(--warn-b
   .open-book { padding-left: 0; border-left: 0; }
 }
 
+/*
+ * The Write page on a wide screen: the page itself does not scroll. The header stays at the top and
+ * each column is its own scroll area under it: the text in the middle, the binder and the scene card
+ * on their own when they are taller than the window. At 760 px and less, and in print, the page
+ * scrolls as one, as before. The toolbar above the text scrolls with it: ProseMirror keeps the caret
+ * in view by its own margin, not by scroll-padding, so a toolbar held at the top would cover it.
+ */
+@media screen and (min-width: 761px) {
+  .book.book-write { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+  .book-write > * { flex: none; }
+  .book-write > .book-body { flex: 1 1 auto; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+  /* Positioned, so what is placed in them (a hidden file input, a live region) scrolls and is clipped with them. */
+  .book-write .binder,
+  .book-write .editor-pane,
+  .book-write .inspector { position: relative; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  /* Focus mode: the text's column alone, the whole width, still its own scroll area. */
+  .book.book-write.focus-on .book-body { display: grid; grid-template-columns: minmax(0, 1fr); }
+}
+
 /* ---------- Conflict screen ---------- */
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .conflicts { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 980px; margin: 0 auto; padding: 28px 20px 48px; }
