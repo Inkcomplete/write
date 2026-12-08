@@ -247,16 +247,22 @@ describe('a device on the build before book details', () => {
     expect(onOlder.merged.title).toBe('The Salt Road');
   });
 
-  it('known limit (G7): when both hold different changes to details, the older device keeps its own set whole and says nothing; the newer one merges per key', () => {
+  it('known limit (G7): when both hold different changes to details, the older device keeps its own set whole and says nothing; the newer one merges per key, and can lose its own change for good', () => {
     // Details can only differ on the older device by coming from a third, newer one: here it synced that one's publisher.
     const base = book({ author: 'Mara Quill' });
     const older = book({ author: 'Mara Quill', publisher: 'Salt Press' });
     const newer = book({ author: 'Mara Quill', isbn: '9780306406157' });
     const onOlder = mergeBefore(base, older, newer);
     expect(onOlder).toEqual({ merged: older, clashes: [] });
-    // The newer device, merging the same pair, keeps both; when it then meets the older device's result, nothing more is lost.
+    // The newer device, merging the same pair, keeps both.
     const onNewer = merge(base, newer, older);
     expect(onNewer.merged.details).toEqual({ author: 'Mara Quill', isbn: '9780306406157', publisher: 'Salt Press' });
     expect(onNewer.clashes).toEqual([]);
+    // The true cost (T1 review m1): in the other order of syncing, the newer device pushed its own
+    // change first and the older device's whole-value result landed on top of it. The newer device
+    // then reads its ISBN as removed by the other side: it is gone from every device, with no sentence.
+    const afterOlderPushed = merge(newer, newer, onOlder.merged);
+    expect(afterOlderPushed.merged.details).toEqual({ author: 'Mara Quill', publisher: 'Salt Press' });
+    expect(afterOlderPushed.clashes).toEqual([]);
   });
 });
