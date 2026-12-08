@@ -245,7 +245,10 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   openItem.current = sceneId ?? bibleId;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey || !(e.code === 'KeyF' || e.key.toLowerCase() === 'f')) return;
+      // By the letter typed (`key`), never the key's place (`code`): on another layout one combination only (M6).
+      if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f') return;
+      // Never under an open dialog: it would navigate away beneath it.
+      if (document.querySelector('[aria-modal="true"]')) return;
       const m = useProject.getState().manifest;
       if (m?.id !== projectId || m.kind === 'screenplay') return;
       e.preventDefault();

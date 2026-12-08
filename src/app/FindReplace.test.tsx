@@ -330,6 +330,23 @@ describe('the Find and replace page', () => {
     await waitFor(() => expect(region().getByRole('textbox', { name: 'Find' })).toHaveFocus());
   });
 
+  it('Ctrl+Shift+F goes by the letter typed, not the key’s place, and does nothing under an open dialog (M6)', async () => {
+    openApp(bookHref(pid, low));
+    await findEditor();
+    const target = () => document.activeElement ?? document.body;
+    // Dvorak: the key in QWERTY's F place types “u”.
+    fireEvent.keyDown(target(), { key: 'U', code: 'KeyF', ctrlKey: true, shiftKey: true });
+    expect(location.hash).toBe(bookHref(pid, low));
+    const dialog = document.createElement('div');
+    dialog.setAttribute('aria-modal', 'true');
+    document.body.append(dialog);
+    fireEvent.keyDown(target(), { key: 'F', code: 'KeyY', ctrlKey: true, shiftKey: true });
+    expect(location.hash).toBe(bookHref(pid, low));
+    dialog.remove();
+    fireEvent.keyDown(target(), { key: 'F', code: 'KeyY', ctrlKey: true, shiftKey: true });
+    await screen.findByRole('region', { name: 'Find and replace' });
+  });
+
   it('is not offered in a screenplay', async () => {
     const script = (await store.createProject('Night Shift', 'screenplay')).id;
     openApp(findHref(script));
