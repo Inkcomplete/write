@@ -163,6 +163,15 @@ The long form of each F-, N- and section number is in the pre-flight (`.superpow
 - **`e2e/sharing.spec.ts`** runs through the fakes only: Word copies with and without notes by export and by email (no share menu); Google Docs with `Comment`, copy link, update, stop with the copy deleted, and a second device's list; OneDrive both ways (the hand-over then delete; the link at once, the delete-book warning, stop); a note deleted for good on one device and gone on the other and from the storage; the same on a book kept on this device; 390 px light and dark; a check that the step's new CSS writes no colour but `var(--…)`. Requests: none off the origin but the fakes' hosts in every test; none at all in the export, email and device-only notes tests.
 - **The fake Google's CORS answer** now allows `PUT` and `DELETE`, the `X-Upload-Content-*` headers, and exposes `Location`, as the real one must for sharing (whether it does is an API detail below).
 
+### The fix wave after the final review
+
+- **The delete-book question knows the links before it opens** (final review I1). The count of working links is read from the book's list of shares inside the click on `Delete`, and the question opens only then, so the F23 sentence is there from its first paint. The sentence is a paragraph of its own that describes the dialog (`aria-describedby`), and while it is shown focus starts on `Cancel`, not `Delete book`, so an Enter pressed at once keeps the book. If the list cannot be read, the question says `Inkcomplete could not check whether this book has shared links that still work. If it has any, deleting the book does not remove them.` and also starts on `Cancel`. A book with no working link is asked about as before (focus on `Delete book`). Cost: the question opens after one read of this device's database, a few milliseconds later than before.
+- **`Stop sharing` after `Delete the copy` is refused because the link still works** (M2). The refusal is marked (`ShareError.linkWorks`); the entry then says `Link active`, offers `Stop sharing` and neither `Delete the copy` nor `Remove from this list` until a stop succeeds. The mark is held on screen only, like "cannot find". Cost: none.
+- **An editor link is not called "not shared"** (M4); the old copy's link is looked at before a new copy is uploaded, so nothing is uploaded only to be trashed (T5 review M1).
+- **The entry's status line stays in the accessibility tree while empty** (M1), taking no room, so that `Removing the link…` and the results are read out.
+- Tidiness (M5, M6, M7, M15): two OneDrive manual checks (section 17, checks 25 and 26); a test that waited 50 ms now waits for the Word copy to be made; a failed Word copy in the Share dialog logs only the error's kind; a duplicated comment went.
+- **Not taken** (M9–M14, M16–M21 and the deferred task-review Minors): the final review's triage put them after the merge; the ones a writer can meet are in "Known limits" below and in MANUAL §31.
+
 ## Known limits
 
 To be said in MANUAL §31 (T9) unless marked otherwise.
@@ -170,7 +179,7 @@ To be said in MANUAL §31 (T9) unless marked otherwise.
 - **The share menu takes two clicks** (F9): `Share`, then `Send it…`. On a computer, Chrome and Edge do not share a Word file through the menu, so the file is downloaded and attached by hand.
 - **A sign-in for sharing asks for both Google permissions** the app uses (F17).
 - **Sizes** (F18): Google's own limits decide; a whole long book may be too large for Google Docs (unverified): share by chapter. OneDrive takes at most 250 MB.
-- **Stop sharing cannot remove access given another way**: people added by name, a shared parent folder (F22), a link the writer made in OneDrive on a copy handed over (F1.3); nor take back a copy someone opened, downloaded, printed or copied; nor what Google's or Microsoft's bin still holds. A Google Doc in a shared folder can therefore never be stopped from the app, truthfully (T5 review M13).
+- **Stop sharing cannot remove access given another way**: people added by name, a shared parent folder (F22), a link the writer made in OneDrive on a copy handed over (F1.3); nor take back a copy someone opened, downloaded, printed or copied; nor what Google's or Microsoft's bin still holds. A Google Doc in a folder that is itself shared with anyone who has the link cannot be stopped from the app: the app refuses to say “stopped” while the folder’s link still opens it. A folder shared with named people does not prevent stopping the link, but those people keep their access (T5 review M13, corrected by the final review M3).
 - **The list trusts device clocks** (F33): a device whose clock is far wrong can make a stop lose to an older link in the list; `Stop sharing` always acts on the real copy and says what Google or Microsoft answered.
 - **What the page shows can be out of date** until another device's change arrives by sync (F15, F33); an action on a record another device changed meanwhile may be done and then say `This list could not be updated to say so.`
 - **An older tab on the same device** (F12, T1 review M5): a tab still running the build before this step cannot finish a pass over Google Drive, OneDrive or S3 once this device holds any share record (its storage code refuses the path); scenes still go, `project.json`, removals and pictures wait in that tab until it reloads (the app reloads itself when a new version takes over).
@@ -181,7 +190,13 @@ To be said in MANUAL §31 (T9) unless marked otherwise.
 - **Comments carry the note's name and date** into the Word file (N3, D11); reply dates follow the device's time zone (T3 review M7).
 - **`Open in OneDrive` on the Sharing page opens OneDrive's home, not the copy** (T7 R3), and `onedrive.live.com` is the wrong home for a work or school account.
 - **Each OneDrive copy has its own folder named by twelve letters and digits** inside `Shared copies` (T6 ruling).
-- **"Cannot find" is held on screen only**: after a reload, press Stop again to get `Remove from this list` back. A change of access whose answer was lost is likewise held on screen only.
+- **"Cannot find" is held on screen only**: after a reload, press Stop again to get `Remove from this list` back. A change of access whose answer was lost is likewise held on screen only. An entry removed from the list after "cannot find" is no longer counted in the delete-book warning, nor is a link the writer made by hand on a copy handed over (final review M16).
+- **Deleting a book deletes its list of shares** (F23): links not stopped first keep working, and can then be stopped only in Google Drive or OneDrive.
+- **Closing the Share dialog while the link is being made does not stop it** (final review M10): the link is made and listed under Sharing, where it can be stopped.
+- **A link request whose answer never arrives** is listed as shared although the link may not have been made (the safe side: it can be stopped).
+- **An older build** does not show shares and may write an older copy of a share record back until it updates (F12).
+- **A Google link whose role was changed in Google Docs** (to "Editor", say) is not followed: the app will not update such a copy, and says so (final review M4).
+- **Passing over the Google choice with the keyboard** (arrowing from `By email` to `As a OneDrive link`) loads Google's sign-in script, as choosing it does (final review M9).
 - **A private copy can be left in `Shared copies`** after an upload retried after a server error or a failed link step (T5 review M11, T6 concern 6); it is not public, and the screen says where it is when it says so at all.
 - **A new, still empty OneDrive book titled "Shared copies"** (no `project.json` yet) is hidden by the book list and could be taken as the copies folder in the moments before its first sync (T6 review M1).
 
@@ -245,7 +260,8 @@ Every string of this step, by screen, so the owner can read them in one place. S
 - `The link could not be removed, so it still works. Try again.` — plan.
 - `You seem to be offline. Try again when you are back online.` — plan.
 - `The link to this copy still works, so the copy was not deleted. Stop sharing it first.` — **invented**.
-- `This copy is not shared by a link any more, so nothing was changed.` — **invented**.
+- `This copy is not shared by a link any more, so nothing was changed.` — **invented**; said only when the copy has no link at all.
+- `This copy’s link was changed in Google Docs, so Inkcomplete did not update it. Check its sharing there.` — final review (M4): `Update the shared copy` when Google had to make a new copy and the old copy's link is of a kind the app does not make (made "Editor" in Google Docs).
 - `OneDrive made a link to this copy, but Inkcomplete could not read it. Open the copy in OneDrive to see the link or to remove it.` — **invented**.
 - `The new copy could not be added to the list of what you have shared from this book, so no link was made for it.` — **invented**.
 - `Google Drive refused the request (<code>). Try again.` / `OneDrive refused the request (<code>). Try again.` — **invented**; on the Sharing page without the code: `Google Drive refused the request. Try again.`, `OneDrive refused the request. Try again.` — **invented**.
@@ -278,11 +294,12 @@ Every string of this step, by screen, so the owner can read them in one place. S
 ### The home screen and the zip
 
 - `This book has <n> shared links that still work. Deleting the book does not remove them. To remove them first, choose Cancel, open the book and choose Sharing.` — pre-flight F23; the singular `This book has 1 shared link that still works. Deleting the book does not remove it. To remove it first, choose Cancel, open the book and choose Sharing.` — F23 gave part of it; `To remove it first` is **invented**.
+- `Inkcomplete could not check whether this book has shared links that still work. If it has any, deleting the book does not remove them.` — **invented** (final review I1: said instead of the F23 sentence when the book's list of shares could not be read).
 - `The backup also holds the list of what you have shared from this book, with the links.` — pre-flight F13.
 
 ### Notes in the trash (Procrastinote, `In the trash`)
 
-- `Delete for good`; `Delete this note for good? Its replies go too. It is removed from this device, from your storage, and from your other devices when they next sync. This cannot be undone.`; `Deleted the note for good.`; `Delete all <n> notes in the trash for good…`; `Delete all <n> notes in the trash for good? Their replies go too. They are removed from this device, from your storage, and from your other devices when they next sync. This cannot be undone.` — pre-flight section E.
+- `Delete for good`; `Delete this note for good? Its replies go too. It is removed from this device, from your storage, and from your other devices when they next sync. This cannot be undone.`; `Deleted the note for good.`; `Delete all <n> notes in the trash for good…` (two notes or more; for one, the next line but one); `Delete all <n> notes in the trash for good? Their replies go too. They are removed from this device, from your storage, and from your other devices when they next sync. This cannot be undone.` — pre-flight section E.
 - Under the question, step 8's sentence about the storage's own bin — existing.
 - `Delete the 1 note in the trash for good…` and its question (`Its replies go too. It is removed …`) — **invented**.
 - `Deleted <n> notes for good.` — **invented**.
@@ -356,7 +373,7 @@ Nothing below was tried against a real account. `developers.google.com` and `lea
 
 Two owner requests were built on `main` while this step was under way; each has its own record, and nothing of them is repeated here:
 
-- **Sign out in this tab** (the Google Drive and OneDrive cards): `docs/superpowers/decisions/2026-12-09-sign-out-in-this-tab.md` on `main` (commit `d3d3348`).
+- **Sign out in this tab** (the Google Drive and OneDrive cards): `docs/superpowers/decisions/2026-12-09-sign-out-in-this-tab.md` (commit `d3d3348`, made on 8 December 2026 on `main` and merged into this branch in `0c1d871`; the record's file name and heading carry 9 December, the date it was written for, and are left as `main` has them).
 - **The sign-in box on the storage screen, one short line with Read more**: commit `5904201` ("Storage screen: the sign-in box is one short line, with Read more"); it has no decisions note of its own.
 
 ## Owed to the documents task (T9)
