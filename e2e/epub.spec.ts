@@ -14,30 +14,10 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { checkEpub } from '../src/export/testing/epubCheck';
 import { binder, itemLink, newBook } from './helpers/writing';
+import { bookRows } from './helpers/book';
 
 const FIXTURE = fileURLToPath(new URL('fixtures/pictures/camera-gps.jpg', import.meta.url));
 const TITLE = 'The Salt Road';
-
-/** Every row of the book database, as text: an export must leave it exactly as it was. */
-function bookRows(page: Page): Promise<string> {
-  return page.evaluate(async () => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const r = indexedDB.open('inkcomplete');
-      r.onsuccess = () => resolve(r.result);
-      r.onerror = () => reject(r.error);
-    });
-    const out: Record<string, unknown> = {};
-    for (const name of Array.from(db.objectStoreNames)) {
-      out[name] = await new Promise<unknown[]>((resolve, reject) => {
-        const r = db.transaction(name).objectStore(name).getAll();
-        r.onsuccess = () => resolve(r.result);
-        r.onerror = () => reject(r.error);
-      });
-    }
-    db.close();
-    return JSON.stringify(out);
-  });
-}
 
 /** Every picture's bytes in this browser's picture database, by path. */
 async function storedPictures(page: Page): Promise<Map<string, Buffer>> {
@@ -217,6 +197,8 @@ test('a novel’s e-book: the checklist says what is missing, then the downloade
   await expect(dialog).toBeHidden();
   const details = page.getByRole('region', { name: 'Book details' });
   await expect(details).toBeVisible();
+  // The dialog is gone and the pane is another page: its heading has the focus (final review m6).
+  await expect(details.getByRole('heading', { level: 1, name: 'Book details' })).toBeFocused();
   await details.getByLabel('Subtitle').fill('A river story');
   await details.getByLabel('Author', { exact: true }).fill('Ann Writer');
   await details.getByLabel('Language', { exact: true }).selectOption('en-GB');
@@ -242,6 +224,7 @@ test('a novel’s e-book: the checklist says what is missing, then the downloade
   const projectId = /#\/p\/([^/]+)/.exec(page.url())![1]!;
   const pictures = await storedPictures(page);
   const before = await bookRows(page);
+  const picturesBefore = await bookRows(page, 'inkcomplete-pictures');
   const elsewhere: string[] = [];
   page.on('request', (r) => {
     if (!r.url().startsWith('http://localhost:4173/') && !/^(blob|data):/.test(r.url())) elsewhere.push(r.url());
@@ -255,6 +238,7 @@ test('a novel’s e-book: the checklist says what is missing, then the downloade
   expect(Buffer.from(second.bytes).equals(Buffer.from(first.bytes))).toBe(true);
   // An export reads; it never writes (constraint 1), and nothing left this device (constraint 2).
   expect(await bookRows(page)).toBe(before);
+  expect(await bookRows(page, 'inkcomplete-pictures')).toBe(picturesBefore);
   expect(elsewhere).toEqual([]);
 
   const bytes = first.bytes;

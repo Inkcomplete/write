@@ -6,6 +6,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
 import { readFile } from 'node:fs/promises';
+import { bookRows } from './helpers/book';
 
 const binder = (page: Page) => page.getByRole('navigation', { name: 'Binder' });
 
@@ -15,27 +16,6 @@ async function newBook(page: Page, title: string, kind: 'novel' | 'screenplay' =
   if (kind === 'screenplay') await page.getByLabel('A screenplay').check();
   await page.getByRole('button', { name: 'Create book' }).click();
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
-}
-
-/** Every row of the book database, as text: the export must leave it exactly as it was. */
-function bookRows(page: Page): Promise<string> {
-  return page.evaluate(async () => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const r = indexedDB.open('inkcomplete');
-      r.onsuccess = () => resolve(r.result);
-      r.onerror = () => reject(r.error);
-    });
-    const out: Record<string, unknown> = {};
-    for (const name of Array.from(db.objectStoreNames)) {
-      out[name] = await new Promise<unknown[]>((resolve, reject) => {
-        const r = db.transaction(name).objectStore(name).getAll();
-        r.onsuccess = () => resolve(r.result);
-        r.onerror = () => reject(r.error);
-      });
-    }
-    db.close();
-    return JSON.stringify(out);
-  });
 }
 
 async function exportAs(page: Page, item: 'Word document (.docx)' | 'Markdown (.md)', chooseChapter?: string) {

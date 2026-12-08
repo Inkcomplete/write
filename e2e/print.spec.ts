@@ -36,6 +36,8 @@ async function bookToPrint(page: Page) {
   await page.getByRole('menuitem', { name: 'Printed book (PDF)' }).click();
   await expect(page).toHaveURL(/#\/p\/[^/]+\/print$/);
   await expect(page.getByRole('region', { name: 'Printed book' })).toBeVisible();
+  // The menu closed in the left column and the pane changed: the page's heading has the focus (final review m6).
+  await expect(page.getByRole('heading', { level: 1, name: 'Printed book' })).toBeFocused();
   // The author reached the book: the running heads in the frame's stylesheet name them.
   await expect(frame(page)).toHaveAttribute('srcdoc', new RegExp(AUTHOR));
   await expect(printButton(page)).not.toHaveAttribute('aria-disabled', 'true');
@@ -198,8 +200,19 @@ test('at 390 px the print view does not scroll sideways, and says a computer is 
   await expect(view.getByText('Printing a book works best on a computer.')).toBeVisible();
   await expect(frame(page)).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
-  // The frame is drawn at the sheet's real width and scaled to fit, not cut.
-  const box = (await frame(page).boundingBox())!;
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  // The frame is drawn at the sheet's real width and scaled to fit, not cut: it is laid out wider
+  // than the screen (5.5 in is 528 px, plus the ground), drawn smaller, and the sheet inside it
+  // keeps its whole width, so no line of the book is cut or scrolls sideways.
+  const drawn = (await frame(page).boundingBox())!;
+  expect(drawn.x).toBeGreaterThanOrEqual(0);
+  expect(drawn.x + drawn.width).toBeLessThanOrEqual(390);
+  const laidOut = await frame(page).evaluate((el: HTMLIFrameElement) => {
+    const inner = el.contentDocument!.documentElement;
+    return { width: el.offsetWidth, transform: getComputedStyle(el).transform, innerScroll: inner.scrollWidth, innerWidth: inner.clientWidth };
+  });
+  expect(laidOut.width).toBe(528 + 48);
+  expect(laidOut.width).toBeGreaterThan(390);
+  expect(drawn.width).toBeLessThan(laidOut.width);
+  expect(laidOut.transform).toMatch(/^matrix\(0\.\d+, 0, 0, 0\.\d+, 0, 0\)$/);
+  expect(laidOut.innerScroll).toBeLessThanOrEqual(laidOut.innerWidth);
 });

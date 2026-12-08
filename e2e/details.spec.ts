@@ -3,27 +3,7 @@
 // two checks that refuse or warn (language code, ISBN); renaming the book; nothing for a screenplay.
 import { expect, test, type Page } from '@playwright/test';
 import { binder, newBook } from './helpers/writing';
-
-/** Every row of the book database, as text. */
-function bookRows(page: Page): Promise<string> {
-  return page.evaluate(async () => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const r = indexedDB.open('inkcomplete');
-      r.onsuccess = () => resolve(r.result);
-      r.onerror = () => reject(r.error);
-    });
-    const out: Record<string, unknown> = {};
-    for (const name of Array.from(db.objectStoreNames)) {
-      out[name] = await new Promise<unknown[]>((resolve, reject) => {
-        const r = db.transaction(name).objectStore(name).getAll();
-        r.onsuccess = () => resolve(r.result);
-        r.onerror = () => reject(r.error);
-      });
-    }
-    db.close();
-    return JSON.stringify(out);
-  });
-}
+import { bookRows } from './helpers/book';
 
 const details = (page: Page) => page.getByRole('region', { name: 'Book details' });
 
@@ -38,7 +18,9 @@ test('Book details are kept in the book: filled in, still there after a reload',
   await newBook(page, 'The Salt Road');
   const untouched = await bookRows(page);
   await openDetails(page);
-  // Opening the page writes nothing.
+  // Opening the page writes nothing: not at once, and not when the pause of a save has passed.
+  expect(await bookRows(page)).toBe(untouched);
+  await page.waitForTimeout(1000);
   expect(await bookRows(page)).toBe(untouched);
 
   const d = details(page);
