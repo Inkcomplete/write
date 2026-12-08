@@ -137,6 +137,23 @@ describe('checkEpub', () => {
     ['a text part stored', () => problems(goodFiles(), { stored: ['OEBPS/ch-a.xhtml'] }), /^H1 zip: OEBPS\/ch-a.xhtml is not deflated/],
     ['a picture compressed again', () => problems(goodFiles(), { deflated: ['OEBPS/images/pic.png'] }), /^H1 zip: picture OEBPS\/images\/pic.png is compressed again/],
     ['not a zip', () => checkEpub(strToU8('not a zip at all, just some text that is long enough to read'), OPTS), /^H1 zip: the file does not start/],
+    // T3 review m4, m5: rules that had never been shown to fail, and two the checker lacked.
+    ['two rootfiles', () => problems(broken('META-INF/container.xml', (t) => t.replace('</rootfiles>', '<rootfile full-path="OEBPS/other.opf" media-type="application/oebps-package+xml"/></rootfiles>'))), /^H2 container: 2 rootfiles instead of one/],
+    ['a language that is not well-formed', () => problems(broken('OEBPS/content.opf', (t) => t.replace('<dc:language>en-GB</dc:language>', '<dc:language>en-12</dc:language>'))), /^H3 package: dc:language en-12 is not a well-formed language tag/],
+    ['a package xml:lang that is not well-formed', () => problems(broken('OEBPS/content.opf', (t) => t.replace('unique-identifier="book-id" xml:lang="en-GB"', 'unique-identifier="book-id" xml:lang="en_GB"'))), /^H3 package: xml:lang en_GB is not a well-formed language tag/],
+    ['no accessModeSufficient', () => problems(broken('OEBPS/content.opf', (t) => t.replace('<meta property="schema:accessModeSufficient">textual</meta>', ''))), /^I a11y: no schema:accessModeSufficient textual/],
+    ['no structuralNavigation feature', () => problems(broken('OEBPS/content.opf', (t) => t.replace('>structuralNavigation<', '>index<'))), /^I a11y: no schema:accessibilityFeature structuralNavigation/],
+    ['no tableOfContents feature', () => problems(broken('OEBPS/content.opf', (t) => t.replace('>tableOfContents<', '>index<'))), /^I a11y: no schema:accessibilityFeature tableOfContents/],
+    ['a manifest href with a scheme', () => problems(broken('OEBPS/content.opf', (t) => t.replace('href="style.css"', 'href="https://example.org/style.css"'))), /^H4 manifest: https:\/\/example.org\/style.css is not a relative reference/],
+    ['a file listed twice', () => problems(broken('OEBPS/content.opf', (t) => t.replace('<item id="css"', '<item id="css2" href="style.css" media-type="text/css"/>\n<item id="css"'))), /^H4 manifest: OEBPS\/style.css is listed twice/],
+    ['two cover images', () => problems(broken('OEBPS/content.opf', (t) => t.replace('href="images/pic.png" media-type="image/png"', 'href="images/pic.png" media-type="image/png" properties="cover-image"'))), /^H4 manifest: more than one cover-image/],
+    ['no cover image where one went in', () => problems(broken('OEBPS/content.opf', (t) => t.replace(' properties="cover-image"', '').replace('<meta name="cover" content="img-cover"/>', ''))), /^H4 manifest: no cover-image/],
+    ['the EPUB 2 cover meta without a cover image', () => checkEpub(zip(broken('OEBPS/content.opf', (t) => t.replace(' properties="cover-image"', ''))), { ...OPTS, cover: false }), /^H4 manifest: <meta name="cover"> without a cover image/],
+    ['a picture that is not the JPEG its name says', () => problems({ ...goodFiles(), 'OEBPS/images/cover.jpg': PNG }), /^H4 manifest: OEBPS\/images\/cover.jpg does not start as a JPEG file/],
+    ['a picture that is not the PNG its name says', () => problems({ ...goodFiles(), 'OEBPS/images/pic.png': strToU8('<html>not a picture</html>') }), /^H4 manifest: OEBPS\/images\/pic.png does not start as a PNG file/],
+    ['a toc nav with two lists', () => problems(broken('OEBPS/nav.xhtml', (t) => t.replace('</ol></nav><nav', '</ol><ol><li><a href="ch-a.xhtml">Again</a></li></ol></nav><nav'))), /^H6 nav: the toc nav does not hold exactly one ol/],
+    ['no landmarks nav', () => problems(broken('OEBPS/nav.xhtml', (t) => t.replace('epub:type="landmarks"', 'epub:type="lot"'))), /^H6 nav: no landmarks nav/],
+    ['an empty landmarks nav', () => problems(broken('OEBPS/nav.xhtml', (t) => t.replace(/<nav epub:type="landmarks" hidden=""><ol>.*<\/ol><\/nav>/, '<nav epub:type="landmarks" hidden=""><ol></ol></nav>'))), /^H6 nav: the landmarks nav is empty/],
     // H2
     ['container names a missing file', () => problems(broken('META-INF/container.xml', (t) => t.replace('OEBPS/content.opf', 'OEBPS/package.opf'))), /^H2 container: the rootfile OEBPS\/package.opf is not in the zip/],
     ['container with the wrong media type', () => problems(broken('META-INF/container.xml', (t) => t.replace('oebps-package+xml', 'xml'))), /^H2 container: the rootfile has the wrong media type/],
@@ -220,6 +237,17 @@ describe('checkEpub', () => {
       expect(found.some((p) => expected.test(p)), found.join('\n')).toBe(true);
     });
   }
+
+  it('fails: mimetype with an extra field, and says only that (T3 review m4)', () => {
+    const mtime = new Date(1980, 0, 1);
+    const entries: Record<string, [Uint8Array, { level: 0 | 6; mtime: Date; extra?: Record<number, Uint8Array> }]> = {};
+    for (const [name, value] of Object.entries(goodFiles())) {
+      const bytes = typeof value === 'string' ? strToU8(value) : value;
+      entries[name] = [bytes, { level: name === 'mimetype' || /\.(jpg|png)$/.test(name) ? 0 : 6, mtime, ...(name === 'mimetype' ? { extra: { 0x7075: Uint8Array.from([1, 2, 3, 4]) } } : {}) }];
+    }
+    const found = checkEpub(zipSync(entries, { mtime }), OPTS);
+    expect(found).toEqual(['H1 zip: mimetype has an extra field']);
+  });
 
   it('takes another parser (for the e2e)', () => {
     let calls = 0;

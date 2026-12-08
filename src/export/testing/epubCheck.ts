@@ -22,6 +22,7 @@
 //   I  a11y     the accessibility metadata of preflight section I
 // The rules are proven to fail on broken files by epubCheck.test.ts.
 import { unzipSync, strFromU8 } from 'fflate';
+import { languageTag } from '../../project/details';
 
 export interface EpubCheckOptions {
   /** Parses XML; defaults to the global DOMParser (jsdom in unit tests, the page in a browser). */
@@ -49,6 +50,12 @@ const MEDIA_TYPES: Record<string, string> = {
   jpeg: 'image/jpeg',
   png: 'image/png',
   ncx: 'application/x-dtbncx+xml',
+};
+/** How a picture file of each kind begins. */
+const MAGIC: Record<string, { name: string; bytes: number[] }> = {
+  jpg: { name: 'JPEG', bytes: [0xff, 0xd8, 0xff] },
+  jpeg: { name: 'JPEG', bytes: [0xff, 0xd8, 0xff] },
+  png: { name: 'PNG', bytes: [0x89, 0x50, 0x4e, 0x47] },
 };
 const MIMETYPE = 'application/epub+zip';
 const ID = /^[A-Za-z_][\w.-]*$/;
@@ -145,8 +152,10 @@ export function checkEpub(bytes: Uint8Array, opts: EpubCheckOptions = {}): strin
     if (u16(bytes, 6) !== 0) say('H1 zip: mimetype has general purpose flags set');
     if (u16(bytes, 26) !== 8 || head(30, 8) !== 'mimetype') say('H1 zip: the first entry is not mimetype');
     if (u16(bytes, 28) !== 0) say('H1 zip: mimetype has an extra field');
-    if (u32(bytes, 18) !== 20 || u32(bytes, 22) !== 20 || head(38, 20) !== MIMETYPE) say('H1 zip: mimetype does not hold exactly application/epub+zip');
-    else if (head(58, 2) !== 'PK') say('H1 zip: mimetype is followed by more than its content');
+    // The content follows the name and the extra field, whatever their lengths.
+    const at = 30 + u16(bytes, 26) + u16(bytes, 28);
+    if (u32(bytes, 18) !== 20 || u32(bytes, 22) !== 20 || head(at, 20) !== MIMETYPE) say('H1 zip: mimetype does not hold exactly application/epub+zip');
+    else if (head(at + 20, 2) !== 'PK') say('H1 zip: mimetype is followed by more than its content');
   }
   const entries = centralDirectory(bytes);
   if (!entries) {
@@ -220,7 +229,9 @@ export function checkEpub(bytes: Uint8Array, opts: EpubCheckOptions = {}): strin
   const pkg = opf.documentElement;
   if (pkg.namespaceURI !== OPF || pkg.localName !== 'package') say('H3 package: the root is not an OPF package');
   if (pkg.getAttribute('version') !== '3.0') say('H3 package: version is not 3.0');
-  if (!pkg.getAttributeNS(XML_NS, 'lang')) say('H3 package: no xml:lang');
+  const pkgLang = pkg.getAttributeNS(XML_NS, 'lang');
+  if (!pkgLang) say('H3 package: no xml:lang');
+  else if (languageTag(pkgLang) === null) say(`H3 package: xml:lang ${pkgLang} is not a well-formed language tag`);
   const ids = new Map<string, Element>();
   for (const e of [...opf.getElementsByTagName('*')]) {
     const id = e.getAttribute('id');
@@ -242,6 +253,8 @@ export function checkEpub(bytes: Uint8Array, opts: EpubCheckOptions = {}): strin
     if (found.length === 0 || found.some((e) => !text(e))) say(`H3 package: dc:${name} is missing or empty`);
   }
   const language = text(all(opf, DC, 'language')[0]);
+  // Every page's lang and xml:lang must equal it (H8), so this covers them too (EPUBCheck OPF-092).
+  if (language && languageTag(language) === null) say(`H3 package: dc:language ${language} is not a well-formed language tag`);
   const metas = all(opf, OPF, 'meta');
   const property = (p: string) => metas.filter((m) => m.getAttribute('property') === p && !m.hasAttribute('refines'));
   const modified = property('dcterms:modified');
@@ -287,6 +300,10 @@ export function checkEpub(bytes: Uint8Array, opts: EpubCheckOptions = {}): strin
     if (!files[path]) say(`H4 manifest: ${path} is listed but not in the zip`);
     const wanted = MEDIA_TYPES[extOf(path)];
     if (type !== wanted) say(`H4 manifest: ${path} has media type ${type}, not ${wanted ?? 'one this book uses'}`);
+    // A picture is what its name says, by its first bytes (EPUBCheck reads them too).
+    const magic = MAGIC[extOf(path)];
+    const file = files[path];
+    if (magic && file && !magic.bytes.every((b, i) => file[i] === b)) say(`H4 manifest: ${path} does not start as a ${magic.name} file`);
     byId.set(id, { path, type, properties: (item.getAttribute('properties') ?? '').split(/\s+/).filter(Boolean) });
   }
   for (const n of names) {
