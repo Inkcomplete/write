@@ -7,6 +7,8 @@ import { useShallow } from 'zustand/react/shallow';
 import DailyChart from './DailyChart';
 import GoalsDialog from './GoalsDialog';
 import ModuleName from './ModuleName';
+import PromiseLog from './PromiseLog';
+import UnProgress from './UnProgress';
 import { formatDay } from './format';
 import { arrivedForHeading, settingsHref, writeHref } from './router';
 import { useProject } from './useProject';
@@ -53,6 +55,7 @@ export default function WordictView({ projectId }: { projectId: string }) {
       mine: s.projectId === projectId,
       today: s.today,
       totals: s.totals,
+      files: s.files,
       sessionStart: s.sessionStart,
       sessionWords: s.sessionWords,
       ownBlocked: s.ownBlocked,
@@ -61,6 +64,8 @@ export default function WordictView({ projectId }: { projectId: string }) {
   );
   const [range, setRange] = useState<Range>(14);
   const [editing, setEditing] = useState(false);
+  // The page's polite live region (Declare bankruptcy says its sentence here, once).
+  const [said, setSaid] = useState('');
 
   useEffect(() => {
     if (arrivedForHeading()) heading.current?.focus();
@@ -84,6 +89,9 @@ export default function WordictView({ projectId }: { projectId: string }) {
         <ModuleName module="wordict" />
       </h1>
       <p className="dry-line">{WORDICT_TEXT.intro}</p>
+      <p role="status" className="sr-only">
+        {said}
+      </p>
       <a className="wordict-back" href={writeHref(projectId)}>
         {WORDICT_TEXT.back}
       </a>
@@ -168,6 +176,18 @@ export default function WordictView({ projectId }: { projectId: string }) {
           </>
         )}
       </section>
+
+      <UnProgress
+        projectId={projectId}
+        files={p.mine ? p.files : []}
+        totals={totals}
+        today={today}
+        goals={goals}
+        bookWords={bookWords}
+        announce={setSaid}
+      />
+
+      <PromiseLog projectId={projectId} />
 
       <section className="wordict-card" aria-labelledby={`${id}-about`}>
         <h2 id={`${id}-about`}>What these numbers are</h2>
