@@ -4,6 +4,8 @@ This manual covers what is live today at https://inkcomplete.github.io/write/. I
 
 Last updated: 8 December 2026.
 
+![The Inkcomplete home screen in the dark look: three books, one with its cover, then Start a new book with the choice between a novel and a screenplay, and Open a book from a zip file, Open a book from storage and Settings beside it](screenshots/overview.png)
+
 ## Contents
 
 1. [Start a book](#1-start-a-book)
@@ -49,6 +51,13 @@ Last updated: 8 December 2026.
 41. [Go back to an earlier version](#41-go-back-to-an-earlier-version)
 42. [The trash](#42-the-trash)
 43. [Find and replace](#43-find-and-replace)
+44. [Book details](#44-book-details)
+45. [Make an e-book](#45-make-an-e-book)
+46. [Print your book or save it as a PDF](#46-print-your-book-or-save-it-as-a-pdf)
+47. [Wordict: goals and progress](#47-wordict-goals-and-progress)
+48. [Promise to write](#48-promise-to-write)
+49. [Focus mode](#49-focus-mode)
+50. [Keyboard shortcuts](#50-keyboard-shortcuts)
 
 ## 1. Start a book
 
@@ -64,13 +73,15 @@ The home screen, under the name Inkcomplete and the line "Every book starts unfi
 
 The screen has three parts.
 
-- **Binder** (left): your book's chapters, sections, scenes and note pages, in order, and under them the story bible (section 24). Under the story bible are the book's cover and **Pictures** (section 40), then **Find and replace** (section 43), **Export** (a menu: **Word document (.docx)**, **Markdown (.md)** and **Book as a zip file**; sections 7 and 37), **Import a manuscript** (section 6) and **Trash** (section 42). The book's total word count is at the foot of the binder.
-- **Editor** (middle): the scene you are writing, with its place in the book (for example "Chapter 2 · Scene 3") and its word count above the text. Above the text are also **Aa** (how the page looks, section 38), **Insert picture** (section 39) and **Add a note**, and, once the scene has notes, **Notes · 2** (the number counts the scene's open notes); on a wide window your notes show beside the text (section 35).
+- **Binder** (left): your book's chapters, sections, scenes and note pages, in order, and under them the story bible (section 24). Under the story bible are the book's cover and **Pictures** (section 40), then, each with a small icon, **Book details** (section 44), **Find and replace** (section 43), **Export (save a copy)** (a menu: **Word document (.docx)**, **Markdown (.md)**, **E-book (.epub)**, **Printed book (PDF)** and **Book as a zip file**; sections 7, 37, 45 and 46), **Import a manuscript** (section 6) and **Trash** (section 42). Under them is **Wordict · progress** (section 47), with today's words under it, for example "120 of 500 words today". The book's total word count is at the foot of the binder.
+- **Editor** (middle): the scene you are writing, with its place in the book (for example "Chapter 2 · Scene 3") and its word count above the text. Above the text are also **Aa** (how the page looks, section 38), **Insert picture** (section 39) and **Add a note**, and, once the scene has notes, **Notes · 2** (the number counts the scene's open notes); on a wide window your notes show beside the text (section 35). Under them, in a line of their own, are **Make a promise** (section 48) and **Focus** (section 49).
+
+![The writing screen in the dark look: the binder with chapters, scenes and the story bible on the left, a scene in the middle with Aa, Insert picture and Add a note above it and a paused promise and Focus under them, and the scene card on the right](screenshots/write.png)
 - **Inspector** (right): three tabs, **Scene card** for the open scene, **Assistant** for Claude's help (sections 17 to 23) and **History** for the scene's earlier versions (section 41).
 
 The bar at the top shows **All books**, the book's title and its four views as large tabs: **Write** (this screen), **Make a Scene · corkboard** (section 25), **Plotris · plot grid** (section 26) and **Procrastinote · notes** (section 35). The one you are in is highlighted. At the right are whether your work is saved (section 11) and **Settings**. The words that say whether your work is saved are also a link to the book's storage screen (section 9). On a phone the tabs show only the module names, and the bar takes more than one row.
 
-A screenplay's writing screen is the same with a few differences: the first view is called **Script**, the **Export** menu has the screenplay's own items, the binder has **Import a Fountain file** and no **Find and replace**, there is no **Aa** or **Insert picture** above the script, and pages are counted in place of words (section 32).
+A screenplay's writing screen is the same with a few differences: the first view is called **Script**, the **Export (save a copy)** menu has the screenplay's own items, the binder has **Import a Fountain file** and no **Book details** or **Find and replace**, there is no **Aa** or **Insert picture** above the script, and pages are counted in place of words (section 32).
 
 On a phone or a narrow window the binder and the inspector fold away so the page has room. Open them with the **Binder** and **Scene card** buttons under the top bar.
 
@@ -80,8 +91,8 @@ The app follows your device's light or dark setting, unless you choose **Light**
 
 A book is a tree. Folders can be acts, parts, chapters or sections, and can sit inside each other. Scenes hold the text. Note pages sit among them but are not part of the book (section 29).
 
-- **Add** a chapter or a scene with **Add chapter** and **Add scene** at the top of the binder. **Add section** and **Add note page** are there too (sections 28 and 29). A new chapter goes at the end of the book. A new scene goes into the chapter you have selected in the binder or, if none is selected, into the chapter of the scene you have open. A new scene is called "Untitled scene" until you name it.
-- **Every row has a ⋯ button** that opens its menu: **Move up**, **Move down**, **Move into…**, **Rename** (folders only), **Add section** (chapters only), **Add note page** (folders only), **Labels…** (scenes, note pages, chapters and sections) and **Mark as complete** (scenes, chapters and sections; section 27), **Turn into a note page** or **Turn into a scene** (scenes and note pages, section 29), **Add a note…** and, once it has notes, **See its notes** (section 35), and **Move to trash**.
+- **Add** a chapter or a scene with **Add chapter** and **Add scene** at the top of the binder. **Add section** and **Add note page** are there too (sections 28 and 29). A new chapter goes at the end of the book. A new scene goes into the chapter you have selected in the binder or, if none is selected, into the chapter of the scene you have open. In a novel, a folder's **⋯** menu also has **Add scene**, which adds a scene at the end of that folder. A new scene is called "Untitled scene" until you name it.
+- **Every row has a ⋯ button** that opens its menu: **Move up**, **Move down**, **Move into…**, **Rename** (folders only), **Add section** (chapters only), **Add scene** (folders only, in a novel), **Add note page** (folders only), **Labels…** (scenes, note pages, chapters and sections) and **Mark as complete** (scenes, chapters and sections; section 27), **Turn into a note page** or **Turn into a scene** (scenes and note pages, section 29), **Add a note…** and, once it has notes, **See its notes** (section 35), and **Move to trash**.
 - **Rename** a chapter with **Rename** in its menu. A scene's name is its **Scene title** on the scene card.
 - **Reorder** by dragging a row up or down, or onto a chapter. With the keyboard, use **Move up**, **Move down** or **Move into…** in the row's menu.
 - **Remove** a scene or a chapter with **Move to trash** in its menu. If the scene has any words, Inkcomplete first asks "Move this scene to the trash?". If a chapter has scenes or note pages in it, Inkcomplete first asks whether to move the chapter and what it holds to the trash, for example "Move “The ferry” and its 2 scenes and 1 note page to trash?". A scene with no words goes straight away. A trashed scene leaves the binder but stays in the book's trash, so its text is not destroyed. **Trash** in the binder shows it, and brings it back (section 42). The question says, for example, "“The Storm” has 1,204 words. You can get it back from the Trash page."
@@ -129,7 +140,7 @@ Paragraphs, bold and italic are kept. Comments, tracked changes, footnotes and p
 
 ## 7. Back up a book or move it with a zip file
 
-In the binder, under the story bible, choose **Export**, then **Book as a zip file**. You get a zip file holding the whole book. A screenplay has the same item in its **Export** menu (section 33). To send a novel to someone to read, use **Word document (.docx)** or **Markdown (.md)** instead (section 37).
+In the binder, under the story bible, choose **Export (save a copy)**, then **Book as a zip file**. You get a zip file holding the whole book. A screenplay has the same item in its **Export (save a copy)** menu (section 33). To send a novel to someone to read, use **Word document (.docx)** or **Markdown (.md)** instead (section 37); to publish it, use **E-book (.epub)** or **Printed book (PDF)** (sections 45 and 46).
 
 To open it elsewhere, go to the home screen on the other device and choose **Open a book from a zip file**.
 
@@ -137,12 +148,14 @@ Inside the zip, every scene is a plain text file you can open in any text editor
 
 ```
 project.json     the book's title, the order of chapters and scenes, the plot grid, the labels,
-                 the list of pictures with their descriptions, and which one is the cover
+                 the list of pictures with their descriptions, which one is the cover,
+                 the book details (section 44) and the goals (section 47)
 manuscript/      one file per scene and note page (.md for a novel, .fountain for a screenplay)
 bible/           one file per story bible entry
 images/          your pictures and the cover, as JPEG or PNG files (section 39)
 trash/           scenes, entries and pictures you moved to the trash, and the copies described in section 13
 notes/           your notes (the post-its), one small file for each change (section 35)
+stats/           the word counts, one file for each device that counted words (section 47)
 settings.json    your Inkcomplete settings: the assistant switches and models
 ```
 
@@ -177,9 +190,11 @@ Inside a book, choose the words at the right of the top bar that say whether you
 - **S3-compatible storage.** "Amazon S3, Cloudflare R2, MinIO and others. For people who already have a bucket." Section 36 covers it.
 - **This device only.** Marked **In use** while the book is not kept anywhere else.
 
-A book can be kept in one of the first four at a time. While Inkcomplete works, the screen says, for example, "Saving the book to Google Drive…". When it has finished it says "This book is now saved to Google Drive." If some files still have to be sent, it says "Linked. It will be saved to Google Drive in a moment." If you are offline it says "Linked. It will be saved to Google Drive when you are back online."
+A book can be kept in one of the first four at a time. While Inkcomplete works, the screen says, for example, "Saving the book to Google Drive…". When it has finished it says "This book is now saved to Google Drive." If some files still have to be sent, for example the book's pictures and its cover, which follow the text, it says "Linked. It will be saved to Google Drive in a moment." If you are offline it says "Linked. It will be saved to Google Drive when you are back online."
 
 If an option is greyed out, the reason is written under it, for example "Your browser cannot save to a folder. Use Chrome or Edge on a computer, or keep using zip export."
+
+The **Google Drive** and **OneDrive** cards always carry a box that says, beforehand, what happens to a sign-in: "A sign-in to OneDrive from a web app does not last. Microsoft ends it after a while (usually about an hour). Inkcomplete does not store it, so it also ends when the page is reloaded or closed, and each tab or window signs in for itself. When it ends, Inkcomplete keeps your work on this device and asks you to sign in again; nothing is lost." The Google Drive card says the same with Google Drive and Google. Section 15 says what to do when it ends.
 
 ### Google Drive
 
@@ -187,13 +202,19 @@ If an option is greyed out, the reason is written under it, for example "Your br
 2. A Google window opens. Choose your Google account and allow Inkcomplete to use its own files in your Drive.
 3. The book is saved in your Drive in a folder called **Inkcomplete**, in a folder named after the book. The storage screen shows where: "In your Google Drive: Inkcomplete / *your book's title*."
 
+![Google Drive in a browser: My Drive, then the folder Inkcomplete, holding one folder named after a book](screenshots/google-drive-folder.png)
+
 If your browser blocks the window, the screen says "Your browser blocked the Google sign-in window. Allow pop-ups for this site and try again." Allow pop-ups for inkcomplete.github.io in your browser and choose **Use Google Drive** again. If you close the window, it says "The sign-in window was closed."
 
 ### OneDrive
 
 1. Choose **Use OneDrive**.
 2. A Microsoft window opens. Sign in with your personal, work or school Microsoft account and choose **Accept**.
-3. The book is saved in your OneDrive in **Apps / Inkcomplete**, in a folder named after the book. The storage screen shows where: "In your OneDrive: Apps / Inkcomplete / *your book's title*."
+3. The book is saved in your OneDrive in the app's own folder, inside OneDrive's **Apps** folder, in a folder named after the book. OneDrive names the app's folder after the app itself: in the picture below it shows as **Inkcomplete app**. The storage screen calls it **Apps / Inkcomplete**: "In your OneDrive: Apps / Inkcomplete / *your book's title*."
+
+![OneDrive in a browser: the folder Inkcomplete app, holding two folders named after books and a file settings.json, with "Shared" in the Sharing column of each](screenshots/onedrive-folder.png)
+
+OneDrive may show the app's folder and the files in it as **Shared**, as in the picture, although nobody else has access to them. To check who has access, use **Manage access** on the folder in OneDrive.
 
 If you did not choose Accept, the screen says "OneDrive access was not allowed. Try again and choose Accept." A work or school account may need an administrator to approve Inkcomplete first; Microsoft then shows its own page saying so.
 
@@ -225,6 +246,8 @@ To keep a linked book somewhere else instead, stop syncing first, then choose th
 
 The book is copied to this device and opens, linked to the same storage. From then on, changes made on either device reach the other.
 
+![Open a book from storage, in the dark look: the Google Drive, OneDrive, folder and S3-compatible storage cards, and under them Books in OneDrive with one book and its Open button](screenshots/open-from-storage.png)
+
 In the list, a book that is already on this device shows **Already here** instead of **Open**. If it also says "It is on this device but not linked to this storage.", the book on this device is not kept in that storage. If the place holds no books, the list says "There are no books there yet." A folder there that does not hold a book shows "That folder has no book in it yet."
 
 ## 11. What the top bar says
@@ -240,11 +263,15 @@ The words at the right of the top bar tell you where your latest changes are. Ch
 | Saved to S3 storage | Everything is saved on this device and in your bucket. | Nothing. |
 | Saving… | Your latest changes are saved on this device and are on their way to your storage. | Nothing. It changes to "Saved to …" once they arrive. |
 | Offline · 1 change waiting (or "Offline · 3 changes waiting") | Inkcomplete cannot reach your storage, usually because you are offline. Your changes are safe on this device. The number counts the scenes, pictures and other book files waiting to be sent. | Keep writing. They are sent when you are back online. |
-| Sign in to keep saving | Inkcomplete needs you to sign in again, or, for a folder, to allow it to use the folder again. Your changes are safe on this device meanwhile. | Click the words. A Google or Microsoft window may open, or your browser asks about the folder. Section 15 explains why this happens. |
+| Sign in to keep saving | Inkcomplete needs you to sign in again, or, for a folder, to allow it to use the folder again. Your changes are safe on this device meanwhile. For Google Drive and OneDrive the words are a button in amber, with a warning beside it: "Not signed in to Google Drive. Your work is saved on this device." or "Not signed in to OneDrive. Your work is saved on this device." It pulses softly three times when it appears (not at all if your device is set to reduce motion), then stays. | Click **Sign in to keep saving**. A Google or Microsoft window may open, or your browser asks about the folder. Section 15 explains why this happens. |
 | Unlock to keep saving | The book is kept in S3-compatible storage and your storage keys are locked on this device. Your changes are safe on this device meanwhile. | Click the words, choose **Unlock** and type your passphrase (section 36). |
 | Enter your storage keys to keep saving | The book is kept in S3-compatible storage, but this device has no storage keys (they were removed, or this is a new device). Your changes are safe on this device meanwhile. | Click the words, choose **Enter the keys** and fill in the form (section 36). |
 | Needs your attention | Something needs your choice: a scene changed on two devices, book details changed on both, or a problem with the copy in your storage. | Click the words. They take you to the screen that explains what happened (section 12, or the storage screen). |
 | Not saved | Inkcomplete could not save your last changes on this device. A banner says "Could not save your last changes on this device." This status shows even if the book is also kept elsewhere. | Do not close the tab. Free some space on the device, check that you are not in a private window, and export the book as a zip. Your latest typing is held for recovery. |
+
+![The top bar of a book kept in Google Drive, in the dark look, after the sign-in ended: an amber warning "Not signed in to Google Drive. Your work is saved on this device." and the button Sign in to keep saving beside it](screenshots/not-signed-in.png)
+
+"Saved" means your text is saved. The day's word count (section 47) may reach your storage up to two minutes later. The top bar shows nothing about goals or promises: today's words are in the binder, and a promise is in the line above the text (sections 47 and 48).
 
 ## 12. When two devices changed the same scene
 
@@ -299,11 +326,13 @@ If the move does not work, the screen says why. "The book was not moved." means 
 
 **Google Drive.** Google's permission lasts about an hour, and a browser-only app like Inkcomplete cannot renew it on its own. So when you write with a book kept in Google Drive, the top bar may say **Sign in to keep saving** roughly once an hour. Click it. A Google window may open and close again by itself. Your writing keeps saving on this device meanwhile, and everything waiting is sent once you have signed in.
 
-**OneDrive.** While the tab stays open, Inkcomplete renews Microsoft's permission by itself. After you reload the page or open the book again, it checks with Microsoft once, out of sight. If Microsoft cannot answer without showing you a page, which is common in Safari and Firefox, the top bar says **Sign in to keep saving**. Click it and a Microsoft window opens.
+**OneDrive.** While the tab stays open, Inkcomplete tries to renew Microsoft's permission by itself, but Microsoft can still end the sign-in after a while (often after about an hour). After you reload the page, or in a new tab or window, Inkcomplete checks with Microsoft once, out of sight. If Microsoft cannot answer without showing you a page, which is common in Safari, Firefox and private windows, the top bar says **Sign in to keep saving**. Click it and a Microsoft window opens.
+
+**What you see.** For Google Drive and OneDrive, the top bar then shows an amber warning, "Not signed in to Google Drive. Your work is saved on this device." or "Not signed in to OneDrive. Your work is saved on this device.", beside the **Sign in to keep saving** button (section 11). Nothing is sent to your storage until you sign in: the text and the pictures wait on this device, and go up once you have signed in. If you keep writing without signing in, nothing is lost.
 
 **A folder.** After a reload, your browser may want your permission again before Inkcomplete can use the folder. The top bar then says **Sign in to keep saving**; click it and allow access when the browser asks. The storage screen says "Inkcomplete needs your permission to use the folder again." and has an **Allow access** button that does the same.
 
-The sign-in is kept in the tab's memory only and is gone when you close the tab, so a new tab may ask once more.
+The sign-in is kept in the tab's memory only and is gone when you reload or close the tab. Each tab or window signs in for itself, so a new tab or window may ask once more.
 
 **S3-compatible storage.** There is no sign-in. Your storage keys are kept on this device, encrypted, and stay usable after a reload. After **Forget on this device** the top bar says **Unlock to keep saving**; after **Remove these keys**, or on a new device, it says **Enter your storage keys to keep saving**. Section 36 explains both.
 
@@ -317,7 +346,7 @@ You can install it so it opens in its own window: in Chrome or Edge, use the ins
 
 ## 17. Add your Claude API key
 
-Inkcomplete can use Claude, an AI made by Anthropic, to help as you write. It needs your own Claude API key. You get one from Anthropic: in Settings, under **Your Claude API key**, choose **Get your key at Anthropic**. It opens Anthropic's site in a new tab, where you sign in or create an account, make an API key, and set how much you are willing to spend. Anthropic bills your key; Inkcomplete does not, and has no way to see it. Everything in sections 17 to 23 is optional. With no key, nothing is sent anywhere and the Assistant tab says "Add your Claude API key in Settings to switch the assistant on."
+Inkcomplete can use Claude, an AI made by Anthropic, to help as you write. It needs your own Claude API key. You get one from Anthropic. In Settings, under **Your Claude API key**, the form starts with "No key yet? Get your key at Anthropic. Sign in or create an account there, make an API key, and set how much you are willing to spend." **Get your key at Anthropic** is a link: it opens Anthropic's site in a new tab. Anthropic bills your key; Inkcomplete does not, and has no way to see it. Everything in sections 17 to 23 is optional. With no key, nothing is sent anywhere and the Assistant tab says "Add your Claude API key in Settings to switch the assistant on."
 
 **Add a key.**
 
@@ -342,7 +371,7 @@ Your key is encrypted on your device before it is stored. It is sent only to Ant
 
 It is sent to your storage while a book kept there is open, and while **Settings** is open: as soon as you save or remove a key there, and when the screen opens. You do not need to go back to the book first. (**Settings** on the home screen uses the storage your books are kept in.) **Settings** does not set out to sign you in: it uses your storage only if this device is already signed in to it. If it is not (for example, after the page was reloaded), the change is sent the next time a book kept there syncs. If Google's permission runs out, or is withdrawn, while Settings is sending, you may be asked to sign in again, as in section 15.
 
-On the other device, open a book from the same storage and choose **Settings**. It says "A Claude key from another device is waiting. Enter its passphrase to use it here." Type the passphrase under **Passphrase used on the other device** and choose **Use that key**. After that, the assistant works there with no key typed.
+**On the other device, the key arrives only while a book kept in that same storage is open and the device is signed in to that storage.** A device with no such book, or one that is not signed in (the top bar says **Sign in to keep saving**), does not get the key. So on the other device, open a book from the same storage (section 10), sign in if asked, and choose **Settings**. It says "A Claude key from another device is waiting. Enter its passphrase to use it here." Type the passphrase under **Passphrase used on the other device** and choose **Use that key**. You type the passphrase once on each device. After that, the assistant works there with no key typed, and the device remembers the key as described above.
 
 If you change the passphrase on one device, type the new passphrase once on each other device, and add passkeys again there. If you have a different key on two devices, Settings offers **Keep this device's key instead**. After a confirmation, it replaces the key stored for your other devices. If you save a new key with **Replace key** on a device while another device's key is waiting, the new key wins and goes to your other devices.
 
@@ -582,7 +611,7 @@ If a scene's last changes could not be saved yet, a mark is refused and a banner
 
 A chapter can hold **sections**: a level between the chapter and its scenes, for parts of a chapter such as a day, a place or a point of view.
 
-**Add a section.** Choose **Add section** at the top of the binder. It goes into the chapter you have selected in the binder (or the chapter of the section you have selected), otherwise into the chapter of the scene you have open. If there is no such chapter, for example when nothing is chosen or an act is chosen, the button is greyed out and the binder says "Choose a chapter first." A chapter's **⋯** menu also has **Add section**, which adds one to that chapter. A new section is called "Untitled section"; rename it with **Rename** in its menu. A section's row shows the word "Section" after its title. Put scenes into it by dragging them onto it, or with **Move into…** in their menu. A section can carry labels and a complete mark, like a chapter.
+**Add a section.** Choose **Add section** at the top of the binder. It goes into the chapter you have selected in the binder (or the chapter of the section you have selected), otherwise into the chapter of the scene you have open. If there is no such chapter, for example when nothing is chosen or an act is chosen, the button is greyed out and the binder says "Choose a chapter first." A chapter's **⋯** menu also has **Add section**, which adds one to that chapter. A new section is called "Untitled section"; rename it with **Rename** in its menu. A section's row shows the word "Section" after its title. Put scenes into it by dragging them onto it, or with **Move into…** in their menu. In a novel, **Add scene** in the section's **⋯** menu adds a new scene at its end. A section can carry labels and a complete mark, like a chapter.
 
 **Numbers.** Numbers are worked out from the order; you never type them, and the binder does not show them. Chapters are numbered 1, 2, 3, and their scenes 2.1, 2.2. A section in chapter 2 is numbered like 2.1, and its scenes like 2.1.3. The editor's heading says, for example, "Chapter 2 · Section 2.1 · Scene 3", and the corkboard puts "Section 2.1 · *title*" on each of its cards.
 
@@ -655,7 +684,7 @@ In a novel, a note page has **Aa**, **Insert picture** and the **History** tab, 
 | "The author’s name differs on the other device. This device’s is kept." or "The author’s name was removed on this device and changed on the other. The other device’s is kept." | The screenplay's **Author** was changed on two devices. Change it in **Settings** if you want the other name. |
 | "This book was saved by a newer version of Inkcomplete. Update the app to open it." | Reload the page to get the newest version, then open the book again. A zip of a screenplay gives this message in a copy of Inkcomplete that is older than screenplays (section 31). |
 | "This book was saved by a newer version of Inkcomplete. Update the app on this device." on the storage screen | Another device saved the book with a newer Inkcomplete. Reload the page on this device to get the newest version. A screenplay in your storage gives this message in a copy of Inkcomplete that is older than screenplays (section 31). |
-| "That file is not an Inkcomplete book." | The zip was not made by **Export** → **Book as a zip file**. To bring in a manuscript, use Import a manuscript inside a book instead. |
+| "That file is not an Inkcomplete book." | The zip was not made by **Export (save a copy)** → **Book as a zip file**. To bring in a manuscript, use Import a manuscript inside a book instead. |
 | "That file type is not supported. Use .md, .markdown, .txt or .docx." | Save the manuscript in one of those formats first. |
 | "This book is not on this device." | The link points to a book that is not in this browser. Open it from a zip file or from your storage. |
 | **Sign in to keep saving** in the top bar | See section 15. Your writing is safe on this device. |
@@ -736,6 +765,21 @@ In a novel, a note page has **Aa**, **Insert picture** and the **History** tab, 
 | A note says "The words have changed since this note was made." after a replace | Find and replace changed words the note was on. The note stays on them; check that it still fits (section 43). |
 | A paragraph looks the same but your storage shows it changed after a replace | A replace writes the paragraphs it changes in the editor's usual form, for example `_x_` as `*x*` (section 43). The words and emphasis are the same. |
 | **Find and replace** is not in the binder | It is offered in novels only, not in a screenplay (section 43). |
+| The printed PDF has no page numbers or running heads | Only Chrome and Edge, version 131 or later, print them. The print view says so under **In this browser** (section 46). |
+| The PDF came out on A4 or Letter paper, not the book's size | In the print dialog, keep the paper size the browser suggests. Safari before version 18.2 may not set the book's size: choose it yourself, or use Chrome or Edge (section 46). |
+| The date, the page's address or its title are printed at the top or foot of each page | That is the browser's own header and footer. In the print dialog, turn off "Headers and footers" (section 46). |
+| Words are not divided at the ends of lines in the PDF | Choose the book's language in **Book details** (section 44). Some browsers cannot divide words in some languages: Chrome cannot in Finnish, Polish, Turkish, Catalan or Icelandic. |
+| Some letters in the PDF look different from the rest | The typeface does not have them, so they print in one of your device's own typefaces. The print view lists them before you print (section 46). |
+| "Could not read the book to print it. Try again." | The print view could not read the book on this device. Try again; if it keeps happening, reload the page. |
+| "The typeface could not be loaded. Check your connection and try again." | The print view could not load a typeface file, and does not print. Check your connection and try again. |
+| The cover shows twice in a Kindle or another reader | Some readers and shops put the cover in front themselves. Export again without **Include the cover** for them (section 45). |
+| A picture is missing from the e-book | It was not on this device yet when you exported. Before the file is made, the dialog says, for example, "1 picture is not on this device yet and will be left out." Choose **Cancel**, wait for the book to sync, and export again (section 45). |
+| "The word count from this device could not be read, so new words are not being counted. The file is stats/….json in the book’s folder." on the Wordict page | This device's word count file in your storage was changed by another program, or by a newer Inkcomplete. Nothing is counted on this device until it is fixed. The file is left exactly as it is. Reload the page on this device to get the newest version. If the notice stays, open an issue (below). Your text is not affected, and other devices keep counting (section 47). |
+| Today's words look too low after you wrote on another device | That device has not synced yet. Its words are added once it has (section 47). |
+| Words you wrote late yesterday count for today, or the other way round | Words go to the day the device you typed on believes it is. Check that device's clock and time zone (section 47). |
+| Focus mode did not use the full screen | Tick **Use the full screen** in **Focus settings** or in **Settings**. Some browsers refuse it, and an iPhone cannot do it; focus mode works without it (section 49). |
+| **Ctrl+Alt+F** (Cmd+Option+F) does nothing | A window, such as a question, is open over the book, or your browser or system took the keys. Use **Focus** above the text instead (section 49). |
+| The promise clock is not running | It runs only while you type in a scene of the book, and stands still a minute after your last key. Typing in a note page or in Sideworld does not run it. With counting switched off on this device, no promise is offered (section 48). |
 
 Found a bug or want to ask for something? Open an issue at https://github.com/Inkcomplete/write/issues.
 
@@ -794,6 +838,27 @@ Found a bug or want to ask for something? Open an issue at https://github.com/In
 - **A large export is made in memory.** Every picture is read and copied into the file at once. Near the 150 MB limit, a phone browser may run out of memory and say only "Could not export …".
 - **Colours of a picture.** The browser writes its own colour profile into a stored JPEG, not the camera's, so colours on a wide-colour screen can differ slightly from the original.
 - **Letters outside the Latin alphabets** (Greek, Cyrillic and others) are shown in your device's own typeface, whatever you chose under **How the page looks**: the typefaces that come with Inkcomplete hold Western and Central European letters only.
+- **The printed book is made by your browser.** What a browser cannot do, the PDF cannot have:
+  - Page numbers and running heads come out only in Chrome and Edge, version 131 or later.
+  - A chapter's first page carries the running head and the page number too; a browser cannot leave them off.
+  - The front pages (title, copyright, dedication and contents) carry no number but are counted, so the first chapter may start on page 5.
+  - The printed contents have no page numbers and no links.
+  - Chapters cannot be made to start on a right-hand page.
+  - With **Plain scene breaks**, a break that falls at the foot or head of a page cannot be seen.
+  - Firefox does not keep single lines off the tops of pages.
+  - Chrome rounds A5 and B-format a little, by about half a point.
+- **Book details and an older version of Inkcomplete.** A device still on the version before Book details keeps the details when it saves the book, but treats them as one whole. In a rare case, a detail you changed on an updated device can then disappear from every device without a message. Reload Inkcomplete on every device after an update.
+- **A renamed book keeps its folder's first name in your storage.** Renaming a book in **Book details** changes its title everywhere in Inkcomplete, but its folder in Google Drive, OneDrive, a folder on your computer or your bucket keeps the name the book had when it was first linked.
+- **A book opened from a zip makes a new e-book.** Opening a zip gives the book a new identity, so its e-book gets a new identifier too. A shop may take it for a different book.
+- **Right-to-left books.** The e-book and the printed book do not set a reading direction, so Hebrew or Arabic books are set left to right.
+- **A large e-book is made in memory**, like the Word export. Near the 150 MB limit for pictures, a phone browser may run out of memory and say only "Could not export the e-book."
+- **Goals and an older version of Inkcomplete.** A device still on the version before Wordict counts nothing, and its words are missing from the sums until it is updated. When it saves the book it keeps the goals as one whole, so in a rare case a goal you changed on an updated device can go back to what it was, without a message. Your text and counts are not affected.
+- **An older version open in another tab.** A tab of an older Inkcomplete left open in the same browser cannot finish syncing a book that has word counts until it is reloaded. Nothing is lost. Inkcomplete reloads its open tabs by itself when it updates; reload any that did not.
+- **One browser profile on two computers.** If a browser profile is copied to a second computer, the two count words as one device. For each day the larger of the two counts is kept, not their sum.
+- **Undoing Claude's change counts as words taken out**, although Claude's words were never counted as written (section 47).
+- **Recovered words count on the day they are recovered.** If a tab closed with unsaved words, they are counted once, on the day you open the book again, not on the day you typed them. Words typed in the last moments before a tab closed may not be counted at all.
+- **The word counts cannot be deleted or edited in Inkcomplete.** You can delete a device's file from the book's `stats` folder in your storage, but any device that still holds a copy of it puts it back.
+- **"Saved" means the text.** The day's word count follows with the next sync, up to two minutes later. A tab closed straight after typing keeps its last count on the device until the book is next opened there.
 
 ## 32. Write a screenplay
 
@@ -804,9 +869,10 @@ A screenplay is written in a script editor, where **Tab** changes a line's type 
 **What is different from a novel.**
 
 - The first view is **Script**, not **Write**. **Make a Scene · corkboard** and **Plotris · plot grid** work as before; **Sideworld · story bible** and **Procrastinote · notes** too. A note page in a screenplay is also written in the script editor, with no assistant, and stays out of the page count and every export.
-- The **Export** menu has the screenplay's own items (PDF, Final Draft, Fountain and the zip) in place of a novel's, and the binder has **Import a Fountain file** in place of **Import a manuscript** (section 33).
+- The **Export (save a copy)** menu has the screenplay's own items (PDF, Final Draft, Fountain and the zip) in place of a novel's, and the binder has **Import a Fountain file** in place of **Import a manuscript** (section 33).
 - The scene's name in the binder, the corkboard and the plot grid is its first scene heading, without a scene number such as `#12#` at its end. A scene with no heading is called "Untitled scene". The scene card has no **Scene title** and no **Word target**; its other fields are the same. A line under the card says the scene is stored as a Fountain text file.
 - Pages are counted in place of words (below).
+- **Wordict · progress**, goals, **Make a promise** and **Focus** work in a script as in a novel (sections 47 to 49), and count words, not pages: every word of the script, character names and scene headings included. The binder still shows the page total. In focus mode a script fades line by line.
 - **Settings** has an **Author** field for the book (section 33).
 - There is no **Aa**, **Insert picture** or **Find and replace** for the script. The script page is always in Courier Prime and does not follow **How the page looks** (section 38); a screenplay's note pages are in the script editor too. Story bible entries work as in a novel, pictures and look included. A screenplay can have a cover and a Pictures page (section 40), and its **History** tab and **Trash** work as in a novel (sections 41 and 42): a version, or a scene in the trash, is shown as plain lines of script, and the trash names a scene by its scene heading.
 
@@ -860,7 +926,7 @@ Pages are laid out as they will print. A scene heading or a character name is ne
 
 **Author.** Choose **Settings** in the top bar. A screenplay has a section called **This screenplay** with a field **Author**: "Printed under “Written by” on the title page of the PDF." The name is saved when you leave the field or press Enter, and is kept in the book's details. The Final Draft and Fountain files carry it too. A novel has no author field. If two devices change the name, this device's is kept and the top bar asks for your attention with "The author’s name differs on the other device. This device’s is kept." (or "The author’s name was removed on this device and changed on the other. The other device’s is kept.").
 
-**Export.** Choose **Export** in the binder, under the story bible. A menu opens with four items. Your latest typing is saved first. Each file is named after the book's title, with characters a file name cannot hold replaced by "-".
+**Export.** Choose **Export (save a copy)** in the binder, under the story bible. A menu opens with four items. Your latest typing is saved first. Each file is named after the book's title, with characters a file name cannot hold replaced by "-".
 
 - **PDF.** US Letter paper, Courier 12 point, 55 lines to a page, in the standard screenplay layout. The first page is a title page with the book's title in capitals and, only if you have set an author, "Written by" and the name; it is not numbered or counted. Page numbers, such as "2.", are at the top right from the next page. Scene headings are bold; `*italic*`, `**bold**` and `_underline_` print as they say. Lyric lines starting with `~` and dual-dialogue names ending in `^` print as ordinary dialogue.
 - **Final Draft (.fdx).** The file Final Draft and other screenwriting programs open. Each scene heading, block of action, character, parenthetical, dialogue and transition is a paragraph of its own type, a line break inside a block is kept, a Centred line is a centred paragraph, `===` starts a new page, and there is a title page. It has not been tested in Final Draft itself (section 31).
@@ -1030,14 +1096,14 @@ Neither button changes anything in your bucket. To withdraw access for good, del
 
 ## 37. Send your book to someone: Word and Markdown
 
-A novel's **Export** menu has three items: **Word document (.docx)**, **Markdown (.md)** and **Book as a zip file**. The zip is the whole book, for a backup or a move (section 7). The other two make one file for someone to read: an editor, an agent, a friend, or another program.
+A novel's **Export (save a copy)** menu has five items: **Word document (.docx)**, **Markdown (.md)**, **E-book (.epub)**, **Printed book (PDF)** and **Book as a zip file**. The zip is the whole book, for a backup or a move (section 7). The e-book and the printed book are for publishing (sections 45 and 46). Word and Markdown make one file for someone to read: an editor, an agent, a friend, or another program.
 
 **Export.**
 
-1. In the binder, under the story bible, choose **Export**, then **Word document (.docx)** or **Markdown (.md)**. A dialog opens, called **Export as a Word document** or **Export as Markdown**. It says: "For sending to someone to read. Note pages, notes, the story bible and the trash are left out."
+1. In the binder, under the story bible, choose **Export (save a copy)**, then **Word document (.docx)** or **Markdown (.md)**. A dialog opens, called **Export as a Word document** or **Export as Markdown**. It says: "For sending to someone to read. Note pages, notes, the story bible and the trash are left out."
 2. Under **What to export**, choose **The whole book**, or one of the book's top-level chapters (or acts or parts). A chapter that holds only note pages is not listed.
 3. Tick **Include scene titles** if you want each scene's title printed as a small heading. It is off at first; then scenes are separated by a break.
-4. For Word only: choose the **Paper size**, **A4** (chosen at first) or **US Letter**, and type an **Author** if you want one on the title page. When you export the whole book and the book has a cover (section 40), **Include the cover** is there too, ticked at first.
+4. For Word only: choose the **Paper size**, **A4** (chosen at first) or **US Letter**, and type an **Author** if you want one on the title page. The field starts with the name this device remembers from an earlier Word export, or else the author in **Book details** (section 44). When you export the whole book and the book has a cover (section 40), **Include the cover** is there too, ticked at first.
 5. Choose **Export**. While the file is made it says "Exporting…". The file downloads, and the line beside **Export** says, for example, "Exported 4,512 words to My Book.docx." The count is the words of the scenes in the file; headings are not counted.
 
 Your latest typing is saved first, so the file has what is on screen. Exporting changes nothing in the book and sends nothing anywhere: the file is made in your browser. If there is nothing to put in the file, the dialog says "There is nothing to export yet." and makes no file.
@@ -1056,7 +1122,7 @@ Your latest typing is saved first, so the file has what is on screen. Exporting 
 
 **Remembered on this device.** Your choices in the dialog, the author included, are remembered for each book on this device. They are not saved in the book, not synced to your other devices and not in a zip. If a chosen chapter is gone, the dialog goes back to **The whole book**.
 
-**Screenplays** keep their own **Export** menu (PDF, Final Draft, Fountain and the zip; section 33). Word and Markdown are offered for novels only.
+**Screenplays** keep their own **Export (save a copy)** menu (PDF, Final Draft, Fountain and the zip; section 33). Word, Markdown, the e-book and the printed book are offered for novels only.
 
 Importing a Word or Markdown file made this way gives the chapters and scenes back, but not everything (section 31).
 
@@ -1186,7 +1252,7 @@ Restoring never writes over the book. If the book already has that scene with ot
 
 - **On this device**, the text is gone, with its earlier versions.
 - **In your storage**, the file is removed from the book's `trash` folder at the next sync. Google Drive and OneDrive keep deleted files in their own bin for a while, and the screen says so under **Empty the trash** for a book kept there. A bucket with versioning keeps old versions. Inkcomplete does not use either.
-- **On your other devices**, a picture deleted for good goes from their trash too. A scene, note page or entry goes from their trash, but each other device keeps its text in its own history, so that a file removed from the storage by mistake never takes your words with it. It is listed there under **Removed from the trash on another device**: "Another device restored these or deleted them for good. This device kept their text." Each has **View**, **Restore as new** and **Delete for good**. To remove a text from every device, delete it for good here on each device; **Clear history** in Settings leaves these texts alone (section 41).
+- **On your other devices**, a picture deleted for good goes from their trash too. A scene, note page or entry goes from their trash, but each other device keeps its text in its own history, so that a file removed from the storage by mistake never takes your words with it. It is listed there under **Removed from the trash on another device**: "Another device deleted these for good. This device kept their text." Each has **View**, **Restore as new** and **Delete for good**. To remove a text from every device, delete it for good here on each device; **Clear history** in Settings leaves these texts alone (section 41).
 
 Something another device restored is back in the book, so it is not listed here; its old text is in that scene's **History**.
 
@@ -1227,3 +1293,193 @@ After a replace, the page says, for example, "Replaced 12 matches in 5 scenes.",
 - If this device has no room to keep a scene's text as a version first, the replace stops there and changes nothing after it, and the page says so: "Replaced in 2 of 5 scenes. It stopped at “The ferry”, because this device has no room to keep the old text first. Nothing after it was changed." If it stops for another reason, it says "Replaced in 2 of 5 scenes. Then something went wrong, so nothing after that was changed."
 
 A replace is an ordinary change: it reaches your other devices when the book syncs.
+
+## 44. Book details
+
+*What goes on the title page.*
+
+In a novel, choose **Book details** in the binder, under the story bible. The page says: "What goes on the title page and into the e-book’s details. Saved in the book as you type." There is no Save button.
+
+![Book details, with the title, author, language and copyright notice of an invented novel](screenshots/book-details.png)
+
+- **Title.** The book's name. Changing it here renames the book everywhere. It cannot be empty: "Give the book a title first."
+- **Subtitle** and **Author.** If this device remembers an author from a Word export (section 37) and **Author** is empty, the page says, for example, "This device remembers “Elin Harrow” from the Word export." Choose **Use this name** to fill it in.
+- **Language.** "Used for hyphenation and by e-readers and screen readers." Choose one of the 14 languages in the list, or **Other…** and type a **Language code** ("A code such as pt-BR or is."). A code that is not one says "This does not look like a language code. Use one such as en-GB or sv." With **Not chosen**, the e-book and the printed book use your browser's language.
+- **Copyright notice.** While it is empty, **Use the usual wording** fills in "© 2026 Elin Harrow. All rights reserved." with this year and your author name. You can change the words.
+- **Dedication.**
+- **About the author**, with its **Heading** (if you leave it empty, the heading is "About the author").
+- **Publisher.**
+- **ISBN.** "Optional. If you have one, type it with or without hyphens." A number that cannot be an ISBN says "This does not look like an ISBN. Check the digits."
+
+If a field cannot be saved, the page says "Could not save the book details. Try again."
+
+The details are part of the book: they are in a zip and in your storage, and reach your other devices when the book syncs. A screenplay has no **Book details**.
+
+## 45. Make an e-book
+
+*An EPUB file for e-readers and shops.*
+
+1. In the binder, choose **Export (save a copy)**, then **E-book (.epub)**.
+2. The window **Export as an e-book** opens. It says: "For e-readers, phones and e-book shops. The reader chooses the typeface and size. Note pages, notes, the story bible and the trash are left out."
+3. Under **What to export**, keep **The whole book**, or choose one part (a top-level chapter, act or part), for example to send a sample.
+4. Tick **Include scene titles** if you want them as headings. If the book has a cover, **Include the cover** is ticked.
+5. Look at the list **Before you publish** (see below), then choose **Export**.
+
+![Export as an e-book, with the list Before you publish](screenshots/ebook.png)
+
+The page then says, for example, "Exported 84,210 words to The Lighthouse Keeper's Daughter.epub." If the export fails, it says "Could not export the e-book."
+
+**Before you publish** shows what the e-book has and what it lacks:
+
+- "Author: Elin Harrow", or "No author yet."
+- "Language: English (United Kingdom)", or, for example, "No language chosen. This export will say English (United States)."
+- "Copyright notice", or "No copyright notice yet."
+- "Cover", or "No cover yet. Choose one with the cover button in the left column."
+- If you marked pictures as decoration only (section 39), for example "1 picture is marked as decoration only. A screen reader will skip it."
+
+**Open Book details** takes you to section 44 to fill in what is missing. Nothing stops you exporting without it.
+
+If some pictures are not on this device yet, or are missing from the book, Inkcomplete asks first and says how many will be left out; choose **Export anyway** or **Cancel**.
+
+**What is in the e-book.** A title page always. A copyright page when there is a copyright notice or an ISBN. The dedication, if any. A table of contents, always. Your chapters and scenes, with their pictures. The page about the author, if any. The e-book holds no typefaces of its own: the reader's device chooses. A valid ISBN is written into the e-book's details.
+
+**Kindle.** The window says: "Amazon Kindle accepts EPUB files when you upload a book for sale. To read it on your own Kindle, use Send to Kindle."
+
+Inkcomplete has not checked its e-books with EPUBCheck, the tool many shops use. Before you sell a book, open the file in an e-reader app and look through it.
+
+## 46. Print your book or save it as a PDF
+
+*A book-sized interior for a proof copy.*
+
+1. In the binder, choose **Export (save a copy)**, then **Printed book (PDF)**.
+2. The page **Printed book** opens: "A typeset interior in a real book size, for a proof copy or a print service. The PDF is made by your browser’s own print dialog; Chrome and Edge give the best result." On a small screen it adds "Printing a book works best on a computer."
+3. Choose the **Book size**: 5 × 8 in, 5.25 × 8 in, 5.5 × 8.5 in (chosen unless you change it), 6 × 9 in, A5 or B-format.
+4. Choose the **Typeface** (Literata, Source Serif 4 or EB Garamond) and the **Text size** (10 to 12 pt; 11 pt unless you change it).
+5. Tick what you want: **Running heads (author and title at the top)** (ticked unless you change it), **Plain scene breaks**, **Table of contents** and **Include scene titles**.
+6. Choose **Print or save as PDF**. In your browser's print dialog:
+   1. Choose “Save as PDF” as the printer.
+   2. Set margins to “Default” and turn off “Headers and footers” if your browser shows them.
+   3. Keep the paper size the browser suggests.
+
+![The Printed book page, with the book size, typeface and a preview of the first page](screenshots/print.png)
+
+The preview "shows the page width, typeface and text size. Page breaks are made when you print." Your choices are remembered for this book on this device only.
+
+**In this browser.** Some browsers cannot do everything. The page says so under **In this browser**, for example "This browser cannot print page numbers or running heads. Chrome and Edge can." or "This browser may not set the paper to the book’s size. Choose it yourself in the print dialog, or use Chrome or Edge."
+
+**What else the page may say.**
+
+- "No language is chosen in Book details, so words are divided as in English (United States)." Choose the language in **Book details** (section 44).
+- If some letters are not in the typeface, it names them: they print in one of your device's own typefaces.
+- "The typeface could not be loaded. Check your connection and try again."
+- "There is nothing to print yet." / "Preparing the pages…" / "Could not read the book to print it. Try again."
+
+At the foot: "This is the inside of the book. A print service also asks for a separate cover file, which Inkcomplete does not make yet."
+
+The printed book has the title page, copyright page, dedication, contents (if ticked), your chapters, and the page about the author, with pictures. Running heads put the author on left pages and the title on right pages. **Back to the book** returns to the book. A screenplay prints from its own **PDF** item instead (section 33).
+
+## 47. Wordict: goals and progress
+
+*How much you wrote. And how much you didn't.*
+
+Under the binder's links is **Wordict · progress**, with today's words under it: "120 words today", or, with a daily goal, "120 of 500 words today", and "Goal met today" once you reach it. Choose it to open the **Wordict** page: "The numbers on the writing that happened. And on the writing that didn’t." **Back to the book** returns.
+
+![The Wordict page, with today's words, the book's target and the words written each day](screenshots/wordict.png)
+
+**Today.** For example "320 of 500 words today.", "Streak: 4 days." (days in a row that reached today's daily goal; today counts once you reach it) and "This session: 180 words since 09:40."
+
+**This book.** For example "84,210 of 90,000 words · 93%", or "84,210 words. No target set." With a deadline: "Deadline: 20 March 2027 · 102 days left." and "To finish on time, write about 57 words a day."
+
+**Set goals.** Choose **Set goals…** (or **Change goals…**). In **Goals for this book**:
+
+- **Target for the book** (words). "Leave empty for no target."
+- **Deadline.** "Optional. Inkcomplete works out how many words a day would finish the book by then." It must be today or later.
+- **Daily goal** (words a day). "Words added in a day, less words taken out. Counted on each device and added together once they have synced."
+
+Choose **Save**. The goals are part of the book and reach your other devices.
+
+![Goals for this book](screenshots/goals.png)
+
+**Words written each day.** A chart of the last 14, 30 or 90 days (**Show**), with a sentence such as "2,140 words in the last 14 days, about 153 a day. 5 of those days reached today’s daily goal." **Show these days as a table** lists them. Before anything is counted it says "Nothing counted yet. Words you write from now on are counted here."
+
+**Un-progress.** Six honest numbers:
+
+- **Days since last sentence.** "Today. Carry on.", or the day of the last counted word.
+- **Lore-to-story ratio.** Words in Sideworld (the story bible) against words in the book. "The map is winning." when the lore is ahead.
+- **Projected finish date.** For example "At this pace: May 2027." It needs a target and a week of counting ("Too early to say.").
+- **Darlings killed.** "Words taken out, edit by edit, since counting began. Cutting a paragraph and pasting it elsewhere counts as a killing."
+- **Procrastinote time.** Time in your notes against time in the book, on this device. "Pauses longer than a minute are left out."
+- **Word debt.** What the daily goal has asked for, less what you wrote. "The interest is purely emotional." **Declare bankruptcy** clears it: "Debt cleared. It counts again from today."
+
+**The promise** shows today's promise and your excuses (section 48).
+
+**What is counted.** From the page's own **What these numbers are**:
+
+- Words are counted as you type in a scene on this device: words added, and words taken out.
+- Pasted text counts as written.
+- Not counted: note pages, Sideworld, imports, changes that arrive from another device, a version restored from History, find and replace, and anything Claude wrote.
+- Days follow the clock of the device you typed on. Earlier days, before counting began, are unknown, not zero.
+- The counts are in the book's files (the `stats` folder), and in your own storage if the book is kept there. They are never sent to Claude or to anyone else.
+
+**Turn counting off.** In **Settings**, under **Wordict · progress**, untick **Count the words I write on this device**. "When this is off, nothing is counted on this device and the promise clock is not offered. Words already counted stay in the book’s files. Kept on this device." The Wordict page then says "This device is not counting words." with **Turn counting on in Settings**.
+
+## 48. Promise to write
+
+*A deal with yourself, with a clock.*
+
+Above the text, choose **Make a promise**. The window **A promise** says: "Say how long you will write, how many words, or both. The clock runs only while you type in the book."
+
+1. Type a **Time** in minutes (from 1 to 480), a number of **Words**, or both. "Leave either one empty."
+2. Tick **Promise the same every day** if you want it to start again each day.
+3. Choose **Promise**.
+
+![The promise above the text: You can pause in 0:44:50, 290 words to go](screenshots/promise.png)
+
+**Make a promise** becomes the promise itself, for example "You can pause in: 0:44:53 · 284 words to go". The clock runs while you type. If you stop typing for a minute, it waits: "Paused at 0:44:50. It runs when you type." Words count as in Wordict (section 47).
+
+When you have done it, it says "Promise kept. You may now procrastinate with a clear conscience." If you keep typing, it counts "Unpaid overtime".
+
+**Stop early.** Choose the promise, then **Stop early…**. **Stopping early** says what is still owed and asks "An excuse, for the record?" Choose **Research**, **The cat** or **Needed a snack**, or type your own under **Or your own** and choose **Log it and stop**. Or choose **Stop without an excuse**, or **Keep writing**.
+
+**The log.** On the Wordict page, **The promise** shows today's promise ("No promise today." when there is none), **Excuses, most used first**, and **Days that got away**, such as "4 December 2026: 12 minutes of 25 minutes. No excuse given." Each has **Add an excuse** (or **Change the excuse**) and **Remove from the log**. A standing promise you did not keep on a day says, for example, "promised 25 minutes, wrote nothing on this device"; at most the last 14 such days are added. **Stop promising** ends a standing promise. **Clear promises and excuses…** removes them all; the book and its word counts are not touched.
+
+"Promises and excuses are kept on this device only. They are not in the book’s files or in a zip, and are never sent anywhere."
+
+While today's promise is still running, you cannot make another. With counting turned off (section 47), **Make a promise** is not offered.
+
+## 49. Focus mode
+
+*Just the text.*
+
+Above the text of a scene or note page, choose **Focus**, or press **Ctrl+Alt+F** (Cmd+Option+F on a Mac). The binder, the tabs and the rest of the page go away; the text keeps its look. A bar at the foot shows your promise (section 48), the words of this session (for example "19 words this session"), whether the book is saved, **Focus settings** and **Leave focus mode**.
+
+![Focus mode: the text alone, with the earlier paragraph faded and a bar at the foot](screenshots/focus.png)
+
+**Focus settings** (also in **Settings**, under **Focus mode**):
+
+- **Use the full screen** (ticked unless you change it). Not on an iPhone.
+- **Keep the line you are typing in the middle of the screen** (ticked unless you change it).
+- **Fade all paragraphs but the one you are in.** In a screenplay it fades line by line.
+
+They are kept on this device.
+
+To leave, press **Escape**, press **Ctrl+Alt+F** again, choose **Leave focus mode**, or leave the full screen. Opening another scene or view also leaves it. Focus mode is not offered for a story bible entry.
+
+## 50. Keyboard shortcuts
+
+On a Mac, use ⌘ for Ctrl and Option for Alt.
+
+| Keys | What they do | Section |
+|---|---|---|
+| **Ctrl+B** / **Ctrl+I** | Bold / italic | 2 |
+| **Ctrl+Z** | Undo | 2 |
+| **Ctrl+Alt+F** | Focus mode on and off | 49 |
+| **Escape** | Leaves focus mode | 49 |
+| **Ctrl+Shift+F** | Find and replace (in a novel) | 43 |
+| **Ctrl+Alt+M** | Add a note | 35 |
+| **Ctrl+Alt+N** | Go to the note at the cursor | 35 |
+| **Tab** | Accepts a grey continuation | 20 |
+| **Ctrl+Enter** | Asks for a continuation now | 20 |
+| **Tab** / **Shift+Tab** | In a script: changes the line type | 32 |
+| **Enter** / **Shift+Enter** | In a script: next line / line break in the same block | 32 |
+| **Escape**, then **Tab** | In a script: leaves the script | 32 |
