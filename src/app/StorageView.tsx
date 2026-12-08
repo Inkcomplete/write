@@ -42,6 +42,7 @@ import { signIn, syncNow, useSyncStatus, type SyncProblem } from '../sync/syncSc
 import { useStorageKeys, type StorageKeysView } from '../vault/storageKeys';
 import { S3_FORM_TEXT, S3_GUIDE_URL, storageKeysLine, useS3Access } from './S3Form';
 import ExternalLink from './ExternalLink';
+import { isStatsPath } from '../project/paths';
 
 /** What the screen says about each option, besides its name and note. */
 const WORDS: Record<
@@ -154,7 +155,9 @@ async function outcomeOf(projectId: string, result: SyncResult, place: string): 
     return { text: 'Linked. Some things need your attention.', attention: true };
   }
   const snap = await store.syncSnapshot(projectId);
-  const waiting = pictures || snap.files.some((f) => f.dirty) || snap.tombstones.length > 0;
+  // A word record still to go up is counts, not the book's text: it does not make the book "not saved yet"
+  // (the top bar leaves it out the same way).
+  const waiting = pictures || snap.files.some((f) => f.dirty && !isStatsPath(f.path)) || snap.tombstones.some((t) => !isStatsPath(t.path));
   return waiting
     ? { text: `Linked. It will be saved to ${place} in a moment.`, attention: false }
     : { text: `This book is now saved to ${place}.`, attention: false };

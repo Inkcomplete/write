@@ -116,6 +116,19 @@ describe('book storage screen', () => {
     expect(await (await topBar()).findByRole('link', { name: 'Saved on this device' })).toHaveAttribute('href', `#/p/${pid}/storage`);
   });
 
+  it('a word record that cannot go up does not make the link say "in a moment": the text is all saved', async () => {
+    // This device's record cannot be read, so it is left where it is and never pushed: it stays waiting.
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await store.writeRawFile(pid, 'stats/k3j4h5g6f7d8.json', '{ "formatVersion": 1, "device": ');
+    openApp(`#/p/${pid}/storage`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Use Google Drive' }));
+    expect(await screen.findByText('This book is now saved to Google Drive.')).toBeVisible();
+    expect(screen.queryByText('Linked. It will be saved to Google Drive in a moment.')).toBeNull();
+    expect(remotePaths(backing)).toEqual([sceneFile(sceneId), 'project.json']);
+    expect((await store.syncSnapshot(pid)).files.find((f) => f.path.startsWith('stats/'))).toMatchObject({ dirty: true });
+    error.mockRestore();
+  });
+
   it('linking a book whose cover is still to go up says "in a moment", never "now saved", and the top bar says "Saving…" meanwhile', async () => {
     const bytes = new Uint8Array(400).fill(7);
     bytes.set([0xff, 0xd8, 0xff, 0xe0]);
