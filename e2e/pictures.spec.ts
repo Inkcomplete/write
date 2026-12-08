@@ -435,3 +435,129 @@ test('at 390 px the Pictures page has no sideways scroll', async ({ page }) => {
   await expect(main.locator('.picture-tile img')).toHaveCount(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
+
+// ---- Pictures in the trash (step 8) ----
+
+function trashPage(page: Page) {
+  return page.getByRole('region', { name: 'Trash', exact: true });
+}
+function trashLink(page: Page) {
+  return page.getByRole('navigation', { name: 'Binder' }).getByRole('link', { name: /^Trash( · \d+)?$/ });
+}
+/** From the Pictures page: the picture's actions, Move to trash, confirmed. */
+async function trashPicture(page: Page, description: string) {
+  const binder = page.getByRole('navigation', { name: 'Binder' });
+  await binder.getByRole('link', { name: /^Pictures \(\d+\)$/ }).click();
+  const main = page.locator('main.editor-pane');
+  await main.getByRole('button', { name: `Actions for ${description}` }).click();
+  await main.getByRole('button', { name: 'Move to trash' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Move to trash' }).click();
+  await expect(main.getByText('No pictures yet. Add cover art or pictures for your scenes.')).toBeVisible();
+}
+
+test('a picture in the trash: listed with its description, restored with the same bytes so the scene shows it again (not the cover again), then deleted for good', async ({ page }) => {
+  const { path, bytes } = await bookWithPictureAndCover(page, 'Herons');
+  const binder = page.getByRole('navigation', { name: 'Binder' });
+  await trashPicture(page, 'A heron on the weir');
+  await expect(trashLink(page)).toHaveText('Trash · 1');
+
+  await trashLink(page).click();
+  const row = trashPage(page).getByRole('row', { name: /^A heron on the weir/ });
+  await expect(row.getByRole('cell').first()).toHaveText('Picture');
+  await expect(row.locator('img')).toHaveAttribute('src', /^blob:/);
+  await trashPage(page).getByRole('button', { name: 'View A heron on the weir' }).click();
+  await expect(page.getByRole('dialog').getByRole('img', { name: 'A heron on the weir' })).toHaveAttribute('src', /^blob:/);
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+
+  // Restore: the same id, so the scene's line shows the picture again; the cover stays as it is now.
+  await trashPage(page).getByRole('button', { name: 'Restore A heron on the weir' }).click();
+  await expect(trashPage(page).getByRole('status')).toHaveText('Restored “A heron on the weir” to the pictures. Open it');
+  await expect(trashLink(page)).toHaveText('Trash');
+  await expect(binder.getByRole('link', { name: 'Pictures (1)' })).toBeVisible();
+  const restored = await pictureFiles(page);
+  expect(restored.map(([p]) => p)).toEqual([path]);
+  expect(restored[0]![1].equals(bytes)).toBe(true);
+  await expect(binder.getByText('Add a cover')).toBeVisible();
+  await binder.getByRole('link', { name: 'Weir' }).click();
+  await expect(page.locator('.manuscript figure.picture img')).toHaveAttribute('src', /^blob:/);
+  await expect(page.locator('.manuscript figure.picture img')).toHaveAttribute('alt', 'A heron on the weir');
+
+  // Delete for good: asks first; then the bytes are gone from this browser.
+  await trashPicture(page, 'A heron on the weir');
+  await trashLink(page).click();
+  await trashPage(page).getByRole('button', { name: 'Delete A heron on the weir for good' }).click();
+  const ask = page.getByRole('dialog');
+  await expect(ask).toContainText('Delete this picture for good? This cannot be undone.');
+  await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await ask.getByRole('button', { name: 'Delete for good' }).click();
+  await expect(trashPage(page).getByRole('status')).toHaveText('Deleted “A heron on the weir” for good.');
+  await expect(trashPage(page)).toContainText('The trash is empty.');
+  await expect.poll(async () => (await pictureFiles(page)).length).toBe(0);
+  await binder.getByRole('link', { name: 'Weir' }).click();
+  await expect(page.locator('.manuscript figure.picture')).toContainText('This picture is not in the book.');
+});
+
+test('two devices: a picture A restores from the trash comes back on B with its description; one A deletes for good leaves B too', async ({ google }) => {
+  const a = await google.device('A');
+  const b = await google.device('B');
+  const { path, bytes } = await bookWithPictureAndCover(a.page, 'Herons');
+  await openStorage(a.page);
+  await a.page.getByRole('button', { name: 'Use Google Drive' }).click();
+  await expect(a.page.getByTestId('storage-status')).toHaveText('This book is now saved to Google Drive.');
+  await a.page.goBack();
+  const folder = () => google.bookFolders().find((f) => f.name === 'Herons')!;
+  const inDrive = () => (google.bookFolders().length ? [...google.bookPictures(folder()).keys()] : []);
+  await expect.poll(inDrive).toEqual([path]);
+
+  await b.page.goto('./#/storage');
+  await b.page.getByRole('button', { name: 'Look in Google Drive' }).click();
+  await b.page.getByRole('button', { name: 'Open Herons' }).click();
+  const binderB = b.page.getByRole('navigation', { name: 'Binder' });
+  await expect(binderB.getByRole('link', { name: 'Pictures (1)' })).toBeVisible({ timeout: 15_000 });
+  await expect.poll(async () => (await pictureFiles(b.page)).map(([p]) => p)).toEqual([path]);
+
+  /** A pushes (its 5 s wait brought forward) until Drive's pictures are `want`. */
+  const pushA = async (want: string[]) =>
+    expect
+      .poll(async () => {
+        await a.page.clock.fastForward(5_000);
+        return inDrive();
+      })
+      .toEqual(want);
+  const pullB = () => b.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const trashPath = path.replace(/^images\//, 'trash/');
+
+  await trashPicture(a.page, 'A heron on the weir');
+  await pushA([trashPath]);
+  await pullB();
+  await expect(trashLink(b.page)).toHaveText('Trash · 1');
+
+  await trashLink(a.page).click();
+  await trashPage(a.page).getByRole('button', { name: 'Restore A heron on the weir' }).click();
+  await expect(trashPage(a.page).getByRole('status')).toHaveText('Restored “A heron on the weir” to the pictures. Open it');
+  await pushA([path]);
+  await pullB();
+  await expect(trashLink(b.page)).toHaveText('Trash');
+  await expect(binderB.getByRole('link', { name: 'Pictures (1)' })).toBeVisible();
+  await binderB.getByRole('link', { name: 'Pictures (1)' }).click();
+  await expect(b.page.locator('main.editor-pane').getByRole('button', { name: 'Actions for A heron on the weir' })).toBeVisible();
+  const onB = await pictureFiles(b.page);
+  expect(onB.map(([p]) => p)).toEqual([path]);
+  expect(onB[0]![1].equals(bytes)).toBe(true);
+
+  // B sees the trashing before A deletes for good. (Deleted for good before B saw it, the picture
+  // B holds live is pushed back and returns everywhere: accepted, in the decisions file.)
+  await trashPicture(a.page, 'A heron on the weir');
+  await pushA([trashPath]);
+  await pullB();
+  await expect(trashLink(b.page)).toHaveText('Trash · 1');
+  await trashLink(a.page).click();
+  await trashPage(a.page).getByRole('button', { name: 'Delete A heron on the weir for good' }).click();
+  await a.page.getByRole('dialog').getByRole('button', { name: 'Delete for good' }).click();
+  await expect(trashPage(a.page).getByRole('status')).toHaveText('Deleted “A heron on the weir” for good.');
+  await pushA([]);
+  await pullB();
+  await expect.poll(async () => (await pictureFiles(b.page)).length).toBe(0);
+  await expect(trashLink(b.page)).toHaveText('Trash');
+  await expect(binderB.getByRole('link', { name: 'Pictures', exact: true })).toBeVisible();
+});
