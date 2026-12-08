@@ -1,0 +1,311 @@
+// The one model of a finished book (step 9, preflight F3, F4, F16, F18): what the e-book (epub.ts)
+// and the printed book (print.ts) are both made from, so that their chapters and front and back
+// pages are the same (constraint 9). Neither renderer walks the binder; this file does not either:
+// it takes buildManuscript's blocks (marked withIds) and cuts them at chapter starts, looking up
+// only where each block's scene or folder sits in the binder.
+//
+// A chapter (a file in the e-book, a new page in print, an entry in the contents) starts at (F4):
+// 1. every heading of depth 1;
+// 2. a heading of depth 2 whose folder is an act, a part or a chapter (sections do not);
+// 3. the first block, and the first block after a chapter's folder ends, when it is not one of
+//    the above: a run of top-level scenes, the text of a top-level folder that prints no heading,
+//    or a part's text after its last chapter;
+// 4. only in a book with no folders at all and with scene titles on: every scene title.
+// Ids: `ch-<folder id>`; for a run of scenes `ch-<id of its first scene>`.
+//
+// Front and back pages are plain text from the book's details (detailsOf), never Markdown (F18).
+// No clock and no random value here: the same book gives the same model.
+//
+// Novels only: buildManuscript refuses a screenplay, and so does this (F35).
+import { buildManuscript, NotANovelError, type Block, type ManuscriptInput } from './manuscript';
+import { detailsOf, isLanguageTag } from '../project/details';
+import type { BinderNode, FolderLevel } from '../project/types';
+import type { PictureExt } from '../project/paths';
+
+export interface Chapter {
+  /** `ch-<folder id>`, or `ch-<first scene id>` for a run of scenes: a valid XML id. */
+  id: string;
+  /** The heading's text; null when the chapter has none (a run of scenes). */
+  title: string | null;
+  /** For the contents: the title, else the first words (within 40 characters, with …), else the book's title. Never empty. */
+  label: string;
+  /** 2 for a chapter inside a part (listed under it in the contents). */
+  depth: 1 | 2;
+  /** `part` for a depth-1 folder whose level is act or part (epub:type part). */
+  kind: 'chapter' | 'part';
+  /** The chapter's blocks after its title: paragraphs, pictures, breaks, deeper headings, scene titles. */
+  blocks: Block[];
+}
+
+/** A front or back page; every text is as typed (line ends as \n), never Markdown. */
+export type BookPage =
+  | { role: 'title'; id: 'front-title'; title: string; subtitle?: string; author?: string; publisher?: string }
+  /** `isbn` is the whole line, `ISBN <as typed>`. At least one of the two is there. */
+  | { role: 'copyright'; id: 'front-copyright'; notice?: string; isbn?: string }
+  | { role: 'dedication'; id: 'front-dedication'; text: string }
+  /** The writer's text split at blank lines; a paragraph may hold single line ends. */
+  | { role: 'about'; id: 'back-about'; heading: string; paragraphs: string[] };
+
+export interface BookParts {
+  /** The book's title (the manifest's). */
+  title: string;
+  /** The book's language when chosen, else the export's fallback (F15). */
+  language: string;
+  /** Whether `language` is the book's own (the screens say which language was used when not). */
+  languageChosen: boolean;
+  /** The heading of the contents page, in the book's language (F16). */
+  contentsHeading: string;
+  /** Title page, copyright page (when set), dedication (when set). The contents page follows them; the renderer places it. */
+  front: BookPage[];
+  chapters: Chapter[];
+  /** The author's page, when set. */
+  back: BookPage[];
+  /** The pictures the chapters use, each once, in order of first use. The cover is not here (the caller's choice). */
+  pictures: { id: string; ext: PictureExt }[];
+}
+
+export interface BookOptions {
+  sceneTitles: boolean;
+  /** One part of the book (a folder id), as for Word (F34); the same front and back pages. */
+  chapterId?: string;
+  /** The language to use when the book has none: the browser's (`navigator.language`); `en` when not a language code. */
+  fallbackLanguage: string;
+}
+
+/** An entry of the contents, nested one level for chapters inside a part. */
+export interface ContentsEntry {
+  id: string;
+  label: string;
+  children: ContentsEntry[];
+}
+
+const CONTENTS: Record<string, string> = {
+  en: 'Contents',
+  sv: 'Innehåll',
+  nb: 'Innhold',
+  nn: 'Innhald',
+  da: 'Indhold',
+  fi: 'Sisällys',
+  de: 'Inhalt',
+  fr: 'Table des matières',
+  es: 'Índice',
+  it: 'Indice',
+  pt: 'Índice',
+  nl: 'Inhoud',
+  pl: 'Spis treści',
+};
+
+/** The contents page's heading for a language code, by its first subtag (F16); `Contents` for any language not in the table. */
+export function contentsHeading(language: string): string {
+  const primary = language.split('-')[0]!.toLowerCase();
+  return Object.hasOwn(CONTENTS, primary) ? CONTENTS[primary]! : 'Contents';
+}
+
+/** The contents: depth-2 chapters under the depth-1 chapter before them (at the top when none is). */
+export function contentsOf(book: Pick<BookParts, 'chapters'>): ContentsEntry[] {
+  const out: ContentsEntry[] = [];
+  for (const c of book.chapters) {
+    const entry: ContentsEntry = { id: c.id, label: c.label, children: [] };
+    const parent = c.depth === 2 ? out[out.length - 1] : undefined;
+    (parent ? parent.children : out).push(entry);
+  }
+  return out;
+}
+
+const LABEL_MAX = 40;
+
+/** Text cut at a word end within 40 characters, with … when cut; a single long word is cut at 40. */
+function firstWords(text: string): string {
+  const words = text.replace(/\s+/g, ' ').trim();
+  const chars = [...words];
+  if (chars.length <= LABEL_MAX) return words;
+  const head = chars.slice(0, LABEL_MAX + 1).join('');
+  const end = head.lastIndexOf(' ');
+  const cut = end > 0 ? head.slice(0, end) : chars.slice(0, LABEL_MAX).join('');
+  return `${cut.trimEnd()}…`;
+}
+
+/** The first words a chapter shows: its first scene title or paragraph with text. */
+function labelFromBlocks(blocks: readonly Block[]): string {
+  for (const b of blocks) {
+    const text = b.kind === 'para' ? b.runs.map((r) => r.text).join('') : b.kind === 'sceneTitle' || b.kind === 'heading' ? b.text : '';
+    const words = firstWords(text);
+    if (words) return words;
+  }
+  return '';
+}
+
+const STARTS_AT_DEPTH_2: ReadonlySet<FolderLevel> = new Set<FolderLevel>(['act', 'part', 'chapter']);
+
+type Folder = Extract<BinderNode, { type: 'folder' }>;
+
+interface Place {
+  /** The chapter-starting folder a node is in (itself for one), or '' for a top-level scene. */
+  owner: string;
+  /** The owner's depth (0 for ''). */
+  ownerDepth: number;
+}
+
+/**
+ * Where each scene and folder sits: the nearest folder that starts a chapter (any depth-1 folder;
+ * a depth-2 act, part or chapter). Walked over the same nodes, at the same depths, as buildManuscript.
+ */
+function placesOf(roots: readonly BinderNode[]): Map<string, Place> {
+  const places = new Map<string, Place>();
+  const walk = (nodes: readonly BinderNode[], depth: number, place: Place) => {
+    for (const n of nodes) {
+      if (n.type === 'scene') {
+        places.set(n.id, place);
+        continue;
+      }
+      const starts = depth === 1 || (depth === 2 && n.level !== undefined && STARTS_AT_DEPTH_2.has(n.level));
+      const own = starts ? { owner: n.id, ownerDepth: depth } : place;
+      places.set(n.id, own);
+      walk(n.children, depth + 1, own);
+    }
+  };
+  walk(roots, 1, { owner: '', ownerDepth: 0 });
+  return places;
+}
+
+function findFolder(nodes: readonly BinderNode[], id: string): Folder | null {
+  for (const n of nodes) {
+    if (n.type !== 'folder') continue;
+    if (n.id === id) return n;
+    const hit = findFolder(n.children, id);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** The binder id a block comes from (its scene, or its folder for a heading); none for a break. */
+function nodeOf(b: Block): string | undefined {
+  switch (b.kind) {
+    case 'heading':
+      return b.id;
+    case 'sceneTitle':
+    case 'para':
+    case 'picture':
+      return b.scene;
+    default:
+      return undefined;
+  }
+}
+
+function chaptersOf(blocks: readonly Block[], roots: readonly BinderNode[], opts: BookOptions, bookTitle: string): Chapter[] {
+  const places = placesOf(roots);
+  const folderless = !roots.some((n) => n.type === 'folder');
+  const chapters: Chapter[] = [];
+  let current: Chapter | null = null;
+  let currentOwner: string | null = null;
+  const seenOwners = new Set<string>();
+
+  const start = (c: Omit<Chapter, 'label' | 'blocks'>, owner: string): Chapter => {
+    const chapter: Chapter = { ...c, label: '', blocks: [] };
+    chapters.push(chapter);
+    currentOwner = owner;
+    seenOwners.add(owner);
+    return chapter;
+  };
+
+  /** A break waits for the block after it: it goes into that block's chapter, and never opens one. */
+  let pendingBreak: Block | null = null;
+  for (const b of blocks) {
+    if (b.kind === 'break') {
+      pendingBreak = b;
+      continue;
+    }
+    const breakBefore = pendingBreak;
+    pendingBreak = null;
+    if (b.kind === 'title') continue; // never asked for (titleBlock: false); the title page stands in
+    if (b.kind === 'heading' && b.id !== undefined) {
+      const place = places.get(b.id);
+      if (place?.owner === b.id) {
+        // Rules 1 and 2: a folder that starts a chapter.
+        const kind = b.depth === 1 && (b.level === 'act' || b.level === 'part') ? 'part' : 'chapter';
+        current = start({ id: `ch-${b.id}`, title: b.text, depth: b.depth === 1 ? 1 : 2, kind }, b.id);
+        continue;
+      }
+    }
+    if (folderless && opts.sceneTitles && b.kind === 'sceneTitle' && b.scene !== undefined) {
+      // Rule 4: a book without folders, scene titles on.
+      current = start({ id: `ch-${b.scene}`, title: b.text, depth: 1, kind: 'chapter' }, '');
+      continue;
+    }
+    const node = nodeOf(b);
+    const place = node === undefined ? undefined : places.get(node);
+    const owner: string = place?.owner ?? currentOwner ?? '';
+    if (current === null || owner !== currentOwner) {
+      // Rule 3: a run that belongs to no chapter started yet.
+      const firstOfFolder = owner !== '' && !seenOwners.has(owner);
+      const ownerDepth = place?.ownerDepth ?? 0;
+      const depth: 1 | 2 = owner === '' || (firstOfFolder && ownerDepth === 1) ? 1 : 2;
+      current = start({ id: `ch-${firstOfFolder ? owner : node}`, title: null, depth, kind: 'chapter' }, owner);
+    } else if (breakBefore) current.blocks.push(breakBefore);
+    current.blocks.push(b);
+  }
+  for (const c of chapters) c.label = c.title?.trim() ? c.title : labelFromBlocks(c.blocks) || bookTitle;
+  return chapters;
+}
+
+/** The pages before and after the chapters, from the book's details (F18). */
+function pagesOf(input: ManuscriptInput): { front: BookPage[]; back: BookPage[] } {
+  const d = detailsOf(input.manifest);
+  const title: BookPage = { role: 'title', id: 'front-title', title: input.manifest.title };
+  if (d.subtitle) title.subtitle = d.subtitle;
+  if (d.author) title.author = d.author;
+  if (d.publisher) title.publisher = d.publisher;
+  const front: BookPage[] = [title];
+  if (d.copyright || d.isbn) {
+    const page: BookPage = { role: 'copyright', id: 'front-copyright' };
+    if (d.copyright) page.notice = d.copyright.trim();
+    if (d.isbn) page.isbn = `ISBN ${d.isbn.trim()}`;
+    front.push(page);
+  }
+  if (d.dedication) front.push({ role: 'dedication', id: 'front-dedication', text: d.dedication.trim() });
+  const back: BookPage[] = [];
+  if (d.aboutAuthor) {
+    const paragraphs = d.aboutAuthor
+      .replace(/\r\n?/g, '\n')
+      .split(/\n[ \t]*\n/)
+      .map((p) => p.trim())
+      .filter((p) => p !== '');
+    back.push({ role: 'about', id: 'back-about', heading: d.aboutHeading?.trim() || 'About the author', paragraphs });
+  }
+  return { front, back };
+}
+
+/**
+ * The book as the e-book and the print view render it. Throws NotANovelError for a screenplay, and
+ * buildManuscript's error for a chapterId that is not in the book.
+ */
+export function buildBook(input: ManuscriptInput, opts: BookOptions): BookParts {
+  if (input.manifest.kind !== 'novel') throw new NotANovelError();
+  const blocks = buildManuscript(input, { sceneTitles: opts.sceneTitles, titleBlock: false, withIds: true, ...(opts.chapterId !== undefined ? { chapterId: opts.chapterId } : {}) });
+  let roots: readonly BinderNode[] = input.manifest.binder;
+  if (opts.chapterId !== undefined) {
+    const folder = findFolder(roots, opts.chapterId);
+    roots = folder ? [folder] : [];
+  }
+  const chapters = chaptersOf(blocks, roots, opts, input.manifest.title);
+
+  const pictures: BookParts['pictures'] = [];
+  const seen = new Set<string>();
+  for (const b of blocks) {
+    if (b.kind !== 'picture' || seen.has(`${b.id}.${b.ext}`)) continue;
+    seen.add(`${b.id}.${b.ext}`);
+    pictures.push({ id: b.id, ext: b.ext });
+  }
+
+  const own = detailsOf(input.manifest).language;
+  const language = own ?? (isLanguageTag(opts.fallbackLanguage) ? opts.fallbackLanguage : 'en');
+  return {
+    title: input.manifest.title,
+    language,
+    languageChosen: own !== undefined,
+    contentsHeading: contentsHeading(language),
+    ...pagesOf(input),
+    chapters,
+    pictures,
+  };
+}
