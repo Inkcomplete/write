@@ -1,6 +1,14 @@
 // Time in the game is added to today's promise (addOwedTime, src/goals/plotris.ts). This clock
 // counts while the game runs (not paused, not over, the page visible) and hands each counted ms
 // over once: `take` gives what is counted and starts again from nothing.
+//
+// It counts in beats (the fall timer calls `beat` at least every 800 ms while a game runs), each at
+// most 2 s: a machine put to sleep with the game running, and no hidden-page event, would otherwise
+// hand the whole sleep over as played time on waking.
+
+/** The most one beat (or a stop) can add. */
+export const OWED_BEAT_CAP_MS = 2000;
+
 export class OwedClock {
   private since: number | null = null;
   private counted = 0;
@@ -14,10 +22,17 @@ export class OwedClock {
     if (this.since === null) this.since = now;
   }
 
-  /** Stops counting at `now`; a clock set back counts nothing for that stretch. */
+  /** Adds the time since the last beat, at most 2 s; a clock set back adds nothing. Counting goes on. */
+  beat(now: number): void {
+    if (this.since === null) return;
+    this.counted += Math.min(OWED_BEAT_CAP_MS, Math.max(0, now - this.since));
+    this.since = now;
+  }
+
+  /** Stops counting at `now` (the last stretch, too, at most 2 s). */
   stop(now: number): void {
     if (this.since === null) return;
-    this.counted += Math.max(0, now - this.since);
+    this.beat(now);
     this.since = null;
   }
 
