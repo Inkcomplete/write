@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { buildDocx } from './docx';
 import { buildManuscript, type ManuscriptInput } from './manuscript';
 import { buildMarkdown } from './markdown';
+import type { Note } from '../notes/fold';
 import { createManifest } from '../project/manifest';
 import type { BinderNode, SceneMeta } from '../project/types';
 
@@ -65,6 +66,46 @@ describe('a book without pictures: the exports are byte for byte as before (cons
 
   it('Markdown', () => {
     expect({ plain: md(false), titles: md(true), chapter: md(true, 'c1') }).toEqual(RECORDED.md);
+  });
+});
+
+// Step 11 (T3): open notes go in a Word file only when the writer ticks `Include open notes`.
+// Box off: no notes are given, and an empty list or notes that cannot go in change nothing.
+describe('notes: the exports without the box are byte for byte as before (F25 3)', () => {
+  const NOTES: Note[] = [
+    {
+      id: 'note00000001',
+      text: 'Check the tide.',
+      source: 'writer',
+      at: '2026-12-07T10:00:00.000Z',
+      leaves: ['note00000001'],
+      others: [],
+      trashed: false,
+      target: { kind: 'scene', id: 's1' },
+      on: '',
+      colour: 'yellow',
+      status: 'resolved',
+      replies: [],
+      updated: '2026-12-07T10:00:00.000Z',
+    },
+  ];
+  const withNotes = (notes: Note[], sceneTitles: boolean, chapterId?: string, author?: string) =>
+    buildManuscript(BOOK, { sceneTitles, chapterId, author, titleBlock: true, notes });
+
+  it('Word: an empty list of notes and of comments, or only notes that cannot go in', () => {
+    for (const notes of [[], NOTES]) {
+      expect(sha(buildDocx(withNotes(notes, false), { paper: 'a4', title: BOOK.manifest.title, comments: [] }))).toBe(RECORDED.docx.plain);
+      expect(sha(buildDocx(withNotes(notes, true, undefined, 'A. Writer'), { paper: 'letter', title: BOOK.manifest.title, author: 'A. Writer' }))).toBe(RECORDED.docx.titles);
+    }
+  });
+
+  it('Markdown is the scenes as stored, even from blocks that hold an open note', () => {
+    const open: Note[] = [{ ...NOTES[0]!, status: 'open' }];
+    const blocks = buildManuscript(BOOK, { sceneTitles: false, titleBlock: false, notes: open });
+    expect(blocks.some((b) => b.kind === 'para' && b.comments)).toBe(true);
+    const markdown = buildMarkdown(blocks, BOOK.scenes);
+    expect(sha(markdown)).toBe(RECORDED.md.plain);
+    expect(markdown).not.toContain('Check the tide.');
   });
 });
 

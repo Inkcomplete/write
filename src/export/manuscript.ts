@@ -17,8 +17,12 @@
 //   empty scene gives nothing (no doubled break). With scene titles on, a scene's title (one level
 //   below its folder; heading 2 at the top of the binder) stands in for the break; an empty title
 //   falls back to the break;
-// - never: note pages, trashed scenes, post-it notes, Claude's notes, the story bible, synopses,
-//   labels, status, facts or plot notes. Only the scenes given (the binder's) are read.
+// - never: note pages, trashed scenes, the story bible, synopses, labels, status, facts or plot
+//   notes. Only the scenes given (the binder's) are read. Notes (post-its, Claude's notes) only
+//   when the caller gives them (`notes`, step 11 D11, F25), which only the Word file does when the
+//   writer ticks `Include open notes`: then each open note on a printed scene's words or on a whole
+//   printed scene is a comment range in the runs, numbered in book order. Without `notes` the
+//   blocks are exactly as before, so Markdown, the e-book and print never change.
 //
 // Novels only: a screenplay has its own exports, and buildManuscript refuses one (F8).
 import { mdToDoc } from '../editor/markdown';
@@ -27,9 +31,31 @@ import type { BinderNode, FolderLevel, Manifest, SceneMeta } from '../project/ty
 import type { SceneIndexEntry } from '../store/projectStore';
 import type { PictureExt } from '../project/paths';
 import type { PictureAttrs } from '../editor/markdown';
+import { findAnchor, plainTextOfMarkdown } from '../notes/anchor';
+import type { Note } from '../notes/fold';
+import { formatNoteDate } from '../app/format';
 
-/** A run of text; bold and italic as the editor shows them. Later steps may add marks. */
-export type Inline = { text: string; bold?: boolean; italic?: boolean };
+/**
+ * A run of text; bold and italic as the editor shows them. `startComments` / `endComments`: the
+ * comment ranges (by number) that start just before / end just after this run; only with `notes`
+ * (the Word file reads them; Markdown, the e-book and print ignore them).
+ */
+export type Inline = { text: string; bold?: boolean; italic?: boolean; startComments?: number[]; endComments?: number[] };
+
+/** A note as a Word comment (D11): its number in the document, who wrote it, when, and its paragraphs. */
+export interface ExportComment {
+  n: number;
+  author: string;
+  at: string;
+  paragraphs: string[];
+}
+
+/** A comment range that starts in a paragraph: its number, its note, and whether its words were not found. */
+export interface PlacedNote {
+  n: number;
+  note: string;
+  changed?: true;
+}
 
 export type Block =
   | { kind: 'title'; title: string; author?: string }
@@ -41,16 +67,20 @@ export type Block =
   /**
    * `first`: the paragraph follows the title, a heading, a scene title or a break (or starts the export).
    * `scene`: the id of the scene it comes from (the Markdown export prints that scene as stored).
+   * `comments`: only with `notes`, the notes whose comment ranges start in this paragraph.
    */
-  | { kind: 'para'; runs: Inline[]; first: boolean; scene?: string }
+  | { kind: 'para'; runs: Inline[]; first: boolean; scene?: string; comments?: PlacedNote[] }
   /**
    * A picture line alone in its paragraph (F8, F27). Description and caption are the line's own
    * (F18), never the book's picture list; `scene` as for a paragraph.
    */
   | { kind: 'picture'; id: string; ext: PictureExt; description: string; caption?: string; scene: string };
 
-/** What a scene shows, in order: paragraphs' runs, and pictures. */
-type SceneItem = { kind: 'para'; runs: Inline[] } | { kind: 'picture'; id: string; ext: PictureExt; description: string; caption?: string };
+/**
+ * What a scene shows, in order: paragraphs' runs, and pictures. `at`: where a paragraph starts in
+ * the scene's plain text (plainTextOfMarkdown, the text a note's anchor is on).
+ */
+type SceneItem = { kind: 'para'; runs: Inline[]; at: number } | { kind: 'picture'; id: string; ext: PictureExt; description: string; caption?: string };
 
 export interface ManuscriptInput {
   manifest: Manifest;
@@ -73,6 +103,12 @@ export interface ManuscriptOptions {
    * buildBook, step 9). Off by default, so the blocks of the Word and Markdown exports are as before.
    */
   withIds?: boolean;
+  /**
+   * The book's notes (foldNotes), for a Word file with `Include open notes` only. Open notes on a
+   * printed scene's words or on a whole printed scene become comment ranges; every other note
+   * (resolved, in the trash, loose, on a chapter, entry, cell or plot line) is left out.
+   */
+  notes?: readonly Note[];
 }
 
 export class NotANovelError extends Error {
@@ -100,6 +136,8 @@ function headingOf(tree: BinderNode[], folder: Folder, notes: ReadonlySet<string
 /** The paragraphs and pictures of a scene body as the editor shows them; blank paragraphs left out. */
 function itemsOf(body: string): SceneItem[] {
   const out: SceneItem[] = [];
+  /** Where the next paragraph starts in the plain text: paragraphs joined by "\n", pictures giving nothing. */
+  let at = 0;
   for (const p of mdToDoc(body).content ?? []) {
     if (p.type === 'picture') {
       const a = p.attrs as PictureAttrs;
@@ -115,10 +153,12 @@ function itemsOf(body: string): SceneItem[] {
       if (marks.includes('italic')) run.italic = true;
       runs.push(run);
     }
+    const start = at;
+    at += (p.content ?? []).reduce((n, c) => n + (c.type === 'text' ? (c.text ?? '').length : 0), 0) + 1;
     // Control characters count as blank: a Word file cannot carry them (xmlSafe drops them), so a
     // paragraph of only those would print empty (review M15).
     if (runs.every((r) => /^[ \t\u0000-\u0008\u000B-\u001F]*$/.test(r.text))) continue;
-    out.push({ kind: 'para', runs });
+    out.push({ kind: 'para', runs, at: start });
   }
   return out;
 }
@@ -141,6 +181,107 @@ export function findFolder(nodes: readonly BinderNode[], id: string): Folder | n
   return null;
 }
 
+/** Whether a note goes in a Word file (D11): open, not in the trash, whole, on a scene's words or a whole scene. */
+function exportable(n: Note, scene: string): boolean {
+  return n.status === 'open' && !n.trashed && !n.missingNote && n.target?.kind === 'scene' && n.target.id === scene;
+}
+
+/** A note's comment range in a scene's plain text, before it is numbered. */
+interface Range {
+  note: string;
+  from: number;
+  to: number;
+  changed: boolean;
+}
+
+/**
+ * Where the open notes on a scene go (F25 2): on their words, found with findAnchor in the same
+ * plain text the editor uses, cut to the printed paragraphs; a whole-scene note on the scene's first
+ * paragraph; a note whose words were not found, or found only as changed words, on the first
+ * paragraph too, marked `changed` (D11). In order of where they start, then the notes' own order.
+ */
+function rangesOf(body: string, paras: readonly { at: number; len: number }[], notes: readonly Note[]): Range[] {
+  const first = paras[0]!;
+  const whole = (note: string, changed: boolean): Range => ({ note, from: first.at, to: first.at + first.len, changed });
+  let plain: string | null = null;
+  const ranges = notes.map((n) => {
+    const anchor = n.target?.kind === 'scene' ? n.target.anchor : undefined;
+    if (!anchor) return whole(n.id, false);
+    plain ??= plainTextOfMarkdown(body);
+    const placed = findAnchor(plain, anchor);
+    if (!placed || placed.match === 'changed') return whole(n.id, true);
+    // Only what is printed: a blank paragraph the range crosses is not in the file.
+    const hit = paras.filter((p) => Math.max(placed.from, p.at) < Math.min(placed.to, p.at + p.len));
+    if (hit.length === 0) return whole(n.id, false);
+    const a = hit[0]!;
+    const b = hit[hit.length - 1]!;
+    return { note: n.id, from: Math.max(placed.from, a.at), to: Math.min(placed.to, b.at + b.len), changed: false };
+  });
+  return ranges.map((r, i) => ({ r, i })).sort((x, y) => x.r.from - y.r.from || x.i - y.i).map((x) => x.r);
+}
+
+/** A paragraph's runs (starting at `at` in the plain text) split where ranges start and end, with their numbers. */
+function markRuns(runs: readonly Inline[], at: number, ranges: readonly (Range & { n: number })[]): Inline[] {
+  const len = runs.reduce((n, r) => n + r.text.length, 0);
+  const inside = (o: number) => o >= at && o <= at + len;
+  const starts = ranges.filter((r) => inside(r.from) && r.from < at + len);
+  const ends = ranges.filter((r) => inside(r.to) && r.to > at);
+  if (starts.length === 0 && ends.length === 0) return runs as Inline[];
+  const cuts = new Set([...starts.map((r) => r.from - at), ...ends.map((r) => r.to - at)].filter((c) => c > 0 && c < len));
+  const out: { run: Inline; from: number; to: number }[] = [];
+  let pos = 0;
+  for (const run of runs) {
+    let from = 0;
+    for (let k = 1; k < run.text.length; k++) {
+      if (!cuts.has(pos + k)) continue;
+      out.push({ run: { ...run, text: run.text.slice(from, k) }, from: pos + from, to: pos + k });
+      from = k;
+    }
+    out.push({ run: from === 0 ? { ...run } : { ...run, text: run.text.slice(from) }, from: pos + from, to: pos + run.text.length });
+    pos += run.text.length;
+  }
+  for (const piece of out) {
+    const s = starts.filter((r) => r.from - at === piece.from).map((r) => r.n);
+    const e = ends.filter((r) => r.to - at === piece.to).map((r) => r.n);
+    if (s.length) piece.run.startComments = s;
+    if (e.length) piece.run.endComments = e;
+  }
+  return out.map((p) => p.run);
+}
+
+/** The changed-words line a comment starts with when its note's words were not found (D11). */
+export const WORDS_CHANGED = '(The words this note was on have changed.)';
+
+/**
+ * The comments for the notes placed in `blocks` (buildManuscript with `notes`), in book order: the
+ * note's text, then each reply not in the trash as `<name>, <date>: <text>` (or `<date>: <text>`),
+ * each line its own paragraph (D11). Author (F25 5): the note's name; with none `Claude` for a note
+ * of Claude's, else `author` (the Word file's), else `Note`. Notes not placed are not here.
+ */
+export function exportNotes(notes: readonly Note[], blocks: readonly Block[], author?: string): ExportComment[] {
+  const byId = new Map(notes.map((n) => [n.id, n]));
+  const lines = (text: string) => text.split('\n');
+  const out: ExportComment[] = [];
+  for (const b of blocks) {
+    if (b.kind !== 'para' || !b.comments) continue;
+    for (const c of b.comments) {
+      const note = byId.get(c.note);
+      if (!note) continue;
+      const [head = '', ...rest] = lines(note.text);
+      const paragraphs = [c.changed ? `${WORDS_CHANGED} ${head}` : head, ...rest];
+      for (const r of note.replies) {
+        if (r.trashed) continue;
+        const who = [r.author?.trim(), formatNoteDate(r.at)].filter(Boolean).join(', ');
+        const [first = '', ...more] = lines(r.text);
+        paragraphs.push(who ? `${who}: ${first}` : first, ...more);
+      }
+      const name = note.author?.trim() || (note.source === 'claude' ? 'Claude' : author?.trim() || 'Note');
+      out.push({ n: c.n, author: name, at: note.at, paragraphs });
+    }
+  }
+  return out;
+}
+
 export function buildManuscript(input: ManuscriptInput, opts: ManuscriptOptions): Block[] {
   const { manifest } = input;
   if (manifest.kind !== 'novel') throw new NotANovelError();
@@ -150,6 +291,8 @@ export function buildManuscript(input: ManuscriptInput, opts: ManuscriptOptions)
   const blocks: Block[] = [];
   /** Whether the last block is a scene's paragraph (a break may follow). */
   let afterText = false;
+  /** The next comment's number: notes are numbered in book order. */
+  let nextComment = 0;
 
   const push = (block: Block) => {
     blocks.push(block);
@@ -163,12 +306,24 @@ export function buildManuscript(input: ManuscriptInput, opts: ManuscriptOptions)
     const items = itemsOf(s.body);
     if (items.length === 0) return;
     const title = opts.sceneTitles ? s.meta.title.trim() : '';
+    const paras = items.flatMap((it) => (it.kind === 'para' ? [{ at: it.at, len: it.runs.reduce((n, r) => n + r.text.length, 0) }] : []));
+    const onScene = paras.length ? (opts.notes ?? []).filter((n) => exportable(n, id)) : [];
+    const ranges = onScene.length ? rangesOf(s.body, paras, onScene).map((r) => ({ ...r, n: nextComment++ })) : [];
     if (title) push(opts.withIds ? { kind: 'sceneTitle', depth: titleDepth, text: s.meta.title, scene: id } : { kind: 'sceneTitle', depth: titleDepth, text: s.meta.title });
     else if (afterText) push({ kind: 'break' });
     for (const item of items) {
       // A paragraph after anything but a paragraph (a heading, a break, a picture) has no indent.
-      if (item.kind === 'para') push({ kind: 'para', runs: item.runs, first: blocks[blocks.length - 1]?.kind !== 'para', scene: id });
-      else push({ ...item, scene: id });
+      if (item.kind === 'para') {
+        const first = blocks[blocks.length - 1]?.kind !== 'para';
+        if (ranges.length === 0) push({ kind: 'para', runs: item.runs, first, scene: id });
+        else {
+          const len = item.runs.reduce((n, r) => n + r.text.length, 0);
+          const here = ranges.filter((r) => r.from >= item.at && r.from < item.at + len);
+          const comments = here.map((r): PlacedNote => (r.changed ? { n: r.n, note: r.note, changed: true } : { n: r.n, note: r.note }));
+          const runs = markRuns(item.runs, item.at, ranges);
+          push(comments.length ? { kind: 'para', runs, first, scene: id, comments } : { kind: 'para', runs, first, scene: id });
+        }
+      } else push({ ...item, scene: id });
     }
   };
 
