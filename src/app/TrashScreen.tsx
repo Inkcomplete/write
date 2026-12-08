@@ -32,7 +32,8 @@ export const KIND_LABEL: Record<TrashKind, string> = {
 export const EXTRA_COPY_HELP = 'A second copy that syncing kept so no text was lost.';
 export const TRASH_EMPTY = 'The trash is empty.';
 const DRY_LINE = 'Nothing regretted. Yet.';
-const OWN_BIN: Partial<Record<ProviderId, string>> = {
+/** Where a storage keeps what was deleted from it, for a while: said wherever something is deleted for good. */
+export const OWN_BIN: Partial<Record<ProviderId, string>> = {
   gdrive: 'Google Drive keeps deleted files in its own bin for a while.',
   onedrive: 'OneDrive keeps deleted files in its own recycle bin for a while.',
 };

@@ -4,7 +4,7 @@ import { NOTE_MAX_LENGTH, NoteTooLongError, resetNotes, useNotes } from './useNo
 import { setNoteName } from './noteName';
 import { parseNoteFile, serializeNoteFile } from './noteFile';
 import type { NoteEvent, NoteTarget } from './types';
-import { ProjectStore } from '../store/projectStore';
+import { NotInTrashError, ProjectStore } from '../store/projectStore';
 import { notePath } from '../project/paths';
 import { requestSync } from '../sync/syncScheduler';
 
@@ -498,5 +498,54 @@ describe('two identical adds in flight (final review M1)', () => {
     expect((await events()).filter((e) => e.kind === 'note')).toHaveLength(1);
     expect(b.id).toBe(a.id);
     expect(s().notes.map((x) => x.id)).toEqual([a.id]);
+  });
+});
+
+// Step 11, preflight section E.
+describe('a note in the trash deleted for good', () => {
+  it('deleteForGood removes the note’s files through the store, asks for a sync and folds again; refused for a note that is not in the trash', async () => {
+    await s().load(pid);
+    const note = await s().add({ target: null, on: '', text: 'Q' });
+    await s().reply(note.id, 'A');
+    const other = await s().add({ target: null, on: '', text: 'Kept' });
+    const count = (await events()).length;
+    await expect(s().deleteForGood(note.id)).rejects.toBeInstanceOf(NotInTrashError);
+    expect(await events()).toHaveLength(count);
+    await s().setTrashed(note.id, true);
+    vi.mocked(requestSync).mockClear();
+    await s().deleteForGood(note.id);
+    expect(requestSync).toHaveBeenCalledTimes(1);
+    expect(s().notes.map((x) => x.id)).toEqual([other.id]);
+    const left = await events();
+    expect(left.map((e) => e.kind).sort()).toEqual(['note', 'trash']);
+    expect(left.find((e) => e.kind === 'trash')!.extra).toMatchObject({ forGood: true });
+    // Asked for twice while it runs (a double click): done once, and both calls resolve.
+    const second = await s().add({ target: null, on: '', text: 'Second' });
+    await s().setTrashed(second.id, true);
+    await Promise.all([s().deleteForGood(second.id), s().deleteForGood(second.id)]);
+    expect((await events()).filter((e) => e.extra?.forGood === true)).toHaveLength(2);
+  });
+
+  it('deleteAllForGood deletes every note in the trash and says how many; with none it writes nothing and asks for no sync', async () => {
+    await s().load(pid);
+    const a = await s().add({ target: null, on: '', text: 'A' });
+    const b = await s().add({ target: scene, on: 'Scene 1', text: 'B' });
+    const kept = await s().add({ target: null, on: '', text: 'Kept' });
+    await s().setTrashed(a.id, true);
+    await s().setTrashed(b.id, true);
+    vi.mocked(requestSync).mockClear();
+    expect(await s().deleteAllForGood()).toBe(2);
+    expect(requestSync).toHaveBeenCalledTimes(1);
+    expect(s().notes.map((x) => x.id)).toEqual([kept.id]);
+    vi.mocked(requestSync).mockClear();
+    const count = (await events()).length;
+    expect(await s().deleteAllForGood()).toBe(0);
+    expect(await events()).toHaveLength(count);
+    expect(requestSync).not.toHaveBeenCalled();
+  });
+
+  it('with no book open both throw and nothing is written', async () => {
+    await expect(s().deleteForGood('nothing00000')).rejects.toThrow();
+    await expect(s().deleteAllForGood()).rejects.toThrow();
   });
 });

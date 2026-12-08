@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import ModuleName from './ModuleName';
 import PostIt from './PostIt';
+import ConfirmModal from './ConfirmModal';
+import { OWN_BIN } from './TrashScreen';
 import { NoteBox } from './NoteBox';
 import { announceNote } from './NoteLive';
 import { AttachDialog } from './AttachDialog';
@@ -15,6 +17,7 @@ import { notePageIds } from '../project/binder';
 import { describeTarget } from '../notes/place';
 import { useNotes } from '../notes/useNotes';
 import type { Note } from '../notes/fold';
+import type { ProviderId } from '../store/db';
 
 const SHOW: [NotesFilters['show'], string][] = [
   ['open', 'Open'],
@@ -34,6 +37,16 @@ const ON: [NotesFilters['on'], string][] = [
   ['detached', 'No longer in the book'],
 ];
 
+/** A note in the trash that can be deleted for good: any but a reply shown alone whose note has only not arrived (section E). */
+const canDeleteForGood = (n: Note): boolean => n.trashed && (!n.missingNote || n.noteDeleted === true);
+const REMOVED_EVERYWHERE = 'from this device, from your storage, and from your other devices when they next sync. This cannot be undone.';
+/** `Delete all <n> notes in the trash for good`: the button's words, and the question it asks. */
+const deleteAllLabel = (n: number): string =>
+  n === 1 ? 'Delete the 1 note in the trash for good' : `Delete all ${n.toLocaleString('en-US')} notes in the trash for good`;
+const deleteAllQuestion = (n: number): string =>
+  `${deleteAllLabel(n)}? ${n === 1 ? 'Its replies go too. It is removed' : 'Their replies go too. They are removed'} ${REMOVED_EVERYWHERE}`;
+const NOTES_DELETE_FAILED = 'Could not delete the notes. Try again.';
+
 /** How long the search waits after the last key before it goes into the address. */
 const SEARCH_WAIT = 300;
 
@@ -41,6 +54,10 @@ const SEARCH_WAIT = 300;
  * Procrastinote (notes): the book's fourth view (D13). Every note in the book, loose notes and note
  * pages, in book order (F13), filtered by the route's query (`notesFilters`) so the filters survive
  * a reload and Back. Every note action is the post-it's own, written through useNotes.
+ *
+ * Under `In the trash` (step 11, preflight section E) each note offers `Delete for good`, and a
+ * button above the list deletes every note in the trash for good. Both ask first and say that the
+ * notes go from every device; neither can be undone.
  */
 export default function ProcrastinoteView() {
   const route = useRoute();
@@ -116,6 +133,49 @@ export default function ProcrastinoteView() {
     setTimeout(() => addButton.current?.focus());
   };
 
+  // Where the book's storage keeps deleted files for a while (step 8's sentence), for the two questions.
+  const [provider, setProvider] = useState<ProviderId | null>(null);
+  useEffect(() => {
+    let live = true;
+    getStore()
+      .getBinding(projectId)
+      .then((b) => live && setProvider(b?.provider ?? null))
+      .catch((e: unknown) => console.error(e));
+    return () => {
+      live = false;
+    };
+  }, [projectId]);
+  const binSentence = provider ? OWN_BIN[provider] : undefined;
+
+  // Every note in the trash, whatever the other filters show of it: that is what the button deletes.
+  const inTrash = useMemo(() => notes.filter(canDeleteForGood).length, [notes]);
+  const [askingAll, setAskingAll] = useState(false);
+  const [deleteFailed, setDeleteFailed] = useState(false);
+  const pane = useRef<HTMLElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const deleteAllButton = useRef<HTMLButtonElement>(null);
+  const deleteAll = async () => {
+    setAskingAll(false);
+    try {
+      const removed = await useNotes.getState().deleteAllForGood();
+      setDeleteFailed(false);
+      announceNote(removed === 1 ? 'Deleted the note for good.' : `Deleted ${removed.toLocaleString('en-US')} notes for good.`);
+      // The button is gone with the notes: focus goes to the list's empty line, or to the heading.
+      let tries = 0;
+      const settle = () => {
+        const target = pane.current?.querySelector<HTMLElement>('[data-postit-empty]') ?? (tries++ < 10 ? null : headingRef.current);
+        if (target) target.focus();
+        else setTimeout(settle, 20);
+      };
+      setTimeout(settle);
+    } catch (e) {
+      console.error(e);
+      setDeleteFailed(true);
+      announceNote(NOTES_DELETE_FAILED);
+      setTimeout(() => deleteAllButton.current?.focus());
+    }
+  };
+
   const listed = groups.length > 0;
   // Nothing in the book to list (notes in the trash are listed only under In the trash).
   const empty = !listed && f.show !== 'trash' && notes.every((n) => n.trashed) && summary.pages === 0;
@@ -135,6 +195,7 @@ export default function ProcrastinoteView() {
         onGoTo={href ? () => (location.hash = href) : undefined}
         notePage={item.note.target?.kind === 'scene' && notePages.has(item.note.target.id)}
         onAttach={() => setAttaching(item.note)}
+        binSentence={binSentence}
       />
     );
   };
@@ -179,9 +240,9 @@ export default function ProcrastinoteView() {
   };
 
   return (
-    <main className="view-pane procrastinote">
+    <main ref={pane} className="view-pane procrastinote">
       <div className="procrastinote-head">
-        <h2>
+        <h2 ref={headingRef} tabIndex={-1}>
           <ModuleName module="notes" />
         </h2>
         <p className="dry-line">Feels like work. Isn’t writing.</p>
@@ -245,6 +306,19 @@ export default function ProcrastinoteView() {
         </p>
       )}
 
+      {f.show === 'trash' && inTrash > 0 && (
+        <p className="procrastinote-delete-all">
+          <button ref={deleteAllButton} type="button" className="btn-danger-quiet" onClick={() => setAskingAll(true)}>
+            {`${deleteAllLabel(inTrash)}…`}
+          </button>
+          {deleteFailed && (
+            <span className="error" role="alert">
+              {NOTES_DELETE_FAILED}
+            </span>
+          )}
+        </p>
+      )}
+
       {empty && !adding && (
         <div className="procrastinote-empty" data-postit-empty tabIndex={-1}>
           <p className="dry-line">Nothing to procrastinate on yet.</p>
@@ -277,6 +351,20 @@ export default function ProcrastinoteView() {
         </section>
       ))}
       {attaching && <AttachDialog note={attaching} onClose={() => setAttaching(null)} />}
+      {askingAll && inTrash > 0 && (
+        <ConfirmModal
+          // The count as the trash is now: a note that arrives while it asks goes too.
+          text={deleteAllQuestion(inTrash)}
+          more={binSentence ? [binSentence] : undefined}
+          confirmLabel="Delete for good"
+          danger
+          onConfirm={() => void deleteAll()}
+          onCancel={() => {
+            setAskingAll(false);
+            setTimeout(() => deleteAllButton.current?.focus());
+          }}
+        />
+      )}
     </main>
   );
 }

@@ -199,6 +199,109 @@ describe('what the page does', () => {
     expect(await screen.findByText('Why dark?')).toBeVisible();
   });
 
+  // Step 11, preflight section E.
+  describe('notes in the trash deleted for good', () => {
+    const ONE = 'Delete this note for good? Its replies go too. It is removed from this device, from your storage, and from your other devices when they next sync. This cannot be undone.';
+    const ALL = 'Delete all 2 notes in the trash for good? Their replies go too. They are removed from this device, from your storage, and from your other devices when they next sync. This cannot be undone.';
+
+    async function twoInTheTrash() {
+      await noteOn('a', onWords('lamp was dark'), 'Why dark?');
+      await put({ id: 'ra', kind: 'reply', note: 'a', text: 'Because of the storm.' });
+      await put({ id: 't1', kind: 'trash', note: 'a' });
+      await noteOn('b', null, 'Ring the harbour master');
+      await put({ id: 't2', kind: 'trash', note: 'b' });
+      await noteOn('c', null, 'Still open');
+    }
+
+    it('Delete for good is on a trashed note beside Restore, asks first, and removes the note and its replies', async () => {
+      const user = userEvent.setup();
+      await twoInTheTrash();
+      await openNotes({ show: 'trash' });
+      const postIt = await screen.findByRole('article', { name: /^Note on “lamp was dark”/ });
+      await user.click(postIt);
+      expect(within(postIt).getAllByRole('button').map((b) => b.textContent)).toEqual(['Restore', 'Delete for good']);
+      await user.click(within(postIt).getByRole('button', { name: /^Delete for good: / }));
+      const dialog = screen.getByRole('dialog', { name: ONE });
+      expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+      await user.click(within(dialog).getByRole('button', { name: 'Delete for good' }));
+      await waitFor(() => expect(screen.queryByText('Why dark?')).toBeNull());
+      expect(screen.getByRole('status', { name: 'Note changes' })).toHaveTextContent('Deleted the note for good.');
+      // Focus goes to the next post-it in the trash.
+      await waitFor(() => expect(screen.getByRole('article', { name: 'Loose note' })).toHaveFocus());
+      const left = await events();
+      expect(left.map((e) => e.id).filter((id) => ['a', 'ra', 't1'].includes(id))).toEqual([]);
+      expect(left.filter((e) => e.extra?.forGood === true)).toMatchObject([{ kind: 'trash', note: 'a' }]);
+      // Nothing else went: the other trashed note and the open one.
+      expect(left.map((e) => e.id).filter((id) => ['b', 't2', 'c'].includes(id)).sort()).toEqual(['b', 'c', 't2']);
+      // And it is in no other list either.
+      fireEvent.change(select('Show'), { target: { value: 'all' } });
+      await screen.findByText('Still open');
+      expect(screen.queryByText('Why dark?')).toBeNull();
+    });
+
+    it('Delete all … is offered above the list under In the trash only, counts the notes in the trash, and asks first', async () => {
+      const user = userEvent.setup();
+      await twoInTheTrash();
+      await openNotes();
+      await screen.findByText('Still open');
+      expect(screen.queryByRole('button', { name: /in the trash for good/ })).toBeNull();
+      fireEvent.change(select('Show'), { target: { value: 'trash' } });
+      const all = await screen.findByRole('button', { name: 'Delete all 2 notes in the trash for good…' });
+      // Above the list.
+      expect(all.compareDocumentPosition(screen.getAllByRole('article')[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      const count = (await events()).length;
+      await user.click(all);
+      const dialog = screen.getByRole('dialog', { name: ALL });
+      expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(all).toHaveFocus());
+      expect(await events()).toHaveLength(count);
+
+      await user.click(all);
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete for good' }));
+      await waitFor(() => expect(screen.queryAllByRole('article')).toHaveLength(0));
+      expect(screen.getByRole('status', { name: 'Note changes' })).toHaveTextContent('Deleted 2 notes for good.');
+      expect(screen.queryByRole('button', { name: /in the trash for good/ })).toBeNull();
+      await waitFor(() => expect(screen.getByText('No notes match.').closest('[data-postit-empty]')).toHaveFocus());
+      const left = await events();
+      expect(left.filter((e) => e.extra?.forGood !== true).map((e) => e.id)).toEqual(['c']);
+      expect(left.filter((e) => e.extra?.forGood === true).map((e) => e.note).sort()).toEqual(['a', 'b']);
+    });
+
+    it('one note in the trash: “Delete the 1 note in the trash for good…”; a book stored in Google Drive is told about its bin', async () => {
+      const user = userEvent.setup();
+      await noteOn('b', null, 'Ring the harbour master');
+      await put({ id: 't2', kind: 'trash', note: 'b' });
+      await store.setBinding(pid, 'gdrive', { id: 'folder-1', title: 'The Salt Road' });
+      await openNotes({ show: 'trash' });
+      await user.click(await screen.findByRole('button', { name: 'Delete the 1 note in the trash for good…' }));
+      const dialog = screen.getByRole('dialog', {
+        name: 'Delete the 1 note in the trash for good? Its replies go too. It is removed from this device, from your storage, and from your other devices when they next sync. This cannot be undone.',
+      });
+      expect(dialog).toHaveTextContent('Google Drive keeps deleted files in its own bin for a while.');
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      // The same sentence in a single note's confirmation.
+      const postIt = screen.getByRole('article', { name: 'Loose note' });
+      await user.click(postIt);
+      await user.click(within(postIt).getByRole('button', { name: /^Delete for good: / }));
+      expect(screen.getByRole('dialog')).toHaveTextContent('Google Drive keeps deleted files in its own bin for a while.');
+    });
+
+    it('a reply in the trash has no button of its own: it goes with its note', async () => {
+      const user = userEvent.setup();
+      await noteOn('c', null, 'Still open');
+      await put({ id: 'rc', kind: 'reply', note: 'c', text: 'A trashed reply' });
+      await put({ id: 't3', kind: 'trash', note: 'c', about: 'rc' });
+      await openNotes({ show: 'trash' });
+      expect(await screen.findByText('No notes match.')).toBeVisible();
+      expect(screen.queryByRole('button', { name: /for good/ })).toBeNull();
+      fireEvent.change(select('Show'), { target: { value: 'open' } });
+      const postIt = await screen.findByRole('article', { name: 'Loose note' });
+      await user.click(postIt);
+      expect(within(postIt).queryByRole('button', { name: /for good/ })).toBeNull();
+    });
+  });
+
   it('a note whose scene is gone is under No longer in the book; Make it a loose note writes one attach to null', async () => {
     const user = userEvent.setup();
     await noteOn('g', { kind: 'scene', id: 'nowhere' }, 'Orphaned', '3.2 Old scene');

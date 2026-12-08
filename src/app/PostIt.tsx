@@ -1,5 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import ConfirmDialog from './ConfirmDialog';
+import ConfirmModal from './ConfirmModal';
 import { NoteBox } from './NoteBox';
 import { NoteThread, OtherWordings, metaLine } from './NoteThread';
 import { announceNote, NOTE_SAVE_FAILED } from './NoteLive';
@@ -92,6 +94,13 @@ function aboutOf(note: Note, targetLine: string | undefined, name: string): stri
 type Box = { kind: 'reply' } | { kind: 'edit'; messageId: string };
 type Asking = { replyId?: string; button: HTMLButtonElement | null };
 
+/** What `Delete for good` asks before anything goes (step 11, preflight section E): every device, and no way back. */
+export const DELETE_NOTE_FOR_GOOD =
+  'Delete this note for good? Its replies go too. It is removed from this device, from your storage, and from your other devices when they next sync. This cannot be undone.';
+export const NOTE_DELETED_FOR_GOOD = 'Deleted the note for good.';
+/** What a deletion for good that failed says, on the post-it and in Note changes. */
+export const NOTE_DELETE_FAILED = 'Could not delete this note. Try again.';
+
 /**
  * One note as a post-it (D16, D17): closed, its text clamped to six lines with `Show all`; open, its
  * thread and its actions. The parent decides which one is open (`open`, `onOpen`); a closed post-it
@@ -100,6 +109,11 @@ type Asking = { replyId?: string; button: HTMLButtonElement | null };
  *
  * A list of post-its marks itself `data-postit-list`, and its empty line `data-postit-empty` with
  * `tabIndex={-1}`: after `Move to trash` focus goes to the next post-it there, or to that line.
+ *
+ * A note in the trash offers `Restore` and `Delete for good` (step 11, preflight section E), and
+ * nothing else: the one act here that cannot be undone. It asks first, in the app's modal, with
+ * Cancel as the default button, and is offered for no note that is not in the trash. A reply in
+ * the trash has no button of its own: it goes with its note.
  */
 export default function PostIt({
   note,
@@ -115,6 +129,7 @@ export default function PostIt({
   onAttach,
   anchor,
   notePage = false,
+  binSentence,
 }: {
   note: Note;
   context: 'margin' | 'list';
@@ -136,6 +151,8 @@ export default function PostIt({
   anchor?: 'exact' | 'changed' | 'unplaced';
   /** The note is on a note page rather than a scene. */
   notePage?: boolean;
+  /** Where the book's storage keeps deleted files for a while, said when `Delete for good` asks (step 8's sentence). */
+  binSentence?: string;
 }) {
   const id = useId();
   const article = useRef<HTMLElement>(null);
@@ -146,8 +163,10 @@ export default function PostIt({
   const [colours, setColours] = useState(false);
   const [pending, setPending] = useState<PostitColour>(note.colour);
   const [asking, setAsking] = useState<Asking | null>(null);
-  /** The last write failed: said on the post-it until one succeeds (final review I3). */
-  const [failed, setFailed] = useState(false);
+  /** `Delete for good` is asking: the button that asked, for focus when the answer is no. */
+  const [askingForGood, setAskingForGood] = useState<{ button: HTMLButtonElement | null } | null>(null);
+  /** The last write failed: what it says on the post-it until one succeeds (final review I3). */
+  const [failed, setFailed] = useState<string | null>(null);
   /** Where focus goes back to when a box or the colour group closes. */
   const opener = useRef<HTMLButtonElement | null>(null);
   const colourButton = useRef<HTMLButtonElement>(null);
@@ -190,16 +209,16 @@ export default function PostIt({
 
   const store = () => useNotes.getState();
   /** Writes, then says `said`; a failure is said on the post-it and in Note changes, and the control stays usable. */
-  const run = async (action: () => Promise<unknown>, said: string): Promise<boolean> => {
+  const run = async (action: () => Promise<unknown>, said: string, saidFailed = NOTE_SAVE_FAILED): Promise<boolean> => {
     try {
       if ((await action()) === false) return false;
-      setFailed(false);
+      setFailed(null);
       announceNote(said);
       return true;
     } catch (e) {
       console.error(e);
-      setFailed(true);
-      announceNote(NOTE_SAVE_FAILED);
+      setFailed(saidFailed);
+      announceNote(saidFailed);
       return false;
     }
   };
@@ -226,13 +245,22 @@ export default function PostIt({
    * goes to the same note drawn again elsewhere, the next post-it, the one before, the empty line,
    * or the screen's `data-postit-fallback` control (final review I4). Never to the page itself.
    */
-  const leaving = async (action: () => Promise<unknown>, said: string, focusPostIt = false): Promise<boolean> => {
+  const leaving = async (
+    action: () => Promise<unknown>,
+    said: string,
+    focusPostIt = false,
+    /** `anyList`: with no neighbour in its own list, the next post-it on the screen will do (Delete for good, section E). */
+    more: { saidFailed?: string; anyList?: boolean } = {},
+  ): Promise<boolean> => {
     const list = article.current?.closest('[data-postit-list]') ?? article.current?.parentElement ?? null;
-    const all = list ? [...list.querySelectorAll<HTMLElement>('article.postit')] : [];
-    const at = all.indexOf(article.current!);
-    const others = [all[at + 1], all[at - 1]].map((a) => a?.dataset.noteId).filter((x): x is string => !!x);
     const scope = article.current?.closest('main, aside') ?? document.body;
-    const ok = await run(action, said);
+    const neighbours = (within: Element | null) => {
+      const all = within ? [...within.querySelectorAll<HTMLElement>('article.postit')] : [];
+      const at = all.indexOf(article.current!);
+      return [all[at + 1], all[at - 1]].map((a) => a?.dataset.noteId).filter((x): x is string => !!x);
+    };
+    const others = [...neighbours(list), ...(more.anyList ? neighbours(scope) : [])];
+    const ok = await run(action, said, more.saidFailed);
     if (!ok) return false;
     // The list redraws after the store has the change, perhaps a moment later: look again for a while.
     let tries = 0;
@@ -270,6 +298,14 @@ export default function PostIt({
     }
     if (!(await leaving(() => store().setTrashed(note.id, true), 'Note moved to the trash.', true))) back(button);
   };
+
+  /** Confirmed: the note and its replies go for good. Focus goes to the next post-it, or the list's empty line. */
+  const deleteForGood = async (button: HTMLButtonElement | null) => {
+    setAskingForGood(null);
+    if (!(await leaving(() => store().deleteForGood(note.id), NOTE_DELETED_FOR_GOOD, true, { saidFailed: NOTE_DELETE_FAILED, anyList: true }))) back(button);
+  };
+  /** Only in the trash; and a reply shown alone only when its note was deleted for good (one that has not arrived may still come). */
+  const canDeleteForGood = note.trashed && (!orphan || note.noteDeleted === true);
 
   const replies = note.replies.filter((r) => !r.trashed).length;
   const trashText = asking?.replyId
@@ -368,7 +404,7 @@ export default function PostIt({
         </>
       )}
       <p className="postit-meta">{metaLine(note)}</p>
-      {failed && <p className="error postit-error">{NOTE_SAVE_FAILED}</p>}
+      {failed && <p className="error postit-error">{failed}</p>}
       {open && !editingNote && <OtherWordings message={note} about={about} enabled={actions} onChoose={(text) => choose(note, text)} />}
 
       {open && (
@@ -487,6 +523,11 @@ export default function PostIt({
               Restore
             </button>
           )}
+          {canDeleteForGood && (
+            <button type="button" className="btn-danger-quiet" aria-label={`Delete for good: ${about}`} onClick={(e) => setAskingForGood({ button: e.currentTarget })}>
+              Delete for good
+            </button>
+          )}
           {actions && onGoTo && (
             <button type="button" aria-label={`${context === 'margin' ? 'Go to text' : 'Go to'}: ${about}`} onClick={onGoTo}>
               {context === 'margin' ? 'Go to text' : 'Go to'}
@@ -521,6 +562,26 @@ export default function PostIt({
           />
         </div>
       )}
+      {askingForGood &&
+        canDeleteForGood &&
+        // Outside the post-it: a trashed one is drawn faded, and the dialog must not be.
+        createPortal(
+          <div onKeyDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()} onFocus={(e) => e.stopPropagation()}>
+            <ConfirmModal
+              text={DELETE_NOTE_FOR_GOOD}
+              more={binSentence ? [binSentence] : undefined}
+              confirmLabel="Delete for good"
+              danger
+              onConfirm={() => void deleteForGood(askingForGood.button)}
+              onCancel={() => {
+                const button = askingForGood.button;
+                setAskingForGood(null);
+                back(button);
+              }}
+            />
+          </div>,
+          document.body,
+        )}
     </article>
   );
 
