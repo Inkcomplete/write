@@ -214,7 +214,7 @@ If your browser blocks the window, the screen says "Your browser blocked the Goo
 
 ![OneDrive in a browser: the folder Inkcomplete app, holding two folders named after books and a file settings.json, with "Shared" in the Sharing column of each](screenshots/onedrive-folder.png)
 
-OneDrive may show the app's folder and the files in it as **Shared**, as in the picture, although nobody else has access to them. To check who has access, use **Manage access** on the folder in OneDrive.
+OneDrive may show the app's folder and the files in it as **Shared**, as in the picture. To check who has access, use **Manage access** on the folder in OneDrive.
 
 If you did not choose Accept, the screen says "OneDrive access was not allowed. Try again and choose Accept." A work or school account may need an administrator to approve Inkcomplete first; Microsoft then shows its own page saying so.
 
