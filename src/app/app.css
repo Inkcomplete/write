@@ -1810,10 +1810,10 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
 .print-intro, .print-footer { margin: 0; color: var(--fg-soft); }
 .print-small { display: none; margin: 0; padding: 8px 12px; border-radius: var(--radius); background: var(--accent-soft); color: var(--fg); }
 .print-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
-.print-options { flex: 1 1 240px; max-width: 320px; display: flex; flex-direction: column; gap: 12px; padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-sizing: border-box; }
+.print-options { flex: 1 1 280px; max-width: 340px; display: flex; flex-direction: column; gap: 12px; padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-sizing: border-box; }
 .print-options select { width: 100%; box-sizing: border-box; min-height: 36px; }
-.print-options .field-check label { font-weight: 400; align-items: flex-start; }
-.print-options .field-check input { margin-top: 2px; flex: none; }
+.print-options .field-check label { font-weight: 400; line-height: 1.3; }
+.print-options .field-check input { flex: none; min-height: 0; }
 .print-options > button { min-height: 40px; }
 .print-options p { margin: 0; }
 .print-options .field-help:empty { display: none; }
