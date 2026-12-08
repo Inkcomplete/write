@@ -506,6 +506,7 @@ describe('syncEngine', () => {
     const text = serializeSceneFile({ ...metas[0]!, updated: '2026-12-05T10:00:00.000Z' }, 'Same words.');
     await A.store.writeRawFile(id, path, text);
     await B.store.writeRawFile(id, path, text);
+    takeUnkept(); // both devices are written by hand here, as the editor never does: it keeps the old text first
     await sync(A);
     const writesBefore = B.provider.writes;
     expect(await sync(B)).toMatchObject({ conflicts: 0, outcome: 'ok' });
@@ -818,6 +819,10 @@ describe('syncEngine', () => {
     await sync(A);
     expect(sorted(await A.store.listFiles(id))).toEqual(before);
     expect(remoteFiles().get(scenePath(sceneId))!.text).toBe(text);
+    // The trash copy too (step 8, D6): with no project.json listed the folder was emptied, not the
+    // trash file removed on another device, so it is pushed again and stays here.
+    expect(remoteFiles().get(`trash/${sceneId}.md`)!.text).toBe(text);
+    expect((await A.store.removedFromTrash(id))).toEqual([]);
   });
 
   /** A edits scene 1 and syncs; B, behind, trashes it: it comes back with A's text, and an older trash copy stays everywhere. */
@@ -842,10 +847,17 @@ describe('syncEngine', () => {
     expect(await body(B, id, X.id)).toBe('T2 newer words.');
     expect(remoteFiles().get(`trash/${X.id}.md`)!.text).toContain('Opening words of scene 1.');
     remoteFiles().delete(scenePath(X.id));
-    await sync(A);
-    await sync(B);
+    // Since step 8 a trash copy that arrived after this device last wrote the scene counts as "trashed
+    // elsewhere" (the copy and the removal can come in different passes), so A, which pulled the trash
+    // copy after writing T2, takes the removal for a trashing: it keeps its text in the trash and as a
+    // version. B, which made that trash copy itself, pushes the scene again, and A gets it back.
+    for (let i = 0; i < 2; i++) {
+      await sync(A);
+      await sync(B);
+    }
     for (const d of [A, B]) expect(await body(d, id, X.id)).toBe('T2 newer words.');
     expect(remoteFiles().get(scenePath(X.id))!.text).toContain('T2 newer words.');
+    expect((await A.store.listFiles(id)).filter((f) => f.path.startsWith('trash/') && f.text.includes('T2 newer words.'))).toHaveLength(1);
   });
 
   it('a trashed scene is not removed remotely while this device\'s trash copy conflicts with the remote one', async () => {

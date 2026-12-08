@@ -376,6 +376,13 @@ class Pass {
   private adoptedByOthers = new Set<string>();
   /** Trash copies pulled from remote in this pass. */
   private trashPulled = new Set<string>();
+  /** When each local trash copy was last written or pulled on this device (FileRow.at), where known. */
+  private trashAt = new Map<string, number>();
+  /**
+   * Whether the listing shows this book's own, readable project.json: what tells a folder where a
+   * trash file was removed from one that was emptied or is not (yet) this book's (D6, F5).
+   */
+  private manifestListed = false;
   /** The picture files in the listing, for the picture phase; null until the folder was listed. */
   pictureListing: RemoteFile[] | null = null;
 
@@ -402,6 +409,8 @@ class Pass {
     // Refuse a remote manifest this device cannot read before pulling any file of the book.
     // An empty one is a cut-off write: the local manifest is pushed over it like any empty file.
     const localManifest = snap.files.find((f) => f.path === MANIFEST);
+    // The project.json this device last pushed or pulled is this book's.
+    this.manifestListed = this.listedManifestRev !== null && this.listedManifestRev === localManifest?.remoteRev;
     if (this.listedManifestRev !== null && this.listedManifestRev !== localManifest?.remoteRev) {
       const got = await this.read(MANIFEST);
       const problem = got && !isBlank(got.text) && manifestProblem(got.text, this.projectId);
@@ -412,13 +421,17 @@ class Pass {
         this.pushOnly = true;
       } else {
         this.prefetched = got;
+        this.manifestListed = got !== null && !isBlank(got.text);
       }
     }
 
     const files = new Map(snap.files.map((f) => [f.path, f]));
     for (const [path, f] of files) {
       this.localPaths.add(path);
-      if (isTextTrash(path)) this.trashText.set(path, f.text);
+      if (isTextTrash(path)) {
+        this.trashText.set(path, f.text);
+        if (f.at !== undefined) this.trashAt.set(path, f.at);
+      }
     }
     const tombstones = new Map(snap.tombstones.map((t) => [t.path, t.remoteRev]));
     const paths = [...new Set([...files.keys(), ...this.remote.keys(), ...tombstones.keys()])].filter((p) => p !== MANIFEST && !isPicturePath(p)).sort();
@@ -541,26 +554,52 @@ class Pass {
   }
 
   /**
-   * A local file the remote folder does not have. It is deleted here only when it is a
-   * scene or story bible entry another device trashed: the listing has its trash copy, that copy
-   * is here and in step, and it is either new from remote in this pass or holds exactly this text
-   * (an older trash copy says nothing about a newer text). Anything else (removed by hand,
-   * a partial or emptied folder) is pushed again.
+   * A local file the remote folder does not have. It is deleted here in two cases only.
+   * A scene or story bible entry another device trashed: the listing has its trash copy, that copy
+   * is here and in step, and it is new from remote in this pass, or holds exactly this text, or
+   * arrived on this device after this device last wrote or pulled this file (the trash copy and the
+   * removal can come in different passes; an older trash copy says nothing about a newer text).
+   * A text file in the trash that another device restored or deleted for good: see removedFromTrash.
+   * Anything else (removed by hand, a partial or emptied folder) is pushed again.
    */
   private async handleRemotelyAbsent(path: string, local: SyncFile): Promise<void> {
+    if (isTextTrash(path)) return this.removedFromTrash(path, local);
     const trash = trashCopyOf(path);
+    const arrivedAfter = trash !== null && this.trashAt.has(trash) && this.trashAt.get(trash)! > (local.at ?? 0);
     const trashedElsewhere =
       !local.dirty &&
       local.remoteRev !== null &&
       trash !== null &&
       this.listed.has(trash) &&
       this.inStep.has(trash) &&
-      (this.trashPulled.has(trash) || this.trashText.get(trash) === local.text);
+      (this.trashPulled.has(trash) || this.trashText.get(trash) === local.text || arrivedAfter);
     if (!trashedElsewhere) return this.push(path, local, null);
     if (this.pushOnly) return;
     // The trash copy that arrived may hold other (older) text: keep this one in the trash too.
     if (this.trashText.get(trash) !== local.text) await this.store.keepTrashCopy(this.projectId, local.text, 'this device', parsePath(path)!.ext);
     if (await this.store.applyRemoteDelete(this.projectId, path, local.localRev)) this.result.pulled++;
+  }
+
+  /**
+   * D6 (preflight F5): a text file in this device's trash that the storage does not have. Another
+   * device restored it or deleted it for good when all of this holds: the copy here is clean and
+   * was synced (a copy changed here, or never pushed, is this device's own and is pushed); the pass
+   * may pull; the listing shows this book's project.json (an emptied or new folder gets everything
+   * pushed, as ever); and a direct read confirms the file is gone (a listing can be late). Then the
+   * text is kept as a version and the copy removed here. Without the version there is no removal:
+   * the copy stays, is not pushed back either, and the next pass tries again (T2 review I2).
+   * Never for manuscript/, bible/ or notes/ (and pictures are the picture phase's).
+   */
+  private async removedFromTrash(path: string, local: SyncFile): Promise<void> {
+    if (local.dirty || local.remoteRev === null || this.pushOnly || !this.manifestListed) return this.push(path, local, null);
+    const got = await this.read(path);
+    // The listing was late: the file is there, and is handled as any file that is.
+    if (got) return this.handle(path, local, undefined, this.remote.get(path));
+    if (!(await this.store.applyTrashRemoved(this.projectId, path, local.localRev))) return;
+    this.result.pulled++;
+    this.localPaths.delete(path);
+    this.trashText.delete(path);
+    this.trashAt.delete(path);
   }
 
   /** A file deleted here that the remote still had at `tomb` when it was deleted. */
