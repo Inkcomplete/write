@@ -327,6 +327,23 @@ describe('Drive duplicates with other text', () => {
     expect(useStorageNotices.getState().duplicates['ref-3']).toBeDefined();
   });
 
+  it('a share record’s other copy is never put in the trash or made a note: it holds a link, not the writer’s words (step 11, F4)', async () => {
+    const m = await store.createProject('Dup', 'novel');
+    await store.setBinding(m.id, 'gdrive', { id: 'ref-5', title: 'Dup' });
+    const before = await store.filePaths(m.id);
+    const handled = await handler()({
+      project: { id: 'ref-5', title: 'Dup' },
+      path: 'shares/k3j4h5g6f7d8.md',
+      keptId: 'a',
+      ignoredIds: ['b'],
+      differingTexts: ['---\nid: k3j4h5g6f7d8\nlink: https://docs.google.com/document/d/fake-doc-1/edit\n---\nShared copy.\n'],
+    });
+    expect(handled).toBe(true);
+    expect(await store.filePaths(m.id)).toEqual(before);
+    expect(JSON.stringify(await store.history.db.texts.toArray())).not.toContain('fake-doc');
+    expect(useStorageNotices.getState().duplicates['ref-5']).toBeDefined();
+  });
+
   it('answers false while no book on this device is linked to that folder, so it is offered again', async () => {
     const handled = await handler()({
       project: { id: 'ref-unbound', title: 'X' },

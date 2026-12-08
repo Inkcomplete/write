@@ -2,7 +2,7 @@
 import { create } from 'zustand';
 import { getStore } from '../app/store';
 import { InvalidProjectError, UnsupportedVersionError } from '../project/manifest';
-import { bookExt, inNoteFolder } from '../project/paths';
+import { bookExt, inNoteFolder, inShareFolder } from '../project/paths';
 import type { ProviderId } from '../store/projectStore';
 import { DriveError, GDriveProvider, type DuplicateReport } from './gdriveProvider';
 import { GoogleAuth, GoogleAuthRequiredError } from './googleAuth';
@@ -134,13 +134,14 @@ export function dismissDuplicate(refId: string): void {
 /**
  * Drive holds two copies of a path and the one not used has other words: keep those words in the
  * trash of the book linked to that folder (a scene file only; project.json holds no writing; a file
- * in notes/ as a loose note, never in the trash), then
+ * in notes/ as a loose note, never in the trash; a share record is not writing either), then
  * tell the writer. Answers false while no book on this device is linked to the folder yet (it is
  * being opened), so the provider offers the copies again on its next look.
  */
 async function keepDuplicate(report: DuplicateReport): Promise<boolean> {
   const ext = bookExt(report.path);
-  if (report.differingTexts.length > 0 && ext) {
+  // A share record (step 11, F4) is not the writer's words and holds a link: its other copy is kept nowhere.
+  if (report.differingTexts.length > 0 && ext && !inShareFolder(report.path)) {
     const store = getStore();
     let projectId: string | null = null;
     for (const p of await store.listProjects()) {
