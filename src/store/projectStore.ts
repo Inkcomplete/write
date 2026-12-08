@@ -24,6 +24,8 @@ import {
   picturesOf,
 } from '../project/manifest';
 import { bookLanguage, cleanDetail, detailsRecord, type DetailKey } from '../project/details';
+import { GOAL_KEYS, goalsRecord, isGoalValue, type GoalsChange } from '../goals/goals';
+import { isDay, localDay, type Day } from '../goals/days';
 import type { BeatTemplate } from '../project/beats';
 import { findNode, insertNode, removeNode, sceneIds, updateFolder } from '../project/binder';
 import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
@@ -697,6 +699,39 @@ export class ProjectStore {
       if (next !== '') return { ...m, details: { ...old, [key]: next } };
       if (Object.keys(others).length) return { ...m, details: others };
       const { details: _details, ...rest } = m;
+      return rest;
+    });
+  }
+
+  /**
+   * Changes the book's goals (step 10, preflight F13): an ordinary edit of project.json, for a novel
+   * and a screenplay alike. A key `change` leaves out is not touched, so a goal set on another
+   * device and pulled meanwhile stays; null removes a key, and removing the last one removes
+   * `goals` (a book that never set a goal is never written). `dailySince` becomes `today` whenever
+   * the daily goal changes and goes when it goes; given alone, with a daily goal standing, it is the
+   * day the word debt was cleared. Other keys of `goals` are kept. A value this version would not
+   * read back (isGoalValue) throws RangeError and writes nothing. Resolves whether it wrote.
+   */
+  async setGoals(projectId: string, change: GoalsChange, today: Day = localDay(new Date())): Promise<boolean> {
+    if (!isDay(today)) throw new RangeError(`Not a day: ${JSON.stringify(today)}`);
+    for (const key of GOAL_KEYS) {
+      const value = change[key];
+      if (value !== undefined && value !== null && !isGoalValue(key, value)) throw new RangeError(`Not a ${key} a book can keep: ${JSON.stringify(value)}`);
+    }
+    return this.updateManifest(projectId, (m) => {
+      const old = goalsRecord(m) ?? {};
+      const next: Record<string, unknown> = { ...old };
+      for (const key of ['target', 'deadline', 'daily'] as const) {
+        const value = change[key];
+        if (value === null) delete next[key];
+        else if (value !== undefined) next[key] = value;
+      }
+      if (!Object.hasOwn(next, 'daily')) delete next.dailySince;
+      else if (next.daily !== old.daily) next.dailySince = today;
+      else if (change.dailySince !== undefined) next.dailySince = change.dailySince;
+      if (JSON.stringify(next) === JSON.stringify(old)) return m;
+      if (Object.keys(next).length) return { ...m, goals: next };
+      const { goals: _goals, ...rest } = m;
       return rest;
     });
   }

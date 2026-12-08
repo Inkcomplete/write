@@ -73,6 +73,12 @@ export interface Manifest {
    * it with `detailsOf` (src/project/details.ts): a hand-edited file may hold something else here.
    */
   details?: unknown;
+  /**
+   * The book's goals (step 10, preflight F13): target, deadline, daily goal and the day the daily
+   * goal counts from, each written only when set; absent in a book that never set one. Read it with
+   * `goalsOf` (src/goals/goals.ts): a hand-edited file may hold something else here.
+   */
+  goals?: unknown;
 }
 
 /** A picture of the book, as its list in project.json has it. `width`, `height` and `bytes` are as they were when added. */

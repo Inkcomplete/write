@@ -2,6 +2,8 @@ import type { BinderNode, Label, Manifest, PlotLine } from '../project/types';
 import { findNode, insertNode, removeNode, sceneIds } from '../project/binder';
 import { beatsOf, splitCellKey, STARTER_LABELS } from '../project/manifest';
 import { DETAIL_KEYS, detailsRecord, type DetailKey } from '../project/details';
+import { goalsRecord } from '../goals/goals';
+import { isDay } from '../goals/days';
 
 type Folder = Extract<BinderNode, { type: 'folder' }>;
 /** Per side, whether its folders' marks are unknown to it (see mergeManifest). */
@@ -43,6 +45,9 @@ const DETAIL_NAMES: Record<DetailKey, string> = {
   publisher: 'publisher',
   isbn: 'ISBN',
 };
+
+/** A goal as its clash sentence names it (step 10, preflight section F). `dailySince` has none: it follows the daily goal. */
+const GOAL_NAMES = { target: 'target', deadline: 'deadline', daily: 'daily goal' } as const;
 
 /**
  * Three-way merge of a book's manifest (project.json). Pure: inputs are never mutated.
@@ -98,6 +103,7 @@ export function mergeManifest(
   const cover = merge3(hasBase, jsonOf(base, 'cover'), jsonOf(local, 'cover'), jsonOf(remote, 'cover'));
   if (cover.clash) clashes.push(COVER_CLASH);
   const details = mergeDetails(base, local, remote, clashes);
+  const goals = mergeGoals(base, local, remote, clashes);
 
   const known: Record<string, unknown> = {
     formatVersion: local.formatVersion,
@@ -121,6 +127,8 @@ export function mergeManifest(
   if (coverJson !== undefined) known.cover = JSON.parse(coverJson);
   // Absent in a book that never filled a detail in, and when the last one was removed.
   if (details !== undefined) known.details = details;
+  // Absent in a book that never set a goal, and when the last one was removed.
+  if (goals !== undefined) known.goals = goals;
 
   const merged = assemble(base, local, remote, known);
   if (base) noteNotesOfTrashedScenes(base, local, remote, merged, inTrash, clashes);
@@ -176,11 +184,11 @@ function assemble(base: Manifest | null, local: Manifest, remote: Manifest, know
 }
 
 const KNOWN_KEYS = new Set([
-  'formatVersion', 'id', 'title', 'kind', 'binder', 'plotLines', 'cells', 'beatTemplate', 'beats', 'labels', 'author', 'pictures', 'cover', 'details',
+  'formatVersion', 'id', 'title', 'kind', 'binder', 'plotLines', 'cells', 'beatTemplate', 'beats', 'labels', 'author', 'pictures', 'cover', 'details', 'goals',
 ]);
 
 /** A key's value as JSON text (so the three-way rule can compare it), or undefined when absent. */
-function jsonOf(m: Manifest | null, key: 'cover' | 'pictures' | 'details'): string | undefined {
+function jsonOf(m: Manifest | null, key: 'cover' | 'pictures' | 'details' | 'goals'): string | undefined {
   return m !== null && Object.hasOwn(m, key) ? JSON.stringify(m[key]) : undefined;
 }
 
@@ -215,6 +223,60 @@ function mergeDetails(base: Manifest | null, local: Manifest, remote: Manifest, 
     }
     if (res.value !== undefined) out[key] = res.value === json(l, key) ? l![key] : r![key];
   }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * A book's goals merge per key (step 10, preflight F13), in a novel and a screenplay alike. A goal
+ * set, changed or removed on one side lands. One changed on both keeps this device's, even when
+ * this device removed it, so that the one sentence said for it is true. `dailySince` is never
+ * spoken of: it follows the side whose daily goal was taken; when both sides hold the same daily
+ * goal it merges three-way, and two different days (the debt cleared on both) give the later one,
+ * on either device. A key inside `goals` that this version does not know merges as one value with
+ * no sentence. Keys keep this device's order, then the other device's new ones. Undefined when no
+ * key is left: `goals` is then not written. A value that is not an object cannot be read per key:
+ * there `goals` merges whole, as it did before this step and as an older build still does.
+ */
+function mergeGoals(base: Manifest | null, local: Manifest, remote: Manifest, clashes: string[]): unknown {
+  const hasBase = base !== null;
+  const [b, l, r] = [base ? goalsRecord(base) : undefined, goalsRecord(local), goalsRecord(remote)];
+  const readable = (m: Manifest, g: Record<string, unknown> | undefined) => g !== undefined || !Object.hasOwn(m, 'goals');
+  if (!readable(local, l) || !readable(remote, r)) {
+    const whole = merge3(hasBase, jsonOf(base, 'goals'), jsonOf(local, 'goals'), jsonOf(remote, 'goals'));
+    if (whole.value === undefined) return undefined;
+    return whole.value === jsonOf(local, 'goals') ? local.goals : remote.goals;
+  }
+  const json = (g: Record<string, unknown> | undefined, key: string) => (g && Object.hasOwn(g, key) ? JSON.stringify(g[key]) : undefined);
+  const clashed = new Set<string>();
+  /** The key as merged: its JSON text, or undefined when it is gone. */
+  const mergeKey = (key: string): string | undefined => {
+    const res = merge3(hasBase, json(b, key), json(l, key), json(r, key));
+    if (!res.clash) return res.value;
+    if (Object.hasOwn(GOAL_NAMES, key)) {
+      clashed.add(key);
+      return json(l, key);
+    }
+    return res.value;
+  };
+  const since = (daily: string | undefined): string | undefined => {
+    const [jl, jr] = [json(l, 'dailySince'), json(r, 'dailySince')];
+    if (json(l, 'daily') !== json(r, 'daily')) return daily === json(l, 'daily') ? jl : jr;
+    const res = merge3(hasBase, json(b, 'dailySince'), jl, jr);
+    if (!res.clash) return res.value;
+    const [dl, dr] = [l?.dailySince, r?.dailySince];
+    const days = typeof dl === 'string' && isDay(dl) && typeof dr === 'string' && isDay(dr);
+    return days ? (dl >= dr ? jl : jr) : res.value;
+  };
+  const keys = new Set([...Object.keys(l ?? {}), ...Object.keys(r ?? {})]);
+  const daily = keys.has('daily') ? mergeKey('daily') : undefined;
+  const out: Record<string, unknown> = {};
+  for (const key of keys) {
+    const value = key === 'daily' ? daily : key === 'dailySince' ? since(daily) : mergeKey(key);
+    if (value !== undefined) out[key] = JSON.parse(value);
+  }
+  // One sentence a goal, always in the same order.
+  for (const [key, name] of Object.entries(GOAL_NAMES))
+    if (clashed.has(key)) clashes.push(`The book’s ${name} was changed on both devices. It keeps this device’s ${name}.`);
   return Object.keys(out).length ? out : undefined;
 }
 
