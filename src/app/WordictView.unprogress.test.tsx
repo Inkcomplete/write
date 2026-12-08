@@ -2,7 +2,7 @@
 // `Un-progress` (the six numbers) and `The promise` (the standing promise, the excuses, the days that
 // got away, the log's removal and clearing).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addScene, freshStore, openApp } from './testing';
 import { flushPendingSave } from './autosave';
@@ -16,6 +16,7 @@ import { usePrefs } from '../goals/prefs';
 import { makePromise } from '../goals/promise';
 import { serializeStats, type StatsFile } from '../goals/stats';
 import { promiseSettled, usePromise } from '../goals/usePromise';
+import { useProgress } from '../goals/useProgress';
 import { standingKey, type PromiseRow } from '../goals/wordictDb';
 import type { ProjectStore } from '../store/projectStore';
 
@@ -58,6 +59,9 @@ const section = (name: string) => within(page().getByRole('region', { name }));
 async function openPage() {
   openApp(progressHref(pid));
   await screen.findByRole('heading', { level: 1, name: 'Wordict progress' });
+  // The records are read once the book is held: wait for that read to land.
+  await waitFor(() => expect(useProgress.getState().projectId).toBe(pid));
+  await act(() => useProgress.getState().refresh(pid));
 }
 
 /** The six items as the page shows them: [name, figure, line]. */

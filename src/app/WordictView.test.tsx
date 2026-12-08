@@ -68,6 +68,9 @@ const page = () => within(screen.getByRole('region', { name: 'Wordict progress' 
 async function openPage() {
   openApp(progressHref(pid));
   await screen.findByRole('heading', { level: 1, name: 'Wordict progress' });
+  // The records are read once the book is held: wait for that read to land.
+  await waitFor(() => expect(useProgress.getState().projectId).toBe(pid));
+  await act(() => useProgress.getState().refresh(pid));
 }
 
 describe('Wordict in the left column', () => {
