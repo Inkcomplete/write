@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './app/App';
 import { applyTheme, followOtherTabs } from './app/theme';
+import { watchForUpdates } from './app/appUpdate';
 
 // index.html set the theme before the first paint; other tabs' choices are followed from here.
 applyTheme();
@@ -13,6 +14,15 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 );
 
+// The plugin registers the service worker and reloads the page when a new version takes over;
+// watchForUpdates makes a long-open tab look for one when the writer comes back to it.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  void import('virtual:pwa-register').then(({ registerSW }) => registerSW({ immediate: true }));
+  void import('virtual:pwa-register').then(({ registerSW }) =>
+    registerSW({
+      immediate: true,
+      onRegisteredSW: (_url, registration) => {
+        if (registration) watchForUpdates(registration);
+      },
+    }),
+  );
 }
