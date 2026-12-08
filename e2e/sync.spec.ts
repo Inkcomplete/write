@@ -737,7 +737,9 @@ test('the sign-in box on the storage screen is one short line until Read more, l
       await expect(full).toBeVisible();
       await expect(a.page.getByRole('region', { name: 'Google Drive' }).getByRole('button', { name: 'Read more' })).toHaveAttribute('aria-expanded', 'false');
       expect(await a.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `no sideways scroll at ${width} px, ${scheme}`).toBe(true);
-      await less.click();
+      // By the keyboard: a click would leave the mouse where the Google Drive card can slide under
+      // it once the box closes, and pointing at that card loads Google's sign-in script.
+      await a.page.keyboard.press('Enter');
       await expect(full).toBeHidden();
     }
   }
