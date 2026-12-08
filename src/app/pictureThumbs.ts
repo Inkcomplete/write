@@ -5,7 +5,7 @@
 // bytes reach the page (preflight F23).
 import { getStore } from './store';
 import { coverOf, picturesOf } from '../project/manifest';
-import { picturePath } from '../project/paths';
+import { pictureExtOf, picturePath } from '../project/paths';
 import type { Picture } from '../project/types';
 import { NotFoundError } from '../store/projectStore';
 
@@ -70,6 +70,33 @@ export function thumbnail(projectId: string, id: string, digest: string): Promis
     // A picture not here now may be later: only a small copy that was made is kept.
     void url.then((u) => {
       if (u === null && made.get(digest) === url) made.delete(digest);
+    });
+  }
+  return url;
+}
+
+/**
+ * A small copy of the picture file at `path` (a picture in the trash, whose path names its bytes for
+ * good: an id is never given other bytes), or null when its bytes are not here. Made once per path,
+ * and kept in memory, as `thumbnail` does (M7).
+ */
+export function thumbnailAt(projectId: string, path: string): Promise<string | null> {
+  const key = `${projectId}/${path}`;
+  let url = made.get(key);
+  if (!url) {
+    url = (async () => {
+      try {
+        const bytes = await getStore().pictureBytesAt(projectId, path);
+        if (!bytes) return null;
+        return URL.createObjectURL(await shrink(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: pictureExtOf(path) === 'png' ? 'image/png' : 'image/jpeg' })));
+      } catch (e) {
+        console.error(e);
+        return null;
+      }
+    })();
+    made.set(key, url);
+    void url.then((u) => {
+      if (u === null && made.get(key) === url) made.delete(key);
     });
   }
   return url;

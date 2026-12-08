@@ -146,6 +146,53 @@ describe('the Trash screen', () => {
     await waitFor(() => expect(trashLink()).toHaveTextContent(/^Trash$/));
   });
 
+  it('Empty the trash asks with the count as it is now, when a file arrives while it asks (M2)', async () => {
+    await store.trash(pid, low);
+    const user = userEvent.setup();
+    await openTrash();
+    await user.click(await page().findByRole('button', { name: 'Empty the trash' }));
+    const ask = within(await screen.findByRole('dialog'));
+    expect(ask.getByText('Delete the 1 item in the trash for good? This cannot be undone.')).toBeVisible();
+    await act(async () => {
+      await store.trash(pid, high);
+    });
+    expect(await ask.findByText('Delete all 2 items in the trash for good? This cannot be undone.')).toBeVisible();
+  });
+
+  it('View says so when the text cannot be read, or has gone; and when an earlier version cannot be read (M3)', async () => {
+    await store.writeScene(pid, (await store.readScene(pid, low)).meta, 'The river dropped fast.');
+    await store.trash(pid, low);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const user = userEvent.setup();
+    await openTrash();
+    const read = vi.spyOn(store, 'readTrashText').mockRejectedValueOnce(new Error('out of reach')).mockResolvedValueOnce(null);
+    await user.click(await page().findByRole('button', { name: 'View Low water' }));
+    let dialog = within(await screen.findByRole('dialog', { name: 'Low water' }));
+    expect(await dialog.findByText('Could not read this text. Try again.')).toBeVisible();
+    await user.click(dialog.getByRole('button', { name: 'Close' }));
+    await user.click(page().getByRole('button', { name: 'View Low water' }));
+    dialog = within(await screen.findByRole('dialog', { name: 'Low water' }));
+    expect(await dialog.findByText('This is no longer in the trash.')).toBeVisible();
+    read.mockRestore();
+    vi.spyOn(store.history, 'readVersion').mockRejectedValueOnce(new Error('out of reach'));
+    await user.click(dialog.getByRole('button', { name: 'View' }));
+    expect(await dialog.findByText('Could not read this version. Try again.')).toBeVisible();
+    // The text is a named region, reachable from the keyboard (M11).
+    expect(dialog.getByRole('region', { name: 'Low water' })).toHaveAttribute('tabindex', '0');
+  });
+
+  it('the tables keep their roles on a small screen (M11)', async () => {
+    await store.trash(pid, low);
+    await openTrash();
+    const table = await page().findByRole('table');
+    expect(table).toHaveAttribute('role', 'table');
+    expect(table.querySelectorAll('[role="row"]')).toHaveLength(2);
+    expect(table.querySelectorAll('[role="columnheader"]')).toHaveLength(5);
+    expect(table.querySelectorAll('[role="rowheader"]')).toHaveLength(1);
+    expect(table.querySelectorAll('[role="cell"]')).toHaveLength(4);
+    expect(table.querySelectorAll('[role="rowgroup"]')).toHaveLength(2);
+  });
+
   it('says the storage keeps its own bin for a book kept in Google Drive', async () => {
     await store.trash(pid, low);
     vi.spyOn(store, 'getBinding').mockResolvedValue({ provider: 'gdrive', ref: {} });
@@ -186,6 +233,19 @@ describe('the Trash screen', () => {
     expect(await page().findByText('Restored “The ferry” to the end of the book.')).toBeVisible();
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Removed from the trash on another device' })).toBeNull());
     expect(await binder().findByRole('link', { name: 'The ferry' })).toBeVisible();
+  });
+
+  it('a failed Restore as new says so and gives focus back to its row (M11)', async () => {
+    const meta = (await store.readScene(pid, low)).meta;
+    await store.history.keep(pid, 'trash/gone00000001.md', serializeSceneFile({ ...meta, id: 'gone00000001', title: 'The ferry' }, 'The ferry sank.'), 'remote-delete', 'The ferry');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(store, 'restoreRemoved').mockRejectedValue(new Error('disk full'));
+    const user = userEvent.setup();
+    await openTrash();
+    const section = within(await screen.findByRole('region', { name: 'Removed from the trash on another device' }));
+    await user.click(section.getByRole('button', { name: 'Restore The ferry as new' }));
+    expect(await page().findByRole('alert')).toHaveTextContent('Something went wrong. What is still listed here is still in the trash.');
+    await waitFor(() => expect(section.getByRole('button', { name: 'View The ferry' })).toHaveFocus());
   });
 
   it('deletes removed text for good after asking', async () => {

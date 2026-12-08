@@ -11,6 +11,7 @@ import { getStore } from './store';
 import { useLive } from './useLive';
 import { useProject } from './useProject';
 import { picturesEdited } from './PicturesPanel';
+import { thumbnailAt } from './pictureThumbs';
 import { bookHref, notesHref, picturesHref, trashHref, useRoute } from './router';
 import { formatSize, plural } from './format';
 import { formatWhen, itemsLine } from './historyWords';
@@ -89,15 +90,28 @@ function usePictureUrl(projectId: string, path: string | null): string | null {
   return url;
 }
 
+/** A row's small copy (made once and kept, as the Pictures page's are), never the full picture (M7). */
 function Thumb({ projectId, path }: { projectId: string; path: string }) {
-  const url = usePictureUrl(projectId, path);
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void thumbnailAt(projectId, path).then((u) => live && setUrl(u));
+    return () => {
+      live = false;
+    };
+  }, [projectId, path]);
   return <span className="trash-thumb">{url && <img src={url} alt="" />}</span>;
 }
+
+const READ_FAILED = 'Could not read this text. Try again.';
+const NOT_IN_TRASH = 'This is no longer in the trash.';
+const VERSION_FAILED = 'Could not read this version. Try again.';
+const VERSION_GONE = 'This version is no longer on this device.';
 
 type Dialog =
   | { kind: 'view'; item: TrashItem }
   | { kind: 'delete'; item: TrashItem }
-  | { kind: 'empty'; count: number }
+  | { kind: 'empty' }
   | { kind: 'view-removed'; item: RemovedItem }
   | { kind: 'delete-removed'; item: RemovedItem };
 
@@ -225,7 +239,9 @@ export default function TrashScreen({ projectId }: { projectId: string }) {
       await changed(false);
     } catch (e) {
       console.error(e);
+      focusNext.current = null;
       setProblem(WENT_WRONG);
+      backToRow(item.itemId);
     }
   };
 
@@ -274,39 +290,39 @@ export default function TrashScreen({ projectId }: { projectId: string }) {
         <>
           <div className="trash-summary">
             <p>{itemsLine(list.length, bytes)}</p>
-            <button type="button" className="btn-danger-quiet" disabled={busy !== null} onClick={() => setDialog({ kind: 'empty', count: list.length })}>
+            <button type="button" className="btn-danger-quiet" disabled={busy !== null} onClick={() => setDialog({ kind: 'empty' })}>
               Empty the trash
             </button>
             {provider && OWN_BIN[provider] && <p className="muted help">{OWN_BIN[provider]}</p>}
           </div>
-          <table className="trash-table" data-trash-table="trash" aria-labelledby={titleId}>
-            <thead>
-              <tr>
-                <th scope="col">Name</th>
-                <th scope="col">Kind</th>
-                <th scope="col">Moved to trash</th>
-                <th scope="col">Size</th>
-                <th scope="col">
+          <table className="trash-table" role="table" data-trash-table="trash" aria-labelledby={titleId}>
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">Name</th>
+                <th scope="col" role="columnheader">Kind</th>
+                <th scope="col" role="columnheader">Moved to trash</th>
+                <th scope="col" role="columnheader">Size</th>
+                <th scope="col" role="columnheader">
                   <span className="sr-only">Actions</span>
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               {list.map((item, index) => {
                 const name = nameOf(item);
                 return (
-                  <tr key={item.path} data-trash-row={item.path}>
-                    <th scope="row">
+                  <tr key={item.path} role="row" data-trash-row={item.path}>
+                    <th scope="row" role="rowheader">
                       <span className="trash-name">
                         {item.kind === 'picture' && <Thumb projectId={projectId} path={item.path} />}
                         <span>{name}</span>
                         {item.kind === 'copy' && <span className="muted trash-help">{EXTRA_COPY_HELP}</span>}
                       </span>
                     </th>
-                    <td data-label="Kind">{KIND_LABEL[item.kind]}</td>
-                    <td data-label="Moved to trash">{item.trashedAt ? <time dateTime={item.trashedAt}>{formatWhen(item.trashedAt)}</time> : '—'}</td>
-                    <td data-label="Size">{formatSize(item.bytes)}</td>
-                    <td className="trash-actions">
+                    <td role="cell" data-label="Kind">{KIND_LABEL[item.kind]}</td>
+                    <td role="cell" data-label="Moved to trash">{item.trashedAt ? <time dateTime={item.trashedAt}>{formatWhen(item.trashedAt)}</time> : '—'}</td>
+                    <td role="cell" data-label="Size">{formatSize(item.bytes)}</td>
+                    <td role="cell" className="trash-actions">
                       <button type="button" aria-label={`View ${name}`} disabled={busy === item.path || busy === 'all'} onClick={() => setDialog({ kind: 'view', item })}>
                         View
                       </button>
@@ -331,28 +347,28 @@ export default function TrashScreen({ projectId }: { projectId: string }) {
         <section className="trash-removed" aria-labelledby={removedId}>
           <h2 id={removedId}>Removed from the trash on another device</h2>
           <p className="muted">Another device restored these or deleted them for good. This device kept their text.</p>
-          <table className="trash-table" data-trash-table="removed" aria-labelledby={removedId}>
-            <thead>
-              <tr>
-                <th scope="col">Name</th>
-                <th scope="col">Kind</th>
-                <th scope="col">Removed</th>
-                <th scope="col">
+          <table className="trash-table" role="table" data-trash-table="removed" aria-labelledby={removedId}>
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">Name</th>
+                <th scope="col" role="columnheader">Kind</th>
+                <th scope="col" role="columnheader">Removed</th>
+                <th scope="col" role="columnheader">
                   <span className="sr-only">Actions</span>
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               {others.map((item, index) => {
                 const name = nameOf(item);
                 return (
-                  <tr key={item.itemId} data-trash-row={item.itemId}>
-                    <th scope="row">{name}</th>
-                    <td data-label="Kind">{KIND_LABEL[item.kind]}</td>
-                    <td data-label="Removed">
+                  <tr key={item.itemId} role="row" data-trash-row={item.itemId}>
+                    <th scope="row" role="rowheader">{name}</th>
+                    <td role="cell" data-label="Kind">{KIND_LABEL[item.kind]}</td>
+                    <td role="cell" data-label="Removed">
                       <time dateTime={item.removedAt}>{formatWhen(item.removedAt)}</time>
                     </td>
-                    <td className="trash-actions">
+                    <td role="cell" className="trash-actions">
                       <button type="button" aria-label={`View ${name}`} disabled={busy === item.itemId} onClick={() => setDialog({ kind: 'view-removed', item })}>
                         View
                       </button>
@@ -411,9 +427,10 @@ export default function TrashScreen({ projectId }: { projectId: string }) {
       {dialog?.kind === 'empty' && (
         <ConfirmModal
           text={
-            dialog.count === 1
+            // The count as the list is now: a file that arrives while it asks goes too (M2).
+            list.length === 1
               ? 'Delete the 1 item in the trash for good? This cannot be undone.'
-              : `Delete all ${dialog.count.toLocaleString('en-US')} items in the trash for good? This cannot be undone.`
+              : `Delete all ${list.length.toLocaleString('en-US')} items in the trash for good? This cannot be undone.`
           }
           confirmLabel="Delete for good"
           danger
@@ -464,6 +481,8 @@ function TrashView({
   const picture = item?.kind === 'picture' ? item.path : null;
   const url = usePictureUrl(projectId, picture);
   const [text, setText] = useState<{ body: string; script: boolean } | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [versionProblem, setVersionProblem] = useState<string | null>(null);
   const versions = useLive(() => (picture ? Promise.resolve([] as Version[]) : store.history.listVersions(projectId, itemId)), [projectId, itemId, picture]);
   const [open, setOpen] = useState<{ version: Version; body: string } | null>(null);
   useEffect(() => {
@@ -472,17 +491,30 @@ function TrashView({
     const read = item ? store.readTrashText(projectId, item.path).then((t) => t && { text: t, path: item.path }) : store.history.readVersion(removed!.versionId).then((v) => v && { text: v.text, path: v.version.path });
     void read
       .then((got) => {
-        if (live && got) setText({ body: bodyOfText(got.text), script: isScriptPath(got.path) });
+        if (!live) return;
+        if (got) setText({ body: bodyOfText(got.text), script: isScriptPath(got.path) });
+        else setProblem(item ? NOT_IN_TRASH : VERSION_GONE);
       })
-      .catch((e: unknown) => console.error(e));
+      .catch((e: unknown) => {
+        console.error(e);
+        if (live) setProblem(READ_FAILED);
+      });
     return () => {
       live = false;
     };
   }, [projectId, item, removed, picture, store]);
   const view = async (v: Version) => {
+    setVersionProblem(null);
     if (open?.version.id === v.id) return setOpen(null);
-    const got = await store.history.readVersion(v.id);
-    setOpen(got ? { version: v, body: bodyOfText(got.text) } : null);
+    try {
+      const got = await store.history.readVersion(v.id);
+      setOpen(got ? { version: v, body: bodyOfText(got.text) } : null);
+      if (!got) setVersionProblem(VERSION_GONE);
+    } catch (e) {
+      console.error(e);
+      setOpen(null);
+      setVersionProblem(VERSION_FAILED);
+    }
   };
   const earlier = (versions ?? []).filter((v) => v.id !== removed?.versionId);
   return (
@@ -493,7 +525,12 @@ function TrashView({
           Close
         </button>
       </div>
-      <div className="version-body" tabIndex={0} aria-labelledby={titleId}>
+      <div className="version-body" role="region" tabIndex={0} aria-labelledby={titleId}>
+        {problem && (
+          <p role="alert" className="error">
+            {problem}
+          </p>
+        )}
         {picture ? (
           <figure className="trash-picture">
             {url && <img src={url} alt={item?.title || 'Picture'} />}
@@ -506,6 +543,11 @@ function TrashView({
           <section className="trash-versions" aria-label="Earlier versions">
             <h3>Earlier versions</h3>
             <VersionList versions={earlier} viewing={open?.version.id ?? null} onView={(v) => void view(v)} />
+            {versionProblem && (
+              <p role="alert" className="error">
+                {versionProblem}
+              </p>
+            )}
             {open && (
               <div className="trash-version-text">
                 <h4>{formatWhen(open.version.at)}</h4>
