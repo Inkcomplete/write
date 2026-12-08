@@ -328,7 +328,7 @@ describe('the result lines', () => {
     listed: 2,
     notesAffected: 0,
   } as const;
-  const none = { batchId: null, scenes: 0, matches: 0, skippedChanged: 0, skippedConflict: 0, unchanged: 0, stopped: false, stoppedAt: null, written: [] };
+  const none = { batchId: null, scenes: 0, matches: 0, skippedChanged: 0, skippedConflict: 0, unchanged: 0, stopped: false, stopReason: null, stoppedAt: null, written: [] };
   it('a text replaced by itself says nothing was changed; a conflict is named', () => {
     expect(replaceLines({ status: 'done', result: { ...none, unchanged: 1 }, typed: [] }, [{ itemId: 'a', localRev: 1, which: 'all' }], found as never)).toEqual({
       lines: ['Nothing was changed, because the replacement is the same as the text found.'],
@@ -343,5 +343,16 @@ describe('the result lines', () => {
       '3 scenes were left as they are, because their earlier text is no longer in History.',
     ]);
     expect(undoLines({ status: 'another-tab' })).toEqual(['This book is open in another tab. Close it there to replace text here.']);
+  });
+
+  it('a stop says why: no room to keep the old text, or something else went wrong; one scene is singular (M4)', () => {
+    const one = [{ itemId: 'a', localRev: 1, which: 'all' as const }];
+    expect(replaceLines({ status: 'done', result: { ...none, stopped: true, stopReason: 'not-kept', stoppedAt: 'a' }, typed: [] }, one, found as never).lines).toEqual([
+      'Replaced in 0 of 1 scene. It stopped at “A”, because this device has no room to keep the old text first. Nothing after it was changed.',
+    ]);
+    const two = [...one, { itemId: 'b', localRev: 1, which: 'all' as const }];
+    expect(
+      replaceLines({ status: 'done', result: { ...none, scenes: 1, matches: 2, written: ['a'], batchId: 'x', stopped: true, stopReason: 'failed', stoppedAt: 'b' }, typed: [] }, two, found as never),
+    ).toEqual({ lines: ['Replaced in 1 of 2 scenes. Then something went wrong, so nothing after that was changed.'], undoable: true });
   });
 });

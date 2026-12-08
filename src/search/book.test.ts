@@ -159,7 +159,7 @@ describe('replaceInBook (F43, F44, F45)', () => {
     const before = { s1: await b.text(b.s1.id), s2: await b.text(b.s2.id), notes: await b.text(b.notes.id) };
     const found = await findInBook(b.store, b.id, q('mara'), SCENES);
     const done = await replaceInBook(b.store, b.id, q('mara'), 'Nell', replaceAllOf(found));
-    expect(done).toMatchObject({ scenes: 2, matches: 3, skippedChanged: 0, skippedConflict: 0, unchanged: 0, stopped: false, stoppedAt: null });
+    expect(done).toMatchObject({ scenes: 2, matches: 3, skippedChanged: 0, skippedConflict: 0, unchanged: 0, stopped: false, stopReason: null, stoppedAt: null });
     expect(done.written).toEqual([b.s1.id, b.s3.id]);
     expect(await b.body(b.s1.id)).toBe(`Nell ran to the *sea*.\n\n${PIC}\n\nThe sea took Nell's hat.`);
     expect(await b.body(b.s3.id)).toBe('And Nell slept.');
@@ -249,12 +249,29 @@ describe('replaceInBook (F43, F44, F45)', () => {
     let calls = 0;
     vi.spyOn(b.store.history, 'keep').mockImplementation(async (...args) => (++calls === 3 ? null : keep(...args)));
     const done = await replaceInBook(b.store, b.id, q('mara'), 'Nell', replaceAllOf(found));
-    expect(done).toMatchObject({ stopped: true, scenes: 2 });
+    expect(done).toMatchObject({ stopped: true, stopReason: 'not-kept', scenes: 2 });
     expect(done.written).toEqual([b.s1.id, b.notes.id]);
     expect(done.stoppedAt).toBe(b.s3.id);
     expect(await b.body(b.s3.id)).toBe('And Mara slept.');
     const batch = (await b.store.history.db.batches.get(done.batchId!))!;
     expect(batch.items.map((i) => i.itemId)).toEqual([b.s1.id, b.notes.id]);
+  });
+
+  it('a batch that cannot be stored after a scene was written: the scene is named as written, the batch is stored again with it, and the reason is a failure (T5 M2, M4)', async () => {
+    const b = await book();
+    const found = await findInBook(b.store, b.id, q('mara'), ALL);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const batches = b.store.history.db.batches;
+    const put = batches.put.bind(batches);
+    let calls = 0;
+    // Put 1 opens the batch, put 2 follows the first scene, put 3 the second: that one fails, once.
+    vi.spyOn(batches, 'put').mockImplementation(((...args: Parameters<typeof put>) => (++calls === 3 ? Promise.reject(new Error('refused')) : put(...args))) as typeof put);
+    const done = await replaceInBook(b.store, b.id, q('mara'), 'Nell', replaceAllOf(found));
+    expect(done).toMatchObject({ stopped: true, stopReason: 'failed', scenes: 2 });
+    expect(done.written).toEqual([b.s1.id, b.notes.id]);
+    expect(done.stoppedAt).toBe(b.s3.id);
+    expect(await b.body(b.s3.id)).toBe('And Mara slept.');
+    expect((await batches.get(done.batchId!))!.items.map((i) => i.itemId)).toEqual([b.s1.id, b.notes.id]);
   });
 
   it('a replacement holding a line break, or an empty find, is refused before anything is written', async () => {

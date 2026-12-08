@@ -78,8 +78,12 @@ export function replaceLines(outcome: ReplaceOutcome, selection: readonly Replac
   const lines: string[] = [];
   if (result.stopped) {
     const at = found.scenes.find((s) => s.itemId === result.stoppedAt);
+    const of = `Replaced in ${scenes.toLocaleString('en-US')} of ${plural(selection.length, 'scene')}.`;
+    // The ruled sentence only when history could not keep the old text; any other failure says so plainly (M4).
     lines.push(
-      `Replaced in ${scenes} of ${selection.length} scenes. It stopped at “${at ? nameOf(at) : ''}”, because this device has no room to keep the old text first. Nothing after it was changed.`,
+      result.stopReason === 'not-kept'
+        ? `${of} It stopped at “${at ? nameOf(at) : ''}”, because this device has no room to keep the old text first. Nothing after it was changed.`
+        : `${of} Then something went wrong, so nothing after that was changed.`,
     );
   } else if (result.scenes === 0 && result.unchanged > 0 && result.skippedChanged === 0 && result.skippedConflict === 0) lines.push(UNCHANGED);
   else lines.push(`Replaced ${plural(matches, 'match', 'matches')} in ${plural(scenes, 'scene')}.`);

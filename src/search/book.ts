@@ -102,7 +102,9 @@ export interface ReplaceResult {
   unchanged: number;
   /** A failure stopped the run part-way: the scenes already written stay, in the batch. */
   stopped: boolean;
-  /** The item it stopped at (nothing written there, nor after it); null when it did not stop. */
+  /** Why it stopped: history could not keep a text first (`not-kept`), or something else went wrong (`failed`); null when it did not stop (M4). */
+  stopReason: 'not-kept' | 'failed' | null;
+  /** The item it stopped at (nothing written there, nor after it); null when it did not stop, or stopped after the last. */
   stoppedAt: string | null;
   /** The ids written, in order. */
   written: string[];
@@ -239,12 +241,12 @@ async function batchesOf(store: ProjectStore, projectId: string): Promise<BatchR
 export async function replaceInBook(store: ProjectStore, projectId: string, query: Query, replacement: string, selection: readonly ReplaceChoice[]): Promise<ReplaceResult> {
   await refuseScreenplay(store, projectId);
   if (/[\r\n]/.test(replacement)) throw new Error('A replacement is one line');
-  const result: ReplaceResult = { batchId: null, scenes: 0, matches: 0, skippedChanged: 0, skippedConflict: 0, unchanged: 0, stopped: false, stoppedAt: null, written: [] };
+  const result: ReplaceResult = { batchId: null, scenes: 0, matches: 0, skippedChanged: 0, skippedConflict: 0, unchanged: 0, stopped: false, stopReason: null, stoppedAt: null, written: [] };
   if (!isSearchable(query)) return result;
   const batches = store.history.db.batches;
   let batch: BatchRow | null = null;
   try {
-    for (const choice of selection) {
+    for (const [i, choice] of selection.entries()) {
       result.stoppedAt = choice.itemId; // cleared below unless the run stops here
       const file = await store.readItem(projectId, choice.itemId);
       if (!file || file.localRev !== choice.localRev) {
@@ -272,22 +274,28 @@ export async function replaceInBook(store: ProjectStore, projectId: string, quer
         result.scenes++;
         result.matches += replaced.replaced;
         result.written.push(choice.itemId);
+        // Written: should the batch not store now, the run stops at the next one, not this one (T5 review M2).
+        result.stoppedAt = selection[i + 1]?.itemId ?? null;
         await batches.put(batch);
       } else if (done.status === 'conflict') result.skippedConflict++;
       else if (done.status === 'not-kept') {
         result.stopped = true;
+        result.stopReason = 'not-kept';
         break;
       } else result.skippedChanged++;
     }
   } catch (e) {
     console.error(e);
     result.stopped = true;
+    result.stopReason = 'failed';
   }
   if (!result.stopped) result.stoppedAt = null;
   if (batch) {
     try {
       if (batch.items.length === 0) await batches.delete(batch.id);
       else {
+        // Every scene written is in the stored batch: a put that failed after a write is tried once more.
+        if (((await batches.get(batch.id))?.items.length ?? -1) < batch.items.length) await batches.put(batch);
         result.batchId = batch.id;
         const older = (await batchesOf(store, projectId)).slice(REPLACES_KEPT).map((b) => b.id);
         if (older.length) await batches.bulkDelete(older);
