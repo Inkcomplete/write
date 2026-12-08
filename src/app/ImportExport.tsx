@@ -219,7 +219,7 @@ export function OpenBook({ onAdded }: { onAdded: () => Promise<void> }) {
 }
 
 /** A character as the unprintable-characters message lists it: itself, or its code when it would show as blank. */
-function shownChar(char: string): string {
+export function shownChar(char: string): string {
   return /[\p{C}\p{Z}\p{M}]/u.test(char) ? `U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}` : char;
 }
 

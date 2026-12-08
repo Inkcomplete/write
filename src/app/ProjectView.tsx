@@ -6,6 +6,7 @@ import PicturesPanel from './PicturesPanel';
 import TrashScreen, { TrashLink } from './TrashScreen';
 import FindReplace, { FindLink } from './FindReplace';
 import BookDetails, { DetailsLink } from './BookDetails';
+import PrintView from './PrintView';
 import HistoryPanel, { type HistoryItem } from './HistoryPanel';
 import HistoryNotice from './HistoryNotice';
 import CardDialog from './CardDialog';
@@ -651,6 +652,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
             <TrashScreen projectId={projectId} />
           ) : screen === 'details' && !screenplay ? (
             <BookDetails projectId={projectId} />
+          ) : screen === 'print' && !screenplay ? (
+            <PrintView projectId={projectId} />
           ) : screen === 'find' ? (
             <FindReplace projectId={projectId} from={route.name === 'find' ? route.scene : null} />
           ) : draft && isScript ? (

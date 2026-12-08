@@ -1800,3 +1800,36 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
 .export-checklist li.missing::before { content: '–'; color: var(--muted); }
 .export-checklist a { font-size: var(--text-sm); min-height: 32px; display: inline-flex; align-items: center; }
 .export-checklist .field-help { margin: 0; }
+
+/* The print view (step 9, T5): options beside the preview; the preview is the frame (the book's own
+   black-on-white sheet on a grey ground, never themed), scaled to fit a narrow pane. */
+.print-page { max-width: 1100px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.print-page h1 { font-size: var(--text-h1); margin: 0; }
+.print-page h1:focus { outline: none; }
+.print-page h1:focus-visible { outline: 2px solid var(--accent); }
+.print-intro, .print-footer { margin: 0; color: var(--fg-soft); }
+.print-small { display: none; margin: 0; padding: 8px 12px; border-radius: var(--radius); background: var(--accent-soft); color: var(--fg); }
+.print-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
+.print-options { flex: 1 1 240px; max-width: 320px; display: flex; flex-direction: column; gap: 12px; padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-sizing: border-box; }
+.print-options select { width: 100%; box-sizing: border-box; min-height: 36px; }
+.print-options .field-check label { font-weight: 400; align-items: flex-start; }
+.print-options .field-check input { margin-top: 2px; flex: none; }
+.print-options > button { min-height: 40px; }
+.print-options p { margin: 0; }
+.print-options .field-help:empty { display: none; }
+.print-steps { display: flex; flex-direction: column; gap: 4px; font-size: var(--text-sm); color: var(--fg-soft); }
+.print-notes { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 var(--radius) var(--radius) 0; font-size: var(--text-sm); }
+.print-notes h2 { margin: 0; font-size: var(--text-sm); font-weight: 600; }
+.print-note { font-size: var(--text-sm); color: var(--fg); padding: 8px 10px; border-left: 3px solid var(--border); background: var(--hover); border-radius: 0 var(--radius) var(--radius) 0; overflow-wrap: anywhere; }
+.print-preview { flex: 999 1 360px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.print-sheet { position: relative; height: max(420px, calc(100vh - 240px)); overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: #6b6b6b; }
+.print-sheet iframe { position: absolute; top: 0; left: 0; border: 0; display: block; background: #6b6b6b; }
+.print-preview .field-help { margin: 0; }
+.print-back { align-self: flex-start; min-height: 36px; display: inline-flex; align-items: center; }
+@media (max-width: 760px) {
+  .print-small { display: block; }
+  .print-options { max-width: none; flex-basis: 100%; }
+  .print-preview { flex-basis: 100%; }
+  .print-sheet { height: 70vh; }
+}
+@media (forced-colors: active) { .print-notes, .print-note { border-left-color: CanvasText; } }
