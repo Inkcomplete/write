@@ -3,6 +3,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ProjectStore } from './projectStore';
 import { parseStats, serializeStats, statsPath } from '../goals/stats';
+import { deviceId } from '../goals/device';
+import { exportZip } from '../io/zip';
+import { unzipSync } from 'fflate';
 
 const A = 'k3j4h5g6f7d8';
 const B = 'zz9yy8xx7ww6';
@@ -136,5 +139,41 @@ describe('deleteProject and the Wordict database', () => {
     expect(await store.listProjects()).toEqual([]);
     expect(error).toHaveBeenCalled();
     vi.restoreAllMocks();
+  });
+});
+
+describe('the Wordict database stays on the device (constraint 6)', () => {
+  it('nothing of it is in the book’s files, a sync snapshot or a zip', async () => {
+    const { store, id } = await fresh();
+    const device = await deviceId(store);
+    await store.wordict.local.put({ key: `standing:${id}`, value: { minutes: 25, words: null, since: '2026-12-01', markedTo: '2026-12-07' } });
+    await store.wordict.promises.put({
+      id: 'promise1abcd',
+      projectId: id,
+      day: '2026-12-08',
+      madeAt: '2026-12-08T10:00:00.000Z',
+      minutes: 25,
+      words: null,
+      typedMs: 0,
+      wordsDone: 0,
+      owedMs: 0,
+      overtimeMs: 0,
+      state: 'broken',
+      endedAt: null,
+      excuse: 'The cat sat on the keyboard',
+      standing: false,
+    });
+    await store.wordict.time.put({ projectId: id, day: '2026-12-08', book: 4242, notes: 0, sideworld: 0, planning: 0, game: 0 });
+    await store.addCounted(id, device, [{ day: '2026-12-08', added: 3, removed: 0 }]);
+    const entries = unzipSync(await exportZip(store, id));
+    const zip = Object.entries(entries).map(([name, bytes]) => `${name}\n${new TextDecoder().decode(bytes)}`).join('\n');
+    expect(zip).toContain(statsPath(device)); // the record travels; the database does not
+    const snapshot = JSON.stringify(await store.syncSnapshot(id));
+    for (const secret of ['The cat sat on the keyboard', 'promise1abcd', 'standing:', '4242', 'markedTo']) {
+      expect(zip).not.toContain(secret);
+      expect(snapshot).not.toContain(secret);
+    }
+    // The device id is only the record's name, as designed (F3).
+    expect((await store.filePaths(id)).filter((p) => p.startsWith('stats/'))).toEqual([statsPath(device)]);
   });
 });
