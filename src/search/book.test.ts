@@ -332,6 +332,23 @@ describe('undoReplace (F43, G14)', () => {
     expect(await b.body(b.s1.id)).toContain('Mara ran');
   });
 
+  it('an undo that cannot keep the current text first stops there: what it put back stays, the rest can still be undone (T5 M4)', async () => {
+    const b = await book();
+    const done = await replaceInBook(b.store, b.id, q('mara'), 'Nell', replaceAllOf(await findInBook(b.store, b.id, q('mara'), SCENES)));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const keep = b.store.history.keep.bind(b.store.history);
+    let calls = 0;
+    const spy = vi.spyOn(b.store.history, 'keep').mockImplementation(async (...args) => (args[3] === 'restore' && ++calls === 2 ? null : keep(...args)));
+    const undone = await undoReplace(b.store, done.batchId!);
+    expect(undone).toMatchObject({ restored: 1, stopped: true, restoredIds: [b.s1.id] });
+    expect(await b.body(b.s1.id)).toContain('Mara ran');
+    expect(await b.body(b.s3.id)).toBe('And Nell slept.');
+    expect((await listReplaces(b.store, b.id))[0]).toMatchObject({ scenes: 2, undoable: 1 });
+    spy.mockRestore();
+    expect(await undoReplace(b.store, done.batchId!)).toMatchObject({ restored: 1, stopped: false, restoredIds: [b.s3.id] });
+    expect(await b.body(b.s3.id)).toBe('And Mara slept.');
+  });
+
   it('an undo of a batch that is gone (older than the last five, or history cleared) does nothing', async () => {
     const b = await book();
     const done = await replaceInBook(b.store, b.id, q('mara'), 'Nell', replaceAllOf(await findInBook(b.store, b.id, q('mara'), SCENES)));
