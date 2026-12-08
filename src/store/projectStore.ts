@@ -1405,8 +1405,8 @@ export class ProjectStore {
    * goes here, and from the storage by a tombstone when it was ever pushed; then the item's earlier
    * versions on this device go too, unless a file of the book still carries its id (the scene is
    * live again, or its other trash copy remains): those versions are that file's.
-   * A picture in the trash goes with its bytes (pictures have no history); a copy that was ever
-   * pushed leaves a tombstone marked `forGood`, which is what removes it from the storage (F4).
+   * A picture in the trash goes with its bytes (pictures have no history); the copy
+   * leaves a tombstone marked `forGood`, which is what removes it from the storage (F4).
    * Throws NotInTrashError, changing nothing, for any path that is not a file in trash/.
    * A file that is not there (any more) is not an error. Rejects when the earlier versions could
    * not be deleted (the trash file is gone by then).
@@ -1467,8 +1467,9 @@ export class ProjectStore {
 
   /**
    * Deletes pictures of trash/ for good, rows and bytes, in one transaction of the picture
-   * database: `paths`, or all of them. A copy that was ever pushed leaves a tombstone marked
-   * `forGood`: the sync pass removes the remote file on its strength alone (F4). A removal from
+   * database: `paths`, or all of them. Each copy leaves a tombstone marked
+   * `forGood`: the sync pass removes the remote file on its strength alone (F4); also for a copy
+   * never known to be pushed, whose push may have landed with its answer lost. A removal from
    * images/ that was waiting for a trash copy with these bytes is marked too once no such copy is
    * left here: it would wait for ever otherwise, and the bytes were deleted for good. Resolves the
    * paths that went. Never a path outside trash/.
@@ -1513,7 +1514,7 @@ export class ProjectStore {
    * had, so that every picture line that names it shows it again; nothing rewrites a line. In this
    * order: its bytes into images/<id>.<ext>, to be pushed; then its list entry, with the
    * description this device remembers from the trashing, else an empty one; then the trash copy is
-   * deleted here, leaving a tombstone marked `forGood` when it was ever pushed. It is not made the
+   * deleted here, leaving a tombstone marked `forGood` (pushed or not, as above). It is not made the
    * cover again. It never writes over a live picture:
    * - the book holds the same bytes under its id: only the trash copy goes (`already-there`);
    * - the book holds other bytes under its id: it comes back as a new picture with a new id
