@@ -197,6 +197,8 @@ If your browser blocks the window, the screen says "Your browser blocked the Goo
 
 If you did not choose Accept, the screen says "OneDrive access was not allowed. Try again and choose Accept." A work or school account may need an administrator to approve Inkcomplete first; Microsoft then shows its own page saying so.
 
+If OneDrive or Microsoft refuses, the screen also offers **Sign in to OneDrive again**, which lets you choose the account again and tries once more. Section 30 says more.
+
 ### A folder on this computer
 
 This works in Chrome and Edge on a computer. Safari, Firefox and browsers on phones and tablets cannot save to a folder.
@@ -668,6 +670,7 @@ In a novel, a note page has **Aa**, **Insert picture** and the **History** tab, 
 | "OneDrive refused the request (accessDenied). Your copy on this device is safe. A work or school account may not allow apps to keep files in OneDrive; …" (the word in brackets is Microsoft's own name for the refusal) | Signing in again with the same account does not help. A work or school account may need your administrator to allow the app; or use a personal Microsoft account, or another storage. With a personal account, open onedrive.com once and check that your files load, then choose OneDrive again. |
 | "Google Drive refused the request (…). Your copy on this device is safe. A Google Workspace account may not allow apps to keep files in Drive; …" | Ask your Workspace administrator, or use a personal Google account or another storage. |
 | "OneDrive refused the request (…). Your copy on this device is safe. If it keeps happening, …" or the same for Google Drive | Do what the sentence says. If it keeps happening, open an issue (below) with the word in brackets. |
+| "OneDrive refused the request (…)" or "Microsoft sign-in did not finish. Try again." when you choose **Use OneDrive** or **Look in OneDrive**, with "Sign in to OneDrive again, or reload the page and try once more. If it works in a private window but not here, this tab is running an older copy of Inkcomplete: reload it." under it | Choose **Sign in to OneDrive again**. Inkcomplete forgets this tab's Microsoft sign-in, Microsoft asks which account to use, and Inkcomplete tries again. If you close the window instead, nothing changes: the book stays on **This device only**. If it still fails, reload the page (section 16) and try once more. |
 | "Your browser cannot save to a folder. Use Chrome or Edge on a computer, or keep using zip export." | Use Google Drive or OneDrive instead, or use Chrome or Edge on a computer. |
 | "That folder holds a different book." | Pick another folder, or rename the book's folder there first. |
 | "Google Drive holds two copies of …" | See section 13. |

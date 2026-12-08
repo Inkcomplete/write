@@ -10,6 +10,7 @@ import { bookHref, conflictsHref, navigate } from './router';
 import { askToKeepStorage, getStore } from './store';
 import { parseManifest, InvalidProjectError, UnsupportedVersionError } from '../project/manifest';
 import {
+  ONEDRIVE_SIGN_IN_AGAIN_TEXT,
   OWNERSHIP_STATEMENT,
   REMOTE_CORRUPT_TEXT,
   REMOTE_FORMAT_TEXT,
@@ -25,7 +26,9 @@ import {
   preloadSignIn,
   dismissDuplicate,
   explainError,
+  forgetOneDriveSignIn,
   getProvider,
+  offersSignInAgain,
   rememberFolder,
   unavailableReason,
   useStorageNotices,
@@ -102,6 +105,8 @@ interface Failure {
   text: string;
   /** The folder was refused: offer another one. */
   folderRefused: boolean;
+  /** Microsoft refused: offer to sign in to OneDrive again. */
+  signInAgain?: boolean;
 }
 
 function failureOf(error: unknown, provider: ProviderId, prefix = ''): Failure {
@@ -110,6 +115,7 @@ function failureOf(error: unknown, provider: ProviderId, prefix = ''): Failure {
     provider,
     text: `${prefix}${explainError(error, provider)}`,
     folderRefused: provider === 'local' && error instanceof AuthRequiredError,
+    signInAgain: offersSignInAgain(error, provider),
   };
 }
 
@@ -200,7 +206,16 @@ function S3CardLines({ keys }: { keys: StorageKeysView }) {
 /** What the S3 card's button does first: unlock, or connect, or nothing (already unlocked). */
 const s3Want = (keys: StorageKeysView) => (keys.state === 'none' ? 'form' : keys.state === 'locked' ? 'unlock' : undefined);
 
-function FailureNote({ failure, onChooseAnother }: { failure: Failure; onChooseAnother(): void }) {
+function FailureNote({
+  failure,
+  onChooseAnother,
+  onSignInAgain,
+}: {
+  failure: Failure;
+  onChooseAnother(): void;
+  /** Runs inside the click: the sign-in window needs it. */
+  onSignInAgain(): void;
+}) {
   return (
     <div className="storage-failure">
       <p role="alert">{failure.text}</p>
@@ -209,8 +224,30 @@ function FailureNote({ failure, onChooseAnother }: { failure: Failure; onChooseA
           Choose another folder
         </button>
       )}
+      {failure.signInAgain && (
+        <>
+          <p className="storage-note">{ONEDRIVE_SIGN_IN_AGAIN_TEXT}</p>
+          <button
+            type="button"
+            onClick={onSignInAgain}
+            onPointerEnter={() => preloadSignIn('onedrive')}
+            onFocus={() => preloadSignIn('onedrive')}
+          >
+            Sign in to OneDrive again
+          </button>
+        </>
+      )}
     </div>
   );
+}
+
+/**
+ * "Sign in to OneDrive again": forgets this tab's Microsoft sign-in, then runs `retry` (which
+ * connects, inside the click, so the sign-in window opens with the account chooser).
+ */
+function signInToOneDriveAgain(retry: () => void): void {
+  forgetOneDriveSignIn();
+  retry();
 }
 
 /** The book's storage screen, `#/p/<id>/storage`. */
@@ -529,6 +566,7 @@ export function BookStorage({ projectId, title }: { projectId: string; title: st
                     <FailureNote
                       failure={failure}
                       onChooseAnother={() => (linked ? void askToMove(option) : link(option, 'another'))}
+                      onSignInAgain={() => signInToOneDriveAgain(() => (linked ? void signInAgain() : link(option)))}
                     />
                   )}
                 </section>
@@ -721,7 +759,11 @@ export function OpenFromStorage() {
                   </button>
                 </div>
                 {failure?.provider === option.id && (
-                  <FailureNote failure={failure} onChooseAnother={() => browse(option, true)} />
+                  <FailureNote
+                    failure={failure}
+                    onChooseAnother={() => browse(option, true)}
+                    onSignInAgain={() => signInToOneDriveAgain(() => browse(option))}
+                  />
                 )}
               </section>
             </li>

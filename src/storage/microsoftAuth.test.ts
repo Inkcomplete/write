@@ -313,4 +313,18 @@ describe('MicrosoftAuth', () => {
     await expect(s.auth.getToken(true)).rejects.toBeInstanceOf(AuthRequiredError);
     expect(s.windows).toEqual([]);
   });
+  it('forget() drops the remembered sign-in, so the next sign-in shows the account chooser and asks Microsoft afresh', async () => {
+    const s = await signedIn();
+    expect(s.auth.hasToken()).toBe(true);
+    s.auth.forget();
+    expect(s.auth.hasToken()).toBe(false);
+    const token = s.auth.getToken(true);
+    // No refresh: a new window at once, with the account chooser.
+    expect(s.windows).toHaveLength(2);
+    await vi.waitFor(() => expect(s.windows[1]!.location.href).toMatch(/^https:\/\/login/));
+    expect(new URL(s.windows[1]!.location.href).searchParams.get('prompt')).toBe('select_account');
+    await s.finishSignIn();
+    await expect(token).resolves.toMatch(/^EwB-fake-access-/);
+    expect(s.graph.tokenRequests.map((r) => r.grant_type)).toEqual(['authorization_code', 'authorization_code']);
+  });
 });

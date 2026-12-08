@@ -54,7 +54,7 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_NAME_TRIES = 100;
 
 /** The part of MicrosoftAuth the provider uses (a MicrosoftAuth fits). */
-export type GraphAuth = Pick<MicrosoftAuth, 'getToken' | 'invalidate'> & { hasToken?(): boolean };
+export type GraphAuth = Pick<MicrosoftAuth, 'getToken' | 'invalidate'> & { hasToken?(): boolean; forget?(): void };
 
 export interface OneDriveOptions {
   /** Backoff wait; tests replace it. */
@@ -208,6 +208,16 @@ export class OneDriveProvider implements StorageProvider {
 
   isConnected(): boolean {
     return this.connected;
+  }
+
+  /**
+   * "Sign in to OneDrive again": forgets the sign-in held for this tab and the app folder's id
+   * (another account may be chosen), so the next connect() shows Microsoft's account chooser.
+   */
+  forgetSignIn(): void {
+    this.auth.forget?.();
+    this.appFolderId = null;
+    this.connected = false;
   }
 
   /** Whether a token is held, so a request now needs no sign-in. */

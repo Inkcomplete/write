@@ -423,6 +423,32 @@ export const S3_AUTH_TEXT = {
   again: { locked: 'Unlock your storage keys to keep saving there.', none: 'Enter your storage keys again to keep saving there.' },
 } as const;
 
+/** Said under a refusal from Microsoft, with the "Sign in to OneDrive again" button. */
+export const ONEDRIVE_SIGN_IN_AGAIN_TEXT =
+  'Sign in to OneDrive again, or reload the page and try once more. If it works in a private window but not here, this tab is running an older copy of Inkcomplete: reload it.';
+
+/**
+ * Whether a failed OneDrive connection is a refusal from Microsoft that signing in again (or a
+ * reload) may fix: Graph's 400, 401 or 403, or a sign-in error. Not a blocked or closed window,
+ * not being offline, not a full OneDrive.
+ */
+export function offersSignInAgain(error: unknown, provider: ProviderId): boolean {
+  if (provider !== 'onedrive') return false;
+  if (error instanceof MicrosoftAuthRequiredError) return !['popup_blocked', 'popup_closed', 'not_configured'].includes(error.reason);
+  if (error instanceof GraphError) return [400, 401, 403].includes(error.status) && error.code !== 'quotaLimitReached';
+  return error instanceof AuthRequiredError;
+}
+
+/**
+ * "Sign in to OneDrive again": forgets the Microsoft sign-in this tab holds (its access and
+ * refresh token, in memory) and the OneDrive app folder's id. Google Drive and S3 are not touched.
+ * Call it inside the click, just before connect(), which then shows the account chooser.
+ */
+export function forgetOneDriveSignIn(): void {
+  const provider = getProvider('onedrive');
+  if (provider instanceof OneDriveProvider) provider.forgetSignIn();
+}
+
 /** A plain sentence for a failed storage action. Shows at most a refusal's short code, never its free text. */
 export function explainError(error: unknown, provider: ProviderId): string {
   if (error instanceof MicrosoftAuthRequiredError) {
