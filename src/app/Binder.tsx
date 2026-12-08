@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { DndContext, PointerSensor, pointerWithin, useSensor, useSensors } from '@dnd-kit/core';
 import type { DragEndEvent } from '@dnd-kit/core';
 import BibleSection from './BibleSection';
+import WordictLine from './WordictLine';
 import { BinderList } from './BinderRow';
 import type { Destination, Marks, Place, RowContext } from './BinderRow';
 import LabelDialogs, { labelUsage, type LabelTarget } from './LabelPicker';
@@ -371,6 +372,8 @@ export default function Binder({
       <BibleSection projectId={projectId} entries={bible} openBibleId={openBibleId} onAdded={onBibleAdded} />
       {pictures}
       {bookFiles && <div className="binder-files">{bookFiles}</div>}
+      {/* Wordict, directly above the book's total (step 10, preflight F1). */}
+      <WordictLine projectId={projectId} />
       <p className="binder-total">{pages === undefined ? formatWords(total) : pages === null ? '' : formatPages(pages)}</p>
       {labelTarget && (
         <LabelDialogs

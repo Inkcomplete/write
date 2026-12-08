@@ -7,6 +7,7 @@ import TrashScreen, { TrashLink } from './TrashScreen';
 import FindReplace, { FindLink } from './FindReplace';
 import BookDetails, { DetailsLink } from './BookDetails';
 import PrintView from './PrintView';
+import WordictView from './WordictView';
 import HistoryPanel, { type HistoryItem } from './HistoryPanel';
 import HistoryNotice from './HistoryNotice';
 import CardDialog from './CardDialog';
@@ -83,7 +84,7 @@ type BookProps = {
   /** The book's own views (the Write, Corkboard, Plot grid and Procrastinote tabs). */
   view?: BookView;
   /** Which screen of the book: the views above, or its conflicts or storage screen. */
-  screen?: 'book' | 'conflicts' | 'storage' | 'pictures' | 'trash' | 'find' | 'details' | 'print';
+  screen?: 'book' | 'conflicts' | 'storage' | 'pictures' | 'trash' | 'find' | 'details' | 'print' | 'progress';
 };
 
 /**
@@ -222,11 +223,21 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
     // Focus was in the binder, which is now hidden: move it somewhere visible.
     // A new entry's title takes the focus itself; the Pictures page, its heading.
     if (!isSmallScreen()) return;
-    if (screen === 'pictures' || screen === 'trash' || screen === 'find' || screen === 'details' || screen === 'print')
+    if (screen === 'pictures' || screen === 'trash' || screen === 'find' || screen === 'details' || screen === 'print' || screen === 'progress')
       requestAnimationFrame(() =>
         pane.current
           ?.querySelector<HTMLElement>(
-            screen === 'trash' ? '.trash-page h1' : screen === 'find' ? '.find-page input' : screen === 'details' ? '.details-page h1' : screen === 'print' ? '.print-page h1' : '.pictures-page h1',
+            screen === 'trash'
+              ? '.trash-page h1'
+              : screen === 'find'
+                ? '.find-page input'
+                : screen === 'details'
+                  ? '.details-page h1'
+                  : screen === 'print'
+                    ? '.print-page h1'
+                    : screen === 'progress'
+                      ? '.wordict-page h1'
+                      : '.pictures-page h1',
           )
           ?.focus(),
       );
@@ -676,6 +687,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
             <BookDetails projectId={projectId} />
           ) : screen === 'print' && !screenplay ? (
             <PrintView projectId={projectId} />
+          ) : screen === 'progress' ? (
+            <WordictView projectId={projectId} />
           ) : screen === 'find' ? (
             <FindReplace projectId={projectId} from={route.name === 'find' ? route.scene : null} />
           ) : draft && isScript ? (

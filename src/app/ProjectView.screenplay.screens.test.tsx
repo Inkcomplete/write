@@ -2,10 +2,10 @@
 // heading as the title (F11, F34, F38); the scene card has no word target; import is a Fountain file.
 // Each assertion has a novel-side twin.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, screen, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addScene, findEditor, freshStore, openApp } from './testing';
-import { bookHref } from './router';
+import { bookHref, progressHref } from './router';
 import type { ProjectStore } from '../store/projectStore';
 
 let store: ProjectStore;
@@ -77,6 +77,15 @@ describe('a screenplay on the shared screens', () => {
     const menu = within(document.querySelector<HTMLElement>('.row-menu')!);
     expect(menu.getByRole('button', { name: 'Add note page' })).toBeVisible();
     expect(menu.queryByRole('button', { name: 'Add scene' })).toBeNull();
+  });
+
+  it('Wordict: the same page and left-column line, in words, while the binder still shows pages (step 10, F36)', async () => {
+    const { pid } = await screenplay();
+    openApp(progressHref(pid));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Wordict progress' })).toBeVisible();
+    expect(binder().getByRole('link', { name: 'Wordict progress' })).toHaveAttribute('aria-current', 'page');
+    expect(binder().getByText('0 words today')).toBeVisible();
+    await waitFor(() => expect(document.querySelector('.binder-total')!.textContent).toMatch(/^\d+ pages?$/));
   });
 
   it('Import a manuscript is absent', async () => {
