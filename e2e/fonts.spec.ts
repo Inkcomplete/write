@@ -43,6 +43,11 @@ test('the built site fetches nothing from another origin, and every font file it
     const text = readFileSync(file, 'utf8');
     const where = relative(dist, file);
     for (const [tag] of text.matchAll(/<(link|script|img|iframe|source|video|audio|embed|object)\b[^>]*>/gi)) {
+      // A canonical link names the page's own published address for search engines; a browser fetches nothing from it.
+      if (/^<link\b[^>]*\brel\s*=\s*["']canonical["']/i.test(tag)) {
+        expect(tag, where).toMatch(/href="https:\/\/inkcomplete\.github\.io\/write\//);
+        continue;
+      }
       for (const [, , url] of tag.matchAll(/\b(href|src|srcset|data)\s*=\s*["']([^"']*)["']/gi)) {
         expect(offOrigin(url!), `${where}: ${tag}`).toBe(false);
       }
