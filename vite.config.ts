@@ -55,7 +55,7 @@ export default defineConfig(({ mode }) => {
         manifest: {
           name: 'Inkcomplete',
           short_name: 'Inkcomplete',
-          description: 'Every book starts unfinished.',
+          description: 'A free, open-source writing studio for novels and screenplays. Every book starts unfinished.',
           start_url: '/write/',
           scope: '/write/',
           display: 'standalone',

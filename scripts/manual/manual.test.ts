@@ -141,11 +141,14 @@ describe('renderDocument', () => {
   });
 
   it('loads nothing from other sites', () => {
-    const sources = [...doc.matchAll(/\b(?:src|href)="([^"]+)"/g)].map((m) => m[1]!);
+    // The canonical link names this page's own address for search engines; nothing is loaded from it.
+    expect(doc).toMatch(/<link rel="canonical" href="https:\/\/inkcomplete\.github\.io\/write\/manual\/[^"]*">/);
+    const rest = doc.replace(/<link rel="canonical"[^>]*>/, '');
+    const sources = [...rest.matchAll(/\b(?:src|href)="([^"]+)"/g)].map((m) => m[1]!);
     for (const src of sources.filter((s) => /^(https?:)?\/\//.test(s))) {
       expect(src).toMatch(/^https:\/\/github\.com\/Inkcomplete\/write\//); // plain links, not loaded
     }
-    expect(doc).not.toMatch(/<(script|link|img|iframe)[^>]+(?:src|href)="https?:/);
+    expect(rest).not.toMatch(/<(script|link|img|iframe)[^>]+(?:src|href)="https?:/);
   });
 });
 
@@ -163,5 +166,14 @@ describe('the real manual', () => {
         if (!href!.startsWith('../')) expect(files).toContain(href);
       }
     }
+  });
+});
+
+describe('sitemap', () => {
+  it('lists the app, About, privacy and each manual page once, and no stylesheet or script', async () => {
+    const { sitemap, SITE } = await import('./plugin');
+    const xml = sitemap(['index.html', 'manual.css', 'manual.js', 'b.html', 'a.html']);
+    const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
+    expect(locs).toEqual([SITE, `${SITE}about/`, `${SITE}privacy.html`, `${SITE}manual/`, `${SITE}manual/a.html`, `${SITE}manual/b.html`]);
   });
 });

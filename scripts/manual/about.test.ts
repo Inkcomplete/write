@@ -104,7 +104,10 @@ describe('renderAbout', () => {
   });
 
   it('loads nothing from other sites', () => {
-    expect(doc).not.toMatch(/<(script|link|img|iframe)[^>]+(?:src|href)="(https?:)?\/\//);
+    // The canonical link names this page's own address for search engines; nothing is loaded from it.
+    expect(doc).toContain('<link rel="canonical" href="https://inkcomplete.github.io/write/about/">');
+    const rest = doc.replace(/<link rel="canonical"[^>]*>/, '');
+    expect(rest).not.toMatch(/<(script|link|img|iframe)[^>]+(?:src|href)="(https?:)?\/\//);
   });
 });
 

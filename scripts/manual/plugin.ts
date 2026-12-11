@@ -51,6 +51,7 @@ export function manualSite(root = process.cwd()): Plugin {
       for (const link of unresolved) this.warn(`docs/MANUAL.md links to ${link}, but no heading has that anchor.`);
       for (const [name, source] of files) this.emitFile({ type: 'asset', fileName: `manual/${name}`, source });
       for (const [name, source] of loadAbout()) this.emitFile({ type: 'asset', fileName: `about/${name}`, source });
+      this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: sitemap([...files.keys()]) });
     },
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
@@ -83,4 +84,15 @@ export function manualSite(root = process.cwd()): Plugin {
       });
     },
   };
+}
+
+/** Where the built site is published; search engines read these addresses from sitemap.xml. */
+export const SITE = 'https://inkcomplete.github.io/write/';
+
+/** The site's pages for search engines: the app, About, privacy and every page of the manual. */
+export function sitemap(manualFiles: readonly string[]): string {
+  const pages = ['', 'about/', 'privacy.html', 'manual/'];
+  for (const name of [...manualFiles].sort()) if (name.endsWith('.html') && name !== 'index.html') pages.push(`manual/${name}`);
+  const urls = pages.map((p) => `<url><loc>${SITE}${p}</loc></url>`).join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
 }

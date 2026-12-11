@@ -270,6 +270,7 @@ export function renderDocument(manual: Manual, index: number): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>${escapeHtml(page.title)}</title>
+<link rel="canonical" href="https://inkcomplete.github.io/write/manual/${page.file === 'index.html' ? '' : page.file}">
 <link rel="icon" href="../icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="manual.css">
 <script src="manual.js" defer></script>

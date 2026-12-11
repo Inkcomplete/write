@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Inkcomplete: a free, open-source writing studio for novels and screenplays</title>
+<meta name="description" content="Inkcomplete is a free, open-source writing app that runs in your browser: binder, corkboard, plot grid, story bible, goals and export for novels and screenplays. No account, no tracking, and your files stay in your own storage.">
+<link rel="canonical" href="https://inkcomplete.github.io/">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Inkcomplete">
+<meta property="og:title" content="Inkcomplete: a free, open-source writing studio">
+<meta property="og:description" content="Write novels and screenplays in your browser. No account, no tracking, and your files stay in your own storage.">
+<meta property="og:url" content="https://inkcomplete.github.io/">
+<meta property="og:image" content="https://inkcomplete.github.io/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Inkcomplete's writing view: the binder of chapters and scenes on the left and a scene in the middle.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","name":"Inkcomplete","url":"https://inkcomplete.github.io/"},{"@type":"SoftwareApplication","name":"Inkcomplete","url":"https://inkcomplete.github.io/write/","description":"A free, open-source writing studio that runs in your browser, for novels and screenplays: binder, corkboard, plot grid, story bible, goals and export. No account; your files stay in your own storage.","applicationCategory":"Writing software","operatingSystem":"Any (runs in a web browser)","isAccessibleForFree":true,"license":"https://www.gnu.org/licenses/agpl-3.0.html","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"image":"https://inkcomplete.github.io/og.png","sameAs":["https://github.com/Inkcomplete/write"]}]}</script>
+<style>
+  :root {
+    --bg: #f4f6f5;
+    --surface: #ffffff;
+    --border: #dde3e2;
+    --fg: #1b2428;
+    --fg-soft: #46535a;
+    --muted: #56636a;
+    --accent: #0f6b6b;
+    --accent-strong: #0a4f4f;
+    --accent-soft: #e3f0ef;
+    --on-accent: #ffffff;
+    color-scheme: light dark;
+    font-family: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    font-size: 17px;
+    line-height: 1.6;
+    color: var(--fg);
+    background: var(--bg);
+    -webkit-text-size-adjust: 100%;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111719;
+      --surface: #182023;
+      --border: #2a3538;
+      --fg: #e4eae9;
+      --fg-soft: #b4c0bf;
+      --muted: #96a3a5;
+      --accent: #5ec4bb;
+      --accent-strong: #8fdad3;
+      --accent-soft: #17393a;
+      --on-accent: #0b1a1a;
+    }
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; }
+  a { color: var(--accent); }
+  a:hover { color: var(--accent-strong); }
+  a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+  header.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 20px 0; }
+  .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; font-size: 19px; color: var(--fg); text-decoration: none; }
+  .top nav { display: flex; gap: 20px; flex-wrap: wrap; font-size: 15px; }
+  .hero { padding: 40px 0 28px; max-width: 760px; }
+  h1 { margin: 0 0 8px; font-size: clamp(32px, 6vw, 48px); line-height: 1.12; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+  .tagline { margin: 0 0 18px; color: var(--fg-soft); font-family: Literata, 'Iowan Old Style', Charter, Cambria, Georgia, serif; font-style: italic; font-size: 20px; }
+  .lead { margin: 0 0 24px; font-size: 19px; color: var(--fg-soft); }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .button { display: inline-block; padding: 12px 22px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; }
+  .button:hover { background: var(--accent-strong); color: var(--on-accent); }
+  .quiet { padding: 12px 6px; }
+  figure { margin: 0; }
+  .shot { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 10px; }
+  figcaption { margin-top: 8px; color: var(--muted); font-size: 14px; }
+  section { padding: 36px 0 8px; }
+  h2 { margin: 0 0 14px; font-size: 26px; line-height: 1.25; font-weight: 600; }
+  h3 { margin: 0 0 6px; font-size: 18px; font-weight: 600; }
+  p { margin: 0 0 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; padding: 0; margin: 0; list-style: none; }
+  .card { padding: 18px 20px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+  .card p { margin: 0; color: var(--fg-soft); font-size: 16px; }
+  .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
+  .prose { max-width: 760px; }
+  dl { margin: 0; max-width: 760px; }
+  dt { margin-top: 18px; font-weight: 600; }
+  dd { margin: 4px 0 0; color: var(--fg-soft); }
+  footer { margin-top: 48px; padding: 24px 0 40px; border-top: 1px solid var(--border); color: var(--muted); font-size: 14px; }
+  @media (max-width: 600px) {
+    .wrap { padding: 0 16px; }
+    .hero { padding-top: 20px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <a class="brand" href="/"><img src="icon.svg" alt="" width="28" height="28"> Inkcomplete</a>
+  <nav aria-label="Site">
+    <a href="/write/about/">About</a>
+    <a href="/write/manual/">Manual</a>
+    <a href="/write/privacy.html">Privacy</a>
+    <a href="https://github.com/Inkcomplete/write">GitHub</a>
+  </nav>
+</header>
+
+<main>
+
+<div class="hero">
+  <h1>A free writing studio for novels and screenplays</h1>
+  <p class="tagline">Inkcomplete. Every book starts unfinished.</p>
+  <p class="lead">Inkcomplete is a free, open-source writing app that runs in your browser. Plan a book, write it scene by scene, and export it as a Word file, an e-book or a print-ready PDF. There is no account and no tracking, and your files stay in your own storage.</p>
+  <p class="actions">
+    <a class="button" href="/write/">Open Inkcomplete</a>
+    <a class="quiet" href="/write/about/">Read what it is</a>
+  </p>
+</div>
+
+<figure>
+  <img class="shot" src="write.jpg" width="1440" height="900" alt="Inkcomplete's writing view: the binder of chapters, scenes and the story bible on the left, a scene in the middle, and the scene card on the right.">
+  <figcaption>The Write view: binder, text and scene card.</figcaption>
+</figure>
+
+<section aria-labelledby="what">
+  <h2 id="what">What is in it</h2>
+  <ul class="grid">
+    <li class="card"><h3>A binder</h3><p>Chapters and scenes you can drag into order, with note pages for research that stay out of the book.</p></li>
+    <li class="card"><h3>A corkboard</h3><p>Make a Scene shows every scene as an index card with a summary, a label and a complete mark.</p></li>
+    <li class="card"><h3>A plot grid</h3><p>Plotris lays scenes against plot lines, so you can see where each thread appears and where it goes missing.</p></li>
+    <li class="card"><h3>A story bible</h3><p>Sideworld keeps characters, places and everything else about your world beside the text.</p></li>
+    <li class="card"><h3>Notes on the text</h3><p>Procrastinote puts post-it notes on a passage, with replies, and lists them all in one place.</p></li>
+    <li class="card"><h3>Goals and focus</h3><p>Wordict tracks targets, deadlines and daily words. Focus mode shows nothing but the line you are typing.</p></li>
+    <li class="card"><h3>Screenplays</h3><p>A script editor with scene headings, action and dialogue, and export to PDF, Final Draft and Fountain.</p></li>
+    <li class="card"><h3>Export</h3><p>Word, Markdown, an EPUB e-book, a typeset book interior as PDF, or the whole book as a zip of plain text files.</p></li>
+    <li class="card"><h3>Earlier versions</h3><p>History keeps earlier versions of every scene on your device, to compare, copy or restore.</p></li>
+  </ul>
+</section>
+
+<section aria-labelledby="yours">
+  <h2 id="yours">Your books are yours</h2>
+  <div class="prose">
+    <p>Inkcomplete has no server and no accounts. A book is kept in your browser and, if you choose, in a folder on your computer, in your own Google Drive or OneDrive, or in S3-compatible storage. The files are plain text you can read without Inkcomplete.</p>
+    <p>There is no analytics and no advertising. Once loaded, the app works offline and can be installed like an app.</p>
+    <p>An assistant is built in but off by default. If you add your own Claude API key, it can fix typos, suggest the next sentence, leave notes on a scene and answer questions about it. Anthropic bills your key; nothing is sent until you switch a feature on.</p>
+  </div>
+</section>
+
+<section aria-labelledby="look">
+  <h2 id="look">A closer look</h2>
+  <div class="shots">
+    <figure><img class="shot" loading="lazy" src="corkboard.jpg" width="1440" height="900" alt="The corkboard: scenes as index cards grouped by chapter."><figcaption>Make a Scene, the corkboard.</figcaption></figure>
+    <figure><img class="shot" loading="lazy" src="plot-grid.jpg" width="1440" height="900" alt="The plot grid: scenes as rows and plot lines as columns."><figcaption>Plotris, the plot grid.</figcaption></figure>
+    <figure><img class="shot" loading="lazy" src="screenplay.jpg" width="1440" height="900" alt="The script editor with a scene heading, action and dialogue."><figcaption>A screenplay in the script editor.</figcaption></figure>
+  </div>
+</section>
+
+<section aria-labelledby="questions">
+  <h2 id="questions">Questions</h2>
+  <dl>
+    <dt>Is Inkcomplete really free?</dt>
+    <dd>Yes. It is open source under the AGPL-3.0 licence, with no paid tier, no trial and no sign-up. The only thing that can cost money is the optional assistant, which uses your own Claude API key.</dd>
+    <dt>Is it an alternative to Scrivener?</dt>
+    <dd>It covers the same kind of work as writing studios such as Scrivener, Atticus, Dabble or yWriter: a binder of chapters and scenes, a corkboard, a plot grid, a story bible, goals and export. It runs in a browser instead of being installed, and it is one person's project, so try it with a chapter before you move a whole book. You can bring in an existing manuscript from Word, Markdown or plain text.</dd>
+    <dt>Where is my writing stored?</dt>
+    <dd>In your browser on your device, and in your own storage if you connect one. Nothing you write is sent to the Inkcomplete project. The <a href="/write/privacy.html">privacy page</a> has the details.</dd>
+    <dt>Does it work on a phone or tablet?</dt>
+    <dd>Yes, in a current browser, though it is most comfortable with a keyboard.</dd>
+    <dt>Who made it?</dt>
+    <dd>One writer who wanted to write a book and built a writing tool instead. <a href="/write/about/">The About page</a> tells the story.</dd>
+  </dl>
+</section>
+
+<section aria-labelledby="start">
+  <h2 id="start">Start writing</h2>
+  <p class="actions">
+    <a class="button" href="/write/">Open Inkcomplete</a>
+    <a class="quiet" href="/write/manual/">Read the manual</a>
+    <a class="quiet" href="https://github.com/Inkcomplete/write">Source on GitHub</a>
+  </p>
+</section>
+
+</main>
+
+<footer>
+  <p>Inkcomplete is free software under the AGPL-3.0 licence. This page loads nothing from other sites and sets no cookies.</p>
+  <p>Scrivener, Atticus, Dabble and yWriter are names or trade marks of their owners. Inkcomplete is not affiliated with any of them.</p>
+</footer>
+
+</div>
+</body>
+</html>

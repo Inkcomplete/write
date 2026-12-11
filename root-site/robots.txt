@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://inkcomplete.github.io/sitemap.xml
+Sitemap: https://inkcomplete.github.io/write/sitemap.xml

@@ -153,6 +153,7 @@ export function renderAbout(about: About): string {
 <meta name="color-scheme" content="light dark">
 <title>${escapeHtml(about.title)}</title>
 <meta name="description" content="${escapeHtml(about.description)}">
+<link rel="canonical" href="https://inkcomplete.github.io/write/about/">
 <link rel="icon" href="../icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="about.css">
 </head>
