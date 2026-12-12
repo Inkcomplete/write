@@ -2943,6 +2943,32 @@ export class ProjectStore {
     return id;
   }
 
+  /**
+   * Sends a card to Sideworld (spec, "Send to Sideworld"): a new story bible entry of `type` with
+   * the card's title and text as stored (the caller saves what is typed first), `fromCard: <id>`
+   * in its front matter (kept by BibleMeta.extra), and the card's `sideworld` register set to it.
+   * A copy: nothing links the two texts afterwards. Resolves the entry's id. NotFoundError when
+   * the card's text is not here; an empty title makes `Untitled entry`.
+   */
+  async sendCardToSideworld(projectId: string, cardId: string, type: BibleType): Promise<string> {
+    const entryId = newId();
+    await this.tx('rw', this.worldTables, async () => {
+      if (!(await this.db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
+      const { meta, body } = await this.readCard(projectId, cardId);
+      const entry: BibleMeta = {
+        id: entryId,
+        title: meta.title.trim() || 'Untitled entry',
+        type,
+        aliases: [],
+        updated: now(),
+        extra: { fromCard: cardId },
+      };
+      await this.putFile(projectId, biblePath(entryId), serializeBibleFile(entry, body));
+      await this.updatePlacing(projectId, cardId, (p) => ({ ...p, sideworld: setReg(p.sideworld, entryId) }));
+    });
+    return entryId;
+  }
+
   // ---- Pictures (step 7): bytes in the picture database, the list in project.json. ----
 
   /**

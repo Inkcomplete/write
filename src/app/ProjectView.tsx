@@ -22,6 +22,7 @@ import AssistantPanel, { AssistantGate } from './AssistantPanel';
 import Corkboard from './Corkboard';
 import PlotGrid from './PlotGrid';
 import ProcrastinoteView from './ProcrastinoteView';
+import WorldView from './WorldView';
 import { NoteLive } from './NoteLive';
 import { TextNotesHost } from './NotesMargin';
 import ConflictView from './ConflictView';
@@ -593,7 +594,9 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           </p>
         )}
         <HistoryNotice />
-        {view === 'world' ? null : view === 'notes' ? (
+        {view === 'world' ? (
+          <WorldView projectId={projectId} kind={manifest.kind} />
+        ) : view === 'notes' ? (
           <ProcrastinoteView />
         ) : view === 'corkboard' ? (
           <Corkboard

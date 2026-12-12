@@ -388,3 +388,31 @@ describe('Story bible entry editor', () => {
     expect(add).toHaveAttribute('aria-expanded', 'false');
   });
 });
+
+describe('an entry sent from Rule the World', () => {
+  it('shows where it came from with a way back to the card; an entry without fromCard shows nothing new', async () => {
+    const board = await store.createBoard(pid, 'Magic');
+    const card = await store.createCard(pid, { boardId: board, title: 'Devourers', body: 'They eat salt.', x: 80, y: 80 });
+    const sent = await store.sendCardToSideworld(pid, card, 'note');
+    const plain = await store.createBibleEntry(pid, 'note', 'Plain');
+    await openApp(bookHref(pid, { bibleId: sent }));
+    await entryEditor();
+    expect(await screen.findByText('Sent from Rule the World.')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Open the card' })).toHaveAttribute('href', `#/p/${pid}/world?board=${board}&card=${card}`);
+    cleanup();
+    await openApp(bookHref(pid, { bibleId: plain.id }));
+    await entryEditor();
+    expect(screen.queryByText('Sent from Rule the World.')).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Open the card' })).toBeNull();
+  });
+
+  it('says nothing when the card is no longer there', async () => {
+    const board = await store.createBoard(pid, 'Magic');
+    const card = await store.createCard(pid, { boardId: board, title: 'Devourers', x: 80, y: 80 });
+    const sent = await store.sendCardToSideworld(pid, card, 'note');
+    await store.trashCards(pid, [card]);
+    await openApp(bookHref(pid, { bibleId: sent }));
+    await entryEditor();
+    expect(screen.queryByText('Sent from Rule the World.')).toBeNull();
+  });
+});
