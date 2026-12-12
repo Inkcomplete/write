@@ -85,7 +85,7 @@ describe('the look on the writing page', () => {
     const id = await addScene(store, pid, null, 'Ideas', 'Salt.');
     await store.setPageKind(pid, id, 'note');
     openApp(bookHref(pid, id));
-    const { box: note } = await findEditor('Note page text');
+    const { box: note } = await findEditor('Sketchpad text');
     expect(note.style.getPropertyValue('--write-size')).toBe('22px');
     expect(within(note.closest('article')!).getByRole('button', { name: 'Aa, how the page looks' })).toBeVisible();
     cleanup();

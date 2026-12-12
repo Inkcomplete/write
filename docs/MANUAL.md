@@ -36,7 +36,7 @@ Last updated: 8 December 2026.
 26. [Plotris: the plot grid](#26-plotris-the-plot-grid)
 27. [Labels and complete marks](#27-labels-and-complete-marks)
 28. [Sections and numbering](#28-sections-and-numbering)
-29. [Procrastinote: note pages](#29-procrastinote-note-pages)
+29. [Procrastinote: sketchpads](#29-procrastinote-sketchpads)
 30. [If something looks wrong](#30-if-something-looks-wrong)
 31. [Known limits](#31-known-limits)
 32. [Write a screenplay](#32-write-a-screenplay)
@@ -76,7 +76,7 @@ The home screen, under the name Inkcomplete and the line "Every book starts unfi
 
 The screen has three parts.
 
-- **Binder** (left): your book's chapters, sections, scenes and note pages, in order, and under them the story bible (section 24). Under the story bible are the book's cover and **Pictures** (section 40), then, each with a small icon, **Book details** (section 44), **Find and replace** (section 43), **Export (save a copy)** (a menu: **Word document (.docx)**, **Markdown (.md)**, **E-book (.epub)**, **Printed book (PDF)** and **Book as a zip file**; sections 7, 37, 45 and 46), **Import a manuscript** (section 6), **Sharing** (in a novel; section 52) and **Trash** (section 42). Under them is **Wordict · progress** (section 47), with today's words under it, for example "120 of 500 words today". The book's total word count is at the foot of the binder.
+- **Binder** (left): your book's chapters, sections, scenes and sketchpads, in order, and under them the story bible (section 24). Under the story bible are the book's cover and **Pictures** (section 40), then, each with a small icon, **Book details** (section 44), **Find and replace** (section 43), **Export (save a copy)** (a menu: **Word document (.docx)**, **Markdown (.md)**, **E-book (.epub)**, **Printed book (PDF)** and **Book as a zip file**; sections 7, 37, 45 and 46), **Import a manuscript** (section 6), **Sharing** (in a novel; section 52) and **Trash** (section 42). Under them is **Wordict · progress** (section 47), with today's words under it, for example "120 of 500 words today". The book's total word count is at the foot of the binder.
 - **Editor** (middle): the scene you are writing, with its place in the book (for example "Chapter 2 · Scene 3") and its word count above the text. Above the text are also **Aa** (how the page looks, section 38), **Insert picture** (section 39) and **Add a note**, and, once the scene has notes, **Notes · 2** (the number counts the scene's open notes); on a wide window your notes show beside the text (section 35). Under them, in a line of their own, are **Make a promise** (section 48) and **Focus** (section 49).
 
 ![The writing screen in the dark look: the binder with chapters, scenes and the story bible on the left, a scene in the middle with Aa, Insert picture and Add a note above it and a paused promise and Focus under them, and the scene card on the right](screenshots/write.png)
@@ -92,15 +92,15 @@ The app follows your device's light or dark setting, unless you choose **Light**
 
 ## 3. Chapters and scenes
 
-A book is a tree. Folders can be acts, parts, chapters or sections, and can sit inside each other. Scenes hold the text. Note pages sit among them but are not part of the book (section 29).
+A book is a tree. Folders can be acts, parts, chapters or sections, and can sit inside each other. Scenes hold the text. Sketchpads sit among them but are not part of the book (section 29).
 
-- **Add** a chapter or a scene with **Add chapter** and **Add scene** at the top of the binder. **Add section** and **Add note page** are there too (sections 28 and 29). A new chapter goes at the end of the book. A new scene goes into the chapter you have selected in the binder or, if none is selected, into the chapter of the scene you have open. In a novel, a folder's **⋯** menu also has **Add scene**, which adds a scene at the end of that folder. A new scene is called "Untitled scene" until you name it.
-- **Every row has a ⋯ button** that opens its menu: **Move up**, **Move down**, **Move into…**, **Rename** (folders only), **Add section** (chapters only), **Add scene** (folders only, in a novel), **Add note page** (folders only), **Labels…** (scenes, note pages, chapters and sections) and **Mark as complete** (scenes, chapters and sections; section 27), **Turn into a note page** or **Turn into a scene** (scenes and note pages, section 29), **Add a note…** and, once it has notes, **See its notes** (section 35), and **Move to trash**.
+- **Add** a chapter or a scene with **Add chapter** and **Add scene** at the top of the binder. **Add section** and **Add sketchpad** are there too (sections 28 and 29). A new chapter goes at the end of the book. A new scene goes into the chapter you have selected in the binder or, if none is selected, into the chapter of the scene you have open. In a novel, a folder's **⋯** menu also has **Add scene**, which adds a scene at the end of that folder. A new scene is called "Untitled scene" until you name it.
+- **Every row has a ⋯ button** that opens its menu: **Move up**, **Move down**, **Move into…**, **Rename** (folders only), **Add section** (chapters only), **Add scene** (folders only, in a novel), **Add sketchpad** (folders only), **Labels…** (scenes, sketchpads, chapters and sections) and **Mark as complete** (scenes, chapters and sections; section 27), **Turn into a sketchpad** or **Turn into a scene** (scenes and sketchpads, section 29), **Add a note…** and, once it has notes, **See its notes** (section 35), and **Move to trash**.
 - **Rename** a chapter with **Rename** in its menu. A scene's name is its **Scene title** on the scene card.
 - **Reorder** by dragging a row up or down, or onto a chapter. With the keyboard, use **Move up**, **Move down** or **Move into…** in the row's menu.
-- **Remove** a scene or a chapter with **Move to trash** in its menu. If the scene has any words, Inkcomplete first asks "Move this scene to the trash?". If a chapter has scenes or note pages in it, Inkcomplete first asks whether to move the chapter and what it holds to the trash, for example "Move “The ferry” and its 2 scenes and 1 note page to trash?". A scene with no words goes straight away. A trashed scene leaves the binder but stays in the book's trash, so its text is not destroyed. **Trash** in the binder shows it, and brings it back (section 42). The question says, for example, "“The Storm” has 1,204 words. You can get it back from the Trash page."
+- **Remove** a scene or a chapter with **Move to trash** in its menu. If the scene has any words, Inkcomplete first asks "Move this scene to the trash?". If a chapter has scenes or sketchpads in it, Inkcomplete first asks whether to move the chapter and what it holds to the trash, for example "Move “The ferry” and its 2 scenes and 1 sketchpad to trash?". A scene with no words goes straight away. A trashed scene leaves the binder but stays in the book's trash, so its text is not destroyed. **Trash** in the binder shows it, and brings it back (section 42). The question says, for example, "“The Storm” has 1,204 words. You can get it back from the Trash page."
 
-Scene numbers such as 3.2 are worked out from the order. You never type them. Section 28 explains how sections and note pages affect them.
+Scene numbers such as 3.2 are worked out from the order. You never type them. Section 28 explains how sections and sketchpads affect them.
 
 ## 4. Writing
 
@@ -108,7 +108,7 @@ Choose a scene in the binder and type. Use **Ctrl+B** (⌘B on a Mac) for bold a
 
 **You do not save.** Inkcomplete saves as you type. Each keystroke is also noted down at once, separately, so that if the tab closes or the browser crashes before the save finishes, the text is recovered when you next open the book.
 
-The word count for the scene and for the whole book updates as you write. Note pages are not counted in the book's total.
+The word count for the scene and for the whole book updates as you write. Sketchpads are not counted in the book's total.
 
 A book can be open for editing in **one tab at a time**. If you open it in a second tab you will see "This book is open in another tab". Close one of them and choose **Try again**. This keeps two tabs from overwriting each other.
 
@@ -128,7 +128,7 @@ The scene card in the inspector holds what you know about a scene besides its te
 | Word target | How long you want the scene to be. |
 | Facts | Short facts about the scene, for example "Mara has a broken wrist." Claude can add them (section 21). You can edit and remove them, and add your own. |
 
-None of it appears in the scene's text. A note page's card is smaller (section 29), and a story bible entry has none.
+None of it appears in the scene's text. A sketchpad's card is smaller (section 29), and a story bible entry has none.
 
 ## 6. Bring in an existing manuscript
 
@@ -153,7 +153,7 @@ Inside the zip, every scene is a plain text file you can open in any text editor
 project.json     the book's title, the order of chapters and scenes, the plot grid, the labels,
                  the list of pictures with their descriptions, which one is the cover,
                  the book details (section 44) and the goals (section 47)
-manuscript/      one file per scene and note page (.md for a novel, .fountain for a screenplay)
+manuscript/      one file per scene and sketchpad (.md for a novel, .fountain for a screenplay)
 bible/           one file per story bible entry
 images/          your pictures and the cover, as JPEG or PNG files (section 39)
 trash/           scenes, entries and pictures you moved to the trash, and the copies described in section 13
@@ -475,11 +475,11 @@ Notes arrive by themselves once the scene has been still for 20 seconds, but onl
 2. Type your question under **Your question**. **Enter** sends it; **Shift+Enter** starts a new line. Or choose **Ask**.
 3. The answer appears bit by bit under your question, with "About N words sent with this question." when it is done. **Stop** ends it early.
 
-Claude sees your question, the open scene, short notes about the other scenes (their titles, synopses and facts; never note pages), the story bible entries the scene names, and the questions and answers so far in this book. The conversation is kept per book, in memory only; it is gone when you close the tab, and **Clear** empties it earlier. Each earlier question is labelled with the scene you asked it in. A question never changes your text, and typing while the answer arrives does not stop it. While the assistant is paused, **Ask** is greyed out and the reason is written beside it.
+Claude sees your question, the open scene, short notes about the other scenes (their titles, synopses and facts; never sketchpads), the story bible entries the scene names, and the questions and answers so far in this book. The conversation is kept per book, in memory only; it is gone when you close the tab, and **Clear** empties it earlier. Each earlier question is labelled with the scene you asked it in. A question never changes your text, and typing while the answer arrives does not stop it. While the assistant is paused, **Ask** is greyed out and the reason is written beside it.
 
 **Your notes with a question.** Under the question is a box, **Include the notes on this scene**: "Sends the open notes on this scene, with their replies, along with your question. Remembered for this book on this device." It starts unticked. Ticked, a question also sends your notes (the post-its, section 35) on the open scene that are open (not resolved and not in the trash), with their replies and the words they are on, but without names or dates. Notes on chapters, the story bible or the plot grid, and loose notes, are not sent. When the scene has no open notes, the box is greyed out and says "This scene has no open notes." The box is remembered for each book on this device: once you tick it, your notes go with every question you ask about that book on this device until you untick it. It is not ticked on your other devices unless you tick it there too. When notes went with a question, the line under the answer says so, for example "About 900 words sent with this question, with 2 notes." At most about 2,000 tokens of notes go with one question; if they do not all fit, it says, for example, "3 of 5 notes fitted; the rest were not sent."
 
-**Check the whole book** sends the whole book to Claude, with every scene's title and synopsis and every story bible entry (but no note page), to look for things that disagree with each other, loose ends and repetition across scenes. Nothing is sent when you choose **Check the whole book**. You first see a confirmation, for example "This sends the whole book to Claude (claude-opus-5-5): about 80,000 words, about 160,000 tokens (estimated). It costs about $0.64 to send, up to $0.96 with the answer." If your book has story bible entries, the confirmation says so (“…, with your story bible”) and the size and price include them. (Tokens are the pieces of text Claude counts and bills by; a word is one or two.) The size is counted on your device and made 35% larger to be safe, so it is an estimate. For a very small book on a cheap model it says "It costs less than $0.01, even with the answer." Only if you choose **Send the whole book** is anything sent. **Cancel**, or **Escape**, sends nothing.
+**Check the whole book** sends the whole book to Claude, with every scene's title and synopsis and every story bible entry (but no sketchpad), to look for things that disagree with each other, loose ends and repetition across scenes. Nothing is sent when you choose **Check the whole book**. You first see a confirmation, for example "This sends the whole book to Claude (claude-opus-5-5): about 80,000 words, about 160,000 tokens (estimated). It costs about $0.64 to send, up to $0.96 with the answer." If your book has story bible entries, the confirmation says so (“…, with your story bible”) and the size and price include them. (Tokens are the pieces of text Claude counts and bills by; a word is one or two.) The size is counted on your device and made 35% larger to be safe, so it is an estimate. For a very small book on a cheap model it says "It costs less than $0.01, even with the answer." Only if you choose **Send the whole book** is anything sent. **Cancel**, or **Escape**, sends nothing.
 
 After you confirm, Inkcomplete asks Anthropic for an exact count first. If it is more than 10% above the figure you agreed to, you are asked again with the exact number. A book of more than 900,000 tokens is too long for one check, and the screen says so. While it runs, "Checking the whole book…" is shown, with **Stop checking**. The findings are listed scene by scene, with links; "Claude found nothing to point out in this book." means just that. Nothing is changed in your text.
 
@@ -506,7 +506,7 @@ The story bible goes the same way. A continuation, notes and a question include 
 
 **Your notes (the post-its) are never sent** unless you tick **Include the notes on this scene** for a question (section 22); then only the open notes on the open scene go, with that question. No typo fix, continuation, notes check or whole-book check ever sends them, and earlier questions do not send them again. Notes typed into a screenplay's text between `[[` and `]]` are a different thing: they are part of the script and are sent with it (section 34).
 
-**Note pages are never sent**: not as other scenes, not in a whole-book check, and the assistant is off while one is open (section 29). Labels, complete marks, the corkboard and the plot grid are not sent either. An older version of Inkcomplete open on another device does not know note pages and can send them (section 31).
+**Sketchpads are never sent**: not as other scenes, not in a whole-book check, and the assistant is off while one is open (section 29). Labels, complete marks, the corkboard and the plot grid are not sent either. An older version of Inkcomplete open on another device does not know sketchpads and can send them (section 31).
 
 **Pictures are never sent.** Where the text sent holds a picture, Claude gets only "[picture: *description*]", with the description written for the picture in that place, or "[picture]" for a picture without one: not the picture, not its caption, not its file name (section 39). Earlier versions (section 41) and the trash are never sent either. An older version of Inkcomplete, open on another device or in another tab, does not know pictures and sends a picture's line as it is written: its description, its caption and the picture's file name in the book, never the picture itself (section 31).
 
@@ -547,7 +547,7 @@ An entry saves as you type, exactly as a scene does: each keystroke is noted dow
 
 **Move an entry to the trash.** Choose **Move to trash** in the row above the entry's text, right after **Add a note** (an orange button), or **Move to trash** in the entry's **⋯** menu in the binder. Inkcomplete always asks first: "Move “*title*” to the trash?". The entry leaves the binder but stays in the book's trash, where **Restore** brings it back to the story bible (section 42). If it was the entry open, the writing screen then shows no entry; if another scene or entry was open, it stays open. A pinned entry moved to the trash is unpinned. If it cannot be moved, a banner says "Could not move this entry to the trash." and the entry stays as it was, with its text.
 
-**Pin an entry open.** **Pin open** in an entry's menu shows the entry in a small panel floating over the **Write** view, so you can read it while you write a scene, a note page or another entry. The panel, named "Pinned: *title*", shows the title, the type and other names ("Also called: …"), and the entry's text with its bold, italic and pictures (or a picture's description when the picture is not on this device), scrolling inside the panel. You cannot type in it. When you change the entry, its title or its text, the panel follows once the change is saved.
+**Pin an entry open.** **Pin open** in an entry's menu shows the entry in a small panel floating over the **Write** view, so you can read it while you write a scene, a sketchpad or another entry. The panel, named "Pinned: *title*", shows the title, the type and other names ("Also called: …"), and the entry's text with its bold, italic and pictures (or a picture's description when the picture is not on this device), scrolling inside the panel. You cannot type in it. When you change the entry, its title or its text, the panel follows once the change is saved.
 
 - The panel does not block anything: you can type in the text behind it and use the rest of the screen as usual.
 - **Move** it by dragging its header with the mouse or a finger. From the keyboard, put the focus on its **Move** button ("Move the pinned entry …"; screen readers hear "Use the arrow keys to move.") and press the arrow keys: each press moves it 16 pixels. It always stays inside the window, also when the window gets smaller.
@@ -567,7 +567,7 @@ Make a Scene (the corkboard) shows the book as cards, one per scene, so you can 
 
 **Groups.** Cards are grouped by the folders at the top of the binder, usually chapters, in book order. Scenes that sit at the top level, outside any folder, are in a group called **No chapter**, which comes first. Each group has a heading such as "Chapter 1 · The Longest Winter · 3 scenes · 1,203 words". A group with no words yet says "outline only" instead of a word count. Once at least one scene in the group is marked complete, the heading ends with, for example, "2 of 3 complete"; until then that part is not shown. A chapter's labels show beside its heading. The scenes of a section stay in their chapter's group, each with a caption such as "Section 2.1 · The storm" (section 28).
 
-**Cards.** Each card shows the scene's number (such as 1.2), its status, a tick if it is complete, its title, its labels, its synopsis, its point of view and its word count. Choose the title to open the scene's card in place: a window called **Scene card** (on a phone it fills the screen) with the same fields as the **Scene card** tab of the writing screen (section 5), saved as you type. **Open in Write** opens the scene's text in the writing screen; **Close** (or **Escape**) goes back to the corkboard. If the scene goes while the card is open, for example to the trash on another device, the window says "This scene is not here any more." Note pages have no card (section 29). A scene with open notes (section 35) shows how many at the top of the card, and up to two of them as small post-its (the first 60 characters); choose one to go to it in the scene. More than two adds a link, for example "and 3 more", to the rest on the Procrastinote page. The small **+** button on each card ("Add a note") adds a note on the whole scene.
+**Cards.** Each card shows the scene's number (such as 1.2), its status, a tick if it is complete, its title, its labels, its synopsis, its point of view and its word count. Choose the title to open the scene's card in place: a window called **Scene card** (on a phone it fills the screen) with the same fields as the **Scene card** tab of the writing screen (section 5), saved as you type. **Open in Write** opens the scene's text in the writing screen; **Close** (or **Escape**) goes back to the corkboard. If the scene goes while the card is open, for example to the trash on another device, the window says "This scene is not here any more." Sketchpads have no card (section 29). A scene with open notes (section 35) shows how many at the top of the card, and up to two of them as small post-its (the first 60 characters); choose one to go to it in the scene. More than two adds a link, for example "and 3 more", to the rest on the Procrastinote page. The small **+** button on each card ("Add a note") adds a note on the whole scene.
 
 **Move a card with the mouse or a finger.** Drag the handle (⠿) on the card. Dropping it on another card puts it before that card, or after it when you drag down within the same group. Dropping it on the empty part of a group puts it at the end of that group. Dropping it anywhere else moves nothing. Moving a card moves the scene in the book: the binder and the numbers change with it.
 
@@ -583,11 +583,11 @@ On a phone the cards are in one column.
 
 Plotris (the plot grid) lines your scenes up against the threads of your story, so you can see where each thread is and where it goes quiet. Choose **Plotris · plot grid** in the bar at the top of a book. (On a phone the tab shows only "Plotris".) The screen says "Rows are scenes. Columns are plot lines. Empty cells show where a thread goes quiet."
 
-**Rows** are the scenes of the book, in order, each with its number, a tick if it is complete, its title (choose it to open the scene) and its labels. Note pages are not rows, and sections have no row of their own. With no scenes the grid says "No scenes yet."
+**Rows** are the scenes of the book, in order, each with its number, a tick if it is complete, its title (choose it to open the scene) and its labels. Sketchpads are not rows, and sections have no row of their own. With no scenes the grid says "No scenes yet."
 
 **Plot lines** are the columns: one for each thread you want to follow, such as a debt, a romance or a secret. Choose **Add plot line**. The new line is called "Plot line 1" (or the next number), with its name ready to type over; **Enter** saves the name. A plot line needs a name: an empty one is not taken, and the line keeps its old name. Each column has a **⋯** button with **Rename**, **Move left**, **Move right** and **Delete plot line**. Deleting always asks first: "Delete the plot line “Debt”?", or, when it holds notes, "Delete the plot line “Debt” and its 3 notes?". The notes go with it, and there is no undo. With no plot lines the grid says "No plot lines yet. Add one for each thread you want to follow, such as a debt, a romance or a secret."
 
-**Notes in cells.** Choose a cell, or press **Enter** on it, to write a short note on where that thread stands in that scene. **Enter** saves, **Shift+Enter** starts a new line, and **Escape** cancels what you typed in that cell. Leaving the cell also saves. With the keyboard, the grid is one stop for Tab; inside it, the arrow keys move between cells, and **Home** and **End** go to the first and last plot line of the row. A note can be up to 2,000 characters; at the limit the cell says "A note can be up to 2,000 characters. Typing stops here." (Longer notes belong in the scene card's synopsis or a note page.)
+**Notes in cells.** Choose a cell, or press **Enter** on it, to write a short note on where that thread stands in that scene. **Enter** saves, **Shift+Enter** starts a new line, and **Escape** cancels what you typed in that cell. Leaving the cell also saves. With the keyboard, the grid is one stop for Tab; inside it, the arrow keys move between cells, and **Home** and **End** go to the first and last plot line of the row. A note can be up to 2,000 characters; at the limit the cell says "A note can be up to 2,000 characters. Typing stops here." (Longer notes belong in the scene card's synopsis or a sketchpad.)
 
 These cell notes are the plot grid's own short texts. You can also stick one of your notes (the post-its, section 35) on a cell or a whole plot line: an open cell has **Add a note on this cell** and, once it has notes, **See its notes (1)**; **Ctrl+Alt+M** (Cmd+Option+M on a Mac) on a cell does the same as the first. A plot line's **⋯** menu has **Add a note…** and **See its notes**. Cells and plot lines with notes show how many.
 
@@ -623,7 +623,7 @@ With no scenes or no plot lines the grid also says "Nothing to fit together yet.
 
 **Show only one label.** When the book has labels, the binder has a **Show:** list at the top. Choose a label, and rows without it are dimmed. Choose **All** to show everything again.
 
-**Mark as complete.** Tick **Complete** on the scene card, or choose **Mark as complete** in a scene's, chapter's or section's **⋯** menu (**Mark as not complete** takes it off). A complete row has a tick before its title. When every scene in a chapter is complete, the binder offers **Mark chapter as complete** under it (or **Mark section as complete**). On the corkboard, a group's heading counts its complete scenes (section 25). Note pages have no complete mark.
+**Mark as complete.** Tick **Complete** on the scene card, or choose **Mark as complete** in a scene's, chapter's or section's **⋯** menu (**Mark as not complete** takes it off). A complete row has a tick before its title. When every scene in a chapter is complete, the binder offers **Mark chapter as complete** under it (or **Mark section as complete**). On the corkboard, a group's heading counts its complete scenes (section 25). Sketchpads have no complete mark.
 
 If a scene's last changes could not be saved yet, a mark is refused and a banner says "“*title*” was not marked: its last changes could not be saved on this device yet. Try again once they are saved." The banner goes once they are saved.
 
@@ -639,33 +639,33 @@ A chapter can hold **sections**: a level between the chapter and its scenes, for
 
 In any folder that holds sections, the loose scenes and the sections are counted in **one sequence**, in the order they sit. So a chapter holding a scene, then a section, then a scene numbers them 2.1, 2.2 and 2.3, and the section's own scenes are 2.2.1, 2.2.2. This applies wherever sections sit beside loose scenes, also at the top level of the book or inside an act. A chapter with no sections is numbered as it always was.
 
-A folder that holds only note pages (at least one, and no scene anywhere inside it), such as a "Research" chapter, takes no number and does not move the numbers of the folders after it. A new, empty folder does take a number.
+A folder that holds only sketchpads (at least one, and no scene anywhere inside it), such as a "Research" chapter, takes no number and does not move the numbers of the folders after it. A new, empty folder does take a number.
 
-## 29. Procrastinote: note pages
+## 29. Procrastinote: sketchpads
 
-Procrastinote (note pages) gives you pages for ideas, research and scraps that live in the binder with your scenes but are **not part of the book**. Taking notes feels like work. It isn't writing.
+Procrastinote (sketchpads) gives you pages for ideas, research and scraps that live in the binder with your scenes but are **not part of the book**. Taking notes feels like work. It isn't writing.
 
-Procrastinote is also the name of the page that lists every note in the book: your post-it notes, your loose notes and your note pages. Section 35 covers that page and the notes themselves. A note page is still a page; nothing about it changed.
+Procrastinote is also the name of the page that lists every note in the book: your post-it notes, your loose notes and your sketchpads. Section 35 covers that page and the notes themselves. A sketchpad is still a page; nothing about it changed. (Earlier versions of Inkcomplete called sketchpads “note pages”.)
 
-**Add a note page.** **Add note page** at the top of the binder adds one at the top level; **Add note page** in a folder's **⋯** menu (a chapter, section, act or part) adds one there. It opens at once, called "Untitled note". To turn an existing scene into a note page, choose **Turn into a note page** in its menu; **Turn into a scene** turns it back. Nothing in the text changes, but turning a page into a note page (or back) clears its undo history: **Ctrl+Z** cannot go back past that point.
+**Add a sketchpad.** **Add sketchpad** at the top of the binder adds one at the top level; **Add sketchpad** in a folder's **⋯** menu (a chapter, section, act or part) adds one there. It opens at once, called "Untitled sketchpad". To turn an existing scene into a sketchpad, choose **Turn into a sketchpad** in its menu; **Turn into a scene** turns it back. Nothing in the text changes, but turning a page into a sketchpad (or back) clears its undo history: **Ctrl+Z** cannot go back past that point.
 
-**How a note page looks.** In the binder a note page has a pencil before its title (screen readers hear "Note page"). The editor's heading says "Note page" and its word count, and the text box is called "Note page text". The **Scene card** tab shows the heading **Note page**, then "Not part of the book." and a link, **Listed in Procrastinote · notes**, which opens the Procrastinote page (section 35). Below that are only two things: its **Note title** and its **Labels**.
+**How a sketchpad looks.** In the binder a sketchpad has a small sketchpad icon (a spiral-bound pad with a pencil line on it) before its title, and its title is in a colour of its own, violet, so it stands apart from the scenes (screen readers hear "Sketchpad"). **Add sketchpad** carries the same icon. A sketchpad made before they were called sketchpads keeps its title, such as "Untitled note", until you rename it. The editor's heading says "Sketchpad" and its word count, and the text box is called "Sketchpad text". The **Scene card** tab shows the heading **Sketchpad**, then "Not part of the book." and a link, **Listed in Procrastinote · notes**, which opens the Procrastinote page (section 35). Below that are only two things: its **Note title** and its **Labels**.
 
-**What a note page is left out of.**
+**What a sketchpad is left out of.**
 
 - the book's word count at the foot of the binder;
 - the numbers of scenes and chapters (it has none, and it does not use one up);
 - the corkboard and the plot grid, including its quiet stretches;
 - "k of n complete" and the **Mark chapter as complete** offer;
-- everything sent to Claude: the short notes on other scenes and the whole-book check never include a note page. While a note page is open the assistant is off: no typo fixes, no continuations, no notes, and **Ask Claude** says "Open a scene to ask about it."
+- everything sent to Claude: the short notes on other scenes and the whole-book check never include a sketchpad. While a sketchpad is open the assistant is off: no typo fixes, no continuations, no notes, and **Ask Claude** says "Open a scene to ask about it."
 
-A note page can carry labels but has no complete mark. (A complete mark it had as a scene is kept, hidden, and shows again if you turn it back into a scene.)
+A sketchpad can carry labels but has no complete mark. (A complete mark it had as a scene is kept, hidden, and shows again if you turn it back into a scene.)
 
-A note page is kept in the zip export and synced to your storage like a scene. If one device turns a scene into a note page while the other edits it, the **Needs your attention** screen shows both, with a **Page** row ("Scene" or "Note page").
+A sketchpad is kept in the zip export and synced to your storage like a scene. If one device turns a scene into a sketchpad while the other edits it, the **Needs your attention** screen shows both, with a **Page** row ("Scene" or "Sketchpad").
 
-**Move to trash** asks "Move this note page to the trash?" when the page has words. Moving a folder asks, counting scenes and note pages apart, for example "Move “The ferry” and its 2 scenes and 1 note page to trash?" or "Move “Research” and its 1 note page to trash?". A trashed note page is listed on the Trash screen as a **Note page** (section 42).
+**Move to trash** asks "Move this sketchpad to the trash?" when the page has words. Moving a folder asks, counting scenes and sketchpads apart, for example "Move “The ferry” and its 2 scenes and 1 sketchpad to trash?" or "Move “Research” and its 1 sketchpad to trash?". A trashed sketchpad is listed on the Trash screen as a **Sketchpad** (section 42).
 
-In a novel, a note page has **Aa**, **Insert picture** and the **History** tab, as a scene does (sections 38, 39 and 41). In a screenplay it has the **History** tab only. Find and replace looks in note pages only when you tick **Note pages too** (section 43).
+In a novel, a sketchpad has **Aa**, **Insert picture** and the **History** tab, as a scene does (sections 38, 39 and 41). In a screenplay it has the **History** tab only. Find and replace looks in sketchpads only when you tick **Sketchpads too** (section 43).
 
 ## 30. If something looks wrong
 
@@ -680,15 +680,15 @@ In a novel, a note page has **Aa**, **Insert picture** and the **History** tab, 
 | "Could not save that beat. The scene may have been removed." | The scene was moved to the trash, for example on another device, while you chose its beat. |
 | "Could not save this note. Your text is still here. Try again." on the plot grid | Press **Enter** in the cell to try again. The note is kept until it is saved or you discard it (section 26). |
 | "This plot line was removed on another device, so this note could not be saved. Your text is still here." or "This scene was removed, so this note could not be saved. Your text is still here." | The note waits in a box under the plot grid. Copy the text to where you want it, then choose **Discard this note**. |
-| "A note can be up to 2,000 characters. Typing stops here." | Plot grid notes are short. Put longer notes in the scene's synopsis or a note page. |
+| "A note can be up to 2,000 characters. Typing stops here." | Plot grid notes are short. Put longer notes in the scene's synopsis or a sketchpad. |
 | "This note is longer than 2,000 characters because two versions were joined. You can shorten it, but not make it longer." | Two devices changed the same plot grid note, and both versions were kept. Tidy it up. |
 | "A note on the plot grid was changed on both devices. It now holds both versions." | Both texts are in the cell, this device's first, then a blank line, then the other's. Keep what you want. |
 | "A scene’s marks were changed on both devices. Labels from both are kept, and it is complete if either device marked it." | Take off any label or complete mark you had removed on one device; it may have come back (section 31). |
 | A card moved to the end of a chapter landed inside a section | The end of a group is after its last scene, and that scene was in a section. Use **Move into…** in the binder to put the scene after the section (section 25). |
-| Scene numbers changed after you added a section or a note page | Inside a folder with sections, scenes and sections share one sequence, and a folder of only note pages takes no number (section 28). |
+| Scene numbers changed after you added a section or a sketchpad | Inside a folder with sections, scenes and sections share one sequence, and a folder of only sketchpads takes no number (section 28). |
 | The corkboard heading has no "of … complete" | It appears once at least one scene in that group is marked complete. |
 | A label pill is missing from a scene | The label was deleted, perhaps on another device. Add a label with that name again and tick it on the scene. |
-| A note page is counted, numbered or has a full scene card on another device | That device runs an older version of Inkcomplete. Reload the page there (section 31). |
+| A sketchpad is counted, numbered or has a full scene card on another device | That device runs an older version of Inkcomplete. Reload the page there (section 31). |
 | A plot line, label or story bible entry you removed is back | It was changed on another device before the two synced, so it was kept. Remove it again. |
 | "Could not save your last changes on this device." and **Not saved** in the top bar | The browser refused to store the text. Your latest typing is still held for recovery. Free some space, check that the browser is not in a private window, and export the book as a zip. |
 | "Could not save on this device. Your browser may be out of space or blocking storage." on the home screen | The browser refused to store a new or opened book. Free some space and check that the browser is not in a private window. |
@@ -696,7 +696,7 @@ In a novel, a note page has **Aa**, **Insert picture** and the **History** tab, 
 | **Tab** moved focus out of the script instead of changing the line type | You pressed **Escape** just before. **Escape** then **Tab** leaves the script on purpose; the next **Tab** changes the type again. |
 | Lines after one you typed turned grey, and **Line type** is greyed out on them | They say "Kept as written". A line that starts a comment (`/*`) or a note (`[[`) hides what follows, as in any Fountain app, until it is closed with `*/` or `]]`. The text is still yours; close the comment to get the lines back (section 32). |
 | A screen reader says "This line cannot be Dialogue here" (or another type) | The file could not keep that type in that place, for example Dialogue with no Character above it. Nothing was changed. |
-| No "Page 1 of 3 · about 3 minutes" above the text | It shows for a scene of a screenplay, a moment after you stop typing. A note page shows its word count instead. |
+| No "Page 1 of 3 · about 3 minutes" above the text | It shows for a scene of a screenplay, a moment after you stop typing. A sketchpad shows its word count instead. |
 | A dialog says "2 characters cannot be printed in the PDF’s typeface and will show as “?”: …" | The PDF's typeface lacks those characters. **Export anyway** prints a "?" for each; **Cancel** goes back. The Fountain export keeps them (section 33). |
 | "Could not save this note. Try again." on a note, in **Attach this note**, or beside one of Claude's notes after **Keep as a note** | The browser refused to store the change, so nothing changed. Try again; if it keeps happening, free some space and export the book as a zip. |
 | "Could not export the PDF.", "Could not export the Final Draft file.", "Could not export the Fountain file.", "Could not export the Word document.", "Could not export the Markdown file." or "Could not export the book." | The file was not made. Try again. If it keeps happening, export the book as a zip file and open an issue (below). |
@@ -746,7 +746,7 @@ In a novel, a note page has **Aa**, **Insert picture** and the **History** tab, 
 | "Your unsaved note is back." | A note you were typing was not added before the tab closed or you left. Its text was kept on this device. Finish it, or choose **Cancel** and **Discard note**. |
 | "This note is too long. Shorten it to 10,000 characters or fewer." | A note or reply can hold up to 10,000 characters. |
 | A tab keeps saying **Saving…**, or that the save failed, in a book with notes | It may be a tab of an older Inkcomplete left open in the same browser. Reload that tab (section 31). |
-| "There is nothing to export yet." | The book, or the chapter chosen under **What to export**, has no scene with text. Note pages and the trash do not count. Choose another chapter, or write something first (section 37). |
+| "There is nothing to export yet." | The book, or the chapter chosen under **What to export**, has no scene with text. Sketchpads and the trash do not count. Choose another chapter, or write something first (section 37). |
 | "Unlock to keep saving" in the top bar, or "Unlock your storage keys to keep saving there." on the storage screen | Your S3 storage keys are locked on this device. Choose **Unlock** and type your passphrase. Your writing is safe on this device (section 36). |
 | "Enter your storage keys to keep saving" in the top bar, or "Enter your storage keys again to keep saving there." on the storage screen | This device has no S3 storage keys. Choose **Enter the keys** and fill in the form again (section 36). |
 | "That passphrase did not unlock your keys." | Check the passphrase for your storage keys. If you have forgotten it, choose **Remove these keys** in **Settings** and enter the keys again with a new passphrase. |
@@ -801,7 +801,7 @@ In a novel, a note page has **Aa**, **Insert picture** and the **History** tab, 
 | Words you wrote late yesterday count for today, or the other way round | Words go to the day the device you typed on believes it is. Check that device's clock and time zone (section 47). |
 | Focus mode did not use the full screen | Tick **Use the full screen** in **Focus settings** or in **Settings**. Some browsers refuse it, and an iPhone cannot do it; focus mode works without it (section 49). |
 | **Ctrl+Alt+F** (Cmd+Option+F) does nothing | A window, such as a question, is open over the book, or your browser or system took the keys. Use **Focus** above the text instead (section 49). |
-| The promise clock is not running | It runs only while you type in a scene of the book, and stands still a minute after your last key. Typing in a note page or in Sideworld does not run it. With counting switched off on this device, no promise is offered (section 48). |
+| The promise clock is not running | It runs only while you type in a scene of the book, and stands still a minute after your last key. Typing in a sketchpad or in Sideworld does not run it. With counting switched off on this device, no promise is offered (section 48). |
 | **Sharing** is not at the foot of the binder | It is offered in novels only, not in a screenplay. On a phone or a narrow window the binder is folded away: open it with **Binder** (section 2). |
 | The email has no attachment | Your browser cannot attach a file to an email by itself. The Word file was downloaded when you chose **Share**: attach it to the email yourself, or choose **Download again** (section 51). |
 | **The copy is in your OneDrive** instead of a link | Microsoft did not let Inkcomplete make a link with the narrow access it has, and Inkcomplete does not ask for more. The copy is in your OneDrive: choose **Open in OneDrive**, find the copy and choose Share there (section 51). |
@@ -833,7 +833,7 @@ Found a bug or want to ask for something? Open an issue at https://github.com/In
 - **A folder on your computer has no bin or version history.** Google Drive and OneDrive keep deleted files in their bin, and earlier versions of files, for a while, so you can get older text back there. A folder on your computer keeps nothing like that: a file overwritten or deleted there is gone. Nor does an S3 bucket, unless you turn on versioning there (the [setup guide](s3-setup.md) recommends it). Keep backups: export the book as a zip now and then (section 7).
 - **The assistant is a helper, not an editor.** Typo fixes miss real-word slips and some British and American spelling pairs (section 19). Notes and answers can be wrong. Nothing the assistant writes is saved except the fixes, continuations and notes you let it apply, which are ordinary edits in your book.
 - **The key and a shared address.** Every site published under the same GitHub account address, `inkcomplete.github.io`, can read this app's browser storage. While your key is remembered on the device (section 17), such a site could also use it. The same goes for your S3 storage keys while they are remembered (section 36), and the address of your bucket is stored in plain form. This matters only if someone publishes another site under that account; if you run your own copy, publish it under an account or domain that holds nothing else.
-- **An older version of Inkcomplete on another device, or in a tab left open.** Reload Inkcomplete on every device, and in every open tab, after an update. An older version knows nothing of what this step added. When it merges the book's details with a change from this device, it leaves out the beats of the plot grid, the book's list of labels, and the labels, label notes and complete marks on chapters and sections. This version notices and keeps them, so with one older copy and one current copy nothing is dropped. With a third device that has not synced since, a beat, a label, or a label or complete mark on a chapter or section can still be lost, or one you removed can come back; check them once every device has reloaded. It can bring back a story bible entry you moved to the trash on this device; move it to the trash again. It shows sections as plain folders, and starts the scene numbers again inside them. It shows note pages as ordinary scenes: it counts them in the word total, numbers them, runs the assistant inside them, and **may send them to Claude** as other scenes and in a whole-book check. With two devices on different versions, that is a privacy point: a note page you never meant for Claude can reach it from the older device. It does not show your notes (the post-its) at all; see below.
+- **An older version of Inkcomplete on another device, or in a tab left open.** Reload Inkcomplete on every device, and in every open tab, after an update. An older version knows nothing of what this step added. When it merges the book's details with a change from this device, it leaves out the beats of the plot grid, the book's list of labels, and the labels, label notes and complete marks on chapters and sections. This version notices and keeps them, so with one older copy and one current copy nothing is dropped. With a third device that has not synced since, a beat, a label, or a label or complete mark on a chapter or section can still be lost, or one you removed can come back; check them once every device has reloaded. It can bring back a story bible entry you moved to the trash on this device; move it to the trash again. It shows sections as plain folders, and starts the scene numbers again inside them. It shows sketchpads as ordinary scenes: it counts them in the word total, numbers them, runs the assistant inside them, and **may send them to Claude** as other scenes and in a whole-book check. With two devices on different versions, that is a privacy point: a sketchpad you never meant for Claude can reach it from the older device. It does not show your notes (the post-its) at all; see below.
 - **A plot note on a scene trashed elsewhere.** If one device moves a scene to the trash while the other writes a plot grid note for it, the note is kept in the book's details but is not shown anywhere, and nothing says so.
 - **Something trashed or deleted for good can come back.** No text is lost in any of these; move it to the trash, or delete it for good, again:
   - A device that was offline while you moved a scene to the trash and then deleted it for good puts its live scene back when it comes online.
@@ -846,7 +846,7 @@ Found a bug or want to ask for something? Open an issue at https://github.com/In
 - **The last words of a plot note.** A plot grid note is saved when you press Enter or leave the cell, not on every keystroke like a scene. If the browser crashes while you are typing in a cell, the words typed since the cell opened can be lost.
 - **A label deleted on one device while it is used on the other.** If you delete a label on one device while the other device puts that label on a scene, the label disappears from view on both. The scene's file still names it, but no pill shows. Make the label again and tick it on the scene.
 - **A label or complete mark taken off can come back.** If you take a label or a complete mark off a scene on one device, and the other device changed that scene's marks (or saved the scene) before the two synced, the mark comes back, because marks from both devices are joined (section 27). Take it off again.
-- **Marks on one device, text on the other.** A label or complete mark changed on one device while the scene's text or card was changed on the other goes to the **Needs your attention** screen (section 12), with **Labels** and **Complete** rows, and a **Page** row for a note page.
+- **Marks on one device, text on the other.** A label or complete mark changed on one device while the scene's text or card was changed on the other goes to the **Needs your attention** screen (section 12), with **Labels** and **Complete** rows, and a **Page** row for a sketchpad.
 - **A chapter or section removed while a scene moves.** If one device moves a chapter or section to the trash while the other moves a scene out of it, or to a new place within it, that scene can end up in the trash. Its text is kept there (section 13). **Needs your attention** then says, for example, "A scene in “Storm” was moved on this device but moved to the trash on the other device. It is now in the book’s trash." On the device that removed it, it says "A scene in “Storm” was moved on the other device but moved to the trash on this device. It is now in the book’s trash."
 - **Marks on a chapter inside an act.** The corkboard groups by the folders at the top of the book. When a chapter sits inside an act, the chapter's labels and complete mark are not shown on the corkboard; they show in the binder.
 - **A starter label's pill can go missing.** In one rare case, when two copies of an older book are first synced together, a starter label ("Needs review", "Rework" or "Sent for proofreading") used on a chapter can drop out of the label list, and its pill is no longer shown. Make the label again and tick it on the chapter.
@@ -857,7 +857,7 @@ Found a bug or want to ask for something? Open an issue at https://github.com/In
 - **The Fountain export may add a closing `*/`.** If a scene ends inside a comment that was never closed, the export adds a line holding `*/` after that scene, so the comment does not swallow the scenes after it. This is the only change the export makes to your words. The last scene is left as written. Importing that file gives the scene back with the extra line.
 - **A title page typed at the top of a scene is plain text in the Fountain file.** The app does not print such lines, but in one file they come after the book's own title block, where other Fountain apps read them as action and print them. Importing the file into Inkcomplete gives them back as they were.
 - **Importing a Fountain file splits it at scene headings.** A file made from a script whose scene files each held several scene headings comes back as more, smaller scenes. The words are all there, in the same order.
-- **Exports leave things out.** The PDF, Final Draft and Fountain files leave out note pages and the names of folders (acts, chapters and sections). The PDF and Final Draft files also leave out comments between `/*` and `*/`, notes in `[[` and `]]`, section lines starting with `#`, synopsis lines starting with `=`, a title page typed at the top of a scene, and scene numbers such as `#12#` typed in a heading; the Fountain file keeps those in the text. The zip export holds everything.
+- **Exports leave things out.** The PDF, Final Draft and Fountain files leave out sketchpads and the names of folders (acts, chapters and sections). The PDF and Final Draft files also leave out comments between `/*` and `*/`, notes in `[[` and `]]`, section lines starting with `#`, synopsis lines starting with `=`, a title page typed at the top of a scene, and scene numbers such as `#12#` typed in a heading; the Fountain file keeps those in the text. The zip export holds everything.
 - **Final Draft files have not been tested in Final Draft.** The Final Draft export follows the file format as far as it could be checked here, but nobody has yet opened one in Final Draft itself. If you try it, the list of what to look for is in the owner's checks (docs/manual-checks.md, section 9), and an issue telling us what you saw helps.
 - **The script page and the PDF use different typefaces.** The script is shown in Courier Prime, which comes with the app, whatever you chose under **How the page looks** (section 38). The PDF is set in the standard Courier of whatever reads it and embeds no typeface, so its lines can break a little differently from the screen.
 - **Notes in an older version of Inkcomplete.** An older version, on another device, does not show your notes (section 35) at all, but leaves them alone and keeps syncing the book's text. A zip it exports has no notes, and if it moves the book to another folder, the notes stay in the old folder (and on your updated devices). A zip from this version opened in an older version loses its notes there. Update every device and nothing is lost: the notes are still in your storage.
@@ -931,17 +931,17 @@ Found a bug or want to ask for something? Open an issue at https://github.com/In
 
 A screenplay is written in a script editor, where **Tab** changes a line's type and **Enter** starts the line that usually follows. Inkcomplete keeps it as plain Fountain text, a format most screenwriting programs read.
 
-**Start one.** On the home screen, give the book a title, choose **A screenplay** under **What are you writing?**, and choose **Create book**. In the list of books it has the word "Screenplay" under its title. Add a chapter and a scene as in section 3 (the folders can be acts; they are not printed). The editor's placeholder is "Start writing…", and the first line of a new scene is a scene heading. Selecting all the text and deleting it leaves that same first line (on a note page, an action line).
+**Start one.** On the home screen, give the book a title, choose **A screenplay** under **What are you writing?**, and choose **Create book**. In the list of books it has the word "Screenplay" under its title. Add a chapter and a scene as in section 3 (the folders can be acts; they are not printed). The editor's placeholder is "Start writing…", and the first line of a new scene is a scene heading. Selecting all the text and deleting it leaves that same first line (on a sketchpad, an action line).
 
 **What is different from a novel.**
 
-- The first view is **Script**, not **Write**. **Make a Scene · corkboard** and **Plotris · plot grid** work as before; **Sideworld · story bible** and **Procrastinote · notes** too. A note page in a screenplay is also written in the script editor, with no assistant, and stays out of the page count and every export.
+- The first view is **Script**, not **Write**. **Make a Scene · corkboard** and **Plotris · plot grid** work as before; **Sideworld · story bible** and **Procrastinote · notes** too. A sketchpad in a screenplay is also written in the script editor, with no assistant, and stays out of the page count and every export.
 - The **Export (save a copy)** menu has the screenplay's own items (PDF, Final Draft, Fountain and the zip) in place of a novel's, and the binder has **Import a Fountain file** in place of **Import a manuscript** (section 33).
 - The scene's name in the binder, the corkboard and the plot grid is its first scene heading, without a scene number such as `#12#` at its end. A scene with no heading is called "Untitled scene". The scene card has no **Scene title** and no **Word target**; its other fields are the same. A line under the card says the scene is stored as a Fountain text file.
 - Pages are counted in place of words (below).
 - **Wordict · progress**, goals, **Make a promise** and **Focus** work in a script as in a novel (sections 47 to 49), and count words, not pages: every word of the script, character names and scene headings included. The binder still shows the page total. In focus mode a script fades line by line.
 - **Settings** has an **Author** field for the book (section 33).
-- There is no **Aa**, **Insert picture** or **Find and replace** for the script. The script page is always in Courier Prime and does not follow **How the page looks** (section 38); a screenplay's note pages are in the script editor too. Story bible entries work as in a novel, pictures and look included. A screenplay can have a cover and a Pictures page (section 40), and its **History** tab and **Trash** work as in a novel (sections 41 and 42): a version, or a scene in the trash, is shown as plain lines of script, and the trash names a scene by its scene heading.
+- There is no **Aa**, **Insert picture** or **Find and replace** for the script. The script page is always in Courier Prime and does not follow **How the page looks** (section 38); a screenplay's sketchpads are in the script editor too. Story bible entries work as in a novel, pictures and look included. A screenplay can have a cover and a Pictures page (section 40), and its **History** tab and **Trash** work as in a novel (sections 41 and 42): a version, or a scene in the trash, is shown as plain lines of script, and the trash names a scene by its scene heading.
 
 **The line types.** The picker offers seven.
 
@@ -983,7 +983,7 @@ Typing a marker is read as the marker. Typing `/*` opens a comment, and every li
 
 **Pages.** A page is 55 lines, and a script runs about a minute to a page. Above the text of a scene, the status reads, for example, "Page 3 of 12 · about 12 minutes" (or "Page 1 of 1 · about 1 minute"): the page the open scene starts on, how long the whole script is, and the time that makes. It appears a moment after you stop typing. At the foot of the binder, the word total is replaced by the page total, such as "12 pages" or "1 page". On **Make a Scene · corkboard**, a group's heading and each card show pages in place of words: "under 1 page", "1 page", "3 pages". A group keeps "outline only" when it has no text and "2 of 3 complete" once a scene is marked complete.
 
-Pages are laid out as they will print. A scene heading or a character name is never the last line on a page. When dialogue runs over the foot of a page, the page ends with (MORE) and the next begins with the name and (CONT'D). A line of three or more equals signs, `===`, on its own forces a new page, as in other Fountain apps; inside a comment (`/*` … `*/`) or a note that runs over lines it is commented out like the rest and forces nothing. A forced break is ignored straight after a scene heading or a character name on its own, so those stay with what follows them; it is also ignored at the top of a page, and one at the very end adds no page. The title page, note pages and folders are not counted.
+Pages are laid out as they will print. A scene heading or a character name is never the last line on a page. When dialogue runs over the foot of a page, the page ends with (MORE) and the next begins with the name and (CONT'D). A line of three or more equals signs, `===`, on its own forces a new page, as in other Fountain apps; inside a comment (`/*` … `*/`) or a note that runs over lines it is commented out like the rest and forces nothing. A forced break is ignored straight after a scene heading or a character name on its own, so those stay with what follows them; it is also ignored at the top of a page, and one at the very end adds no page. The title page, sketchpads and folders are not counted.
 
 **Copy and paste.** Text pasted from another program keeps every character, including a leading `!`, `@` or `.`. When you paste several lines, the first and last pieces join the text where your cursor is, and the lines between are read as Fountain would read them: a pasted line that begins with INT. is a scene heading. Copy whole lines in Inkcomplete and paste them back, in this script or another, and they keep their types. Copy only part of a line and you get just the words you selected.
 
@@ -998,9 +998,9 @@ Pages are laid out as they will print. A scene heading or a character name is ne
 - **PDF.** US Letter paper, Courier 12 point, 55 lines to a page, in the standard screenplay layout. The first page is a title page with the book's title in capitals and, only if you have set an author, "Written by" and the name; it is not numbered or counted. Page numbers, such as "2.", are at the top right from the next page. Scene headings are bold; `*italic*`, `**bold**` and `_underline_` print as they say. Lyric lines starting with `~` and dual-dialogue names ending in `^` print as ordinary dialogue.
 - **Final Draft (.fdx).** The file Final Draft and other screenwriting programs open. Each scene heading, block of action, character, parenthetical, dialogue and transition is a paragraph of its own type, a line break inside a block is kept, a Centred line is a centred paragraph, `===` starts a new page, and there is a title page. It has not been tested in Final Draft itself (section 31).
 - **Fountain (.fountain).** One plain text file: `Title:` and, with an author, `Author:` lines, a blank line, then every scene in book order with one blank line between them. It holds your words exactly, with every character, including comments and notes, so it is the file to use when the PDF cannot print something. It adds nothing from the scene card.
-- **Book as a zip file.** The whole book, as in section 7, with its scenes as `.fountain` files. It is the only export that holds note pages, the trash and your settings.
+- **Book as a zip file.** The whole book, as in section 7, with its scenes as `.fountain` files. It is the only export that holds sketchpads, the trash and your settings.
 
-All three script files leave out note pages and folder names. The PDF and Final Draft files also leave out comments, notes, section and synopsis lines and scene numbers typed in headings, which the Fountain file keeps (section 31).
+All three script files leave out sketchpads and folder names. The PDF and Final Draft files also leave out comments, notes, section and synopsis lines and scene numbers typed in headings, which the Fountain file keeps (section 31).
 
 **Characters the PDF cannot print.** If the book holds characters the PDF's typeface lacks, a message appears before anything downloads, for example: "2 characters cannot be printed in the PDF’s typeface and will show as “?”: ☺ (2), ★ (1). The Fountain export keeps them." (a character that would show as blank, or an accent on its own, is listed by its code, such as U+200B). A letter stored as a plain letter plus a separate accent, as some Mac apps write it, is printed as the one accented letter; your text is not changed. Choose **Export anyway** to download the PDF with a "?" in each place, or **Cancel**. The typeface is the standard Courier, which is part of every PDF reader and is not stored in the file. It covers the letters of Western European languages, ordinary punctuation, curly quotes, dashes, the ellipsis and the euro sign, and does not cover most other alphabets or emoji (section 31).
 
@@ -1014,12 +1014,12 @@ All three script files leave out note pages and folder names. The PDF and Final 
 
 ## 34. The assistant in a screenplay
 
-The assistant works in a screenplay under the same switches, key and limits as in a novel (sections 17 to 23). A note page has none. Typo fixes, continuations, notes and questions read the script as Fountain text.
+The assistant works in a screenplay under the same switches, key and limits as in a novel (sections 17 to 23). A sketchpad has none. Typo fixes, continuations, notes and questions read the script as Fountain text.
 
 - **Typo fixes** (section 19) are made only in Action, Dialogue and Parenthetical lines. They never change capitals or brackets, never add a full stop at the end of a line, and are thrown away if they would change any line's type. A fix is still one undo step and is listed with **Undo**.
 - **Continue from here** (section 20) offers at most the first sentence of one line: more of the line you are on, or one new line after it. On a new, empty line it offers that line's text in its type, for example Dialogue under a Character. **Tab** accepts it when it is showing; with none showing, **Tab** changes the line type as usual. **Escape** drops it, and the next **Tab** leaves the script. A new scene heading is offered whole, to the end of its line. A continuation that would change another line, would be a note or comment, would add `/*`, `*/`, `[[` or `]]` anywhere in a line, or is a character's name alone, is not shown. A line the continuation adds is read from its text, like a pasted line.
 - **Claude’s notes** (section 21) have a fourth kind in a screenplay, **Unfilmable**, for action that states a thought or feeling the camera cannot show. Its text is always: “…” tells us a thought. Show it with an action? (with the quoted words in the curly quotes). An Unfilmable note is shown only on action. Notes with an **Apply** button are offered only for words in action, dialogue or parentheticals, and not where applying would change a line's type or add `/*`, `*/`, `[[` or `]]`.
-- **Ask Claude** and **Check the whole book** (section 22) get the scenes as Fountain, the way you wrote them. Everything in a scene is sent, including notes in `[[` and `]]` and commented-out passages in it, so do not leave in a scene what you would not send. Those notes are part of the script; your post-it notes (section 35) are not, and go only when you tick **Include the notes on this scene**. Note pages are never sent.
+- **Ask Claude** and **Check the whole book** (section 22) get the scenes as Fountain, the way you wrote them. Everything in a scene is sent, including notes in `[[` and `]]` and commented-out passages in it, so do not leave in a scene what you would not send. Those notes are part of the script; your post-it notes (section 35) are not, and go only when you tick **Include the notes on this scene**. Sketchpads are never sent.
 - **Facts** and **Sideworld · story bible** work as in a novel. A story bible name in capitals in a script, such as MARA, still matches the entry for Mara.
 
 ## 35. Procrastinote: notes
@@ -1028,13 +1028,13 @@ The assistant works in a screenplay under the same switches, key and limits as i
 
 A note is a post-it you stick on your book: on some words, a scene, a chapter or section, a story bible entry, a plot grid cell or a plot line, or on nothing at all (a loose note). Notes are for you: questions, reminders, things to check. They are never part of the text, never counted, never printed or exported (except in the zip, and in a Word file when you tick **Include open notes**, sections 37 and 51), and never sent to Claude unless you ask (below). **Procrastinote · notes** is the page that lists them all.
 
-**Not to be confused with** the other things called notes in Inkcomplete: note pages (section 29), which are pages in the binder; **Claude’s notes** in the Assistant tab (section 21); the plot grid's own short texts in its cells (section 26); the **Notes** type in the story bible (section 24); and notes typed into a screenplay between `[[` and `]]` (section 32). In this section, "note" means the post-it.
+**Not to be confused with** the other things called notes in Inkcomplete: sketchpads (section 29), which are pages in the binder; **Claude’s notes** in the Assistant tab (section 21); the plot grid's own short texts in its cells (section 26); the **Notes** type in the story bible (section 24); and notes typed into a screenplay between `[[` and `]]` (section 32). In this section, "note" means the post-it.
 
 ### Add a note
 
-- **On words in a scene, a note page or a story bible entry.** Select the words and choose **Add a note** above the text, or press **Ctrl+Alt+M** (Cmd+Option+M on a Mac). A box called **Note on the selected words** opens beside the text. Type, and choose **Add note**. The words get a highlight with an underline.
-- **On a whole scene, note page or entry.** Choose **Add a note** (or press **Ctrl+Alt+M**) with nothing selected. The box is called **Note on the whole scene** (or **… note page**, **… entry**).
-- **On a chapter, section, scene or note page from the binder.** Choose **Add a note…** in its **⋯** menu. For a story bible entry, the **⋯** button on its row ("Actions for …") has the same item.
+- **On words in a scene, a sketchpad or a story bible entry.** Select the words and choose **Add a note** above the text, or press **Ctrl+Alt+M** (Cmd+Option+M on a Mac). A box called **Note on the selected words** opens beside the text. Type, and choose **Add note**. The words get a highlight with an underline.
+- **On a whole scene, sketchpad or entry.** Choose **Add a note** (or press **Ctrl+Alt+M**) with nothing selected. The box is called **Note on the whole scene** (or **… sketchpad**, **… entry**).
+- **On a chapter, section, scene or sketchpad from the binder.** Choose **Add a note…** in its **⋯** menu. For a story bible entry, the **⋯** button on its row ("Actions for …") has the same item.
 - **On a plot grid cell or a plot line.** Open a cell and choose **Add a note on this cell**, or press **Ctrl+Alt+M** on a cell. A plot line's **⋯** menu has **Add a note…** (section 26).
 - **On a scene, from the corkboard.** Choose the small **+** button on its card ("Add a note", section 25).
 - **A loose note,** attached to nothing: choose **Add a loose note** on the Procrastinote page.
@@ -1045,7 +1045,7 @@ A note can hold up to 10,000 characters of plain text, with line breaks. If you 
 
 ### Notes beside the text
 
-When a scene, note page or entry with open notes is open on a wide window, its notes show beside the text, like the comments in a word processor, each lined up with its words where there is room. Notes on the whole scene, and notes whose words were not found, come first. The column is called "Notes on this scene" (or "… note page", "… entry") for screen readers. Choosing highlighted words opens their note; **Ctrl+Alt+N** (Cmd+Option+N on a Mac) moves you from the text to the note at the cursor, or says "No note here." **Tab** from the text reaches the notes. On a note, **Go to text** (or **Escape**) takes you back to its words, selected.
+When a scene, sketchpad or entry with open notes is open on a wide window, its notes show beside the text, like the comments in a word processor, each lined up with its words where there is room. Notes on the whole scene, and notes whose words were not found, come first. The column is called "Notes on this scene" (or "… sketchpad", "… entry") for screen readers. Choosing highlighted words opens their note; **Ctrl+Alt+N** (Cmd+Option+N on a Mac) moves you from the text to the note at the cursor, or says "No note here." **Tab** from the text reaches the notes. On a note, **Go to text** (or **Escape**) takes you back to its words, selected.
 
 **Notes · 3** above the text says how many notes are open. It is there once the scene has a note (open or resolved); a scene with no notes shows only **Add a note**. On a wide window it shows or hides the notes beside the text. They are shown unless you hide them; hiding them is remembered on this device for every book. On a phone or a narrow window there is no room beside the text, so **Notes · 3** opens the notes as a panel over the text, and **Close notes** closes it. Once every note there is gone, the panel says, for example, "No notes on this scene. Select some words and choose Add a note, or press Ctrl+Alt+M."
 
@@ -1085,32 +1085,32 @@ Unlike a scene deleted for good (section 42), a note deleted for good goes from 
 
 ### Attach to…
 
-Every note has **Attach to…**, loose notes included. A dialog, **Attach this note**, asks what to attach it to: **A scene or note page**, **A chapter or section**, **A story bible entry**, **A plot line**, **A plot grid cell**, or **Nothing: make it a loose note**. Then pick which one from the list below it, and choose **Attach**. Screen readers hear "Note attached." For a note on highlighted words, the dialog says "The note will leave the words it is on." once you pick anything other than where it is.
+Every note has **Attach to…**, loose notes included. A dialog, **Attach this note**, asks what to attach it to: **A scene or sketchpad**, **A chapter or section**, **A story bible entry**, **A plot line**, **A plot grid cell**, or **Nothing: make it a loose note**. Then pick which one from the list below it, and choose **Attach**. Screen readers hear "Note attached." For a note on highlighted words, the dialog says "The note will leave the words it is on." once you pick anything other than where it is.
 
 A note on words that you attach to something else leaves the words behind: it becomes a note on the whole of its new scene, chapter, entry, line or cell. If you pick the scene it is already on, nothing changes and it keeps its words. To put a note on other words, use **Attach to the selected words** (below).
 
 ### When the words change
 
-Inkcomplete looks for a note's words again each time the text is shown, so a note follows its words when you write before or after them, move the scene, renumber it or turn it into a note page. A note never changes your text, and adding one is not a step for **Ctrl+Z**.
+Inkcomplete looks for a note's words again each time the text is shown, so a note follows its words when you write before or after them, move the scene, renumber it or turn it into a sketchpad. A note never changes your text, and adding one is not a step for **Ctrl+Z**.
 
 - If some of the words changed, the note stays on them and says "The words have changed since this note was made."
-- If the words were deleted, or changed so much that Inkcomplete cannot be sure where they are, the highlight goes. The note stays on the scene, at the top of its notes, with the words it was on quoted, and says "The words this note was on have changed or gone." Select the right words and choose **Attach to the selected words**, or choose **Make it a note on the whole scene** (or **… note page**, **… entry**). If you undo the deletion, the highlight comes back.
+- If the words were deleted, or changed so much that Inkcomplete cannot be sure where they are, the highlight goes. The note stays on the scene, at the top of its notes, with the words it was on quoted, and says "The words this note was on have changed or gone." Select the right words and choose **Attach to the selected words**, or choose **Make it a note on the whole scene** (or **… sketchpad**, **… entry**). If you undo the deletion, the highlight comes back.
 - Inkcomplete would rather lose a highlight than put it on the wrong words: a note whose words were deleted is never moved to other words that look like them. A note on a whole paragraph, or on a short line of speech on its own, has no words around it to be found by, so changing a single word in it can lose the highlight, even though the rest is still there. The note itself is never lost.
 
 If the thing a note is on goes away, the note stays. A note on a scene or entry in the trash, or on a chapter, section, plot line or plot grid cell that was removed, is listed under **No longer in the book** on the Procrastinote page, with a sentence such as "The scene this note was on is in the trash." and "It was on: 2.3 Night ferry". A note that was on words keeps them in its line, for example "On “the old lamp” in 2.3 Night ferry". If the scene comes back, so does the note. Otherwise choose **Make it a loose note**, or **Attach to…**.
 
 ### The Procrastinote page
 
-Choose **Procrastinote · notes** in the bar at the top of a book. (On a phone the tab shows only "Procrastinote".) It lists every note in the book and every note page, in book order:
+Choose **Procrastinote · notes** in the bar at the top of a book. (On a phone the tab shows only "Procrastinote".) It lists every note in the book and every sketchpad, in book order:
 
 - **Loose notes** first, newest first (notes made at the same moment on two devices are always shown in the same order);
 - then each chapter (or other top-level folder) as on the corkboard, with **No chapter** for scenes outside any folder: the chapter's own notes, then those on its scenes and sections;
 - **Plotris · plot grid**: notes on plot lines;
 - **Sideworld · story bible**: notes on entries;
-- **Note pages**: a card for each note page, with its title, its first 140 characters and **Open**, followed by the notes on it;
+- **Sketchpads**: a card for each sketchpad, with its title, its first 140 characters and **Open**, followed by the notes on it;
 - **No longer in the book**: notes whose scene, chapter, entry, plot line or cell has gone (above).
 
-At the top, a line counts them, for example "4 open · 1 resolved · 2 note pages". **Add a loose note** opens a box called **Loose note**. The filters are **Show** (**Open**, **Resolved**, **In the trash**, **Everything**), **On** (**Anything**, **Scenes**, **Chapters and sections**, **Story bible**, **Plot grid**, **Loose notes**, **Note pages**, **No longer in the book**), **Label** (notes on scenes, chapters and sections that carry a label, or whose chapter or section does) and **Search notes**. **See its notes** elsewhere shows "Only the notes on …" here, with **Show all notes**. With nothing listed it says "No notes match."; in a book with no notes, "Nothing to procrastinate on yet." The page's address keeps the filters, so **Back** in your browser steps back through them.
+At the top, a line counts them, for example "4 open · 1 resolved · 2 sketchpads". **Add a loose note** opens a box called **Loose note**. The filters are **Show** (**Open**, **Resolved**, **In the trash**, **Everything**), **On** (**Anything**, **Scenes**, **Chapters and sections**, **Story bible**, **Plot grid**, **Loose notes**, **Sketchpads**, **No longer in the book**), **Label** (notes on scenes, chapters and sections that carry a label, or whose chapter or section does) and **Search notes**. **See its notes** elsewhere shows "Only the notes on …" here, with **Show all notes**. With nothing listed it says "No notes match."; in a book with no notes, "Nothing to procrastinate on yet." The page's address keeps the filters, so **Back** in your browser steps back through them.
 
 ### Your name on notes
 
@@ -1179,8 +1179,8 @@ A novel's **Export (save a copy)** menu has five items: **Word document (.docx)*
 
 **Export.**
 
-1. In the binder, under the story bible, choose **Export (save a copy)**, then **Word document (.docx)** or **Markdown (.md)**. A dialog opens, called **Export as a Word document** or **Export as Markdown**. It says: "For sending to someone to read. Note pages, notes, the story bible and the trash are left out."
-2. Under **What to export**, choose **The whole book**, or one of the book's top-level chapters (or acts or parts). A chapter that holds only note pages is not listed.
+1. In the binder, under the story bible, choose **Export (save a copy)**, then **Word document (.docx)** or **Markdown (.md)**. A dialog opens, called **Export as a Word document** or **Export as Markdown**. It says: "For sending to someone to read. Sketchpads, notes, the story bible and the trash are left out."
+2. Under **What to export**, choose **The whole book**, or one of the book's top-level chapters (or acts or parts). A chapter that holds only sketchpads is not listed.
 3. Tick **Include scene titles** if you want each scene's title printed as a small heading. It is off at first; then scenes are separated by a break.
 4. For Word only: choose the **Paper size**, **A4** (chosen at first) or **US Letter**, and type an **Author** if you want one on the title page. The field starts with the name this device remembers from an earlier Word export, or else the author in **Book details** (section 44). When you export the whole book and the book has a cover (section 40), **Include the cover** is there too, ticked at first.
 5. Choose **Export**. While the file is made it says "Exporting…". The file downloads, and the line beside **Export** says, for example, "Exported 4,512 words to My Book.docx." The count is the words of the scenes in the file; headings are not counted.
@@ -1191,11 +1191,11 @@ Your latest typing is saved first, so the file has what is on screen. Exporting 
 
 **Pictures.** The pictures in the scenes exported go into the file, where they stand in the text (below). A picture not on this device yet, or one the book does not hold, is left out, and the line beside **Export** says so, for example "1 picture not on this device yet was left out." or "2 pictures not in the book were left out." Each picture goes in exactly as it is stored in the book.
 
-**Your notes in a Word file.** In the Word dialog, under the author and the cover, is **Include open notes**: "Open notes on the text become Word comments in the margin, with their replies. Resolved notes are left out." It is off each time the dialog opens, and is not among the choices remembered on this device. Ticked, the dialog's first line says "For sending to someone to read. Note pages, the story bible and the trash are left out. Open notes are included as comments." The open notes on words of the scenes in the file, and on whole scenes in the file, become comments: on the words they are on, or, for a note on a whole scene, on that scene. A note whose words were not found starts with "(The words this note was on have changed.)". A note's replies (not those in the trash) follow it in the same comment, each with its date and, if it has one, its name. Each comment carries the note's name, or "Claude" for one of Claude's notes you kept, or else the Word file's author, or else "Note", and the note's date. Notes on a chapter, the story bible, the plot grid, loose notes, resolved notes and notes in the trash never go in. The Markdown file never holds notes. The comments have been checked against the file format, not yet in every version of Word (section 31).
+**Your notes in a Word file.** In the Word dialog, under the author and the cover, is **Include open notes**: "Open notes on the text become Word comments in the margin, with their replies. Resolved notes are left out." It is off each time the dialog opens, and is not among the choices remembered on this device. Ticked, the dialog's first line says "For sending to someone to read. Sketchpads, the story bible and the trash are left out. Open notes are included as comments." The open notes on words of the scenes in the file, and on whole scenes in the file, become comments: on the words they are on, or, for a note on a whole scene, on that scene. A note whose words were not found starts with "(The words this note was on have changed.)". A note's replies (not those in the trash) follow it in the same comment, each with its date and, if it has one, its name. Each comment carries the note's name, or "Claude" for one of Claude's notes you kept, or else the Word file's author, or else "Note", and the note's date. Notes on a chapter, the story bible, the plot grid, loose notes, resolved notes and notes in the trash never go in. The Markdown file never holds notes. The comments have been checked against the file format, not yet in every version of Word (section 31).
 
-**What it never holds.** Note pages, your notes (unless you tick **Include open notes**, above), Claude's notes, the story bible, scenes in the trash, the scene card (synopsis, status, labels, POV, place, facts), the plot grid, your settings and any key.
+**What it never holds.** Sketchpads, your notes (unless you tick **Include open notes**, above), Claude's notes, the story bible, scenes in the trash, the scene card (synopsis, status, labels, POV, place, facts), the plot grid, your settings and any key.
 
-**Chapter headings.** A chapter's heading is its title exactly as the binder shows it. Only when the title is empty, or is still "Untitled chapter" (or "Untitled act", "Untitled part", "Untitled section"), the heading is the word and number instead, such as "Chapter 3", "Act 1" or "Section 2.1", numbered as in section 28. A folder that holds only note pages prints nothing and takes no number. An empty chapter prints its heading. No scene numbers are printed.
+**Chapter headings.** A chapter's heading is its title exactly as the binder shows it. Only when the title is empty, or is still "Untitled chapter" (or "Untitled act", "Untitled part", "Untitled section"), the heading is the word and number instead, such as "Chapter 3", "Act 1" or "Section 2.1", numbered as in section 28. A folder that holds only sketchpads prints nothing and takes no number. An empty chapter prints its heading. No scene numbers are printed.
 
 **The Word file.** A title page with the book's title and, if you typed one, the author. Each top-level folder (a chapter, or an act or part) starts on a new page as a Heading 1; a folder inside it (a section, or a chapter inside an act) is a Heading 2, and anything deeper a Heading 3, so Word's navigation pane shows your structure. With **Include scene titles**, a scene's title is a heading one level below its folder. Scenes are separated by a centred `* * *`. The text is set as a manuscript: Times New Roman 12 point, double-spaced, the first line of each paragraph indented 1.27 cm, except the first paragraph after a heading or a break. Page numbers are at the top right from the second page. A file of one chapter has no title page and starts with the chapter. A picture is a centred paragraph, made to fit the page, with its description as the alt text that screen readers read, and its caption, if it has one, centred under it. With **Include the cover**, the cover is the first page, before the title page. The file is named after the book, for example "My Book.docx", or "My Book - Chapter 2.docx" for one chapter.
 
@@ -1209,7 +1209,7 @@ Importing a Word or Markdown file made this way gives the chapters and scenes ba
 
 ## 38. How the page looks
 
-Choose **Aa** in the line above the text of a scene, a note page or a story bible entry. A small window, **How the page looks**, opens with four controls; **Escape**, or a click outside it, closes it. The same controls are in **Settings**, under **How the page looks**, with a sample paragraph that shows your choice.
+Choose **Aa** in the line above the text of a scene, a sketchpad or a story bible entry. A small window, **How the page looks**, opens with four controls; **Escape**, or a click outside it, closes it. The same controls are in **Settings**, under **How the page looks**, with a sample paragraph that shows your choice.
 
 - **Typeface**: **Literata** (the usual one), **Source Serif 4**, **EB Garamond**, **IBM Plex Sans**, **Atkinson Hyperlegible**, **Courier Prime (typewriter)**, **OpenDyslexic**, **Your device's serif** or **Your device's sans-serif**.
 - **Text size**: a slider from 14 to 28 px, with the size beside it, for example "18 px".
@@ -1218,7 +1218,7 @@ Choose **Aa** in the line above the text of a scene, a note page or a story bibl
 
 **Back to the usual look** puts back Literata, 18 px, **Normal** spacing and **Normal** width. It is greyed out while the usual look is in use.
 
-The look is saved as you choose it, and it is one of your settings, so it follows you to your other devices with them (section 17), and a size chosen at a desk applies on your phone too. It changes only how the text looks on your screen: never the text itself, and never an export. It applies to scenes, note pages and story bible entries in a novel, and to story bible entries in a screenplay. The script page of a screenplay, and a screenplay's note pages, stay in Courier Prime (section 32).
+The look is saved as you choose it, and it is one of your settings, so it follows you to your other devices with them (section 17), and a size chosen at a desk applies on your phone too. It changes only how the text looks on your screen: never the text itself, and never an export. It applies to scenes, sketchpads and story bible entries in a novel, and to story bible entries in a screenplay. The script page of a screenplay, and a screenplay's sketchpads, stay in Courier Prime (section 32).
 
 **Light or dark.** In **Settings**, under **How the page looks**, **Light or dark** offers **Same as this device** (chosen at first), **Light** and **Dark**. It changes the whole app. Unlike the look, it is "Kept on this device only.": a phone at night and a screen at a desk can differ. This manual and the privacy page follow your device's own light or dark setting, not this choice.
 
@@ -1226,7 +1226,7 @@ The look is saved as you choose it, and it is one of your settings, so it follow
 
 ## 39. Pictures
 
-A scene, a note page or a story bible entry can hold pictures: a map, a face, a photo of a place. A picture is a line of its own in the text, with a description and, if you like, a caption under it. The script of a screenplay holds no pictures, but its story bible entries can.
+A scene, a sketchpad or a story bible entry can hold pictures: a map, a face, a photo of a place. A picture is a line of its own in the text, with a description and, if you like, a caption under it. The script of a screenplay holds no pictures, but its story bible entries can.
 
 **Insert a picture.**
 
@@ -1276,7 +1276,7 @@ A picture whose line names a picture the book does not hold shows an empty frame
 - Each picture's **⋯** menu has:
   - **Use as cover**, or **Stop using as cover**;
   - **Edit description**: "This changes the description in Pictures only. Scenes keep the description they were given.";
-  - **Where it is used**: the scenes, note pages and entries that show it, or "Not used in any scene, note page or entry yet.";
+  - **Where it is used**: the scenes, sketchpads and entries that show it, or "Not used in any scene, sketchpad or entry yet.";
   - **Download**, when the picture is on this device: the picture as it is stored in the book;
   - **Move to trash**: asks "Move this picture to the trash?", or, when it is used, says how many places will show an empty frame.
 
@@ -1284,7 +1284,7 @@ If a change cannot be saved, the page says "Could not change the picture. Try ag
 
 ## 41. Go back to an earlier version
 
-Inkcomplete keeps earlier versions of your scenes, note pages and story bible entries **on this device**, so you can go back. Open one and choose the **History** tab in the inspector: "Earlier versions of this scene, kept on this device only."
+Inkcomplete keeps earlier versions of your scenes, sketchpads and story bible entries **on this device**, so you can go back. Open one and choose the **History** tab in the inspector: "Earlier versions of this scene, kept on this device only."
 
 **What is kept, and when.**
 
@@ -1312,7 +1312,7 @@ If the text is already the same as that version, nothing changes and the tab say
 
 Choose **Trash** in the binder (it says, for example, **Trash · 3** when the trash holds 3 things). "Things you moved to the trash stay here until you delete them for good." Nothing in the trash is ever emptied by itself.
 
-The screen lists what is in the book's trash, with its size, for example "3 items · 31 kB", and a table: **Name**, **Kind** (**Scene**, **Note page**, **Story bible entry**, **Picture** or **Extra copy**), **Moved to trash** (when; a thing moved to the trash before this screen existed shows "—", and one that arrived from another device shows when it arrived) and **Size**. A picture shows a small copy of itself and its description. An **Extra copy** is "A second copy that syncing kept so no text was lost." (section 13). With nothing in the trash it says "Nothing regretted. Yet." and "The trash is empty."
+The screen lists what is in the book's trash, with its size, for example "3 items · 31 kB", and a table: **Name**, **Kind** (**Scene**, **Sketchpad**, **Story bible entry**, **Picture** or **Extra copy**), **Moved to trash** (when; a thing moved to the trash before this screen existed shows "—", and one that arrived from another device shows when it arrived) and **Size**. A picture shows a small copy of itself and its description. An **Extra copy** is "A second copy that syncing kept so no text was lost." (section 13). With nothing in the trash it says "Nothing regretted. Yet." and "The trash is empty."
 
 Your notes (the post-its) are not here: "Notes you moved to the trash are on the Procrastinote page, under “In the trash”." They are deleted for good there, and differently: from every device (section 35).
 
@@ -1320,7 +1320,7 @@ Your notes (the post-its) are not here: "Notes you moved to the trash are on the
 
 **Restore** puts it back, and says where, with a link, **Open it**:
 
-- A scene or note page goes back after the scene that was before it, if this device moved it to the trash and that scene is still there ("Restored “The Storm” to its place in “Chapter 2”."); else to the end of its old chapter; else to the end of the book. A scene moved to the trash on another device goes to the end of the book. The scenes of a trashed chapter come back one by one.
+- A scene or sketchpad goes back after the scene that was before it, if this device moved it to the trash and that scene is still there ("Restored “The Storm” to its place in “Chapter 2”."); else to the end of its old chapter; else to the end of the book. A scene moved to the trash on another device goes to the end of the book. The scenes of a trashed chapter come back one by one.
 - A story bible entry goes back to the story bible.
 - A picture goes back to the pictures, and every place that showed it shows it again. Its description is the one this device remembers, or none, and it is not made the cover again.
 - An extra copy comes back as a new scene at the end of the book, or as a new entry.
@@ -1333,7 +1333,7 @@ Restoring never writes over the book. If the book already has that scene with ot
 
 - **On this device**, the text is gone, with its earlier versions.
 - **In your storage**, the file is removed from the book's `trash` folder at the next sync. Google Drive and OneDrive keep deleted files in their own bin for a while, and the screen says so under **Empty the trash** for a book kept there. A bucket with versioning keeps old versions. Inkcomplete does not use either.
-- **On your other devices**, a picture deleted for good goes from their trash too. A scene, note page or entry goes from their trash, but each other device keeps its text in its own history, so that a file removed from the storage by mistake never takes your words with it. It is listed there under **Removed from the trash on another device**: "Another device deleted these for good. This device kept their text." Each has **View**, **Restore as new** and **Delete for good**. To remove a text from every device, delete it for good here on each device; **Clear history** in Settings leaves these texts alone (section 41).
+- **On your other devices**, a picture deleted for good goes from their trash too. A scene, sketchpad or entry goes from their trash, but each other device keeps its text in its own history, so that a file removed from the storage by mistake never takes your words with it. It is listed there under **Removed from the trash on another device**: "Another device deleted these for good. This device kept their text." Each has **View**, **Restore as new** and **Delete for good**. To remove a text from every device, delete it for good here on each device; **Clear history** in Settings leaves these texts alone (section 41).
 
 Something another device restored is back in the book, so it is not listed here; its old text is in that scene's **History**.
 
@@ -1351,7 +1351,7 @@ In a novel, choose **Find and replace** in the binder, under the story bible, or
 
 1. Type what to look for under **Find**, and the new words under **Replace with** (leave it empty to remove what you find).
 2. Tick **Match case** to find only the same capital letters, and **Whole words only** to skip the word inside longer words.
-3. **What is searched.** The text of every scene, always. Tick **Note pages too** and **Sideworld (story bible) too** to search those as well. Titles, synopses and the rest of the scene card, a picture's description and caption, the plot grid, your notes (the post-its), the trash and other books are never searched. If you opened the page from a scene, note page or entry, **Look in** offers **The whole book** and **This scene** (or **This note page**, **This entry**).
+3. **What is searched.** The text of every scene, always. Tick **Sketchpads too** and **Sideworld (story bible) too** to search those as well. Titles, synopses and the rest of the scene card, a picture's description and caption, the plot grid, your notes (the post-its), the trash and other books are never searched. If you opened the page from a scene, sketchpad or entry, **Look in** offers **The whole book** and **This scene** (or **This sketchpad**, **This entry**).
 4. Choose **Find**. The page says, for example, "3 matches in 3 scenes." or "Nothing found.", and lists the matches scene by scene, in book order, with the words around each and the match marked. At most 5,000 matches are listed ("Showing the first 5,000 of …"); **Replace all** still replaces every one.
 
 If the search fails, the page says "Could not search the book. Try again."
@@ -1401,7 +1401,7 @@ The details are part of the book: they are in a zip and in your storage, and rea
 *An EPUB file for e-readers and shops.*
 
 1. In the binder, choose **Export (save a copy)**, then **E-book (.epub)**.
-2. The window **Export as an e-book** opens. It says: "For e-readers, phones and e-book shops. The reader chooses the typeface and size. Note pages, notes, the story bible and the trash are left out."
+2. The window **Export as an e-book** opens. It says: "For e-readers, phones and e-book shops. The reader chooses the typeface and size. Sketchpads, notes, the story bible and the trash are left out."
 3. Under **What to export**, keep **The whole book**, or choose one part (a top-level chapter, act or part), for example to send a sample.
 4. Tick **Include scene titles** if you want them as headings. If the book has a cover, **Include the cover** is ticked.
 5. Look at the list **Before you publish** (see below), then choose **Export**.
@@ -1498,7 +1498,7 @@ Choose **Save**. The goals are part of the book and reach your other devices.
 
 - Words are counted as you type in a scene on this device: words added, and words taken out.
 - Pasted text counts as written.
-- Not counted: note pages, Sideworld, imports, changes that arrive from another device, a version restored from History, find and replace, and anything Claude wrote.
+- Not counted: sketchpads, Sideworld, imports, changes that arrive from another device, a version restored from History, find and replace, and anything Claude wrote.
 - Days follow the clock of the device you typed on. Earlier days, before counting began, are unknown, not zero.
 - The counts are in the book's files (the `stats` folder), and in your own storage if the book is kept there. They are never sent to Claude or to anyone else.
 
@@ -1518,7 +1518,7 @@ Above the text, choose **Make a promise**. The window **A promise** says: "Say h
 
 **Make a promise** becomes the promise itself, for example "You can pause in: 0:44:53 · 284 words to go". The clock runs while you type. If you stop typing for a minute, it waits: "Paused at 0:44:50. It runs when you type." Words count as in Wordict (section 47). After **Promise** the cursor is back in the text: where you left it, or at the end of the text if you had not clicked in it yet.
 
-A note page has no **Make a promise** above it, and does not show a running promise: typing there does not run the clock.
+A sketchpad has no **Make a promise** above it, and does not show a running promise: typing there does not run the clock.
 
 When you have done it, it says "Promise kept. You may now procrastinate with a clear conscience." If you keep typing, that stays for ten seconds, and then it counts "Unpaid overtime" (from the moment the promise was kept).
 
@@ -1534,7 +1534,7 @@ While today's promise is still running, you cannot make another. With counting t
 
 *Just the text.*
 
-Above the text of a scene or note page, choose **Focus**, or press **Ctrl+Alt+F** (Cmd+Option+F on a Mac). The binder, the tabs and the rest of the page go away; the text keeps its look. A bar at the foot shows your promise (section 48; not on a note page), the words of this session (for example "19 words this session"), whether the book is saved, **Focus settings** and **Leave focus mode**.
+Above the text of a scene or sketchpad, choose **Focus**, or press **Ctrl+Alt+F** (Cmd+Option+F on a Mac). The binder, the tabs and the rest of the page go away; the text keeps its look. A bar at the foot shows your promise (section 48; not on a sketchpad), the words of this session (for example "19 words this session"), whether the book is saved, **Focus settings** and **Leave focus mode**.
 
 ![Focus mode: the text alone, with the earlier paragraph faded and a bar at the foot](screenshots/focus.png)
 
@@ -1589,13 +1589,13 @@ The dialog is called **Share “…”**, with the book's title, or the book's t
 - Choosing **As a Google Docs link** (or passing over it with the arrow keys) loads Google's sign-in code, so that its window can open when you press **Share**; nothing else is sent before that (section 31).
 - As soon as you choose a link, and before you can press **Share**, the dialog says: **"Anyone who has the link can open this copy without signing in, and can pass the link on."**
 - **Include scene titles**, **Include the cover** (for the whole book, when it has a cover), **Include open notes** ("Open notes on the text become Word comments in the margin, with their replies. Resolved notes are left out.") and **Paper size** (**A4** or **US Letter**), as in the Word export (section 37).
-- Under them it says what is left out: "Note pages, notes, the story bible and the trash are left out." (with the notes ticked, "Note pages, the story bible and the trash are left out. Open notes are included as comments."), and "This shares a copy of the text as it is now. Changes you make later are not sent until you choose “Update the shared copy”." (by email: "… Changes you make later are not in it.").
+- Under them it says what is left out: "Sketchpads, notes, the story bible and the trash are left out." (with the notes ticked, "Sketchpads, the story bible and the trash are left out. Open notes are included as comments."), and "This shares a copy of the text as it is now. Changes you make later are not sent until you choose “Update the shared copy”." (by email: "… Changes you make later are not in it.").
 
 **Nothing in the dialog is remembered.** Each time it opens, **By email** is chosen, **View** is chosen, **Include open notes** and **Include scene titles** are off, the paper is A4 and the cover is in. So a link is never made, and your notes never go out, unless you choose so that time.
 
 Choose **Share**. While the copy is made it says "Making the Word copy…". **Cancel**, or closing the dialog before the copy has been uploaded, shares nothing. Once it says "Making the link…", closing the dialog no longer stops it: the link is made, and the copy is listed on the Sharing page as shared, where you can stop it (section 52).
 
-**What the copy holds.** It is the same Word file the Word export makes (section 37): the chapter or the book, with its pictures, the cover if chosen, and the author from the Word export on this device or else from **Book details**. Your open notes go in as comments only when **Include open notes** is ticked; the done screen and the Sharing page then say "Includes your open notes". Note pages, the story bible, the trash, the scene cards and the plot grid never go in. If a picture is not on this device yet, the copy is made without it, and the dialog says so.
+**What the copy holds.** It is the same Word file the Word export makes (section 37): the chapter or the book, with its pictures, the cover if chosen, and the author from the Word export on this device or else from **Book details**. Your open notes go in as comments only when **Include open notes** is ticked; the done screen and the Sharing page then say "Includes your open notes". Sketchpads, the story bible, the trash, the scene cards and the plot grid never go in. If a picture is not on this device yet, the copy is made without it, and the dialog says so.
 
 ### By email
 

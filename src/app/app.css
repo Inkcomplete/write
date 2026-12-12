@@ -30,6 +30,8 @@
   --warn-fg: #6b4700;
   /* The quiet warning button's edge (Move to trash on an entry): at least 3:1 on the page (warnButton.test.ts). */
   --warn-border: #a35a00;
+  /* A sketchpad's title in the binder (a note page): not the accent, the danger or the warning colour; at least 4.5:1 on its row (sketchpadRow.test.tsx). */
+  --sketchpad-fg: var(--label-violet-fg);
   --danger: #a3261f;
   --danger-strong: #821e18;
   --danger-bg: #fdeceb;
@@ -2282,3 +2284,10 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
 .pin-picture.missing { padding: 10px; border: 1px dashed var(--field-border); border-radius: var(--radius-sm); }
 .pin-picture-description { margin: 0; font-style: italic; }
 .pin-picture figcaption { margin-top: 0.3em; font-size: 0.9em; color: var(--fg-soft); }
+
+/* ---------- Sketchpads (note pages) in the binder ---------- */
+/* Their own colour on the row, its hover and the current row; the sketchpad icon is the other sign. */
+.binder-row.sketchpad-row, .binder-row.sketchpad-row:hover { color: var(--sketchpad-fg); }
+.binder-row.sketchpad-row:has(> a[aria-current='page']), .binder-row.sketchpad-row > a[aria-current='page'] { color: var(--sketchpad-fg); }
+.binder-row.sketchpad-row .note-mark { color: var(--sketchpad-fg); }
+.binder-actions button svg[data-icon='sketchpad'], .row-menu button svg[data-icon='sketchpad'] { flex: none; }

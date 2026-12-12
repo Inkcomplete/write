@@ -64,7 +64,7 @@ async function salt() {
   const a = await addScene(store, pid, ch, 'Dawn', 'The river *dropped* overnight.');
   await addScene(store, pid, ch, 'Ford', 'Nobody spoke.');
   const note = await store.createScene(pid, ch, 'Research', 'note');
-  await store.writeScene(pid, note, 'A note page.');
+  await store.writeScene(pid, note, 'A sketchpad.');
   const ch2 = await store.createFolder(pid, null, 'Untitled chapter', 'chapter');
   await addScene(store, pid, ch2, 'Bank', 'Mara climbed out.');
   const gone = await addScene(store, pid, null, 'Cut', 'In the trash.');
@@ -153,7 +153,7 @@ describe('the export dialog', () => {
     expect(within(paper).getAllByRole('radio').map((r) => r.closest('label')!.textContent)).toEqual(['A4', 'US Letter']);
     expect(within(paper).getByRole('radio', { name: 'A4' })).toBeChecked();
     expect(within(dialog).getByRole('textbox', { name: 'Author' })).toHaveValue('');
-    expect(dialog).toHaveTextContent('For sending to someone to read. Note pages, notes, the story bible and the trash are left out.');
+    expect(dialog).toHaveTextContent('For sending to someone to read. Sketchpads, notes, the story bible and the trash are left out.');
     expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(['Export', 'Cancel']);
     expect(what).toHaveFocus();
   });
@@ -247,7 +247,7 @@ describe('the export dialog', () => {
     const at = ['The Salt Road', 'A. Writer', 'The Crossing', 'The river ', 'dropped', 'Nobody spoke.', 'Chapter 2', 'Mara climbed out.'].map((t) => xml.indexOf(`>${t}<`));
     expect(at.every((i) => i > 0)).toBe(true);
     expect([...at].sort((x, y) => x - y)).toEqual(at);
-    for (const absent of ['A note page.', 'In the trash.', 'A post-it note.', 'Research']) expect(xml).not.toContain(absent);
+    for (const absent of ['A sketchpad.', 'In the trash.', 'A post-it note.', 'Research']) expect(xml).not.toContain(absent);
     expect(screen.getByText('Exported 9 words to The Salt Road.docx.')).toHaveAttribute('role', 'status');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(button).toHaveFocus();
@@ -577,13 +577,13 @@ describe('Include open notes (step 11, plan Task 8; F24, F25)', () => {
     await salt();
     const { user, dialog } = await openDialog('Word document (.docx)');
     const exportButton = within(dialog).getByRole('button', { name: 'Export' });
-    expect(exportButton).toHaveAccessibleDescription('For sending to someone to read. Note pages, notes, the story bible and the trash are left out.');
+    expect(exportButton).toHaveAccessibleDescription('For sending to someone to read. Sketchpads, notes, the story bible and the trash are left out.');
     await user.click(within(dialog).getByRole('checkbox', { name: NOTES_BOX }));
     expect(exportButton).toHaveAccessibleDescription(
-      'For sending to someone to read. Note pages, the story bible and the trash are left out. Open notes are included as comments.',
+      'For sending to someone to read. Sketchpads, the story bible and the trash are left out. Open notes are included as comments.',
     );
     await user.click(within(dialog).getByRole('checkbox', { name: NOTES_BOX }));
-    expect(exportButton).toHaveAccessibleDescription('For sending to someone to read. Note pages, notes, the story bible and the trash are left out.');
+    expect(exportButton).toHaveAccessibleDescription('For sending to someone to read. Sketchpads, notes, the story bible and the trash are left out.');
   });
 
   it('a stored choice that says notes is ignored: the box starts off', async () => {

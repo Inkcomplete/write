@@ -30,7 +30,7 @@ export const NEEDS_A_DESCRIPTION = 'Needs a description';
 /** The accessible name of a picture with no description (a picture's name is its description). */
 export const NO_DESCRIPTION_NAME = 'Picture with no description yet';
 const NOT_HERE = 'Picture not on this device yet.';
-const NOT_USED = 'Not used in any scene, note page or entry yet.';
+const NOT_USED = 'Not used in any scene, sketchpad or entry yet.';
 const NOT_CHANGED = 'Could not change the picture. Try again.';
 const LIST_ONLY = 'This changes the description in Pictures only. Scenes keep the description they were given.';
 

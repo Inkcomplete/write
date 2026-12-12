@@ -4,7 +4,7 @@ import { clearItemLabel, formatWhen, historyIntro, itemsLine, REASON_TEXT, versi
 describe('the words of History', () => {
   it('names the item in the intro and the clear button', () => {
     expect(historyIntro('scene')).toBe('Earlier versions of this scene, kept on this device only.');
-    expect(historyIntro('note-page')).toBe('Earlier versions of this note page, kept on this device only.');
+    expect(historyIntro('note-page')).toBe('Earlier versions of this sketchpad, kept on this device only.');
     expect(historyIntro('entry')).toBe('Earlier versions of this entry, kept on this device only.');
     expect(clearItemLabel('scene')).toBe('Clear this scene’s history');
   });

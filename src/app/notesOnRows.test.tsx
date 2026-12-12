@@ -91,7 +91,7 @@ describe('the number of open notes on a row', () => {
     // The chapter's number is its own note only, not the ones inside it.
     expect(binder().getByRole('button', { name: 'The Storm, 1 note' })).toBeVisible();
     expect(binder().getByRole('button', { name: /^Landfall\s?Section, 1 note$/ })).toBeVisible();
-    expect(binder().getByRole('link', { name: 'Note page Ideas, 1 note' })).toBeVisible();
+    expect(binder().getByRole('link', { name: 'Sketchpad Ideas, 1 note' })).toBeVisible();
     expect(binder().getByRole('link', { name: 'Mara, 2 notes' })).toBeVisible();
     // The number is seen; the words are heard.
     const badge = binder().getByRole('link', { name: 'Night ferry, 2 notes' }).querySelector('.postit-count')!;
@@ -147,7 +147,7 @@ describe('the row menus', () => {
     await user.click(binder().getByRole('button', { name: 'Actions for Ideas' }));
     await user.click(binder().getByRole('button', { name: 'Add a note…' }));
     dialog = await screen.findByRole('dialog', { name: 'Add a note' });
-    expect(within(dialog).getByText('On the note page “Ideas”')).toBeVisible();
+    expect(within(dialog).getByText('On the sketchpad “Ideas”')).toBeVisible();
     await user.type(within(dialog).getByLabelText('Note'), 'Use this');
     await user.click(within(dialog).getByRole('button', { name: 'Add note' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

@@ -183,7 +183,7 @@ test('a novel’s e-book: the checklist says what is missing, then the downloade
 
   // Nothing filled in yet: the checklist says so.
   let dialog = await openEbookDialog(page);
-  await expect(dialog.getByText('For e-readers, phones and e-book shops. The reader chooses the typeface and size. Note pages, notes, the story bible and the trash are left out.')).toBeVisible();
+  await expect(dialog.getByText('For e-readers, phones and e-book shops. The reader chooses the typeface and size. Sketchpads, notes, the story bible and the trash are left out.')).toBeVisible();
   await expect(dialog.getByText('Amazon Kindle accepts EPUB files when you upload a book for sale. To read it on your own Kindle, use Send to Kindle.')).toBeVisible();
   await expect(checklist(page)).toHaveText([
     'No author yet.',

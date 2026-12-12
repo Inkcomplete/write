@@ -91,7 +91,7 @@ describe('the e-book dialog', () => {
     expect(d.queryByRole('radio', { name: 'A4' })).toBeNull();
     expect(d.queryByRole('textbox', { name: 'Author' })).toBeNull();
     expect(
-      d.getByText('For e-readers, phones and e-book shops. The reader chooses the typeface and size. Note pages, notes, the story bible and the trash are left out.'),
+      d.getByText('For e-readers, phones and e-book shops. The reader chooses the typeface and size. Sketchpads, notes, the story bible and the trash are left out.'),
     ).toBeVisible();
     expect(d.getByRole('heading', { name: 'Before you publish' })).toBeVisible();
     expect(checklist(dialog).getAllByRole('listitem').map((li) => li.textContent)).toEqual([

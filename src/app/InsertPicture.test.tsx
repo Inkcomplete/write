@@ -328,7 +328,7 @@ describe('note pages, story bible entries and scripts', () => {
     const p = await store.addPicture(pid, { bytes: JPEG(), ext: 'jpg', width: 10, height: 10 }, 'd');
     await store.writeScene(pid, (await store.readScene(pid, noteId)).meta, `Scraps.\n\n![d](images/${p.id}.jpg)`);
     openApp(bookHref(pid, noteId));
-    const { editor } = await findEditor('Note page text');
+    const { editor } = await findEditor('Sketchpad text');
     expect(screen.getByRole('button', { name: 'Insert picture' })).toBeVisible();
     let at = -1;
     editor.state.doc.forEach((n, pos) => void (n.type.name === 'picture' && (at = pos)));

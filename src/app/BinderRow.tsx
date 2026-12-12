@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useDraggable, useDroppable } from '@dnd-kit/core';
 import { bookHref } from './router';
 import { CompleteMark, LabelPills } from './LabelPills';
-import { NoteMark } from './NoteMark';
+import { NoteMark, SketchpadIcon } from './NoteMark';
 import { PostItCount } from './PostItCount';
 import type { BinderNode, Label } from '../project/types';
 
@@ -113,7 +113,7 @@ function BinderRow({ node, place, count, ctx }: { node: BinderNode; place: Place
   const menuId = `menu-${node.id}`;
   const marks = ctx.marksOf(node);
   const dimmed = ctx.filter !== null && !marks.labels.includes(ctx.filter);
-  const rowClass = ['binder-row', drop.isOver && !drag.isDragging && 'drop-target', drag.isDragging && 'dragging', dimmed && 'dimmed']
+  const rowClass = ['binder-row', ctx.isNote(node) && 'sketchpad-row', drop.isOver && !drag.isDragging && 'drop-target', drag.isDragging && 'dragging', dimmed && 'dimmed']
     .filter(Boolean)
     .join(' ');
   // The title with its marks: a check before it (“Complete”), the labels after it, by name.
@@ -233,7 +233,8 @@ function BinderRow({ node, place, count, ctx }: { node: BinderNode; place: Place
             )}
             {node.type === 'folder' && (
               <button type="button" onClick={() => ctx.addNote(node.id)}>
-                Add note page
+                <SketchpadIcon />
+                Add sketchpad
               </button>
             )}
             {ctx.canMark(node) && (
@@ -250,7 +251,7 @@ function BinderRow({ node, place, count, ctx }: { node: BinderNode; place: Place
             )}
             {node.type === 'scene' && (
               <button type="button" onClick={() => ctx.setPage(node, !isNote)}>
-                {isNote ? 'Turn into a scene' : 'Turn into a note page'}
+                {isNote ? 'Turn into a scene' : 'Turn into a sketchpad'}
               </button>
             )}
             {ctx.canShare?.(node) && (

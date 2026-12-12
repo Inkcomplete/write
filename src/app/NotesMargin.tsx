@@ -66,7 +66,7 @@ export const addNoteKeys = (): string => (isMac() ? 'Cmd+Option+M' : 'Ctrl+Alt+M
 /** What the editor holds: a scene, a note page or a story bible entry. */
 export type TextKind = 'scene' | 'notePage' | 'entry';
 
-const WHAT: Record<TextKind, string> = { scene: 'scene', notePage: 'note page', entry: 'entry' };
+const WHAT: Record<TextKind, string> = { scene: 'scene', notePage: 'sketchpad', entry: 'entry' };
 
 /** A note on this scene or entry that the margin shows: not trashed, not a reply whose note is missing. */
 function isOn(note: Note, kind: 'scene' | 'entry', id: string): boolean {

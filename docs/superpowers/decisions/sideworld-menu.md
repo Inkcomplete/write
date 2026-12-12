@@ -59,3 +59,23 @@ Invented here (the owner may want to change them):
 ## Not verified here
 
 Touch dragging on a real device, Safari's and Firefox's resize handle, and a screen reader: `docs/manual-checks.md` section 19.
+
+## Sketchpads (second task)
+
+The owner: “The ‘Add note page’ should be named ‘Add sketchpad’ and should have some ‘sketchpad icon’ and another colour than the scenes.” The coordinator's rulings, and what was decided here.
+
+- **Words.** On screen a note page is now a *sketchpad* (plural *sketchpads*): the binder's `Add sketchpad`, the folder menu's `Add sketchpad` and `Turn into a sketchpad`, the default title `Untitled sketchpad`, the trash question and the folder count, the Trash screen, Procrastinote's list and filter, Find and replace's `Sketchpads too`, the export and share sentences, Settings, the Inspector, notes and post-it places, announcements and accessible names. The sentences are otherwise word for word. `src/app/sketchpadWords.test.ts` fails if any on-screen string in `src/` (comments left out, tests left out) still says “note page”.
+- **Stored format unchanged.** Files keep `page: 'note'`; code keeps `notePage` names. `UNTITLED_NOTE` in `src/project/binder.ts` now holds `Untitled sketchpad`, with a comment saying why. Titles already stored as `Untitled note` are shown as they are; nothing rewrites them. Cost if wrong: old projects show a mix of `Untitled note` and `Untitled sketchpad` until the writer renames them.
+- **Not notes.** Notes and post-its keep their names; only the page kind changed.
+- **Icon.** `SketchpadIcon` in `src/app/NoteMark.tsx`: an inline SVG pad with three binding rings along the top and a pencil squiggle, `aria-hidden`, drawn in `currentColor`. It replaces the pencil on the sketchpad row and leads the `Add sketchpad` buttons (binder top and folder menu). The row's spoken word is `Sketchpad`.
+- **Colour.** The row carries the class `sketchpad-row`; its title, icon, hover and current state use a new variable `--sketchpad-fg`, set to the existing `--label-violet-fg` (light `#55308a`, dark `#d4bff5`, same in the system dark theme and the dark theme chosen in Settings). Not the accent, danger or warning colours; scenes keep the ordinary row colour. Checked by `src/app/sketchpadRow.test.tsx`.
+
+| `--sketchpad-fg` on | Light | Dark |
+|---|---|---|
+| The binder `--surface-sunk` (plain row) | 9.39:1 | 10.44:1 |
+| `--hover` (row under the pointer) | 8.55:1 | 8.56:1 |
+| `--accent-soft` (current row) | 8.26:1 | 7.47:1 |
+
+- **Manual site.** The heading `## 29. Procrastinote: note pages` became `## 29. Procrastinote: sketchpads` (number kept), and the contents link with it. The page's file name follows the heading, so it moved from `procrastinote-note-pages.html` to `procrastinote-sketchpads.html`. **Ruling:** the old address is kept as a small redirect page (`MOVED_PAGES` and `renderMoved` in `scripts/manual/manual.ts`, emitted by `scripts/manual/plugin.ts`, `noindex`, canonical to the new page, a plain link for browsers that ignore the refresh, not listed in the sitemap). Cost if wrong: a link to an old `#anchor` lands at the top of the new page; one extra file in the built site.
+- **Docs.** `docs/MANUAL.md`, `docs/FEATURES.md`, `README.md` and `public/privacy.html` say sketchpads. Image lines and alt texts in README and the manual are left as they are, because they describe screenshots that still show the old words.
+- **Out-of-date screenshots** (not retaken, not faked): `docs/screenshots/write.png` (`Add note page` in the binder), `docs/screenshots/procrastinote.png` (`0 note pages`), `docs/screenshots/find.png` (`Note pages too`), `docs/screenshots/export.png` (note pages in the sentence). Any other screenshot showing the binder's top buttons shows the old button too.

@@ -87,7 +87,7 @@ export interface ProjectState {
    * first, so the trashed copy holds the newest words.
    */
   trashBibleEntry(id: string): Promise<boolean>;
-  /** A new scene, or (page 'note') a note page titled “Untitled note”. */
+  /** A new scene, or (page 'note') a note page, shown as a sketchpad, titled “Untitled sketchpad”. */
   addScene(parentId: string | null, page?: PageKind): Promise<string | null>;
   addFolder(parentId: string | null, level: FolderLevel): Promise<string | null>;
   renameFolder(id: string, title: string): Promise<void>;

@@ -33,7 +33,7 @@ const ON: [NotesFilters['on'], string][] = [
   ['bible', 'Story bible'],
   ['plot', 'Plot grid'],
   ['loose', 'Loose notes'],
-  ['pages', 'Note pages'],
+  ['pages', 'Sketchpads'],
   ['detached', 'No longer in the book'],
 ];
 
@@ -232,8 +232,8 @@ export default function ProcrastinoteView() {
 
   const pageCard = (item: PageItem) => (
     <div key={item.id} className="procrastinote-page">
-      <article className="note-page-card" aria-label={`Note page: ${item.title}`}>
-        <p className="note-page-kind">Note page</p>
+      <article className="note-page-card" aria-label={`Sketchpad: ${item.title}`}>
+        <p className="note-page-kind">Sketchpad</p>
         <p className="note-page-title">{item.title}</p>
         {item.excerpt && <p className="note-page-excerpt">{item.excerpt}</p>}
         <a className="note-page-open" href={bookHref(projectId, item.id)} aria-label={`Open: ${item.title}`}>
@@ -278,7 +278,7 @@ export default function ProcrastinoteView() {
         <p className="dry-line">Feels like work. Isn’t writing.</p>
       </div>
       <p className="procrastinote-summary">
-        {`${summary.open} open · ${summary.resolved} resolved · ${plural(summary.pages, 'note page')}`}
+        {`${summary.open} open · ${summary.resolved} resolved · ${plural(summary.pages, 'sketchpad')}`}
       </p>
       {unreadable > 0 && (
         <p className="procrastinote-unreadable">

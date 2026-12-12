@@ -222,7 +222,7 @@ describe('the Wordict page', () => {
       'Words are counted as you type in a scene on this device: words added, and words taken out.',
       'Each device keeps its own count in the book’s “stats” folder, and this page adds them together. A device that has not synced yet is missing from the sums.',
       'Pasted text counts as written. The app cannot tell where words came from.',
-      'Not counted: note pages, Sideworld, imports, changes that arrive from another device, a version restored from History, find and replace, and anything Claude wrote.',
+      'Not counted: sketchpads, Sideworld, imports, changes that arrive from another device, a version restored from History, find and replace, and anything Claude wrote.',
       'Days follow the clock of the device you typed on.',
       'The counts are in the book’s files, and in your own storage if the book is kept there. They are never sent to Claude or to anyone else.',
     ]);

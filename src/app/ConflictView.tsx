@@ -68,7 +68,7 @@ const FIELDS: { name: string; get: (m: SceneMeta, labelName: LabelNames) => stri
   { name: 'Place', get: (m) => m.place },
   { name: 'Labels', get: (m, labelName) => sceneLabels(m).flatMap((id) => labelName(id) ?? []).join(', ') },
   { name: 'Complete', get: (m) => (sceneDone(m) ? 'Yes' : 'No') },
-  { name: 'Page', get: (m) => (scenePage(m) === 'note' ? 'Note page' : 'Scene') },
+  { name: 'Page', get: (m) => (scenePage(m) === 'note' ? 'Sketchpad' : 'Scene') },
 ];
 
 /**

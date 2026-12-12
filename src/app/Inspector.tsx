@@ -5,6 +5,7 @@ import ModuleName from './ModuleName';
 import { notesHref } from './router';
 import { LineTypeGroup, type LineTypeControl } from './LineTypePicker';
 import ScriptHelp, { SCRIPT_FOOTER, SCRIPT_FOOTER_STORED } from './ScriptHelp';
+import { UNTITLED_NOTE } from '../project/binder';
 
 export const STATUS_LABELS: Record<SceneStatus, string> = {
   'to-write': 'To write',
@@ -246,7 +247,7 @@ function NoteCard({
     <form className="scene-card" onSubmit={(e) => e.preventDefault()}>
       {/* D14: a plain heading for the one page; Procrastinote is the page that lists them all. */}
       <div className="note-page-head">
-        <h2>Note page</h2>
+        <h2>Sketchpad</h2>
         <p className="note-page-note">Not part of the book.</p>
         {projectId && (
           <a href={notesHref(projectId, { on: 'pages' })}>
@@ -256,7 +257,7 @@ function NoteCard({
       </div>
       <div className="field">
         <label htmlFor="card-title">Note title</label>
-        <input id="card-title" value={meta.title} placeholder="Untitled note" onChange={(e) => onChange({ title: e.target.value })} />
+        <input id="card-title" value={meta.title} placeholder={UNTITLED_NOTE} onChange={(e) => onChange({ title: e.target.value })} />
       </div>
       <Marks meta={meta} labels={labels} onChange={onChange} onManageLabels={onManageLabels} complete={false} />
     </form>

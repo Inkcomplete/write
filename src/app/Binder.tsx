@@ -21,6 +21,7 @@ import { bookWordCount, countWords } from '../project/wordCount';
 import type { BibleMeta, BinderNode, Label } from '../project/types';
 import type { SceneIndexEntry } from '../store/projectStore';
 import type { NoteTarget } from '../notes/types';
+import { SketchpadIcon } from './NoteMark';
 
 /** What a note added from a binder row is on: the scene (or note page), or the folder itself. */
 const rowTarget = (node: BinderNode): NoteTarget => (node.type === 'scene' ? { kind: 'scene', id: node.id } : { kind: 'folder', id: node.id });
@@ -271,7 +272,7 @@ export default function Binder({
         if (scenes + pages > 0) {
           const parts = [
             ...(scenes ? [`${scenes} ${scenes === 1 ? 'scene' : 'scenes'}`] : []),
-            ...(pages ? [`${pages} note ${pages === 1 ? 'page' : 'pages'}`] : []),
+            ...(pages ? [`${pages} ${pages === 1 ? 'sketchpad' : 'sketchpads'}`] : []),
           ];
           setConfirm({ node, text: `Move “${name}” and its ${parts.join(' and ')} to trash?` });
           return;
@@ -283,7 +284,7 @@ export default function Binder({
         if (words > 0) {
           setConfirm({
             node,
-            title: notes.has(node.id) ? 'Move this note page to the trash?' : 'Move this scene to the trash?',
+            title: notes.has(node.id) ? 'Move this sketchpad to the trash?' : 'Move this scene to the trash?',
             text: `“${name}” has ${formatWords(words)}. You can get it back from the Trash page.`,
           });
           return;
@@ -367,7 +368,8 @@ export default function Binder({
           Add scene
         </button>
         <button type="button" onClick={() => void addNote(null)}>
-          Add note page
+          <SketchpadIcon />
+          Add sketchpad
         </button>
       </div>
       {sectionParent === null && (

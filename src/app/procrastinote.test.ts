@@ -132,7 +132,7 @@ describe('groupNotes: book order (D13, F13)', () => {
       '3:Section 2.2 · Rain=section,ferryWhole,ferryEarly,ferryLate',
       '2:Plotris · plot grid=line,cell',
       '2:Sideworld · story bible=mara,quay',
-      '2:Note pages=page:idea1,page:idea2',
+      '2:Sketchpads=page:idea1,page:idea2',
       '2:No longer in the book=trashedScene,removedLine',
     ]);
   });
@@ -141,7 +141,7 @@ describe('groupNotes: book order (D13, F13)', () => {
     const page = groupNotes(notes, pages, book, f()).find((g) => g.id === 'pages')!.items[0] as PageItem;
     expect(page).toMatchObject({ type: 'page', id: 'idea1', title: 'Ideas' });
     expect(page.notes.map((n) => n.note.id)).toEqual(['onPage']);
-    expect(page.notes[0]!.line).toBe('On “a thought” in the note page “Ideas”');
+    expect(page.notes[0]!.line).toBe('On “a thought” in the sketchpad “Ideas”');
   });
 
   it('a note page card: its title or Untitled note, and its first 140 characters on one line', () => {
@@ -149,7 +149,7 @@ describe('groupNotes: book order (D13, F13)', () => {
     expect(items[0]!.excerpt.startsWith('First line. A second paragraph. xxx')).toBe(true);
     expect(Array.from(items[0]!.excerpt)).toHaveLength(141);
     expect(items[0]!.excerpt.endsWith('…')).toBe(true);
-    expect(items[1]).toMatchObject({ title: 'Untitled note', excerpt: 'Short.' });
+    expect(items[1]).toMatchObject({ title: 'Untitled sketchpad', excerpt: 'Short.' });
   });
 
   it('each note’s line and place', () => {
@@ -195,7 +195,7 @@ describe('groupNotes: filters', () => {
     expect(cards('trash')).toEqual([]);
     // A resolved note on a note page is still listed in Note pages, without the card.
     const resolvedOnPage = note('rp', scene('idea1'), { status: 'resolved' });
-    expect(outline(groupNotes([resolvedOnPage], pages, book, f({ show: 'resolved' })))).toEqual(['2:Note pages=rp']);
+    expect(outline(groupNotes([resolvedOnPage], pages, book, f({ show: 'resolved' })))).toEqual(['2:Sketchpads=rp']);
   });
 
   it('On: each kind of place alone', () => {

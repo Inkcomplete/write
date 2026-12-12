@@ -158,7 +158,7 @@ describe('counting in the book view', () => {
   it('a note page is not counted', async () => {
     const note = await addScene(store, pid, null, 'Ideas', 'Scraps.', { page: 'note' });
     openApp(bookHref(pid, note));
-    const { editor } = await findEditor('Note page text');
+    const { editor } = await findEditor('Sketchpad text');
     typeAtEnd(editor, ' More scraps here.');
     await saved();
     expect((await store.readScene(pid, note)).body).toBe('Scraps. More scraps here.');
@@ -292,7 +292,7 @@ describe('the promise and time by place beside the save (step 10, T4)', () => {
     act(() => {
       location.hash = bookHref(pid, note);
     });
-    await findEditor('Note page text');
+    await findEditor('Sketchpad text');
     press(3000);
     const [row] = await readPlaceTime(pid, store);
     expect(Math.round(row!.book / 1000)).toBe(4);

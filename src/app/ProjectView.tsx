@@ -812,7 +812,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
               {(notes) => (
                 <article className={notes.beside ? 'scene with-margin' : 'scene'}>
                   <header className="scene-header" hidden={focusOn}>
-                    {isNote && <span>Note page</span>}
+                    {isNote && <span>Sketchpad</span>}
                     {position && <span>{position}</span>}
                     {!isNote ? (
                       // A screenplay scene: where it starts and how long the script is, in place of words (F24).
@@ -829,7 +829,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                   <div className="notes-columns">
                     <ScriptEditor
                       key={`${draft.key}:${isNote ? 'note' : 'text'}`}
-                      label={isNote ? 'Note page text' : undefined}
+                      label={isNote ? 'Sketchpad text' : undefined}
                       emptyType={isNote ? 'action' : 'scene'}
                       body={draft.body}
                       onChange={(body) => edit(draft.meta.id, { body })}
@@ -852,7 +852,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                   {(pictures) => (
                     <article className={notes.beside ? 'scene with-margin' : 'scene'} style={columnStyle}>
                       <header className="scene-header" hidden={focusOn}>
-                        {isNote && <span>Note page</span>}
+                        {isNote && <span>Sketchpad</span>}
                         {position && <span>{position}</span>}
                         <span>{isNote ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
                         <span className="scene-tools">
@@ -866,7 +866,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                         <SceneEditor
                           // A note page has no assistant: the editor is built again when the page changes kind.
                           key={`${draft.key}:${isNote ? 'note' : 'text'}`}
-                          label={isNote ? 'Note page text' : undefined}
+                          label={isNote ? 'Sketchpad text' : undefined}
                           body={draft.body}
                           onChange={(body) => edit(draft.meta.id, { body })}
                           assistant={assistant}

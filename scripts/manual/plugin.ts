@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { Plugin } from 'vite';
 import { ABOUT_CSS, buildAbout, renderAbout } from './about.ts';
-import { buildManual, MANUAL_CSS, MANUAL_JS, renderDocument, REPO_BLOB } from './manual.ts';
+import { buildManual, MANUAL_CSS, MANUAL_JS, MOVED_PAGES, renderDocument, renderMoved, REPO_BLOB } from './manual.ts';
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -29,7 +29,9 @@ export function manualSite(root = process.cwd()): Plugin {
     files.set('manual.css', MANUAL_CSS);
     files.set('manual.js', MANUAL_JS);
     for (const asset of manual.assets) files.set(asset.to, readFileSync(resolve(root, asset.from)));
-    return { files, unresolved: manual.unresolved };
+    // Old addresses of renamed pages: served and published, but not listed for search engines.
+    const moved = new Map(Object.entries(MOVED_PAGES).map(([from, to]) => [from, renderMoved(to)] as const));
+    return { files, moved, unresolved: manual.unresolved };
   };
   const loadAbout = () => {
     const about = buildAbout(readFileSync(resolve(root, 'README.md'), 'utf8'));
@@ -40,16 +42,19 @@ export function manualSite(root = process.cwd()): Plugin {
     return files;
   };
   const sites: Record<string, () => Map<string, string | Buffer>> = {
-    manual: () => load().files,
+    manual: () => {
+      const { files, moved } = load();
+      return new Map([...moved, ...files]);
+    },
     about: loadAbout,
   };
 
   return {
     name: 'inkcomplete-manual',
     generateBundle() {
-      const { files, unresolved } = load();
+      const { files, moved, unresolved } = load();
       for (const link of unresolved) this.warn(`docs/MANUAL.md links to ${link}, but no heading has that anchor.`);
-      for (const [name, source] of files) this.emitFile({ type: 'asset', fileName: `manual/${name}`, source });
+      for (const [name, source] of [...moved, ...files]) this.emitFile({ type: 'asset', fileName: `manual/${name}`, source });
       for (const [name, source] of loadAbout()) this.emitFile({ type: 'asset', fileName: `about/${name}`, source });
       this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: sitemap([...files.keys()]) });
     },

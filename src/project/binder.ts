@@ -215,7 +215,8 @@ export function scenePositionLabel(tree: BinderNode[], sceneId: string, notes?: 
 }
 
 /** The title a new note page starts with. */
-export const UNTITLED_NOTE = 'Untitled note';
+// A note page is called a “sketchpad” on screen (owner, sideworld-menu second task); code and files keep “note page”.
+export const UNTITLED_NOTE = 'Untitled sketchpad';
 
 /** The ids of the note pages in a scene index. */
 export const notePageIds = (index: readonly SceneIndexEntry[]): Set<string> =>

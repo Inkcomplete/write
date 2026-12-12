@@ -381,11 +381,11 @@ describe('note pages and story bible entries', () => {
   it('a note page’s margin and box say note page', async () => {
     await store.setPageKind(pid, sceneId, 'note');
     width = 900;
-    const { box } = await openScene(bookHref(pid, sceneId), 'Note page text');
-    expect(within(margin('note page')).getByText(/^No notes on this note page\. /)).toBeInTheDocument();
+    const { box } = await openScene(bookHref(pid, sceneId), 'Sketchpad text');
+    expect(within(margin('sketchpad')).getByText(/^No notes on this sketchpad\. /)).toBeInTheDocument();
     chord(box, 'KeyM');
-    expect(margin('note page')).toBeVisible();
-    expect(within(margin('note page')).getByLabelText('Note on the whole note page')).toBeInTheDocument();
+    expect(margin('sketchpad')).toBeVisible();
+    expect(within(margin('sketchpad')).getByLabelText('Note on the whole sketchpad')).toBeInTheDocument();
   });
 
   it('an entry has the buttons above its text and notes on the entry', async () => {

@@ -429,7 +429,7 @@ describe('the Line type picker', () => {
     const note = await store.createScene(pid, null, 'Ideas', 'note');
     await store.writeScene(pid, note, 'Rain all week.');
     openApp(bookHref(pid, note.id));
-    await findEditor('Note page text');
+    await findEditor('Sketchpad text');
     const footer = document.querySelector('.inspector-footer');
     expect(footer?.textContent).toBe('Stored as a Fountain text file.');
   });

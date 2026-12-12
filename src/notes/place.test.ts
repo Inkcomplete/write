@@ -78,9 +78,9 @@ describe('describeTarget (the list lines, preflight F12, F13, F34)', () => {
   });
 
   it('note pages', () => {
-    expect(describeTarget(scene('ideas'), book)).toBe('On the note page “Ideas”');
-    expect(describeTarget(scene('ideas', 'a thought'), book)).toBe('On “a thought” in the note page “Ideas”');
-    expect(describeTarget(scene('untitledpage'), book)).toBe('On the note page “Untitled note”');
+    expect(describeTarget(scene('ideas'), book)).toBe('On the sketchpad “Ideas”');
+    expect(describeTarget(scene('ideas', 'a thought'), book)).toBe('On “a thought” in the sketchpad “Ideas”');
+    expect(describeTarget(scene('untitledpage'), book)).toBe('On the sketchpad “Untitled sketchpad”');
   });
 
   it('a scene with no number (a file not in the binder)', () => {
@@ -190,7 +190,7 @@ describe('placeOf', () => {
     expect(place({ kind: 'cell', scene: 'ferry', line: 'gone' })).toEqual(removed);
     expect(place({ kind: 'cell', scene: 'ideas', line: 'debt' })).toEqual({
       state: 'gone',
-      sentence: 'The plot grid cell this note was on is hidden while its scene is a note page.',
+      sentence: 'The plot grid cell this note was on is hidden while its scene is a sketchpad.',
     });
     expect(place({ kind: 'cell', scene: 'ideas', line: 'gone' })).toEqual(removed);
   });
