@@ -6,6 +6,8 @@ import Paragraph from '@tiptap/extension-paragraph';
 import Text from '@tiptap/extension-text';
 import Bold from '@tiptap/extension-bold';
 import Italic from '@tiptap/extension-italic';
+import Strike from '@tiptap/extension-strike';
+import Underline from '@tiptap/extension-underline';
 import History from '@tiptap/extension-history';
 import Placeholder from '@tiptap/extension-placeholder';
 import { docToMd, mdToDoc } from './markdown';
@@ -16,6 +18,7 @@ import { NoteMarks, type NoteMarksOptions } from './noteMarksPlugin';
 import { FocusedUndo } from './focusedUndo';
 import { Picture, type PictureOptions } from './pictureNode';
 import { FocusExtension } from './focusExtension';
+import { ListNodes } from './lists';
 import { getContinueActions, useSceneAssist } from '../assistant/assistantStore';
 import { useSettings } from '../settings/settings';
 import { completeLook, manuscriptAttributes } from '../app/look';
@@ -51,6 +54,10 @@ function buildExtensions(assistant: EditorAssistant | undefined, noteMarks: Note
     Text,
     Bold,
     Italic,
+    // Lists, strike-through and underline (text formatting); typing `- ` or `1. ` never makes a list.
+    ...ListNodes,
+    Strike,
+    Underline,
     History,
     FocusedUndo,
     Placeholder.configure({ placeholder: 'Start writing…' }),
