@@ -673,7 +673,18 @@ describe('conflict screen for cards of Rule the World', () => {
     openApp(`#/p/${pid}/conflicts`);
     const card = await screen.findByRole('article', { name: 'Devourers' });
     await userEvent.click(within(card).getByRole('button', { name: 'Keep both' }));
-    expect(await screen.findByText('Added “Devourers (other device)” beside the card.')).toBeVisible();
+    // The copy is the other device's text, titled from it (the store's addCardCopy).
+    expect(await screen.findByText('Added “The Devourers (other device)” beside the card.')).toBeVisible();
+    await waitFor(() => expect([...useWorld.getState().world.cards.values()].map((c) => c.title)).toContain('The Devourers (other device)'));
+  });
+
+  it('“Keep this device” names the copy in the trash by the other device’s title', async () => {
+    await cardConflict();
+    openApp(`#/p/${pid}/conflicts`);
+    const card = await screen.findByRole('article', { name: 'Devourers' });
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep this device' }));
+    expect(await screen.findByText('Kept this device’s version of “Devourers”. The other device’s version is kept in the trash as “The Devourers (other device)”.')).toBeVisible();
+    await waitFor(() => expect([...useWorld.getState().world.cards.values()].map((c) => [c.title, c.bin])).toContainEqual(['The Devourers (other device)', 'trash']));
   });
 
   it('a card changed while looking: “This card changed while you were looking. Check it again.”', async () => {

@@ -36,6 +36,8 @@ interface Card {
   note: boolean;
   /** A card's text of Rule the World (world/<id>.md): the side not kept becomes a card in the trash. */
   worldCard: boolean;
+  /** A card's: each side's own title, which names the copy the store makes of that side. */
+  sideTitles?: { local: string; remote: string };
   /** A Fountain scene: its versions are shown as plain monospace text. */
   script: boolean;
   /** The scene or entry is in the trash: every choice keeps both texts there. */
@@ -176,6 +178,7 @@ function cardOf(c: Conflict, labelName: LabelNames): Card {
     path: c.path,
     note: false,
     worldCard,
+    ...(worldCard ? { sideTitles: { local: local.title, remote: remote.title } } : {}),
     entry,
     script,
     title: (c.localText !== '' && local.title) || remote.title || (worldCard ? 'Untitled card' : entry ? 'Untitled entry' : 'Untitled scene'),
@@ -234,11 +237,14 @@ function message(card: Card, choice: Choice): string {
       : `Restored the other device’s version of ${t}.`;
   }
   if (card.worldCard) {
-    if (choice === 'both') return `Added “${card.title} (other device)” beside the card.`;
+    // The store titles each copy from the text it copies (addCardCopy), not from this device's title.
+    const other = `${card.sideTitles?.remote ?? card.title} (other device)`;
+    const here = `${card.sideTitles?.local ?? card.title} (this device)`;
+    if (choice === 'both') return `Added “${other}” beside the card.`;
     if (!differ) return `Kept ${choice === 'remote' ? 'the other device’s' : 'this device’s'} version of ${t}.`;
     return choice === 'local'
-      ? `Kept this device’s version of ${t}. The other device’s version is kept in the trash as “${card.title} (other device)”.`
-      : `Kept the other device’s version of ${t}. This device’s version is kept in the trash as “${card.title} (this device)”.`;
+      ? `Kept this device’s version of ${t}. The other device’s version is kept in the trash as “${other}”.`
+      : `Kept the other device’s version of ${t}. This device’s version is kept in the trash as “${here}”.`;
   }
   if (card.trashed) {
     const kept = choice === 'remote' ? 'the other device’s' : 'this device’s';
