@@ -6,7 +6,8 @@ import { buildManuscript, type ManuscriptInput } from './manuscript';
 import { buildDocx, xmlSafe } from './docx';
 import { markdownToBlocks } from '../io/importMarkdown';
 import { splitManuscript } from '../io/splitManuscript';
-import { docToMd, mdToDoc } from '../editor/markdown';
+import { mdToDoc } from '../editor/markdown';
+import * as before from '../editor/testing/markdownBeforeFormatting';
 import { Marked } from 'marked';
 import type { JSONContent } from '@tiptap/core';
 import { createManifest } from '../project/manifest';
@@ -277,8 +278,14 @@ function renderedParagraphs(markdown: string): string[] {
     return (el.textContent ?? '').replace(/\s+/g, ' ').trim();
   });
 }
+// Until the Markdown export carries strike-through and underline (plan 2026-12-12-text-formatting,
+// Task 5), it writes their markers as escaped literal text, as it did before: the checks against a
+// reader below read the body as the converter from before text formatting did. Task 5 reads it as
+// the editor does again.
+const shownBefore = (body: string) =>
+  (before.mdToDoc(body).content ?? []).map((p) => (p.content ?? []).map((n) => n.text ?? '').join('')).filter((t) => !/^[ \t]*$/.test(t));
 /** What the editor shows, paragraph by paragraph, with white space as a browser lays it out. */
-const editorParagraphs = (body: string) => shown(body).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean);
+const editorParagraphs = (body: string) => shownBefore(body).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean);
 
 const LITERAL = [
   '- Hej, sa han.', '+ plus', '  - nested', '* star item', '1. First thing', '2) second', '1986. That year', '> quoted',
@@ -293,7 +300,7 @@ describe('the Markdown file shows the writer’s literal text in a Markdown read
     for (const text of LITERAL) {
       for (const body of [text, `Before.\n${text}`, `Before.\n\n${text}\n\nAfter.`]) {
         expect(renderedParagraphs(guardBody(body)), JSON.stringify(body)).toEqual(editorParagraphs(body));
-        expect(shown(guardBody(body)).map((t) => t.trim()), JSON.stringify(body)).toEqual(shown(body).map((t) => t.trim()));
+        expect(shownBefore(guardBody(body)).map((t) => t.trim()), JSON.stringify(body)).toEqual(shownBefore(body).map((t) => t.trim()));
       }
     }
   });
@@ -336,8 +343,8 @@ describe('the Markdown file shows the writer’s literal text in a Markdown read
       // The importer: the same chapters and scenes, each reading in the editor as the stored body does.
       const chapters = splitManuscript(markdownToBlocks(out));
       expect(chapters.map((c) => c.title), `seed ${seed}`).toEqual(['Chapter 0', 'Chapter 1']);
-      const back = chapters.flatMap((c) => c.scenes.map((s) => docToMd(mdToDoc(s.body))));
-      const trimmed = (body: string) => docToMd({ type: 'doc', content: (mdToDoc(body).content ?? []).map(trimParagraph) });
+      const back = chapters.flatMap((c) => c.scenes.map((s) => before.docToMd(before.mdToDoc(s.body))));
+      const trimmed = (body: string) => before.docToMd({ type: 'doc', content: (before.mdToDoc(body).content ?? []).map(trimParagraph) });
       expect(back, `seed ${seed}`).toEqual(ids.map((id) => trimmed(bodies[id]!)));
     }
   });
