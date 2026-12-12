@@ -131,9 +131,9 @@ for (const [name, storage] of storages) {
       const { A, B, id, sync } = await devicesOver(storage(), false);
       await addCard(A, id, C1, 'Salt.', 100, 100);
       await addCard(B, id, C2, 'Pepper.', 400, 100);
-      await sync(A);
-      await sync(B);
-      await sync(A);
+      expect(await sync(A)).toMatchObject({ outcome: 'ok', conflicts: 0 });
+      expect(await sync(B)).toMatchObject({ outcome: 'ok', conflicts: 0 });
+      expect(await sync(A)).toMatchObject({ outcome: 'ok', conflicts: 0 });
       for (const d of [A, B]) {
         const w = await world(d, id);
         expect([...w.cards.values()].map((c) => [c.id, c.boardId, c.x])).toEqual([
@@ -141,6 +141,7 @@ for (const [name, storage] of storages) {
           [C2, BD, 400],
         ]);
         expect(w.unplaced).toEqual([]);
+        expect(await d.store.listConflicts(id)).toEqual([]);
       }
     });
 
