@@ -148,3 +148,32 @@ describe('conflicts', () => {
     expect((await store.listConflicts(id)).map((c) => c.path)).toEqual([CT]);
   });
 });
+
+describe('a card’s conflict settled', () => {
+  it('“Keep this device” keeps the other device’s text in the card’s History (no trash copy is made of a card)', async () => {
+    const { store, id, row, pushed } = await fresh();
+    await store.writeRawFile(id, CT, cardText('Salt on the window.'));
+    await pushed(CT);
+    await store.writeRawFile(id, CT, cardText('Salt on the window. Mine.'));
+    await store.recordConflict(id, CT, cardText('Salt on the window. Theirs.'), 'r2');
+    expect(await store.resolveConflict(id, CT, 'local', { localText: (await row(CT))!.text, remoteRev: 'r2' })).toBe('resolved');
+    expect((await row(CT))!.text).toBe(cardText('Salt on the window. Mine.'));
+    const versions = await store.history.listVersions(id, CARD);
+    const texts = await Promise.all(versions.map(async (v) => (await store.history.readVersion(v.id))!.text));
+    expect(texts).toContain(cardText('Salt on the window. Theirs.'));
+    expect((await store.filePaths(id)).filter((p) => p.startsWith('trash/'))).toEqual([]);
+  });
+
+  it('“Keep other device” keeps this device’s text in the card’s History first', async () => {
+    const { store, id, row, pushed } = await fresh();
+    await store.writeRawFile(id, CT, cardText('Salt on the window.'));
+    await pushed(CT);
+    await store.writeRawFile(id, CT, cardText('Salt on the window. Mine.'));
+    await store.recordConflict(id, CT, cardText('Salt on the window. Theirs.'), 'r2');
+    expect(await store.resolveConflict(id, CT, 'remote', { localText: (await row(CT))!.text, remoteRev: 'r2' })).toBe('resolved');
+    expect((await row(CT))!.text).toBe(cardText('Salt on the window. Theirs.'));
+    const versions = await store.history.listVersions(id, CARD);
+    const texts = await Promise.all(versions.map(async (v) => (await store.history.readVersion(v.id))!.text));
+    expect(texts).toContain(cardText('Salt on the window. Mine.'));
+  });
+});

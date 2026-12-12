@@ -3212,6 +3212,14 @@ export class ProjectStore {
         await this.keepText(projectId, seen, 'conflict');
       }
     }
+    if (choice !== 'remote' && isCardTextPath(path)) {
+      // A card's text (Rule the World) has no trash copy: the other device's text a choice leaves
+      // out is kept in the card's History instead, before the choice goes ahead.
+      const [conflict, seen] = await Promise.all([db.conflicts.get([projectId, path]), db.files.get([projectId, path])]);
+      if (conflict && (seen?.text ?? '') === expected.localText && conflict.remoteRev === expected.remoteRev && conflict.remoteText !== seen?.text) {
+        await this.keepText(projectId, { path, text: conflict.remoteText }, 'conflict');
+      }
+    }
     return this.tx('rw', [db.projects, db.files, db.sceneIndex, db.conflicts, db.tombstones], async () => {
       const conflict = await db.conflicts.get([projectId, path]);
       if (!conflict) return 'changed';
