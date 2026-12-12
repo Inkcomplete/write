@@ -808,6 +808,28 @@ describe('fix round 1', () => {
     expect(fake.requests[0]!.volatile).toContain('Paragraph to check:\nteh three here!');
   });
 
+  it('a paste of a deep list that the editor flattens counts as one paste: nothing is checked', async () => {
+    const editor = makeEditor('<p>Start.</p><p></p>');
+    fake.script(answer(['teh', 'the']), answer(['teh', 'the']), answer(['teh', 'the']), answer(['teh', 'the']));
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    // Six paragraphs, four levels deep: the paste is skipped, and the flattening that follows it
+    // (an appended transaction without the paste's mark) must be skipped with it.
+    editor.view.pasteHTML(
+      '<ul><li>teh a<ul><li>teh b<ul><li>teh c<ul><li>teh d</li><li>teh e</li><li>teh f</li></ul></li></ul></li></ul></li></ul>',
+      new Event('paste') as ClipboardEvent,
+    );
+    // It was flattened to three levels, so the appended transaction did run.
+    expect(texts(editor).join('|')).toContain('teh f');
+    let deepest = 0;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'listItem') deepest = Math.max(deepest, editor.state.doc.resolve(pos).depth);
+    });
+    expect(deepest).toBe(5); // an item at the third level (doc > ul > li > ul > li > ul > li)
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fake.requests).toHaveLength(0);
+    expect(texts(editor).join('|')).not.toContain('the ');
+  });
+
   it('a small paste (up to 3 paragraphs) is checked like typing', async () => {
     const editor = makeEditor('<p>Start.</p>');
     fake.script(answer(), answer());

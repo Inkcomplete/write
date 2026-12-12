@@ -262,21 +262,26 @@ export class FixController {
 
   onTransactions(trs: readonly Transaction[]): void {
     if (this.destroyed) return;
+    // A paste and the transactions appended to it (the lists put in shape) are one paste: the
+    // paragraphs they touch are counted together against the limit, and skipped together.
+    const pasted = trs.some((tr) => tr.getMeta('paste') === true || tr.getMeta('uiEvent') === 'paste');
+    let touchedAll: number[] = [];
     for (const tr of trs) {
       if (!tr.docChanged) continue;
       const map = (pos: number) => textblockStart(tr.doc, tr.mapping.map(pos, 1));
       for (const p of this.paras) p.pos = map(p.pos);
       for (const w of this.waiting) w.pos = map(w.pos);
+      touchedAll = touchedAll.map(map);
       if (tr.getMeta(ownKey)) continue;
       const touched = touchedParagraphs(tr, this.unit);
       this.waiting = this.waiting.filter((w) => !touched.includes(w.pos));
-      const pasted = tr.getMeta('paste') === true || tr.getMeta('uiEvent') === 'paste';
-      if (pasted && touched.length > PASTE_CHECK_LIMIT) {
-        // Checked only once the writer edits each of them.
-        for (const p of this.paras.filter((q) => touched.includes(q.pos))) this.cancel(p);
-        this.paras = this.paras.filter((q) => !touched.includes(q.pos));
-      } else if (this.mode() !== 'off') for (const pos of touched) this.touch(pos);
+      for (const pos of touched) if (!touchedAll.includes(pos)) touchedAll.push(pos);
     }
+    if (pasted && touchedAll.length > PASTE_CHECK_LIMIT) {
+      // Checked only once the writer edits each of them.
+      for (const p of this.paras.filter((q) => touchedAll.includes(q.pos))) this.cancel(p);
+      this.paras = this.paras.filter((q) => !touchedAll.includes(q.pos));
+    } else if (this.mode() !== 'off') for (const pos of touchedAll) this.touch(pos);
     this.mergeParas();
     this.noteUndone();
     this.publish();
