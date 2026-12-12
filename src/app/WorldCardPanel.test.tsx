@@ -134,6 +134,33 @@ describe('the card panel', () => {
     expect(within(list).queryByRole('button', { name: '→ Iron' })).toBeNull();
   });
 
+  it('after Flip, Remove or a label, focus stays in the panel on a connection or the Connections heading', async () => {
+    const salt = await store.createCard(pid, { boardId: magic, title: 'Salt', x: 400, y: 80 });
+    const iron = await store.createCard(pid, { boardId: magic, title: 'Iron', x: 700, y: 80 });
+    await store.setLine(pid, dev, iron, {});
+    await store.setLine(pid, dev, salt, { label: 'feeds' });
+    const { panel } = await openPanel();
+    const list = within(panel).getByRole('list', { name: 'Connections' });
+    // A label: the field keeps focus, and shows what was saved.
+    const label = within(list).getByRole('textbox', { name: 'Label of the line to Iron' });
+    await userEvent.type(label, 'needs{Enter}');
+    await waitFor(async () => expect((await world()).lines).toContainEqual({ from: dev, to: iron, label: 'needs' }));
+    expect(await within(list).findByRole('button', { name: 'needs → Iron' })).toBeVisible();
+    expect(within(list).getByRole('textbox', { name: 'Label of the line to Iron' })).toHaveFocus();
+    expect(within(list).getByRole('textbox', { name: 'Label of the line to Iron' })).toHaveValue('needs');
+    // Flip: focus goes to the line, now the other way.
+    await userEvent.click(within(within(list).getAllByRole('listitem')[1]!).getByRole('button', { name: 'Flip' }));
+    await waitFor(() => expect(within(list).getByRole('button', { name: '← feeds, from Salt' })).toHaveFocus());
+    // Remove: focus goes to the next connection, then to the heading when none is left.
+    const first = within(list).getAllByRole('listitem')[0]!;
+    await userEvent.click(within(first).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(within(panel).getByRole('button', { name: '← feeds, from Salt' })).toHaveFocus());
+    await userEvent.click(within(panel).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(within(panel).getByRole('heading', { name: 'Connections' })).toHaveFocus());
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Card' })).toBeNull());
+  });
+
   it('a label typed beside a line is kept', async () => {
     const salt = await store.createCard(pid, { boardId: magic, title: 'Salt', x: 400, y: 80 });
     await store.setLine(pid, dev, salt, {});

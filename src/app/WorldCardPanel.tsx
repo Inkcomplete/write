@@ -286,14 +286,14 @@ function Connections({ world, card }: { world: World; card: WorldCard }) {
   const headingId = useId();
   const elsewhere = (c: WorldCard) => (c.boardId !== card.boardId ? ` · ${world.boards.find((b) => b.id === c.boardId)?.name ?? ''}` : '');
   const byName = (a: { card: WorldCard }, b: { card: WorldCard }) => cardName(a.card).localeCompare(cardName(b.card)) || (a.card.id < b.card.id ? -1 : 1);
-  out.sort(byName);
-  into.sort(byName);
   const rows = [
-    ...out.map((o) => ({ dir: 'out' as const, other: o.card, label: o.label, from: card.id, to: o.card.id })),
-    ...into.map((i) => ({ dir: 'in' as const, other: i.card, label: i.label, from: i.card.id, to: card.id })),
+    ...[...out].sort(byName).map((o) => ({ dir: 'out' as const, other: o.card, label: o.label, from: card.id, to: o.card.id })),
+    ...[...into].sort(byName).map((i) => ({ dir: 'in' as const, other: i.card, label: i.label, from: i.card.id, to: card.id })),
   ];
   const flip = async (r: (typeof rows)[number]) => {
     const result = await useWorld.getState().act((s, p) => s.flipLine(p, r.from, r.to));
+    // The row's key turns round with the line: focus goes to the line, now the other way.
+    ui.focus([result === 'flipped' ? `[data-connection="${r.to}>${r.from}"]` : `[data-connection="${r.from}>${r.to}"]`, `#${CSS.escape(headingId)}`]);
     if (result === 'taken') {
       const [a, b] = r.dir === 'out' ? [r.other, card] : [card, r.other];
       ui.say(`There is already a line from “${cardName(a)}” to “${cardName(b)}”.`);
@@ -304,12 +304,18 @@ function Connections({ world, card }: { world: World; card: WorldCard }) {
   };
   const remove = async (r: (typeof rows)[number]) => {
     const [a, b] = r.dir === 'out' ? [card, r.other] : [r.other, card];
+    // Focus goes to the next connection (or the one before), else to the heading.
+    const at = rows.indexOf(r);
+    const next = [rows[at + 1], rows[at - 1]].filter((x) => !!x).map((x) => `[data-connection="${x.from}>${x.to}"]`);
     const result = await useWorld.getState().act((s, p) => s.setLine(p, r.from, r.to, { gone: true }));
+    ui.focus([...next, `#${CSS.escape(headingId)}`]);
     if (result === 'set') ui.say(`Removed the line from “${cardName(a)}” to “${cardName(b)}”.`);
   };
   return (
     <div className="world-connections">
-      <h4 id={headingId}>Connections</h4>
+      <h4 id={headingId} tabIndex={-1}>
+        Connections
+      </h4>
       {rows.length === 0 ? (
         <p className="muted">No connections yet.</p>
       ) : (
@@ -320,11 +326,11 @@ function Connections({ world, card }: { world: World; card: WorldCard }) {
               r.dir === 'out' ? `${r.label ? `${r.label} ` : ''}→ ${name}${elsewhere(r.other)}` : `← ${r.label ? `${r.label}, ` : ''}from ${name}${elsewhere(r.other)}`;
             return (
               <li key={`${r.from}>${r.to}`}>
-                <button type="button" className="world-connection" onClick={() => ui.showCard(r.other.id)}>
+                <button type="button" className="world-connection" data-connection={`${r.from}>${r.to}`} onClick={() => ui.showCard(r.other.id)}>
                   {sentence}
                 </button>
                 <span className="world-connection-tools">
-                  <LabelField key={`${r.from}>${r.to}:${r.label}`} label={r.label} name={r.dir === 'out' ? `Label of the line to ${name}` : `Label of the line from ${name}`} onDone={(label) => {
+                  <LabelField key={`${r.from}>${r.to}`} label={r.label} name={r.dir === 'out' ? `Label of the line to ${name}` : `Label of the line from ${name}`} onDone={(label) => {
                     if (label.trim() !== r.label) void useWorld.getState().act((s, p) => s.setLine(p, r.from, r.to, { label }));
                   }} />
                   <button type="button" onClick={() => void flip(r)}>
@@ -345,6 +351,12 @@ function Connections({ world, card }: { world: World; card: WorldCard }) {
 
 function LabelField({ label, name, onDone }: { label: string; name: string; onDone(label: string): void }) {
   const [value, setValue] = useState(label);
+  // A label saved (here, or by sync) shows as stored: the field stays mounted, so focus stays in it.
+  const [seen, setSeen] = useState(label);
+  if (seen !== label) {
+    setSeen(label);
+    setValue(label);
+  }
   return (
     <input
       className="world-line-label"

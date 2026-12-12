@@ -64,6 +64,8 @@ export default function WorldBoards({
     const n = cardsOn(world, board.id).length;
     const done = await useWorld.getState().act((s, p) => s.trashBoard(p, board.id).then(() => true));
     if (!done) return;
+    // The open board's button (another, once this one has gone), or Add a board when none is left.
+    ui.focus(['[data-board-button][aria-current="true"]', `#${CSS.escape(selectId)}`, '.world-add-board', '.world-empty .btn-primary']);
     ui.say(`Moved the board “${board.name}” to the trash${n ? `, with its ${cardsCount(n)}` : ''}.`, async () => {
       await useWorld.getState().act((s, p) => s.restoreBoard(p, board.id));
     });

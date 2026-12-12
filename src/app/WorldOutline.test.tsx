@@ -116,6 +116,47 @@ describe('the Outline', () => {
     expect(await within(outline).findByRole('button', { name: /^Devourers/ })).toBeVisible();
   });
 
+  it('after the bar’s Move to trash or Move to board…, and after Delete area, focus is on the board’s fold button', async () => {
+    const places = await store.createBoard(pid, 'Places');
+    await store.setArea(pid, magic, 'area00000001', { name: 'Souls', rect: { x: 0, y: 0, w: 300, h: 300 } });
+    await card('Devourers', 80, 80);
+    await card('Salt', 400, 80);
+    const outline = await openOutline();
+    const fold = (name: string) => within(outline).getByRole('button', { name });
+    await userEvent.click(await within(outline).findByRole('checkbox', { name: 'Select “Salt”' }));
+    await userEvent.click(within(screen.getByRole('region', { name: 'Selected cards' })).getByRole('button', { name: 'Move to trash' }));
+    expect(await screen.findByText('Moved “Salt” to the trash.')).toBeVisible();
+    await waitFor(() => expect(fold('Magic')).toHaveFocus());
+
+    await userEvent.click(within(outline).getByRole('checkbox', { name: 'Select “Devourers”' }));
+    await userEvent.click(within(screen.getByRole('region', { name: 'Selected cards' })).getByRole('button', { name: 'Move to board…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Move “Devourers” to…' });
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Places' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
+    expect(await screen.findByText('Moved “Devourers” to the board “Places”.')).toBeVisible();
+    await waitFor(async () => expect((await world()).cards.size && [...(await world()).cards.values()].find((c) => c.title === 'Devourers')!.boardId).toBe(places));
+    await waitFor(() => expect(fold('Places')).toHaveFocus());
+
+    await userEvent.click(within(outline).getByRole('button', { name: 'Menu for the area “Souls”' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Delete area' }));
+    expect(await screen.findByText('Deleted the area “Souls”. Its cards stay where they are.')).toBeVisible();
+    await waitFor(() => expect(fold('Magic')).toHaveFocus());
+  });
+
+  it('after a board goes to the trash, focus is on the open board, or on Add a board when none is left', async () => {
+    await store.createBoard(pid, 'Places');
+    await openOutline();
+    const boards = screen.getByRole('navigation', { name: 'Boards' });
+    await userEvent.click(await within(boards).findByRole('button', { name: 'Menu for the board “Magic”' }));
+    await userEvent.click(within(boards).getByRole('button', { name: 'Move to trash' }));
+    expect(await screen.findByText('Moved the board “Magic” to the trash.')).toBeVisible();
+    await waitFor(() => expect(within(boards).getByRole('button', { name: 'Places' })).toHaveFocus());
+    await userEvent.click(within(boards).getByRole('button', { name: 'Menu for the board “Places”' }));
+    await userEvent.click(within(boards).getByRole('button', { name: 'Move to trash' }));
+    expect(await screen.findByText('Moved the board “Places” to the trash.')).toBeVisible();
+    await waitFor(() => expect(document.activeElement).toHaveAccessibleName('Add a board'));
+  });
+
   it('a card with no placing is listed under Not on a board yet and Move to board… places it', async () => {
     const id = 'cccccccccc01';
     await (store as unknown as { putFile(p: string, path: string, text: string): Promise<void> }).putFile(

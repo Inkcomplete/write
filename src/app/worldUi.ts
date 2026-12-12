@@ -13,9 +13,14 @@ export interface WorldUi {
   say(text: string, undo?: () => Promise<void>): void;
   /** Opens a card in the side panel (its board opened too). */
   showCard(id: string): void;
+  /** Once the screen has drawn what changed, focuses the first of `selectors` that is there (never <body>). */
+  focus(selectors: string[]): void;
 }
 
-export const WorldUiContext = createContext<WorldUi>({ say() {}, showCard() {} });
+export const WorldUiContext = createContext<WorldUi>({ say() {}, showCard() {}, focus() {} });
+
+/** The Outline's fold button of a board. */
+export const foldOf = (boardId: string): string => `[data-world-fold="${boardId}"]`;
 
 const act = useWorld.getState;
 

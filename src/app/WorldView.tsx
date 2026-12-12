@@ -35,7 +35,8 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
   const root = useRef<HTMLElement>(null);
   const headingId = useId();
   // Where focus goes once the screen has drawn what changed (a selector), and the row a panel came from.
-  const pendingFocus = useRef<string | null>(null);
+  const pendingFocus = useRef<string[] | null>(null);
+  const [, redraw] = useState(0);
   const cameFrom = useRef<string | null>(null);
 
   useEffect(() => {
@@ -69,6 +70,10 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
     () => ({
       say: (text, undo) => setSaid({ text, ...(undo ? { undo } : {}) }),
       showCard: (id) => showCard(id),
+      focus: (selectors) => {
+        pendingFocus.current = selectors;
+        redraw((n) => n + 1);
+      },
     }),
     // showCard reads the world afresh each time; the panel and the open board are read when called.
     [panel, openId],
@@ -98,7 +103,7 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
   useEffect(() => {
     const f = pendingFocus.current;
     if (!f) return;
-    const el = root.current?.querySelector<HTMLElement>(f);
+    const el = f.map((s) => root.current?.querySelector<HTMLElement>(s)).find((e) => !!e);
     if (el) {
       pendingFocus.current = null;
       el.focus();
@@ -107,7 +112,7 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
 
   const closePanel = () => {
     setPanel(null);
-    pendingFocus.current = cameFrom.current && root.current?.querySelector(cameFrom.current) ? cameFrom.current : `#${CSS.escape(headingId)}`;
+    pendingFocus.current = [...(cameFrom.current ? [cameFrom.current] : []), `#${CSS.escape(headingId)}`];
     cameFrom.current = null;
   };
 
@@ -161,7 +166,7 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
               onClick={() => {
                 const undo = said.undo!;
                 setSaid({ text: 'Undone.' });
-                pendingFocus.current = `#${CSS.escape(headingId)}`;
+                pendingFocus.current = [`#${CSS.escape(headingId)}`];
                 void undo();
               }}
             >

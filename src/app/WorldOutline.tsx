@@ -7,7 +7,7 @@ import { RenameField } from './BinderRow';
 import { useMenu, useDismissOutside } from './useMenu';
 import { useWorld } from './useWorld';
 import { MoveAreaDialog, MoveBoardDialog, STATE_LABELS, StateDialog, cardName } from './WorldDialogs';
-import { WorldUiContext, cardsCount, moveCardsToArea, moveCardsToBoard, setCardsState, trashCards } from './worldUi';
+import { WorldUiContext, cardsCount, foldOf, moveCardsToArea, moveCardsToBoard, setCardsState, trashCards } from './worldUi';
 import { newId } from '../project/ids';
 import { areaOf, freeSpot } from '../world/layout';
 import { cardsOn, connectionsOf, type World, type WorldArea, type WorldBoard, type WorldCard } from '../world/model';
@@ -74,6 +74,7 @@ export default function WorldOutline({
   const deleteArea = async (board: WorldBoard, area: WorldArea) => {
     setMenu(null);
     const done = await useWorld.getState().act((s, p) => s.setArea(p, board.id, area.id, { gone: true }));
+    ui.focus([foldOf(board.id)]);
     if (done) {
       ui.say(`Deleted the area “${area.name || UNTITLED_AREA}”. Its cards stay where they are.`, async () => {
         await useWorld.getState().act((s, p) => s.setArea(p, board.id, area.id, { gone: false }));
@@ -105,7 +106,13 @@ export default function WorldOutline({
           <button type="button" data-selection-action="state" onClick={() => setDialog({ kind: 'state', ids })}>
             Change state…
           </button>
-          <button type="button" className="btn-warn-quiet" onClick={() => void trashCards(world, ids, ui).then(() => setSelected([]))}>
+          <button type="button" className="btn-warn-quiet" onClick={() => {
+              const home = world.cards.get(ids[0]!)?.boardId ?? world.boards[0]?.id ?? '';
+              void trashCards(world, ids, ui).then(() => {
+                setSelected([]);
+                ui.focus([foldOf(home), '.world-add-board']);
+              });
+            }}>
             Move to trash
           </button>
         </section>
@@ -116,7 +123,7 @@ export default function WorldOutline({
         const areas = readingOrder(board.areas);
         const outside = cards.filter((c) => !areaOf(board, c));
         return (
-          <BoardSection key={board.id} title={board.name} open={open} onToggle={() => toggle(board.id)}>
+          <BoardSection key={board.id} boardId={board.id} title={board.name} open={open} onToggle={() => toggle(board.id)}>
             <div className="world-outline-actions">
               <button type="button" onClick={() => void addCard(board)}>
                 Add a card
@@ -196,8 +203,11 @@ export default function WorldOutline({
           cardIds={dialog.ids}
           onClose={() => closeDialog('board')}
           onMove={(to) => {
-            closeDialog('board');
-            void moveCardsToBoard(world, dialog.ids, to, ui).then(() => setSelected([]));
+            setDialog(null);
+            void moveCardsToBoard(world, dialog.ids, to, ui).then(() => {
+              setSelected([]);
+              ui.focus([foldOf(to)]);
+            });
           }}
         />
       )}
@@ -234,12 +244,12 @@ function cardsOnAny(world: World): Set<string> {
   return new Set(world.boards.flatMap((b) => cardsOn(world, b.id).map((c) => c.id)));
 }
 
-function BoardSection({ title, open, onToggle, children }: { title: string; open: boolean; onToggle(): void; children: React.ReactNode }) {
+function BoardSection({ boardId, title, open, onToggle, children }: { boardId: string; title: string; open: boolean; onToggle(): void; children: React.ReactNode }) {
   const id = useId();
   return (
     <section className="world-outline-board" aria-labelledby={id}>
       <h3>
-        <button type="button" id={id} className="world-fold" aria-expanded={open} onClick={onToggle}>
+        <button type="button" id={id} className="world-fold" data-world-fold={boardId} aria-expanded={open} onClick={onToggle}>
           <span className="world-fold-mark" aria-hidden="true">
             {open ? '▾' : '▸'}
           </span>
