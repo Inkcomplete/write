@@ -66,6 +66,10 @@ import {
   SHARE_FOLDER,
   shareIdOf,
   sharePath,
+  cardIdOf,
+  isCardTextPath,
+  isWorldRecordPath,
+  WORLD_FOLDER,
   type PictureExt,
   type SceneExt,
 } from '../project/paths';
@@ -2149,14 +2153,40 @@ export class ProjectStore {
   }
 
   /**
+   * A card's text file (world/<id>.md) whose card was deleted for good on another device (Rule the
+   * World, Task 2): its text is kept as a `remote-delete` version, then the file is removed here.
+   * Refuses (false, the file stays) as applyTrashRemoved does: a file that is dirty, was never
+   * synced or changed since `expectedLocalRev`, and one whose text could not be kept. A card with
+   * no text has nothing to keep and goes. True when the file is gone. Throws for any other path.
+   */
+  async applyCardRemoved(projectId: string, path: string, expectedLocalRev: number): Promise<boolean> {
+    const { db } = this;
+    if (!isCardTextPath(path)) throw new Error(`Not a card's text file: ${JSON.stringify(path)}`);
+    const seen = await db.files.get([projectId, path]);
+    if (!seen) return true;
+    if (seen.dirty || seen.remoteRev === null || seen.localRev !== expectedLocalRev) return false;
+    const blank = bodyOf(seen.text).trim() === '';
+    const version = await this.keepText(projectId, seen, 'remote-delete');
+    if (!version && !blank) return false;
+    return this.tx('rw', [db.files], async () => {
+      const row = await db.files.get([projectId, path]);
+      if (!row) return true;
+      if (row.dirty || row.localRev !== expectedLocalRev) return false;
+      await db.files.delete([projectId, path]);
+      return true;
+    });
+  }
+
+  /**
    * The items removed from the trash on another device whose text this device kept (F6): those
    * with a `remote-delete` version and no file of the book, live or in the trash, under their id.
-   * Newest removal first.
+   * Newest removal first. Never a card of the world: it is no scene or entry to restore.
    */
   async removedFromTrash(projectId: string): Promise<RemovedItem[]> {
     const present = new Set((await this.filePaths(projectId)).flatMap((path) => parsePath(path)?.id ?? []));
     const out: RemovedItem[] = [];
     for (const v of await this.history.listRemoved(projectId, present)) {
+      if (isCardTextPath(v.path)) continue;
       const got = await this.history.readVersion(v.id);
       if (!got) continue;
       out.push({ itemId: v.itemId, versionId: v.id, title: v.title, kind: trashKindOf(v.path, got.text), removedAt: v.at, words: v.words, bytes: v.bytes });
@@ -2212,6 +2242,9 @@ export class ProjectStore {
    */
   async clearBookHistory(projectId: string): Promise<{ spared: number }> {
     const spare = new Set((await this.removedFromTrash(projectId)).map((r) => r.versionId));
+    // A card deleted for good on another device: its kept text is spared too (Rule the World, Task 2).
+    const cards = new Set((await this.filePaths(projectId)).flatMap((path) => cardIdOf(path) ?? []));
+    for (const v of await this.history.listRemoved(projectId, cards)) if (isCardTextPath(v.path)) spare.add(v.id);
     await this.history.clearHistory(projectId, undefined, spare);
     return { spared: spare.size };
   }
@@ -2770,6 +2803,11 @@ export class ProjectStore {
     return { files: [...stats.files, ...shares.files], tombstones: [...stats.tombstones, ...shares.tombstones] };
   }
 
+  /** The sync snapshot of the files under world/ alone, by key range (Rule the World, Task 2: the record phase of a pass). */
+  async worldSnapshot(projectId: string): Promise<{ files: SyncFile[]; tombstones: { path: string; remoteRev: string }[] }> {
+    return this.snapshotOf(projectId, WORLD_FOLDER);
+  }
+
   /** The sync snapshot of the files under notes/ alone, by key range (step 11, section E: the engine's second look at the notes when one was deleted for good). */
   async notesSnapshot(projectId: string): Promise<{ files: SyncFile[]; tombstones: { path: string; remoteRev: string }[] }> {
     return this.snapshotOf(projectId, NOTE_FOLDER);
@@ -2944,6 +2982,24 @@ export class ProjectStore {
   }
 
   /**
+   * Saves a world record (a card's placing or a board file) merged from this device's copy and the
+   * storage's copy at `remote.remoteRev`, or the storage's own text where this device's copy could
+   * not be read, as saveMergedShare does: an edit over that revision, to be pushed; clean when the
+   * text is the storage's own. Refuses (false) if the row changed since `expectedLocalRev` or is
+   * gone. No version is kept: a record is not the writer's text. Throws for any other path.
+   */
+  async saveMergedWorld(projectId: string, path: string, text: string, expectedLocalRev: number, remote: { text: string; remoteRev: string }): Promise<boolean> {
+    if (!isWorldRecordPath(path)) throw new Error(`Not a world record: ${JSON.stringify(path)}`);
+    const { db } = this;
+    return this.tx('rw', [db.files], async () => {
+      const row = await db.files.get([projectId, path]);
+      if (row?.localRev !== expectedLocalRev) return false;
+      await db.files.put({ ...row, text, localRev: row.localRev + 1, remoteRev: remote.remoteRev, dirty: text !== remote.text, pushing: null, at: this.stamp() });
+      return true;
+    });
+  }
+
+  /**
    * Pulls back a file deleted here but changed remotely since: written clean at `remoteRev`,
    * appended to the binder root if a scene not in it, tombstone cleared. Refuses (false) if a
    * file exists at the path again.
@@ -3053,8 +3109,9 @@ export class ProjectStore {
     // Keep before you replace (constraint 1): the clean text the pull writes over is kept first.
     // The write below goes ahead only over the row that was kept (`expectedLocalRev`).
     // A word record is counts, not text (step 10, F11): nothing of it is kept. Nor of a share
-    // record (step 11, F4): a kept version would hold a working link outside the list.
-    const seen = expectedLocalRev === null || isStatsPath(path) || isSharePath(path) ? undefined : await db.files.get([projectId, path]);
+    // record (step 11, F4): a kept version would hold a working link outside the list. Nor of a
+    // world record (Rule the World): a placing or a board is merged by rule, not the writer's text.
+    const seen = expectedLocalRev === null || isStatsPath(path) || isSharePath(path) || isWorldRecordPath(path) ? undefined : await db.files.get([projectId, path]);
     if (seen && !seen.dirty && seen.localRev === expectedLocalRev) {
       if (path === MANIFEST_PATH) {
         if (seen.text !== text) await this.keepManifest(projectId, 'pull');
@@ -3070,11 +3127,12 @@ export class ProjectStore {
 
   /**
    * Removes a file deleted remotely, unless it is dirty or changed since the snapshot. Returns
-   * whether it is gone. Never a share record (step 11, D12): one is never deleted, so it stays (false).
+   * whether it is gone. Never a share record (step 11, D12) or a world record (Rule the World): one
+   * is never deleted, so it stays (false).
    */
   async applyRemoteDelete(projectId: string, path: string, expectedLocalRev: number): Promise<boolean> {
     const { db } = this;
-    if (isSharePath(path)) return false;
+    if (isSharePath(path) || isWorldRecordPath(path)) return false;
     // Kept first; the delete below goes ahead only for the row that was kept (`expectedLocalRev`).
     const seen = isStatsPath(path) ? undefined : await db.files.get([projectId, path]);
     if (seen && !seen.dirty && seen.localRev === expectedLocalRev) await this.keepText(projectId, seen, 'remote-delete');
@@ -3093,17 +3151,21 @@ export class ProjectStore {
     await this.db.tombstones.delete([projectId, path]);
   }
 
-  /** Records a conflict for the writer to settle. Never for a word record (step 10, F12) or a share record (step 11, F4): those are merged by rule, and nothing is recorded. */
+  /**
+   * Records a conflict for the writer to settle. Never for a word record (step 10, F12), a share
+   * record (step 11, F4) or a world record (Rule the World): those are merged by rule, and nothing
+   * is recorded. A card's text is the writer's: its conflict is recorded as an entry's is.
+   */
   async recordConflict(projectId: string, path: string, remoteText: string, remoteRev: string): Promise<void> {
-    if (isStatsPath(path) || isSharePath(path)) return;
+    if (isStatsPath(path) || isSharePath(path) || isWorldRecordPath(path)) return;
     await this.db.conflicts.put({ projectId, path, remoteText, remoteRev, detectedAt: now() });
   }
 
-  /** The local side is read live from the file row (empty if the file is gone). A word record is never listed (step 10, constraint 5), nor a share record (step 11, F4). */
+  /** The local side is read live from the file row (empty if the file is gone). A word record is never listed (step 10, constraint 5), nor a share record (step 11, F4), nor a world record (Rule the World). */
   async listConflicts(projectId: string): Promise<Conflict[]> {
     const { db } = this;
     return this.tx('r', [db.files, db.conflicts], async () => {
-      const rows = (await db.conflicts.where('projectId').equals(projectId).toArray()).filter((c) => !isStatsPath(c.path) && !isSharePath(c.path));
+      const rows = (await db.conflicts.where('projectId').equals(projectId).toArray()).filter((c) => !isStatsPath(c.path) && !isSharePath(c.path) && !isWorldRecordPath(c.path));
       return Promise.all(
         rows.map(async ({ path, remoteText, remoteRev, detectedAt }) => ({
           path,

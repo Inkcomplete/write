@@ -3,7 +3,7 @@ import { HistoryDb, type KeepReason, type Version } from './historyDb';
 import { HISTORY_CAP_BYTES, toThin } from './policy';
 import { raiseHistoryNotice } from './notice';
 import { newId } from '../project/ids';
-import { parsePath } from '../project/paths';
+import { cardIdOf, parsePath } from '../project/paths';
 import { parseSceneFile } from '../project/sceneFile';
 import { countWords } from '../project/wordCount';
 
@@ -16,9 +16,13 @@ export type { KeepReason, Version } from './historyDb';
 const MANIFEST = 'project.json';
 const HOUR = 60 * 60_000;
 
-/** The item a path's text belongs to (F7), or null for a file that has no history (notes, pictures, anything else). */
+/**
+ * The item a path's text belongs to (F7), or null for a file that has no history (notes, pictures,
+ * placings and boards, anything else). A card's text (Rule the World) is its card's: ids are made
+ * by newId, so a card never shares one with a scene or an entry.
+ */
 function itemIdOf(path: string): string | null {
-  return path === MANIFEST ? MANIFEST : (parsePath(path)?.id ?? null);
+  return path === MANIFEST ? MANIFEST : (parsePath(path)?.id ?? cardIdOf(path));
 }
 
 /** Whether a scene's, note page's or entry's file holds no text: its body is empty or white space (the card is not text). */
