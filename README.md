@@ -24,43 +24,59 @@ I'm sure the writing will get done as soon as the tool is perfected.
 
 *Claude built most of this... Claude built himself in too. If you don't write, Claude might.*
 
-![Inkcomplete's writing view in the dark look: the four views as large tabs across the top, the binder of chapters, scenes and the story bible on the left with Book details, Find and replace, Export (save a copy), Import a manuscript, Trash and Wordict · progress at its foot, a scene in the middle with Aa, Insert picture, Add a note, Make a promise and Focus above its text, and the scene card with its status, complete mark and labels on the right, beside the Assistant and History tabs](docs/screenshots/write.png)
+![Inkcomplete's writing view in the dark look: the four views as large tabs across the top (Write, Make a Scene · corkboard, Plotris · plot grid, Procrastinote · notes), the binder on the left with Add chapter, Add section, Add scene and Add sketchpad, three chapters with their scenes and the sketchpad "Ending ideas" in violet, then Sideworld · story bible, a scene in the middle with Aa, Insert picture, Add a note, a paused promise ("Paused at 0:44:50. It runs when you type.") and Focus above its text, and the scene card with its status, Complete and labels on the right, beside the Assistant and History tabs](docs/screenshots/write.png)
 
-![A scene with a picture: a red and white lighthouse on a rock at dusk, set between two paragraphs, with its caption under it](docs/screenshots/picture.png)
+![A sketchpad open: the binder row "Ending ideas" with its pad-and-pencil icon in violet, two lines of ideas in the middle, and on the right Sketchpad, "Not part of the book.", "Listed in Procrastinote · notes", the sketchpad title and its labels](docs/screenshots/sketchpad.png)
+
+A sketchpad is a page for ideas and research that lives among your chapters but stays out of the book: Add sketchpad in the binder makes one.
+
+![A scene with a picture: a red and white lighthouse on a rock at dusk, set between two paragraphs, with its caption "Skerry Light, from the Harrowby boat" under it](docs/screenshots/picture.png)
 
 ![How the page looks: the window that opens from Aa above the text, with Typeface, Text size, Line spacing, Page width and Back to the usual look](docs/screenshots/look.png)
 
-![The Pictures page: three pictures with their descriptions, the cover marked Cover, and Add pictures with the line that location and camera details are removed](docs/screenshots/pictures.png)
+![The Pictures page: three pictures with their descriptions (a lighthouse at dusk, the cover marked Cover, and a map), and Add pictures with the line "Location and camera details are removed from pictures you add."](docs/screenshots/pictures.png)
 
-![The History tab beside a scene: two earlier versions, one kept while writing and one before find and replace, and an earlier version open with what changed since then marked, and Restore this version, Copy the text and Close](docs/screenshots/history.png)
+![The History tab beside a scene: two earlier versions, Today 09:41 "Before find and replace" and Today 09:30 "While you were writing", and the 09:30 version open with "Show what changed since then" ticked, the changes marked, and Restore this version, Copy the text and Close](docs/screenshots/history.png)
 
-![The Trash screen: a story bible entry, a scene and a picture in the trash, each with when it was moved there, its size, and View, Restore and Delete for good, with Empty the trash above them](docs/screenshots/trash.png)
+![The Trash screen: a picture, a story bible entry and a scene in the trash, each with when it was moved there, its size, and View, Restore and Delete for good, with Empty the trash above them](docs/screenshots/trash.png)
 
-![Find and replace: "lamp" found 3 times in 3 scenes, each match shown with the words around it, with Open, Replace and Replace in this scene, and the Match case, Whole words only, Note pages too and Sideworld (story bible) too boxes above](docs/screenshots/find.png)
+![Find and replace: "lamp" to be replaced with "lantern", "3 matches in 3 scenes.", each match shown with the words around it, with Open, Replace and Replace in this scene, and the Match case, Whole words only, Sketchpads too and Sideworld (story bible) too boxes above](docs/screenshots/find.png)
 
-![Inkcomplete's script editor: a short scene with a scene heading, action, a character, a parenthetical and dialogue, the binder on the left, and the Line type choices beside it](docs/screenshots/screenplay.png)
+![Inkcomplete's script editor: a scene with a scene heading, action, two characters, a parenthetical and dialogue, "Page 1 of 1 · about 1 minute" above it, and the binder on the left with its scenes, Add sketchpad and Sideworld](docs/screenshots/screenplay.png)
 
-![Make a Scene, the corkboard: a card for each scene, grouped by chapter, with its number, status, synopsis, labels and complete marks](docs/screenshots/corkboard.png)
+![Make a Scene, the corkboard: a card for each scene, grouped by chapter, with its number, status, synopsis, labels, complete marks and the notes on it](docs/screenshots/corkboard.png)
 
 ![Plotris, the plot grid: scenes down the side, plot lines across the top, a beat for each scene, shaded cells where a thread goes quiet, and the "Noticed" notes under the grid](docs/screenshots/plot-grid.png)
 
+![Plotris, the game, open over the plot grid: a few falling scene cards stacked at the foot of the board, the next piece, "Words: 54", "Lines tied up: 0", and the Left, Rotate, Right, Down, Drop and Pause buttons](docs/screenshots/plotris-game.png)
+
+The plot grid's heading hides a small game of falling scene cards.
+
 ![Notes beside the text: two passages of a scene highlighted, each with its post-it note in a column beside the text, one open with its Reply, Resolve, Edit, Colour, Attach to…, Move to trash and Go to text buttons](docs/screenshots/notes.png)
 
-![Procrastinote, the notes page: a loose note, then the notes on a scene, each post-it saying what it is on, with the Show, On, Label and Search notes filters above them](docs/screenshots/procrastinote.png)
+![Procrastinote, the notes page: "4 open · 0 resolved · 1 sketchpad", a loose note, the notes on a scene and a note on a story bible entry, each post-it saying what it is on, with the Show, On, Label and Search notes filters above them](docs/screenshots/procrastinote.png)
+
+![The Sideworld menu: the story bible entry Marit open, and the ⋯ menu beside it in the binder with Add a note…, See its notes, Rename…, Pin open and Move to trash, while the entry itself has Move to trash beside its notes buttons](docs/screenshots/sideworld-menu.png)
+
+Every story bible entry has a ⋯ menu in the binder. Pin open keeps an entry in sight while you write.
+
+![Two pinned story bible entries, Marit and Skerry Light, as small panels floating over a scene, each with Move, Open and Unpin](docs/screenshots/sideworld-pinned.png)
+
+Up to three pinned entries float over the scene you are writing. Drag a panel, or use Move, to put it where it does not cover your words.
 
 ![The Inkcomplete home screen: three books listed first, one with its cover, then Start a new book with the choice between a novel and a screenplay, and the Manual in the top right corner](docs/screenshots/books.png)
 
-![The Export (save a copy) menu open in the binder, under Book details and Find and replace, with Word document (.docx), Markdown (.md), E-book (.epub) and Printed book (PDF)](docs/screenshots/export-menu.png)
+![The Export (save a copy) menu open in the binder, under Book details and Find and replace, with Word document (.docx), Markdown (.md), E-book (.epub), Printed book (PDF) and Book as a zip file](docs/screenshots/export-menu.png)
 
-![Export as an e-book: What to export, Include scene titles, Include the cover, and the list Before you publish with the author, language, copyright notice and cover, and Open Book details](docs/screenshots/ebook.png)
+![Export as an e-book: What to export, Include scene titles, Include the cover, the line that sketchpads, notes, the story bible and the trash are left out, and the list Before you publish with the author, language, copyright notice and cover, and Open Book details](docs/screenshots/ebook.png)
 
-![The Printed book page: book size, typeface, text size and the running heads, Table of contents and scene title boxes, with Print or save as PDF and a preview of the first page](docs/screenshots/print.png)
+![The Printed book page: book size, typeface, text size and the running heads, Plain scene breaks, Table of contents and scene title boxes, with Print or save as PDF and a preview of the title page](docs/screenshots/print.png)
 
 ![Wordict, the progress page: today's words against the daily goal, the book's target and deadline, a chart of the words written each day with the goal as a dashed line, and the first un-progress numbers](docs/screenshots/wordict.png)
 
-![Focus mode: the text alone in the middle of the screen, the earlier paragraph faded, and a bar at the foot with the promise clock, the words of this session, Focus settings and Leave focus mode](docs/screenshots/focus.png)
+![Focus mode: the text alone in the middle of the screen, and a bar at the foot with the promise clock, "6 words this session", Focus settings and Leave focus mode](docs/screenshots/focus.png)
 
-![Export as a Word document: the dialog with What to export set to The whole book, Include scene titles, Include open notes (ticked), the paper size A4 or US Letter, the author's name, Include the cover, and the note that note pages, the story bible and the trash are left out and open notes are included as comments](docs/screenshots/export.png)
+![Export as a Word document: the dialog with What to export set to The whole book, Include scene titles, the paper size A4 or US Letter, the author's name, Include the cover (ticked), Include open notes, and the line "For sending to someone to read. Sketchpads, notes, the story bible and the trash are left out."](docs/screenshots/export.png)
 
 ![The Share dialog for one chapter: By email, As a Google Docs link (chosen, with View or Comment) and As a OneDrive link, the warning that anyone who has the link can open this copy without signing in, Include open notes, and Share and Cancel](docs/screenshots/share-dialog.png)
 
@@ -118,7 +134,8 @@ If something does not work, or you are missing something, please [open an issue]
 
 ### Plan your book
 
-- **Sideworld (story bible).** Under the chapters in the binder, choose Add to story bible and pick Character, Place, Note or Research. Give the entry a title, other names it goes by, and as much text as you like. It saves as you type, like a scene.
+- **Sideworld (story bible).** Under the chapters in the binder, choose Add to story bible and pick Character, Place, Note or Research. Give the entry a title, other names it goes by, and as much text as you like. It saves as you type, like a scene. An entry's ⋯ menu in the binder has Add a note…, See its notes, Rename…, Pin open and Move to trash. Pin open keeps up to three entries in small panels that float over the Write view; move them where you like, and Unpin closes one.
+- **Sketchpads.** Add sketchpad in the binder makes a page for ideas, research or a cut scene you may want back. It sits among your chapters in violet, with a pad-and-pencil icon, but it is not part of the book: the exports and the book's word count leave it out, and the Procrastinote page lists it.
 - **Make a Scene (corkboard).** Choose Make a Scene · corkboard at the top of a book to see a card for every scene, grouped by chapter. Drag a card, or use its Move… button, to move the scene; the binder follows.
 - **Plotris (plot grid).** Choose Plotris · plot grid to see your scenes as rows. Add a plot line for each thread you follow, such as a debt or a romance, and write a short note where it touches a scene. Pick a beat template to give each scene a beat. Under the grid, Noticed points out where a thread is missing for three scenes or more. Its heading hides a small game of falling scene cards (manual, section 53).
 - **Procrastinote (notes).** Stick a post-it note on words, a scene, a chapter, a story bible entry, a plot grid cell or a plot line, or keep loose notes. Select words and choose Add a note, or use Add a note… in a menu. A scene's notes show beside its text; reply, resolve, recolour, attach them to something else, or move them to the trash, and delete them for good from there. See them all on the Procrastinote · notes page, with filters and search.
