@@ -28,6 +28,8 @@ export const KIND_LABEL: Record<TrashKind, string> = {
   entry: 'Story bible entry',
   picture: 'Picture',
   copy: 'Extra copy',
+  card: 'Card',
+  board: 'Board',
 };
 export const EXTRA_COPY_HELP = 'A second copy that syncing kept so no text was lost.';
 export const TRASH_EMPTY = 'The trash is empty.';
@@ -41,7 +43,18 @@ const WENT_WRONG = 'Something went wrong. What is still listed here is still in 
 
 /** The name a row shows: a picture this device knows no description of is `Picture` (F19). */
 const nameOf = (item: { kind: TrashKind; title: string }) =>
-  item.title || (item.kind === 'picture' ? 'Picture' : item.kind === 'entry' ? 'Untitled entry' : item.kind === 'note-page' ? 'Untitled note' : 'Untitled scene');
+  item.title ||
+  (item.kind === 'picture'
+    ? 'Picture'
+    : item.kind === 'entry'
+      ? 'Untitled entry'
+      : item.kind === 'note-page'
+        ? 'Untitled note'
+        : item.kind === 'card'
+          ? 'Untitled card'
+          : item.kind === 'board'
+            ? 'Untitled board'
+            : 'Untitled scene');
 
 /** Where a restored item went, for `Restored “<title>” to <place>.` */
 function placeOf(r: TrashRestore): string {
@@ -49,10 +62,16 @@ function placeOf(r: TrashRestore): string {
   if (r.where === 'end-of-folder') return `the end of “${r.folderTitle ?? ''}”`;
   if (r.where === 'bible') return 'the story bible';
   if (r.where === 'pictures') return 'the pictures';
+  // Rule the World (Task 3; the Trash screen's own wording for the world may still change).
+  if (r.kind === 'board') return 'the boards';
+  if (r.where === 'board') return `its board “${r.boardTitle ?? ''}”`;
+  if (r.where === 'other-board') return `the board “${r.boardTitle ?? ''}”`;
+  if (r.where === 'new-board') return `a new board, “${r.boardTitle ?? ''}”`;
   return 'the end of the book';
 }
 
-function restoredHref(projectId: string, r: TrashRestore): string {
+function restoredHref(projectId: string, r: TrashRestore): string | null {
+  if (r.kind === 'card' || r.kind === 'board') return null; // the world has no page to open yet
   if (r.kind === 'picture') return picturesHref(projectId);
   return r.kind === 'bible' ? bookHref(projectId, { bibleId: r.id }) : bookHref(projectId, r.id);
 }
@@ -274,7 +293,7 @@ export default function TrashScreen({ projectId }: { projectId: string }) {
       <p role="status" className="trash-said">
         {said && (
           <>
-            {said.text} {said.restored && <a href={restoredHref(projectId, said.restored)}>Open it</a>}
+            {said.text} {said.restored && restoredHref(projectId, said.restored) !== null && <a href={restoredHref(projectId, said.restored)!}>Open it</a>}
           </>
         )}
       </p>
