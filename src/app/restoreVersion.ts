@@ -1,4 +1,4 @@
-// Restoring an earlier version of a scene, note page or entry from History (step 8, preflight
+// Restoring an earlier version of a scene, note page, entry or card from History (step 8, preflight
 // F14, F16). The store does the careful part (`ProjectStore.restoreVersion`: the current text is
 // kept first, then the version's text is written under the card as it is now); this is the part
 // around it that the open book needs: nothing unsaved is left behind, another tab's book is not
@@ -8,6 +8,7 @@ import { flushPendingSave, hasPendingSave, lastEditSeq } from './autosave';
 import { holdBook } from './bookLock';
 import { getStore } from './store';
 import { useProject } from './useProject';
+import { useWorld } from './useWorld';
 import { requestSync } from '../sync/syncScheduler';
 
 /**
@@ -48,7 +49,12 @@ export async function restoreVersion(projectId: string, versionId: string): Prom
     // reload nothing is awaited (as in the sync scheduler's settleFile), so no keystroke can fall
     // between the two.
     const typed = () => lastEditSeq(projectId, itemId) !== edits;
-    if (done.kind === 'bible') {
+    if (done.kind === 'card') {
+      // refreshBook read the world again; the open card's editor is given the restored text.
+      const card = await store.readCard(projectId, done.id);
+      if (typed()) return 'typed';
+      useWorld.getState().showPulledCard(projectId, done.id, card);
+    } else if (done.kind === 'bible') {
       const entry = await store.readBibleEntry(projectId, done.id);
       if (typed()) return 'typed';
       project.showPulledBibleEntry(projectId, done.id, entry);

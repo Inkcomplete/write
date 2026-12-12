@@ -357,3 +357,18 @@ describe('note pages, story bible entries and scripts', () => {
     expect(await store.pictureUses(pid, picture!.id)).toEqual([{ path: `bible/${entry.id}.md`, title: 'Mara' }]);
   });
 });
+
+describe('pictures in a card of Rule the World', () => {
+  it('typed text of a card counts for its file; the bar of a card says “Remove from this card”', async () => {
+    const { typedText, REMOVE_LABEL } = await import('./InsertPicture');
+    const { scheduleSave } = await import('./autosave');
+    const pid = (await store.createProject('Cards', 'novel')).id;
+    const board = await store.createBoard(pid, 'Places');
+    const card = await store.createCard(pid, { boardId: board, title: 'Salt flats', body: 'Wide.', x: 0, y: 0 });
+    expect(typedText(pid)(`world/${card}.md`)).toBeNull();
+    scheduleSave({ kind: 'card', projectId: pid, meta: (await store.readCard(pid, card)).meta, body: 'Typed.' });
+    expect(typedText(pid)(`world/${card}.md`)).toEqual({ title: 'Salt flats', body: 'Typed.' });
+    expect(REMOVE_LABEL.card).toBe('Remove from this card');
+    await flushPendingSave();
+  });
+});

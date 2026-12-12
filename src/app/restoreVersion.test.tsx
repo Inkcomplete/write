@@ -286,3 +286,21 @@ describe('a restored version is not counted (step 10, F4)', () => {
     expect(await own()).toEqual({ [localDay(new Date())]: { added: 6, removed: 0 } });
   });
 });
+
+describe('restoring a version of a card (Rule the World)', () => {
+  it('writes the version’s text, keeps the current one, and the open card shows the restored text', async () => {
+    const { useWorld } = await import('./useWorld');
+    const { useProject } = await import('./useProject');
+    const { serializeCardFile } = await import('../world/cardFile');
+    const board = await store.createBoard(pid, 'Creatures');
+    const card = await store.createCard(pid, { boardId: board, title: 'Devourers', body: 'They eat salt.', x: 80, y: 80 });
+    await useProject.getState().load(pid);
+    await useWorld.getState().openCard(card);
+    const older = (await store.history.keep(pid, `world/${card}.md`, serializeCardFile({ id: card, title: 'Old', updated: '2026-12-01T10:00:00.000Z' }, 'They ate sand.'), 'writing', 'Old'))!;
+    expect(await restoreVersion(pid, older.id)).toBe('restored');
+    expect(useWorld.getState().card).toMatchObject({ meta: { id: card, title: 'Devourers' }, body: 'They ate sand.' });
+    expect((await store.readCard(pid, card)).body).toBe('They ate sand.');
+    expect(useWorld.getState().world.cards.get(card)?.body).toBe('They ate sand.');
+    expect(await restoreVersion(pid, older.id)).toBe('same');
+  });
+});

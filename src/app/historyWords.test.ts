@@ -7,6 +7,8 @@ describe('the words of History', () => {
     expect(historyIntro('note-page')).toBe('Earlier versions of this note page, kept on this device only.');
     expect(historyIntro('entry')).toBe('Earlier versions of this entry, kept on this device only.');
     expect(clearItemLabel('scene')).toBe('Clear this scene’s history');
+    expect(historyIntro('card')).toBe('Earlier versions of this card, kept on this device only.');
+    expect(clearItemLabel('card')).toBe('Clear this card’s history');
   });
 
   it('gives each reason its sentence (section F)', () => {

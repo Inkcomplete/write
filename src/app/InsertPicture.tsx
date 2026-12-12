@@ -14,24 +14,25 @@ import { NodeSelection } from '@tiptap/pm/state';
 import Modal from './Modal';
 import ConfirmDialog from './ConfirmDialog';
 import { getStore } from './store';
-import { pendingBibleSaveFor, pendingSaveFor } from './autosave';
+import { pendingBibleSaveFor, pendingCardSaveFor, pendingSaveFor } from './autosave';
 import { onPicturesChange, pictureSource, picturesChanged } from './pictureSource';
 import { bookPictures, thumbnail } from './pictureThumbs';
 import { requestSync } from '../sync/syncScheduler';
 import { intake, LOCATION_REMOVED, PictureError, PICTURE_ERROR_SENTENCES, type IntakeResult } from '../project/imageIntake';
 import { parsePictureLine, pictureText, writePictureLine } from '../project/pictures';
-import { parsePath, type PictureExt } from '../project/paths';
+import { cardIdOf, parsePath, type PictureExt } from '../project/paths';
 import { BookPicturesFullError } from '../store/projectStore';
 import { pictureAt, type PictureAt, type PictureOptions } from '../editor/pictureNode';
 import type { PictureAttrs } from '../editor/markdown';
 import type { Picture } from '../project/types';
 
-export type PictureWhere = 'scene' | 'page' | 'entry';
+export type PictureWhere = 'scene' | 'page' | 'entry' | 'card';
 
-const REMOVE_LABEL: Record<PictureWhere, string> = {
+export const REMOVE_LABEL: Record<PictureWhere, string> = {
   scene: 'Remove from this scene',
   page: 'Remove from this page',
   entry: 'Remove from this entry',
+  card: 'Remove from this card',
 };
 
 export const NEEDS_DESCRIPTION = 'Describe the picture, or tick “This picture is decoration only”.';
@@ -80,6 +81,11 @@ type Open =
 /** Text typed and not saved yet, by file path, for `pictureUses`: it counts instead of the stored text. */
 export function typedText(projectId: string): (path: string) => { title: string; body: string } | null {
   return (path) => {
+    const card = cardIdOf(path);
+    if (card !== null) {
+      const typed = pendingCardSaveFor(projectId, card);
+      return typed ? { title: typed.meta.title, body: typed.body } : null;
+    }
     const p = parsePath(path);
     if (!p) return null;
     const typed = p.area === 'bible' ? pendingBibleSaveFor(projectId, p.id) : p.area === 'manuscript' ? pendingSaveFor(projectId, p.id) : null;
@@ -87,7 +93,7 @@ export function typedText(projectId: string): (path: string) => { title: string;
   };
 }
 
-/** Holds the pictures of one open scene, note page or entry. Give it a `key` per text. */
+/** Holds the pictures of one open scene, note page, entry or card. Give it a `key` per text. */
 export function PictureHostFor({ projectId, where, children }: { projectId: string; where: PictureWhere; children(host: PictureHost): ReactNode }) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [open, setOpen] = useState<Open | null>(null);

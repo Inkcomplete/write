@@ -4,17 +4,17 @@ import type { KeepReason } from '../history/historyDb';
 import { formatSize, plural } from './format';
 
 /** What a History list is about: its intro and its footer name it. */
-export type HistoryItemKind = 'scene' | 'note-page' | 'entry';
+export type HistoryItemKind = 'scene' | 'note-page' | 'entry' | 'card';
 
-const KIND_WORD: Record<HistoryItemKind, string> = { scene: 'scene', 'note-page': 'note page', entry: 'entry' };
+const KIND_WORD: Record<HistoryItemKind, string> = { scene: 'scene', 'note-page': 'note page', entry: 'entry', card: 'card' };
 
-/** `Earlier versions of this scene, kept on this device only.` (and of this note page, of this entry). */
+/** `Earlier versions of this scene, kept on this device only.` (and of this note page, entry, card). */
 export const historyIntro = (kind: HistoryItemKind): string => `Earlier versions of this ${KIND_WORD[kind]}, kept on this device only.`;
 
 export const NO_VERSIONS =
   'No earlier versions yet. Inkcomplete keeps one when you start changing a scene, and every ten minutes while you write.';
 
-/** `Clear this scene’s history` (note page, entry likewise). */
+/** `Clear this scene’s history` (note page, entry, card likewise). */
 export const clearItemLabel = (kind: HistoryItemKind): string => `Clear this ${KIND_WORD[kind]}’s history`;
 
 /** The row's reason (section F). `import` is kept for the book's list only, which has no screen. */

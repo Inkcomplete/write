@@ -104,3 +104,39 @@ describe('a card’s conflict settled', () => {
     expect(copy!.id).not.toBe(card);
   });
 });
+
+describe('History of a card: restoreVersion', () => {
+  it('brings back a version’s text under the card’s title as it is now, keeping the current text first', async () => {
+    const store = new ProjectStore(`world-restore-${Date.now()}-${n++}`);
+    await store.open();
+    const id = (await store.createProject('The Salt Road', 'novel')).id;
+    const board = await store.createBoard(id, 'Creatures');
+    const card = await store.createCard(id, { boardId: board, title: 'Devourers', body: 'They eat salt.', x: 80, y: 80 });
+    const path = cardTextPath(card);
+    const older = (await store.history.keep(id, path, serializeCardFile({ id: card, title: 'Old name', updated: '2026-12-01T10:00:00.000Z' }, 'They ate sand once.'), 'writing', 'Old name'))!;
+    expect(older).not.toBeNull();
+    expect(await store.restoreVersion(id, older.id)).toEqual({ kind: 'card', id: card, changed: true });
+    expect(await store.readCard(id, card)).toMatchObject({ meta: { title: 'Devourers' }, body: 'They ate sand once.' });
+    const versions = await store.history.listVersions(id, card);
+    const before = versions.find((v) => v.reason === 'restore')!;
+    expect(parseCardFile((await store.history.readVersion(before.id))!.text).body).toBe('They eat salt.');
+    expect(await store.restoreVersion(id, older.id)).toEqual({ kind: 'card', id: card, changed: false });
+    await store.trashCards(id, [card]);
+    const another = (await store.history.keep(id, path, 'Other words.', 'writing', 'x'))!;
+    expect(await store.restoreVersion(id, another.id)).toBeNull();
+    expect((await store.readCard(id, card)).body).toBe('They ate sand once.');
+  });
+});
+
+describe('a card’s versions in History', () => {
+  it('are titled with the card’s title', async () => {
+    const store = new ProjectStore(`world-title-${Date.now()}-${n++}`);
+    await store.open();
+    const id = (await store.createProject('The Salt Road', 'novel')).id;
+    const board = await store.createBoard(id, 'Creatures');
+    const card = await store.createCard(id, { boardId: board, title: 'Devourers: a note', body: 'They eat salt.', x: 80, y: 80 });
+    await store.writeCard(id, (await store.readCard(id, card)).meta, 'They eat iron.', { keep: 'restore' });
+    const versions = await store.history.listVersions(id, card);
+    expect(versions.map((v) => v.title)).toEqual(['Devourers: a note']);
+  });
+});

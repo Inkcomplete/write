@@ -80,7 +80,7 @@ import {
 import { isAppId, newId } from '../project/ids';
 import { parseCardFile, serializeCardFile } from '../world/cardFile';
 import { CARD_MAX_H, CARD_W, FREE_GAP, freeSpot } from '../world/layout';
-import { buildWorld, isLive, type World } from '../world/model';
+import { buildWorld, cardsOn, isLive, type World } from '../world/model';
 import { newBoardFile, newPlacing, parseWorldRecord, serializeWorldRecord } from '../world/records';
 import { EPOCH, setReg } from '../world/registers';
 import type { AreaRec, BoardFile, CardMeta, CardState, CardWidth, LineRec, Placing, Rect } from '../world/types';
@@ -285,6 +285,7 @@ const kindOf = (path: string | null, text: string): 'scene' | 'bible' =>
 function titleOfFile(path: string, text: string): string {
   try {
     if (path === MANIFEST_PATH) return parseManifest(text).title;
+    if (isCardTextPath(path)) return parseCardFile(text).meta.title;
     if (kindOf(path, text) === 'bible') return parseBibleFile(text).meta.title;
     const { meta, body } = parseSceneFile(text);
     return parsePath(path)?.ext === 'fountain' && scenePage(meta) !== 'note' ? scriptSceneTitle(body, meta.title) : meta.title;
@@ -1557,18 +1558,19 @@ export class ProjectStore {
   }
 
   /**
-   * Brings back the text of an earlier version of a scene, note page or entry that is in the book
+   * Brings back the text of an earlier version of a scene, note page, entry or card that is in the book
    * (F14): the version's text under the card as it is now (title, synopsis, labels, status stay).
    * The current text is kept as a version first (`restore`), whatever the ten minutes say.
    * Resolves which file it was and whether its text changed; null, changing nothing, when the
    * version is gone, is another book's or project.json's, or its item is not in the book (it is in
    * the trash, or gone). The caller flushes unsaved edits first and reloads the editor (F16).
    */
-  async restoreVersion(projectId: string, versionId: string): Promise<{ kind: 'scene' | 'bible'; id: string; changed: boolean } | null> {
+  async restoreVersion(projectId: string, versionId: string): Promise<{ kind: 'scene' | 'bible' | 'card'; id: string; changed: boolean } | null> {
     const got = await this.history.readVersion(versionId);
     if (!got || got.version.projectId !== projectId) return null;
     const id = got.version.itemId;
     const body = bodyOf(got.text);
+    if (isCardTextPath(got.version.path)) return this.restoreCardVersion(projectId, id, body);
     const scene = await this.sceneRow(projectId, id);
     const entry = scene ? undefined : parsePath(biblePath(id))?.id === id ? await this.db.files.get([projectId, biblePath(id)]) : undefined;
     const row = scene ?? entry;
@@ -1589,6 +1591,33 @@ export class ProjectStore {
       throw e;
     }
     return { kind, id, changed: true };
+  }
+
+  /**
+   * restoreVersion for a card of Rule the World: the version's text under the card's title as it
+   * is now, the current text kept first (`restore`). Null, changing nothing, for a card that is not
+   * on the screen (in the trash, on a board in the trash, or not placed): as a scene in the trash.
+   */
+  private async restoreCardVersion(projectId: string, id: string, body: string): Promise<{ kind: 'card'; id: string; changed: boolean } | null> {
+    const world = buildWorld(await this.worldFiles(projectId));
+    const card = world.cards.get(id);
+    if (!card || !isLive(world, card)) return null;
+    const path = cardTextPath(id);
+    const row = await this.db.files.get([projectId, path]);
+    if (!row) return null;
+    if (bodyOf(row.text) === body) return { kind: 'card', id, changed: false };
+    const updated = now();
+    const next = (current: FileRow) => {
+      const { meta } = parseCardFile(current.text);
+      return { text: serializeCardFile({ ...meta, id, updated }, body), body, updated };
+    };
+    try {
+      await this.writeKept(projectId, () => this.db.files.get([projectId, path]), next, 'restore', `Card ${id} not found`);
+    } catch (e) {
+      if (e instanceof NotFoundError) return null;
+      throw e;
+    }
+    return { kind: 'card', id, changed: true };
   }
 
   // ---- Find and replace (step 8, T5; preflight F43–F46): the store's part. ----
@@ -3143,8 +3172,8 @@ export class ProjectStore {
 
   /**
    * Where a picture is used (preflight F19): the scenes and note pages in binder order, then any other
-   * scene file, then the story bible entries, whose text holds its line (alone in its paragraph).
-   * Trashed scenes do not count. `unsaved` gives text typed and not saved yet for a file's path
+   * scene file, then the story bible entries, then the live cards of Rule the World, whose text
+   * holds its line (alone in its paragraph). Trashed scenes and cards do not count. `unsaved` gives text typed and not saved yet for a file's path
    * (its title and body), which counts instead of the stored text.
    */
   async pictureUses(
@@ -3162,11 +3191,22 @@ export class ProjectStore {
     const order = new Map(sceneIds(m.binder).map((sceneId, i) => [scenePath('novel', sceneId), i]));
     const rank = (path: string) => (isBiblePath(path) ? Infinity : (order.get(path) ?? order.size));
     rows.sort((a, b) => rank(a.path) - rank(b.path) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-    return rows.flatMap(({ path, text }) => {
+    const books = rows.flatMap(({ path, text }) => {
       const typed = unsaved(path);
       const { meta, body } = typed ? { meta: { title: typed.title }, body: typed.body } : isBiblePath(path) ? parseBibleFile(text) : parseSceneFile(text);
       return usesPicture(body, id, ext) ? [{ path, title: meta.title }] : [];
     });
+    // Then the cards on the screen of Rule the World (not in the trash, on a live board): board by
+    // board in the boards' order, each board's in reading order (D8).
+    const world = buildWorld(await this.worldFiles(projectId));
+    const cards = world.boards.flatMap((b) =>
+      cardsOn(world, b.id).flatMap((card) => {
+        const path = cardTextPath(card.id);
+        const { title, body } = unsaved(path) ?? card;
+        return usesPicture(body, id, ext) ? [{ path, title }] : [];
+      }),
+    );
+    return [...books, ...cards];
   }
 
   /**
