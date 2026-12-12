@@ -1,9 +1,73 @@
 // A frozen copy of src/editor/markdown.ts as deployed before text formatting (lists, strike-through,
 // underline; at 9dbce75), for the compatibility property tests: a device still on that editor must
 // keep every body the new one writes byte for byte, and the new one every body it wrote. Never edit this file.
+//
+// Truly frozen: the parts of src/project/pictures.ts, ids.ts and paths.ts it used are copied in below,
+// as they stood at 9dbce75, so a later change to those modules does not change this copy. Below that
+// section the file is markdown.ts at 9dbce75, unchanged.
 import type { JSONContent } from '@tiptap/core';
-import { isPictureLine, parsePictureLine, pictureText, writePictureLine, type PictureLine } from '../../project/pictures';
-import { isAppId } from '../../project/ids';
+
+// ---- Copied from src/project/ids.ts, paths.ts and pictures.ts at 9dbce75 ----
+
+const isAppId = (s: string): boolean => /^[a-z0-9]{12}$/.test(s);
+const PICTURE_FOLDER = 'images';
+type PictureExt = 'jpg' | 'png';
+const IMAGES_PATH_PATTERN = `${PICTURE_FOLDER}/([a-z0-9]{12})\\.(jpg|png)`;
+const picturePath = (id: string, ext: PictureExt): string => `${PICTURE_FOLDER}/${id}.${ext}`;
+
+interface PictureLine {
+  description: string;
+  id: string;
+  ext: PictureExt;
+  caption?: string;
+}
+
+const PATH_RE = new RegExp(`^\\]\\(${IMAGES_PATH_PATTERN}`);
+const PATH_START = `](${PICTURE_FOLDER}/`;
+const PATH_LENGTH = PATH_START.length + 12 + 4;
+const PICTURE_LINE_BREAK = /[\n\r\u2028\u2029]/;
+const UNESCAPE_RE = /\\([!-/:-@[-`{-~])/g;
+
+function parsePictureLine(line: string): PictureLine | null {
+  if (!line.startsWith('![') || !line.endsWith(')') || !line.includes(PATH_START) || PICTURE_LINE_BREAK.test(line)) return null;
+  const captioned = line.endsWith('")');
+  for (let at = line.lastIndexOf(PATH_START); at >= 2; at = line.lastIndexOf(PATH_START, at - 1)) {
+    const m = PATH_RE.exec(line.slice(at, at + PATH_LENGTH));
+    if (!m) continue;
+    const after = at + m[0].length;
+    const bare = after === line.length - 1;
+    if (!bare && !(captioned && line.startsWith(' "', after) && after + 4 <= line.length)) continue;
+    const out: PictureLine = { description: pictureUnescape(line.slice(2, at)), id: m[1]!, ext: m[2] as PictureExt };
+    if (!bare) out.caption = pictureUnescape(line.slice(after + 2, -2));
+    return out;
+  }
+  return null;
+}
+
+function isPictureLine(line: string): boolean {
+  return parsePictureLine(line) !== null;
+}
+
+function writePictureLine(p: PictureLine): string {
+  if (!isAppId(p.id) || (p.ext !== 'jpg' && p.ext !== 'png')) throw new Error(`Not a picture: ${p.id}.${String(p.ext)}`);
+  const description = pictureEscape(pictureText(p.description));
+  const caption = pictureText(p.caption ?? '').replaceAll(`](${PICTURE_FOLDER}/`, `] (${PICTURE_FOLDER}/`);
+  return `![${description}](${picturePath(p.id, p.ext)}${caption ? ` "${pictureEscape(caption)}"` : ''})`;
+}
+
+function pictureText(text: string): string {
+  return text.replace(/[ \t]*[\r\n\u0085\u2028\u2029]+[ \t]*/g, ' ').replace(/\t/g, ' ').trim();
+}
+
+function pictureEscape(text: string): string {
+  return text.replace(/[\\*_]/g, '\\$&');
+}
+
+function pictureUnescape(text: string): string {
+  return text.replace(UNESCAPE_RE, '$1');
+}
+
+// ---- src/editor/markdown.ts at 9dbce75 ----
 
 // Hand-written converter between scene Markdown and the editor document.
 // Supported: paragraphs, *italic*/_italic_, **bold**/__bold__, backslash escapes, and pictures
