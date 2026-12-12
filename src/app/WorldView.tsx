@@ -14,6 +14,7 @@ import { useRoute } from './router';
 import { readWorldView, rememberWorldView } from './worldViewMemory';
 import { WorldUiContext, type WorldUi } from './worldUi';
 import { isLive } from '../world/model';
+import { flushPendingSave } from './autosave';
 import type { ProjectKind } from '../project/types';
 import './world.css';
 
@@ -115,6 +116,23 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
     pendingFocus.current = [...(cameFrom.current ? [cameFrom.current] : []), `#${CSS.escape(headingId)}`];
     cameFrom.current = null;
   };
+
+  // A card in the trash (here, with its board, or from another device) is never left open: what was
+  // typed is saved first, then the panel closes, before a sync pass could close it mid-word.
+  const panelCard = panel ? world.cards.get(panel.cardId) : undefined;
+  const panelDead = !!panel && ready && (!panelCard || (!isLive(world, panelCard) && !world.unplaced.includes(panel.cardId)));
+  useEffect(() => {
+    if (!panelDead) return;
+    void flushPendingSave().finally(() => {
+      // Focus moves only from inside the panel (or from nowhere); where the writer already is, it stays.
+      const at = document.activeElement;
+      if (!at || at === document.body || root.current?.querySelector('.world-panel')?.contains(at)) closePanel();
+      else {
+        setPanel(null);
+        cameFrom.current = null;
+      }
+    });
+  }, [panelDead]);
 
   const addBoard = async () => {
     const id = await useWorld.getState().act((s, p) => s.createBoard(p, ''));

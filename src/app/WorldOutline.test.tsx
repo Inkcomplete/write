@@ -112,6 +112,27 @@ describe('the Outline', () => {
     expect([title.selectionStart, title.selectionEnd]).toEqual([0, 'Untitled card'.length]);
   });
 
+  it('the panel closes when its card goes to the trash from the selection bar, or with its board', async () => {
+    const dev = await card('Devourers', 80, 80);
+    const outline = await openOutline();
+    await userEvent.click(await within(outline).findByRole('button', { name: /^Devourers/ }));
+    const panel = await screen.findByRole('region', { name: 'Card' });
+    await within(panel).findByRole('textbox', { name: 'Card text' });
+    await userEvent.click(within(outline).getByRole('checkbox', { name: 'Select “Devourers”' }));
+    await userEvent.click(within(screen.getByRole('region', { name: 'Selected cards' })).getByRole('button', { name: 'Move to trash' }));
+    await waitFor(async () => expect((await world()).cards.get(dev)!.bin).toBe('trash'));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Card' })).toBeNull());
+    expect(document.activeElement).not.toBe(document.body);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await userEvent.click(await within(outline).findByRole('button', { name: /^Devourers/ }));
+    await within(await screen.findByRole('region', { name: 'Card' })).findByRole('textbox', { name: 'Card text' });
+    const boards = screen.getByRole('navigation', { name: 'Boards' });
+    await userEvent.click(within(boards).getByRole('button', { name: 'Menu for the board “Magic”' }));
+    await userEvent.click(within(boards).getByRole('button', { name: 'Move to trash' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Card' })).toBeNull());
+  });
+
   it('ticking two rows and Move to trash trashes both, with Undo', async () => {
     const a = await card('Devourers', 80, 80);
     const b = await card('Salt', 400, 80);
