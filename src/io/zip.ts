@@ -4,11 +4,13 @@ import { InvalidProjectError, parseManifest } from '../project/manifest';
 import { hasFrontMatter, parseSceneFile, serializeSceneFile } from '../project/sceneFile';
 import { isBibleText, parseBibleFile, serializeBibleFile } from '../project/bibleFile';
 import { newId } from '../project/ids';
-import { isBiblePath, isManuscriptPath, isPicturePath, isSharePath, isStatsPath, noteIdOf, pictureExtOf, scenePath, scenePaths, splitBookPath, type BookPath } from '../project/paths';
+import { cardIdOf, isBiblePath, isCardTextPath, isManuscriptPath, isPicturePath, isSharePath, isStatsPath, isWorldRecordPath, noteIdOf, pictureExtOf, scenePath, scenePaths, splitBookPath, type BookPath } from '../project/paths';
 import { pictureExtOfBytes } from '../project/pictures';
 import { MAX_PICTURE_BYTES } from '../storage/types';
 import type { BinderNode, SceneMeta } from '../project/types';
 import { parseShareFile } from '../share/shareRecord';
+import { parseCardFile, serializeCardFile } from '../world/cardFile';
+import { parseWorldRecord } from '../world/records';
 
 const MANIFEST_PATH = 'project.json';
 /** The writer's settings, beside the book (never the API key: no vault file goes in a zip). */
@@ -154,7 +156,18 @@ function readZip(
     const path = name.slice(prefix.length);
     // A word record (step 10, preflight F23): stats/<device id>.json and nothing else under stats/.
     // A share record (step 11, preflight F13): shares/<id>.md and nothing else under shares/.
-    if (path === MANIFEST_PATH || path === SETTINGS_PATH || importable(path) || importableNote(path) || isStatsPath(path) || isSharePath(path) || (withPictures && isPicturePath(path))) {
+    // The world (Rule the World): a card's text, a placing or a board, and nothing else under world/.
+    if (
+      path === MANIFEST_PATH ||
+      path === SETTINGS_PATH ||
+      importable(path) ||
+      importableNote(path) ||
+      isStatsPath(path) ||
+      isSharePath(path) ||
+      isCardTextPath(path) ||
+      isWorldRecordPath(path) ||
+      (withPictures && isPicturePath(path))
+    ) {
       wanted.set(name, path);
     }
   }
@@ -185,6 +198,15 @@ function readZip(
       try {
         const text = decodeText(data);
         if (parseShareFile(path, text)) files.set(path, text);
+      } catch {
+        // Not text: not a record.
+      }
+    } else if (isWorldRecordPath(path)) {
+      // A placing or a board is input, not truth: only one that reads as a record at its own path
+      // (a later build's included) is taken; anything else there is skipped, never a reason to refuse the book.
+      try {
+        const text = decodeText(data);
+        if (parseWorldRecord(path, text) !== null) files.set(path, text);
       } catch {
         // Not text: not a record.
       }
@@ -232,8 +254,16 @@ export async function importZip(store: ProjectStore, bytes: Uint8Array): Promise
     // A note file is kept exactly as it is: the app never rewrites one, readable or not. So is a
     // device's word record: only its own device ever changes it. So is a share record that
     // read as one above: the app changes one only through the store's saveShare.
-    if (importableNote(path) || isStatsPath(path) || isSharePath(path)) {
+    // A world record that read as one above is kept as it is too (Rule the World).
+    if (importableNote(path) || isStatsPath(path) || isSharePath(path) || isWorldRecordPath(path)) {
       toWrite.push({ path, text });
+      continue;
+    }
+    // A card's text is rewritten only when its front-matter id is not its file's, as an entry is.
+    const cardId = cardIdOf(path);
+    if (cardId !== null) {
+      const { meta, body } = parseCardFile(text);
+      toWrite.push({ path, text: meta.id === cardId ? text : serializeCardFile({ ...meta, id: cardId }, body) });
       continue;
     }
     const { area, id: fileId, ext } = importable(path)!;
