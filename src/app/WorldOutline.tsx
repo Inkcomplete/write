@@ -8,13 +8,11 @@ import { useMenu, useDismissOutside } from './useMenu';
 import { useWorld } from './useWorld';
 import { MoveAreaDialog, MoveBoardDialog, StateDialog } from './WorldDialogs';
 import { STATE_LABELS, cardName } from './worldWords';
-import { WorldUiContext, cardsCount, foldOf, moveCardsToArea, moveCardsToBoard, setCardsState, trashCards } from './worldUi';
-import { newId } from '../project/ids';
+import { UNTITLED_AREA, WorldUiContext, addArea, addCard, cardsCount, deleteArea, foldOf, moveCardsToArea, moveCardsToBoard, setCardsState, trashCards } from './worldUi';
 import { areaOf, freeSpot } from '../world/layout';
 import { cardsOn, connectionsOf, type World, type WorldArea, type WorldBoard, type WorldCard } from '../world/model';
 import { readingOrder } from '../world/layout';
 
-const UNTITLED_AREA = 'Untitled area';
 /** A new area's size (Task 5's choice; the Board lets the writer resize it). */
 const NEW_AREA = { w: 600, h: 400 };
 
@@ -58,29 +56,18 @@ export default function WorldOutline({
   });
   const tick = (id: string, on: boolean) => setSelected((s) => (on ? [...s, id] : s.filter((x) => x !== id)));
 
-  const addCard = async (board: WorldBoard) => {
-    const spot = freeSpot(world, board.id);
-    const id = await useWorld.getState().act((s, p) => s.createCard(p, { boardId: board.id, title: 'Untitled card', x: spot.x, y: spot.y }));
+  const addCardTo = async (board: WorldBoard) => {
+    const id = await addCard(ui, board.id, freeSpot(world, board.id));
     if (id) onOpenCard(id, true);
   };
-  const addArea = async (board: WorldBoard) => {
-    const spot = freeSpot(world, board.id);
-    const id = newId();
-    const done = await useWorld.getState().act((s, p) => s.setArea(p, board.id, id, { name: UNTITLED_AREA, rect: { ...spot, ...NEW_AREA } }));
-    if (done) {
-      setRenaming(id);
-      ui.say(`Added the area “${UNTITLED_AREA}” to “${board.name}”.`);
-    }
+  const addAreaTo = async (board: WorldBoard) => {
+    const id = await addArea(ui, board, { ...freeSpot(world, board.id), ...NEW_AREA });
+    if (id) setRenaming(id);
   };
-  const deleteArea = async (board: WorldBoard, area: WorldArea) => {
+  const removeArea = async (board: WorldBoard, area: WorldArea) => {
     setMenu(null);
-    const done = await useWorld.getState().act((s, p) => s.setArea(p, board.id, area.id, { gone: true }));
+    await deleteArea(ui, board, area);
     ui.focus([foldOf(board.id)]);
-    if (done) {
-      ui.say(`Deleted the area “${area.name || UNTITLED_AREA}”. Its cards stay where they are.`, async () => {
-        await useWorld.getState().act((s, p) => s.setArea(p, board.id, area.id, { gone: false }));
-      });
-    }
   };
 
   // What the selection bar acts on: the ticked cards, in the order they are listed.
@@ -126,10 +113,10 @@ export default function WorldOutline({
         return (
           <BoardSection key={board.id} boardId={board.id} title={board.name} open={open} onToggle={() => toggle(board.id)}>
             <div className="world-outline-actions">
-              <button type="button" onClick={() => void addCard(board)}>
+              <button type="button" onClick={() => void addCardTo(board)}>
                 Add a card
               </button>
-              <button type="button" onClick={() => void addArea(board)}>
+              <button type="button" onClick={() => void addAreaTo(board)}>
                 Add an area
               </button>
             </div>
@@ -170,7 +157,7 @@ export default function WorldOutline({
                         setMenu(null);
                         setRenaming(area.id);
                       }}
-                      onDelete={() => void deleteArea(board, area)}
+                      onDelete={() => void removeArea(board, area)}
                     />
                   }
                 >
@@ -286,7 +273,7 @@ function Group({ heading, label, tools, children }: { heading: React.ReactNode; 
   );
 }
 
-function AreaMenu({
+export function AreaMenu({
   id,
   name,
   open,

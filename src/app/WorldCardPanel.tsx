@@ -12,7 +12,7 @@ import { useProject } from './useProject';
 import { bookHref } from './router';
 import { LinkDialog, MoveAreaDialog, MoveBoardDialog, SendDialog } from './WorldDialogs';
 import { STATE_LABELS, cardName } from './worldWords';
-import { WorldUiContext, moveCardsToArea, moveCardsToBoard, trashCards } from './worldUi';
+import { WorldUiContext, moveCardsToArea, moveCardsToBoard, trashCards, withUndo } from './worldUi';
 import { areaOf } from '../world/layout';
 import { connectionsOf, type World, type WorldCard } from '../world/model';
 import type { CardState, CardWidth } from '../world/types';
@@ -83,7 +83,12 @@ export default function WorldCardPanel({
 
   /** Writes the state or width; false (said on the status line) when it could not be written. */
   const place = async (change: { state?: CardState; width?: CardWidth }): Promise<boolean> => {
-    const done = await useWorld.getState().act((s, p) => s.placeCards(p, [{ id: cardId, ...change }]));
+    const was = card ? { state: card.state, width: card.width } : null;
+    const done = await withUndo(
+      ui,
+      (s, p) => s.placeCards(p, [{ id: cardId, ...change }]),
+      (s, p) => (was ? s.placeCards(p, [{ id: cardId, ...(change.state ? { state: was.state } : { width: was.width }) }]) : Promise.resolve(0)),
+    );
     if (done === null) ui.say(change.state ? 'The card’s state could not be changed.' : 'The card’s width could not be changed.');
     return done !== null;
   };

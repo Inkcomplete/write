@@ -1,12 +1,14 @@
 // Rule the World · world building (Task 5): the book's fifth view. Its heading, Board or Outline
 // (remembered on this device; a narrow screen opens in Outline), the board list, the status line
-// with Undo, what could not be shown, and the card's side panel. Until the Board is drawn (Task 6),
-// Board says so and the Outline carries every action.
+// with Undo, what could not be shown, the Board (Task 6) or the Outline, the card's side panel, and
+// undo and redo for what was done in this visit.
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import ModuleName, { MODULES } from './ModuleName';
 import WorldBoards from './WorldBoards';
 import WorldOutline from './WorldOutline';
 import WorldCardPanel from './WorldCardPanel';
+import WorldBoard from './WorldBoard';
+import { useWorldUndo } from './worldUndo';
 import { useWideEnough } from './PinnedPanels';
 import { useProject } from './useProject';
 import { useWorld } from './useWorld';
@@ -19,6 +21,14 @@ import type { ProjectKind } from '../project/types';
 import './world.css';
 
 type Said = { text: string; undo?: () => Promise<void> };
+
+/** A text field or the editor: Ctrl+Z there is its own. */
+function typing(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable || target.closest('[contenteditable="true"]')) return true;
+  if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
+  return target instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file'].includes(target.type);
+}
 
 export default function WorldView({ projectId }: { projectId: string; kind?: ProjectKind }) {
   const world = useWorld((s) => s.world);
@@ -40,6 +50,8 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
   const pendingFocus = useRef<string[] | null>(null);
   const [, redraw] = useState(0);
   const cameFrom = useRef<string | null>(null);
+  const stack = useWorldUndo();
+  const [selected, setSelected] = useState<string[]>([]);
 
   useEffect(() => {
     if (loadedFor !== projectId) void useWorld.getState().load(projectId);
@@ -65,7 +77,9 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
     const w = useWorld.getState().world;
     if (!isLive(w, card) && !w.unplaced.includes(id)) return;
     if (card.boardId && card.boardId !== openId && w.boards.some((b) => b.id === card.boardId)) openBoard(card.boardId);
-    if (!panel) cameFrom.current = `[data-world-row="${id}"]`;
+    // On the Board, Escape goes back to the card shown; in the Outline, to the row the panel was opened from.
+    if (mode === 'board') cameFrom.current = `[data-world-card="${id}"]`;
+    else if (!panel) cameFrom.current = `[data-world-row="${id}"]`;
     setPanel({ cardId: id, fresh });
   };
   const ui: WorldUi = useMemo(
@@ -78,17 +92,26 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
           if (n === saying.current) setSaid({ text, ...(undo ? { undo } : {}) });
         });
       },
-      showCard: (id) => showCard(id),
+      showCard: (id, fresh) => showCard(id, fresh),
       focus: (selectors) => {
         pendingFocus.current = selectors;
         redraw((n) => n + 1);
       },
+      undo: {
+        ...stack,
+        push(step) {
+          stack.push(step);
+          // An Undo on the status line takes back the latest step only: a newer step takes its place.
+          setSaid((s) => (s?.undo ? { text: s.text } : s));
+        },
+      },
     }),
-    // showCard reads the world afresh each time; the panel and the open board are read when called.
-    [panel, openId],
+    // showCard reads the world afresh each time; the panel, the mode and the open board are read when called.
+    [panel, openId, mode, stack],
   );
 
   const openBoard = (id: string) => {
+    if (id !== openId) setSelected([]);
     setBoardId(id);
     rememberWorldView(projectId, { boardId: id });
   };
@@ -142,6 +165,15 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
     });
   }, [panelDead]);
 
+  // Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z, anywhere in the view but a text field or the editor (whose own undo it is).
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 'z' || e.defaultPrevented) return;
+    if (typing(e.target) || document.querySelector('[aria-modal="true"], dialog[open]')) return;
+    e.preventDefault();
+    const redo = e.shiftKey;
+    void (redo ? stack.redo() : stack.undo()).then((done) => ui.say(redo ? (done ? 'Redone.' : 'Nothing to redo.') : done ? 'Undone.' : 'Nothing to undo.'));
+  };
+
   const addBoard = async () => {
     const id = await useWorld.getState().act((s, p) => s.createBoard(p, ''));
     if (!id) return;
@@ -165,7 +197,7 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
 
   return (
     <WorldUiContext.Provider value={ui}>
-      <main className={panel ? 'view-pane world panel-open' : 'view-pane world'} ref={root}>
+      <main className={panel ? 'view-pane world panel-open' : 'view-pane world'} ref={root} onKeyDown={onKeyDown}>
         <div className="world-head">
           <h2 id={headingId} tabIndex={-1}>
             <ModuleName module="world" />
@@ -230,7 +262,14 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
           {(!empty || world.unplaced.length > 0) && (
             <div className="world-main">
               {mode === 'board' && !empty ? (
-                <p className="world-board-soon">The board is drawn in the next step.</p>
+                <WorldBoard
+                  key={openId}
+                  projectId={projectId}
+                  boardId={openId!}
+                  selected={selected}
+                  onSelect={setSelected}
+                  onOpen={(id, fresh) => showCard(id, fresh)}
+                />
               ) : (
                 <WorldOutline world={world} openBoardId={openId} openCardId={panel?.cardId ?? null} onOpenCard={(id, fresh) => showCard(id, fresh)} />
               )}

@@ -75,7 +75,7 @@ describe('Rule the World', () => {
     // Boards are a select on a narrow screen.
     expect(within(screen.getByRole('navigation', { name: 'Boards' })).getByRole('combobox', { name: 'Board' })).toHaveDisplayValue('Magic');
     await userEvent.click(within(view).getByRole('button', { name: 'Board' }));
-    expect(await screen.findByText('The board is drawn in the next step.')).toBeVisible();
+    expect(await screen.findByRole('region', { name: 'Board Magic' })).toBeVisible();
   });
 
   it('the mode and the open board are remembered on this device', async () => {
