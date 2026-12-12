@@ -1,6 +1,6 @@
 # Rule the World: a world-building board (design)
 
-Date: 2026-12-12. Status: draft for the owner's approval.
+Date: 2026-12-12. Status: approach chosen by the owner ("Build it as our own board"); the points marked *builder's call* below were settled after a builder's read-through and are the builder's, not the owner's, decisions.
 
 ## Intent and why
 
@@ -102,6 +102,11 @@ document…**.
 - A list of the book's boards (a row of tabs above the surface, or a menu when there are many).
 - Add, rename, reorder (drag, or Move up / Move down in the menu), delete (to the trash, with its
   cards; restorable from the Trash screen), **Merge into…**.
+- In the trash (*builder's call*): a deleted board is one row on the Trash screen ("Board: Magic,
+  12 cards"); its cards are not listed one by one. Restoring it brings back the board, its areas,
+  its cards and their lines, including lines to other boards. A card trashed on its own is a row of
+  its own; restored, it goes back to its board, or, if that board is gone, to the first board in
+  free space (a board named "Restored cards" is made if there is none), and the screen says where.
 - **Merge into…** moves every card of this board onto the chosen board, where they arrive together
   inside a new area named after the board they came from, placed in free space. Lines are kept. The
   emptied board is removed. An Undo is offered until the writer leaves the page.
@@ -141,6 +146,20 @@ document…**.
   board named when it is another one.
 - A line to a card that is in the trash is not shown; it comes back if the card is restored.
 
+### The keyboard on the Board (*builder's call*)
+
+The Board is usable from the keyboard for the everyday things; the rest is in the side panel, which
+is the same in Board and Outline.
+
+- Cards take focus in reading order (Tab, and the arrow keys to the nearest card in that direction).
+  Enter opens the side panel; Escape returns to the card.
+- Alt + arrow keys move the focused card in steps; Delete moves it to the trash (with Undo).
+- Linking, changing state, moving to an area or a board: from the side panel (Link to…, and so on).
+- Drawing a line by dragging, box selection and resizing an area are pointer-only; each has its
+  equivalent in the side panel or the Outline.
+- To a screen reader the Board is a list of cards, each announced with its title, state, area and
+  number of connections; moves and new lines are announced.
+
 ### Moving around
 
 - Pan by dragging empty board, with two fingers, or with the arrow keys when the board has focus.
@@ -164,7 +183,15 @@ same readers as Import a manuscript).
 
 - The highest heading level that occurs more than once makes the boards; the next level down makes
   the cards; deeper headings stay inside a card's text. Text between a board's heading and its first
-  card becomes a card with the board's name. Lists, bold, italics and struck-through text are kept.
+  card becomes a card with the board's name. Lists, bold, italics and struck-through text are kept
+  (the manuscript readers are extended for this: today they know two heading levels, drop
+  struck-through text and flatten lists).
+- Other shapes of document (*builder's call*): with only one heading level that repeats, there is
+  one board, named after the single heading above it or else the file, with a card per heading.
+  With no headings at all, one board named after the file with one card holding the whole text; the
+  preview says so.
+- Pictures in the document are left out and counted in the preview, as Import a manuscript does;
+  tables become plain paragraphs. Pictures (a map, say) are added to a card by hand afterwards.
 - Before anything is made, a preview lists the boards with their number of cards. Each has a tick
   (import it or not) and a choice of the state its cards get: Idea (the default), Settled or Open
   question.
@@ -193,12 +220,18 @@ Settings are on. Nothing on a board is sent by merely opening or editing it.
 - What is sent for each settled card: its board's name, its title, its text (pictures as their
   descriptions) and its outgoing lines as plain sentences ("Devourers feeds The Emptiness"). Ideas
   and open questions are not sent with checks.
+- A line from a settled card to one that is not settled is sent with the other card's state said
+  beside its title ("Devourers feeds The Emptiness (an idea, not settled)"), never its text
+  (*builder's call*). A line to a card in the trash is not sent.
 - They go in the part of the request that is cached, so repeated requests read them at the cached rate.
 - A limit of about 12,000 tokens. Over it, whole cards are left out (never part of one), and the
   assistant panel says how many, once. The tab shows what Claude would read: "Claude reads 23
   settled cards, about 5,400 tokens".
 - A new kind of margin note, **world**: "the scene breaks a rule of the world". It names the card,
-  and **Show the rule** opens that card. Existing limits on automatic notes are unchanged.
+  and **Show the rule** opens that card. Existing limits on automatic notes are unchanged. It is
+  offered in screenplays too.
+- The whole-book check can also name a rule in a finding, with the same **Show the rule**
+  (*builder's call*).
 
 ### Ask Claude on a card
 
@@ -213,10 +246,20 @@ Settings are on. Nothing on a board is sent by merely opening or editing it.
 
 ## How it is stored (decided)
 
-- A card is one text file in the book's folder, under `world/`, with a small header (id, title,
-  board, place, width, state, its outgoing lines with their labels, the Sideworld entry it was sent
-  to) and the text below it, like a Sideworld entry. Lines are stored on the card they start from.
-- Boards and areas are stored in the book too, in files of their own under `world/`.
+- A card is two files in the book's folder, under `world/` (*builder's call*):
+  - its **text file**, like a Sideworld entry: a small header (id, title) and the text below it;
+  - its **placing file**, small and never holding the writer's prose: board, place, width, state,
+    its outgoing lines with their labels, and the Sideworld entry it was sent to. Each of these
+    carries the time it was last changed, and two devices' copies are merged field by field, the
+    newer change winning; lines are merged one by one (a line added on one device and another
+    added elsewhere both stay; a removal is remembered so it is not undone by an older copy).
+  Lines are stored with the card they start from.
+- A board is a file of its own under `world/`: its name, its place in the order, its areas, and
+  whether it is in the trash, merged field by field in the same way.
+- So: moving a card, changing its state, drawing a line from it, moving it to another board or
+  merging its board on one device, while its text is edited on another, never reaches the conflict
+  screen. Two devices editing the same card's text or title do, as for a Sideworld entry today.
+  This needs a new merge path in sync for the placing and board files; it is in scope.
 - `world/` syncs with the book, goes in the zip, and has its place in the trash and the Trash screen.
 - It is left out of the Word export, Markdown export, e-book, printed book, screenplay exports and
   shared copies.
@@ -227,10 +270,9 @@ Settings are on. Nothing on a board is sent by merely opening or editing it.
 
 ## Left to the builder
 
-- The exact file names and header keys under `world/`, and how boards and areas are split into files,
-  provided that: moving a card on one device while its text is edited on another never asks the
-  writer to settle a conflict; two devices adding cards to the same board both keep their cards; and
-  a file a later version writes extra keys into keeps them.
+- The exact file names and keys under `world/`, provided that the rules under "How it is stored"
+  hold, two devices adding cards to the same board both keep their cards, and a file a later
+  version writes extra keys into keeps them.
 - How lines are drawn (straight or gently curved, where they meet a card's edge), and where the
   label sits.
 - How "free space" is found for merged, moved and imported cards.
