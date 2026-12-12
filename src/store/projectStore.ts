@@ -436,7 +436,6 @@ interface WorldState {
 }
 
 /** Why a card's conflict was not settled: the side left out could not be kept in History (its only copy). Nothing was changed. */
-const CARD_SIDE_NOT_KEPT = 'The text left out could not be kept in History, so nothing was changed';
 /** A new board with no name is named so; a card whose board is gone goes to a new board so named when there is no other. */
 const UNTITLED_BOARD = 'Untitled board';
 const RESTORED_BOARD = 'Restored cards';
@@ -2869,14 +2868,31 @@ export class ProjectStore {
       const title = oneLine(`${meta.title} (${side})`, NAME_MAX);
       const state = await this.worldState(projectId);
       for (const c of state.world.cards.values()) if (c.body === body && (c.title === meta.title || c.title === title)) return;
-      const id = newId();
-      const at = new Date();
-      await this.putFile(projectId, cardTextPath(id), serializeCardFile({ ...meta, id, title, updated: at.toISOString() }, body));
-      const boardId = state.placings.get(of)?.board.v ?? '';
-      const p = newPlacing(id, boardId, at);
-      const spot = boardId ? freeSpot(state.world, boardId) : { x: 0, y: 0 };
-      await this.putFile(projectId, cardPlacingPath(id), serializeWorldRecord({ kind: 'placing', value: { ...p, place: { v: spot, at: p.place.at }, bin: { v: 'trash', at: p.bin.at } } }));
+      await this.addCardCopy(projectId, of, text, side, 'trash');
     });
+  }
+
+  /**
+   * Adds `text`, another version of card `of`'s text, as a new card titled "<title> (<side>)" on
+   * `of`'s board: in the trash, in free space (`trash`), or on the board beside `of` at
+   * x + CARD_W[width] + 40, the same width (`beside`). Never changes an existing file. Runs inside
+   * the caller's transaction over the world's tables; resolves the new card's id.
+   */
+  private async addCardCopy(projectId: string, of: string, text: string, side: string, where: 'trash' | 'beside'): Promise<string> {
+    const { meta, body } = parseCardFile(text);
+    const state = await this.worldState(projectId);
+    const own = state.placings.get(of);
+    const boardId = own?.board.v ?? '';
+    const id = newId();
+    const at = new Date();
+    await this.putFile(projectId, cardTextPath(id), serializeCardFile({ ...meta, id, title: oneLine(`${meta.title} (${side})`, NAME_MAX), updated: at.toISOString() }, body));
+    const p = newPlacing(id, boardId, at);
+    const value: Placing =
+      where === 'beside' && own
+        ? { ...p, place: { v: { x: coord(own.place.v.x + CARD_W[own.width.v] + 40), y: own.place.v.y }, at: p.place.at }, width: { v: own.width.v, at: p.width.at } }
+        : { ...p, place: { v: boardId ? freeSpot(state.world, boardId) : { x: 0, y: 0 }, at: p.place.at }, bin: { v: where === 'trash' ? 'trash' : 'no', at: p.bin.at } };
+    await this.putFile(projectId, cardPlacingPath(id), serializeWorldRecord({ kind: 'placing', value }));
+    return id;
   }
 
   /**
@@ -3831,6 +3847,8 @@ export class ProjectStore {
    * remote text at its path (appended to the binder root if a scene not in the binder).
    * A notes/ path (preflight F4) has local and remote only ('both' throws): the side not kept is
    * added as a new loose note (unless a note already holds exactly that text); no tombstone, no trash.
+   * A card's text (Rule the World): see settleCardConflict. “Keep other device” keeps this device's
+   * text as a `conflict` version first, as for a scene.
    */
   async resolveConflict(
     projectId: string,
@@ -3846,18 +3864,7 @@ export class ProjectStore {
       // as before). The choice below goes ahead only while the text is still the one kept.
       const [conflict, seen] = await Promise.all([db.conflicts.get([projectId, path]), db.files.get([projectId, path])]);
       if (conflict && seen && seen.text === expected.localText && conflict.remoteRev === expected.remoteRev && bodyOf(seen.text) !== bodyOf(conflict.remoteText)) {
-        const kept = await this.keepText(projectId, seen, 'conflict');
-        // A card's text has no trash copy: this version is the only place this device's text survives.
-        if (!kept && isCardTextPath(path) && !isBlankBody(seen.text)) throw new Error(CARD_SIDE_NOT_KEPT);
-      }
-    }
-    if (choice !== 'remote' && isCardTextPath(path)) {
-      // A card's text (Rule the World) has no trash copy: the other device's text a choice leaves
-      // out is kept in the card's History instead, before the choice goes ahead, or nothing is done.
-      const [conflict, seen] = await Promise.all([db.conflicts.get([projectId, path]), db.files.get([projectId, path])]);
-      if (conflict && (seen?.text ?? '') === expected.localText && conflict.remoteRev === expected.remoteRev && conflict.remoteText !== seen?.text) {
-        const kept = await this.keepText(projectId, { path, text: conflict.remoteText }, 'conflict');
-        if (!kept && !isBlankBody(conflict.remoteText)) throw new Error(CARD_SIDE_NOT_KEPT);
+        await this.keepText(projectId, seen, 'conflict');
       }
     }
     return this.tx('rw', [db.projects, db.files, db.sceneIndex, db.conflicts, db.tombstones], async () => {
@@ -3870,6 +3877,12 @@ export class ProjectStore {
         await this.addLooseNote(projectId, choice === 'remote' ? (row?.text ?? '') : conflict.remoteText, path);
         if (choice === 'remote') await this.putSynced(projectId, path, conflict.remoteText, conflict.remoteRev, row);
         else if (row) await db.files.put({ ...row, localRev: row.localRev + 1, remoteRev: conflict.remoteRev, dirty: true });
+        await db.conflicts.delete([projectId, path]);
+        return 'resolved';
+      }
+      const card = cardIdOf(path);
+      if (card !== null) {
+        await this.settleCardConflict(projectId, path, card, choice, conflict, row);
         await db.conflicts.delete([projectId, path]);
         return 'resolved';
       }
@@ -3899,6 +3912,39 @@ export class ProjectStore {
       await db.conflicts.delete([projectId, path]);
       return 'resolved';
     });
+  }
+
+  /**
+   * A card's conflict (Rule the World), inside resolveConflict's transaction. A card has no trash
+   * copy: the side a choice leaves out becomes a new card on the same board, in the trash
+   * ("<title> (other device)" / "<title> (this device)"); with `both` the other device's text is a
+   * live card beside the original. Its placing file is never touched. A write that fails aborts the
+   * transaction, so the conflict stays unless the left-out words are kept.
+   */
+  private async settleCardConflict(
+    projectId: string,
+    path: string,
+    card: string,
+    choice: 'local' | 'remote' | 'both',
+    conflict: { remoteText: string; remoteRev: string },
+    row: FileRow | undefined,
+  ): Promise<void> {
+    const { db } = this;
+    if (!row) {
+      if (choice === 'local') {
+        // The deletion stands; the other device's text is kept as a card in the trash, never dropped.
+        await this.addCardCopy(projectId, card, conflict.remoteText, 'other device', 'trash');
+        await db.tombstones.put({ projectId, path, remoteRev: conflict.remoteRev });
+      } else await this.restoreRemote(projectId, path, conflict.remoteText, conflict.remoteRev);
+      return;
+    }
+    if (choice === 'remote') {
+      await this.putSynced(projectId, path, conflict.remoteText, conflict.remoteRev, row);
+      if (row.text !== conflict.remoteText) await this.addCardCopy(projectId, card, row.text, 'this device', 'trash');
+      return;
+    }
+    await db.files.put({ ...row, localRev: row.localRev + 1, remoteRev: conflict.remoteRev, dirty: true });
+    if (row.text !== conflict.remoteText) await this.addCardCopy(projectId, card, conflict.remoteText, 'other device', choice === 'both' ? 'beside' : 'trash');
   }
 
   /**
