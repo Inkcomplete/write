@@ -136,3 +136,23 @@ describe('mergeWorldRecord', () => {
     expect(mergeWorldRecord({ kind: 'board', value: board }, { kind: 'board', value: board })).toEqual({ kind: 'board', value: mergeBoardFile(board, board) });
   });
 });
+
+describe('idempotence', () => {
+  it('a record merged with itself is itself, for placings and boards', () => {
+    const p: Placing = {
+      ...base(),
+      place: setReg(base().place, { x: 300, y: 40 }, at(10, 0)),
+      lines: { [X]: { label: 'feeds', gone: false, at: iso(10, 1) }, [Y]: { label: '', gone: true, at: iso(10, 2), extra: { colour: 'red' } } },
+      extra: { later: 1 },
+    };
+    expect(text(mergePlacing(p, p))).toBe(text(p));
+    const b0 = newBoardFile(BOARD, 'Magic', 2, at(9, 0));
+    const b: BoardFile = {
+      ...b0,
+      name: setReg(b0.name, 'Places', at(10, 0)),
+      areas: { [AREA]: { name: { v: 'Shore', at: iso(10, 1) }, rect: { v: { x: 1, y: 2, w: 300, h: 200 }, at: iso(10, 2) }, gone: { v: false, at: iso(10, 3) }, extra: { tint: 'sea' } } },
+      extra: { later: 1 },
+    };
+    expect(boardText(mergeBoardFile(b, b))).toBe(boardText(b));
+  });
+});
