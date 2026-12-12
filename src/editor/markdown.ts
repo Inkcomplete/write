@@ -324,6 +324,25 @@ export function mdToBlocks(md: string, opts?: { lenient?: boolean }): MdBlock[] 
   return blocks;
 }
 
+/** The text of each paragraph and item of a body, in order (pictures and marker lines give none). */
+export function blockTexts(md: string): string[] {
+  const out: string[] = [];
+  for (const b of mdToBlocks(md)) {
+    if (b.kind !== 'paragraph' && b.kind !== 'item') continue;
+    out.push((b.node.content ?? []).map((c) => (c.type === 'text' ? (c.text ?? '') : '')).join(''));
+  }
+  return out;
+}
+
+/**
+ * A Markdown scene, note page or entry body, via mdToBlocks: the text of every paragraph and every
+ * list item, joined by "\n"; equals plainTextOfDoc(editor doc).text (src/notes/anchor.ts). A picture
+ * holds no text and gives nothing, not even a line (step 7, preflight F21); nor do a list's marker lines.
+ */
+export function plainTextOfMarkdown(body: string): string {
+  return blockTexts(body).join('\n');
+}
+
 /** The document a body reads as: `mdToBlocks` nested into lists. */
 export function mdToDoc(md: string, opts?: { lenient?: boolean }): JSONContent {
   const content: JSONContent[] = [];

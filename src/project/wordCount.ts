@@ -1,7 +1,6 @@
 import type { SceneIndexEntry } from '../store/projectStore';
 import { withoutPictureLines } from './pictures';
-import { LIST_START } from '../editor/markdown';
-import { plainTextOfMarkdown } from '../notes/anchor';
+import { blockTexts, LIST_START } from '../editor/markdown';
 
 const WORD = /[\p{L}\p{N}]/u;
 
@@ -14,7 +13,7 @@ const wordsIn = (text: string) => text.split(/\s+/).filter((t) => WORD.test(t)).
  * items, not a list's numbers or marker lines. Any other is counted exactly as before lists.
  */
 export function countWords(markdown: string): number {
-  if (markdown.includes(LIST_START)) return wordsIn(plainTextOfMarkdown(markdown));
+  if (markdown.includes(LIST_START)) return blockTexts(markdown).reduce((n, text) => n + wordsIn(text), 0);
   return wordsIn(withoutPictureLines(markdown));
 }
 

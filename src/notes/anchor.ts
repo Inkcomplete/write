@@ -27,8 +27,6 @@
 //    of the quote's distinct words (one, for a quote of one or two);
 // 4. else null: the note is unplaced. Nothing is ever removed because of it.
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
-import type { JSONContent } from '@tiptap/core';
-import { mdToBlocks } from '../editor/markdown';
 import { parseFountain } from '../screenplay/fountain';
 import type { TextAnchor } from './types';
 
@@ -135,20 +133,9 @@ export function plainTextOfDoc(doc: ProseMirrorNode): PlainText {
   return { text, toPos, toOffset };
 }
 
-function textOfBlock(node: JSONContent): string {
-  return (node.content ?? []).map((c) => (c.type === 'text' ? (c.text ?? '') : '')).join('');
-}
-
-/**
- * A Markdown scene, note page or entry body, via mdToBlocks: the text of every paragraph and every
- * list item, joined by "\n"; equals plainTextOfDoc(editor doc).text. A picture holds no text and
- * gives nothing, not even a line (step 7, preflight F21); nor do a list's marker lines.
- */
-export function plainTextOfMarkdown(body: string): string {
-  return mdToBlocks(body)
-    .flatMap((b) => (b.kind === 'paragraph' || b.kind === 'item' ? [textOfBlock(b.node)] : []))
-    .join('\n');
-}
+// A Markdown body's plain text is read beside the converter, so that the word count (src/project)
+// can read it without importing the notes; kept here under its old name for every other reader.
+export { plainTextOfMarkdown } from '../editor/markdown';
 
 /** A Fountain scene: each line's text, as each `line` node of the script editor holds it. */
 export function plainTextOfFountain(body: string): string {

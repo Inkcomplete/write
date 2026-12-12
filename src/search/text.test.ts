@@ -90,7 +90,6 @@ describe('findInText', () => {
   });
 });
 
-
 describe('lists and the new marks', () => {
   it('finds inside an item and across a mark', () => {
     expect(findInText(LIST, q('pha be'))).toEqual([{ paragraph: 0, from: 2, to: 8, text: 'pha be', before: 'al', after: 'ta' }]);

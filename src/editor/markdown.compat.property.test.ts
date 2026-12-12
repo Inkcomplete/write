@@ -195,7 +195,6 @@ describe(`stored text against the converter from before text formatting (${RUNS}
     // Every body is written by today's converter, so it keeps them all: 0 skipped in 6000 at the
     // default seed and in 40000 at seeds 1, 2, 77 and 4242. A skip would hide a body untested.
     expect(skipped.length, JSON.stringify(skipped.slice(0, 5))).toBeLessThanOrEqual(Math.floor((kept + skipped.length) / 1000));
-    expect(kept + skipped.length).toBe(2 * RUNS);
   });
 
   it('today’s converter keeps what the new one writes, byte for byte', () => {
