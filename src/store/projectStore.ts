@@ -2387,7 +2387,7 @@ export class ProjectStore {
   async worldFiles(projectId: string): Promise<{ path: string; text: string }[]> {
     const rows = await this.db.files
       .where('[projectId+path]')
-      .between([projectId, `${WORLD_FOLDER}/`], [projectId, `${WORLD_FOLDER}/￿`])
+      .between([projectId, `${WORLD_FOLDER}/`], [projectId, `${WORLD_FOLDER}/\uffff`])
       .toArray();
     return rows.map(({ path, text }) => ({ path, text }));
   }
