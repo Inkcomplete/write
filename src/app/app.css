@@ -2283,6 +2283,10 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
 .pin-body:focus-visible { outline-offset: -3px; }
 .pin-kind { margin: 0 0 8px; font-family: var(--sans); font-size: var(--text-sm); color: var(--muted); }
 .pin-text p { margin: 0 0 0.6em; overflow-wrap: anywhere; }
+.pin-text ul, .pin-text ol { margin: 0 0 0.6em; padding-left: 1.4em; }
+.pin-text li ul, .pin-text li ol { margin: 0.3em 0 0; }
+.pin-text li + li { margin-top: 0.3em; }
+.pin-text li p { margin: 0; }
 .pin-picture { margin: 0.6em 0; text-align: center; }
 .pin-picture img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .pin-picture.missing { padding: 10px; border: 1px dashed var(--field-border); border-radius: var(--radius-sm); }

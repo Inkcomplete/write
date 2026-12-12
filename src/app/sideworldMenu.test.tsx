@@ -192,6 +192,21 @@ describe('Pin open', () => {
     await waitFor(() => expect(items(menuOf('Mara'))).toContain('Pin open'));
   });
 
+  it('shows the entry’s lists, struck and underlined text', async () => {
+    await store.writeBibleEntry(pid, (await store.readBibleEntry(pid, mara)).meta, '<!-- list -->\n\n- the **lamp**\n\n    1. its ~~oil~~\n\n- the <u>key</u>');
+    await openBook();
+    const user = userEvent.setup();
+    await user.click((await openMenu(user, 'Mara')).getByRole('button', { name: 'Pin open' }));
+    const pinned = await panel('Mara');
+    const list = (await within(pinned).findAllByRole('list', {}, { timeout: 5000 }))[0]!;
+    expect(list.tagName).toBe('UL');
+    expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['the lampits oil', 'its oil', 'the key']);
+    expect(within(list).getByRole('list').tagName).toBe('OL');
+    expect(within(list).getByText('oil').closest('s')).not.toBeNull();
+    expect(within(list).getByText('key').closest('u')).not.toBeNull();
+    expect(pinned).not.toHaveTextContent('<!--');
+  });
+
   it('the text behind takes typing while a panel is open', async () => {
     await openBook();
     const user = userEvent.setup();
