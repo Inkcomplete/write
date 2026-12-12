@@ -20,7 +20,7 @@ import { flushPendingSave } from './autosave';
 import type { ProjectKind } from '../project/types';
 import './world.css';
 
-type Said = { text: string; undo?: () => Promise<void> };
+type Said = { text: string; undo?: () => Promise<void>; next?: Said };
 
 /** A text field or the editor: Ctrl+Z there is its own. */
 function typing(target: EventTarget | null): boolean {
@@ -43,7 +43,6 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
   const [panel, setPanel] = useState<{ cardId: string; fresh: boolean } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [said, setSaid] = useState<Said | null>(null);
-  const saying = useRef(0);
   const root = useRef<HTMLElement>(null);
   const headingId = useId();
   // Where focus goes once the screen has drawn what changed (a selector), and the row a panel came from.
@@ -84,14 +83,9 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
   };
   const ui: WorldUi = useMemo(
     () => ({
-      say: (text, undo) => {
-        // Emptied first and filled a frame later, so the same sentence twice in a row is said twice.
-        const n = ++saying.current;
-        setSaid(null);
-        requestAnimationFrame(() => {
-          if (n === saying.current) setSaid({ text, ...(undo ? { undo } : {}) });
-        });
-      },
+      // Emptied first and filled a frame after that empty line is on the screen (the effect below),
+      // so the same sentence twice in a row is said twice.
+      say: (text, undo) => setSaid({ text: '', next: { text, ...(undo ? { undo } : {}) } }),
       showCard: (id, fresh) => showCard(id, fresh),
       focus: (selectors) => {
         pendingFocus.current = selectors;
@@ -131,6 +125,14 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
     if (c) showCard(c);
     // Only when the address changes (or the world first arrives).
   }, [query, ready]);
+
+  useEffect(() => {
+    const next = said?.next;
+    if (!next) return;
+    // Only if nothing newer was said meanwhile (a later sentence may not have been drawn yet).
+    const frame = requestAnimationFrame(() => setSaid((now) => (now === said ? next : now)));
+    return () => cancelAnimationFrame(frame);
+  }, [said]);
 
   useEffect(() => {
     const f = pendingFocus.current;

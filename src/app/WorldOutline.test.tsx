@@ -124,7 +124,7 @@ describe('the Outline', () => {
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Card' })).toBeNull());
     expect(document.activeElement).not.toBe(document.body);
 
-    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Undo' }));
     await userEvent.click(await within(outline).findByRole('button', { name: /^Devourers/ }));
     await within(await screen.findByRole('region', { name: 'Card' })).findByRole('textbox', { name: 'Card text' });
     const boards = screen.getByRole('navigation', { name: 'Boards' });
