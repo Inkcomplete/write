@@ -173,7 +173,7 @@ describe('App', () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
-  it('deleting a book also forgets its note drafts, its Include the notes tick and its export choices on this device; other books keep theirs (Task 10 M6, final review M17)', async () => {
+  it('deleting a book also forgets its note drafts, its Include the notes tick, its export choices and its pinned panels on this device; other books keep theirs (Task 10 M6, final review M17)', async () => {
     const gone = await store.createProject('The Salt Road', 'novel');
     const other = await store.createProject('Other', 'novel');
     localStorage.setItem(`inkcomplete:note-draft:${gone.id}:reply:abc`, 'half a reply');
@@ -183,6 +183,9 @@ describe('App', () => {
     // The export choices, with the author's name (final review M9).
     localStorage.setItem(`inkcomplete-export-${gone.id}`, '{"author":"A. Writer"}');
     localStorage.setItem(`inkcomplete-export-${other.id}`, '{"author":"Kept"}');
+    // Its pinned Sideworld panels (sideworld-menu review).
+    localStorage.setItem(`inkcomplete.pins.${gone.id}`, '[{"id":"e1","x":10,"y":10}]');
+    localStorage.setItem(`inkcomplete.pins.${other.id}`, '[{"id":"e2","x":10,"y":10}]');
     const user = userEvent.setup();
     render(<App />);
     await user.click(await screen.findByRole('button', { name: 'Delete The Salt Road' }));
@@ -194,6 +197,8 @@ describe('App', () => {
     expect(localStorage.getItem(`inkcomplete:ask-notes:${other.id}`)).toBe('on');
     expect(localStorage.getItem(`inkcomplete-export-${gone.id}`)).toBeNull();
     expect(localStorage.getItem(`inkcomplete-export-${other.id}`)).toBe('{"author":"Kept"}');
+    expect(localStorage.getItem(`inkcomplete.pins.${gone.id}`)).toBeNull();
+    expect(localStorage.getItem(`inkcomplete.pins.${other.id}`)).toBe('[{"id":"e2","x":10,"y":10}]');
   });
 
   it('the delete dialog of a linked book says the copy in storage stays, and unsaved changes go', async () => {

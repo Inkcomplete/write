@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { forgetNoteDrafts } from '../notes/drafts';
 import { setAskNotesOn } from '../notes/askNotes';
+import { forgetPins } from './pins';
 import type { FormEvent } from 'react';
 import BrandMark from './BrandMark';
 import ConfirmDialog from './ConfirmDialog';
@@ -181,6 +182,7 @@ export default function ProjectList() {
       forgetNoteDrafts(pending.id);
       setAskNotesOn(pending.id, false);
       forgetExportChoices(pending.id);
+      forgetPins(pending.id);
     } catch (err) {
       console.error(err);
       setStorageError(SAVE_FAILED);

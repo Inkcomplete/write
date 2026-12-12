@@ -216,7 +216,7 @@ describe('note pages in the binder', () => {
     expect(card.queryByText('Feels like work. Isn’t writing.')).toBeNull();
     expect(card.queryByLabelText('Status')).toBeNull();
     expect(card.queryByRole('checkbox', { name: 'Complete' })).toBeNull();
-    expect(card.getByLabelText('Note title')).toHaveValue('Plot ideas');
+    expect(card.getByLabelText('Sketchpad title')).toHaveValue('Plot ideas');
     expect(card.getByRole('group', { name: 'Labels' })).toBeVisible();
     const header = document.querySelector('.scene-header')!;
     expect(header).toHaveTextContent('Sketchpad');

@@ -156,25 +156,35 @@ function PinnedPanel({
     return () => window.removeEventListener('resize', keepIn);
   }, []);
 
-  // The size the writer gives it with the corner handle is remembered.
+  // Any change of size (the writer's, or the shrink of a smaller window) keeps it inside the window.
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    let first = true;
-    const ro = new ResizeObserver(() => {
-      if (first) {
-        first = false; // the size it opened at, not the writer's
-        return;
-      }
-      const w = el.offsetWidth;
-      const h = el.offsetHeight;
-      if (!w || !h) return;
-      placePin(projectId, pin.id, { w, h });
-      moveRef.current(atNow.current.x, atNow.current.y, true);
-    });
+    const ro = new ResizeObserver(() => moveRef.current(atNow.current.x, atNow.current.y, true));
     ro.observe(el);
     return () => ro.disconnect();
-  }, [projectId, pin.id]);
+  }, []);
+
+  // Only the size the writer gives it with the corner handle is remembered: a size that changed
+  // between pressing on the panel and letting go. A window that shrinks it is not remembered, so
+  // the panel grows back to the kept size when the window does.
+  const onPanelPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    onFront();
+    const el = e.currentTarget;
+    const start = { w: el.offsetWidth, h: el.offsetHeight };
+    const done = (end: PointerEvent) => {
+      if (end.pointerId !== e.pointerId) return;
+      window.removeEventListener('pointerup', done);
+      window.removeEventListener('pointercancel', done);
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+      if (!w || !h || (w === start.w && h === start.h)) return;
+      placePin(projectId, pin.id, { w, h });
+      moveRef.current(atNow.current.x, atNow.current.y, true);
+    };
+    window.addEventListener('pointerup', done);
+    window.addEventListener('pointercancel', done);
+  };
 
   // Dragging by the header, with a mouse, a pen or a finger.
   const drag = useRef<{ id: number; dx: number; dy: number } | null>(null);
@@ -220,7 +230,7 @@ function PinnedPanel({
       aria-label={`Pinned: ${title}`}
       className="pin-panel"
       style={style}
-      onPointerDown={onFront}
+      onPointerDown={onPanelPointerDown}
       onFocus={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) before.current = e.relatedTarget as HTMLElement | null;
         onFront();

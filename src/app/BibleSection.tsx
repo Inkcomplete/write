@@ -10,35 +10,9 @@ import { useProject } from './useProject';
 import { renameEntry } from './autosave';
 import { isPinned, pinEntry, unpinEntry, usePins } from './pins';
 import { useWideEnough } from './PinnedPanels';
+import { RenameField } from './BinderRow';
 import { BIBLE_TYPES } from '../project/types';
 import type { BibleMeta, BibleType } from '../project/types';
-
-/** The entry's title in place of its link, as the binder renames a chapter: Enter keeps it, Escape does not, leaving keeps it. */
-function RenameField({ initial, onDone }: { initial: string; onDone(title: string | null): void }) {
-  const done = useRef(false);
-  const finish = (title: string | null) => {
-    if (done.current) return;
-    done.current = true;
-    onDone(title);
-  };
-  return (
-    <input
-      aria-label="Entry title"
-      defaultValue={initial}
-      autoFocus
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          finish(e.currentTarget.value);
-        } else if (e.key === 'Escape') {
-          e.stopPropagation();
-          finish(null);
-        }
-      }}
-      onBlur={(e) => finish(e.currentTarget.value)}
-    />
-  );
-}
 
 /**
  * One story bible entry in the binder: its link (with the number of open notes on it), and a `⋯`
@@ -89,7 +63,7 @@ function BibleRow({
       <div className="binder-item" data-menu-root={`bible:${entry.id}`} {...rootProps}>
         <div className="binder-row">
           {renaming ? (
-            <RenameField initial={entry.title} onDone={onRenamed} />
+            <RenameField initial={entry.title} label="Entry title" onDone={onRenamed} />
           ) : (
             <a href={bookHref(projectId, { bibleId: entry.id })} title={title} aria-current={current ? 'page' : undefined}>
               {notes > 0 ? (

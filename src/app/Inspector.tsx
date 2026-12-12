@@ -256,7 +256,7 @@ function NoteCard({
         )}
       </div>
       <div className="field">
-        <label htmlFor="card-title">Note title</label>
+        <label htmlFor="card-title">Sketchpad title</label>
         <input id="card-title" value={meta.title} placeholder={UNTITLED_NOTE} onChange={(e) => onChange({ title: e.target.value })} />
       </div>
       <Marks meta={meta} labels={labels} onChange={onChange} onManageLabels={onManageLabels} complete={false} />

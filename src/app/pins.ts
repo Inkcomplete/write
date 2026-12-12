@@ -130,6 +130,18 @@ export function placePin(projectId: string, id: string, place: Partial<Omit<Pin,
   set(projectId, pins.map((p, i) => (i === at ? next : p)));
 }
 
+/** A deleted book's pins go from this device and from this tab. */
+export function forgetPins(projectId: string): void {
+  try {
+    localStorage.removeItem(keyOf(projectId));
+  } catch {
+    // Nothing kept that can be removed.
+  }
+  const books = { ...usePinStore.getState().books };
+  delete books[projectId];
+  usePinStore.setState({ books });
+}
+
 /** Test-only: forget what this tab read. */
 export function resetPinsForTests(): void {
   usePinStore.setState({ books: {}, refused: null }, true);

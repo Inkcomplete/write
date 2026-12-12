@@ -338,14 +338,95 @@ describe('Pin open', () => {
     expect(await panel('Mara')).toBeVisible();
   });
 
-  it('is not offered, nor shown, on a screen narrower than 760 px', async () => {
-    localStorage.setItem(`inkcomplete.pins.${pid}`, JSON.stringify([{ id: mara, x: 10, y: 10 }]));
+  it('is not offered, nor shown, on a screen narrower than 760 px: a pinned panel goes when the window narrows', async () => {
+    let narrow = false;
+    const listeners = new Set<() => void>();
     window.matchMedia = ((query: string) =>
-      ({ matches: true, media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList) as typeof window.matchMedia;
+      ({
+        get matches() {
+          return narrow;
+        },
+        media: query,
+        addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+        removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+      }) as unknown as MediaQueryList) as typeof window.matchMedia;
     await openBook();
     const user = userEvent.setup();
+    await user.click((await openMenu(user, 'Mara')).getByRole('button', { name: 'Pin open' }));
+    expect(await panel('Mara')).toBeVisible();
+    act(() => {
+      narrow = true;
+      listeners.forEach((fn) => fn());
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Pinned: Mara' })).toBeNull());
     expect(items(await openMenu(user, 'Mara'))).toEqual(['Add a note…', 'Rename…', 'Move to trash']);
-    expect(screen.queryByRole('dialog', { name: 'Pinned: Mara' })).toBeNull();
+    // Still pinned: it comes back when the window is wide again.
+    await user.keyboard('{Escape}');
+    act(() => {
+      narrow = false;
+      listeners.forEach((fn) => fn());
+    });
+    expect(await panel('Mara')).toBeVisible();
+  });
+
+  it('remembers a size the writer gives it, not the shrink of a smaller window', async () => {
+    Object.assign(window, { innerWidth: 1200, innerHeight: 800 });
+    const size = { w: 340, h: 360 };
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('pin-panel') ? size.w : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('pin-panel') ? size.h : 0;
+    });
+    const observers: (() => void)[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private fn: () => void) {}
+        observe() {
+          observers.push(() => this.fn());
+          this.fn(); // as a browser does: once when observing starts
+        }
+        disconnect() {}
+        unobserve() {}
+      },
+    );
+    const resized = () => act(() => observers.forEach((fn) => fn()));
+    const saved = () => JSON.parse(localStorage.getItem(`inkcomplete.pins.${pid}`)!)[0];
+    try {
+      await openBook();
+      const user = userEvent.setup();
+      await user.click((await openMenu(user, 'Mara')).getByRole('button', { name: 'Pin open' }));
+      const pinned = await panel('Mara');
+      // The window narrows and the panel shrinks with it: no size is kept.
+      size.w = 300;
+      act(() => {
+        Object.assign(window, { innerWidth: 316, innerHeight: 800 });
+        window.dispatchEvent(new Event('resize'));
+      });
+      resized();
+      expect(saved().w).toBeUndefined();
+      expect(pinned.style.width).toBe('');
+      // The writer drags the corner: that size is kept.
+      size.w = 300;
+      fireEvent.pointerDown(pinned, { button: 0, pointerId: 7 });
+      size.w = 420;
+      size.h = 300;
+      resized();
+      fireEvent.pointerUp(window, { pointerId: 7 });
+      await waitFor(() => expect(saved()).toMatchObject({ w: 420, h: 300 }));
+      expect(pinned.style.width).toBe('420px');
+      // A narrower window then shrinks it again, but the kept size stays for when it widens.
+      size.w = 300;
+      act(() => {
+        Object.assign(window, { innerWidth: 316, innerHeight: 800 });
+        window.dispatchEvent(new Event('resize'));
+      });
+      resized();
+      expect(saved()).toMatchObject({ w: 420, h: 300 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

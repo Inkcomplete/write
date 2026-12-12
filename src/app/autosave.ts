@@ -328,6 +328,9 @@ export async function renameEntry(projectId: string, id: string, title: string):
   if (editor && editor.projectId === projectId && editor.metaOf(id)) {
     editor.editMeta(id, (meta) => (meta.title === title ? null : { title }));
   } else {
+    // An earlier save of the entry may still be being written: wait for it, so the stored copy read
+    // below is the newest and the rename never puts an older body back.
+    await flushPendingSave();
     let entry = pendingBibleSaveFor(projectId, id);
     if (!entry) {
       try {

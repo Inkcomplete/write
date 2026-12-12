@@ -79,7 +79,8 @@ export interface Place {
   folder: boolean;
 }
 
-function RenameField({ initial, label, onDone }: { initial: string; label: string; onDone(title: string | null): void }) {
+/** A title in place of its link while renaming (binder rows and Sideworld rows): Enter keeps it, Escape does not, leaving keeps it. */
+export function RenameField({ initial, label, onDone }: { initial: string; label: string; onDone(title: string | null): void }) {
   const done = useRef(false);
   const finish = (title: string | null) => {
     if (done.current) return;

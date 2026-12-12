@@ -49,14 +49,33 @@ test('pin an entry, type beside it, drag it, reload; Open and Unpin; rename and 
   await page.mouse.down();
   await page.mouse.move(box.x - 170, box.y + box.height / 2 + 120, { steps: 8 });
   await page.mouse.up();
-  const moved = (await pinned.boundingBox())!;
   // The panel's edge is 1 px outside its header.
-  expect(Math.round(moved.x)).toBe(Math.round(box.x - 1 - 200));
-  expect(Math.round(moved.y)).toBe(Math.round(box.y - 1 + 120));
+  const moved = { x: Math.round(box.x - 1 - 200), y: Math.round(box.y - 1 + 120) };
+  const place = async () => {
+    const b = (await pinned.boundingBox())!;
+    return { x: Math.round(b.x), y: Math.round(b.y) };
+  };
+  await expect.poll(place).toEqual(moved);
   await page.reload();
   await expect(pinned).toBeVisible();
-  await expect.poll(async () => Math.round((await pinned.boundingBox())!.x)).toBe(Math.round(moved.x));
-  expect(Math.round((await pinned.boundingBox())!.y)).toBe(Math.round(moved.y));
+  await expect.poll(place).toEqual(moved);
+
+  // Resized by its corner: the size is kept. A shorter window squeezes it, and it grows back after.
+  const height = async () => Math.round((await pinned.boundingBox())!.height);
+  const corner = (await pinned.boundingBox())!;
+  await page.mouse.move(corner.x + corner.width - 3, corner.y + corner.height - 3);
+  await page.mouse.down();
+  await page.mouse.move(corner.x + corner.width + 57, corner.y + corner.height + 37, { steps: 6 });
+  await page.mouse.up();
+  const grown = Math.round(corner.height + 40);
+  await expect.poll(height).toBe(grown);
+  await expect
+    .poll(() => page.evaluate(() => Object.entries(localStorage).find(([k]) => k.startsWith('inkcomplete.pins.'))?.[1] ?? ''))
+    .toContain(`"h":${grown}`);
+  await page.setViewportSize({ width: 1280, height: 300 });
+  await expect.poll(height).toBeLessThan(grown);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect.poll(height).toBe(grown);
 
   // Open goes to the entry; the pin stays.
   await pinned.getByRole('button', { name: 'Open' }).click();

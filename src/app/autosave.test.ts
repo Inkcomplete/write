@@ -10,6 +10,7 @@ import {
   hasPendingSave,
   pendingBibleSaveFor,
   pendingSaveFor,
+  renameEntry,
   scheduleSave,
   useBibleDraft,
   useFlushOnLeave,
@@ -295,5 +296,30 @@ describe('the open story bible entry', () => {
     expect(parseBibleFile((await store.listFiles(pid)).find((f) => f.path.startsWith('trash/'))!.text).body).toBe(
       'Keeps the lighthouse.',
     );
+  });
+});
+
+describe('renameEntry for an entry that is not open', () => {
+  it('waits for an earlier save of the entry still being written, so the rename keeps its newer text', async () => {
+    const real = store.writeBibleEntry.bind(store);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let calls = 0;
+    vi.spyOn(store, 'writeBibleEntry').mockImplementation(async (...a) => {
+      if (++calls === 1) await gate;
+      return real(...a);
+    });
+    saveEntry('Keeps the lighthouse. And the lamp.');
+    const earlier = flushPendingSave();
+    await vi.waitFor(() => expect(calls).toBe(1));
+    const renamed = renameEntry(pid, entry.id, 'Mara Vel');
+    await new Promise((r) => setTimeout(r, 20));
+    release();
+    await earlier;
+    expect(await renamed).toBe(true);
+    await flushPendingSave();
+    const after = await stored();
+    expect(after.meta.title).toBe('Mara Vel');
+    expect(after.body).toBe('Keeps the lighthouse. And the lamp.');
   });
 });
