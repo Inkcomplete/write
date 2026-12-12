@@ -960,7 +960,12 @@ button.topbar-status-action.warn:hover:not(:disabled) { background: var(--warn-b
   /* Five tabs share a phone's width: the plain word leaves the view, not the accessible name. */
   .view-tabs .module-plain { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   /* On a narrow phone a long name may take two lines rather than push the page sideways. */
-  @media (max-width: 480px) { .view-tabs a { white-space: normal; line-height: 1.2; } }
+  @media (max-width: 480px) {
+    /* Smaller words, and a tab is never narrower than its longest word (“Procrastinote” cannot wrap):
+       should five still not fit, the row of tabs scrolls sideways, never the page. */
+    .view-tabs { gap: 1px; padding: 2px; overflow-x: auto; }
+    .view-tabs a { min-width: min-content; padding: 0 3px; font-size: var(--text-xs); white-space: normal; line-height: 1.2; }
+  }
 
   .panel-toggles {
     display: flex;
