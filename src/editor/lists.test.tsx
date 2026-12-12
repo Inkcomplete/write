@@ -114,6 +114,50 @@ describe('list keys', () => {
     expect(sub.onChange).not.toHaveBeenCalled();
   });
 
+  it('Enter on an empty item at the second or third level moves it up one level', async () => {
+    const { editor, onChange } = await setup('<!-- list -->\n\n- a\n\n    - b\n\n        - c');
+    caret(editor, after(editor, 'c'));
+    key(editor, 'Enter');
+    expect(key(editor, 'Enter').defaultPrevented).toBe(true);
+    type(editor, 'd');
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n- a\n\n    - b\n\n        - c\n\n    - d');
+    key(editor, 'Enter');
+    key(editor, 'Enter');
+    type(editor, 'e');
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n- a\n\n    - b\n\n        - c\n\n    - d\n\n- e');
+  });
+
+  it('a selection from an item into the paragraph after the list: Tab and Shift+Tab move the items in it', async () => {
+    const { editor, onChange } = await setup('<!-- list -->\n\n- a\n\n- b\n\nAfter');
+    caret(editor, after(editor, 'b') - 1, after(editor, 'Aft'));
+    expect(key(editor, 'Tab').defaultPrevented).toBe(true);
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n- a\n\n    - b\n\nAfter');
+    // The selection is where it was: still from b into the paragraph.
+    expect(editor.state.selection.$from.parent.textContent).toBe('b');
+    expect(editor.state.selection.$to.parent.textContent).toBe('After');
+    expect(key(editor, 'Tab', { shiftKey: true }).defaultPrevented).toBe(true);
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n- a\n\n- b\n\nAfter');
+  });
+
+  it('a selection from a paragraph into a list: Tab and Shift+Tab are handled and the focus stays', async () => {
+    const { editor, onChange } = await setup('Before\n\n<!-- list -->\n\n- a\n\n    - b');
+    caret(editor, 2, after(editor, 'b'));
+    // The list's first item has nowhere to go: nothing changes, but Tab stays in the text.
+    expect(key(editor, 'Tab').defaultPrevented).toBe(true);
+    expect(onChange).not.toHaveBeenCalled();
+    // Shift+Tab brings the items in the selection out one level.
+    expect(key(editor, 'Tab', { shiftKey: true }).defaultPrevented).toBe(true);
+    expect(lastBody(onChange)).toBe('Before\n\na\n\n<!-- list -->\n\n- b');
+    expect(editor.state.selection.$from.parent.textContent).toBe('Before');
+  });
+
+  it('a selection over a whole list, from the paragraph before into the one after: Tab is handled', async () => {
+    const { editor, onChange } = await setup('Before\n\n<!-- list -->\n\n- a\n\n- b\n\nAfter');
+    caret(editor, 2, after(editor, 'Aft'));
+    expect(key(editor, 'Tab').defaultPrevented).toBe(true);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it('Tab outside a list is not handled', async () => {
     const { editor, onChange } = await setup('one\n\n<!-- list -->\n\n- a');
     caret(editor, after(editor, 'one'));
@@ -159,6 +203,30 @@ function lists(doc: PmNode): { type: string; level: number; items: number }[] {
 }
 
 describe('pasted lists and the shape the editor keeps', () => {
+  it('a pasted item that holds a picture: no word is lost, the list splits around the picture, a reload shows the same', async () => {
+    const { editor, onChange } = await setup('');
+    paste(
+      editor,
+      '<ul><li><p>a</p><figure data-picture data-id="abcdefghij12" data-ext="jpg" data-description="A heron"></figure><p>b</p></li><li>c</li></ul>',
+    );
+    const body = lastBody(onChange)!;
+    expect(plainTextOfMarkdown(body).split('\n').filter(Boolean)).toEqual(['a', 'b', 'c']);
+    // The picture is never inside an item.
+    let inItem = false;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'picture' && levelAt(editor.state.doc, pos) > 0) inItem = true;
+    });
+    expect(inItem).toBe(false);
+    expect(editor.state.doc.toJSON().content.map((n: { type: string }) => n.type)).toContain('picture');
+    expect(body).toContain('![A heron](images/abcdefghij12.jpg)');
+    expect(body).toBe('<!-- list -->\n\n- a\n\n![A heron](images/abcdefghij12.jpg)\n\nb\n\n<!-- list -->\n\n- c');
+    // What a reload shows is what is on screen (a picture read from a file also keeps its stored line).
+    const noLine = (json: unknown) => JSON.parse(JSON.stringify(json), (k, v) => (k === 'line' ? undefined : v));
+    const reloaded = editor.schema.nodeFromJSON(mdToDoc(body));
+    expect(noLine(reloaded.toJSON())).toEqual(noLine(editor.state.doc.toJSON()));
+    expect(docToMd(reloaded.toJSON())).toBe(body);
+  });
+
   it('a pasted list that breaks the rules loses no word', async () => {
     const { editor, onChange } = await setup('');
     paste(

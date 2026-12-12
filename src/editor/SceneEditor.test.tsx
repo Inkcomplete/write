@@ -3,6 +3,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Editor } from '@tiptap/core';
 import SceneEditor from './SceneEditor';
+import { mdToDoc } from './markdown';
 
 afterEach(cleanup);
 
@@ -71,8 +72,13 @@ describe('SceneEditor', () => {
     expect(box.querySelectorAll(':scope > ul')).toHaveLength(2);
     expect(box.querySelector('s')?.textContent).toBe('gone');
     expect(box.querySelector('u')?.textContent).toBe('kept');
-    // Past the editor's own scheduling (a frame, then a task), still nothing was reported.
-    await act(() => new Promise<void>((r) => requestAnimationFrame(() => setTimeout(r, 0))));
+    // The editor holds exactly what was read, and a transaction through it (no change to the text)
+    // is handled synchronously, appended transactions included: nothing was left to shape or report.
+    expect(editor.state.doc.toJSON()).toEqual(editor.schema.nodeFromJSON(mdToDoc(body)).toJSON());
+    act(() => {
+      editor.view.dispatch(editor.state.tr.setMeta('probe', true));
+    });
+    expect(editor.state.doc.toJSON()).toEqual(editor.schema.nodeFromJSON(mdToDoc(body)).toJSON());
     expect(onChange).not.toHaveBeenCalled();
     act(() => {
       editor.chain().focus('end').insertContent('!').run();

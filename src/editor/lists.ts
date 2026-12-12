@@ -11,7 +11,7 @@ import { Extension } from '@tiptap/core';
 import { BulletList, ListItem, ListKeymap, OrderedList } from '@tiptap/extension-list';
 import type { Node as PmNode, NodeType } from '@tiptap/pm/model';
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
-import { sinkListItem } from '@tiptap/pm/schema-list';
+import { liftListItem, sinkListItem } from '@tiptap/pm/schema-list';
 import { textblocks } from './textblocks';
 
 /** The deepest list level the stored form holds (0, 1, 2: three levels). */
@@ -182,16 +182,68 @@ const ListShape = Extension.create({
 /** The configured list extensions, for the prose editor's extension list. */
 export const ListNodes = [NoTypingBulletList, NoTypingOrderedList, OneParagraphListItem, ListBackspace, ListShape];
 
-const inItem = (state: EditorState) => {
-  const { $from } = state.selection;
-  for (let d = $from.depth; d > 0; d--) if ($from.node(d).type.name === 'listItem') return true;
-  return false;
-};
+/** The outermost list holding `pos`, as its position and node; null outside a list. */
+function outerList(doc: PmNode, pos: number): { pos: number; node: PmNode } | null {
+  const $p = doc.resolve(pos);
+  for (let d = 1; d <= $p.depth; d++) if (isList($p.node(d))) return { pos: $p.before(d), node: $p.node(d) };
+  return null;
+}
+
+/**
+ * The part of the selection that is in a list, for Tab and Shift+Tab: the whole selection when it
+ * starts and ends in one list; else cut to the text of the list it starts or ends in, or of the
+ * first list it covers. Null when no part of the selection is in a list.
+ */
+function listPart(state: EditorState): { from: number; to: number } | null {
+  const { from, to } = state.selection;
+  const doc = state.doc;
+  const start = outerList(doc, from);
+  const end = outerList(doc, to);
+  if (start && end && start.pos === end.pos) return { from, to };
+  let list = start ?? end;
+  if (!list) {
+    doc.nodesBetween(from, to, (node, pos) => {
+      if (!list && isList(node)) list = { pos, node };
+      return !list && !node.isTextblock;
+    });
+  }
+  if (!list) return null;
+  const { pos, node } = list as { pos: number; node: PmNode };
+  const blocks = textblocks(doc).filter((b) => b.pos > pos && b.pos < pos + node.nodeSize);
+  const first = blocks[0]!;
+  const last = blocks[blocks.length - 1]!;
+  return {
+    from: start && start.pos === pos ? from : first.pos + 1,
+    to: start && start.pos === pos ? last.pos + last.node.nodeSize - 1 : end && end.pos === pos ? to : last.pos + last.node.nodeSize - 1,
+  };
+}
+
+/**
+ * Runs `command` (sink or lift) on the list part of the selection; the selection is then put back
+ * where it was. Returns the transaction, or null when the command could do nothing.
+ */
+function onListPart(
+  state: EditorState,
+  part: { from: number; to: number },
+  command: (state: EditorState, dispatch: (tr: Transaction) => void) => boolean,
+): Transaction | null {
+  const sel = state.selection;
+  const same = part.from === sel.from && part.to === sel.to;
+  const working = same ? state : state.apply(state.tr.setSelection(TextSelection.create(state.doc, part.from, part.to)));
+  let made: Transaction | null = null;
+  command(working, (tr) => (made = tr));
+  if (!made) return null;
+  if (same) return made;
+  const out = state.tr;
+  for (const step of (made as Transaction).steps) out.step(step);
+  return out.setSelection(TextSelection.create(out.doc, out.mapping.map(sel.anchor), out.mapping.map(sel.head)));
+}
 
 /**
  * Tab and Shift+Tab in a list: the item goes one level in or out. In a list they are always the
  * editor's (at the third level, or on a list's first item, Tab does nothing but the focus stays in
- * the text); outside a list they are not touched. Ctrl/Cmd+Shift+X strikes through. Default priority,
+ * the text); outside a list they are not touched. A selection that is only partly in a list moves
+ * the items in that part, and keeps the focus in the text. Ctrl/Cmd+Shift+X strikes through. Default priority,
  * so a Continue suggestion on screen (150) takes Tab first.
  */
 export const ListKeys = Extension.create({
@@ -199,15 +251,17 @@ export const ListKeys = Extension.create({
   addKeyboardShortcuts() {
     return {
       Tab: ({ editor }) => {
-        if (!inItem(editor.state)) return false;
-        let next: Transaction | null = null;
-        sinkListItem(editor.schema.nodes.listItem!)(editor.state, (tr) => (next = tr));
-        if (next && deepestLevel((next as Transaction).doc) <= MAX_LEVEL) editor.view.dispatch(next);
+        const part = listPart(editor.state);
+        if (!part) return false;
+        const next = onListPart(editor.state, part, sinkListItem(editor.schema.nodes.listItem!));
+        if (next && deepestLevel(next.doc) <= MAX_LEVEL) editor.view.dispatch(next);
         return true;
       },
       'Shift-Tab': ({ editor }) => {
-        if (!inItem(editor.state)) return false;
-        editor.commands.liftListItem('listItem');
+        const part = listPart(editor.state);
+        if (!part) return false;
+        const next = onListPart(editor.state, part, liftListItem(editor.schema.nodes.listItem!));
+        if (next) editor.view.dispatch(next);
         return true;
       },
       'Mod-Shift-x': ({ editor }) => editor.commands.toggleStrike(),
