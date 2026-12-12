@@ -171,16 +171,23 @@ function forEachRun(name: string, body: (r: R, run: number, show: (input: unknow
 describe(`stored text against the converter from before text formatting (${RUNS} runs, seed ${SEED})`, () => {
   it('every body today’s converter can write is read and written back byte for byte', () => {
     let kept = 0;
+    const skipped: string[] = [];
     forEachRun('old bodies', (r, _run, show) => {
       for (const md of [old.docToMd(randomOldDoc(r)), old.docToMd(old.mdToDoc(randomText(r)))]) {
         show(md);
         // Only what the old converter itself keeps is a body it could have left in a book.
-        if (old.docToMd(old.mdToDoc(md)) !== md) continue;
+        if (old.docToMd(old.mdToDoc(md)) !== md) {
+          skipped.push(md);
+          continue;
+        }
         kept++;
         expect(docToMd(mdToDoc(md))).toBe(md);
       }
     });
-    expect(kept).toBeGreaterThan(RUNS);
+    // Every body is written by today's converter, so it keeps them all: 0 skipped in 6000 at the
+    // default seed and in 40000 at seeds 1, 2, 77 and 4242. A skip would hide a body untested.
+    expect(skipped.length, JSON.stringify(skipped.slice(0, 5))).toBeLessThanOrEqual(Math.floor((kept + skipped.length) / 1000));
+    expect(kept + skipped.length).toBe(2 * RUNS);
   });
 
   it('today’s converter keeps what the new one writes, byte for byte', () => {
