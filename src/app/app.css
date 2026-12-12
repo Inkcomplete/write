@@ -768,6 +768,8 @@ button.topbar-status-action.warn:hover:not(:disabled) { background: var(--warn-b
 .manuscript ol { margin: 0 0 var(--gap); padding-inline-start: calc(var(--gap) * 1.5); }
 .manuscript li > ul,
 .manuscript li > ol { margin: 0; padding-inline-start: var(--gap); }
+/* Two top-level lists that meet stay two (each has its own marker line): a wider gap shows it. */
+.manuscript > :is(ul, ol) + :is(ul, ol) { margin-top: calc(var(--gap) * 1.5); }
 .manuscript li > p { margin: 0 0 calc(var(--gap) / 3); text-indent: 0; }
 .manuscript li::marker { color: var(--fg-soft); }
 .manuscript ul ul { list-style-type: circle; }

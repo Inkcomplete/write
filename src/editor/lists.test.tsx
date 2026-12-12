@@ -237,27 +237,64 @@ describe('pasted lists and the shape the editor keeps', () => {
     ]);
   });
 
-  it('two numbered lists that meet at the top level become one; undo takes both steps back at once', async () => {
+  it('two numbered lists that meet at the top level stay two, each counted from 1, after an edit and a reload', async () => {
+    const body = '<!-- list -->\n\n1. a\n\n2. b\n\n3. c\n\n<!-- list -->\n\n1. d\n\n2. e\n\nAfter.';
+    const { editor, onChange } = await setup(body);
+    expect(lists(editor.state.doc)).toEqual([
+      { type: 'orderedList', level: 0, items: 3 },
+      { type: 'orderedList', level: 0, items: 2 },
+    ]);
+    // An edit elsewhere in the scene leaves both lists as they are.
+    act(() => {
+      editor.chain().setTextSelection(after(editor, 'After.')).insertContent(' Then.').run();
+    });
+    const saved = '<!-- list -->\n\n1. a\n\n2. b\n\n3. c\n\n<!-- list -->\n\n1. d\n\n2. e\n\nAfter. Then.';
+    expect(lastBody(onChange)).toBe(saved);
+    expect(lists(editor.state.doc)).toEqual([
+      { type: 'orderedList', level: 0, items: 3 },
+      { type: 'orderedList', level: 0, items: 2 },
+    ]);
+    // A reload shows the same two lists.
+    cleanup();
+    const reloaded = await setup(saved);
+    expect(reloaded.editor.state.doc.toJSON()).toEqual(editor.state.doc.toJSON());
+  });
+
+  it('two lists of one kind that come to meet at the top level stay two; undo brings the paragraph back', async () => {
     const { editor, onChange } = await setup('<!-- list -->\n\n1. a\n\nmid\n\n<!-- list -->\n\n1. b');
     const at = after(editor, 'mid');
     act(() => {
       editor.view.dispatch(editor.state.tr.delete(at - 4, at + 1));
     });
-    expect(lastBody(onChange)).toBe('<!-- list -->\n\n1. a\n\n2. b');
-    expect(lists(editor.state.doc)).toEqual([{ type: 'orderedList', level: 0, items: 2 }]);
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n1. a\n\n<!-- list -->\n\n1. b');
+    expect(lists(editor.state.doc)).toEqual([
+      { type: 'orderedList', level: 0, items: 1 },
+      { type: 'orderedList', level: 0, items: 1 },
+    ]);
     act(() => {
       editor.commands.undo();
     });
     expect(lastBody(onChange)).toBe('<!-- list -->\n\n1. a\n\nmid\n\n<!-- list -->\n\n1. b');
   });
 
-  it('keeps the caret in its words when lists are joined or clamped', async () => {
-    const { editor } = await setup('<!-- list -->\n\n- a\n\nmid\n\n<!-- list -->\n\n- bcd');
-    const at = after(editor, 'mid');
+  it('keeps the caret in its words when lists inside an item are joined', async () => {
+    const { editor } = await setup('<!-- list -->\n\n- p\n\n    - a\n\n    1. x\n\n    - bcd');
+    let from = -1;
+    let size = 0;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'orderedList' && levelAt(editor.state.doc, pos) === 1) {
+        from = pos;
+        size = node.nodeSize;
+      }
+    });
     act(() => {
-      const tr = editor.state.tr.delete(at - 4, at + 1);
+      const tr = editor.state.tr.delete(from, from + size);
       editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(after(editor, 'bc')))));
     });
+    expect(lists(editor.state.doc)).toEqual([
+      { type: 'bulletList', level: 0, items: 1 },
+      { type: 'bulletList', level: 1, items: 2 },
+    ]);
     const { $from } = editor.state.selection;
     expect($from.parent.textContent).toBe('bcd');
     expect($from.parentOffset).toBe(2);
@@ -289,7 +326,7 @@ describe('the shape the editor keeps, over seeded random lists', () => {
   const RUNS = Number(process.env.MD_RUNS ?? 500);
   const SEED = Number(process.env.MD_SEED ?? 20261212);
 
-  it('any lists (deep, side by side, counted from anywhere) become what a reload shows, with every word in its place', async () => {
+  it('any lists (deep, side by side, counted from anywhere) become what a reload shows, with every word in its place and top-level lists kept apart', async () => {
     const { Document, Paragraph, Text, Bold, Italic, Strike, Underline, getSchema, EditorState, ListNodes: nodes, shapeLists } = await shapeKit();
     const schema = getSchema([Document, Paragraph, Text, Bold, Italic, Strike, Underline, ...nodes]);
     let a = SEED >>> 0;
@@ -325,14 +362,9 @@ describe('the shape the editor keeps, over seeded random lists', () => {
       expect(words(shaped), where).toEqual(words(doc));
       expect(lists(shaped).every((l) => l.level <= MAX_LEVEL), where).toBe(true);
       const md = docToMd(shaped.toJSON());
-      // Stored as the writer stores the lists as pasted, once the top-level lists of a kind that meet are one.
-      const joined: { type: string; content?: unknown[] }[] = [];
-      for (const node of doc.toJSON().content as { type: string; content?: unknown[] }[]) {
-        const last = joined[joined.length - 1];
-        if (last && last.type === node.type && node.type !== 'paragraph') last.content = [...last.content!, ...node.content!];
-        else joined.push({ ...node });
-      }
-      expect(md, where).toBe(docToMd({ type: 'doc', content: joined as never }));
+      // Stored exactly as the writer stores the lists as pasted: top-level lists that meet stay apart.
+      expect(md, where).toBe(docToMd(doc.toJSON()));
+      expect(shaped.childCount, where).toBe(doc.childCount);
       expect(schema.nodeFromJSON(mdToDoc(md)).toJSON(), where).toEqual(shaped.toJSON());
       // Already in shape: nothing more to do.
       const again = EditorState.create({ schema, doc: shaped }).tr;

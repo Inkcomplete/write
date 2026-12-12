@@ -64,7 +64,7 @@ describe('SceneEditor', () => {
   });
 
   it('opens a stored list, strike and underline, and reports no change', async () => {
-    // Two top-level lists of one kind side by side: the editor joins such lists after a change, never on opening.
+    // Two top-level lists of one kind side by side: each has its own marker line, and they stay two.
     const body = '<!-- list -->\n\n- one\n\n    1. two\n\n<!-- list -->\n\n- three\n\n~~gone~~ <u>kept</u>';
     const { box, onChange, editor } = await setup(body);
     expect(box.querySelector('ul > li > ol > li')?.textContent).toBe('two');
@@ -78,7 +78,8 @@ describe('SceneEditor', () => {
       editor.chain().focus('end').insertContent('!').run();
     });
     // Typed at the end of underlined words, as at the end of bold ones, it is underlined too.
-    expect(onChange).toHaveBeenLastCalledWith('<!-- list -->\n\n- one\n\n    1. two\n\n- three\n\n~~gone~~ <u>kept!</u>');
+    expect(onChange).toHaveBeenLastCalledWith('<!-- list -->\n\n- one\n\n    1. two\n\n<!-- list -->\n\n- three\n\n~~gone~~ <u>kept!</u>');
+    expect(box.querySelectorAll(':scope > ul')).toHaveLength(2);
   });
 
   it('typing "- " or "1. " at the start of a paragraph stays text', async () => {

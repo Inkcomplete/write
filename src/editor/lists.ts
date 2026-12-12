@@ -4,8 +4,9 @@
 //
 // The editor only ever holds what the stored form can say, so what is on screen is what is saved
 // and what a reload shows: at most three levels, every numbered list counted from 1, and never two
-// lists of the same kind directly after each other (the stored form cannot tell them apart inside an
-// item, so they are joined everywhere). `ListShape` puts any change right, paste included.
+// lists of the same kind directly after each other inside one item (the stored form cannot tell them
+// apart there, so they are joined). At the top level each list has its own marker line, so two that
+// meet stay two. `ListShape` puts any change right, paste included.
 import { Extension } from '@tiptap/core';
 import { BulletList, ListItem, ListKeymap, OrderedList } from '@tiptap/extension-list';
 import type { Node as PmNode, NodeType } from '@tiptap/pm/model';
@@ -103,7 +104,9 @@ function firstFix(node: PmNode, start: number, level: number): Fix | null {
     if (found) return;
     const pos = start + offset;
     if (isList(child)) {
-      if (prev && prev.type === child.type) return void (found = { kind: 'join', pos });
+      // Inside an item two lists of one kind would be stored as one: they are joined. At the top
+      // level each list has its own marker line, so two that meet stay two (a writer's own lists).
+      if (level > 0 && prev && prev.type === child.type) return void (found = { kind: 'join', pos });
       if (child.type.name === 'orderedList' && (child.attrs.start !== 1 || child.attrs.type !== null)) return void (found = { kind: 'number', pos });
       if (listsFrom < 0) listsFrom = pos;
       lists.push(child);

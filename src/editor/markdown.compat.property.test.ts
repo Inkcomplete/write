@@ -81,8 +81,9 @@ function list(r: R, depth: number, plainOnly: boolean, kind = pick(r, ['bulletLi
     if (depth < 2 && chance(r, 0.35)) {
       const first = pick(r, ['bulletList', 'orderedList']);
       lists.push(list(r, depth + 1, plainOnly, first));
-      // A second list in one item is always of the other kind. Two of a kind would read back as one, so
-      // the editor never holds them: it joins them after every change (`ListShape`, src/editor/lists.ts).
+      // A second list in one item is always of the other kind. Two of a kind inside one item would read
+      // back as one, so the editor never holds them there: it joins them after every change (`ListShape`,
+      // src/editor/lists.ts). At the top level each list has its own marker line, and they stay apart.
       if (chance(r, 0.2)) lists.push(list(r, depth + 1, plainOnly, first === 'bulletList' ? 'orderedList' : 'bulletList'));
     }
     return { type: 'listItem', content: [para, ...lists] };
