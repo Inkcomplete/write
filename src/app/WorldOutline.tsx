@@ -140,7 +140,10 @@ export default function WorldOutline({
                         onDone={(name) => {
                           setRenaming(null);
                           if (name !== null && name.trim() !== area.name) void useWorld.getState().act((s, p) => s.setArea(p, board.id, area.id, { name: name.trim() || UNTITLED_AREA }));
-                          requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-menu-root="${menuId}"] > button`)?.focus());
+                          requestAnimationFrame(() => {
+                            if (document.activeElement && document.activeElement !== document.body) return; // moved on already
+                            document.querySelector<HTMLElement>(`[data-menu-root="${menuId}"] > button`)?.focus();
+                          });
                         }}
                       />
                     ) : (
@@ -341,23 +344,20 @@ function Rows({
         const name = cardName(c);
         const { out, in: into } = connectionsOf(world, c.id);
         const n = out.length + into.length;
+        const links = n === 0 ? '' : n === 1 ? '1 connection' : `${n.toLocaleString('en-US')} connections`;
+        // The name is spelled out, so it reads the same whatever the layout: title, state, connections.
+        const said = [name, STATE_LABELS[c.state], links].filter(Boolean).join(', ');
         return (
           <li key={c.id} className={c.id === openCardId ? 'world-row open' : 'world-row'}>
             <input type="checkbox" aria-label={`Select “${name}”`} checked={ticked.includes(c.id)} onChange={(e) => onTick(c.id, e.target.checked)} />
-            <button type="button" data-world-row={c.id} aria-current={c.id === openCardId ? 'true' : undefined} onClick={() => onOpen(c.id)}>
+            <button type="button" data-world-row={c.id} aria-label={said} aria-current={c.id === openCardId ? 'true' : undefined} onClick={() => onOpen(c.id)}>
               <span className="world-row-title">{name}</span>
               {c.state !== 'idea' && (
-                <span className={`world-mark world-mark-${c.state}`} aria-hidden="true">
+                <span className={`world-mark world-mark-${c.state}`} title={STATE_LABELS[c.state]}>
                   {c.state === 'settled' ? '✓' : '?'}
                 </span>
               )}
-              <span className="sr-only">{`, ${STATE_LABELS[c.state]}`}</span>
-              {n > 0 && (
-                <span className="world-row-links">
-                  <span className="sr-only">,</span>
-                  {n === 1 ? ' 1 connection' : ` ${n.toLocaleString('en-US')} connections`}
-                </span>
-              )}
+              {links && <span className="world-row-links">{links}</span>}
             </button>
           </li>
         );

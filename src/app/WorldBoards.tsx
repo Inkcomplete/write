@@ -71,7 +71,11 @@ export default function WorldBoards({
   const rename = async (board: WorldBoard, name: string | null) => {
     onRenamed();
     if (name !== null && name.trim() !== board.name) await useWorld.getState().act((s, p) => s.changeBoard(p, board.id, { name }));
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(asButtons ? `[data-board-button="${board.id}"]` : `#${CSS.escape(selectId)}`)?.focus());
+    // Back to the board, unless the writer has already moved on while the name was being saved.
+    requestAnimationFrame(() => {
+      const away = document.activeElement && document.activeElement !== document.body;
+      if (!away) document.querySelector<HTMLElement>(asButtons ? `[data-board-button="${board.id}"]` : `#${CSS.escape(selectId)}`)?.focus();
+    });
   };
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;

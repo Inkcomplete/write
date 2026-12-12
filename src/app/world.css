@@ -30,7 +30,7 @@
 .world-menu-root { position: relative; display: inline-flex; }
 .world-menu-root .row-actions { min-width: 38px; min-height: 38px; padding: 0; border: 1px solid transparent; border-radius: var(--radius-sm); background: none; color: var(--fg-soft); }
 .world-menu-root .row-actions:hover:not(:disabled), .world-menu-root .row-actions[aria-expanded='true'] { background: var(--hover); color: var(--fg); }
-.world-menu { position: absolute; top: 100%; right: 0; z-index: 6; min-width: 180px; margin: 4px 0 0; }
+.world-menu { position: absolute; top: 100%; left: 0; z-index: 6; min-width: 180px; margin: 4px 0 0; }
 
 /* The body: the Outline (or the Board) and the side panel beside it. */
 .world-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -86,6 +86,9 @@
 .world-panel-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .world-panel-actions .button-link { display: inline-flex; align-items: center; min-height: var(--control); padding: 0 14px; border: 1px solid var(--border-strong); border-radius: var(--radius); font-weight: 500; }
 .world-history summary { min-height: var(--control); display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+.world-history summary::-webkit-details-marker { display: none; }
+.world-history summary::before { content: '▸'; width: 1.2em; color: var(--fg-soft); }
+.world-history[open] summary::before { content: '▾'; }
 
 /* The dialogs. */
 .world-dialog { max-width: 480px; max-height: calc(100dvh - 32px); overflow-y: auto; }

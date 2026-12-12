@@ -227,12 +227,27 @@ export default function WorldCardPanel({
 
 function Radios<T extends string>({ legend, value, options, onChange }: { legend: string; value: T; options: readonly (readonly [T, string])[]; onChange(v: T): void }) {
   const name = useId();
+  // The choice shows at once; the stored value (read back after the write, or from sync) wins when it changes.
+  const [shown, setShown] = useState(value);
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) {
+    setSeen(value);
+    setShown(value);
+  }
   return (
     <fieldset className="world-radios">
       <legend>{legend}</legend>
       {options.map(([v, label]) => (
         <label key={v}>
-          <input type="radio" name={name} checked={value === v} onChange={() => onChange(v)} />
+          <input
+            type="radio"
+            name={name}
+            checked={shown === v}
+            onChange={() => {
+              setShown(v);
+              onChange(v);
+            }}
+          />
           {label}
         </label>
       ))}
