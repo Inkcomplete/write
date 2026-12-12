@@ -308,3 +308,38 @@ describe('the Trash screen', () => {
     expect(files.lastElementChild).toBe(trashLink());
   });
 });
+
+describe('cards and boards of Rule the World in the trash', () => {
+  it('a board row says how many cards went with it, and View lists their titles', async () => {
+    const magic = await store.createBoard(pid, 'Magic');
+    await store.createCard(pid, { boardId: magic, title: 'Souls', x: 400, y: 80 });
+    await store.createCard(pid, { boardId: magic, title: 'Devourers', x: 80, y: 80 });
+    await store.trashBoard(pid, magic);
+    const single = await store.createBoard(pid, 'Places');
+    await store.createCard(pid, { boardId: single, title: 'Harbour', x: 80, y: 80 });
+    await store.trashBoard(pid, single);
+    await openTrash();
+    const row = await page().findByRole('row', { name: /Magic/ });
+    expect(within(row).getByRole('cell', { name: 'Board · 2 cards' })).toBeVisible();
+    expect(within(page().getByRole('row', { name: /Places/ })).getByRole('cell', { name: 'Board · 1 card' })).toBeVisible();
+    await userEvent.click(within(row).getByRole('button', { name: 'View Magic' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Magic' });
+    const list = await within(dialog).findByRole('list', { name: 'Cards on this board' });
+    expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Devourers', 'Souls']);
+    expect(within(dialog).queryByText('This is no longer in the trash.')).toBeNull();
+  });
+
+  it('restoring a card or a board offers Open it, to the card or the board in Rule the World', async () => {
+    const magic = await store.createBoard(pid, 'Magic');
+    const card = await store.createCard(pid, { boardId: magic, title: 'Devourers', x: 80, y: 80 });
+    await store.trashCards(pid, [card]);
+    await openTrash();
+    await userEvent.click(await page().findByRole('button', { name: 'Restore Devourers' }));
+    expect(await page().findByText(/^Restored “Devourers” to its board “Magic”\./)).toBeVisible();
+    expect(page().getByRole('link', { name: 'Open it' })).toHaveAttribute('href', `#/p/${pid}/world?board=${magic}&card=${card}`);
+    await store.trashBoard(pid, magic);
+    await userEvent.click(await page().findByRole('button', { name: 'Restore Magic' }));
+    expect(await page().findByText(/^Restored “Magic” to the boards\./)).toBeVisible();
+    expect(page().getByRole('link', { name: 'Open it' })).toHaveAttribute('href', `#/p/${pid}/world?board=${magic}`);
+  });
+});
