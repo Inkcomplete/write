@@ -436,7 +436,6 @@ interface WorldState {
   texts: Map<string, string>;
 }
 
-/** Why a card's conflict was not settled: the side left out could not be kept in History (its only copy). Nothing was changed. */
 /** A new board with no name is named so; a card whose board is gone goes to a new board so named when there is no other. */
 const UNTITLED_BOARD = 'Untitled board';
 const RESTORED_BOARD = 'Restored cards';
