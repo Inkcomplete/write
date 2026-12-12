@@ -2593,7 +2593,7 @@ export class ProjectStore {
         const prev = p.lines[to];
         const gone = change.gone ?? false;
         if (!prev && gone) return p; // no line to remove
-        const label = change.label !== undefined ? oneLine(change.label, LABEL_MAX).trim() : prev && !prev.gone ? prev.label : '';
+        const label = change.label !== undefined ? oneLine(change.label, LABEL_MAX).trim() : (prev?.label ?? '');
         return { ...p, lines: { ...p.lines, [to]: withLine(prev, label, gone) } };
       });
       return done === null ? 'no-card' : done ? 'set' : 'same';

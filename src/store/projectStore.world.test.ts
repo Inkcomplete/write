@@ -536,6 +536,20 @@ describe('the world API', () => {
     expect((await store.listFiles(id)).some((f) => f.path.startsWith('trash/'))).toBe(false);
   });
 
+  it('a removed line drawn again without a label keeps its old label; with one, takes it', async () => {
+    const { store, id, world, card } = await book();
+    const board = await store.createBoard(id, 'Magic');
+    const [a, b] = [await card(board, 'A'), await card(board, 'B')];
+    await store.setLine(id, a, b, { label: 'feeds' });
+    await store.setLine(id, a, b, { gone: true });
+    expect((await world()).lines).toEqual([]);
+    expect(await store.setLine(id, a, b, {})).toBe('set');
+    expect((await world()).lines).toEqual([{ from: a, to: b, label: 'feeds' }]);
+    await store.setLine(id, a, b, { gone: true });
+    await store.setLine(id, a, b, { label: 'starves' });
+    expect((await world()).lines).toEqual([{ from: a, to: b, label: 'starves' }]);
+  });
+
   it('moveCardToBoard puts the card in free space on the other board; lines kept', async () => {
     const { store, id, world, card } = await book();
     const magic = await store.createBoard(id, 'Magic');
