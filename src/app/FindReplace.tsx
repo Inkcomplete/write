@@ -16,6 +16,7 @@ import { KIND_LABEL } from './TrashScreen';
 import { findInOpenBook, replaceInOpenBook, undoReplaceInOpenBook, type ReplaceOutcome, type UndoOutcome } from './replaceInBook';
 import { MATCH_LIST_LIMIT, listReplaces, replaceAllOf, type FindResult, type FindScope, type FoundKind, type FoundScene, type ReplaceChoice } from '../search/book';
 import { isSearchable, type Query } from '../search/text';
+import { UNTITLED_NOTE } from '../project/binder';
 
 export const FIND_DRY_LINE = 'Find the word you used forty times.';
 export const ANOTHER_TAB = 'This book is open in another tab. Close it there to replace text here.';
@@ -30,7 +31,7 @@ const CONFLICT_LINE = 'This scene has an unsettled conflict, so a replace leaves
 
 /** The name a found item shows. */
 const nameOf = (s: { kind: FoundKind; title: string }) =>
-  s.title || (s.kind === 'entry' ? 'Untitled entry' : s.kind === 'note-page' ? 'Untitled note' : 'Untitled scene');
+  s.title || (s.kind === 'entry' ? 'Untitled entry' : s.kind === 'note-page' ? UNTITLED_NOTE : 'Untitled scene');
 
 const summaryOf = (r: FindResult) => (r.matches === 0 ? NOTHING_FOUND : `${plural(r.matches, 'match', 'matches')} in ${plural(r.scenes.length, 'scene')}.`);
 
@@ -141,7 +142,7 @@ export default function FindReplace({ projectId, from }: { projectId: string; fr
   // `This scene`: the item open when the page was opened, while it is still in the book.
   const fromIndex = from ? index.find((e) => e.id === from) : undefined;
   const fromKind: FoundKind | null = fromIndex ? (fromIndex.page === 'note' ? 'note-page' : 'scene') : from && bible.some((b) => b.id === from) ? 'entry' : null;
-  const hereLabel = fromKind === 'entry' ? 'This entry' : fromKind === 'note-page' ? 'This note page' : 'This scene';
+  const hereLabel = fromKind === 'entry' ? 'This entry' : fromKind === 'note-page' ? 'This sketchpad' : 'This scene';
 
   const [kept] = useState(() => keptSearches.get(projectId) ?? null);
   const [text, setText] = useState(kept?.text ?? '');
@@ -275,7 +276,7 @@ export default function FindReplace({ projectId, from }: { projectId: string; fr
             <input type="checkbox" checked={wholeWords} onChange={(e) => setWholeWords(e.target.checked)} /> Whole words only
           </label>
           <label>
-            <input type="checkbox" checked={notePages} disabled={lookHere && !!fromKind} onChange={(e) => setNotePages(e.target.checked)} /> Note pages too
+            <input type="checkbox" checked={notePages} disabled={lookHere && !!fromKind} onChange={(e) => setNotePages(e.target.checked)} /> Sketchpads too
           </label>
           <label>
             <input type="checkbox" checked={withBible} disabled={lookHere && !!fromKind} onChange={(e) => setWithBible(e.target.checked)} /> Sideworld (story bible) too

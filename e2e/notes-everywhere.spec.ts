@@ -175,7 +175,7 @@ test('Attach to…: a loose note onto a scene, then a scene note onto a chapter,
   await loose.getByRole('button', { name: /^Attach to…: / }).click();
   const dialog = page.getByRole('dialog', { name: 'Attach this note' });
   await expect(dialog.getByRole('radio', { name: 'Nothing: make it a loose note' })).toBeChecked();
-  await dialog.getByRole('radio', { name: 'A scene or note page' }).check();
+  await dialog.getByRole('radio', { name: 'A scene or sketchpad' }).check();
   await dialog.getByRole('combobox', { name: 'Scene' }).selectOption({ label: '1.2 Landfall' });
   await dialog.getByRole('button', { name: 'Attach' }).click();
   await expect(dialog).toHaveCount(0);

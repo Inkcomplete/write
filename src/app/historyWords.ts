@@ -6,9 +6,9 @@ import { formatSize, plural } from './format';
 /** What a History list is about: its intro and its footer name it. */
 export type HistoryItemKind = 'scene' | 'note-page' | 'entry' | 'card';
 
-const KIND_WORD: Record<HistoryItemKind, string> = { scene: 'scene', 'note-page': 'note page', entry: 'entry', card: 'card' };
+const KIND_WORD: Record<HistoryItemKind, string> = { scene: 'scene', 'note-page': 'sketchpad', entry: 'entry', card: 'card' };
 
-/** `Earlier versions of this scene, kept on this device only.` (and of this note page, entry, card). */
+/** `Earlier versions of this scene, kept on this device only.` (and of this sketchpad, entry, card). */
 export const historyIntro = (kind: HistoryItemKind): string => `Earlier versions of this ${KIND_WORD[kind]}, kept on this device only.`;
 
 export const NO_VERSIONS =

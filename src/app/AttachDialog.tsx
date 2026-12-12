@@ -16,7 +16,7 @@ import type { NoteTarget } from '../notes/types';
 export type AttachKind = 'scene' | 'folder' | 'entry' | 'plotline' | 'cell' | 'loose';
 
 const KINDS: [AttachKind, string][] = [
-  ['scene', 'A scene or note page'],
+  ['scene', 'A scene or sketchpad'],
   ['folder', 'A chapter or section'],
   ['entry', 'A story bible entry'],
   ['plotline', 'A plot line'],

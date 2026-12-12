@@ -97,7 +97,7 @@ describe('the Find and replace page', () => {
     expect(link).toHaveAttribute('aria-current', 'page');
     expect(region().getByText('Find the word you used forty times.')).toBeVisible();
     expect(region().getByRole('button', { name: 'Find' })).toBeDisabled();
-    for (const name of ['Match case', 'Whole words only', 'Note pages too', 'Sideworld (story bible) too'])
+    for (const name of ['Match case', 'Whole words only', 'Sketchpads too', 'Sideworld (story bible) too'])
       expect(region().getByRole('checkbox', { name })).not.toBeChecked();
     expect(region().queryByRole('radio', { name: 'This scene' })).toBeNull();
   });
@@ -111,7 +111,7 @@ describe('the Find and replace page', () => {
     expect(region().getByRole('link', { name: 'Open Low water' })).toHaveAttribute('href', `#/p/${pid}/s/${low}?find=0%3A0%3A4`);
     expect(region().queryByText('Find the word you used forty times.')).toBeNull();
 
-    await user.click(region().getByRole('checkbox', { name: 'Note pages too' }));
+    await user.click(region().getByRole('checkbox', { name: 'Sketchpads too' }));
     await user.click(region().getByRole('checkbox', { name: 'Sideworld (story bible) too' }));
     await user.click(region().getByRole('button', { name: 'Find' }));
     expect(await region().findByText('5 matches in 4 scenes.')).toBeVisible();
@@ -253,13 +253,13 @@ describe('the Find and replace page', () => {
   it('when the scene it was opened from leaves the book, the scope boxes are offered again (M12)', async () => {
     const user = await openFind(high);
     await user.click(region().getByRole('radio', { name: 'This scene' }));
-    expect(region().getByRole('checkbox', { name: 'Note pages too' })).toBeDisabled();
+    expect(region().getByRole('checkbox', { name: 'Sketchpads too' })).toBeDisabled();
     await act(async () => {
       await store.trash(pid, high);
       await useProject.getState().refresh();
     });
     await waitFor(() => expect(region().queryByRole('radio', { name: 'This scene' })).toBeNull());
-    expect(region().getByRole('checkbox', { name: 'Note pages too' })).toBeEnabled();
+    expect(region().getByRole('checkbox', { name: 'Sketchpads too' })).toBeEnabled();
     expect(region().getByRole('checkbox', { name: 'Sideworld (story bible) too' })).toBeEnabled();
   });
 

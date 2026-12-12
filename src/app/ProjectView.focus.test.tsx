@@ -324,7 +324,7 @@ describe('the promise in the scene’s line and in the focus bar (T7)', () => {
     const scene = await addScene(store, pid, null, 'Low water', 'The river dropped.');
     const note = await addScene(store, pid, null, 'Ideas', 'Scraps.', { page: 'note' });
     openApp(bookHref(pid, note));
-    await findEditor('Note page text');
+    await findEditor('Sketchpad text');
     // The scene's own line is there, with Focus, and the store is loaded (the link in the left column shows it).
     expect(focusButton()).toBeVisible();
     await screen.findByRole('link', { name: 'Wordict progress' });

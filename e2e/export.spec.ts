@@ -65,10 +65,10 @@ test('a novel exports as Word and as Markdown: the book’s text in binder order
   await page.getByRole('button', { name: 'Add note', exact: true }).click();
   await expect(page.getByRole('status', { name: 'Note changes' })).toHaveText('Note added.');
   // A note page in the chapter.
-  await binder(page).getByRole('button', { name: 'Add note page' }).click();
-  await expect(binder(page).getByRole('link', { name: 'Note page Untitled note' })).toBeVisible();
-  await page.getByRole('textbox', { name: 'Note page text' }).click();
-  await page.keyboard.type('A note page about tides.');
+  await binder(page).getByRole('button', { name: 'Add sketchpad' }).click();
+  await expect(binder(page).getByRole('link', { name: 'Sketchpad Untitled sketchpad' })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Sketchpad text' }).click();
+  await page.keyboard.type('A sketchpad about tides.');
   // A second chapter, left as "Untitled chapter", with one scene.
   await page.getByRole('button', { name: 'Add chapter' }).click();
   const untitled = binder(page).getByRole('button', { name: /^Untitled chapter/ });
@@ -103,7 +103,7 @@ test('a novel exports as Word and as Markdown: the book’s text in binder order
   expect(strFromU8(one.bytes)).toBe('# Chapter 2\n\nMara climbed out.\n');
 
   for (const text of [strFromU8(unzipSync(word.bytes)['word/document.xml']!), strFromU8(md.bytes)]) {
-    for (const absent of ['This scene goes in the trash.', 'A post-it: check the tide.', 'A note page about tides.', 'Untitled note', 'Cut']) expect(text).not.toContain(absent);
+    for (const absent of ['This scene goes in the trash.', 'A post-it: check the tide.', 'A sketchpad about tides.', 'Untitled sketchpad', 'Cut']) expect(text).not.toContain(absent);
   }
   expect(Object.keys(unzipSync(word.bytes))).not.toContain('word/comments.xml');
 

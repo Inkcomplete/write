@@ -473,6 +473,16 @@ These need a real device or a screen reader; the automated tests cover the rest 
 5. **Leaving the window.** Start a game, then switch to another app or tab: back in the game it is paused, and the promise chip has not counted the time away.
 6. **Private window.** In a private window, finish a game: it plays and ends normally; the best may not be kept after the window closes.
 
+## 19. Sideworld: the entry menu and pinned entries
+
+These need a real device, other browsers or a screen reader; the automated tests cover the rest (`e2e/sideworld-pin.spec.ts`, `src/app/sideworldMenu.test.tsx`, `src/app/warnButton.test.ts`).
+
+1. **Touch dragging.** On an iPad (Safari) and an Android tablet (Chrome), wider than 760 points, pin an entry and drag the panel by its header with a finger. It follows the finger, the page does not scroll or zoom while dragging, and after a reload it is where it was left. Tapping **Move**, **Open** and **Unpin** works with one tap.
+2. **Safari's corner handle.** In Safari on a Mac, resize a pinned panel with its bottom-right corner: it cannot be made smaller than 240 by 160 pixels nor larger than the window, the text inside scrolls, and after a reload it has the size it was given. Repeat in Firefox. If the handle does not show or does not work, note which browser.
+3. **Screen reader (VoiceOver on a Mac, NVDA on Windows).** Pin an entry: the panel reads as "Pinned: *title*, dialog" and does not take the focus or trap it. Tab to **Move** ("Move the pinned entry *title*"): "Use the arrow keys to move." is heard once; arrow keys move the panel. **Escape** in the panel goes back to the text. **Unpin** returns the focus to where it was. A fourth pin is read out: "Three entries can be pinned at once. Unpin one first."
+4. **Rename… with a screen reader.** Choose **Rename…** in an entry's menu: the box is read as "Entry title, edit text"; **Enter** keeps the new title and the focus goes back to the entry's **⋯** button.
+5. **The orange Move to trash.** With Windows' high-contrast (forced colours) mode on, the entry's **Move to trash** button still has a visible edge and focus ring.
+
 ## Appendix: details written from memory (developer detail)
 
 The Google and Microsoft documentation could not be reached while Inkcomplete's storage code was written, so the details below were written from memory. Each one is exercised by the checks above. If a check fails, start here. The full tables are in the task reports for each step.

@@ -137,7 +137,7 @@ describe('continue in the book', () => {
     await user.click(accept);
     expect(editor.getText()).toBe('The tide rose. Then The quay flooded.');
     expect(document.activeElement).toBe(box);
-    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull());
     act(() => {
       editor.commands.insertContent(' x');
     });

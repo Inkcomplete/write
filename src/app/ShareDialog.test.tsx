@@ -84,7 +84,7 @@ async function salt() {
   const section = await store.createFolder(pid, ch, 'Before', 'section');
   await addScene(store, pid, section, 'Ford', 'Nobody spoke.');
   const note = await store.createScene(pid, ch, 'Research', 'note');
-  await store.writeScene(pid, note, 'A note page.');
+  await store.writeScene(pid, note, 'A sketchpad.');
   const ch2 = await store.createFolder(pid, null, 'Untitled chapter', 'chapter');
   await addScene(store, pid, ch2, 'Bank', 'Mara climbed out.');
   const gone = await addScene(store, pid, null, 'Cut', 'In the trash.');
@@ -201,11 +201,11 @@ describe('the choose screen', () => {
     const paper = within(dialog).getByRole('group', { name: 'Paper size' });
     expect(within(paper).getAllByRole('radio').map((r) => r.closest('label')!.textContent)).toEqual(['A4', 'US Letter']);
     expect(within(paper).getByRole('radio', { name: 'A4' })).toBeChecked();
-    expect(dialog).toHaveTextContent('Note pages, notes, the story bible and the trash are left out.');
+    expect(dialog).toHaveTextContent('Sketchpads, notes, the story bible and the trash are left out.');
     expect(dialog).toHaveTextContent(SNAPSHOT_EMAIL);
     expect(dialog).not.toHaveTextContent(LINK_WARNING);
     expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(['Share', 'Cancel']);
-    expect(within(dialog).getByRole('button', { name: 'Share' })).toHaveAccessibleDescription(`Note pages, notes, the story bible and the trash are left out. ${SNAPSHOT_EMAIL}`);
+    expect(within(dialog).getByRole('button', { name: 'Share' })).toHaveAccessibleDescription(`Sketchpads, notes, the story bible and the trash are left out. ${SNAPSHOT_EMAIL}`);
   });
 
   it('the title follows what is chosen; ticking notes changes what the dialog says goes in', async () => {
@@ -215,7 +215,7 @@ describe('the choose screen', () => {
     await user.selectOptions(within(dialog).getByRole('combobox', { name: 'What to share' }), 'The whole book');
     expect(dialog).toHaveAccessibleName('Share “The Salt Road”');
     await user.click(within(dialog).getByRole('checkbox', { name: 'Include open notes' }));
-    expect(dialog).toHaveTextContent('Note pages, the story bible and the trash are left out. Open notes are included as comments.');
+    expect(dialog).toHaveTextContent('Sketchpads, the story bible and the trash are left out. Open notes are included as comments.');
   });
 
   it('a book with no chapters offers only the whole book', async () => {
@@ -313,7 +313,7 @@ describe('By email, where the browser cannot share a Word file (the fallback, D1
     const doc = strFromU8((await parts(downloads[0]!.blob))['word/document.xml']!);
     expect(doc).toContain('Nobody spoke.');
     expect(doc).not.toContain('Mara climbed out.');
-    expect(doc).not.toContain('A note page.');
+    expect(doc).not.toContain('A sketchpad.');
     expect(doc).not.toContain('In the trash.');
 
     await user.click(within(dialog).getByRole('button', { name: 'Download again' }));

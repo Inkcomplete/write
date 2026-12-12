@@ -110,7 +110,7 @@ describe('PostIt: names and looks', () => {
     expect(screen.getByRole('article', { name: 'Note on the whole scene' })).toBeInTheDocument();
     cleanup();
     show({ target: { kind: 'scene', id: 's' } }, { notePage: true });
-    expect(screen.getByRole('article', { name: 'Note on the whole note page' })).toBeInTheDocument();
+    expect(screen.getByRole('article', { name: 'Note on the whole sketchpad' })).toBeInTheDocument();
     cleanup();
     show({ target: { kind: 'entry', id: 'e' } });
     expect(screen.getByRole('article', { name: 'Note on the whole entry' })).toBeInTheDocument();
@@ -256,7 +256,7 @@ describe('PostIt: names and looks', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Attach to the selected words/ }));
     expect(onAttachToSelection).toHaveBeenCalled();
     expect(screen.queryByText('Select the words first.')).toBeNull();
-    expect(screen.getByRole('button', { name: /^Make it a note on the whole note page/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Make it a note on the whole sketchpad/ })).toBeInTheDocument();
     cleanup();
     show({ target: { kind: 'entry', id: 'e', anchor: words.anchor } }, { open: true, anchor: 'unplaced', onAttachToSelection, onMakeWhole });
     expect(screen.getByRole('button', { name: /^Make it a note on the whole entry/ })).toBeInTheDocument();

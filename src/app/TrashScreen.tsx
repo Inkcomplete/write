@@ -21,10 +21,11 @@ import { BookPicturesFullError, type RemovedItem, type TrashItem, type TrashKind
 import type { ProviderId } from '../store/db';
 import { pictureExtOf } from '../project/paths';
 import type { Version } from '../history/historyDb';
+import { UNTITLED_NOTE } from '../project/binder';
 
 export const KIND_LABEL: Record<TrashKind, string> = {
   scene: 'Scene',
-  'note-page': 'Note page',
+  'note-page': 'Sketchpad',
   entry: 'Story bible entry',
   picture: 'Picture',
   copy: 'Extra copy',
@@ -49,7 +50,7 @@ const nameOf = (item: { kind: TrashKind; title: string }) =>
     : item.kind === 'entry'
       ? 'Untitled entry'
       : item.kind === 'note-page'
-        ? 'Untitled note'
+        ? UNTITLED_NOTE
         : item.kind === 'card'
           ? 'Untitled card'
           : item.kind === 'board'

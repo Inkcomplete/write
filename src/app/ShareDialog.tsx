@@ -85,8 +85,8 @@ export const SHARE_TEXT = {
   a4: 'A4',
   letter: 'US Letter',
   /** What goes in (the Word export's own sentences, without its first). */
-  leftOut: 'Note pages, notes, the story bible and the trash are left out.',
-  leftOutWithNotes: 'Note pages, the story bible and the trash are left out. Open notes are included as comments.',
+  leftOut: 'Sketchpads, notes, the story bible and the trash are left out.',
+  leftOutWithNotes: 'Sketchpads, the story bible and the trash are left out. Open notes are included as comments.',
   snapshotLink: 'This shares a copy of the text as it is now. Changes you make later are not sent until you choose “Update the shared copy”.',
   snapshotEmail: 'This shares a copy of the text as it is now. Changes you make later are not in it.',
   share: 'Share',

@@ -68,7 +68,7 @@ describe('the page', () => {
     expect(h).toHaveTextContent('Procrastinote · notes');
     expect(h.nextElementSibling).toHaveTextContent('Feels like work. Isn’t writing.');
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1); // the book's title in the top bar
-    expect(await screen.findByText('1 open · 0 resolved · 1 note page')).toBeVisible();
+    expect(await screen.findByText('1 open · 0 resolved · 1 sketchpad')).toBeVisible();
     expect(within(select('Show')).getAllByRole('option').map((o) => o.textContent)).toEqual(['Open', 'Resolved', 'In the trash', 'Everything']);
     expect(within(select('On')).getAllByRole('option').map((o) => o.textContent)).toEqual([
       'Anything',
@@ -77,7 +77,7 @@ describe('the page', () => {
       'Story bible',
       'Plot grid',
       'Loose notes',
-      'Note pages',
+      'Sketchpads',
       'No longer in the book',
     ]);
     expect(within(select('Label')).getAllByRole('option')[0]).toHaveTextContent('Any label');
@@ -97,10 +97,10 @@ describe('the page', () => {
       'H2:Procrastinote · notes',
       'H3:Loose notes',
       'H3:Chapter 1 · The Storm',
-      'H3:Note pages',
+      'H3:Sketchpads',
     ]);
-    const card = screen.getByRole('article', { name: 'Note page: Ideas' });
-    expect(card).toHaveTextContent('Note page');
+    const card = screen.getByRole('article', { name: 'Sketchpad: Ideas' });
+    expect(card).toHaveTextContent('Sketchpad');
     // The page's text is read after the list is shown, so its excerpt arrives a moment later.
     await waitFor(() => expect(card.querySelector('.note-page-excerpt')?.textContent).toHaveLength(141));
     expect(within(card).getByRole('link', { name: 'Open: Ideas' })).toHaveAttribute('href', `#/p/${pid}/s/${page}`);
@@ -187,7 +187,7 @@ describe('what the page does', () => {
     await noteOn('a', onWords('lamp was dark'), 'Why dark?');
     await put({ id: 't1', kind: 'trash', note: 'a' });
     await openNotes();
-    await screen.findByText('1 note page', { exact: false });
+    await screen.findByText('1 sketchpad', { exact: false });
     expect(screen.queryByText('Why dark?')).toBeNull();
     fireEvent.change(select('Show'), { target: { value: 'trash' } });
     const postIt = await screen.findByRole('article', { name: /^Note on “lamp was dark”/ });
@@ -463,7 +463,7 @@ describe('what the page does', () => {
 
   it('the unreadable count', async () => {
     await openNotes();
-    await screen.findByText('0 open · 0 resolved · 1 note page');
+    await screen.findByText('0 open · 0 resolved · 1 sketchpad');
     act(() => useNotes.setState({ unreadable: 1 }));
     expect(screen.getByText('1 note file could not be read. It is kept as it is.')).toBeVisible();
     act(() => useNotes.setState({ unreadable: 3 }));
@@ -475,13 +475,13 @@ describe('what the page does', () => {
     openApp(notesHref(other));
     expect(await screen.findByText('Nothing to procrastinate on yet.')).toBeVisible();
     expect(screen.getByText('Add a loose note here, or select some words in a scene and choose Add a note.')).toBeVisible();
-    expect(screen.getByText('0 open · 0 resolved · 0 note pages')).toBeVisible();
+    expect(screen.getByText('0 open · 0 resolved · 0 sketchpads')).toBeVisible();
     expect(screen.queryByText('No notes match.')).toBeNull();
   });
 
   it('1,000 notes are listed quickly', async () => {
     await openNotes();
-    await screen.findByText('0 open · 0 resolved · 1 note page');
+    await screen.findByText('0 open · 0 resolved · 1 sketchpad');
     const many = Array.from({ length: 1000 }, (_, i) => ({
       id: `m${i}`,
       text: `Note number ${i}`,

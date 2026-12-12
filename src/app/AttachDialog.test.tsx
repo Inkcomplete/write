@@ -97,7 +97,7 @@ describe('the dialog', () => {
     const { dialog } = await attachDialog('Loose note');
     const kinds = within(dialog).getByRole('group', { name: 'Attach it to' });
     expect(within(kinds).getAllByRole('radio').map((r) => r.closest('label')!.textContent)).toEqual([
-      'A scene or note page',
+      'A scene or sketchpad',
       'A chapter or section',
       'A story bible entry',
       'A plot line',
@@ -110,7 +110,7 @@ describe('the dialog', () => {
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeVisible();
 
     const user = userEvent.setup();
-    await user.click(within(kinds).getByRole('radio', { name: 'A scene or note page' }));
+    await user.click(within(kinds).getByRole('radio', { name: 'A scene or sketchpad' }));
     expect(within(within(dialog).getByRole('combobox', { name: 'Scene' })).getAllByRole('option').map((o) => o.textContent)).toEqual([
       '1.1.1 Landfall',
       '1.2 Night ferry',
@@ -143,7 +143,7 @@ describe('the dialog', () => {
     const { dialog } = await attachDialog('Loose note');
     expect(within(dialog).getByRole('radio', { name: 'A plot line' })).toBeDisabled();
     expect(within(dialog).getByRole('radio', { name: 'A plot grid cell' })).toBeDisabled();
-    expect(within(dialog).getByRole('radio', { name: 'A scene or note page' })).toBeEnabled();
+    expect(within(dialog).getByRole('radio', { name: 'A scene or sketchpad' })).toBeEnabled();
   });
 
   it('Cancel writes nothing and puts focus back on Attach to…', async () => {
@@ -193,7 +193,7 @@ describe('attaching writes one attach file and nothing else', () => {
     await noteOn('n1', null, 'Loose thought');
     await openNotes();
     const { user, dialog } = await attachDialog('Loose note');
-    await user.click(within(dialog).getByRole('radio', { name: 'A scene or note page' }));
+    await user.click(within(dialog).getByRole('radio', { name: 'A scene or sketchpad' }));
     const before = (await files()).length;
     const button = within(dialog).getByRole('button', { name: 'Attach' });
     act(() => {
@@ -209,7 +209,7 @@ describe('attaching writes one attach file and nothing else', () => {
     await noteOn('n1', null, 'Loose thought');
     await openNotes();
     const { user, dialog } = await attachDialog('Loose note');
-    await user.click(within(dialog).getByRole('radio', { name: 'A scene or note page' }));
+    await user.click(within(dialog).getByRole('radio', { name: 'A scene or sketchpad' }));
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const spy = vi.spyOn(store, 'addNoteEvent').mockRejectedValueOnce(new Error('storage full'));
     const button = within(dialog).getByRole('button', { name: 'Attach' });
@@ -227,7 +227,7 @@ describe('attaching writes one attach file and nothing else', () => {
   it('a loose note onto a scene', async () => {
     await noteOn('n1', null, 'Loose thought');
     await openNotes();
-    const e = await attachTo('Loose note', 'A scene or note page', [['Scene', '1.1.1 Landfall']]);
+    const e = await attachTo('Loose note', 'A scene or sketchpad', [['Scene', '1.1.1 Landfall']]);
     expect(e).toMatchObject({ kind: 'attach', note: 'n1', target: { kind: 'scene', id: landfall }, on: '1.1.1 Landfall' });
     expect(await screen.findByRole('article', { name: /^Note on scene 1\.1\.1 Landfall|^Note on/ })).toHaveTextContent('Loose thought');
   });
@@ -240,7 +240,7 @@ describe('attaching writes one attach file and nothing else', () => {
     expect(within(dialog).queryByText(LINE)).toBeNull();
     await user.click(within(dialog).getByRole('radio', { name: 'A chapter or section' }));
     expect(within(dialog).getByText(LINE)).toBeVisible();
-    await user.click(within(dialog).getByRole('radio', { name: 'A scene or note page' }));
+    await user.click(within(dialog).getByRole('radio', { name: 'A scene or sketchpad' }));
     expect(within(dialog).queryByText(LINE)).toBeNull();
   });
 
@@ -282,7 +282,7 @@ describe('attaching writes one attach file and nothing else', () => {
     openApp(bookHref(pid, ferry));
     // A narrow pane: the margin is a panel behind its button.
     await userEvent.setup().click(await screen.findByRole('button', { name: /^Notes, / }));
-    const e = await attachTo('Note on the whole scene', 'A scene or note page', [['Scene', 'Ideas']]);
+    const e = await attachTo('Note on the whole scene', 'A scene or sketchpad', [['Scene', 'Ideas']]);
     expect(e).toMatchObject({ target: { kind: 'scene', id: ideas }, on: 'Ideas' });
     await waitFor(() => expect(screen.queryByRole('article', { name: 'Note on the whole scene' })).toBeNull());
     await waitFor(() => expect(document.activeElement).toHaveAttribute('data-postit-empty'));

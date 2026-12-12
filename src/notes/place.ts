@@ -35,7 +35,7 @@ const ENTRY_TRASHED: Place = { state: 'trashed', sentence: 'The story bible entr
 const ENTRY_GONE = gone('The story bible entry this note was on is no longer in the book.');
 const LINE_GONE = gone('The plot line this note was on was removed.');
 const CELL_GONE = gone('The plot grid cell this note was on is gone: its scene or plot line was removed.');
-const CELL_HIDDEN = gone('The plot grid cell this note was on is hidden while its scene is a note page.');
+const CELL_HIDDEN = gone('The plot grid cell this note was on is hidden while its scene is a sketchpad.');
 const NOTE_MISSING = gone('The note this reply belonged to is missing.');
 
 /** A scene (or note page) is live when the scene index has it and the binder names it (preflight F20). */
@@ -114,7 +114,7 @@ export function describeTarget(target: NoteTarget | null, book: BookShape): stri
     case 'scene': {
       const s = sceneName(target.id, book);
       const quote = target.anchor ? `“${clipQuote(target.anchor.quote, 60)}”` : null;
-      if (s.notePage) return quote ? `On ${quote} in the note page “${s.title}”` : `On the note page “${s.title}”`;
+      if (s.notePage) return quote ? `On ${quote} in the sketchpad “${s.title}”` : `On the sketchpad “${s.title}”`;
       if (s.number === null) return quote ? `On ${quote} in “${s.title}”` : `On “${s.title}”`;
       return quote ? `On ${quote} in ${s.number} ${s.title}` : `On scene ${s.number} ${s.title}`;
     }

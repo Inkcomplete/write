@@ -449,7 +449,7 @@ describe('useProject sections and note pages', () => {
     const sec = (await s().addFolder(ch, 'section'))!;
     expect(s().manifest!.binder[0]).toMatchObject({ children: [expect.anything(), { id: sec, level: 'section', title: 'Untitled section' }] });
     const note = (await s().addScene(ch, 'note'))!;
-    expect(s().index.find((e) => e.id === note)).toMatchObject({ page: 'note', title: 'Untitled note' });
+    expect(s().index.find((e) => e.id === note)).toMatchObject({ page: 'note', title: 'Untitled sketchpad' });
     expect(vi.mocked(requestSync).mock.calls.length).toBe(2);
   });
 

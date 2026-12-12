@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { buildManual, pageStem, renderDocument, slugify, splitSections } from './manual.ts';
+import { buildManual, MOVED_PAGES, pageStem, renderDocument, renderMoved, slugify, splitSections } from './manual.ts';
 
 const options = { repoBlob: 'https://github.com/Inkcomplete/write/blob/main', sourceDir: 'docs' };
 
@@ -165,6 +165,23 @@ describe('the real manual', () => {
       for (const [, href] of p.html.matchAll(/<a href="([^"#:]+\.html)(?:#[^"]*)?"/g)) {
         if (!href!.startsWith('../')) expect(files).toContain(href);
       }
+    }
+  });
+});
+
+describe('moved pages', () => {
+  const manual = buildManual(readFileSync('docs/MANUAL.md', 'utf8'), options);
+  const files = manual.pages.map((p) => p.file);
+
+  it('each old address leads to a page that exists, and is not a page itself', () => {
+    expect(Object.keys(MOVED_PAGES)).toContain('procrastinote-note-pages.html');
+    for (const [from, to] of Object.entries(MOVED_PAGES)) {
+      expect(files).toContain(to);
+      expect(files).not.toContain(from);
+      const html = renderMoved(to);
+      expect(html).toContain(`<meta http-equiv="refresh" content="0; url=${to}">`);
+      expect(html).toContain(`<a href="${to}">`);
+      expect(html).toContain('<meta name="robots" content="noindex">');
     }
   });
 });
