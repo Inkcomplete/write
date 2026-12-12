@@ -393,6 +393,7 @@ export default function WorldBoard({
     if (pointers.current.size === 2) {
       // A second finger: whatever the first began gives way to a pinch.
       if (gesture.current) undoPaint(gesture.current);
+      if (gesture.current?.kind === 'card') for (const el of gesture.current.els) el.classList.remove('dragging');
       const [a, b] = [...pointers.current.entries()] as [[number, Point], [number, Point]];
       gesture.current = { kind: 'pinch', ids: [a[0], b[0]], startDist: Math.max(1, Math.hypot(a[1].x - b[1].x, a[1].y - b[1].y)), startMid: { x: (a[1].x + b[1].x) / 2, y: (a[1].y + b[1].y) / 2 }, origin: viewRef.current };
       return;
@@ -410,6 +411,7 @@ export default function WorldBoard({
       const ids = now.current.selected.includes(id) && !e.shiftKey ? now.current.selected.filter((x) => on.has(x)) : [id];
       const origin = new Map(now.current.placed.filter((c) => ids.includes(c.id)).map((c) => [c.id, { x: c.x, y: c.y }] as const));
       const els = ids.map(cardEl).filter((x): x is HTMLElement => !!x);
+      for (const el of els) el.classList.add('dragging');
       gesture.current = { kind: 'card', id, ids, start: p, origin, els, d: { x: 0, y: 0 }, moved: false, shift: e.shiftKey };
       return;
     }
@@ -504,6 +506,7 @@ export default function WorldBoard({
     }
     const g = gesture.current;
     if (!g) return;
+    if (g.kind === 'card') for (const el of g.els) el.classList.remove('dragging');
     if (g.kind === 'pinch') {
       // One finger lifted ends the pinch; the other does nothing more until it is lifted too.
       if (pointers.current.size < 2) {

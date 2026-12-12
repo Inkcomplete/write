@@ -4,7 +4,7 @@
 // reload; a phone opening in Outline whose Board still drags by touch; and a board of 300 cards and
 // 500 lines where a card dragged across ends where it was dropped.
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { openWorld, seedWorld, showBoard, showOutline, storedPlace, worldFiles } from './helpers/world';
+import { lowContrastIn, openWorld, seedWorld, showBoard, showOutline, storedPlace, worldFiles } from './helpers/world';
 import { storedFiles } from './helpers/writing';
 
 const MAGIC = 'aaaaaaaaaaa1';
@@ -83,6 +83,12 @@ test('cards are dragged alone and together, and a box selects', async ({ page })
   await page.keyboard.press('Control+z');
   await expect(page.getByRole('status').filter({ hasText: 'Undone.' })).toBeVisible();
   await expect.poll(() => storedPlace(page, id(1))).toEqual({ x: 140, y: 120 });
+
+  // Its words read well in both themes.
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    expect(await lowContrastIn(page, '.world-board'), scheme).toEqual([]);
+  }
 });
 
 test('pan, Ctrl+wheel zoom, Fit, a double-click card and a drawn area; the view is kept over a reload', async ({ page }) => {
