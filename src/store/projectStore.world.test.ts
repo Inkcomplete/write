@@ -591,3 +591,45 @@ describe('a card removed on another device', () => {
     expect(r).toMatchObject({ kind: 'card', where: 'new-board', boardTitle: 'Restored cards' });
   });
 });
+
+describe('a card deleted for good whose text comes back (another device pushed it back)', () => {
+  it('is listed in the trash with its words, and can be restored or deleted again', async () => {
+    const { store, id, row } = await fresh();
+    const board = await store.createBoard(id, 'Magic');
+    const c = await store.createCard(id, { boardId: board, title: 'Devourers', body: 'They eat salt.', x: 0, y: 0 });
+    const text = (await row(cardTextPath(c)))!.text;
+    await store.trashCards(id, [c]);
+    await store.deleteForGood(id, cardTextPath(c));
+    expect(await store.trashIndex(id)).toEqual([]);
+    // The other device's copy of the text arrives; the placing still reads bin: gone.
+    await store.writeRawFile(id, cardTextPath(c), text);
+    const rows = await store.trashIndex(id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ kind: 'card', id: c, title: 'Devourers', words: 3 });
+    expect(await store.readTrashText(id, cardTextPath(c))).toBe(text);
+    expect(await store.restoreCard(id, c)).toMatchObject({ where: 'board', boardId: board });
+    expect(buildWorld(await store.worldFiles(id)).cards.get(c)).toMatchObject({ bin: 'no', boardId: board });
+    await store.trashCards(id, [c]);
+    await store.deleteForGood(id, cardTextPath(c));
+    await store.writeRawFile(id, cardTextPath(c), text);
+    await store.deleteForGood(id, cardTextPath(c));
+    expect(await row(cardTextPath(c))).toBeUndefined();
+  });
+
+  it('a card left on a board deleted for good (its text arrived after) is listed too', async () => {
+    const { store, id, row } = await fresh();
+    const magic = await store.createBoard(id, 'Magic');
+    const places = await store.createBoard(id, 'Places');
+    const c = await store.createCard(id, { boardId: magic, title: 'Late', body: 'Typed elsewhere.', x: 0, y: 0 });
+    const text = (await row(cardTextPath(c)))!.text;
+    const placing = (await row(cardPlacingPath(c)))!.text;
+    await store.trashBoard(id, magic);
+    await store.deleteForGood(id, boardFilePath(magic));
+    // Another device's copy, still on the board and not in the trash, arrives.
+    await store.writeRawFile(id, cardPlacingPath(c), placing.replace('"gone"', '"no"'));
+    await store.writeRawFile(id, cardTextPath(c), text);
+    const rows = await store.trashIndex(id);
+    expect(rows.map((r) => [r.kind, r.id])).toEqual([['card', c]]);
+    expect(await store.restoreCard(id, c)).toMatchObject({ where: 'other-board', boardId: places });
+  });
+});
