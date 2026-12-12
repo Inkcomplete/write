@@ -384,7 +384,11 @@ export default function WorldBoard({
     const vp = viewport.current!;
     const p = local(e);
     pointers.current.set(e.pointerId, p);
-    vp.setPointerCapture?.(e.pointerId);
+    try {
+      vp.setPointerCapture?.(e.pointerId);
+    } catch {
+      // A pointer the browser no longer knows: the gesture still follows its events over the viewport.
+    }
     still();
     if (pointers.current.size === 2) {
       // A second finger: whatever the first began gives way to a pinch.
@@ -493,7 +497,11 @@ export default function WorldBoard({
     if (!pointers.current.has(e.pointerId)) return;
     if (!cancelled) track(e);
     pointers.current.delete(e.pointerId);
-    viewport.current?.releasePointerCapture?.(e.pointerId);
+    try {
+      viewport.current?.releasePointerCapture?.(e.pointerId);
+    } catch {
+      // Already released.
+    }
     const g = gesture.current;
     if (!g) return;
     if (g.kind === 'pinch') {

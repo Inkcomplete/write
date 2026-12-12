@@ -11,7 +11,7 @@ export async function openWorld(page: Page) {
   await expect(page.getByRole('heading', { level: 2, name: 'Rule the World world building' })).toBeVisible();
 }
 
-/** Switches to the Outline (the Board until it is drawn says only that it is coming). */
+/** Switches to the Outline. */
 export async function showOutline(page: Page) {
   const outline = page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Outline' });
   if ((await outline.getAttribute('aria-pressed')) !== 'true') await outline.click();
@@ -104,4 +104,62 @@ export async function lowContrastIn(page: Page, selector: string): Promise<strin
     }
     return found;
   }, selector);
+}
+
+/** Switches to the Board and resolves its viewport (the region `Board <name>`). */
+export async function showBoard(page: Page, name: string) {
+  const board = page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Board' });
+  if ((await board.getAttribute('aria-pressed')) !== 'true') await board.click();
+  const viewport = page.getByRole('region', { name: `Board ${name}` });
+  await expect(viewport).toBeVisible();
+  return viewport;
+}
+
+type SeedCard = { id: string; title: string; board: string; x: number; y: number; body?: string; state?: 'idea' | 'settled' | 'question'; to?: string[] };
+
+/** World files (path → text) for seedWorld: boards by id and name, cards with a place and lines to other cards. */
+export function worldFiles(boards: { id: string; name: string }[], cards: SeedCard[]): Record<string, string> {
+  const at = '2026-12-01T10:00:00.000Z';
+  const reg = <T,>(v: T) => ({ v, at });
+  const files: Record<string, string> = {};
+  boards.forEach((b, i) => {
+    files[`world/${b.id}.board.json`] = JSON.stringify({ formatVersion: 1, board: b.id, name: reg(b.name), order: reg(i + 1), bin: reg('no'), areas: {} });
+  });
+  for (const c of cards) {
+    files[`world/${c.id}.md`] = `---\nid: ${c.id}\ntitle: ${c.title}\nupdated: ${at}\n---\n${c.body ?? ''}`;
+    files[`world/${c.id}.place.json`] = JSON.stringify({
+      formatVersion: 1,
+      card: c.id,
+      board: reg(c.board),
+      place: reg({ x: c.x, y: c.y }),
+      width: reg('m'),
+      state: reg(c.state ?? 'idea'),
+      bin: reg('no'),
+      sideworld: reg(null),
+      lines: Object.fromEntries((c.to ?? []).map((to) => [to, { label: '', gone: false, at }])),
+    });
+  }
+  return files;
+}
+
+/** A card's place as stored in its placing file. */
+export async function storedPlace(page: Page, id: string): Promise<{ x: number; y: number } | null> {
+  const files = await page.evaluate(
+    (path) =>
+      new Promise<string | null>((resolve, reject) => {
+        const open = indexedDB.open('inkcomplete');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const req = open.result.transaction('files').objectStore('files').getAll();
+          req.onsuccess = () => {
+            const row = (req.result as Array<{ path: string; text: string }>).find((f) => f.path === path);
+            resolve(row?.text ?? null);
+            open.result.close();
+          };
+          req.onerror = () => reject(req.error);
+        };
+      }),
+    `world/${id}.place.json`,
+  );
+  return files ? (JSON.parse(files) as { place: { v: { x: number; y: number } } }).place.v : null;
 }
