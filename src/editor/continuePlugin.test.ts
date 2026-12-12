@@ -10,6 +10,7 @@ import Italic from '@tiptap/extension-italic';
 import History from '@tiptap/extension-history';
 import { Continue, continueAnnouncement, CONTINUE_TOO_LONG_NOTICE, firstSentence, resetContinueMemoryForTests } from './continuePlugin';
 import { FixAsYouType, resetFixMemoryForTests } from './fixPlugin';
+import { ListKeys, ListNodes } from './lists';
 import { docToMd } from './markdown';
 import { FakeAssistant } from '../assistant/fakeProvider';
 import { setAssistant } from '../assistant/claudeProvider';
@@ -67,11 +68,13 @@ afterEach(() => {
   delete (window as { matchMedia?: unknown }).matchMedia;
 });
 
-function makeEditor(html: string, { withFix = false, context = loadContext } = {}): Editor {
+function makeEditor(html: string, { withFix = false, context = loadContext, lists = false } = {}): Editor {
   const element = document.createElement('div');
   document.body.append(element);
   const extensions: AnyExtension[] = [Document, Paragraph, Text, Bold, Italic, History, Continue.configure({ projectId: PID, sceneId: SID, loadContext: context })];
   if (withFix) extensions.push(FixAsYouType.configure({ projectId: PID, sceneId: SID }));
+  // As in the prose editor: the lists and their keys (Tab), after Continue.
+  if (lists) extensions.push(...ListNodes, ListKeys);
   const editor = new Editor({ element, extensions, content: html });
   editors.push(editor);
   editor.view.focus();
@@ -791,6 +794,35 @@ describe('review minors', () => {
     typeEnd(editor, ' Then');
     await idle();
     expect(ghostText(editor)).toBe(' The boats sat.');
+  });
+});
+
+describe('Continue and lists (text formatting)', () => {
+  const LIST = '<ul><li><p>Aldar, the smith.</p><ul><li><p>His hammer.</p></li></ul></li></ul>';
+
+  it('with a suggestion on screen in a scene that holds a list, Tab accepts it', async () => {
+    fake.script(reply(' The boats sat in mud.'));
+    const editor = makeEditor(`${LIST}<p>The river dropped.</p>`, { lists: true });
+    const list = editor.state.doc.child(0);
+    typeEnd(editor, ' Then');
+    await idle();
+    expect(ghostText(editor)).toBe(' The boats sat in mud.');
+    expect(key(editor, 'Tab').defaultPrevented).toBe(true);
+    expect(editor.state.doc.lastChild!.textContent).toBe('The river dropped. Then The boats sat in mud.');
+    expect(editor.state.doc.child(0).eq(list)).toBe(true);
+    expect(ghost(editor)).toBeNull();
+  });
+
+  it('is not offered while the scene ends in a list', async () => {
+    fake.script(reply(' never.'));
+    const editor = makeEditor(`<p>The river dropped.</p>${LIST}`, { lists: true });
+    typeEnd(editor, ' Then');
+    await idle();
+    expect(key(editor, 'Enter', { ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(() => getContinueActions(SID)!.suggest()).not.toThrow();
+    await idle();
+    expect(fake.requests).toHaveLength(0);
+    expect(ghost(editor)).toBeNull();
   });
 });
 

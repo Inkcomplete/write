@@ -17,6 +17,8 @@ import { docToMd } from './markdown';
 import { FakeAssistant } from '../assistant/fakeProvider';
 import { setAssistant } from '../assistant/claudeProvider';
 import { resetAssistantStatusForTests, setAssistantStatus } from '../assistant/status';
+import { ListNodes } from './lists';
+import { textblocks } from './textblocks';
 import { getAnnouncement, getNotesActions, getSceneNotes, resetAssistantStoreForTests } from '../assistant/assistantStore';
 import { resetKeyboardForTests } from './keyboard';
 import { resetSettingsForTests, saveSettings } from '../settings/settings';
@@ -843,5 +845,24 @@ describe('keeping a note as one of the writer’s notes (step 5b Task 10, F39)',
     await vi.advanceTimersByTimeAsync(0);
     await vi.waitFor(() => expect(fake.requests).toHaveLength(2));
     expect(notes()[0]!.kept).toBe(true);
+  });
+});
+
+describe('notes inside list items (text formatting)', () => {
+  it('marks a quote inside a nested item, and no quote that runs across two items', async () => {
+    const html = `<p>${P1}</p><ul><li><p>Aldar, the smith.</p><ol><li><p>His hammer, Dawn, rang over the quay.</p></li></ol></li></ul><p>${P2}</p>`;
+    const hammer = { quote: 'His hammer, Dawn', kind: 'continuity', note: 'It was Dusk before.', suggestion: { find: 'Dawn', replace: 'Dusk' } };
+    const across = { quote: 'smith.His hammer', kind: 'pacing', note: 'Runs over.' };
+    fake.script(answer([hammer, across]));
+    const editor = makeEditor(html, { extra: [...ListNodes] });
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(anchors(editor)).toEqual(['His hammer, Dawn']);
+    expect(notes().map((n) => [n.quote, n.anchored])).toEqual([
+      ['His hammer, Dawn', true],
+      ['smith.His hammer', false],
+    ]);
+    getNotesActions(SID)!.apply(notes()[0]!.id);
+    expect(textblocks(editor.state.doc).map((b) => b.node.textContent)).toEqual([P1, 'Aldar, the smith.', 'His hammer, Dusk, rang over the quay.', P2]);
   });
 });

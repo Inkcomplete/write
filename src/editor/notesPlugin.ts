@@ -58,6 +58,7 @@ import { ownKey } from './fixItems';
 import { makeAnchor, plainTextOfDoc } from '../notes/anchor';
 import type { TextAnchor } from '../notes/types';
 import type { SceneMeta } from '../project/types';
+import { textblocks } from './textblocks';
 
 export interface NotesOptions {
   projectId: string;
@@ -188,12 +189,12 @@ interface MarksMeta {
 export const notesKey = new PluginKey<MarksState>('inkcompleteNotes');
 
 
-/** Whether the passage at from–to is exactly `quote`, not cut out of a longer word. */
+/** Whether the passage at from–to is exactly `quote` within one paragraph (or item), not cut out of a longer word. */
 function liveAt(doc: PmNode, from: number, to: number, quote: string): boolean {
   if (from >= to || to > doc.content.size) return false;
   const $from = doc.resolve(from);
   const $to = doc.resolve(to);
-  if ($from.depth < 1 || $to.depth < 1 || $from.before(1) !== $to.before(1)) return false;
+  if (!$from.parent.isTextblock || !$from.sameParent($to)) return false;
   if (doc.textBetween(from, to) !== quote) return false;
   const text = $from.parent.textContent;
   const start = from - $from.start();
@@ -635,12 +636,10 @@ export class NotesController {
   /** Finds every kept note's quote in the text as it is now, and marks those found exactly once. */
   private mark(): void {
     const doc = this.view.state.doc;
-    const texts: string[] = [];
-    const starts: number[] = [];
-    doc.forEach((node, offset) => {
-      texts.push(node.textContent);
-      starts.push(offset + 1);
-    });
+    // Every text block, an item's paragraph included: a quote is found within one of them.
+    const blocks = textblocks(doc);
+    const texts = blocks.map((b) => b.node.textContent);
+    const starts = blocks.map((b) => b.pos + 1);
     const marks: Mark[] = [];
     this.mem.notes.forEach((n, i) => {
       const at = findOnce(texts, n.quote);

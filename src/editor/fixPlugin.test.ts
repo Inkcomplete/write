@@ -8,6 +8,8 @@ import Text from '@tiptap/extension-text';
 import Bold from '@tiptap/extension-bold';
 import Italic from '@tiptap/extension-italic';
 import History from '@tiptap/extension-history';
+import { ListNodes } from './lists';
+import { textblocks } from './textblocks';
 import { CHANGED_TEXT, FixAsYouType, TOO_LONG_NOTICE, resetFixMemoryForTests } from './fixPlugin';
 import { FakeAssistant } from '../assistant/fakeProvider';
 import { setAssistant } from '../assistant/claudeProvider';
@@ -66,7 +68,7 @@ function makeEditor(html: string, sceneId = SID): Editor {
   document.body.append(element);
   const editor = new Editor({
     element,
-    extensions: [Document, Paragraph, Text, Bold, Italic, History, FixAsYouType.configure({ projectId: PID, sceneId })],
+    extensions: [Document, Paragraph, Text, Bold, Italic, ...ListNodes, History, FixAsYouType.configure({ projectId: PID, sceneId })],
     content: html,
   });
   editors.push(editor);
@@ -878,5 +880,67 @@ describe('fix round 1', () => {
     typeAt(editor, 0, 0, 'the thorne grew ');
     await idle();
     expect(texts(editor)).toEqual(['the thorne grew Start.']);
+  });
+});
+
+describe('fixes inside list items (text formatting)', () => {
+  const LIST = '<p>Before the list.</p><ul><li><p>First item here.</p></li><li><p>Second item.</p><ol><li><p>Inner item.</p></li></ol></li></ul><p>After the list.</p>';
+
+  /** The text blocks' texts, items' paragraphs included, in reading order. */
+  const blockTexts = (editor: Editor) => textblocks(editor.state.doc).map((b) => b.node.textContent);
+
+  /** Types at the end of the text block holding `text`, leaving the caret after it. */
+  function typeAfter(editor: Editor, text: string, typed: string) {
+    const block = textblocks(editor.state.doc).find((b) => b.node.textContent === text)!;
+    const pos = block.pos + 1 + block.node.content.size;
+    const tr = editor.state.tr.insertText(typed, pos);
+    editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, pos + typed.length)));
+  }
+
+  it('checks an item as a paragraph and puts the fix in that item', async () => {
+    const editor = makeEditor(LIST);
+    fake.script(answer(['teh', 'the']));
+    typeAfter(editor, 'Second item.', ' teh end');
+    caretToEnd(editor);
+    await idle();
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0]!.volatile).toContain('Paragraph to check:\nSecond item. teh end');
+    expect(blockTexts(editor)).toEqual(['Before the list.', 'First item here.', 'Second item. the end', 'Inner item.', 'After the list.']);
+    expect(editor.state.doc.childCount).toBe(3); // the list is still one list
+  });
+
+  it('the neighbours of an item are the text blocks before and after it', async () => {
+    const editor = makeEditor(LIST);
+    fake.script(answer(), answer());
+    typeAfter(editor, 'Second item.', ' More');
+    caretToEnd(editor);
+    await idle();
+    const req = fake.requests[0]!.volatile;
+    expect(req).toContain('First item here.');
+    expect(req).toContain('Inner item.');
+    expect(req).not.toContain('Before the list.');
+    expect(req).not.toContain('After the list.');
+    typeAfter(editor, 'First item here.', ' Yes');
+    typeAfter(editor, 'Inner item.', ' Yes');
+    caretToEnd(editor);
+    await idle();
+    expect(fake.requests.map((r) => r.volatile.match(/Paragraph to check:\n(.*)/)![1])).toEqual(['Second item. More', 'First item here. Yes', 'Inner item. Yes']);
+    expect(fake.requests[1]!.volatile).toContain('Before the list.');
+    expect(fake.requests[2]!.volatile).toContain('After the list.');
+  });
+
+  it('in an item, a suggestion is accepted there and a fix is undone there from the panel', async () => {
+    await setFix('ask');
+    const editor = makeEditor(LIST);
+    fake.script(answer(['teh', 'the']));
+    typeAfter(editor, 'Inner item.', ' teh end');
+    caretToEnd(editor);
+    await idle();
+    const [item] = getSceneAssist(SID).fixes;
+    getFixActions(SID)!.accept(item!.id);
+    expect(blockTexts(editor)[3]).toBe('Inner item. the end');
+    expect(getSceneAssist(SID).fixes[0]).toMatchObject({ status: 'applied' });
+    getFixActions(SID)!.undo(item!.id);
+    expect(blockTexts(editor)[3]).toBe('Inner item. teh end');
   });
 });

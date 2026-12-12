@@ -14,6 +14,7 @@ import { closeHistory, redo, redoDepth, undo, undoDepth } from '@tiptap/pm/histo
 import { Fragment, Node as PMNode, Slice } from '@tiptap/pm/model';
 import { docToMd, mdToDoc } from './markdown';
 import { Notes, notesKey } from './notesPlugin';
+import { ListNodes } from './lists';
 import { NoteMarks, noteMarkRanges, noteMarksKey, pendingAnchorChanges, redrawNoteMarks, type NoteMarksOptions } from './noteMarksPlugin';
 import { findAnchor, makeAnchor, plainTextOfDoc, type Placement } from '../notes/anchor';
 import { resetNotes, useNotes } from '../notes/useNotes';
@@ -62,7 +63,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const schema = getSchema([Document, Paragraph, Text, Bold, Italic]);
+const schema = getSchema([Document, Paragraph, Text, Bold, Italic, ...ListNodes]);
 const plainOf = (body: string) => plainTextOfDoc(PMNode.fromJSON(schema, mdToDoc(body))).text;
 
 /** A note on `quote` (the nth copy) in `body`, as `useNotes` would give it. */
@@ -109,7 +110,7 @@ function mount(body: string, notes: Note[] | null, more: Partial<NoteMarksOption
     ...more,
   };
   const updates: string[] = [];
-  const extensions = [Document, Paragraph, Text, Bold, Italic, History];
+  const extensions = [Document, Paragraph, Text, Bold, Italic, ...ListNodes, History];
   const editor = new Editor({
     element: document.body.appendChild(document.createElement('div')),
     extensions: notes ? [...extensions, NoteMarks.configure(opts)] : extensions,
@@ -942,5 +943,23 @@ describe('undo and redo touch only the notes they change (6a re-review)', () => 
     expect(pendingAnchorChanges(m.editor.state)).toEqual([]);
     m.editor.destroy();
     expect(refresh).not.toHaveBeenCalled();
+  });
+});
+
+describe('notes inside list items (text formatting)', () => {
+  const LIST = 'Before the list.\n\n<!-- list -->\n\n- Aldar, the smith\n\n    1. his hammer, **Dawn**\n\n    2. his debts\n\n- Brea\n\nAfter the list.';
+
+  it('a note on words inside an item is highlighted there, and one across two items covers both', async () => {
+    const m = mount(LIST, [noteOn('in', LIST, 'hammer, Dawn'), noteOn('across', LIST, 'Dawn\nhis debts')]);
+    await settle();
+    expect(shown(m.editor, 'in')).toBe('hammer, Dawn');
+    expect(shown(m.editor, 'across')).toBe('Dawnhis debts');
+    const items = [...m.editor.view.dom.querySelectorAll('ol > li')];
+    expect(items[0]!.querySelector('.postit-mark')!.textContent).toBe('hammer, ');
+    expect([...items[1]!.querySelectorAll('.postit-mark')].map((s) => s.textContent)).toEqual(['his debts']);
+    expect(lastPlacement(m, 'in')).toMatchObject({ exact: true });
+    expect(lastPlacement(m, 'across')).toMatchObject({ exact: true });
+    // Highlights only: the stored text has no trace.
+    expect(docToMd(m.editor.getJSON())).toBe(LIST);
   });
 });

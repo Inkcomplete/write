@@ -43,6 +43,7 @@ import { applyOps, itemsKey, itemsPlugin, ownKey, wordAt, type Item, type ItemsM
 import { onPassDone, syncPassRunning } from '../sync/syncScheduler';
 import { holdProbe, type Probe } from '../assistant/probe';
 import { assistable, fixTransaction, keepsLines } from './scriptAssist';
+import { textblockStart, textblocks } from './textblocks';
 
 export interface FixOptions {
   projectId: string;
@@ -138,12 +139,6 @@ interface Waiting {
 
 let nextId = 0;
 
-function startOfParagraph(doc: PmNode, pos: number): number {
-  const p = Math.max(0, Math.min(pos, doc.content.size));
-  const $p = doc.resolve(p);
-  return $p.depth > 0 ? $p.before(1) : p;
-}
-
 /** The node a fix check is about: a paragraph, or in a screenplay a line (F29). */
 type Unit = 'paragraph' | 'line';
 
@@ -160,10 +155,11 @@ function touchedParagraphs(tr: Transaction, unit: Unit = 'paragraph'): number[] 
     map.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
       const from = rest.map(newStart, -1);
       const to = rest.map(newEnd, 1);
-      found.add(startOfParagraph(tr.doc, from));
+      found.add(textblockStart(tr.doc, from));
+      // Into lists and their items, so that an item's paragraph counts as one (text formatting).
       tr.doc.nodesBetween(from, Math.min(to, tr.doc.content.size), (node, pos) => {
         if (node.type.name === unit) found.add(pos);
-        return false;
+        return !node.isTextblock;
       });
     });
   });
@@ -268,7 +264,7 @@ export class FixController {
     if (this.destroyed) return;
     for (const tr of trs) {
       if (!tr.docChanged) continue;
-      const map = (pos: number) => startOfParagraph(tr.doc, tr.mapping.map(pos, 1));
+      const map = (pos: number) => textblockStart(tr.doc, tr.mapping.map(pos, 1));
       for (const p of this.paras) p.pos = map(p.pos);
       for (const w of this.waiting) w.pos = map(w.pos);
       if (tr.getMeta(ownKey)) continue;
@@ -395,10 +391,12 @@ export class FixController {
     para.due = null;
     remember(this.checked, text);
     this.inFlight++;
-    const index = doc.resolve(para.pos).index(0);
-    const lastParagraph = index === doc.childCount - 1;
+    // Its neighbours are the text blocks before and after it, wherever they are: in a list, the items'.
+    const blocks = textblocks(doc);
+    const index = blocks.findIndex((b) => b.pos === para.pos);
+    const lastParagraph = index === blocks.length - 1;
     fixStarted(this.opts.projectId, this.opts.sceneId);
-    const neighbour = (i: number) => (i >= 0 && i < doc.childCount ? doc.child(i).textContent.trim() : '');
+    const neighbour = (i: number) => (i >= 0 && i < blocks.length ? blocks[i]!.node.textContent.trim() : '');
     const before = neighbour(index - 1);
     const after = neighbour(index + 1);
     const volatile = [
@@ -623,7 +621,7 @@ export class FixController {
   /** Remembers a fix the writer undid or dismissed, in its place, for this scene and session. `item` holds `before` at from–to. */
   private decline(item: Item): void {
     const doc = this.view.state.doc;
-    const pos = startOfParagraph(doc, item.from);
+    const pos = textblockStart(doc, item.from);
     const text = paragraphAt(doc, pos, this.unit)?.textContent ?? '';
     const offset = item.from - pos - 1;
     remember(this.declined, declineKey(item.before, item.after, placeOf(text, offset, offset + item.before.length)));
@@ -677,7 +675,7 @@ export class FixController {
     asClaudesChange(() => view.dispatch(closeHistory(tr)));
     view.dispatch(closeHistory(view.state.tr));
     // Checked already, unless a request about the paragraph is out or waiting (it will see the change).
-    const pos = startOfParagraph(view.state.doc, word.from);
+    const pos = textblockStart(view.state.doc, word.from);
     const para = paragraphAt(view.state.doc, pos, this.unit);
     if (para && !this.paras.some((p) => p.pos === pos)) remember(this.checked, para.textContent);
   }

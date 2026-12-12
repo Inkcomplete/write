@@ -51,14 +51,14 @@ export const itemsKey = new PluginKey<ItemsState>('inkcompleteFixItems');
 /** Marks a transaction made by the fix plugin to put a fix in (not typing). */
 export const ownKey = new PluginKey('inkcompleteFixOwn');
 
-/** The whole word (between spaces) at from–to, if both ends lie in one paragraph. */
+/** The whole word (between spaces) at from–to, if both ends lie in one paragraph (a list item's included). */
 export function wordAt(doc: PmNode, from: number, to: number): { from: number; to: number; text: string } | null {
   if (from > to || from < 0 || to > doc.content.size) return null;
   const $a = doc.resolve(from);
   const $b = doc.resolve(to);
-  if ($a.depth < 1 || $b.depth < 1 || $a.before(1) !== $b.before(1)) return null;
-  const start = $a.start(1);
-  const text = $a.node(1).textContent;
+  if (!$a.parent.isTextblock || !$a.sameParent($b)) return null;
+  const start = $a.start();
+  const text = $a.parent.textContent;
   const w = widen(text, from - start, to - start);
   return { from: start + w.start, to: start + w.end, text: text.slice(w.start, w.end) };
 }

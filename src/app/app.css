@@ -763,6 +763,17 @@ button.topbar-status-action.warn:hover:not(:disabled) { background: var(--warn-b
 /* Double: the manuscript look, no gap between paragraphs and an indent instead (F32). */
 .manuscript[data-spacing='double'] p { margin-bottom: 0; }
 .manuscript[data-spacing='double'] p + p { text-indent: 1.5em; }
+/* Lists (text formatting): an item has no first-line indent, whatever the spacing; nested lists step in. */
+.manuscript ul,
+.manuscript ol { margin: 0 0 var(--gap); padding-inline-start: calc(var(--gap) * 1.5); }
+.manuscript li > ul,
+.manuscript li > ol { margin: 0; padding-inline-start: var(--gap); }
+.manuscript li > p { margin: 0 0 calc(var(--gap) / 3); text-indent: 0; }
+.manuscript li::marker { color: var(--fg-soft); }
+.manuscript ul ul { list-style-type: circle; }
+.manuscript ul ul ul { list-style-type: square; }
+.manuscript s { text-decoration: line-through currentColor; }
+.manuscript u { text-decoration: underline currentColor; text-underline-offset: 0.15em; }
 /* A screenplay page: one monospace column about 61 characters wide, each line placed by its type. */
 .manuscript.script { font-family: var(--script); font-size: var(--text-xl); line-height: 1.5; width: min(61ch, 100%); margin: 0 auto; }
 .manuscript.script p.line { margin: 0; min-height: 1.5em; white-space: pre-wrap; }

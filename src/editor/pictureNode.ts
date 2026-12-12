@@ -165,8 +165,12 @@ export const Picture = Node.create<PictureOptions>({
         ({ state, tr, dispatch }: CommandProps) => {
           const node = state.schema.nodes.picture!.create({ ...attrs, line: null });
           // At the caret; with words (or a picture) selected, after the block the selection ends in,
-          // so nothing selected is lost (review M1); a drop, after the block it landed on.
-          const after = at ?? (state.selection.empty ? null : state.selection.to);
+          // so nothing selected is lost (review M1); a drop, after the block it landed on. A picture
+          // is never inside a list item: with the caret in a list, after the whole list.
+          const { $from } = state.selection;
+          let inList = false;
+          for (let d = $from.depth; d > 0; d--) inList ||= $from.node(d).type.name === 'listItem';
+          const after = at ?? (inList ? $from.after(1) : state.selection.empty ? null : state.selection.to);
           if (after === null) tr.replaceSelectionWith(node);
           else {
             const $at = tr.doc.resolve(Math.max(0, Math.min(after, tr.doc.content.size)));
