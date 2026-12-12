@@ -3,7 +3,7 @@
 // another seed; a failure prints the seed, the run and the whole input.
 import type { JSONContent } from '@tiptap/core';
 import { describe, expect, it } from 'vitest';
-import { docToMd, mdToDoc } from './markdown';
+import { docToMd, LIST_END, LIST_START, mdToDoc } from './markdown';
 import * as old from './testing/markdownBeforeFormatting';
 import { pictureText } from '../project/pictures';
 
@@ -89,10 +89,17 @@ function list(r: R, depth: number, plainOnly: boolean, kind = pick(r, ['bulletLi
   return { type: kind, content: items };
 }
 
+/** A paragraph that is exactly a marker line, or a dash or number line that would read as an item. */
+function markerParagraph(r: R, markers: readonly string[]): JSONContent {
+  return { type: 'paragraph', content: [{ type: 'text', text: pick(r, [...markers, '- x', '1. x', '2. x', '    - x']) }] };
+}
+
 function randomNewDoc(r: R, plainOnly: boolean): JSONContent {
+  // The list marker lines as whole paragraphs, often next to lists. Without `~` and `<` (plainOnly) there are none.
+  const markers = plainOnly ? [] : [LIST_START, LIST_END, LIST_END];
   const content = Array.from({ length: Math.floor(r() * 7) }, () => {
     const x = r();
-    return x < 0.15 ? picture(r, plainOnly) : x < 0.45 ? list(r, 0, plainOnly) : solidParagraph(r, NEW_MARKS, plainOnly);
+    return x < 0.15 ? picture(r, plainOnly) : x < 0.45 ? list(r, 0, plainOnly) : x < 0.65 ? markerParagraph(r, markers) : solidParagraph(r, NEW_MARKS, plainOnly);
   });
   return { type: 'doc', content };
 }
