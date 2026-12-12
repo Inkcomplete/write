@@ -558,6 +558,13 @@ describe('the world API', () => {
     expect(await row(boardFilePath(board))).toEqual(before);
   });
 
+  it('a card with text and no placing yet can be trashed: its placing is written with bin trash', async () => {
+    const { store, id, placing } = await book();
+    await store.writeRawFile(id, CT, cardText('Salt.'));
+    await store.trashCards(id, [CARD]);
+    expect((await placing(CARD)).bin.v).toBe('trash');
+  });
+
   it('moveCardToBoard puts the card in free space on the other board; lines kept', async () => {
     const { store, id, world, card } = await book();
     const magic = await store.createBoard(id, 'Magic');

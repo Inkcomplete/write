@@ -2619,6 +2619,7 @@ export class ProjectStore {
   /** Moves cards to the trash (`bin: trash`); a card already in it, or deleted for good, is left as it is. */
   async trashCards(projectId: string, ids: string[]): Promise<void> {
     await this.tx('rw', this.worldTables, async () => {
+      // A card with text and no placing yet starts from one at EPOCH, whose bin reads `no`: it is trashed too.
       for (const id of ids) await this.updatePlacing(projectId, id, (p) => (p.bin.v === 'no' ? { ...p, bin: setReg(p.bin, 'trash') } : p));
     });
   }
