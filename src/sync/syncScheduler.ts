@@ -2,11 +2,14 @@ import { create } from 'zustand';
 import { getStore } from '../app/store';
 import { useProgress } from '../goals/useProgress';
 import { editCount, editOpenScene, flushPendingSave, hasPendingSave, lastEditSeq } from '../app/autosave';
-import { bibleJournalEntry, journalDrop, journalEntry, journalHas, type DraftKind } from '../app/unsavedJournal';
+import { bibleJournalEntry, cardJournalEntry, journalDrop, journalEntry, journalHas, type DraftKind } from '../app/unsavedJournal';
 import { useProject } from '../app/useProject';
+import { useWorld } from '../app/useWorld';
+import { parseCardFile } from '../world/cardFile';
+import { isLive } from '../world/model';
 import { parseSceneFile } from '../project/sceneFile';
 import { parseBibleFile } from '../project/bibleFile';
-import { isSharePath, isStatsPath, parsePath } from '../project/paths';
+import { cardIdOf, isSharePath, isStatsPath, parsePath } from '../project/paths';
 import { AuthRequiredError, OfflineError, type StorageProvider } from '../storage/types';
 import { DriveError } from '../storage/gdriveProvider';
 import { GraphError } from '../storage/onedriveProvider';
@@ -111,10 +114,13 @@ interface OpenableFile {
 }
 
 /**
- * The scene (`manuscript/<id>.md`), screenplay scene (`manuscript/<id>.fountain`) or story bible
- * entry (`bible/<id>.md`) a path holds, if any (preflight F3: every kind is guarded alike).
+ * The scene (`manuscript/<id>.md`), screenplay scene (`manuscript/<id>.fountain`), story bible
+ * entry (`bible/<id>.md`) or card's text (`world/<id>.md`) a path holds, if any (preflight F3:
+ * every kind is guarded alike).
  */
 function fileOf(path: string): OpenableFile | null {
+  const card = cardIdOf(path);
+  if (card !== null) return { kind: 'card', id: card, path };
   const p = parsePath(path);
   if (!p || p.area === 'trash') return null;
   return { kind: p.area === 'bible' ? 'bible' : p.ext === 'fountain' ? 'script' : 'scene', id: p.id, path };
@@ -358,8 +364,12 @@ async function passes(s: Session): Promise<void> {
   } while (s.again);
 }
 
-/** The scene or story bible entry open in the editor, if it belongs to this book. */
+/** The scene, story bible entry or card open in the editor, if it belongs to this book. */
 function openFileOf(projectId: string, kind: DraftKind): string | null {
+  if (kind === 'card') {
+    const world = useWorld.getState();
+    return world.projectId === projectId ? world.openCardId : null;
+  }
   const { manifest, openSceneId, openBibleId } = useProject.getState();
   if (manifest?.id !== projectId) return null;
   return kind === 'bible' ? openBibleId : openSceneId;
@@ -400,7 +410,7 @@ async function onePass(s: Session): Promise<void> {
    * extension (F22) goes straight to the store and never reaches the editor or the draft.
    */
   const guarded = async (file: OpenableFile) =>
-    (file.id === openFileOf(projectId, file.kind) || busy(file.id)) && (file.kind === 'bible' || (await store.isSceneFile(projectId, file.path)));
+    (file.id === openFileOf(projectId, file.kind) || busy(file.id)) && (file.kind === 'bible' || file.kind === 'card' || (await store.isSceneFile(projectId, file.path)));
 
   // The engine sees the store through this view, so the pass can settle what it does to guarded files.
   const watched: ProjectStore = Object.create(store);
@@ -416,7 +426,7 @@ async function onePass(s: Session): Promise<void> {
     if (!applied || !(await guarded(file))) return applied;
     // The scene's own file arriving while the writer types in it (it had only its twin): there is no
     // earlier revision to make a conflict of, so the typing would replace this text unseen. Keep it.
-    if (!before && file.kind !== 'bible' && busy(file.id)) await store.keepPulledCopy(pid, path, text);
+    if (!before && (file.kind === 'scene' || file.kind === 'script') && busy(file.id)) await store.keepPulledCopy(pid, path, text);
     // At once, not when the pass ends: the editor must never hold older text over a clean pulled row.
     await settleFile(store, projectId, file, baseRev, typedIn);
     return true;
@@ -447,10 +457,12 @@ async function onePass(s: Session): Promise<void> {
     } else useProject.getState().showPulledScene(projectId, file.id, { meta: { ...merged.meta, id: file.id }, body: merged.body, ext: extOf(file) });
     return true;
   };
-  watched.applyRemoteDelete = async (pid, path, expectedLocalRev) => {
-    const file = fileOf(path);
-    // A twin beside the scene's own file (F22) is never the editor's: it goes straight to the store.
-    if (!file || !(file.kind === 'bible' || (await store.isSceneFile(projectId, path)))) return store.applyRemoteDelete(pid, path, expectedLocalRev);
+  /**
+   * A file of a scene, entry or card removed by the pass (trashed or deleted for good on another
+   * device): refused while it is typed in here (the edit is pushed back next pass), else removed by
+   * `remove`, and the editor closed if it has the file open.
+   */
+  const guardRemoval = async (file: OpenableFile, remove: () => Promise<boolean>): Promise<boolean> => {
     const { kind, id } = file;
     const key = `${projectId}/${id}`;
     // Trashed on another device while typed in here: keep it; the edit is pushed back next pass.
@@ -458,14 +470,27 @@ async function onePass(s: Session): Promise<void> {
     // Before the delete, and whether or not the scene is open now: the writer may open it while it
     // is being removed, and a keystroke during the delete is then kept (autosave).
     removed.add(key);
-    const gone = await store.applyRemoteDelete(pid, path, expectedLocalRev);
+    const gone = await remove();
     if (!gone) removed.delete(key);
     // Asked after the delete: open before it or opened during it, the editor must not stay on a file that is gone.
     else if (id === openFileOf(projectId, kind)) {
-      if (kind === 'bible') useProject.getState().closeBibleEntry(projectId, id);
+      if (kind === 'card') useWorld.getState().closeCard(projectId, id);
+      else if (kind === 'bible') useProject.getState().closeBibleEntry(projectId, id);
       else useProject.getState().closeScene(projectId, id);
     } else if (!busy(id)) removed.delete(key); // nobody has it: nothing can be typed into it any more
     return gone;
+  };
+  watched.applyRemoteDelete = async (pid, path, expectedLocalRev) => {
+    const file = fileOf(path);
+    // A twin beside the scene's own file (F22) is never the editor's: it goes straight to the store.
+    if (!file || !(file.kind === 'bible' || file.kind === 'card' || (await store.isSceneFile(projectId, path)))) return store.applyRemoteDelete(pid, path, expectedLocalRev);
+    return guardRemoval(file, () => store.applyRemoteDelete(pid, path, expectedLocalRev));
+  };
+  // A card deleted for good on another device: its text file goes as an entry's does when trashed.
+  watched.applyCardRemoved = async (pid, path, expectedLocalRev) => {
+    const file = fileOf(path);
+    if (!file || file.kind !== 'card') return store.applyCardRemoved(pid, path, expectedLocalRev);
+    return guardRemoval(file, () => store.applyCardRemoved(pid, path, expectedLocalRev));
   };
 
   let result: SyncResult | null = null;
@@ -482,11 +507,13 @@ async function onePass(s: Session): Promise<void> {
     // Also for a stopped session: the writer may be back in the book (refreshBook checks which is loaded).
     // A pass that failed after saving a merge carries that merge's clash sentences on the error.
     if ((result && result.pulled + result.pushed + result.conflicts + result.clashes.length > 0) || clashesOf(failure).length) {
+      // The book's state, its notes and its world (Rule the World) are read again.
       await useProject.getState().refreshBook(projectId);
       // Word records may have come or gone out with the pass (step 10, F16). Never rejects, and
       // never waited for: a device-only database for statistics cannot hold back the book's sync.
       void useProgress.getState().refresh(projectId);
     }
+    closeCardGoneFromBoard(projectId, busy);
     if (s.stopped) return;
     const wasOffline = useSyncStatus.getState().state === 'offline';
     await updateStatus(store, s, result, failure, editsBefore);
@@ -508,6 +535,19 @@ async function onePass(s: Session): Promise<void> {
       useSyncStatus.setState({ state: 'attention', problem: 'failed', detail: null });
     }
   }
+}
+
+/**
+ * The open card went in the trash, or its board did (on another device, by a pass): its panel
+ * closes, but only once nothing is being typed in it. Typed words go on to its text file, which a
+ * trash leaves where it is, so they are in the trashed card; a later pass closes the panel.
+ */
+function closeCardGoneFromBoard(projectId: string, busy: (id: string) => boolean): void {
+  const { projectId: shown, openCardId, world } = useWorld.getState();
+  if (shown !== projectId || openCardId === null || busy(openCardId)) return;
+  const card = world.cards.get(openCardId);
+  // A card whose board file is not here yet is waiting, not gone (Review Focus 1).
+  if (card && !isLive(world, card) && !world.unplaced.includes(card.id)) useWorld.getState().closeCard(projectId, openCardId);
 }
 
 /**
@@ -593,7 +633,7 @@ async function countWaiting(store: ProjectStore, projectId: string): Promise<{ w
 }
 
 /**
- * The pass pulled new text into a guarded scene or story bible entry. With no edit from the
+ * The pass pulled new text into a guarded scene, story bible entry or card. With no edit from the
  * writer it is shown at once (if it is open). Otherwise the file keeps the base it was edited
  * from, so the writer's text (stored now or soon) is a local edit over that base and the next
  * pass makes it a conflict instead of pushing it over the pulled text. A journal entry left with
@@ -615,6 +655,23 @@ async function settleFile(
   const project = useProject.getState();
   // From this check to the reload below nothing is awaited, so no keystroke can come in between.
   if (typedIn(id) || row.dirty) return keepBase();
+  if (kind === 'card') {
+    const leftover = cardJournalEntry(projectId, id);
+    if (leftover) {
+      await keepBase();
+      await store.writeCard(projectId, leftover.meta, leftover.body, { keep: leftover.keep });
+      // As for a scene below: typing during those writes leaves the journal and the editor alone.
+      if (typedIn(id)) return;
+      const now = cardJournalEntry(projectId, id);
+      if (now && sameText(now, leftover)) journalDrop(projectId, id, 'card');
+      useWorld.getState().showPulledCard(projectId, id, { meta: leftover.meta, body: leftover.body });
+      return;
+    }
+    // The id is the file name, whatever the front matter says (as readCard does).
+    const pulled = parseCardFile(row.text);
+    useWorld.getState().showPulledCard(projectId, id, { meta: { ...pulled.meta, id }, body: pulled.body });
+    return;
+  }
   if (kind === 'bible') {
     const leftover = bibleJournalEntry(projectId, id);
     if (leftover) {
