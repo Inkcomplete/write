@@ -413,7 +413,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
       ? null
       : view === 'notes'
         ? 'notes'
-        : view === 'corkboard' || view === 'plot'
+        : view === 'corkboard' || view === 'plot' || view === 'world'
           ? 'planning'
           : entry
             ? 'sideworld'
@@ -579,7 +579,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           </p>
         )}
         <HistoryNotice />
-        {view === 'notes' ? (
+        {view === 'world' ? null : view === 'notes' ? (
           <ProcrastinoteView />
         ) : view === 'corkboard' ? (
           <Corkboard

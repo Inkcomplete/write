@@ -985,3 +985,30 @@ describe('live updates from sync: a scene opened during a pass', () => {
     expect(localStorage.getItem(`${JOURNAL_PREFIX}${pid}/${first}`)).toBeNull();
   });
 });
+
+describe('Rule the World and time by place', () => {
+  it('with the route on world, time is credited to planning', async () => {
+    const { placeTimeSettled, readPlaceTime } = await import('../goals/placeTime');
+    openApp(bookHref(pid, { view: 'world' }));
+    await screen.findByText('The Salt Road');
+    await vi.waitFor(() => expect(useProject.getState().status).toBe('ready'));
+    const now = vi.spyOn(Date, 'now');
+    const at = (ms: number) => now.mockReturnValue(Date.UTC(2026, 11, 12, 10) + ms);
+    // The recorder starts in an effect once the book is ready: press until a press is counted.
+    let t = 0;
+    await vi.waitFor(async () => {
+      at(t);
+      fireEvent.keyDown(document.body, { key: 'Shift' });
+      t += 3000;
+      at(t);
+      fireEvent.keyDown(document.body, { key: 'Shift' });
+      const rows = await readPlaceTime(pid, store);
+      expect(rows.map((r) => r.planning)[0] ?? 0).toBeGreaterThan(0);
+    });
+    const rows = await readPlaceTime(pid, store);
+    expect(rows.map((r) => [r.book, r.notes, r.sideworld, r.game])).toEqual([[0, 0, 0, 0]]);
+    expect(rows[0]!.planning % 3000).toBe(0);
+    now.mockRestore();
+    await placeTimeSettled();
+  });
+});

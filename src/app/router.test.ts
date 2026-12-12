@@ -20,6 +20,7 @@ import {
   rememberBookTarget,
   targetParam,
   writeHref,
+  worldHref,
   type NotesFilters,
 } from './router';
 import type { Note } from '../notes/fold';
@@ -250,5 +251,29 @@ describe('focusHeadingOnArrival (final review m6, re-review N6)', () => {
     location.hash = printHref('x');
     focusHeadingOnArrival(printHref('x'));
     expect(arrivedForHeading()).toBe(false);
+  });
+});
+
+describe('the world view (Rule the World)', () => {
+  it('parses #/p/<id>/world, with or without a query, to the book route with view world', () => {
+    const r = parseHash('#/p/b1/world?card=c1');
+    expect(r).toEqual({ name: 'book', projectId: 'b1', view: 'world', sceneId: null, bibleId: null, query: expect.any(URLSearchParams) });
+    expect(r.name === 'book' && r.query.get('card')).toBe('c1');
+    expect(parseHash('#/p/b1/world')).toMatchObject({ name: 'book', view: 'world' });
+  });
+
+  it('worldHref round-trips a board and a card', () => {
+    const href = worldHref('b1', { board: 'x', card: 'y' });
+    expect(href).toBe('#/p/b1/world?board=x&card=y');
+    const r = parseHash(href);
+    expect(r.name === 'book' && r.view).toBe('world');
+    expect(r.name === 'book' && r.query.get('board')).toBe('x');
+    expect(r.name === 'book' && r.query.get('card')).toBe('y');
+    expect(worldHref('b1')).toBe('#/p/b1/world');
+    expect(worldHref('b1', { card: 'y' })).toBe('#/p/b1/world?card=y');
+  });
+
+  it('bookHref with view world gives the same without a query', () => {
+    expect(bookHref('b1', { view: 'world' })).toBe('#/p/b1/world');
   });
 });
