@@ -36,9 +36,11 @@ describe('setReg', () => {
     expect(out.at).toBe('2026-12-12T10:00:00.000Z');
     expect(timeOf(out.at)).toBe(out.at);
     expect(mergeReg(out, { v: 1, at: end })).toEqual(out);
-    // Within the limit, the millisecond after is still a time.
+    // At the limit itself, the stamp never passes it: it stays a time regTime accepts.
     const late = setReg({ v: 1, at: '9999-12-30T23:59:59.999Z' }, 2, new Date('2026-12-12T10:00:00Z'));
-    expect(timeOf(late.at)).toBe(late.at);
+    expect(regTime(late.at)).toBe(late.at);
+    const before = setReg({ v: 1, at: '9999-12-30T23:59:59.998Z' }, 2, new Date('2026-12-12T10:00:00Z'));
+    expect(before.at).toBe('9999-12-30T23:59:59.999Z');
   });
 
   it('does not change the register it is given', () => {

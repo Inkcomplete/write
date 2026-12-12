@@ -42,7 +42,8 @@ function spell(v: unknown): string {
 export function setReg<T>(reg: Reg<T>, v: T, now: Date = new Date()): Reg<T> {
   if (spell(reg.v) === spell(v)) return reg;
   const held = momentOf(reg.at);
-  const at = Number.isFinite(held) && held >= now.getTime() ? new Date(held + 1) : now;
+  // Never past LATEST: a stamp regTime would not read would lose to everything (at LATEST itself the change ties, and the tie rule decides).
+  const at = Number.isFinite(held) && held >= now.getTime() ? new Date(Math.min(held + 1, LATEST)) : now;
   return { v, at: at.toISOString() };
 }
 
