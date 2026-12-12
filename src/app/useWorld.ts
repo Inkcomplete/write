@@ -87,9 +87,11 @@ export const useWorld: UseBoundStore<StoreApi<WorldState>> = create<WorldState>(
     load: (projectId) => load(projectId),
 
     async openCard(id) {
+      const projectId = get().projectId;
+      // No book loaded: there is nothing to open (nor anything to say is missing).
+      if (id !== null && !projectId) return;
       const token = ++openToken;
       set({ openCardId: id, card: null, cardMissing: null });
-      const projectId = get().projectId;
       if (id === null || !projectId) return;
       const unsaved = pendingCardSaveFor(projectId, id);
       if (unsaved) {

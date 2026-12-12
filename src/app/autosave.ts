@@ -96,7 +96,11 @@ async function write(save: QueuedSave): Promise<void> {
       // Sync removed the file (trashed on another device) under the writer: keep the words in the trash.
       if (save.kind === 'card') {
         // A card has no trash copy: its words, removed by sync under the writer, become a new Idea card.
-        if (removedBySync(save.projectId, save.meta.id)) await getStore().keepCardWords(save.projectId, save.meta, save.body);
+        if (removedBySync(save.projectId, save.meta.id)) {
+          await getStore().keepCardWords(save.projectId, save.meta, save.body);
+          // The new card shows at once in the open book's world (another book's is left alone).
+          if (useWorld.getState().projectId === save.projectId) await useWorld.getState().load(save.projectId);
+        }
       } else if (removedBySync(save.projectId, save.meta.id)) {
         const text = save.kind === 'bible' ? serializeBibleFile(save.meta, save.body) : serializeSceneFile(save.meta, save.body);
         await getStore().keepTrashCopy(save.projectId, text, 'this device', save.kind === 'script' ? 'fountain' : 'md');

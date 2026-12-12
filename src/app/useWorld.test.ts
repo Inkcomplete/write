@@ -123,4 +123,12 @@ describe('useWorld', () => {
     expect((await store.readCard(pid, id)).body).toBe('Two.');
     expect(await w().saveCard({ ...meta, id: 'nocard000000' }, 'Three.')).toBe(false);
   });
+
+  it('openCard with no book loaded opens nothing', async () => {
+    resetWorld();
+    await w().openCard('abcdefabcdef');
+    expect(w().openCardId).toBeNull();
+    expect(w().card).toBeNull();
+    expect(w().cardMissing).toBeNull();
+  });
 });
