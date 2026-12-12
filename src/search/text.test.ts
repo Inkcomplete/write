@@ -4,13 +4,16 @@
 // paragraphs it changes, and the replacement is literal text.
 import type { JSONContent } from '@tiptap/core';
 import { describe, expect, it } from 'vitest';
-import { mdToDoc } from '../editor/markdown';
+import { listMd, mdToBlocks, mdToDoc, type ListLevel } from '../editor/markdown';
 import { plainTextOfMarkdown } from '../notes/anchor';
 import { writePictureLine } from '../project/pictures';
 import { findInText, isSearchable, replaceInText, type Query } from './text';
 
 const ID = 'abcdefghij12';
 const ID2 = 'zzzzzzzzzzz9';
+/** Two lists (one inside the other), the end marker, and a dash paragraph after it, with marks old and new. */
+const LIST = '<!-- list -->\n\n- alpha **beta**\n\n    1. gamma\n\n<!-- end list -->\n\n- delta ~~eps~~';
+
 const q = (text: string, options: Partial<Query> = {}): Query => ({ text, matchCase: false, wholeWords: false, ...options });
 
 describe('findInText', () => {
@@ -84,6 +87,41 @@ describe('findInText', () => {
   it('a regular expression character in the find is literal text', () => {
     expect(findInText('a.b axb (c) [d] $5 ^x', q('a.b'))).toHaveLength(1);
     for (const s of ['(c)', '[d]', '$5', '^x', '.', '*']) expect(findInText('a.b axb (c) [d] $5 ^x \\*', q(s)), s).toHaveLength(1);
+  });
+});
+
+
+describe('lists and the new marks', () => {
+  it('finds inside an item and across a mark', () => {
+    expect(findInText(LIST, q('pha be'))).toEqual([{ paragraph: 0, from: 2, to: 8, text: 'pha be', before: 'al', after: 'ta' }]);
+    // Items and the paragraph after the list are counted as paragraphs; marker lines are not.
+    expect(findInText(LIST, q('eps')).map((m) => m.paragraph)).toEqual([2]);
+    expect(findInText(LIST, q('list'))).toEqual([]);
+  });
+
+  it('replaces inside an item and keeps every other byte', () => {
+    expect(replaceInText(LIST, q('gamma'), 'G')).toEqual({ body: LIST.replace('gamma', 'G'), replaced: 1 });
+    expect(replaceInText(LIST, q('eps'), 'E').body).toBe(LIST.replace('eps', 'E'));
+    expect(replaceInText(LIST, q('alpha beta'), '').body).toBe(LIST.replace('- alpha **beta**', '-'));
+  });
+
+  it('a replace that would turn the paragraph under a list into an item writes the end marker', () => {
+    expect(replaceInText('<!-- list -->\n\n- a\n\nx b', q('x'), '-').body).toBe('<!-- list -->\n\n- a\n\n<!-- end list -->\n\n- b');
+  });
+
+  it('a replace that makes the end marker needless writes the body again without it', () => {
+    expect(replaceInText('<!-- list -->\n\n- a\n\n<!-- end list -->\n\n- b', q('- '), '').body).toBe('<!-- list -->\n\n- a\n\nb');
+  });
+
+  it('a replace that makes a literal pair escapes it', () => {
+    expect(replaceInText('a ~x~~', q('a '), '~').body).toBe('\\~\\~x\\~\\~');
+  });
+
+  it('a lone marker line is a paragraph like any other', () => {
+    const body = '<!-- list -->\n\nx';
+    expect(findInText(body, q('list')).map((m) => [m.paragraph, m.from])).toEqual([[0, 5]]);
+    expect(replaceInText(body, q('x'), 'y').body).toBe('<!-- list -->\n\ny');
+    expect(replaceInText(body, q('<!-- list -->'), '').body).toBe('\n\nx');
   });
 });
 
@@ -292,6 +330,62 @@ describe('properties over generated bodies', () => {
         return units.slice(start, start + (m.to - m.from)).some((mk) => mk !== units[start]);
       });
       if (!spans) expect(out.body, label).toBe(body);
+    }
+  });
+});
+
+describe('properties over generated bodies with lists', () => {
+  const LIST_PIECES = ['Mara', 'sea', ' ', ' ', 'the', '- ', '1. ', '2. ', '~', '~~', '<u>', '</u>', '*', '**', '\\', '#', '<!-- list -->', '<!-- end list -->'];
+  const REPLACEMENTS = ['', ' ', '-', '- ', '1. ', '2. ', '~', '~~', '<u>', '</u>', '**', 'Mara', '<!-- list -->', '<!-- end list -->', '    - '];
+
+  function listBody(next: () => number) {
+    const pick = <T,>(list: readonly T[]) => list[Math.floor(next() * list.length)]!;
+    const text = (max: number) => Array.from({ length: Math.floor(next() * max) }, () => pick(LIST_PIECES)).join('');
+    const blocks: string[] = [];
+    for (let i = Math.floor(next() * 6); i >= 0; i--) {
+      if (next() < 0.4) {
+        let level = 0;
+        const items = Array.from({ length: 1 + Math.floor(next() * 4) }, (_, k) => {
+          level = k === 0 ? 0 : Math.max(0, Math.min(2, level + pick([-1, 0, 0, 1])));
+          return { level: level as ListLevel, ordered: next() < 0.5, md: text(5).trim() };
+        });
+        blocks.push(listMd(items));
+      } else blocks.push(pick(['', '', '- ', '1. ', '    - ']) + text(6).trim());
+    }
+    // Written as the editor's writer would, so the end marker is where it belongs.
+    return blocks.filter((b) => b !== '').join('\n\n');
+  }
+
+  /** Each paragraph and item: what it is, and its text (a paragraph of only spaces is no block; an item of only spaces is empty). */
+  const shape = (body: string) =>
+    mdToBlocks(body).flatMap((b) => {
+      if (b.kind !== 'paragraph' && b.kind !== 'item') return [];
+      const text = (b.node.content ?? []).map((n) => n.text ?? '').join('');
+      if (b.kind === 'paragraph') return /^[ \t]*$/.test(text) ? [] : [`p ${text}`];
+      return [`${b.item.level}${b.item.ordered ? 'o' : 'b'} ${/^[ \t]*$/.test(text) ? '' : text}`];
+    });
+
+  it('a replace changes only the text of the paragraphs and items it matches: none changes what it is', () => {
+    const next = random(1212);
+    for (let n = 0; n < 3000; n++) {
+      const body = listBody(next);
+      const plain = plainTextOfMarkdown(body);
+      const from = Math.floor(next() * plain.length);
+      const text = plain.slice(from, from + 1 + Math.floor(next() * 4)).replace(/\n/g, '').trim() || '-';
+      const query = q(text, { matchCase: true });
+      const replacement = REPLACEMENTS[Math.floor(next() * REPLACEMENTS.length)]!;
+      const out = replaceInText(body, query, replacement);
+      const label = JSON.stringify({ body, text, replacement, out: out.body });
+      expect(out.replaced, label).toBe(findInText(body, query).length);
+      const expected = shape(body).flatMap((line) => {
+        const [kind, ...rest] = line.split(' ');
+        const after = rest.join(' ').split(text).join(replacement);
+        if (kind === 'p') return /^[ \t]*$/.test(after) ? [] : [`p ${after}`];
+        return [`${kind} ${/^[ \t]*$/.test(after) ? '' : after}`];
+      });
+      expect(shape(out.body), label).toEqual(expected);
+      // Written again, the result keeps its bytes: it is in the stored form.
+      expect(replaceInText(out.body, q('Zebedee'), 'x').body, label).toBe(out.body);
     }
   });
 });

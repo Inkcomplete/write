@@ -52,6 +52,9 @@ const SAMPLE_ENTRY = [
 
 afterEach(() => cleanup());
 
+/** Two lists (one inside the other), the end marker, and a dash paragraph after it, with marks old and new. */
+const LIST = '<!-- list -->\n\n- alpha **beta**\n\n    1. gamma\n\n<!-- end list -->\n\n- delta ~~eps~~';
+
 describe('plain text of a document', () => {
   it('Markdown: the plain text equals the editor document’s, for a scene and a story bible entry', () => {
     for (const body of [SAMPLE_SCENE, parseBibleFile(SAMPLE_ENTRY).body, '', 'one', 'a\n\nb']) {
@@ -118,6 +121,22 @@ describe('plain text of a document', () => {
     const editor = (box as HTMLElement & { editor: { state: { doc: PMNode } } }).editor;
     expect(plainTextOfDoc(editor.state.doc).text).toBe(plainTextOfMarkdown(SAMPLE_SCENE));
   });
+
+  it('the plain text of a list is its items, one per line; marker lines give nothing', () =>
+    expect(plainTextOfMarkdown(LIST)).toBe('alpha beta\ngamma\n- delta eps'));
+
+  it('equals the editor’s plain text for a body with lists', async () => {
+    const { render, screen } = await import('@testing-library/react');
+    const { createElement } = await import('react');
+    const SceneEditor = (await import('../editor/SceneEditor')).default;
+    render(createElement(SceneEditor, { body: LIST, onChange: () => {} }));
+    const box = await screen.findByRole('textbox', { name: 'Scene text' });
+    const editor = (box as HTMLElement & { editor: { state: { doc: PMNode } } }).editor;
+    expect(editor.state.doc.firstChild?.type.name).toBe('bulletList');
+    expect(plainTextOfDoc(editor.state.doc).text).toBe(plainTextOfMarkdown(LIST));
+  });
+
+  it('a lone marker line is one line of text', () => expect(plainTextOfMarkdown('<!-- list -->\n\nx')).toBe('<!-- list -->\nx'));
 });
 
 describe('makeAnchor', () => {

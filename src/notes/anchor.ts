@@ -2,7 +2,7 @@
 // or writes a file, and nothing changes a document.
 //
 // The plain text is the text of a document's text blocks joined by "\n", without marks: for a prose
-// scene, note page or story bible entry the paragraphs `mdToDoc` builds; for a screenplay the `text`
+// scene, note page or story bible entry the paragraphs and list items `mdToBlocks` reads; for a screenplay the `text`
 // of each Fountain line, which is exactly what each `line` node of the script editor holds. Offsets
 // into the plain text are what an anchor stores (`start`) and what `findAnchor` returns.
 //
@@ -28,7 +28,7 @@
 // 4. else null: the note is unplaced. Nothing is ever removed because of it.
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import type { JSONContent } from '@tiptap/core';
-import { mdToDoc } from '../editor/markdown';
+import { mdToBlocks } from '../editor/markdown';
 import { parseFountain } from '../screenplay/fountain';
 import type { TextAnchor } from './types';
 
@@ -140,13 +140,13 @@ function textOfBlock(node: JSONContent): string {
 }
 
 /**
- * A Markdown scene, note page or entry body, via mdToDoc; equals plainTextOfDoc(editor doc).text.
- * A picture holds no text and gives nothing, not even a line (step 7, preflight F21).
+ * A Markdown scene, note page or entry body, via mdToBlocks: the text of every paragraph and every
+ * list item, joined by "\n"; equals plainTextOfDoc(editor doc).text. A picture holds no text and
+ * gives nothing, not even a line (step 7, preflight F21); nor do a list's marker lines.
  */
 export function plainTextOfMarkdown(body: string): string {
-  return (mdToDoc(body).content ?? [])
-    .filter((node) => node.type !== 'picture')
-    .map(textOfBlock)
+  return mdToBlocks(body)
+    .flatMap((b) => (b.kind === 'paragraph' || b.kind === 'item' ? [textOfBlock(b.node)] : []))
     .join('\n');
 }
 

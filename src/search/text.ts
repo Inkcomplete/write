@@ -1,18 +1,21 @@
 // Find and replace in one scene's, note page's or entry's text (step 8, T5; preflight F45, F46).
 // Pure: nothing here reads or writes a file.
 //
-// Everything goes through the editor's own reading of the Markdown (`mdToDoc`), never through a
+// Everything goes through the editor's own reading of the Markdown (`mdToBlocks`), never through a
 // substitution on the file:
-// - a match is in one paragraph's plain text, the text the writer sees and note anchors use
-//   (`plainTextOfMarkdown`): escapes are read, marks are not text, so a match can run across an
-//   italic boundary; never across paragraphs; never inside a picture (its description and caption
-//   are not searched);
-// - a replace changes the paragraph as a document (the replacement takes the marks of the match's
-//   first character, and is literal text) and writes that paragraph with the editor's own writer
-//   (`docToMd`). Every other paragraph, and every picture line, keeps its bytes, line breaks
-//   included: they are copied from the text as it was.
+// - a match is in one paragraph's or list item's plain text, the text the writer sees and note
+//   anchors use (`plainTextOfMarkdown`): escapes are read, marks are not text, so a match can run
+//   across an italic boundary; never across paragraphs or items; never inside a picture (its
+//   description and caption are not searched) or a list's marker line;
+// - a replace changes the paragraph or item as a document (the replacement takes the marks of the
+//   match's first character, and is literal text) and writes that block with the editor's own writer
+//   (`blockLine`). Every other block, and every picture line, keeps its bytes, line breaks included:
+//   they are copied from the text as it was. Only if that would change what the blocks read as (the
+//   paragraph under a list now reads as its next item, an end marker is no longer needed) is the
+//   whole body written again by the editor's writer (`blocksToMd`), which puts in or leaves out the
+//   end marker and escapes as the stored form needs.
 import type { JSONContent } from '@tiptap/core';
-import { docToMd, mdToDoc } from '../editor/markdown';
+import { blockLine, blocksToMd, mdToBlocks, type MdBlock } from '../editor/markdown';
 
 /** What is looked for: literal text on one line (F46). */
 export interface Query {
@@ -24,9 +27,10 @@ export interface Query {
 }
 
 /**
- * One match. `from` and `to` are offsets into the whole plain text (the text paragraphs joined by
- * "\n", pictures giving nothing): the offsets a note anchor stores, and what `PlainText.toPos` of
- * the open editor takes. `paragraph` is the index of its paragraph among the text paragraphs.
+ * One match. `from` and `to` are offsets into the whole plain text (the paragraphs and list items
+ * joined by "\n", pictures and marker lines giving nothing): the offsets a note anchor stores, and
+ * what `PlainText.toPos` of the open editor takes. `paragraph` is the index of its paragraph or item
+ * among the paragraphs and items.
  * `text` is the matched text as it stands; `before` and `after` are up to 40 characters of the
  * paragraph either side.
  */
@@ -78,18 +82,18 @@ function contextAfter(text: string, at: number): string {
 const textOf = (paragraph: JSONContent): string => (paragraph.content ?? []).map((n) => (n.type === 'text' ? (n.text ?? '') : '')).join('');
 
 /**
- * The body's blocks as `mdToDoc` reads them, each with where its lines are in the body: a block is
- * a run of lines that are not blank, as in `mdToDoc`, which makes one node of each.
+ * The body's blocks as `mdToBlocks` reads them, each with where its lines are in the body: a block
+ * is a run of lines that are not blank, as in `mdToBlocks`, which makes one block of each.
  */
 interface Block {
-  node: JSONContent;
+  block: MdBlock;
   /** Where the block's first line starts and its last line ends (its line break not included). */
   start: number;
   end: number;
 }
 
 function blocksOf(body: string): Block[] {
-  const nodes = (mdToDoc(body).content ?? []).filter((n) => n.type === 'paragraph' || n.type === 'picture');
+  const blocks = mdToBlocks(body);
   const ranges: { start: number; end: number }[] = [];
   let open: { start: number; end: number } | null = null;
   const LINE = /\r\n|\r|\n|$/g;
@@ -107,23 +111,23 @@ function blocksOf(body: string): Block[] {
     at = m.index + m[0].length;
   }
   if (open) ranges.push(open);
-  // A body with no text reads as one empty paragraph, with no lines behind it.
-  if (ranges.length === 0) return [];
-  if (ranges.length !== nodes.length) throw new Error('The text could not be read paragraph by paragraph');
-  return ranges.map((r, i) => ({ node: nodes[i]!, ...r }));
+  if (ranges.length !== blocks.length) throw new Error('The text could not be read paragraph by paragraph');
+  return ranges.map((r, i) => ({ block: blocks[i]!, ...r }));
 }
 
-/** The text paragraphs of a body, with their plain text and offset in the whole plain text. */
-function paragraphsOf(blocks: Block[]): { block: Block; text: string; offset: number }[] {
+type TextBlock = Extract<MdBlock, { kind: 'paragraph' | 'item' }>;
+const isText = (b: MdBlock): b is TextBlock => b.kind === 'paragraph' || b.kind === 'item';
+
+/** The paragraphs and items of a body, with their plain text and offset in the whole plain text. */
+function paragraphsOf(blocks: Block[]): { at: Block; block: TextBlock; text: string; offset: number }[] {
   let offset = 0;
-  return blocks
-    .filter((b) => b.node.type === 'paragraph')
-    .map((block) => {
-      const text = textOf(block.node);
-      const p = { block, text, offset };
-      offset += text.length + 1;
-      return p;
-    });
+  return blocks.flatMap((at) => {
+    if (!isText(at.block)) return [];
+    const text = textOf(at.block.node);
+    const p = { at, block: at.block, text, offset };
+    offset += text.length + 1;
+    return [p];
+  });
 }
 
 /** Every match of the query in the body, in reading order (F45, F46). */
@@ -187,8 +191,9 @@ export function replaceInText(body: string, query: Query, replacement: string, w
   const chosen = which === 'all' ? null : new Set(which);
   let index = 0;
   let replaced = 0;
-  const edits: { start: number; end: number; md: string }[] = [];
-  for (const { block, text } of paragraphsOf(blocksOf(body))) {
+  const blocks = blocksOf(body);
+  const changed = new Map<Block, TextBlock>();
+  for (const { at, block, text } of paragraphsOf(blocks)) {
     const ranges: { from: number; to: number }[] = [];
     for (const m of text.matchAll(re)) {
       if (!chosen || chosen.has(index)) ranges.push({ from: m.index, to: m.index + m[0].length });
@@ -198,14 +203,20 @@ export function replaceInText(body: string, query: Query, replacement: string, w
     replaced += ranges.length;
     const next = replaceInParagraph(block.node, ranges, replacement);
     if (shapeOf(next) === shapeOf(block.node)) continue;
-    edits.push({ start: block.start, end: block.end, md: docToMd({ type: 'doc', content: [next] }) });
+    changed.set(at, { ...block, node: next });
   }
-  if (edits.length === 0) return { body, replaced };
+  if (changed.size === 0) return { body, replaced };
   let out = '';
-  let at = 0;
-  for (const e of edits) {
-    out += body.slice(at, e.start) + e.md;
-    at = e.end;
+  let from = 0;
+  for (const [at, block] of changed) {
+    out += body.slice(from, at.start) + blockLine(block);
+    from = at.end;
   }
-  return { body: out + body.slice(at), replaced };
+  out += body.slice(from);
+  // A block written empty is no block: an emptied paragraph is gone (an emptied item is its bare marker).
+  const kinds = (list: readonly MdBlock[]) => list.map((b) => b.kind).join(' ');
+  const expected = blocks.flatMap((b) => (changed.has(b) && blockLine(changed.get(b)!) === '' ? [] : [b.block]));
+  if (kinds(mdToBlocks(out)) === kinds(expected)) return { body: out, replaced };
+  // The edit changes how the blocks around it read: the whole body, written as the stored form needs.
+  return { body: blocksToMd(blocks.map((b) => changed.get(b) ?? b.block)), replaced };
 }

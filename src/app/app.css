@@ -1782,6 +1782,10 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
 .version-switch input { width: auto; min-height: 0; margin: 0; accent-color: var(--accent); }
 .version-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-sunk); font-family: var(--serif); font-size: var(--text-xl); line-height: 1.6; user-select: text; }
 .version-body p { margin: 0 0 0.8em; color: var(--fg); }
+.version-items { margin: 0 0 0.8em; padding-left: 1.6em; color: var(--fg); }
+.version-items .version-items { margin: 0.4em 0 0; }
+.version-items li + li { margin-top: 0.4em; }
+.version-items li p, .version-body .version-items li p { margin: 0; }
 .version-body .version-script, .version-body .version-diff { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .version-body .version-script { font-family: var(--script); font-size: var(--text-md); }
 .version-picture { margin: 0 0 0.8em; padding: 10px; border: 1px dashed var(--field-border); border-radius: var(--radius-sm); font-family: var(--sans); font-size: var(--text-sm); }
