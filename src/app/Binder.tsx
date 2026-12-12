@@ -33,6 +33,7 @@ export default function Binder({
   bible = [],
   openBibleId = null,
   onBibleAdded = () => {},
+  onTrashEntry = () => {},
   labels = [],
   pages,
   focusRow = null,
@@ -49,6 +50,8 @@ export default function Binder({
   bible?: BibleMeta[];
   openBibleId?: string | null;
   onBibleAdded?(id: string, title: string): void;
+  /** Move to trash from a story bible entry's menu (ProjectView asks first, as the entry editor does). */
+  onTrashEntry?(id: string): void;
   /** A screenplay's length in pages, shown in place of the word total (F24); null until laid out. Absent for a novel. */
   pages?: number | null;
   /** A row to scroll to and focus once it is shown (`?row=`, a chapter or section note's Go to). */
@@ -388,7 +391,7 @@ export default function Binder({
       <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={onDragEnd}>
         <BinderList nodes={binder} parentId={null} ctx={ctx} />
       </DndContext>
-      <BibleSection projectId={projectId} entries={bible} openBibleId={openBibleId} onAdded={onBibleAdded} />
+      <BibleSection projectId={projectId} entries={bible} openBibleId={openBibleId} onAdded={onBibleAdded} onTrash={onTrashEntry} />
       {pictures}
       {bookFiles && <div className="binder-files">{bookFiles}</div>}
       {/* Wordict, directly above the book's total (step 10, preflight F1). */}

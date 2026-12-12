@@ -28,6 +28,8 @@
   --accent-soft: #e3f0ef;
   --warn-bg: #fff7e0;
   --warn-fg: #6b4700;
+  /* The quiet warning button's edge (Move to trash on an entry): at least 3:1 on the page (warnButton.test.ts). */
+  --warn-border: #a35a00;
   --danger: #a3261f;
   --danger-strong: #821e18;
   --danger-bg: #fdeceb;
@@ -122,6 +124,7 @@
     --danger-bg: #3b1d1b;
     --warn-bg: #3a2e12;
     --warn-fg: #f3d58a;
+    --warn-border: #d98a2b;
     --primary-fill: #5ec4bb;
     --primary-hover: #8fdad3;
     --on-primary: #0b1f1f;
@@ -182,6 +185,7 @@
   --danger-bg: #3b1d1b;
   --warn-bg: #3a2e12;
   --warn-fg: #f3d58a;
+  --warn-border: #d98a2b;
   --primary-fill: #5ec4bb;
   --primary-hover: #8fdad3;
   --on-primary: #0b1f1f;
@@ -253,6 +257,9 @@ button:disabled { cursor: default; opacity: 0.55; }
 button.btn-primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
 .btn-danger { background: var(--danger-fill); border-color: var(--danger-fill); color: var(--on-danger); }
 button.btn-danger:hover:not(:disabled) { background: var(--danger-hover); border-color: var(--danger-hover); }
+/* A quiet warning (an entry's Move to trash): orange-ish, not the red of a final delete. Contrast in warnButton.test.ts. */
+.btn-warn-quiet { background: var(--warn-bg); border-color: var(--warn-border); color: var(--warn-fg); }
+button.btn-warn-quiet:hover:not(:disabled) { background: var(--warn-bg); border-color: var(--warn-fg); box-shadow: inset 0 0 0 1px var(--warn-border); }
 
 input, select, textarea {
   min-height: var(--control);
@@ -780,7 +787,6 @@ button.topbar-status-action.warn:hover:not(:disabled) { background: var(--warn-b
 .bible-entry { display: flex; flex-direction: column; gap: 18px; max-width: max(720px, var(--page-column, 0px)); margin: 0 auto; min-width: 0; }
 .bible-fields { display: flex; flex-direction: column; gap: 14px; }
 .bible-fields .help { font-size: var(--text-sm); margin: 0; }
-.bible-actions { display: flex; justify-content: flex-end; }
 
 /* Inspector (scene card) */
 .inspector {
@@ -2229,3 +2235,50 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
 .plotris-note { margin: 0; font-size: var(--text-sm); }
 .plot-grid h2:focus { outline: none; }
 .plot-grid h2:focus-visible { outline: 2px solid var(--accent); }
+
+/* ---------- Pinned Sideworld entries (brief: sideworld-menu) ---------- */
+/* Floating over the Write view, not modal. z-index 3–5: under the binder's menus (6), the other menus and the dialogs (10+). */
+.binder .row-menu { position: relative; z-index: 6; }
+.pin-panel {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  width: 340px;
+  height: min(360px, 60vh);
+  min-width: 240px;
+  min-height: 160px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: hidden;
+  resize: both;
+  background: var(--surface);
+  color: var(--fg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
+}
+.pin-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-sunk);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.pin-head:active { cursor: grabbing; }
+.pin-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; font-size: var(--text-md); text-overflow: ellipsis; white-space: nowrap; }
+.pin-buttons { display: flex; flex: none; gap: 4px; }
+.pin-buttons button { min-height: 32px; padding: 0 8px; font-size: var(--text-sm); }
+.pin-move { cursor: move; }
+.pin-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 14px 14px; font-family: var(--serif); line-height: 1.5; }
+.pin-body:focus-visible { outline-offset: -3px; }
+.pin-kind { margin: 0 0 8px; font-family: var(--sans); font-size: var(--text-sm); color: var(--muted); }
+.pin-text p { margin: 0 0 0.6em; overflow-wrap: anywhere; }
+.pin-picture { margin: 0.6em 0; text-align: center; }
+.pin-picture img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.pin-picture.missing { padding: 10px; border: 1px dashed var(--field-border); border-radius: var(--radius-sm); }
+.pin-picture-description { margin: 0; font-style: italic; }
+.pin-picture figcaption { margin-top: 0.3em; font-size: 0.9em; color: var(--fg-soft); }

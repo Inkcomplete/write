@@ -33,6 +33,8 @@ import { usePlaceTimeFor, type Place } from '../goals/placeTime';
 import { usePrefs } from '../goals/prefs';
 import { escapeIsFree, isFocusChord, isNoteChord, useFocus } from '../focus/useFocus';
 import BibleEditor from './BibleEditor';
+import PinnedPanels from './PinnedPanels';
+import { PIN_LIMIT_MESSAGE, unpinEntry, usePinRefused } from './pins';
 import { LookButton, usePageColumn } from './LookSettings';
 import ConfirmDialog from './ConfirmDialog';
 import LabelDialogs, { labelUsage } from './LabelPicker';
@@ -178,7 +180,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   // A new entry opens with its title selected; the id waits here until the editor has done that.
   const [freshEntry, setFreshEntry] = useState<string | null>(null);
   const freshRef = useRef<string | null>(null);
-  const [confirmTrash, setConfirmTrash] = useState(false);
+  // The entry Move to trash asks about: from the entry editor's button or from its row's menu in the binder.
+  const [confirmTrash, setConfirmTrash] = useState<{ id: string; title: string; from: 'editor' | 'menu' } | null>(null);
   // The scene whose card is open in place on the corkboard (owner, step 7), through the one scene draft.
   const [cardOf, setCardOf] = useState<string | null>(null);
   // The card's scene, once asked to open; it is gone when the open scene is no longer it (moved to
@@ -190,6 +193,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   // Said to screen readers when an entry is added or moved to the trash.
   const [announcement, setAnnouncement] = useState('');
   const [trashFailed, setTrashFailed] = useState(false);
+  // A fourth pin refused: said, and shown as a banner, until the next pin or unpin.
+  const pinRefused = usePinRefused(projectId);
   const entryTitle = entry ? entry.meta.title || UNTITLED_ENTRY : '';
 
   // On small screens the binder and the inspector column fold away; at most one is open.
@@ -435,28 +440,37 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
     });
   }, [ready, sceneId, bibleId]);
 
-  const focusTrashButton = () =>
-    requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-trash-entry]')?.focus());
-  const trashEntry = async (id: string) => {
-    setConfirmTrash(false);
+  const focusTrashButton = (from: 'editor' | 'menu' = 'editor', id?: string) =>
+    requestAnimationFrame(() =>
+      document
+        .querySelector<HTMLElement>(from === 'menu' ? `#binder [data-entry-actions="${id}"]` : '[data-trash-entry]')
+        ?.focus(),
+    );
+  const askTrashEntry = (id: string, from: 'editor' | 'menu') => {
+    const meta = entry?.meta.id === id ? entry.meta : bible.find((e) => e.id === id);
+    if (meta) setConfirmTrash({ id, title: meta.title || UNTITLED_ENTRY, from });
+  };
+  const trashEntry = async ({ id, title, from }: { id: string; title: string; from: 'editor' | 'menu' }) => {
+    setConfirmTrash(null);
     setTrashFailed(false);
-    const title = entryTitle;
     await flushPendingSave(); // so the trashed copy holds the newest words
     // A save that failed is still pending: keep the entry, and its text, open.
     if (pendingBibleSaveFor(projectId, id)) {
-      focusTrashButton();
+      focusTrashButton(from, id);
       return;
     }
     if (!(await useProject.getState().trashBibleEntry(id))) {
       setTrashFailed(true);
-      focusTrashButton();
+      focusTrashButton(from, id);
       return;
     }
+    unpinEntry(projectId, id); // a pinned entry that is trashed is unpinned
     setAnnouncement(`Moved “${title}” to the trash.`);
-    navigate(bookHref(projectId));
-    // The entry's own buttons are gone: focus goes to where a new entry is added.
+    // Leaving the entry only if it was the one open; an entry trashed from its menu leaves the open text where it is.
+    if (bibleId === id) navigate(bookHref(projectId));
+    // The entry's own buttons (or its row) are gone: focus goes to where a new entry is added.
     requestAnimationFrame(() =>
-      (isSmallScreen() ? binderToggle.current : document.querySelector<HTMLElement>('#binder [data-add-bible]'))?.focus(),
+      (isSmallScreen() && panelNow.current !== 'binder' ? binderToggle.current : document.querySelector<HTMLElement>('#binder [data-add-bible]'))?.focus(),
     );
   };
 
@@ -701,6 +715,11 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           Could not move this entry to the trash.
         </p>
       )}
+      {pinRefused > 0 && (
+        <p role="alert" className="banner error" key={pinRefused}>
+          {PIN_LIMIT_MESSAGE}
+        </p>
+      )}
       <p role="status" className="sr-only">
         {announcement}
       </p>
@@ -771,6 +790,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
             setFreshEntry(id);
             setAnnouncement(`Added “${title}” to the story bible.`);
           }}
+          onTrashEntry={(id) => askTrashEntry(id, 'menu')}
         />
         <main className="editor-pane" ref={pane}>
           {screen === 'pictures' ? (
@@ -874,7 +894,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                   body={entry.body}
                   onMeta={(meta) => editEntry(entry.meta.id, { meta })}
                   onBody={(body) => editEntry(entry.meta.id, { body })}
-                  onTrash={() => setConfirmTrash(true)}
+                  onTrash={() => askTrashEntry(entry.meta.id, 'editor')}
                   selectTitle={freshEntry === entry.meta.id}
                   onTitleSelected={() => {
                     freshRef.current = null;
@@ -936,6 +956,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
         />
       </div>
       {focusOn && <FocusBar projectId={projectId} onLeave={leaveFocus} promise={promiseChip} />}
+      {/* Pinned Sideworld entries: over the Write view only, never in focus mode (brief: sideworld-menu). */}
+      {screen === 'book' && view === 'write' && !focusOn && <PinnedPanels projectId={projectId} focusText={focusText} />}
       {managingLabels && (
         <LabelDialogs
           target={null}
@@ -947,14 +969,14 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
           }}
         />
       )}
-      {confirmTrash && entry && (
+      {confirmTrash && (
         <ConfirmDialog
-          text={`Move “${entryTitle}” to the trash?`}
+          text={`Move “${confirmTrash.title}” to the trash?`}
           confirmLabel="Move to trash"
-          onConfirm={() => void trashEntry(entry.meta.id)}
+          onConfirm={() => void trashEntry(confirmTrash)}
           onCancel={() => {
-            setConfirmTrash(false);
-            focusTrashButton();
+            setConfirmTrash(null);
+            focusTrashButton(confirmTrash.from, confirmTrash.id);
           }}
         />
       )}

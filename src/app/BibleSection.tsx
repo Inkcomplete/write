@@ -7,13 +7,44 @@ import { useNoteCounts } from './noteCounts';
 import { bookHref, navigate, notesHref } from './router';
 import { useDismissOutside, useMenu } from './useMenu';
 import { useProject } from './useProject';
+import { renameEntry } from './autosave';
+import { isPinned, pinEntry, unpinEntry, usePins } from './pins';
+import { useWideEnough } from './PinnedPanels';
 import { BIBLE_TYPES } from '../project/types';
 import type { BibleMeta, BibleType } from '../project/types';
 
+/** The entry's title in place of its link, as the binder renames a chapter: Enter keeps it, Escape does not, leaving keeps it. */
+function RenameField({ initial, onDone }: { initial: string; onDone(title: string | null): void }) {
+  const done = useRef(false);
+  const finish = (title: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(title);
+  };
+  return (
+    <input
+      aria-label="Entry title"
+      defaultValue={initial}
+      autoFocus
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          finish(e.currentTarget.value);
+        } else if (e.key === 'Escape') {
+          e.stopPropagation();
+          finish(null);
+        }
+      }}
+      onBlur={(e) => finish(e.currentTarget.value)}
+    />
+  );
+}
+
 /**
  * One story bible entry in the binder: its link (with the number of open notes on it), and a `⋯`
- * button named `Actions for <title>` with `Add a note…` and, when it has notes, `See its notes`
- * (preflight F27: the binder's pattern, with the corkboard's arrow-key menu).
+ * button named `Actions for <title>` with `Add a note…`, `See its notes` when it has notes,
+ * `Rename…`, `Pin open` (`Unpin` while pinned; only on a screen wide enough for the panels) and
+ * `Move to trash` (preflight F27: the binder's pattern, with the corkboard's arrow-key menu).
  */
 function BibleRow({
   projectId,
@@ -21,20 +52,34 @@ function BibleRow({
   current,
   notes,
   menuOpen,
+  renaming,
+  pinned,
+  canPin,
   onToggleMenu,
   onCloseMenu,
   onDismissMenu,
   onAddNote,
+  onRename,
+  onRenamed,
+  onPin,
+  onTrash,
 }: {
   projectId: string;
   entry: BibleMeta;
   current: boolean;
   notes: number;
   menuOpen: boolean;
+  renaming: boolean;
+  pinned: boolean;
+  canPin: boolean;
   onToggleMenu(): void;
   onCloseMenu(): void;
   onDismissMenu(): void;
   onAddNote(): void;
+  onRename(): void;
+  onRenamed(title: string | null): void;
+  onPin(): void;
+  onTrash(): void;
 }) {
   const title = entry.title || UNTITLED_ENTRY;
   const menuId = `bible-menu-${entry.id}`;
@@ -43,16 +88,20 @@ function BibleRow({
     <li>
       <div className="binder-item" data-menu-root={`bible:${entry.id}`} {...rootProps}>
         <div className="binder-row">
-          <a href={bookHref(projectId, { bibleId: entry.id })} title={title} aria-current={current ? 'page' : undefined}>
-            {notes > 0 ? (
-              <>
-                <span className="row-title">{title}</span>
-                <PostItCount count={notes} before=", " />
-              </>
-            ) : (
-              title
-            )}
-          </a>
+          {renaming ? (
+            <RenameField initial={entry.title} onDone={onRenamed} />
+          ) : (
+            <a href={bookHref(projectId, { bibleId: entry.id })} title={title} aria-current={current ? 'page' : undefined}>
+              {notes > 0 ? (
+                <>
+                  <span className="row-title">{title}</span>
+                  <PostItCount count={notes} before=", " />
+                </>
+              ) : (
+                title
+              )}
+            </a>
+          )}
           <button
             type="button"
             className="row-actions"
@@ -81,6 +130,17 @@ function BibleRow({
                 See its notes
               </button>
             )}
+            <button type="button" onClick={onRename}>
+              Rename…
+            </button>
+            {canPin && (
+              <button type="button" onClick={onPin}>
+                {pinned ? 'Unpin' : 'Pin open'}
+              </button>
+            )}
+            <button type="button" onClick={onTrash}>
+              Move to trash
+            </button>
           </div>
         )}
       </div>
@@ -98,12 +158,15 @@ export default function BibleSection({
   entries,
   openBibleId,
   onAdded,
+  onTrash,
 }: {
   projectId: string;
   entries: BibleMeta[];
   openBibleId: string | null;
   /** An entry was just created from the menu (before it is opened). */
   onAdded(id: string, title: string): void;
+  /** Move to trash from an entry's menu: asks, as the entry editor's button does (ProjectView). */
+  onTrash(id: string): void;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -113,6 +176,9 @@ export default function BibleSection({
   const counts = useNoteCounts(projectId);
   const [menu, setMenu] = useState<string | null>(null);
   const [noteOn, setNoteOn] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const pins = usePins(projectId);
+  const canPin = useWideEnough();
   const closeMenu = useCallback(() => setMenu(null), []);
   useDismissOutside(menu === null ? null : `bible:${menu}`, closeMenu);
   const focusActions = (id: string) => root.current?.closest('.bible')?.querySelector<HTMLElement>(`[data-entry-actions="${id}"]`)?.focus();
@@ -213,6 +279,32 @@ export default function BibleSection({
                     focusActions(e.id);
                     setMenu(null);
                     setNoteOn(e.id);
+                  }}
+                  renaming={renaming === e.id}
+                  onRename={() => {
+                    setMenu(null);
+                    setRenaming(e.id);
+                  }}
+                  onRenamed={(typed) => {
+                    setRenaming(null);
+                    const title = typed?.trim();
+                    // Focus goes back to the row's ⋯ button once the row shows its link again.
+                    requestAnimationFrame(() => focusActions(e.id));
+                    if (title && title !== e.title) void renameEntry(projectId, e.id, title);
+                  }}
+                  pinned={isPinned(pins, e.id)}
+                  canPin={canPin}
+                  onPin={() => {
+                    focusActions(e.id);
+                    setMenu(null);
+                    if (isPinned(pins, e.id)) unpinEntry(projectId, e.id);
+                    else pinEntry(projectId, e.id);
+                  }}
+                  onTrash={() => {
+                    // The menu goes: the question gives focus back to the ⋯ button if it is cancelled.
+                    focusActions(e.id);
+                    setMenu(null);
+                    onTrash(e.id);
                   }}
                 />
               ))}

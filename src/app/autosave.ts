@@ -296,9 +296,51 @@ export function editOpenScene(projectId: string, sceneId: string, change: (meta:
 export function useBibleDraft(projectId: string) {
   const entry = useProject((s) => s.bibleEntry);
   const openBibleId = useProject((s) => s.openBibleId);
-  return useDraft(projectId, entry, openBibleId, pendingBibleSaveFor, (meta, body) =>
+  const draft = useDraft(projectId, entry, openBibleId, pendingBibleSaveFor, (meta, body) =>
     scheduleSave({ kind: 'bible', projectId, meta, body }),
   );
+  // A rename from the binder's menu goes through this draft while the entry is open, so its title
+  // field shows the new title and its next save cannot put the old one back (as for a scene's card).
+  useLayoutEffect(() => {
+    const editor = { projectId, editMeta: draft.editMeta, metaOf: draft.metaOf };
+    openEntryEditor = editor;
+    return () => {
+      if (openEntryEditor === editor) openEntryEditor = null;
+    };
+  });
+  return draft;
+}
+
+let openEntryEditor: {
+  projectId: string;
+  editMeta(id: string, change: (meta: BibleMeta) => Partial<BibleMeta> | null): void;
+  metaOf(id: string): BibleMeta | null;
+} | null = null;
+
+/**
+ * Gives story bible entry `id` a new title (the Sideworld row's Rename…), through the same save as
+ * typing in the entry's Title field: journalled, autosaved (History's rule), synced. Through the
+ * open entry's draft when it is the entry open in the editor, else from its unsaved or stored copy.
+ * The save is written at once. Resolves false when the entry could not be read.
+ */
+export async function renameEntry(projectId: string, id: string, title: string): Promise<boolean> {
+  const editor = openEntryEditor;
+  if (editor && editor.projectId === projectId && editor.metaOf(id)) {
+    editor.editMeta(id, (meta) => (meta.title === title ? null : { title }));
+  } else {
+    let entry = pendingBibleSaveFor(projectId, id);
+    if (!entry) {
+      try {
+        entry = await getStore().readBibleEntry(projectId, id);
+      } catch (e) {
+        console.error(e);
+        return false;
+      }
+    }
+    if (entry.meta.title !== title) scheduleSave({ kind: 'bible', projectId, meta: { ...entry.meta, title }, body: entry.body });
+  }
+  await flushPendingSave();
+  return true;
 }
 
 function useDraft<M extends SceneMeta | BibleMeta>(

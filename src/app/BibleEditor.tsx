@@ -112,6 +112,10 @@ export default function BibleEditor({
                 <LookButton />
                 {pictures.button}
                 {notes?.bar}
+                {/* Beside Add a note, after it (brief: sideworld-menu). */}
+                <button type="button" className="btn-warn-quiet" data-trash-entry onClick={onTrash}>
+                  Move to trash
+                </button>
               </div>
               <div className="notes-columns">
                 <SceneEditor
@@ -136,6 +140,9 @@ export default function BibleEditor({
           <div className="entry-notes-bar">
             <LookButton />
             {notes?.bar}
+            <button type="button" className="btn-warn-quiet" data-trash-entry onClick={onTrash}>
+              Move to trash
+            </button>
           </div>
           <div className="notes-columns">
             <SceneEditor body={body} onChange={onBody} label="Entry text" noteMarks={notes?.noteMarks} onEditor={notes?.onEditor} />
@@ -143,11 +150,6 @@ export default function BibleEditor({
           </div>
         </>
       )}
-      <div className="bible-actions">
-        <button type="button" data-trash-entry onClick={onTrash}>
-          Move to trash
-        </button>
-      </div>
     </article>
   );
 }
