@@ -31,6 +31,16 @@ function marksIn(node: JSONContent): string[] {
 }
 
 describe('lists in the stored text', () => {
+  it('an item whose text holds a line or paragraph separator (U+2028, U+2029) comes back as an item, bytes kept', () => {
+    for (const sep of ['\u2028', '\u2029']) {
+      const md = `${LIST_START}\n\n- a${sep}b\n\n- c`;
+      expect(mdToBlocks(md).map((b) => b.kind)).toEqual(['listStart', 'item', 'item']);
+      expect(mdToDoc(md)).toEqual(doc(ul(li(p(`a${sep}b`)), li(p('c')))));
+      expect(rt(md)).toBe(md);
+      expect(docToMd(doc(ul(li(p(`a${sep}b`)), li(p('c')))))).toBe(md);
+    }
+  });
+
   it('reads a marked list and writes the same bytes', () => {
     both(
       '<!-- list -->\n\n- a\n\n    - b **c**\n\n        1. d\n\n        2.\n\n-',

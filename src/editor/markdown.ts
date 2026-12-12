@@ -238,7 +238,8 @@ function pictureOf(lines: string[]): JSONContent | null {
 /** The lists open at each level while reading or writing one list: their kind and how many items so far. */
 type ListState = { ordered: boolean; count: number; list: number }[];
 
-const ITEM = /^((?: {4})*)(?:-|([1-9][0-9]*)\.)(?: (.*))?$/;
+// `[^\n]`, not `.`: an item's text may hold U+2028 or U+2029, which are no line end here (lineRuns).
+const ITEM = /^((?: {4})*)(?:-|([1-9][0-9]*)\.)(?: ([^\n]*))?$/;
 
 /** What `line` is as the next item of the list in `state` (empty: a list's first item), or null if it is not. */
 function nextItem(state: ListState, line: string): { level: ListLevel; ordered: boolean; number: number; text: string; fresh: boolean } | null {

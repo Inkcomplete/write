@@ -27,7 +27,7 @@ const pick = <T>(r: R, xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!;
 const chance = (r: R, p: number) => r() < p;
 
 // Weighted towards trouble: list prefixes, indents, markers of every kind, escapes.
-const TROUBLE = ['~~word~~', '<u>word</u>', '- ', '1. ', '2. ', '10. ', '    ', '~~', '~', '<u>', '</u>', '<', '<!-- list -->', '<!-- end list -->', '*', '_', '\\', '#', '!['];
+const TROUBLE = ['~~word~~', '<u>word</u>', '- ', '1. ', '2. ', '10. ', '    ', '~~', '~', '<u>', '</u>', '<', '<!-- list -->', '<!-- end list -->', '*', '_', '\\', '#', '![', '\u2028', '\u2029'];
 const PLAIN = [' ', ' ', '\t', 'a', 'b', 'x', 'word', 'é', '日', '-', '.', '1'];
 
 function piece(r: R, plainOnly: boolean): string {
