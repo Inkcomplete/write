@@ -2003,13 +2003,20 @@ export class ProjectStore {
    */
   async emptyTrash(projectId: string): Promise<{ removed: number }> {
     const { gone, orphans } = await this.removeFromTrash(projectId, null);
-    const world = await this.removeWorldFromTrash(projectId, null);
-    let pictures: string[] = [];
     let failed: { error: unknown } | null = null;
+    // The world and the pictures are each tried on their own: whatever went before a failure still
+    // leaves History below, and the first failure is reported after.
+    let world: { removed: number; cards: string[] } = { removed: 0, cards: [] };
+    try {
+      world = await this.removeWorldFromTrash(projectId, null);
+    } catch (error) {
+      failed = { error };
+    }
+    let pictures: string[] = [];
     try {
       pictures = await this.removePicturesFromTrash(projectId, null);
     } catch (error) {
-      failed = { error };
+      failed ??= { error };
     }
     await this.forgetTrashed(projectId, [...gone, ...pictures]);
     for (const itemId of orphans) await this.history.clearHistory(projectId, itemId);

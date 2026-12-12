@@ -522,6 +522,20 @@ describe('the world API', () => {
     expect((await placing(late)).place.v).toEqual({ x: 200, y: 120 });
   });
 
+  it('emptyTrash: when the world part fails, the texts already removed still leave History, and the failure is reported', async () => {
+    const { store, id, card } = await book();
+    const magic = await store.createBoard(id, 'Magic');
+    await store.trashCards(id, [await card(magic, 'A')]);
+    const s = await store.createScene(id, null, 'Cut', 'text', 'Gone for good.');
+    await store.trash(id, s.id);
+    const inner = store as unknown as { forgetTrashed: (p: string, paths: string[]) => Promise<void>; removeWorldFromTrash: () => Promise<unknown> };
+    const forget = vi.spyOn(inner, 'forgetTrashed');
+    vi.spyOn(inner, 'removeWorldFromTrash').mockRejectedValue(new Error('world failed'));
+    await expect(store.emptyTrash(id)).rejects.toThrow('world failed');
+    expect(forget.mock.calls.flatMap((c) => c[1]).some((p) => p.startsWith('trash/'))).toBe(true);
+    expect((await store.listFiles(id)).some((f) => f.path.startsWith('trash/'))).toBe(false);
+  });
+
   it('moveCardToBoard puts the card in free space on the other board; lines kept', async () => {
     const { store, id, world, card } = await book();
     const magic = await store.createBoard(id, 'Magic');
