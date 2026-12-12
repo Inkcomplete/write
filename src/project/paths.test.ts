@@ -163,8 +163,9 @@ describe('paths', () => {
     }
   });
 
-  it('SYNCED_FOLDERS is the book folders, notes, images, stats and shares; BOOK_FOLDERS is unchanged', () => {
-    expect(SYNCED_FOLDERS).toEqual(['manuscript', 'bible', 'trash', 'notes', 'images', 'stats', 'shares']);
+  it('SYNCED_FOLDERS is the book folders, notes, images, stats, shares and world; BOOK_FOLDERS is unchanged', () => {
+    expect(SYNCED_FOLDERS).toEqual(['manuscript', 'bible', 'trash', 'notes', 'images', 'stats', 'shares', 'world']);
+    expect(SYNCED_FOLDERS.at(-1)).toBe('world');
     expect(BOOK_FOLDERS).toEqual(['manuscript', 'bible', 'trash']);
   });
 

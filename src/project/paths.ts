@@ -56,11 +56,11 @@ export const STATS_FOLDER = 'stats';
 /** The folder of the share records (step 11): shares/<id>.md, one per shared copy, never deleted by the app. */
 export const SHARE_FOLDER = 'shares';
 
-/** The folder of the world (Rule the World): cards' text, cards' placings and boards. Not yet in SYNCED_FOLDERS. */
+/** The folder of the world (Rule the World): cards' text, cards' placings and boards. */
 export const WORLD_FOLDER = 'world';
 
-/** The folders a storage provider lists and syncs: the book folders, notes, pictures, the word records and the share records. */
-export const SYNCED_FOLDERS: readonly string[] = [...BOOK_FOLDERS, NOTE_FOLDER, PICTURE_FOLDER, STATS_FOLDER, SHARE_FOLDER];
+/** The folders a storage provider lists and syncs: the book folders, notes, pictures, the word records, the share records and the world. */
+export const SYNCED_FOLDERS: readonly string[] = [...BOOK_FOLDERS, NOTE_FOLDER, PICTURE_FOLDER, STATS_FOLDER, SHARE_FOLDER, WORLD_FOLDER];
 
 const PATH_RE = /^(manuscript|bible|trash)\/([^/]+)\.(md|fountain)$/;
 const NOTE_RE = /^notes\/([^/.~#][^/]*)\.md$/;
