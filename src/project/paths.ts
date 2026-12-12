@@ -15,6 +15,13 @@
 // record of one shared copy (its link, never the writer's text), never deleted by the app. It is
 // built and read only by sharePath, shareIdOf and isSharePath; parsePath, splitBookPath, isNotePath,
 // isPicturePath and isStatsPath say no to it, and nothing else under shares/ is the app's.
+// The world (Rule the World, plan D1) is three kinds of file under world/, each id 12 characters
+// a-z or 0-9: world/<id>.md is a card's title and text, world/<id>.place.json its placing, and
+// world/<id>.board.json a board. The path alone says which, so nothing has to be read to route a
+// file. They are built and read only by cardTextPath, cardPlacingPath, boardFilePath, cardIdOf,
+// placingIdOf, boardIdOf, isCardTextPath, isWorldRecordPath and inWorldFolder; parsePath,
+// splitBookPath, isNotePath, isPicturePath, isStatsPath and isSharePath say no to them, and nothing
+// else under world/ is the app's.
 import type { ProjectKind } from './types';
 import { STATS_PATH_RE } from '../goals/stats';
 
@@ -49,6 +56,9 @@ export const STATS_FOLDER = 'stats';
 /** The folder of the share records (step 11): shares/<id>.md, one per shared copy, never deleted by the app. */
 export const SHARE_FOLDER = 'shares';
 
+/** The folder of the world (Rule the World): cards' text, cards' placings and boards. Not yet in SYNCED_FOLDERS. */
+export const WORLD_FOLDER = 'world';
+
 /** The folders a storage provider lists and syncs: the book folders, notes, pictures, the word records and the share records. */
 export const SYNCED_FOLDERS: readonly string[] = [...BOOK_FOLDERS, NOTE_FOLDER, PICTURE_FOLDER, STATS_FOLDER, SHARE_FOLDER];
 
@@ -57,6 +67,10 @@ const NOTE_RE = /^notes\/([^/.~#][^/]*)\.md$/;
 const EXT_RE = /\.(md|fountain)$/;
 /** The one grammar of a share record's path (step 11, F12); the group is the share's id. */
 const SHARE_RE = /^shares\/([a-z0-9]{12})\.md$/;
+/** The grammars of the world's three kinds of file (plan D1); the group is the card's or board's id. */
+const CARD_TEXT_RE = /^world\/([a-z0-9]{12})\.md$/;
+const CARD_PLACING_RE = /^world\/([a-z0-9]{12})\.place\.json$/;
+const BOARD_FILE_RE = /^world\/([a-z0-9]{12})\.board\.json$/;
 /** The binding grammar (constraints.md, F7): `<id>` is exactly 12 characters a-z or 0-9; `<ext>` is jpg or png. */
 const PICTURE_RE = /^(images|trash)\/[a-z0-9]{12}\.(jpg|png)$/;
 /** A picture's path in images/ as a regular expression source, capturing its id and extension (for the picture line, src/project/pictures.ts). */
@@ -198,14 +212,61 @@ export function inShareFolder(path: string): boolean {
   return path.startsWith(`${SHARE_FOLDER}/`);
 }
 
+/** Where a card's title and text live. */
+export function cardTextPath(id: string): string {
+  return `${WORLD_FOLDER}/${id}.md`;
+}
+
+/** Where a card's placing lives: its board, place, width, state, trash and lines. */
+export function cardPlacingPath(id: string): string {
+  return `${WORLD_FOLDER}/${id}.place.json`;
+}
+
+/** Where a board lives: its name, order, trash and areas. */
+export function boardFilePath(id: string): string {
+  return `${WORLD_FOLDER}/${id}.board.json`;
+}
+
+/** The id of a card's text file (world/<id>.md, a 12-character a-z0-9 id, not in a sub-folder), or null. */
+export function cardIdOf(path: string): string | null {
+  return CARD_TEXT_RE.exec(path)?.[1] ?? null;
+}
+
+/** The id of the card whose placing file this is (world/<id>.place.json), or null. */
+export function placingIdOf(path: string): string | null {
+  return CARD_PLACING_RE.exec(path)?.[1] ?? null;
+}
+
+/** The id of a board file (world/<id>.board.json), or null. */
+export function boardIdOf(path: string): string | null {
+  return BOARD_FILE_RE.exec(path)?.[1] ?? null;
+}
+
+/** Whether the path is a card's text file. */
+export function isCardTextPath(path: string): boolean {
+  return cardIdOf(path) !== null;
+}
+
+/** Whether the path is a world record: a card's placing file or a board file. */
+export function isWorldRecordPath(path: string): boolean {
+  return placingIdOf(path) !== null || boardIdOf(path) !== null;
+}
+
+/** Whether the path is in the world folder, a world file or not: nothing there is ever a scene, an entry, a note or a trash file. */
+export function inWorldFolder(path: string): boolean {
+  return path.startsWith(`${WORLD_FOLDER}/`);
+}
+
 /**
  * What a storage provider takes a path for, given the folders it lists: `project.json` or a book
  * file name in one of `folders` (but never in images/ or stats/) is text; a picture path is a
  * picture only when `folders` holds images/ (an older build's list has none: it sees no picture,
  * not even in the trash); a word record is text only when `folders` holds stats/ (a build before
  * step 10 sees none); a share record is text only when `folders` holds shares/ (a build before
- * step 11 sees none), and nothing else under shares/ is anything; anything else is null, and the
- * provider neither lists nor touches it.
+ * step 11 sees none), and nothing else under shares/ is anything; a world file (a card's text,
+ * a placing or a board) is text only when `folders` holds world/ (a build before Rule the World
+ * sees none), and nothing else under world/ is anything; anything else is null, and the provider
+ * neither lists nor touches it.
  */
 export function syncedFileKind(path: string, folders: readonly string[] = SYNCED_FOLDERS): 'text' | 'picture' | null {
   if (path === 'project.json') return 'text';
@@ -213,6 +274,7 @@ export function syncedFileKind(path: string, folders: readonly string[] = SYNCED
   const segments = path.split('/');
   if (segments[0] === STATS_FOLDER) return isStatsPath(path) && folders.includes(STATS_FOLDER) ? 'text' : null;
   if (segments[0] === SHARE_FOLDER) return isSharePath(path) && folders.includes(SHARE_FOLDER) ? 'text' : null;
+  if (segments[0] === WORLD_FOLDER) return (isCardTextPath(path) || isWorldRecordPath(path)) && folders.includes(WORLD_FOLDER) ? 'text' : null;
   if (segments.length !== 2 || segments[0] === PICTURE_FOLDER || !folders.includes(segments[0]!)) return null;
   return isBookFileName(segments[1]!) ? 'text' : null;
 }

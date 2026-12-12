@@ -36,6 +36,16 @@ import {
   splitBookPath,
   trashPathFor,
   trashPaths,
+  WORLD_FOLDER,
+  cardTextPath,
+  cardPlacingPath,
+  boardFilePath,
+  cardIdOf,
+  placingIdOf,
+  boardIdOf,
+  isCardTextPath,
+  isWorldRecordPath,
+  inWorldFolder,
 } from './paths';
 
 describe('paths', () => {
@@ -299,6 +309,70 @@ describe('paths', () => {
     expect(syncedFileKind('images/k3v9q2m8x1ab.jpg', old)).toBe('picture');
   });
 
+  it('world paths: card text, placing and board files, each read back only by its own reader', () => {
+    const id = 'k3j4h5g6f7d8';
+    expect(WORLD_FOLDER).toBe('world');
+    expect(cardTextPath(id)).toBe('world/k3j4h5g6f7d8.md');
+    expect(cardPlacingPath(id)).toBe('world/k3j4h5g6f7d8.place.json');
+    expect(boardFilePath(id)).toBe('world/k3j4h5g6f7d8.board.json');
+    expect(cardPlacingPath(id).startsWith('world/')).toBe(true);
+    expect(boardFilePath(id).startsWith('world/')).toBe(true);
+    const readers = [cardIdOf, placingIdOf, boardIdOf];
+    const builders = [cardTextPath, cardPlacingPath, boardFilePath];
+    builders.forEach((build, i) => {
+      readers.forEach((read, j) => expect(read(build(id)), `${build(id)} by reader ${j}`).toBe(i === j ? id : null));
+    });
+    expect(isCardTextPath(cardTextPath(id))).toBe(true);
+    expect(isCardTextPath(cardPlacingPath(id))).toBe(false);
+    expect(isWorldRecordPath(cardPlacingPath(id))).toBe(true);
+    expect(isWorldRecordPath(boardFilePath(id))).toBe(true);
+    expect(isWorldRecordPath(cardTextPath(id))).toBe(false);
+    for (const path of [...builders.map((b) => b(id)), 'world/readme.md', 'world/x/y']) expect(inWorldFolder(path), path).toBe(true);
+    for (const path of ['manuscript/k3j4h5g6f7d8.md', 'worlds/k3j4h5g6f7d8.md', 'world', '']) expect(inWorldFolder(path), path).toBe(false);
+    const strays = [
+      'world/readme.md', 'world/K3J4H5G6F7D8.md', 'world/x/k3j4h5g6f7d8.md', 'world/k3j4h5g6f7d8.md~',
+      'world/K3J4H5G6F7D8.place.json', 'world/x/k3j4h5g6f7d8.place.json', 'world/k3j4h5g6f7d8.place.json~',
+      'world/K3J4H5G6F7D8.board.json', 'world/x/k3j4h5g6f7d8.board.json', 'world/k3j4h5g6f7d8.board.json~',
+      'world/k3j4h5g6f7d.md', 'world/k3j4h5g6f7d8.json', 'world/k3j4h5g6f7d8.fountain', 'world/notes.txt',
+      'bible/k3j4h5g6f7d8.md', 'manuscript/k3j4h5g6f7d8.place.json', '/world/k3j4h5g6f7d8.md', 'k3j4h5g6f7d8.md', '',
+    ];
+    for (const path of strays) {
+      for (const read of readers) expect(read(path), path).toBeNull();
+      expect(isCardTextPath(path), path).toBe(false);
+      expect(isWorldRecordPath(path), path).toBe(false);
+    }
+  });
+
+  it('world paths are never a scene, entry, trash file, note, picture, word record or share record', () => {
+    const id = 'k3j4h5g6f7d8';
+    for (const path of [cardTextPath(id), cardPlacingPath(id), boardFilePath(id)]) {
+      expect(parsePath(path), path).toBeNull();
+      expect(splitBookPath(path), path).toBeNull();
+      expect(isNotePath(path), path).toBe(false);
+      expect(isPicturePath(path), path).toBe(false);
+      expect(isStatsPath(path), path).toBe(false);
+      expect(isSharePath(path), path).toBe(false);
+      expect(isManuscriptPath(path) || isBiblePath(path) || isTrashPath(path), path).toBe(false);
+      expect(() => trashPathFor(path), path).toThrow();
+    }
+  });
+
+  it('world files are text to a provider that lists world/, and nothing to one that does not', () => {
+    const id = 'k3j4h5g6f7d8';
+    const withWorld = [...SYNCED_FOLDERS, WORLD_FOLDER];
+    const today = ['manuscript', 'bible', 'trash', 'notes', 'images', 'stats', 'shares'];
+    for (const path of [cardTextPath(id), cardPlacingPath(id), boardFilePath(id)]) {
+      expect(syncedFileKind(path, withWorld), path).toBe('text');
+      expect(syncedFileKind(path, today), path).toBeNull();
+    }
+    for (const path of ['world/notes.txt', 'world/readme.md', 'world/K3J4H5G6F7D8.md', 'world/x/k3j4h5g6f7d8.md', 'world/.DS_Store', 'world/k3j4h5g6f7d8.md~']) {
+      expect(syncedFileKind(path, withWorld), path).toBeNull();
+      expect(syncedFileKind(path, today), path).toBeNull();
+    }
+    // Everything else as before with world/ in the list.
+    for (const path of ['project.json', 'manuscript/a.md', 'notes/a.md', 'stats/k3j4h5g6f7d8.json', 'shares/k3j4h5g6f7d8.md']) expect(syncedFileKind(path, withWorld), path).toBe('text');
+  });
+
   it('folder tests', () => {
     expect(BOOK_FOLDERS).toEqual(['manuscript', 'bible', 'trash']);
     expect(isManuscriptPath('manuscript/x.fountain')).toBe(true);
@@ -352,6 +426,8 @@ describe('one module builds book paths', () => {
     ['an images/ literal', /['"`]images\//],
     ['a template or string ending .jpg or .png', /\.(jpg|png)['"`]/],
     ['a regex holding \\.jpg or \\.png', /\\\.\(?(jpg|png)/],
+    ['a world/ literal', /['"`]world\//],
+    ['a world record ending', /\.(place|board)\.json/],
   ];
 
   it('scans a sensible number of files', () => expect(files.length).toBeGreaterThan(50));
