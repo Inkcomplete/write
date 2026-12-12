@@ -965,12 +965,18 @@ button.topbar-status-action.warn:hover:not(:disabled) { background: var(--warn-b
 
   .panel-toggles {
     display: flex;
+    /* Four toggles do not fit a 320 px screen on one line: they wrap rather than scroll sideways. */
+    flex-wrap: wrap;
     gap: 8px;
     padding: 8px 16px;
     background: var(--surface);
     border-bottom: 1px solid var(--border);
   }
   .panel-toggles button { flex: 1; }
+  /* Two by two rather than three and one. */
+  @media (max-width: 360px) {
+    .panel-toggles button { flex-basis: calc(50% - 4px); }
+  }
   .panel-toggles button[aria-expanded='true'] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
 
   .book-body { display: flex; flex-direction: column; }
@@ -1559,6 +1565,39 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
 .scene-header, .entry-notes-bar { position: relative; }
 .look-menu { display: inline-flex; }
 .look-button { min-height: 32px; min-width: 40px; padding: 0 10px; font-family: var(--serif); font-size: var(--text-lg); font-weight: 600; }
+/* Text formatting (Task 4): six quiet toggles as one bordered group after Aa. The group's edge
+   uses --field-border (3:1 on the page, both themes); a pressed button takes the accent's soft
+   fill, its strong colour and a bar along its foot, so it does not rest on colour alone. */
+.format-tools {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.format-tools .format-button {
+  min-height: 32px;
+  min-width: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: calc(var(--radius) - 2px);
+  background: transparent;
+  color: var(--fg-soft);
+  font-family: var(--serif);
+  font-size: var(--text-lg);
+  font-weight: 500;
+}
+.format-tools .format-button:focus-visible { outline-offset: -2px; }
+.format-tools .format-button[aria-pressed='true'],
+.format-tools .format-button[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.format-tools .format-bold b { font-weight: 700; }
+.format-tools .format-button u { text-underline-offset: 2px; }
+.format-tools .format-button svg { display: block; }
 .look-popover {
   position: absolute;
   top: calc(100% + 6px);

@@ -12,6 +12,7 @@ import WordictView from './WordictView';
 import SharingView, { SharingLink } from './SharingView';
 import FocusBar from './FocusBar';
 import WritingTools from './WritingTools';
+import FormatTools from './FormatTools';
 import PromiseChip from './PromiseChip';
 import HistoryPanel, { type HistoryItem } from './HistoryPanel';
 import HistoryNotice from './HistoryNotice';
@@ -179,6 +180,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   const loadedId = manifest?.id ?? null;
   // A new entry opens with its title selected; the id waits here until the editor has done that.
   const [freshEntry, setFreshEntry] = useState<string | null>(null);
+  // The open prose editor (scene or sketchpad), for the formatting buttons above it.
+  const [proseEditor, setProseEditor] = useState<Editor | null>(null);
   const freshRef = useRef<string | null>(null);
   // The entry Move to trash asks about: from the entry editor's button or from its row's menu in the binder.
   const [confirmTrash, setConfirmTrash] = useState<{ id: string; title: string; from: 'editor' | 'menu' } | null>(null);
@@ -857,6 +860,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                         <span>{isNote ? formatWords(countWords(draft.body)) : countLabel(draft.body, draft.meta)}</span>
                         <span className="scene-tools">
                           <LookButton />
+                          <FormatTools editor={proseEditor} />
                           {pictures.button}
                           {notes.bar}
                           <WritingTools onFocus={enterFocus} promise={focusOn ? null : promiseChip} />
@@ -875,6 +879,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                           onEditor={(e) => {
                             notes.onEditor(e);
                             pictures.onEditor(e);
+                            setProseEditor(e);
                           }}
                         />
                         <FocusHidden hidden={focusOn}>{notes.margin}</FocusHidden>
