@@ -29,7 +29,7 @@ async function screenplay() {
   const a = await addScene(store, pid, chapter, 'Dock', `INT. DOCK - NIGHT\n\n${rows(60)}`);
   const b = await addScene(store, pid, chapter, 'Office', 'INT. OFFICE - DAY\n\nMara waits.');
   const note = await store.createScene(pid, null, 'Ideas', 'note');
-  await store.writeScene(pid, note, rows(300)); // a note page: never counted
+  await store.writeScene(pid, note, rows(300)); // a sketchpad: never counted
   return { pid, a, b, note: note.id };
 }
 
@@ -53,7 +53,7 @@ describe('screenplay page counts', () => {
   it('a note page shows its words and no page status', async () => {
     const { pid, note } = await screenplay();
     openApp(bookHref(pid, note));
-    await findEditor('Note page text');
+    await findEditor('Sketchpad text');
     expect(await within(header()).findByText('600 words')).toBeVisible();
     expect(header().textContent).not.toMatch(/Page \d/);
     expect(binderTotal().textContent).toBe('2 pages');

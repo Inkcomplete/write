@@ -360,7 +360,7 @@ describe('conflict screen', () => {
     openApp(`#/p/${pid}/conflicts`);
     const scene = await screen.findByRole('article', { name: 'Low water' });
     const list = within(scene).getByRole('list', { name: 'Details that differ' });
-    expect(list).toHaveTextContent('Page: “Scene” on this device, “Note page” on the other device.');
+    expect(list).toHaveTextContent('Page: “Scene” on this device, “Sketchpad” on the other device.');
   });
 
   describe('a scene against a note page', () => {

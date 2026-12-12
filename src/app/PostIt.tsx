@@ -80,7 +80,7 @@ function nameOf(note: Note, context: 'margin' | 'list', targetLine: string | und
   if (!t) return 'Loose note';
   if (context === 'list' && targetLine) return `Note on ${withoutOn(targetLine)}`;
   if ((t.kind === 'scene' || t.kind === 'entry') && t.anchor) return `Note on “${clipQuote(t.anchor.quote, 60)}”`;
-  if (t.kind === 'scene') return notePage ? 'Note on the whole note page' : 'Note on the whole scene';
+  if (t.kind === 'scene') return notePage ? 'Note on the whole sketchpad' : 'Note on the whole scene';
   if (t.kind === 'entry') return 'Note on the whole entry';
   return targetLine ? `Note on ${withoutOn(targetLine)}` : 'Note';
 }
@@ -643,5 +643,5 @@ export default function PostIt({
 
 function wholeLabel(note: Note, notePage: boolean): string {
   if (note.target?.kind === 'entry') return 'Make it a note on the whole entry';
-  return notePage ? 'Make it a note on the whole note page' : 'Make it a note on the whole scene';
+  return notePage ? 'Make it a note on the whole sketchpad' : 'Make it a note on the whole scene';
 }

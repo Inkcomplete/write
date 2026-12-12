@@ -411,3 +411,31 @@ main { min-width: 0; }
   .pager .next { margin-left: 0; }
 }
 `;
+
+/**
+ * Manual pages whose heading changed, old file name → new: the old address still leads to the page
+ * (search engines and bookmarks). Section 29 said “note pages” before they were called sketchpads
+ * (owner, sideworld-menu second task).
+ */
+export const MOVED_PAGES: Readonly<Record<string, string>> = {
+  'procrastinote-note-pages.html': 'procrastinote-sketchpads.html',
+};
+
+/** A page that sends the reader on to `to` (same folder) at once, with a link for when it does not. */
+export function renderMoved(to: string): string {
+  const href = escapeHtml(to);
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta http-equiv="refresh" content="0; url=${href}">
+<title>This page has moved</title>
+<link rel="canonical" href="https://inkcomplete.github.io/write/manual/${href}">
+</head>
+<body>
+<p>This page has moved: <a href="${href}">${href}</a>.</p>
+</body>
+</html>
+`;
+}

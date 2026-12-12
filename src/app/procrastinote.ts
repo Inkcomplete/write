@@ -240,7 +240,7 @@ export function groupNotes(notes: Note[], pages: NotePage[], book: BookShape, f:
     if (q && !on.length && !fold(`${title} ${excerpt}`).includes(q)) continue;
     pageItems.push({ type: 'page', id, title, excerpt, notes: on });
   }
-  push({ id: 'pages', heading: 'Note pages', level: 2, items: pageItems });
+  push({ id: 'pages', heading: 'Sketchpads', level: 2, items: pageItems });
 
   push({
     id: 'detached',

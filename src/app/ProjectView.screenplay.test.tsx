@@ -149,7 +149,7 @@ describe('book view: a screenplay scene', () => {
     const body = 'Ideas.\n\nMARA\nNot tonight.\n';
     const { pid, id } = await screenplay(body, { page: 'note' });
     openApp(bookHref(pid, id));
-    const { editor, box } = await findEditor('Note page text');
+    const { editor, box } = await findEditor('Sketchpad text');
     expect(lines(box)[0]).toEqual(['action', 'Ideas.']);
     typeAt(editor, 0, '!');
     await act(() => flushPendingSave());

@@ -21,10 +21,11 @@ import { BookPicturesFullError, type RemovedItem, type TrashItem, type TrashKind
 import type { ProviderId } from '../store/db';
 import { pictureExtOf } from '../project/paths';
 import type { Version } from '../history/historyDb';
+import { UNTITLED_NOTE } from '../project/binder';
 
 export const KIND_LABEL: Record<TrashKind, string> = {
   scene: 'Scene',
-  'note-page': 'Note page',
+  'note-page': 'Sketchpad',
   entry: 'Story bible entry',
   picture: 'Picture',
   copy: 'Extra copy',
@@ -41,7 +42,7 @@ const WENT_WRONG = 'Something went wrong. What is still listed here is still in 
 
 /** The name a row shows: a picture this device knows no description of is `Picture` (F19). */
 const nameOf = (item: { kind: TrashKind; title: string }) =>
-  item.title || (item.kind === 'picture' ? 'Picture' : item.kind === 'entry' ? 'Untitled entry' : item.kind === 'note-page' ? 'Untitled note' : 'Untitled scene');
+  item.title || (item.kind === 'picture' ? 'Picture' : item.kind === 'entry' ? 'Untitled entry' : item.kind === 'note-page' ? UNTITLED_NOTE : 'Untitled scene');
 
 /** Where a restored item went, for `Restored “<title>” to <place>.` */
 function placeOf(r: TrashRestore): string {

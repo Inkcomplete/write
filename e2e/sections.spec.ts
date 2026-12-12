@@ -41,19 +41,19 @@ test('a section holds scenes (numbered 1.1.2) and a note page stays out of the n
 
   // Turn Dawn into a note page: marked, not counted in the total, text kept.
   await binder(page).getByRole('button', { name: 'Actions for Dawn' }).click();
-  await binder(page).getByRole('button', { name: 'Turn into a note page' }).click();
-  await expect(binder(page).getByRole('link', { name: 'Note page Dawn' })).toBeVisible();
+  await binder(page).getByRole('button', { name: 'Turn into a sketchpad' }).click();
+  await expect(binder(page).getByRole('link', { name: 'Sketchpad Dawn' })).toBeVisible();
   await expect(binder(page).getByText('6 words', { exact: true })).toBeVisible();
-  await binder(page).getByRole('link', { name: 'Note page Dawn' }).click();
+  await binder(page).getByRole('link', { name: 'Sketchpad Dawn' }).click();
   await expect(page.getByText('Not part of the book.')).toBeVisible();
-  await expect(page.getByRole('textbox', { name: 'Note page text' })).toContainText('A b c.');
+  await expect(page.getByRole('textbox', { name: 'Sketchpad text' })).toContainText('A b c.');
 
   // A new note page at the top level opens in the same editor.
-  await binder(page).getByRole('button', { name: 'Add note page' }).click();
-  await expect(binder(page).getByRole('link', { name: 'Note page Untitled note' })).toBeVisible();
+  await binder(page).getByRole('button', { name: 'Add sketchpad' }).click();
+  await expect(binder(page).getByRole('link', { name: 'Sketchpad Untitled sketchpad' })).toBeVisible();
 
   await page.reload();
-  await expect(binder(page).getByRole('link', { name: 'Note page Dawn' })).toBeVisible();
+  await expect(binder(page).getByRole('link', { name: 'Sketchpad Dawn' })).toBeVisible();
   // After the reload the book's total still leaves the note page's three words out.
   await expect(binder(page).locator('.binder-total')).toHaveText('6 words');
   await expect(binder(page).getByRole('button', { name: /^Untitled section/ })).toBeVisible();
@@ -82,7 +82,7 @@ test('a section’s menu adds a scene inside that section, last, and opens it (o
   await page.keyboard.press('Enter');
   const menu = page.locator('.row-menu');
   const items = await menu.getByRole('button').allTextContents();
-  expect(items.indexOf('Add scene')).toBe(items.indexOf('Add note page') - 1);
+  expect(items.indexOf('Add scene')).toBe(items.indexOf('Add sketchpad') - 1);
   await menu.getByRole('button', { name: 'Add scene' }).press('Enter');
 
   // The new scene is open, in the section (the header names it), after the chapter's three scenes.

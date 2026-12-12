@@ -75,7 +75,7 @@ describe('a screenplay on the shared screens', () => {
     await findEditor();
     await userEvent.setup().click(await binder().findByRole('button', { name: 'Actions for Act one' }));
     const menu = within(document.querySelector<HTMLElement>('.row-menu')!);
-    expect(menu.getByRole('button', { name: 'Add note page' })).toBeVisible();
+    expect(menu.getByRole('button', { name: 'Add sketchpad' })).toBeVisible();
     expect(menu.queryByRole('button', { name: 'Add scene' })).toBeNull();
   });
 

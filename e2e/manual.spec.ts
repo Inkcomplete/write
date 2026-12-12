@@ -40,6 +40,11 @@ test('the app links to the manual, which is plain pages that load nothing from o
   await expect(page).toHaveURL(/\/write\/$/);
   await expect(page.getByRole('heading', { name: 'Inkcomplete' })).toBeVisible();
   expect(context.pages()).toHaveLength(tabs);
+  // A page that moved keeps its old address, answered by the site (not the app shell) with the service worker in control.
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await page.goto('./manual/procrastinote-note-pages.html');
+  await expect(page).toHaveURL(/\/write\/manual\/procrastinote-sketchpads\.html$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('29. Procrastinote: sketchpads');
   expect(foreign).toEqual([]);
 });
 

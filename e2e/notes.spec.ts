@@ -159,7 +159,7 @@ test('Procrastinote: a note brought back from the trash, a loose note added, bot
 
   await page.getByRole('link', { name: 'Procrastinote notes', exact: true }).click();
   await expect(page.getByRole('heading', { level: 2, name: 'Procrastinote notes' })).toBeVisible();
-  await expect(page.getByText('0 open · 0 resolved · 0 note pages')).toBeVisible();
+  await expect(page.getByText('0 open · 0 resolved · 0 sketchpads')).toBeVisible();
   await page.getByLabel('Show').selectOption('In the trash');
   await expect(page).toHaveURL(/notes\?show=trash$/);
   await page.getByRole('article', { name: /^Note on “The lamp was dark\.”/ }).click();
@@ -171,7 +171,7 @@ test('Procrastinote: a note brought back from the trash, a loose note added, bot
   await page.getByRole('textbox', { name: 'Loose note', exact: true }).fill('Ring the harbour master about the lamp.');
   await page.getByRole('button', { name: 'Add note', exact: true }).click();
   await expect(page.getByRole('article', { name: 'Loose note' })).toContainText('Ring the harbour master');
-  await expect(page.getByText('2 open · 0 resolved · 0 note pages')).toBeVisible();
+  await expect(page.getByText('2 open · 0 resolved · 0 sketchpads')).toBeVisible();
 
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Loose notes' })).toBeVisible();
