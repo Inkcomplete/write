@@ -701,6 +701,8 @@ export default function WorldBoard({
     const vp = viewport.current!;
     vp.scrollLeft = 0;
     vp.scrollTop = 0;
+    // Not under a pointer: a card pressed to be dragged must stay where the pointer has it.
+    if (pointers.current.size) return;
     const id = (e.target as HTMLElement).dataset.worldCard;
     const c = id ? now.current.placed.find((x) => x.id === id) : undefined;
     if (c) reveal(boxOf(c));
