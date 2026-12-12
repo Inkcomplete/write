@@ -60,13 +60,14 @@ export default function WorldCardPanel({
   }, [cardMissing, openCardId, cardId]);
 
   const ready = draft?.meta.id === cardId ? draft : null;
-  const selected = useRef(false);
+  // The card whose title was selected: the panel stays open from one new card to the next.
+  const selected = useRef<string | null>(null);
   useEffect(() => {
-    if (!ready || !selectTitle || selected.current) return;
-    selected.current = true;
+    if (!ready || !selectTitle || selected.current === cardId) return;
+    selected.current = cardId;
     titleInput.current?.focus();
     titleInput.current?.select();
-  }, [ready, selectTitle]);
+  }, [ready, selectTitle, cardId]);
 
   const card = world.cards.get(cardId) ?? null;
   const board = world.boards.find((b) => b.id === card?.boardId) ?? null;

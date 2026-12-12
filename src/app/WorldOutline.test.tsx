@@ -98,6 +98,20 @@ describe('the Outline', () => {
     expect({ x: made.x, y: made.y, boardId: made.boardId }).toEqual({ ...spot, boardId: magic });
   });
 
+  it('a second Add a card with the panel still open selects the new card’s title', async () => {
+    const outline = await openOutline();
+    await userEvent.click(await within(outline).findByRole('button', { name: 'Add a card' }));
+    const panel = await screen.findByRole('region', { name: 'Card' });
+    await waitFor(() => expect(within(panel).getByRole('textbox', { name: 'Title' })).toHaveFocus());
+    await userEvent.keyboard('Devourers');
+    await waitFor(async () => expect([...(await world()).cards.values()].map((c) => c.title)).toContain('Devourers'));
+    await userEvent.click(within(outline).getByRole('button', { name: 'Add a card' }));
+    await waitFor(() => expect(within(panel).getByRole('textbox', { name: 'Title' })).toHaveValue('Untitled card'));
+    const title = within(panel).getByRole('textbox', { name: 'Title' }) as HTMLInputElement;
+    await waitFor(() => expect(title).toHaveFocus());
+    expect([title.selectionStart, title.selectionEnd]).toEqual([0, 'Untitled card'.length]);
+  });
+
   it('ticking two rows and Move to trash trashes both, with Undo', async () => {
     const a = await card('Devourers', 80, 80);
     const b = await card('Salt', 400, 80);

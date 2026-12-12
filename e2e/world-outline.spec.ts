@@ -4,7 +4,7 @@
 // is unchanged. In a novel and in a screenplay. And the panel reads well in the dark theme.
 import { expect, test, type Page } from '@playwright/test';
 import { newBook, storedFiles, waitStored } from './helpers/writing';
-import { lowContrastIn, openWorld, seedWorld } from './helpers/world';
+import { addBoard, lowContrastIn, openWorld, seedWorld, showOutline } from './helpers/world';
 
 /** Focuses a control and presses a key on it, as the keyboard would reach it. */
 async function press(page: Page, target: ReturnType<Page['getByRole']>, key = 'Enter') {
@@ -134,4 +134,23 @@ test('the card panel reads well in the dark theme, and a seeded world opens', as
     await page.setViewportSize({ width, height: 900 });
     expect(await lowContrastIn(page, '.world')).toEqual([]);
   }
+});
+
+test('a second Add a card with the panel still open selects the new card’s title', async ({ page }) => {
+  await newBook(page, 'Two Cards');
+  await openWorld(page);
+  await addBoard(page, 'Magic');
+  await showOutline(page);
+  const outline = page.getByRole('region', { name: 'Outline' });
+  const title = page.getByRole('region', { name: 'Card' }).getByRole('textbox', { name: 'Title' });
+  await outline.getByRole('button', { name: 'Add a card' }).click();
+  await expect(title).toBeFocused();
+  await page.keyboard.type('Devourers');
+  await waitStored(page, 'title: Devourers', 'world/');
+  await outline.getByRole('button', { name: 'Add a card' }).click();
+  await expect(title).toHaveValue('Untitled card');
+  await expect(title).toBeFocused();
+  await page.keyboard.type('Salt');
+  await expect(title).toHaveValue('Salt');
+  await waitStored(page, 'title: Salt', 'world/');
 });
