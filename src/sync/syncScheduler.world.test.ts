@@ -157,6 +157,20 @@ describe('the open card in a sync pass', () => {
     expect(world.cards.get(cardId)).toMatchObject({ bin: 'trash', body: 'They eat salt. Typed as it went.' });
   });
 
+  it('its board merged into another on another device: the panel stays open on the card; its board trashed: the panel closes', async () => {
+    await openCard();
+    const into = await store.createBoard(pid, 'Everything');
+    await pass();
+    await elsewhere((o) => o.mergeBoards(pid, board, into));
+    await pass();
+    expect(useWorld.getState().world.cards.get(cardId)?.boardId).toBe(into);
+    expect(useWorld.getState().openCardId).toBe(cardId);
+    await elsewhere((o) => o.trashBoard(pid, into));
+    await pass();
+    await vi.waitFor(() => expect(useWorld.getState().openCardId).toBeNull());
+    expect((await store.readCard(pid, cardId)).body).toBe('They eat salt.');
+  });
+
   it('a pass that changes only placing files reloads the world and never the open card’s editor', async () => {
     await openCard();
     const shown = useWorld.getState().card;
