@@ -152,6 +152,23 @@ describe('conflicts', () => {
 });
 
 describe('a card’s conflict settled', () => {
+  it('refuses, changing nothing, when the side left out could not be kept in History', async () => {
+    for (const choice of ['local', 'remote', 'both'] as const) {
+      const { store, id, row, pushed } = await fresh();
+      await store.writeRawFile(id, CT, cardText('Salt on the window.'));
+      await pushed(CT);
+      await store.writeRawFile(id, CT, cardText('Salt on the window. Mine.'));
+      await store.recordConflict(id, CT, cardText('Salt on the window. Theirs.'), 'r2');
+      const before = await row(CT);
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(store.history, 'keep').mockResolvedValue(null);
+      await expect(store.resolveConflict(id, CT, choice, { localText: before!.text, remoteRev: 'r2' }), choice).rejects.toThrow();
+      expect(await row(CT)).toEqual(before);
+      expect((await store.listConflicts(id)).map((c) => c.path)).toEqual([CT]);
+      vi.restoreAllMocks();
+    }
+  });
+
   it('“Keep this device” keeps the other device’s text in the card’s History (no trash copy is made of a card)', async () => {
     const { store, id, row, pushed } = await fresh();
     await store.writeRawFile(id, CT, cardText('Salt on the window.'));

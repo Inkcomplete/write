@@ -435,6 +435,8 @@ interface WorldState {
   texts: Map<string, string>;
 }
 
+/** Why a card's conflict was not settled: the side left out could not be kept in History (its only copy). Nothing was changed. */
+const CARD_SIDE_NOT_KEPT = 'The text left out could not be kept in History, so nothing was changed';
 /** A new board with no name is named so; a card whose board is gone goes to a new board so named when there is no other. */
 const UNTITLED_BOARD = 'Untitled board';
 const RESTORED_BOARD = 'Restored cards';
@@ -3812,15 +3814,18 @@ export class ProjectStore {
       // as before). The choice below goes ahead only while the text is still the one kept.
       const [conflict, seen] = await Promise.all([db.conflicts.get([projectId, path]), db.files.get([projectId, path])]);
       if (conflict && seen && seen.text === expected.localText && conflict.remoteRev === expected.remoteRev && bodyOf(seen.text) !== bodyOf(conflict.remoteText)) {
-        await this.keepText(projectId, seen, 'conflict');
+        const kept = await this.keepText(projectId, seen, 'conflict');
+        // A card's text has no trash copy: this version is the only place this device's text survives.
+        if (!kept && isCardTextPath(path) && !isBlankBody(seen.text)) throw new Error(CARD_SIDE_NOT_KEPT);
       }
     }
     if (choice !== 'remote' && isCardTextPath(path)) {
       // A card's text (Rule the World) has no trash copy: the other device's text a choice leaves
-      // out is kept in the card's History instead, before the choice goes ahead.
+      // out is kept in the card's History instead, before the choice goes ahead, or nothing is done.
       const [conflict, seen] = await Promise.all([db.conflicts.get([projectId, path]), db.files.get([projectId, path])]);
       if (conflict && (seen?.text ?? '') === expected.localText && conflict.remoteRev === expected.remoteRev && conflict.remoteText !== seen?.text) {
-        await this.keepText(projectId, { path, text: conflict.remoteText }, 'conflict');
+        const kept = await this.keepText(projectId, { path, text: conflict.remoteText }, 'conflict');
+        if (!kept && !isBlankBody(conflict.remoteText)) throw new Error(CARD_SIDE_NOT_KEPT);
       }
     }
     return this.tx('rw', [db.projects, db.files, db.sceneIndex, db.conflicts, db.tombstones], async () => {
