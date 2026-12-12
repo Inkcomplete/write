@@ -18,20 +18,28 @@ import { NoteMarks, type NoteMarksOptions } from './noteMarksPlugin';
 import { FocusedUndo } from './focusedUndo';
 import { Picture, type PictureOptions } from './pictureNode';
 import { FocusExtension } from './focusExtension';
-import { ListNodes } from './lists';
+import { ListKeys, ListNodes } from './lists';
 import { getContinueActions, useSceneAssist } from '../assistant/assistantStore';
 import { useSettings } from '../settings/settings';
 import { completeLook, manuscriptAttributes } from '../app/look';
 
 /**
  * The scene schema has no hard break (the Markdown writer keeps only paragraph
- * text), so Shift+Enter starts a new paragraph like Enter. A pasted <br> needs
+ * text), so Shift+Enter does what Enter does: in a list the next item (or, on an
+ * empty item, out of the list), elsewhere a new paragraph. A pasted <br> needs
  * nothing extra: ProseMirror's parser turns it into whitespace.
  */
 const LineBreaks = Extension.create({
   name: 'lineBreaks',
   addKeyboardShortcuts() {
-    return { 'Shift-Enter': () => this.editor.commands.splitBlock() };
+    return {
+      'Shift-Enter': () =>
+        this.editor.commands.first(({ commands }) => [
+          () => commands.splitListItem('listItem'),
+          () => commands.liftEmptyBlock(),
+          () => commands.splitBlock(),
+        ]),
+    };
   },
 });
 
@@ -58,6 +66,8 @@ function buildExtensions(assistant: EditorAssistant | undefined, noteMarks: Note
     ...ListNodes,
     Strike,
     Underline,
+    // Tab, Shift+Tab and Ctrl/Cmd+Shift+X in lists; added after them, so its Tab is asked first.
+    ListKeys,
     History,
     FocusedUndo,
     Placeholder.configure({ placeholder: 'Start writing…' }),

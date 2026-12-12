@@ -1,0 +1,361 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, render, screen } from '@testing-library/react';
+import type { Editor } from '@tiptap/core';
+import type { Node as PmNode } from '@tiptap/pm/model';
+import { TextSelection } from '@tiptap/pm/state';
+import SceneEditor from './SceneEditor';
+import { docToMd, mdToDoc } from './markdown';
+import { MAX_LEVEL } from './lists';
+import { plainTextOfMarkdown } from '../notes/anchor';
+
+afterEach(cleanup);
+
+const editorOf = (el: HTMLElement): Editor => (el as HTMLElement & { editor: Editor }).editor;
+
+async function setup(body: string) {
+  const onChange = vi.fn();
+  render(<SceneEditor body={body} onChange={onChange} />);
+  const boxes = await screen.findAllByRole('textbox');
+  const box = boxes[boxes.length - 1]!;
+  return { onChange, box, editor: editorOf(box) };
+}
+
+/** The position just after the text `text` (its first occurrence) in the document. */
+function after(editor: Editor, text: string): number {
+  let at = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (at < 0 && node.isText && node.text!.includes(text)) at = pos + node.text!.indexOf(text) + text.length;
+  });
+  if (at < 0) throw new Error(`no "${text}"`);
+  return at;
+}
+
+function caret(editor: Editor, pos: number, to = pos) {
+  act(() => {
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, pos, to)));
+  });
+}
+
+function key(editor: Editor, k: string, init: KeyboardEventInit = {}): KeyboardEvent {
+  const event = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init });
+  act(() => {
+    editor.view.dom.dispatchEvent(event);
+  });
+  return event;
+}
+
+const type = (editor: Editor, text: string) =>
+  act(() => {
+    editor.commands.insertContent(text);
+  });
+
+const lastBody = (onChange: ReturnType<typeof vi.fn>) => onChange.mock.lastCall?.[0] as string | undefined;
+
+function paste(editor: Editor, html: string) {
+  act(() => {
+    editor.view.pasteHTML(html, new Event('paste') as ClipboardEvent); // jsdom has no ClipboardEvent
+  });
+}
+
+describe('list keys', () => {
+  it('Ctrl+Shift+8 and Ctrl+Shift+7 make and unmake a list', async () => {
+    const { editor, onChange } = await setup('one');
+    caret(editor, 2);
+    expect(key(editor, '8', { ctrlKey: true, shiftKey: true, keyCode: 56 }).defaultPrevented).toBe(true);
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n- one');
+    key(editor, '8', { ctrlKey: true, shiftKey: true, keyCode: 56 });
+    expect(lastBody(onChange)).toBe('one');
+    key(editor, '7', { ctrlKey: true, shiftKey: true, keyCode: 55 });
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n1. one');
+  });
+
+  it('Enter makes the next item; Enter on an empty item leaves the list; Shift+Enter does what Enter does', async () => {
+    for (const shiftKey of [false, true]) {
+      cleanup();
+      const { editor, onChange } = await setup('<!-- list -->\n\n- a');
+      caret(editor, after(editor, 'a'));
+      expect(key(editor, 'Enter', { shiftKey }).defaultPrevented).toBe(true);
+      type(editor, 'b');
+      expect(lastBody(onChange)).toBe('<!-- list -->\n\n- a\n\n- b');
+      key(editor, 'Enter', { shiftKey });
+      key(editor, 'Enter', { shiftKey });
+      type(editor, 'c');
+      expect(lastBody(onChange)).toBe('<!-- list -->\n\n- a\n\n- b\n\nc');
+    }
+  });
+
+  it('Tab and Shift+Tab move an item in and out, to three levels and no further', async () => {
+    const { editor, onChange } = await setup('<!-- list -->\n\n- a\n\n- b');
+    caret(editor, after(editor, 'b'));
+    expect(key(editor, 'Tab').defaultPrevented).toBe(true);
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n- a\n\n    - b');
+    expect(key(editor, 'Tab', { shiftKey: true }).defaultPrevented).toBe(true);
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n- a\n\n- b');
+
+    // At the third level, Tab is handled and changes nothing.
+    cleanup();
+    const deep = await setup('<!-- list -->\n\n- a\n\n    - b\n\n        - c\n\n        - d');
+    caret(deep.editor, after(deep.editor, 'd'));
+    const before = deep.editor.getJSON();
+    expect(key(deep.editor, 'Tab').defaultPrevented).toBe(true);
+    expect(deep.editor.getJSON()).toEqual(before);
+    expect(deep.onChange).not.toHaveBeenCalled();
+
+    // Nor does it push an item's own sub-items past the third level.
+    cleanup();
+    const sub = await setup('<!-- list -->\n\n- a\n\n    - b\n\n    - c\n\n        - d');
+    caret(sub.editor, after(sub.editor, 'c'));
+    expect(key(sub.editor, 'Tab').defaultPrevented).toBe(true);
+    expect(sub.onChange).not.toHaveBeenCalled();
+
+    // On a list's first item there is nowhere to go: handled, nothing changes.
+    caret(sub.editor, after(sub.editor, 'a'));
+    expect(key(sub.editor, 'Tab').defaultPrevented).toBe(true);
+    expect(sub.onChange).not.toHaveBeenCalled();
+  });
+
+  it('Tab outside a list is not handled', async () => {
+    const { editor, onChange } = await setup('one\n\n<!-- list -->\n\n- a');
+    caret(editor, after(editor, 'one'));
+    expect(key(editor, 'Tab').defaultPrevented).toBe(false);
+    expect(key(editor, 'Tab', { shiftKey: true }).defaultPrevented).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('Ctrl+Shift+X, Ctrl+Shift+S and Ctrl+U toggle strike and underline', async () => {
+    const { editor, onChange } = await setup('one');
+    caret(editor, 1, 4);
+    expect(key(editor, 'X', { ctrlKey: true, shiftKey: true, keyCode: 88 }).defaultPrevented).toBe(true);
+    expect(lastBody(onChange)).toBe('~~one~~');
+    key(editor, 'X', { ctrlKey: true, shiftKey: true, keyCode: 88 });
+    expect(lastBody(onChange)).toBe('one');
+    key(editor, 'S', { ctrlKey: true, shiftKey: true, keyCode: 83 });
+    expect(lastBody(onChange)).toBe('~~one~~');
+    key(editor, 'S', { ctrlKey: true, shiftKey: true, keyCode: 83 });
+    key(editor, 'u', { ctrlKey: true, keyCode: 85 });
+    expect(lastBody(onChange)).toBe('<u>one</u>');
+  });
+
+  it('Backspace at the start of an item takes it out of the list; in the paragraph after a list it joins the last item', async () => {
+    const { editor, onChange } = await setup('<!-- list -->\n\n- a\n\n- b\n\nc');
+    caret(editor, after(editor, 'b') - 1);
+    expect(key(editor, 'Backspace').defaultPrevented).toBe(true);
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n- a\n\nb\n\nc');
+    caret(editor, after(editor, 'c') - 1);
+    key(editor, 'Backspace');
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n- a\n\nbc');
+  });
+});
+
+/** Every list node of the document: its kind, its level (how many items hold it) and how many items it has. */
+function lists(doc: PmNode): { type: string; level: number; items: number }[] {
+  const out: { type: string; level: number; items: number }[] = [];
+  doc.descendants((node, pos) => {
+    if (node.type.name === 'bulletList' || node.type.name === 'orderedList') {
+      out.push({ type: node.type.name, level: levelAt(doc, pos), items: node.childCount });
+    }
+  });
+  return out;
+}
+
+describe('pasted lists and the shape the editor keeps', () => {
+  it('a pasted list that breaks the rules loses no word', async () => {
+    const { editor, onChange } = await setup('');
+    paste(
+      editor,
+      '<ul><li><p>a</p><p>b</p><ul><li>c<ul><li>d<ul><li>e</li></ul></li></ul></li></ul></li></ul><ol start="5"><li>f</li></ol>',
+    );
+    const stored = lastBody(onChange)!;
+    expect(plainTextOfMarkdown(stored).split('\n').filter(Boolean)).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+    for (const line of stored.split('\n')) expect(/^ */.exec(line)![0].length).toBeLessThanOrEqual(8);
+    expect(stored.split('\n')).toContain('1. f');
+    // What is on screen is what was stored: the deep item is already at the third level, the number at 1.
+    expect(lists(editor.state.doc).every((l) => l.level <= 2)).toBe(true);
+    expect(editor.view.dom.querySelector('ol')!.getAttribute('start')).toBeNull();
+    expect(editor.state.doc.toJSON()).toEqual(editor.schema.nodeFromJSON(mdToDoc(stored)).toJSON());
+    // A second editor with the stored body shows the same text and stores the same body.
+    const first = editor.getJSON();
+    cleanup();
+    const again = await setup(stored);
+    expect(again.editor.getJSON()).toEqual(first);
+    act(() => {
+      again.editor.chain().focus('end').insertContent('!').run();
+    });
+    expect(lastBody(again.onChange)).toBe(stored.replace(/f$/, 'f!'));
+  });
+
+  it('a change of kind below the third level shows as it will be stored', async () => {
+    const { editor, onChange } = await setup('');
+    paste(editor, '<ul><li>a<ul><li>b<ol><li>c<ul><li>d</li></ul></li><li>c2</li></ol></li></ul></li></ul>');
+    const stored = lastBody(onChange)!;
+    expect(stored).toBe('<!-- list -->\n\n- a\n\n    - b\n\n        1. c\n\n        - d\n\n        1. c2');
+    // The caret stays at the end of what was pasted, in the item the clamping rebuilt.
+    expect(editor.state.selection.$from.parent.textContent).toBe('c2');
+    expect(editor.state.selection.$from.parentOffset).toBe(2);
+    expect(editor.state.doc.toJSON()).toEqual(editor.schema.nodeFromJSON(mdToDoc(stored)).toJSON());
+  });
+
+  it('a pasted run of same-kind items below the third level continues the numbering', async () => {
+    const { editor, onChange } = await setup('');
+    paste(editor, '<ol><li>a<ol><li>b<ol><li>c<ol><li>d</li></ol></li><li>e</li></ol></li></ol></li></ol>');
+    const stored = lastBody(onChange)!;
+    expect(stored).toBe('<!-- list -->\n\n1. a\n\n    1. b\n\n        1. c\n\n        2. d\n\n        3. e');
+    expect(editor.state.doc.toJSON()).toEqual(editor.schema.nodeFromJSON(mdToDoc(stored)).toJSON());
+  });
+
+  it('pasted plain-text numbered lines stay paragraphs', async () => {
+    const { editor, onChange } = await setup('');
+    // A paste event as the browser sends it: plain text only on the clipboard.
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    const data: Record<string, string> = { 'text/plain': '1. a\n2. b' };
+    Object.defineProperty(event, 'clipboardData', { value: { types: Object.keys(data), getData: (t: string) => data[t] ?? '' } });
+    act(() => {
+      editor.view.dom.dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(true);
+    expect(editor.view.dom.querySelector('ol, ul')).toBeNull();
+    expect(lastBody(onChange)).toBe('1. a\n\n2. b');
+  });
+
+  it('deleting a nested list between two numbered lists of one item leaves one list numbered through', async () => {
+    const { editor, onChange } = await setup('<!-- list -->\n\n- p\n\n    1. a\n\n    - x\n\n    1. b');
+    let from = -1;
+    let size = 0;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'bulletList' && levelAt(editor.state.doc, pos) === 1) {
+        from = pos;
+        size = node.nodeSize;
+      }
+    });
+    act(() => {
+      editor.view.dispatch(editor.state.tr.delete(from, from + size));
+    });
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n- p\n\n    1. a\n\n    2. b');
+    expect(lists(editor.state.doc)).toEqual([
+      { type: 'bulletList', level: 0, items: 1 },
+      { type: 'orderedList', level: 1, items: 2 },
+    ]);
+  });
+
+  it('two numbered lists that meet at the top level become one; undo takes both steps back at once', async () => {
+    const { editor, onChange } = await setup('<!-- list -->\n\n1. a\n\nmid\n\n<!-- list -->\n\n1. b');
+    const at = after(editor, 'mid');
+    act(() => {
+      editor.view.dispatch(editor.state.tr.delete(at - 4, at + 1));
+    });
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n1. a\n\n2. b');
+    expect(lists(editor.state.doc)).toEqual([{ type: 'orderedList', level: 0, items: 2 }]);
+    act(() => {
+      editor.commands.undo();
+    });
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n1. a\n\nmid\n\n<!-- list -->\n\n1. b');
+  });
+
+  it('keeps the caret in its words when lists are joined or clamped', async () => {
+    const { editor } = await setup('<!-- list -->\n\n- a\n\nmid\n\n<!-- list -->\n\n- bcd');
+    const at = after(editor, 'mid');
+    act(() => {
+      const tr = editor.state.tr.delete(at - 4, at + 1);
+      editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(after(editor, 'bc')))));
+    });
+    const { $from } = editor.state.selection;
+    expect($from.parent.textContent).toBe('bcd');
+    expect($from.parentOffset).toBe(2);
+  });
+
+  it('keeps the caret in its words when a list below the third level is brought up', async () => {
+    const { editor, onChange } = await setup('<!-- list -->\n\n- a\n\n    - b\n\n        - cde');
+    caret(editor, after(editor, 'cd'));
+    act(() => {
+      const { schema } = editor.state;
+      const deeper = schema.nodes.orderedList!.create(null, schema.nodes.listItem!.create(null, schema.nodes.paragraph!.create(null, schema.text('f'))));
+      editor.view.dispatch(editor.state.tr.insert(after(editor, 'cde') + 1, deeper));
+    });
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n- a\n\n    - b\n\n        - cde\n\n        1. f');
+    const { $from } = editor.state.selection;
+    expect($from.parent.textContent).toBe('cde');
+    expect($from.parentOffset).toBe(2);
+  });
+});
+
+function levelAt(doc: PmNode, pos: number): number {
+  const $p = doc.resolve(pos);
+  let level = 0;
+  for (let d = 1; d <= $p.depth; d++) if ($p.node(d).type.name === 'listItem') level++;
+  return level;
+}
+
+describe('the shape the editor keeps, over seeded random lists', () => {
+  const RUNS = Number(process.env.MD_RUNS ?? 500);
+  const SEED = Number(process.env.MD_SEED ?? 20261212);
+
+  it('any lists (deep, side by side, counted from anywhere) become what a reload shows, with every word in its place', async () => {
+    const { Document, Paragraph, Text, Bold, Italic, Strike, Underline, getSchema, EditorState, ListNodes: nodes, shapeLists } = await shapeKit();
+    const schema = getSchema([Document, Paragraph, Text, Bold, Italic, Strike, Underline, ...nodes]);
+    let a = SEED >>> 0;
+    const r = () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    let word = 0;
+    const para = () => ({ type: 'paragraph', content: [{ type: 'text', text: `w${++word}` }] });
+    const list = (depth: number): Record<string, unknown> => ({
+      type: r() < 0.5 ? 'bulletList' : 'orderedList',
+      ...(r() < 0.3 ? { attrs: { start: 1 + Math.floor(r() * 9) } } : {}),
+      content: Array.from({ length: 1 + Math.floor(r() * 3) }, () => ({
+        type: 'listItem',
+        content: [para(), ...(depth < 5 && r() < 0.45 ? Array.from({ length: 1 + Math.floor(r() * 3) }, () => list(depth + 1)) : [])],
+      })),
+    });
+    for (let run = 0; run < RUNS; run++) {
+      const json = { type: 'doc', content: Array.from({ length: 1 + Math.floor(r() * 5) }, () => (r() < 0.7 ? list(0) : para())) };
+      const doc = schema.nodeFromJSON(json);
+      const tr = EditorState.create({ schema, doc }).tr;
+      shapeLists(tr);
+      const shaped = tr.doc;
+      const words = (d: PmNode) => {
+        const out: string[] = [];
+        d.descendants((n) => void (n.isText && out.push(n.text!)));
+        return out;
+      };
+      const where = `MD_SEED=${SEED}, run ${run}: ${JSON.stringify(json)}`;
+      expect(words(shaped), where).toEqual(words(doc));
+      expect(lists(shaped).every((l) => l.level <= MAX_LEVEL), where).toBe(true);
+      const md = docToMd(shaped.toJSON());
+      // Stored as the writer stores the lists as pasted, once the top-level lists of a kind that meet are one.
+      const joined: { type: string; content?: unknown[] }[] = [];
+      for (const node of doc.toJSON().content as { type: string; content?: unknown[] }[]) {
+        const last = joined[joined.length - 1];
+        if (last && last.type === node.type && node.type !== 'paragraph') last.content = [...last.content!, ...node.content!];
+        else joined.push({ ...node });
+      }
+      expect(md, where).toBe(docToMd({ type: 'doc', content: joined as never }));
+      expect(schema.nodeFromJSON(mdToDoc(md)).toJSON(), where).toEqual(shaped.toJSON());
+      // Already in shape: nothing more to do.
+      const again = EditorState.create({ schema, doc: shaped }).tr;
+      expect(shapeLists(again), where).toBe(false);
+    }
+  });
+});
+
+async function shapeKit() {
+  const core = await import('@tiptap/core');
+  const { EditorState } = await import('@tiptap/pm/state');
+  const lists = await import('./lists');
+  return {
+    getSchema: core.getSchema,
+    EditorState,
+    Document: (await import('@tiptap/extension-document')).default,
+    Paragraph: (await import('@tiptap/extension-paragraph')).default,
+    Text: (await import('@tiptap/extension-text')).default,
+    Bold: (await import('@tiptap/extension-bold')).default,
+    Italic: (await import('@tiptap/extension-italic')).default,
+    Strike: (await import('@tiptap/extension-strike')).default,
+    Underline: (await import('@tiptap/extension-underline')).default,
+    ListNodes: lists.ListNodes,
+    shapeLists: lists.shapeLists,
+  };
+}
