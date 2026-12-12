@@ -36,7 +36,10 @@ export function unProgressItems(a: {
   today: Day;
   goals: Goals;
   bookWords: number;
+  /** Sideworld's words. */
   lore: number | null;
+  /** The words of the live cards of Rule the World, lore too; absent counts as none. */
+  world?: number | null;
   time: ReturnType<typeof placeShare> | undefined;
 }): Item[] {
   const last = daysSinceLastWord(a.files, a.today);
@@ -48,10 +51,12 @@ export function unProgressItems(a: {
         : { name: 'Days since last sentence', figure: num(last.days), line: `Last counted word: ${formatDay(last.last)}.` };
 
   let lore: Item;
-  if (a.lore === null) lore = { name: 'Lore-to-story ratio', figure: '…', line: null };
+  const world = a.world === undefined ? 0 : a.world;
+  if (a.lore === null || world === null) lore = { name: 'Lore-to-story ratio', figure: '…', line: null };
   else {
-    const r = loreRatio(a.lore, a.bookWords);
-    const said = `${words(r.lore)} in Sideworld, ${num(r.book)} in the book.`;
+    const r = loreRatio(a.lore + world, a.bookWords);
+    // Both are named once a card holds words; with none it reads as before Rule the World.
+    const said = `${words(r.lore)} in ${world > 0 ? 'Sideworld and Rule the World' : 'Sideworld'}, ${num(r.book)} in the book.`;
     lore =
       r.kind === 'no-book'
         ? { name: 'Lore-to-story ratio', figure: '—', line: said }
@@ -137,11 +142,12 @@ export default function UnProgress({
 }) {
   const id = useId();
   const [lore, setLore] = useState<number | null>(null);
+  const [world, setWorld] = useState<number | null>(null);
   const [time, setTime] = useState<ReturnType<typeof placeShare> | undefined>(undefined);
   const [failed, setFailed] = useState(false);
   const debtName = useRef<HTMLHeadingElement>(null);
 
-  // Read once when the page opens: Sideworld's words as they stand, and this device's time by place.
+  // Read once when the page opens: Sideworld's and the live cards' words as they stand, and this device's time by place.
   useEffect(() => {
     let live = true;
     getStore()
@@ -151,13 +157,20 @@ export default function UnProgress({
         console.error(e);
         if (live) setLore(0);
       });
+    getStore()
+      .worldWordCount(projectId)
+      .then((n) => live && setWorld(n))
+      .catch((e: unknown) => {
+        console.error(e);
+        if (live) setWorld(0);
+      });
     void readPlaceTime(projectId).then((rows) => live && setTime(placeShare(rows)));
     return () => {
       live = false;
     };
   }, [projectId]);
 
-  const items = unProgressItems({ files, totals, today, goals, bookWords, lore, time });
+  const items = unProgressItems({ files, totals, today, goals, bookWords, lore, world, time });
   const debt = wordDebt(goals, totals, today);
 
   const bankrupt = async () => {
