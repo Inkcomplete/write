@@ -495,6 +495,33 @@ describe('the world API', () => {
     expect(await store.mergeBoards(id, into, from)).toBeNull();
   });
 
+  it('mergeBoards moves a card whose placing is here and whose text is not yet, and undoMerge puts it back', async () => {
+    const { store, id, world, placing, boardRec } = await book();
+    const from = await store.createBoard(id, 'Magic');
+    const into = await store.createBoard(id, 'Places');
+    const late = 'late00000001';
+    const p = newPlacing(late, from, AT);
+    await store.writeRawFile(id, cardPlacingPath(late), serializeWorldRecord({ kind: 'placing', value: { ...p, place: { v: { x: 200, y: 120 }, at: p.place.at } } }));
+    const undo = await store.mergeBoards(id, from, into);
+    expect(undo!.cards).toEqual([{ id: late, x: 200, y: 120 }]);
+    expect(undo!.areaId).not.toBe('');
+    const moved = await placing(late);
+    expect(moved.board.v).toBe(into);
+    const area = (await boardRec(into)).areas[undo!.areaId]!;
+    expect(area.gone.v).toBe(false);
+    const r = area.rect.v;
+    expect(moved.place.v.x).toBeGreaterThanOrEqual(r.x);
+    expect(moved.place.v.y).toBeGreaterThanOrEqual(r.y);
+    expect(moved.place.v.x + 260).toBeLessThanOrEqual(r.x + r.w);
+    // Its text arrives: it is on `into`, inside the area.
+    await store.writeRawFile(id, cardTextPath(late), serializeCardFile({ id: late, title: 'Late', updated: AT.toISOString() }, 'Here now.'));
+    const w = await world();
+    expect(areaOf(w.boards.find((x) => x.id === into)!, w.cards.get(late)!)?.id).toBe(undo!.areaId);
+    await store.undoMerge(id, undo!);
+    expect((await placing(late)).board.v).toBe(from);
+    expect((await placing(late)).place.v).toEqual({ x: 200, y: 120 });
+  });
+
   it('moveCardToBoard puts the card in free space on the other board; lines kept', async () => {
     const { store, id, world, card } = await book();
     const magic = await store.createBoard(id, 'Magic');

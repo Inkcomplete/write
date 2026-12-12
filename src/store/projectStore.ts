@@ -2782,7 +2782,10 @@ export class ProjectStore {
       const { world, placings } = await this.worldState(projectId);
       const from = world.boards.find((b) => b.id === fromId);
       if (!from || !world.boards.some((b) => b.id === intoId)) return null;
-      const cards = [...world.cards.values()].filter((c) => c.boardId === fromId && c.bin === 'no' && placings.has(c.id));
+      // Chosen from the placings, not the texts: a card whose text has not arrived yet goes too (Review Focus 1).
+      const cards = [...placings.values()]
+        .filter((p) => p.board.v === fromId && p.bin.v === 'no')
+        .map((p) => ({ id: p.card, x: p.place.v.x, y: p.place.v.y, width: p.width.v }));
       const undo: MergeUndo = { fromId, intoId, areaId: '', cards: cards.map((c) => ({ id: c.id, x: c.x, y: c.y })) };
       if (cards.length) {
         const spot = freeSpot(world, intoId);
