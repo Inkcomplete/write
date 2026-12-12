@@ -98,10 +98,14 @@
 /* An entry sent from a card (Sideworld). */
 .entry-source { color: var(--fg-soft); }
 
-@media (max-width: 760px) {
+/* The same edge as useWideEnough (PinnedPanels.tsx): 760 px is wide. */
+@media (max-width: 759.98px) {
   .world-body.with-panel { grid-template-columns: minmax(0, 1fr); }
   /* On a phone the panel covers the list: Close and Escape take the writer back to the row. */
   .world-panel { position: fixed; inset: 0; z-index: 8; max-height: none; border-radius: 0; }
+  /* The status line stays in sight at the foot of the screen, above the panel. */
+  .world.panel-open .world-said:has(p:not(:empty)) { position: fixed; left: 0; right: 0; bottom: 0; z-index: 9; padding: 8px 16px; background: var(--surface); border-top: 1px solid var(--border-strong); box-shadow: var(--shadow-pop); }
+  .world.panel-open .world-panel { padding-bottom: 72px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

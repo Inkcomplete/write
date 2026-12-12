@@ -7,7 +7,8 @@ import { freshStore, openApp } from './testing';
 import { flushPendingSave } from './autosave';
 import { worldHref } from './router';
 import { readWorldView, rememberWorldView } from './worldViewMemory';
-import { boardFilePath, cardPlacingPath } from '../project/paths';
+import { boardFilePath, cardPlacingPath, cardTextPath } from '../project/paths';
+import { serializeCardFile } from '../world/cardFile';
 import type { ProjectStore } from '../store/projectStore';
 
 vi.mock('../sync/syncScheduler', async (importOriginal) => ({ ...(await importOriginal<typeof import('../sync/syncScheduler')>()), requestSync: vi.fn() }));
@@ -95,6 +96,15 @@ describe('Rule the World', () => {
   it('the document title names the module with its plain words', async () => {
     await openWorld();
     await waitFor(() => expect(document.title).toBe('Rule the World · world building – The Salt Road – Inkcomplete'));
+  });
+
+  it('with no board but a card arriving without one, the card is listed and the empty state is not shown', async () => {
+    const id = 'cccccccccc01';
+    await putFile(cardTextPath(id), serializeCardFile({ id, title: 'Drifter', updated: '2026-12-01T10:00:00.000Z' }, 'Arrived alone.'));
+    await openWorld();
+    expect(await screen.findByRole('region', { name: 'Not on a board yet' })).toBeVisible();
+    expect(screen.queryByText('No world yet. The book has been waiting anyway.')).toBeNull();
+    expect(within(screen.getByRole('navigation', { name: 'Boards' })).getByRole('button', { name: 'Add a board' })).toBeVisible();
   });
 
   it('unreadable and newer files are said, and nothing is written', async () => {

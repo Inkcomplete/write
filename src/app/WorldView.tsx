@@ -33,6 +33,7 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
   const [panel, setPanel] = useState<{ cardId: string; fresh: boolean } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [said, setSaid] = useState<Said | null>(null);
+  const saying = useRef(0);
   const root = useRef<HTMLElement>(null);
   const headingId = useId();
   // Where focus goes once the screen has drawn what changed (a selector), and the row a panel came from.
@@ -69,7 +70,14 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
   };
   const ui: WorldUi = useMemo(
     () => ({
-      say: (text, undo) => setSaid({ text, ...(undo ? { undo } : {}) }),
+      say: (text, undo) => {
+        // Emptied first and filled a frame later, so the same sentence twice in a row is said twice.
+        const n = ++saying.current;
+        setSaid(null);
+        requestAnimationFrame(() => {
+          if (n === saying.current) setSaid({ text, ...(undo ? { undo } : {}) });
+        });
+      },
       showCard: (id) => showCard(id),
       focus: (selectors) => {
         pendingFocus.current = selectors;
@@ -142,6 +150,8 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
   };
 
   const empty = world.boards.length === 0;
+  // No board and nothing waiting for one: the empty state. A card that arrived before its board is listed instead.
+  const nothing = empty && world.unplaced.length === 0;
   const notices = [
     world.unreadable > 0 &&
       (world.unreadable === 1
@@ -155,7 +165,7 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
 
   return (
     <WorldUiContext.Provider value={ui}>
-      <main className="view-pane world" ref={root}>
+      <main className={panel ? 'view-pane world panel-open' : 'view-pane world'} ref={root}>
         <div className="world-head">
           <h2 id={headingId} tabIndex={-1}>
             <ModuleName module="world" />
@@ -183,7 +193,7 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
               type="button"
               onClick={() => {
                 const undo = said.undo!;
-                setSaid({ text: 'Undone.' });
+                ui.say('Undone.');
                 pendingFocus.current = [`#${CSS.escape(headingId)}`];
                 void undo();
               }}
@@ -192,7 +202,7 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
             </button>
           )}
         </div>
-        {empty ? (
+        {nothing ? (
           <div className="world-empty">
             <p className="dry-line">No world yet. The book has been waiting anyway.</p>
             <p>Add a board, or import a document you already have.</p>

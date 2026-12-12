@@ -121,7 +121,10 @@ describe('Move to board… and Move to area…', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Move “Devourers” to…' });
     expect(options(dialog)).toEqual(['Magic', 'Multiverse']);
     expect(within(dialog).getByRole('radio', { name: 'Magic' })).toBeChecked();
+    // Its own board would move it nowhere.
+    expect(within(dialog).getByRole('button', { name: 'Move' })).toBeDisabled();
     await userEvent.click(within(dialog).getByRole('radio', { name: 'Multiverse' }));
+    expect(within(dialog).getByRole('button', { name: 'Move' })).toBeEnabled();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
     expect(await screen.findByText('Moved “Devourers” to the board “Multiverse”.')).toBeVisible();
     await waitFor(async () => expect((await world()).cards.get(dev)!.boardId).toBe(multiverse));

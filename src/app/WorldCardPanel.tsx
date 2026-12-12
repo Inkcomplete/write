@@ -10,7 +10,8 @@ import { flushPendingSave, useCardDraft } from './autosave';
 import { useWorld } from './useWorld';
 import { useProject } from './useProject';
 import { bookHref } from './router';
-import { LinkDialog, MoveAreaDialog, MoveBoardDialog, SendDialog, STATE_LABELS, cardName } from './WorldDialogs';
+import { LinkDialog, MoveAreaDialog, MoveBoardDialog, SendDialog } from './WorldDialogs';
+import { STATE_LABELS, cardName } from './worldWords';
 import { WorldUiContext, moveCardsToArea, moveCardsToBoard, trashCards } from './worldUi';
 import { areaOf } from '../world/layout';
 import { connectionsOf, type World, type WorldCard } from '../world/model';
@@ -80,7 +81,12 @@ export default function WorldCardPanel({
     back(action);
   };
 
-  const place = (change: { state?: CardState; width?: CardWidth }) => void useWorld.getState().act((s, p) => s.placeCards(p, [{ id: cardId, ...change }]));
+  /** Writes the state or width; false (said on the status line) when it could not be written. */
+  const place = async (change: { state?: CardState; width?: CardWidth }): Promise<boolean> => {
+    const done = await useWorld.getState().act((s, p) => s.placeCards(p, [{ id: cardId, ...change }]));
+    if (done === null) ui.say(change.state ? 'The card’s state could not be changed.' : 'The card’s width could not be changed.');
+    return done !== null;
+  };
 
   return (
     <section ref={root} className="world-panel" aria-label="Card" onKeyDown={(e) => {
@@ -226,7 +232,18 @@ export default function WorldCardPanel({
   );
 }
 
-function Radios<T extends string>({ legend, value, options, onChange }: { legend: string; value: T; options: readonly (readonly [T, string])[]; onChange(v: T): void }) {
+function Radios<T extends string>({
+  legend,
+  value,
+  options,
+  onChange,
+}: {
+  legend: string;
+  value: T;
+  options: readonly (readonly [T, string])[];
+  /** Resolves false when the choice could not be written: the stored value shows again. */
+  onChange(v: T): Promise<boolean>;
+}) {
   const name = useId();
   // The choice shows at once; the stored value (read back after the write, or from sync) wins when it changes.
   const [shown, setShown] = useState(value);
@@ -246,7 +263,9 @@ function Radios<T extends string>({ legend, value, options, onChange }: { legend
             checked={shown === v}
             onChange={() => {
               setShown(v);
-              onChange(v);
+              void onChange(v).then((ok) => {
+                if (!ok) setShown(value);
+              });
             }}
           />
           {label}

@@ -78,6 +78,23 @@ describe('the card panel', () => {
     expect(await fileText(cardTextPath(dev))).toBe(text);
   });
 
+  it('a state or width that could not be written goes back to the stored one, and says so', async () => {
+    const { panel } = await openPanel();
+    const spy = vi.spyOn(store, 'placeCards').mockRejectedValueOnce(new Error('disk full')).mockRejectedValueOnce(new Error('disk full'));
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const state = within(panel).getByRole('group', { name: 'State' });
+    await userEvent.click(within(state).getByRole('radio', { name: 'Settled' }));
+    expect(await screen.findByText('The card’s state could not be changed.')).toBeVisible();
+    await waitFor(() => expect(within(state).getByRole('radio', { name: 'Idea' })).toBeChecked());
+    const width = within(panel).getByRole('group', { name: 'Width' });
+    await userEvent.click(within(width).getByRole('radio', { name: 'Wide' }));
+    expect(await screen.findByText('The card’s width could not be changed.')).toBeVisible();
+    await waitFor(() => expect(within(width).getByRole('radio', { name: 'Medium' })).toBeChecked());
+    expect((await world()).cards.get(dev)!.state).toBe('idea');
+    spy.mockRestore();
+    quiet.mockRestore();
+  });
+
   it('connections are listed as sentences, out then in, with the board named when it is another', async () => {
     const empt = await store.createCard(pid, { boardId: multiverse, title: 'The Emptiness', x: 80, y: 80 });
     const salt = await store.createCard(pid, { boardId: magic, title: 'Salt', x: 400, y: 80 });

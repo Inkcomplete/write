@@ -3,7 +3,7 @@
 // Every change runs through useWorld.act: one store change, the world read again, a sync asked for.
 import { createContext } from 'react';
 import { useWorld } from './useWorld';
-import { cardName, cardsSaid, STATE_LABELS } from './WorldDialogs';
+import { cardsSaid, STATE_LABELS } from './worldWords';
 import { CARD_W, areaOf, freeSpot } from '../world/layout';
 import type { World, WorldArea } from '../world/model';
 import type { CardState } from '../world/types';
@@ -82,4 +82,3 @@ export async function setCardsState(world: World, ids: string[], state: CardStat
   if (done !== null) ui.say(`Marked ${cardsSaid(world, ids)} as ${STATE_LABELS[state]}.`);
 }
 
-export { cardName };

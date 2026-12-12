@@ -7,14 +7,8 @@ import { BIBLE_TYPE_LABELS } from './bibleLabels';
 import { BIBLE_TYPES, type BibleType } from '../project/types';
 import { isLive, type World, type WorldCard } from '../world/model';
 import type { CardState } from '../world/types';
+import { STATE_LABELS, cardName, cardsSaid } from './worldWords';
 
-/** What a card is called on screen: its title, or `Untitled card`. */
-export const cardName = (c: { title: string }): string => c.title.trim() || 'Untitled card';
-/** `“Devourers”`, or `3 cards`, for a dialog's heading and the status line. */
-export const cardsSaid = (world: World, ids: string[]): string =>
-  ids.length === 1 ? `“${cardName(world.cards.get(ids[0]!) ?? { title: '' })}”` : `${ids.length.toLocaleString('en-US')} cards`;
-
-export const STATE_LABELS: Record<CardState, string> = { idea: 'Idea', settled: 'Settled', question: 'Open question' };
 /** The Link to… search shows at most this many cards. */
 export const LINK_RESULTS = 50;
 
@@ -123,7 +117,7 @@ export function MoveBoardDialog({ world, cardIds, onMove, onClose }: { world: Wo
   const first = world.cards.get(cardIds[0] ?? '');
   const [to, setTo] = useState<string | null>(world.boards.find((b) => b.id === first?.boardId)?.id ?? world.boards[0]?.id ?? null);
   return (
-    <Shell title={`Move ${cardsSaid(world, cardIds)} to…`} action="Move" disabled={!to} onAction={() => to && onMove(to)} onClose={onClose}>
+    <Shell title={`Move ${cardsSaid(world, cardIds)} to…`} action="Move" disabled={!to || cardIds.every((id) => world.cards.get(id)?.boardId === to)} onAction={() => to && onMove(to)} onClose={onClose}>
       <Choices legend="Boards" options={world.boards.map((b) => ({ value: b.id, label: b.name }))} value={to} onChange={setTo} />
     </Shell>
   );

@@ -133,6 +133,25 @@ describe('the Outline', () => {
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Card' })).toBeNull());
   });
 
+  it('the same sentence twice in a row is said twice: the status line empties in between', async () => {
+    await card('Devourers', 80, 80);
+    const outline = await openOutline();
+    const status = screen.getAllByRole('status').find((el) => el.closest('.world-said'))!;
+    const seen: string[] = [];
+    new MutationObserver(() => seen.push(status.textContent ?? '')).observe(status, { childList: true, characterData: true, subtree: true });
+    const trash = async () => {
+      await userEvent.click(await within(outline).findByRole('checkbox', { name: 'Select “Devourers”' }));
+      await userEvent.click(within(screen.getByRole('region', { name: 'Selected cards' })).getByRole('button', { name: 'Move to trash' }));
+      await waitFor(() => expect(status).toHaveTextContent('Moved “Devourers” to the trash.'));
+    };
+    await trash();
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(status).toHaveTextContent('Undone.'));
+    seen.length = 0;
+    await trash();
+    expect(seen.filter((t) => t === '').length).toBeGreaterThan(0);
+  });
+
   it('ticking two rows and Move to trash trashes both, with Undo', async () => {
     const a = await card('Devourers', 80, 80);
     const b = await card('Salt', 400, 80);
