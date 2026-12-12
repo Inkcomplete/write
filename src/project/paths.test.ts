@@ -428,6 +428,8 @@ describe('one module builds book paths', () => {
     ['a regex holding \\.jpg or \\.png', /\\\.\(?(jpg|png)/],
     ['a world/ literal', /['"`]world\//],
     ['a world record ending', /\.(place|board)\.json/],
+    ['a regex holding world\\/', /world\\\//],
+    ['a regex holding a record ending', /(place|board)\\\.json/],
   ];
 
   it('scans a sensible number of files', () => expect(files.length).toBeGreaterThan(50));

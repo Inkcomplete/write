@@ -6,9 +6,23 @@ import type { Reg } from './types';
 /** The time of a register nothing has set: it loses to any register that was. */
 export const EPOCH = '1970-01-01T00:00:00.000Z';
 
+/**
+ * The last moment a world record's time may hold: the end of 9999-12-30 in UTC. A later one, however
+ * it is spelled, is not a time to the world (a hand edit or a hostile file): setReg stamps 1 ms
+ * after the time a register holds, and past year 9999 in UTC that would no longer be written as a
+ * time, so the writer's change would lose to everything.
+ */
+const LATEST = Date.parse('9999-12-30T23:59:59.999Z');
+
+/** `v` when it is a time (timeOf of src/share/shareRecord.ts) no later than LATEST; null otherwise. */
+export function regTime(v: unknown): string | null {
+  const at = timeOf(v);
+  return at !== null && Date.parse(at) <= LATEST ? at : null;
+}
+
 /** The moment of a register's time in milliseconds, or -Infinity for one that is not a time. */
 function momentOf(at: string): number {
-  return timeOf(at) === null ? -Infinity : Date.parse(at);
+  return regTime(at) === null ? -Infinity : Date.parse(at);
 }
 
 /** A stable spelling of a value, for comparing: object keys in name order. */

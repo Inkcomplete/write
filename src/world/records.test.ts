@@ -206,3 +206,12 @@ describe('placing and board files', () => {
     expect(readPlacing(placingJson({ state: { v: 'question', at: 'soon' } })).state).toEqual({ v: 'question', at: EPOCH });
   });
 });
+
+describe('times past the limit', () => {
+  it('a register or a line set after the end of 9999-12-30 (UTC) reads as set at EPOCH', () => {
+    const late = '9999-12-31T23:59:59.999-14:00';
+    const p = readPlacing(placingJson({ state: { v: 'settled', at: late }, lines: { [OTHER]: { label: 'x', gone: false, at: late } } }));
+    expect(p.state).toEqual({ v: 'settled', at: EPOCH });
+    expect(p.lines[OTHER]!.at).toBe(EPOCH);
+  });
+});

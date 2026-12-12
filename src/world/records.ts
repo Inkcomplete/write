@@ -9,14 +9,16 @@
 // - It only adds keys. A key this version knows keeps its name, its type and its meaning for ever.
 // - A new value of a known key (a fourth width, a fourth state, a wider coordinate) needs a higher
 //   `formatVersion`. A file with a formatVersion above 1 is 'newer': never merged or written here.
-// - Every time is ISO 8601 with a zone (timeOf of src/share/shareRecord.ts).
-// - Keys it adds, at the top, in a line or in an area, are kept as read (`extra`) and written after
-//   the known ones in the order of their names, so two builds never write one record in two ways.
+// - Every time is ISO 8601 with a zone (timeOf of src/share/shareRecord.ts), no later than the end
+//   of 9999-12-30 in UTC (regTime of ./registers.ts); a later one reads as EPOCH.
+// - It adds keys only at the top level, in a line or in an area. Those are kept as read (`extra`)
+//   and written after the known ones in the order of their names, so two builds never write one
+//   record in two ways. A key added inside a register (beside `v` and `at`) or inside a register's
+//   value (a `place` or a `rect`) is dropped when this version writes the record back.
 // - No record is longer than MAX_WORLD_RECORD_CHARS.
 import { isAppId } from '../project/ids';
 import { boardIdOf, placingIdOf } from '../project/paths';
-import { timeOf } from '../share/shareRecord';
-import { EPOCH } from './registers';
+import { EPOCH, regTime } from './registers';
 import type { AreaRec, Bin, BoardFile, CardState, CardWidth, LineRec, Placing, Rect, Reg } from './types';
 
 /** No record is read past this many characters: one with 500 lines is well under 100 000. */
@@ -59,7 +61,7 @@ function withExtra(known: [string, unknown][], extra: Record<string, unknown> | 
 function readReg<T>(raw: unknown, read: (v: unknown) => T | undefined, fallback: T): Reg<T> {
   const v = isMapping(raw) ? read(raw.v) : undefined;
   if (v === undefined) return { v: fallback, at: EPOCH };
-  return { v, at: (isMapping(raw) && timeOf(raw.at)) || EPOCH };
+  return { v, at: (isMapping(raw) && regTime(raw.at)) || EPOCH };
 }
 
 const oneOf = <T extends string>(list: readonly T[]) => (v: unknown): T | undefined => (list.includes(v as T) ? (v as T) : undefined);
@@ -91,7 +93,7 @@ const bool = (v: unknown): boolean | undefined => (typeof v === 'boolean' ? v : 
 
 function readLine(raw: unknown): LineRec | null {
   if (!isMapping(raw)) return null;
-  const line: LineRec = { label: oneLine(LABEL_MAX)(raw.label) ?? '', gone: bool(raw.gone) ?? false, at: timeOf(raw.at) ?? EPOCH };
+  const line: LineRec = { label: oneLine(LABEL_MAX)(raw.label) ?? '', gone: bool(raw.gone) ?? false, at: regTime(raw.at) ?? EPOCH };
   const extra = extraOf(raw, LINE_KEYS);
   if (extra) line.extra = extra;
   return line;

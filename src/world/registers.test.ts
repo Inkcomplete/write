@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { EPOCH, mergeReg, setReg } from './registers';
+import { timeOf } from '../share/shareRecord';
+import { EPOCH, mergeReg, regTime, setReg } from './registers';
 import type { Reg } from './types';
 
 describe('setReg', () => {
@@ -24,6 +25,20 @@ describe('setReg', () => {
 
   it('a register whose time is not a time is replaced by the time now', () => {
     expect(setReg({ v: 'a', at: 'yesterday' }, 'b', new Date('2026-12-12T10:00:00Z')).at).toBe('2026-12-12T10:00:00.000Z');
+  });
+
+  it('a register set at the very end of year 9999 is no time: a change is stamped now and still reads as a time', () => {
+    // In UTC this moment is in year 10000; one more millisecond would not be written as a time at all.
+    const end = '9999-12-31T23:59:59.999-14:00';
+    expect(regTime(end)).toBeNull();
+    expect(regTime('9999-12-30T23:59:59.999Z')).toBe('9999-12-30T23:59:59.999Z');
+    const out = setReg({ v: 1, at: end }, 2, new Date('2026-12-12T10:00:00Z'));
+    expect(out.at).toBe('2026-12-12T10:00:00.000Z');
+    expect(timeOf(out.at)).toBe(out.at);
+    expect(mergeReg(out, { v: 1, at: end })).toEqual(out);
+    // Within the limit, the millisecond after is still a time.
+    const late = setReg({ v: 1, at: '9999-12-30T23:59:59.999Z' }, 2, new Date('2026-12-12T10:00:00Z'));
+    expect(timeOf(late.at)).toBe(late.at);
   });
 
   it('does not change the register it is given', () => {

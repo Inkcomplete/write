@@ -4,8 +4,7 @@
 // whichever order and however many copies, the record ends up the same, and an older copy never
 // takes a newer change back. A line or an area that one side has and the other has not is kept
 // (a removal is a register or a `gone` line, never a missing key).
-import { timeOf } from '../share/shareRecord';
-import { mergeReg } from '../world/registers';
+import { mergeReg, regTime } from '../world/registers';
 import type { WorldRecord } from '../world/records';
 import type { AreaRec, BoardFile, LineRec, Placing } from '../world/types';
 
@@ -35,7 +34,7 @@ function mergeKeyed<T>(local: Record<string, T>, remote: Record<string, T>, merg
 }
 
 /** A line's time as a moment; one that is not a time is before every other. */
-const moment = (at: string): number => (timeOf(at) === null ? -Infinity : Date.parse(at));
+const moment = (at: string): number => (regTime(at) === null ? -Infinity : Date.parse(at));
 
 /** The line set later; equal moments go to the greater content, then the greater spelling of the time. */
 function mergeLine(local: LineRec, remote: LineRec): LineRec {
