@@ -550,6 +550,14 @@ describe('the world API', () => {
     expect((await world()).lines).toEqual([{ from: a, to: b, label: 'starves' }]);
   });
 
+  it('setArea removing an area that does not exist writes nothing', async () => {
+    const { store, id, row } = await book();
+    const board = await store.createBoard(id, 'Magic');
+    const before = await row(boardFilePath(board));
+    expect(await store.setArea(id, board, 'area00000009', { gone: true })).toBe(true);
+    expect(await row(boardFilePath(board))).toEqual(before);
+  });
+
   it('moveCardToBoard puts the card in free space on the other board; lines kept', async () => {
     const { store, id, world, card } = await book();
     const magic = await store.createBoard(id, 'Magic');

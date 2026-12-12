@@ -2494,6 +2494,7 @@ export class ProjectStore {
       const done = await this.updateBoardFile(projectId, boardId, (b) => {
         const at = new Date(EPOCH).toISOString();
         const prev = b.areas[areaId];
+        if (!prev && change.gone === true) return b; // no area to remove: nothing is written
         let area: AreaRec = prev ?? { name: { v: '', at }, rect: { v: { x: 0, y: 0, w: 0, h: 0 }, at }, gone: { v: true, at } };
         if (!prev) area = { ...area, gone: setReg(area.gone, false) };
         if (change.name !== undefined) area = { ...area, name: setReg(area.name, worldName(change.name)) };
