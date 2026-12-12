@@ -155,7 +155,7 @@ test('a picture pasted from a web page is never fetched and never becomes a pict
 
 test('the Pictures page and the cover: from the left column, never the header; the cover reaches the home screen', async ({ page }) => {
   await newBookWithScene(page, 'Covers');
-  // The header holds only the four tools, the save status and Settings.
+  // The header holds only the five tools, the save status and Settings.
   await expect(page.getByRole('banner').getByRole('link', { name: /Pictures/ })).toHaveCount(0);
   const binder = page.getByRole('navigation', { name: 'Binder' });
   await binder.getByRole('link', { name: 'Pictures' }).click();

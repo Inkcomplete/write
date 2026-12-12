@@ -10,6 +10,7 @@ export const MODULES = {
   corkboard: { name: 'Make a Scene', plain: 'corkboard' },
   plot: { name: 'Plotris', plain: 'plot grid' },
   bible: { name: 'Sideworld', plain: 'story bible' },
+  world: { name: 'Rule the World', plain: 'world building' },
   notes: { name: 'Procrastinote', plain: 'notes' },
   /** The progress module (step 10). Its label is spelled here and nowhere else (preflight F5). */
   wordict: { name: 'Wordict', plain: 'progress' },

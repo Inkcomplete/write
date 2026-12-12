@@ -107,7 +107,7 @@ describe('Aa in the scene line', () => {
     // Label in name (WCAG 2.5.3): the name begins with the text on the button.
     expect(aa.getAttribute('aria-label')!.startsWith(aa.textContent!)).toBe(true);
     expect(aa).toHaveAttribute('aria-expanded', 'false');
-    // Never in the header: it holds only the four tools, the save status and Settings.
+    // Never in the header: it holds only the five tools, the save status and Settings.
     expect(within(document.querySelector<HTMLElement>('.topbar')!).queryByRole('button', { name: 'Aa, how the page looks' })).toBeNull();
     await user.click(aa);
     expect(aa).toHaveAttribute('aria-expanded', 'true');

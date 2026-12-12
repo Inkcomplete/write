@@ -1,4 +1,4 @@
-// The book header (step 6b): the four tools are its main controls; on the right only the save status
+// The book header (step 6b): the five tools are its main controls; on the right only the save status
 // (a link to Storage) and Settings. Export and Import are in the Write view's left column.
 import { expect, test, type Page } from '@playwright/test';
 
@@ -26,12 +26,12 @@ async function spread(page: Page): Promise<number> {
   return Math.max(...middles) - Math.min(...middles);
 }
 
-test('the header: four tools, then the save status and Settings; one row on a desktop, no sideways scroll on a phone', async ({ page }) => {
+test('the header: five tools, then the save status and Settings; one row on a desktop, no sideways scroll on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await newBook(page, 'The Salt Road');
   const header = page.getByRole('banner');
   const views = header.getByRole('navigation', { name: 'Views' });
-  await expect(views.getByRole('link')).toHaveText(['Write', 'Make a Scene · corkboard', 'Plotris · plot grid', 'Procrastinote · notes']);
+  await expect(views.getByRole('link')).toHaveText(['Write', 'Make a Scene · corkboard', 'Plotris · plot grid', 'Rule the World · world building', 'Procrastinote · notes']);
   await expect(views.getByRole('link', { name: 'Write' })).toHaveAttribute('aria-current', 'page');
   await expect(header.getByRole('button', { name: 'Export (save a copy)' })).toHaveCount(0);
   await expect(header.getByLabel('Import a manuscript')).toHaveCount(0);
