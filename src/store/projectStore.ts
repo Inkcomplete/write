@@ -2879,6 +2879,26 @@ export class ProjectStore {
     });
   }
 
+  /**
+   * Keeps a card's typed words whose text file is gone (an unsaved record recovered at start, or a
+   * late save of a card sync removed) as a new Idea card under a new id: on the first board in free
+   * space, else on a new board `Restored cards` (restoreCard's rule for a board that is gone).
+   * Resolves its id. NotFoundError when the book is not here.
+   */
+  async keepCardWords(projectId: string, meta: CardMeta, body: string): Promise<string> {
+    const id = newId();
+    await this.tx('rw', this.worldTables, async () => {
+      if (!(await this.db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
+      const at = new Date();
+      const { world } = await this.worldState(projectId);
+      const to = await this.fallbackBoard(projectId, world);
+      await this.putFile(projectId, cardTextPath(id), serializeCardFile({ ...meta, id, title: oneLine(meta.title, NAME_MAX), updated: at.toISOString() }, body));
+      const p = newPlacing(id, to.boardId, at);
+      await this.putFile(projectId, cardPlacingPath(id), serializeWorldRecord({ kind: 'placing', value: { ...p, place: { v: to.spot, at: p.place.at } } }));
+    });
+    return id;
+  }
+
   // ---- Pictures (step 7): bytes in the picture database, the list in project.json. ----
 
   /**

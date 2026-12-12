@@ -3,7 +3,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { useProject } from './useProject';
 import type { BibleMeta, SceneMeta } from '../project/types';
-import { journalBibleEdit, journalDrop, journalEdit, journalSaved, journalScriptEdit, type DraftKind } from './unsavedJournal';
+import { journalBibleEdit, journalCardEdit, journalDrop, journalEdit, journalSaved, journalScriptEdit, type DraftKind } from './unsavedJournal';
+import { useWorld } from './useWorld';
+import type { CardMeta } from '../world/types';
 import { removedBySync, requestSync } from '../sync/syncScheduler';
 import { getStore } from './store';
 import { serializeSceneFile } from '../project/sceneFile';
@@ -18,12 +20,13 @@ export const SAVE_DELAY_MS = 500;
 /**
  * A file's full text and card, captured when the edit was made: a scene (no `kind`, or
  * `kind: 'scene'`), a screenplay scene (`kind: 'script'`, a .fountain file: journalled under its
- * own prefix) or a story bible entry (`kind: 'bible'`). All share one map and one queue,
+ * own prefix), a story bible entry (`kind: 'bible'`) or a card of Rule the World (`kind: 'card'`). All share one map and one queue,
  * so every flush (navigation, trash, sync pass, letting go of the book, page hide) covers them all.
  */
 export type PendingSave = (
   | { kind?: 'scene' | 'script'; projectId: string; meta: SceneMeta; body: string }
   | { kind: 'bible'; projectId: string; meta: BibleMeta; body: string }
+  | { kind: 'card'; projectId: string; meta: CardMeta; body: string }
 ) & {
   /**
    * The stored text is kept as a version before this save is written, whatever the ten minutes of
@@ -80,16 +83,21 @@ async function write(save: QueuedSave): Promise<void> {
   try {
     const project = useProject.getState();
     const written =
-      save.kind === 'bible'
-        ? await project.saveBibleEntry(save.meta, save.body, save.projectId, save.keep)
-        : await project.saveScene(save.meta, save.body, save.projectId, save.keep);
+      save.kind === 'card'
+        ? await useWorld.getState().saveCard(save.meta, save.body, save.projectId, save.keep)
+        : save.kind === 'bible'
+          ? await project.saveBibleEntry(save.meta, save.body, save.projectId, save.keep)
+          : await project.saveScene(save.meta, save.body, save.projectId, save.keep);
     if (written) {
       journalSaved(save.projectId, save.meta.id, save.seq, kind);
       // Words counted at the edits this save holds go to this device's record, apart and never awaited (step 10, F4).
       void flushCounted(save.projectId, save.meta.id, save.seq);
     } else {
       // Sync removed the file (trashed on another device) under the writer: keep the words in the trash.
-      if (removedBySync(save.projectId, save.meta.id)) {
+      if (save.kind === 'card') {
+        // A card has no trash copy: its words, removed by sync under the writer, become a new Idea card.
+        if (removedBySync(save.projectId, save.meta.id)) await getStore().keepCardWords(save.projectId, save.meta, save.body);
+      } else if (removedBySync(save.projectId, save.meta.id)) {
         const text = save.kind === 'bible' ? serializeBibleFile(save.meta, save.body) : serializeSceneFile(save.meta, save.body);
         await getStore().keepTrashCopy(save.projectId, text, 'this device', save.kind === 'script' ? 'fountain' : 'md');
       }
@@ -146,7 +154,8 @@ export function scheduleSave(save: PendingSave): void {
   // Survives a tab closing before the IndexedDB write lands; see unsavedJournal.
   // An edit made while an earlier save of the file is unfinished may be dated
   // before that save's stamp; the journal marks it so recovery still applies it.
-  if (save.kind === 'bible') journalBibleEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key), keep);
+  if (save.kind === 'card') journalCardEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key), keep);
+  else if (save.kind === 'bible') journalBibleEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key), keep);
   else if (save.kind === 'script') journalScriptEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key), keep);
   else journalEdit(save.projectId, save.meta, save.body, seq, outstanding.has(key), keep);
   if (timer !== null) clearTimeout(timer);
@@ -168,13 +177,13 @@ export function lastEditSeq(projectId: string, id: string): number {
 /** The unsaved snapshot of a scene, if a save for it is waiting (or has failed). */
 export function pendingSaveFor(projectId: string, sceneId: string): { meta: SceneMeta; body: string } | null {
   const save = pending.get(keyOf(projectId, sceneId));
-  return save && save.kind !== 'bible' ? { meta: save.meta, body: save.body } : null;
+  return save && (save.kind === undefined || save.kind === 'scene' || save.kind === 'script') ? { meta: save.meta, body: save.body } : null;
 }
 
 /** The kind of file an unsaved scene snapshot is for (`fountain` for a screenplay scene), or null when none waits. */
 export function pendingSaveExt(projectId: string, sceneId: string): 'md' | 'fountain' | null {
   const save = pending.get(keyOf(projectId, sceneId));
-  if (!save || save.kind === 'bible') return null;
+  if (!save || save.kind === 'bible' || save.kind === 'card') return null;
   return save.kind === 'script' ? 'fountain' : 'md';
 }
 
@@ -182,6 +191,12 @@ export function pendingSaveExt(projectId: string, sceneId: string): 'md' | 'foun
 export function pendingBibleSaveFor(projectId: string, id: string): { meta: BibleMeta; body: string } | null {
   const save = pending.get(keyOf(projectId, id));
   return save?.kind === 'bible' ? { meta: save.meta, body: save.body } : null;
+}
+
+/** The unsaved snapshot of a card (Rule the World), if a save for it is waiting (or has failed). */
+export function pendingCardSaveFor(projectId: string, id: string): { meta: CardMeta; body: string } | null {
+  const save = pending.get(keyOf(projectId, id));
+  return save?.kind === 'card' ? { meta: save.meta, body: save.body } : null;
 }
 
 /** Whether a save of this scene or entry is waiting (or has failed). */
@@ -221,7 +236,7 @@ export function useFlushOnLeave(): void {
   }, []);
 }
 
-export interface Draft<M extends SceneMeta | BibleMeta = SceneMeta> {
+export interface Draft<M extends SceneMeta | BibleMeta | CardMeta = SceneMeta> {
   meta: M;
   body: string;
   /** Changes whenever the editor must load new content. */
@@ -301,7 +316,18 @@ export function useBibleDraft(projectId: string) {
   );
 }
 
-function useDraft<M extends SceneMeta | BibleMeta>(
+/**
+ * The card open in Rule the World's side panel as the writer is editing it, with the same rules as
+ * useBibleDraft (reading useWorld): journalled at once and autosaved like a scene. No words are
+ * counted: a card's words are lore, not progress (as an entry's).
+ */
+export function useCardDraft(projectId: string) {
+  const card = useWorld((s) => s.card);
+  const openCardId = useWorld((s) => s.openCardId);
+  return useDraft(projectId, card, openCardId, pendingCardSaveFor, (meta, body) => scheduleSave({ kind: 'card', projectId, meta, body }));
+}
+
+function useDraft<M extends SceneMeta | BibleMeta | CardMeta>(
   projectId: string,
   /** The file as last loaded into the book's state (a new object whenever it is loaded again). */
   loaded: { meta: M; body: string; ext?: 'fountain' } | null,
