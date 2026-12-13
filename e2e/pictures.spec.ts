@@ -308,7 +308,7 @@ test('Move to trash on the Pictures page says where the picture is used; the sce
   // The bytes are in the trash, not gone.
   expect((await pictureFiles(page)).map(([p]) => p)).toEqual([expect.stringMatching(/^trash\/[a-z0-9]{12}\.jpg$/)]);
   await binder.getByRole('link', { name: 'Untitled scene' }).click();
-  await expect(page.locator('.manuscript figure.picture')).toContainText('This picture is not in the book.');
+  await expect(page.locator('.manuscript figure.picture')).toContainText('This picture is in the trash. Restore it from the Trash screen.');
   await expect(page.locator('.manuscript figure.picture img')).toHaveCount(0);
 });
 

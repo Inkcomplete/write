@@ -288,7 +288,7 @@ describe('a selected picture', () => {
     await user.click(within(confirm).getByRole('button', { name: 'Move to trash' }));
     await waitFor(async () => expect(await store.listPictures(pid)).toEqual([]));
     await waitFor(() => expect(requestSync).toHaveBeenCalledWith('edit'));
-    await waitFor(() => expect(document.querySelector('figure.picture')!.textContent).toContain('This picture is not in the book.'));
+    await waitFor(() => expect(document.querySelector('figure.picture')!.textContent).toContain('This picture is in the trash. Restore it from the Trash screen.'));
     expect(await savedBody()).toBe(`The lamp was dark.\n\n${line}\n\nAfter.`);
   });
 });

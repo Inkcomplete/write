@@ -12,7 +12,7 @@ import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { undo } from '@tiptap/pm/history';
 import { Node as PMNode } from '@tiptap/pm/model';
 import { docToMd, mdToDoc } from './markdown';
-import { NOT_HERE, NOT_IN_BOOK, Picture, pictureAt, type PictureSource, type PictureState } from './pictureNode';
+import { IN_TRASH, NOT_HERE, NOT_IN_BOOK, Picture, pictureAt, type PictureSource, type PictureState } from './pictureNode';
 import { NoteMarks, type NoteMarksOptions } from './noteMarksPlugin';
 import { ListNodes } from './lists';
 import { FocusedUndo } from './focusedUndo';
@@ -240,6 +240,18 @@ describe('what the writer sees', () => {
     m.editor.commands.setNodeSelection(picturePos(m.editor));
     m.editor.commands.deleteSelection();
     expect(revoke).toHaveBeenCalledWith('blob:test/1');
+  });
+
+  it('a placeholder for a picture in the book’s trash says where it is (Replace picture… review M1)', async () => {
+    const s = source({ [ID]: { kind: 'in-trash' } });
+    const m = mount(`${BODY}\n\n![Gone](images/${ID2}.png)`, { source: s });
+    await flush();
+    const [first, second] = [...m.editor.view.dom.querySelectorAll('figure.picture')];
+    expect(first!.textContent).toContain('A heron on the weir');
+    expect(first!.textContent).toContain('This picture is in the trash. Restore it from the Trash screen.');
+    expect(IN_TRASH).toBe('This picture is in the trash. Restore it from the Trash screen.');
+    expect(second!.textContent).toContain(NOT_IN_BOOK);
+    expect(second!.textContent).not.toContain(IN_TRASH);
   });
 
   it('a framed placeholder with the description: not on this device yet, or not in the book', async () => {

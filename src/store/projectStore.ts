@@ -3317,6 +3317,16 @@ export class ProjectStore {
   }
 
   /**
+   * Where a picture that is not here is (for its empty frame): `listed` in the book's list (its bytes
+   * not on this device yet), `in-trash` in the book's trash under its own name, else `none`. One read
+   * of the list and, for a picture not listed, one of the trash: no more than the frame read before.
+   */
+  async pictureWhereabouts(projectId: string, id: string, ext: PictureExt): Promise<'listed' | 'in-trash' | 'none'> {
+    if (picturesOf(await this.loadManifest(projectId)).some((p) => p.id === id)) return 'listed';
+    return (await this.pictureDb.pictures.get([projectId, pictureTrashPath(id, ext)])) ? 'in-trash' : 'none';
+  }
+
+  /**
    * Changes the picture's own description, in the list only (preflight F18): never a scene's text.
    * A picture file the list does not name gets an entry. NotFoundError for a picture neither listed nor here.
    */

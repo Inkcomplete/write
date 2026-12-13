@@ -52,4 +52,15 @@ describe('a picture’s trouble reaching the storage (3b pictureProblems)', () =
     await (store as unknown as { updateManifest(id: string, f: (m: Record<string, unknown>) => object): Promise<void> }).updateManifest(pid, (m) => ({ ...m, pictures: [...(m.pictures as object[]), { id: 'yyyyyyyyyyy1', ext: 'png', description: '', width: 0, height: 0, bytes: 0 }] }));
     expect((await source.load('yyyyyyyyyyy1', 'png')).kind).toBe('away');
   });
+
+  it('a picture in the book’s trash says so; one that is nowhere is not in the book (Replace picture… review M1)', async () => {
+    const store = await freshStore();
+    const pid = (await store.createProject('B', 'novel')).id;
+    const old = await store.addPicture(pid, { bytes: JPEG, ext: 'jpg', width: 1, height: 1 }, 'd');
+    await store.trashPicture(pid, old.id);
+    const source = pictureSource(pid);
+    expect((await source.load(old.id, 'jpg')).kind).toBe('in-trash');
+    expect((await source.load(old.id, 'png')).kind).toBe('not-in-book');
+    expect((await source.load('zzzzzzzzzzz9', 'jpg')).kind).toBe('not-in-book');
+  });
 });

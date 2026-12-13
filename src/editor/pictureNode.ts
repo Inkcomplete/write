@@ -23,7 +23,9 @@ export type PictureState =
   | { kind: 'here'; blob: Blob; key?: string }
   /** In the book's list, its bytes not on this device (yet). */
   | { kind: 'away' }
-  /** Not in the book's list (trashed, or a line from elsewhere). */
+  /** In the book's trash (Replace picture… and Move to trash leave it there). */
+  | { kind: 'in-trash' }
+  /** Not in the book's list nor its trash (deleted for good, or a line from elsewhere). */
   | { kind: 'not-in-book' };
 
 /** Where the editor's pictures come from: the book's store, for the open book. */
@@ -46,6 +48,7 @@ export interface PictureOptions {
 
 export const NOT_HERE = 'Picture not on this device yet.';
 export const NOT_IN_BOOK = 'This picture is not in the book.';
+export const IN_TRASH = 'This picture is in the trash. Restore it from the Trash screen.';
 
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
@@ -363,7 +366,7 @@ class PictureView implements NodeView {
     said.className = 'picture-description';
     const why = document.createElement('p');
     why.className = 'picture-why';
-    why.textContent = state.kind === 'away' ? NOT_HERE : NOT_IN_BOOK;
+    why.textContent = state.kind === 'away' ? NOT_HERE : state.kind === 'in-trash' ? IN_TRASH : NOT_IN_BOOK;
     this.frame.append(said, why);
   }
 
