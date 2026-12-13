@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshStore } from './testing';
 import { useWorld } from './useWorld';
 import { flushPendingSave, scheduleSave } from './autosave';
-import { addCard, mergeBoard, moveCardsToBoard, setCardsState, type WorldUi } from './worldUi';
+import { addArea, addCard, mergeBoard, moveCardsToBoard, setCardsState, type WorldUi } from './worldUi';
 import { createUndoStack } from './worldUndo';
 import { buildWorld } from '../world/model';
 import type { ProjectStore } from '../store/projectStore';
@@ -144,5 +144,48 @@ describe('Mark as', () => {
     expect(await setCardsState(current(), [gone], 'idea', ui)).toBe(false);
     expect(await setCardsState(current(), [], 'idea', ui)).toBe(false);
     expect(ui.say).not.toHaveBeenCalled();
+  });
+});
+
+const areasOf = async (boardId: string) => (await world()).boards.find((b) => b.id === boardId)!.areas;
+
+describe('Draw an area, undone and redone', () => {
+  it('a rename since the area was drawn: undo refuses, and the area keeps its name and place', async () => {
+    const board = current().boards.find((b) => b.id === magic)!;
+    const id = (await addArea(ui, board, { x: 100, y: 100, w: 400, h: 300 }))!;
+    // The writer renames it (not an undo step).
+    await useWorld.getState().act((s, p) => s.setArea(p, magic, id, { name: 'Magic' }));
+    expect(await ui.undo.undo()).toBe('failed');
+    expect(await ui.undo.redo()).toBe(false);
+    expect(await areasOf(magic)).toEqual([{ id, name: 'Magic', x: 100, y: 100, w: 400, h: 300 }]);
+  });
+
+  it('undo refuses an area moved or resized since', async () => {
+    const board = current().boards.find((b) => b.id === magic)!;
+    const id = (await addArea(ui, board, { x: 100, y: 100, w: 400, h: 300 }))!;
+    await store.setArea(pid, magic, id, { rect: { x: 100, y: 100, w: 500, h: 300 } });
+    expect(await ui.undo.undo()).toBe('failed');
+    expect(await areasOf(magic)).toEqual([{ id, name: 'Untitled area', x: 100, y: 100, w: 500, h: 300 }]);
+  });
+
+  it('undo then redo with nothing else changed: the area comes back as it was', async () => {
+    const board = current().boards.find((b) => b.id === magic)!;
+    const id = (await addArea(ui, board, { x: 100, y: 100, w: 400, h: 300 }))!;
+    expect(await ui.undo.undo()).toBe(true);
+    expect(await areasOf(magic)).toEqual([]);
+    expect(await ui.undo.redo()).toBe(true);
+    expect(await areasOf(magic)).toEqual([{ id, name: 'Untitled area', x: 100, y: 100, w: 400, h: 300 }]);
+  });
+
+  it('redo only brings the area back: it never writes its name or place again', async () => {
+    const board = current().boards.find((b) => b.id === magic)!;
+    await addArea(ui, board, { x: 100, y: 100, w: 400, h: 300 });
+    expect(await ui.undo.undo()).toBe(true);
+    const spy = vi.spyOn(store, 'setArea');
+    expect(await ui.undo.redo()).toBe(true);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0]![3]).not.toHaveProperty('name');
+    expect(spy.mock.calls[0]![3]).not.toHaveProperty('rect');
+    expect(spy.mock.calls[0]![3]).toMatchObject({ gone: false });
   });
 });

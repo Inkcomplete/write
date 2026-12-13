@@ -2536,8 +2536,15 @@ export class ProjectStore {
    * Names, moves, resizes or removes an area of a board; makes it when new. False when the board is
    * not here or cannot be read, or `areaId` is no app id. With `was` (an undo or a redo), false,
    * changing nothing, when the area is not there or its place and size are not `was` (a newer change).
+   * With `wasArea`, false, changing nothing, unless the area is there with that name, place and size,
+   * gone or not as it says (an undo or redo of drawing or deleting it, which may find it gone).
    */
-  async setArea(projectId: string, boardId: string, areaId: string, change: { name?: string; rect?: Rect; gone?: boolean; was?: Rect }): Promise<boolean> {
+  async setArea(
+    projectId: string,
+    boardId: string,
+    areaId: string,
+    change: { name?: string; rect?: Rect; gone?: boolean; was?: Rect; wasArea?: { name: string; rect: Rect; gone: boolean } },
+  ): Promise<boolean> {
     if (!isAppId(areaId)) return false;
     return this.tx('rw', this.worldTables, async () => {
       let other = false;
@@ -2548,6 +2555,15 @@ export class ProjectStore {
           const w = worldRect(change.was);
           const r = prev?.rect.v;
           if (!prev || prev.gone.v || !r || r.x !== w.x || r.y !== w.y || r.w !== w.w || r.h !== w.h) {
+            other = true;
+            return b;
+          }
+        }
+        if (change.wasArea !== undefined) {
+          const w = worldRect(change.wasArea.rect);
+          const r = prev?.rect.v;
+          const same = !!prev && !!r && prev.gone.v === change.wasArea.gone && prev.name.v === worldName(change.wasArea.name) && r.x === w.x && r.y === w.y && r.w === w.w && r.h === w.h;
+          if (!same) {
             other = true;
             return b;
           }

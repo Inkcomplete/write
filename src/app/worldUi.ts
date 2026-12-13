@@ -292,13 +292,19 @@ export function addCard(ui: WorldUi, boardId: string, at: { x: number; y: number
   return pending;
 }
 
-/** Adds `Untitled area` to a board; resolves its id. */
+/**
+ * Adds `Untitled area` to a board; resolves its id. Undoing removes it and redoing brings it back,
+ * each only while the area is as the step drew it (never over a rename, a move or a resize since),
+ * and the redo writes nothing but bringing it back.
+ */
 export async function addArea(ui: WorldUi, board: WorldBoard, rect: Rect): Promise<string | null> {
   const id = newId();
+  const drawn = { name: UNTITLED_AREA, rect };
   const done = await withUndo(
     ui,
-    (s, p) => s.setArea(p, board.id, id, { name: UNTITLED_AREA, rect, gone: false }),
-    (s, p) => s.setArea(p, board.id, id, { gone: true }),
+    (s, p) => s.setArea(p, board.id, id, { ...drawn, gone: false }),
+    (s, p) => s.setArea(p, board.id, id, { gone: true, wasArea: { ...drawn, gone: false } }),
+    (s, p) => s.setArea(p, board.id, id, { gone: false, wasArea: { ...drawn, gone: true } }),
   );
   if (!done) return null;
   ui.say(`Added the area “${UNTITLED_AREA}” to “${board.name}”.`);
