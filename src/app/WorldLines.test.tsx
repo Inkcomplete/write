@@ -290,11 +290,12 @@ describe('how a line runs', () => {
     await store.setLine(pid, d, a, {});
     await openBoard();
     await waitFor(() => expect(drawn()).toHaveLength(3));
-    expect(path(`${a}>${b}`)).toBe('M320 460 L620 460 Q630 460 630 450 L630 200');
+    // Both lines use Devourers' right side, so they are spread along it, 8 either side of its middle (460).
+    expect(path(`${a}>${b}`)).toBe('M320 452 L620 452 Q630 452 630 442 L630 200');
     expect(head(`${a}>${b}`)).toBe('630,200 635,210 625,210');
     // Iron to Devourers, level: straight, into Devourers' right side.
-    expect(path(`${d}>${a}`)).toBe('M1100 460 L320 460');
-    expect(head(`${d}>${a}`)).toBe('320,460 330,455 330,465');
+    expect(path(`${d}>${a}`)).toBe('M1100 468 L320 468');
+    expect(head(`${d}>${a}`)).toBe('320,468 330,463 330,473');
   });
 
   it('a click near any segment of an elbow, or on its corner, takes the line; the empty corner of the L does not', async () => {
@@ -321,5 +322,20 @@ describe('how a line runs', () => {
       tap(viewport(), x, y);
       expect(tools()).toBeNull();
     }
+  });
+
+  it('three lines out of one side of a card leave it at their own points, 16 apart, in the order that keeps them from crossing', async () => {
+    const a = await card('Devourers', 60, 400);
+    const b = await card('The Emptiness', 500, 60);
+    const c = await card('Salt', 500, 400);
+    const d = await card('Iron', 500, 800);
+    await store.setLine(pid, a, d, {});
+    await store.setLine(pid, a, c, {});
+    await store.setLine(pid, a, b, {});
+    await openBoard();
+    await waitFor(() => expect(drawn()).toHaveLength(3));
+    expect(path(`${a}>${b}`)).toBe('M320 444 L620 444 Q630 444 630 434 L630 180');
+    expect(path(`${a}>${c}`)).toBe('M320 460 L500 460');
+    expect(path(`${a}>${d}`)).toBe('M320 476 L620 476 Q630 476 630 486 L630 800');
   });
 });

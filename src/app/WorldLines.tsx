@@ -9,7 +9,7 @@ import { useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, 
 import { WorldUiContext, flipLine, relabelLine, removeLine } from './worldUi';
 import { cardName } from './worldWords';
 import { arrowHead, hitLine, type Point, type Segment } from '../world/geometry';
-import { labelPoint, routeBetween, routePath, type Route } from '../world/route';
+import { labelPoint, placeLabels, routeLines, routePath, type LineIn, type Route } from '../world/route';
 import type { World, WorldCard } from '../world/model';
 import type { Rect } from '../world/types';
 
@@ -50,14 +50,20 @@ const keyOf = (from: string, to: string) => `${from}>${to}`;
 /** Where a line's label sits: the middle of its label segment (one of a pair: on its own side of it, so the two labels never cover each other). */
 const labelAt = (r: Route): Point => labelPoint(r).point;
 
-/** The side of a pair's line its label goes on: the way its label segment is shifted from the unshifted route's. */
-function sideOf(a: Rect, b: Rect, r: Route, offset: number): Side {
-  if (offset === 0) return 'on';
-  const c = routeBetween(a, b, 0);
-  if (!c) return 'on';
+/** The side of a pair's line its label goes on: away from the other line of the pair (both put their labels on the same segment). */
+function sideOf(r: Route, partner: Route | undefined): Side {
+  if (!partner) return 'on';
   const { point: m, horizontal } = labelPoint(r);
-  const o = labelAt(c);
+  const o = labelAt(partner);
   return horizontal ? (m.y < o.y ? 'above' : 'below') : m.x < o.x ? 'left' : 'right';
+}
+
+/** A label chip's size, roughly, in board units (text-sm, padding 8 either side, a border; grown by the label scale when zoomed out): enough to keep chips apart. */
+const chipSize = (label: string, scale: number) => ({ w: (label.length * 7.2 + 18) * scale, h: 24 * scale });
+
+/** Where the labels go: each on its own line, moved along it where it would cover another (src/world/route.ts placeLabels). */
+function labelPlaces(lines: readonly { key: string; label: string; route: Route; side: Side }[], cards: Iterable<Rect>, scale: number): Map<string, Point> {
+  return placeLabels(lines.filter((l) => l.label).map((l) => ({ key: l.key, route: l.route, side: l.side, ...chipSize(l.label, scale) })), [...cards]);
 }
 
 /** A route's last segment, which the arrowhead sits on. */
@@ -94,9 +100,11 @@ export function touchedBy(world: World, cardId: string): Set<string> {
 }
 
 /** The lines between cards on this board, and the tags for lines to cards on other boards. */
-function layout(world: World, boardId: string, rects: ReadonlyMap<string, Rect>): { drawn: Drawn[]; tags: Tag[] } {
+function layout(world: World, boardId: string, rects: ReadonlyMap<string, Rect>): { drawn: Drawn[]; tags: Tag[]; ins: LineIn[] } {
   const keys = new Set(world.lines.map((l) => keyOf(l.from, l.to)));
   const drawn: Drawn[] = [];
+  const ins: LineIn[] = [];
+  const labels = new Map<string, string>();
   const out = new Map<string, Tag[]>();
   const into = new Map<string, Tag[]>();
   const boardName = (c: WorldCard) => world.boards.find((b) => b.id === c.boardId)?.name ?? '';
@@ -105,8 +113,8 @@ function layout(world: World, boardId: string, rects: ReadonlyMap<string, Rect>)
     const b = rects.get(l.to);
     if (a && b) {
       const offset = keys.has(keyOf(l.to, l.from)) ? (l.from < l.to ? PAIR : -PAIR) : 0;
-      const route = routeBetween(a, b, offset);
-      if (route) drawn.push({ key: keyOf(l.from, l.to), from: l.from, to: l.to, label: l.label, offset, side: sideOf(a, b, route, offset), route, at: labelAt(route) });
+      ins.push({ key: keyOf(l.from, l.to), from: l.from, to: l.to, a, b, offset });
+      labels.set(keyOf(l.from, l.to), l.label);
       continue;
     }
     // One end here, the other on another board (lines reach only live cards).
@@ -129,7 +137,13 @@ function layout(world: World, boardId: string, rects: ReadonlyMap<string, Rect>)
   for (const list of [...out.values(), ...into.values()]) {
     list.sort((x, y) => x.text.localeCompare(y.text) || (x.key < y.key ? -1 : 1)).forEach((t, i) => tags.push({ ...t, i }));
   }
-  return { drawn, tags };
+  // Every line of the board at once: lines sharing a side of a card are spread along it.
+  const routes = routeLines(ins);
+  for (const l of ins) {
+    const route = routes.get(l.key);
+    if (route) drawn.push({ key: l.key, from: l.from, to: l.to, label: labels.get(l.key) ?? '', offset: l.offset, side: sideOf(route, routes.get(keyOf(l.to, l.from))), route, at: labelAt(route) });
+  }
+  return { drawn, tags, ins };
 }
 
 export default function WorldLines({
@@ -138,6 +152,7 @@ export default function WorldLines({
   rects,
   selected,
   onGo,
+  labelScale = 1,
   ref,
 }: {
   world: World;
@@ -148,18 +163,25 @@ export default function WorldLines({
   selected: string[];
   /** Goes to a card on another board (a tag). */
   onGo(cardId: string): void;
+  /** How much label chips are grown at this zoom (CSS --world-kl), in steps: labels are kept apart at their drawn size. */
+  labelScale?: number;
   ref?: Ref<LinesHandle>;
 }) {
   const ui = useContext(WorldUiContext);
-  const { drawn, tags } = useMemo(() => layout(world, boardId, rects), [world, boardId, rects]);
+  const routed = useMemo(() => layout(world, boardId, rects), [world, boardId, rects]);
+  // Labels are kept off each other and off cards; only this is done again when the zoom grows them.
+  const { drawn, tags, ins } = useMemo(() => {
+    const places = labelPlaces(routed.drawn, rects.values(), labelScale);
+    return { ...routed, drawn: routed.drawn.map((d) => ({ ...d, at: places.get(d.key) ?? d.at })) };
+  }, [routed, rects, labelScale]);
   const [sel, setSel] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const svg = useRef<SVGSVGElement>(null);
   const layer = useRef<HTMLDivElement>(null);
   const draftLine = useRef<SVGLineElement>(null);
   const draftHead = useRef<SVGPolygonElement>(null);
-  const now = useRef({ drawn, tags, rects, world, sel });
-  now.current = { drawn, tags, rects, world, sel };
+  const now = useRef({ drawn, tags, ins, rects, world, sel, labelScale });
+  now.current = { drawn, tags, ins, rects, world, sel, labelScale };
 
   const selLine = drawn.find((l) => l.key === sel) ?? null;
   const editLine = drawn.find((l) => l.key === editing) ?? null;
@@ -176,7 +198,16 @@ export default function WorldLines({
   useImperativeHandle(ref, () => ({
     track(ids) {
       const moving = new Set(ids);
-      const lines = now.current.drawn.filter((l) => moving.has(l.from) || moving.has(l.to));
+      const touches = (set: Set<string>) => (l: { from: string; to: string }) => set.has(l.from) || set.has(l.to);
+      // A moved card can change the slots on the sides of the cards at the other ends of its lines, so
+      // their lines are drawn again too; slotting them needs every line of the cards they reach.
+      const affected = new Set(moving);
+      for (const l of now.current.ins) if (touches(moving)(l)) affected.add(l.from).add(l.to);
+      const lines = now.current.drawn.filter(touches(affected));
+      const reach = new Set(affected);
+      for (const l of lines) reach.add(l.from).add(l.to);
+      const pool = now.current.ins.filter(touches(reach));
+      const shown = new Map(now.current.drawn.map((l) => [l.key, l]));
       const tagged = now.current.tags.filter((t) => moving.has(t.card));
       const find = <T extends Element>(sel: string) => (svg.current?.querySelector<T>(sel) ?? layer.current?.querySelector<T>(sel)) || null;
       const parts = lines.map((l) => ({
@@ -192,16 +223,21 @@ export default function WorldLines({
           const p = at.get(id);
           return r && p ? { ...r, x: p.x, y: p.y } : r;
         };
+        const placed = pool.map((l) => ({ ...l, a: rectOf(l.from) ?? l.a, b: rectOf(l.to) ?? l.b }));
+        const routes = routeLines(placed);
+        const places = labelPlaces(placed.flatMap((l) => {
+          const route = routes.get(l.key);
+          const d = shown.get(l.key);
+          return route && d ? [{ key: l.key, label: d.label, route, side: d.side }] : [];
+        }), [...base.keys()].map((id) => rectOf(id)!), now.current.labelScale);
         for (const { l, g, label } of parts) {
-          const a = rectOf(l.from);
-          const b = rectOf(l.to);
-          const r = a && b ? routeBetween(a, b, l.offset) : null;
+          const r = routes.get(l.key) ?? null;
           if (!g) continue;
           g.style.display = r ? '' : 'none';
           if (label) label.style.display = r ? '' : 'none';
           if (!r) continue;
           paintLine(g, r);
-          if (label) label.style.transform = translate(labelAt(r));
+          if (label) label.style.transform = translate(places.get(l.key) ?? labelAt(r));
         }
         for (const { t, stub, el } of tagParts) {
           const r = rectOf(t.card);
