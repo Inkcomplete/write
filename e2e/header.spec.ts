@@ -86,6 +86,12 @@ test('the header: five tools, then the save status and Settings; one row on a de
     for (const part of [views.getByRole('link', { name: 'Write' }), views.getByRole('link', { name: /Procrastinote/ }), header.locator('a.topbar-status'), header.getByRole('link', { name: 'Settings' })]) {
       await expect(part, `${width}`).toBeInViewport({ ratio: 1 });
     }
+    // Every tab can be reached: in sight, or brought into sight when it takes focus.
+    for (const link of await views.getByRole('link').all()) {
+      await link.focus();
+      await expect(link, `${width}`).toBeInViewport({ ratio: 1 });
+    }
+    await views.getByRole('link', { name: 'Write' }).focus();
     if (shots) await page.screenshot({ path: `${shots}/header-${width}.png`, clip: { x: 0, y: 0, width, height: 200 } });
   }
 });
