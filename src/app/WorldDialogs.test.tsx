@@ -261,7 +261,7 @@ describe('Merge into… and Mark all cards as…', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Merge “Magic” into…' });
     expect(options(dialog)).toEqual(['Multiverse', 'Places']);
     expect(
-      within(dialog).getByText('Every card of “Magic” moves to the board you choose, into a new area named “Magic”. Lines are kept. The board “Magic” is then removed.'),
+      within(dialog).getByText('Every card of “Magic” moves to the board you choose, into a new area named “Magic”. Lines are kept. The board “Magic” is then removed. Its own areas are not kept.'),
     ).toBeVisible();
     expect(within(dialog).getByRole('button', { name: 'Merge' })).toBeDisabled();
     await userEvent.click(within(dialog).getByRole('radio', { name: 'Multiverse' }));

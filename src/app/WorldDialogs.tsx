@@ -188,7 +188,7 @@ export function MergeDialog({ world, boardId, onMerge, onClose }: { world: World
   return (
     <Shell title={`Merge “${name}” into…`} action="Merge" disabled={!to || !others.some((b) => b.id === to)} onAction={() => to && onMerge(to)} onClose={onClose}>
       <Choices legend="Boards" options={others.map((b) => ({ value: b.id, label: b.name }))} value={to} onChange={setTo} />
-      <p>{`Every card of “${name}” moves to the board you choose, into a new area named “${name}”. Lines are kept. The board “${name}” is then removed.`}</p>
+      <p>{`Every card of “${name}” moves to the board you choose, into a new area named “${name}”. Lines are kept. The board “${name}” is then removed. Its own areas are not kept.`}</p>
     </Shell>
   );
 }
