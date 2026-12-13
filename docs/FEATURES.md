@@ -28,7 +28,7 @@ Last updated: 13 December 2026.
 
 ### How it looks, and pictures
 - **How the page looks.** Choose the typeface (seven that come with the app, such as Literata, EB Garamond, Atkinson Hyperlegible and OpenDyslexic, or your device's own), the text size, the line spacing (up to double, with indented paragraphs like a manuscript) and the page width, from the Aa button above the text or in Settings. The look follows you to your other devices. The typefaces work offline.
-- **Pictures.** Put pictures in scenes, sketchpads and story bible entries: insert, paste or drop one, with a description for screen readers and an optional caption. Location and camera details are removed when a picture comes in. Pictures sync with the book, go into the zip, the Word export, the e-book and the printed book, and are never sent to Claude: Claude gets only the picture's description.
+- **Pictures.** Put pictures in scenes, sketchpads and story bible entries: insert, paste or drop one, with a description for screen readers and an optional caption. Replace a picture with another file everywhere it is used at once, each place keeping its own description; the old one goes to the trash. Location and camera details are removed when a picture comes in. Pictures sync with the book, go into the zip, the Word export, the e-book and the printed book, and are never sent to Claude: Claude gets only the picture's description.
 - **A cover and a Pictures page.** Give the book a cover, shown on the home screen and, if you like, as the first page of the Word export and the e-book. The Pictures page lists every picture in the book, where each is used, and lets you describe, download or trash it.
 
 ### Planning
