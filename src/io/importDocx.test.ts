@@ -178,4 +178,20 @@ describe('lists, strike-through and underline', () => {
     const { blocks } = await docxToBlocks(docx.buffer.slice(docx.byteOffset, docx.byteOffset + docx.byteLength) as ArrayBuffer);
     expect(splitManuscript(blocks)[0]!.scenes[0]!.body).toBe(body);
   });
+
+  it('pinned (final review I5): through Word, two numbered lists that meet come back as one, and an empty item is dropped; no word is lost', async () => {
+    const roundTrip = async (body: string) => {
+      const input: ManuscriptInput = {
+        manifest: { ...createManifest('Book', 'novel'), binder: [{ id: 's', type: 'scene' }] },
+        index: [{ id: 's', page: 'text' }],
+        scenes: [{ meta: { id: 's', title: 'S', synopsis: '', status: 'first-draft', pov: '', place: '', wordTarget: null, updated: '2026-12-07T00:00:00.000Z', facts: [], factsEdited: [] }, body }],
+      };
+      const docx = buildDocx(buildManuscript(input, { sceneTitles: false, titleBlock: false }), { paper: 'a4', title: 'Book' });
+      const { blocks } = await docxToBlocks(docx.buffer.slice(docx.byteOffset, docx.byteOffset + docx.byteLength) as ArrayBuffer);
+      return splitManuscript(blocks)[0]!.scenes[0]!.body;
+    };
+    // Word (mammoth) groups list paragraphs by kind and level, and the import drops empty items, as it drops empty paragraphs.
+    expect(await roundTrip('<!-- list -->\n\n1. a\n\n2. b\n\n<!-- list -->\n\n1. c\n\n2. d')).toBe('<!-- list -->\n\n1. a\n\n2. b\n\n3. c\n\n4. d');
+    expect(await roundTrip('<!-- list -->\n\n- a\n\n-\n\n- c')).toBe('<!-- list -->\n\n- a\n\n- c');
+  });
 });
