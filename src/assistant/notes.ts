@@ -7,9 +7,13 @@
 import { NOTES_LIMITS } from './defaults';
 import { carriesPicture } from '../project/pictures';
 import type { SceneMeta } from '../project/types';
+import type { WorldRuleRef } from './worldRules';
 
-/** `unfilmable` only in a screenplay (F31): action that states a thought or feeling the camera cannot see. */
-export type NoteKind = 'continuity' | 'pacing' | 'repetition' | 'unfilmable';
+/**
+ * `unfilmable` only in a screenplay (F31): action that states a thought or feeling the camera cannot
+ * see. `world` only when the world's rules went (Rule the World): the scene breaks one of them.
+ */
+export type NoteKind = 'continuity' | 'pacing' | 'repetition' | 'unfilmable' | 'world';
 
 export interface NoteAnswer {
   quote: string;
@@ -17,6 +21,8 @@ export interface NoteAnswer {
   note: string;
   /** A small change to the quote that would settle the note: `find` is exactly once in `quote`. */
   suggestion?: { find: string; replace: string };
+  /** A world note's rule: the card it breaks. */
+  rule?: { cardId: string; title: string };
 }
 
 /** The kinds of note in a novel. */
@@ -29,6 +35,7 @@ export const NOTE_KIND_LABEL: Record<NoteKind, string> = {
   pacing: 'Pacing',
   repetition: 'Repetition',
   unfilmable: 'Unfilmable',
+  world: 'World',
 };
 
 /** An unfilmable note's text (F31): always this, built here from the quote, never Claude's own wording. */
@@ -102,6 +109,39 @@ export const SCREENPLAY_NOTES_SCHEMA = {
   },
 } as const;
 
+/** A notes schema that also takes a world note, with its optional `rule` (the number in square brackets). */
+function withWorld<S extends typeof NOTES_SCHEMA | typeof SCREENPLAY_NOTES_SCHEMA>(schema: S) {
+  const items = schema.properties.notes.items;
+  return {
+    ...schema,
+    properties: {
+      ...schema.properties,
+      notes: {
+        ...schema.properties.notes,
+        items: {
+          ...items,
+          properties: {
+            ...items.properties,
+            kind: { type: 'string', enum: [...items.properties.kind.enum, 'world'] },
+            rule: { type: 'integer' },
+          },
+        },
+      },
+    },
+  } as const;
+}
+const NOTES_WORLD_SCHEMA = withWorld(NOTES_SCHEMA);
+const SCREENPLAY_NOTES_WORLD_SCHEMA = withWorld(SCREENPLAY_NOTES_SCHEMA);
+
+/**
+ * The schema of a notes request: NOTES_SCHEMA or SCREENPLAY_NOTES_SCHEMA themselves without the
+ * world, so no request changes by a byte while "Check against the world’s rules" is off.
+ */
+export function notesSchema(options: { script: boolean; world: boolean }): object {
+  if (options.world) return options.script ? SCREENPLAY_NOTES_WORLD_SCHEMA : NOTES_WORLD_SCHEMA;
+  return options.script ? SCREENPLAY_NOTES_SCHEMA : NOTES_SCHEMA;
+}
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isString = (v: unknown): v is string => typeof v === 'string';
 /** A letter, digit or combining mark: part of a word. */
@@ -144,9 +184,15 @@ export function noteKey(n: Pick<NoteAnswer, 'kind' | 'quote'>): string {
 
 /**
  * The answer's notes and facts, checked; null if the answer does not have the expected shape.
- * `kinds`: the kinds the book takes (a screenplay's add `unfilmable`, whose text is unfilmableNote).
+ * `kinds`: the kinds the book takes (a screenplay's add `unfilmable`, whose text is unfilmableNote;
+ * `world` when the world's rules went). `rules`: the rules sent; a world note whose `rule` is not
+ * one of their numbers is dropped.
  */
-export function readNotesAnswer(value: unknown, kinds: readonly NoteKind[] = NOTE_KINDS): { notes: NoteAnswer[]; facts: string[] } | null {
+export function readNotesAnswer(
+  value: unknown,
+  kinds: readonly NoteKind[] = NOTE_KINDS,
+  rules: readonly WorldRuleRef[] = [],
+): { notes: NoteAnswer[]; facts: string[] } | null {
   if (!isObject(value) || !Array.isArray(value.notes)) return null;
   const facts = Array.isArray(value.facts) ? value.facts.filter(isString) : [];
   const notes: NoteAnswer[] = [];
@@ -158,10 +204,14 @@ export function readNotesAnswer(value: unknown, kinds: readonly NoteKind[] = NOT
     const kind = raw.kind as NoteKind;
     const text = kind === 'unfilmable' ? unfilmableNote(quote) : raw.note.trim();
     if (quote.trim() === '' || text === '') continue;
+    const rule = kind === 'world' ? rules.find((r) => r.number === raw.rule) : undefined;
+    if (kind === 'world' && !rule) continue;
     if (seen.has(noteKey({ kind, quote }))) continue;
     seen.add(noteKey({ kind, quote }));
     const suggestion = readSuggestion(quote, raw.suggestion);
-    notes.push(suggestion ? { quote, kind, note: text, suggestion } : { quote, kind, note: text });
+    const note: NoteAnswer = suggestion ? { quote, kind, note: text, suggestion } : { quote, kind, note: text };
+    if (rule) note.rule = { cardId: rule.cardId, title: rule.title };
+    notes.push(note);
   }
   return { notes, facts };
 }

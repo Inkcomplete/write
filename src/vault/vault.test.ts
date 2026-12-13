@@ -170,17 +170,17 @@ describe('vault state', () => {
 describe('assistant switches', () => {
   it('the first key saved switches fix, continue and notes on', async () => {
     await setApiKey(KEY, PASS);
-    expect((await loadSettings()).assistant).toEqual({ fix: 'on', continue: 'on', notes: 'on' });
+    expect((await loadSettings()).assistant).toEqual({ fix: 'on', continue: 'on', notes: 'on', worldRules: 'off', worldAsk: 'off' });
   });
 
   it('replacing an existing key leaves the switches as the writer set them', async () => {
     await setApiKey(KEY, PASS);
     await saveSettings({ assistant: { fix: 'ask', notes: 'off' } });
     await setApiKey('sk-ant-another-key-1234', PASS);
-    expect((await loadSettings()).assistant).toEqual({ fix: 'ask', continue: 'on', notes: 'off' });
+    expect((await loadSettings()).assistant).toEqual({ fix: 'ask', continue: 'on', notes: 'off', worldRules: 'off', worldAsk: 'off' });
     await forgetOnThisDevice();
     await setApiKey('sk-ant-third-key-5678', PASS);
-    expect((await loadSettings()).assistant).toEqual({ fix: 'ask', continue: 'on', notes: 'off' });
+    expect((await loadSettings()).assistant).toEqual({ fix: 'ask', continue: 'on', notes: 'off', worldRules: 'off', worldAsk: 'off' });
   });
 });
 

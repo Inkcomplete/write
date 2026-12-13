@@ -7,6 +7,7 @@ import { STATUS_TEXT, statusForReason } from './status';
 import { WHOLE_BOOK_LIMITS } from './defaults';
 import { plural } from '../app/format';
 import type { AssistantRequest, UnavailableReason } from './types';
+import type { WorldRuleRef } from './worldRules';
 
 export const ASK_EMPTY_TEXT = 'Your questions and Claude’s answers will appear here.';
 export const ASK_NO_SCENE_TEXT = 'Open a scene to ask about it.';
@@ -90,8 +91,10 @@ export function bookConfirmText(c: {
   cost: { send: number; withAnswer: number } | null;
   /** The story bible goes too. */
   bible?: boolean;
+  /** The world's rules go too. */
+  world?: boolean;
 }): string {
-  return `This sends the whole book to Claude (${c.model})${c.bible ? ', with your story bible' : ''}: about ${n(c.words)} words, about ${n(c.tokens)} tokens (estimated).${costText(c.cost)}`;
+  return `This sends the whole book to Claude (${c.model})${c.bible ? ', with your story bible' : ''}${c.world ? ', with your world’s rules' : ''}: about ${n(c.words)} words, about ${n(c.tokens)} tokens (estimated).${costText(c.cost)}`;
 }
 
 /** Asked again when Claude's exact count is well above the estimate the writer agreed to. */
@@ -174,27 +177,53 @@ export const WHOLE_BOOK_SCHEMA = {
   },
 } as const;
 
+const WHOLE_BOOK_WORLD_SCHEMA = {
+  ...WHOLE_BOOK_SCHEMA,
+  properties: {
+    findings: {
+      ...WHOLE_BOOK_SCHEMA.properties.findings,
+      items: {
+        ...WHOLE_BOOK_SCHEMA.properties.findings.items,
+        properties: { ...WHOLE_BOOK_SCHEMA.properties.findings.items.properties, rule: { type: 'integer' } },
+      },
+    },
+  },
+} as const;
+
+/** The whole-book schema: WHOLE_BOOK_SCHEMA itself without the world; with it, a finding may name a rule. */
+export function wholeBookSchema(world: boolean): object {
+  return world ? WHOLE_BOOK_WORLD_SCHEMA : WHOLE_BOOK_SCHEMA;
+}
+
 export interface FindingGroup {
   /** The scene's id, or null for findings about the book as a whole. */
   sceneId: string | null;
   heading: string;
-  notes: string[];
+  /** Each finding; `rule`: the rule of the world it names, when one was sent. */
+  notes: { text: string; rule?: { cardId: string; title: string } }[];
 }
 
 /**
  * The answer's findings grouped by scene in manuscript order, the book as a whole last; null if the
- * answer does not have the expected shape. A number that is no scene counts as the whole book.
+ * answer does not have the expected shape. A number that is no scene counts as the whole book. A
+ * finding's rule is kept only when it is the number of one of `rules` (the rules sent).
  */
-export function groupFindings(value: unknown, scenes: readonly { position: number; id: string; title: string }[]): FindingGroup[] | null {
+export function groupFindings(
+  value: unknown,
+  scenes: readonly { position: number; id: string; title: string }[],
+  rules: readonly WorldRuleRef[] = [],
+): FindingGroup[] | null {
   if (typeof value !== 'object' || value === null || !Array.isArray((value as { findings?: unknown }).findings)) return null;
   const raw = (value as { findings: unknown[] }).findings.slice(0, WHOLE_BOOK_LIMITS.maxFindings);
-  const byScene = new Map<string | null, string[]>();
+  const byScene = new Map<string | null, FindingGroup['notes']>();
   for (const f of raw) {
     if (typeof f !== 'object' || f === null) continue;
-    const { scene, note } = f as { scene?: unknown; note?: unknown };
+    const { scene, note, rule } = f as { scene?: unknown; note?: unknown; rule?: unknown };
     if (typeof note !== 'string' || note.trim() === '') continue;
     const id = scenes.find((s) => s.position === scene)?.id ?? null;
-    byScene.set(id, [...(byScene.get(id) ?? []), note.trim()]);
+    const named = rules.find((r) => r.number === rule);
+    const finding = named ? { text: note.trim(), rule: { cardId: named.cardId, title: named.title } } : { text: note.trim() };
+    byScene.set(id, [...(byScene.get(id) ?? []), finding]);
   }
   const groups: FindingGroup[] = scenes
     .filter((s) => byScene.has(s.id))

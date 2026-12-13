@@ -845,3 +845,50 @@ describe('keeping a note as one of the writer’s notes (step 5b Task 10, F39)',
     expect(notes()[0]!.kept).toBe(true);
   });
 });
+
+describe('the world’s rules (Rule the World)', () => {
+  const RULES = [{ number: 1, cardId: 'c00000000001', title: 'Devourers' }];
+  const BLOCK = '# The world’s rules: the writer’s settled world-building cards\n\n## [1] Devourers (board: Magic)\nThey eat salt.';
+  async function worldContext(body: string) {
+    return { stable: [BLOCK, 'STABLE CONTEXT'], scene: `# The scene being written: Low water\n\n${body}`, world: { rules: RULES, leftOut: [] } };
+  }
+  type Kinds = { properties: { notes: { items: { properties: { kind: { enum: string[] }; rule?: unknown } } } } };
+  const kindsOf = (schema: unknown) => (schema as Kinds).properties.notes.items.properties.kind.enum;
+
+  it('with rules, the request’s instructions, schema and first stable part carry the world; a world note is published with its rule', async () => {
+    fake.script(answer([{ quote: 'Two boats broke loose', kind: 'world', note: 'Boats cannot break loose here.', rule: 1 }, { ...boats, quote: 'harbour light', kind: 'world', rule: 4 }]));
+    makeEditor(HTML, { over: { loadContext: worldContext } });
+    getNotesActions(SID)!.checkNow();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(fake.requests).toHaveLength(1));
+    const req = fake.requests[0]!;
+    expect(req.instructions).toContain('Also leave a "world" note');
+    expect(req.stable[0]).toBe(BLOCK);
+    expect(kindsOf(req.schema)).toEqual(['continuity', 'pacing', 'repetition', 'world']);
+    await vi.waitFor(() => expect(notes()).toHaveLength(1));
+    expect(notes()[0]).toMatchObject({ kind: 'world', note: 'Boats cannot break loose here.', rule: { cardId: 'c00000000001', title: 'Devourers' } });
+  });
+
+  it('without rules, the request is as before: no world in the instructions or the schema, and a world note is dropped', async () => {
+    fake.script(answer([{ quote: 'Two boats broke loose', kind: 'world', note: 'X.', rule: 1 }]));
+    makeEditor();
+    getNotesActions(SID)!.checkNow();
+    await vi.waitFor(() => expect(fake.requests).toHaveLength(1));
+    const req = fake.requests[0]!;
+    expect(req.instructions).toBe(NOTES_TEXT.instructions);
+    expect(kindsOf(req.schema)).toEqual(['continuity', 'pacing', 'repetition']);
+    expect(JSON.stringify(req.schema)).not.toContain('rule');
+    await vi.waitFor(() => expect(getSceneNotes(SID).running).toBe(false));
+    expect(notes()).toEqual([]);
+  });
+
+  it('in a screenplay the schema holds both unfilmable and world', async () => {
+    fake.script(answer([]));
+    makeEditor(HTML, { over: { loadContext: worldContext, script: true } });
+    getNotesActions(SID)!.checkNow();
+    await vi.waitFor(() => expect(fake.requests).toHaveLength(1));
+    expect(kindsOf(fake.requests[0]!.schema)).toEqual(['continuity', 'pacing', 'repetition', 'unfilmable', 'world']);
+    expect(fake.requests[0]!.instructions).toContain('"unfilmable"');
+    expect(fake.requests[0]!.instructions).toContain('"world"');
+  });
+});

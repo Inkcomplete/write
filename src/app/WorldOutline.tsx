@@ -16,6 +16,10 @@ import { readingOrder } from '../world/layout';
 /** A new area's size (Task 5's choice; the Board lets the writer resize it). */
 const NEW_AREA = { w: 600, h: 400 };
 
+/** Said on a row whose Settled card is left out of the world's rules. */
+export const LEFT_OUT_TEXT = 'Not sent to Claude: over the limit';
+const NONE: ReadonlySet<string> = new Set();
+
 type Dialog = { kind: 'board' | 'area' | 'state'; ids: string[] } | null;
 
 export default function WorldOutline({
@@ -23,8 +27,11 @@ export default function WorldOutline({
   openBoardId,
   openCardId,
   onOpenCard,
+  leftOut = NONE,
 }: {
   world: World;
+  /** Settled cards Claude does not read because the rules are over the limit (Rule the World, D7). */
+  leftOut?: ReadonlySet<string>;
   openBoardId: string | null;
   openCardId: string | null;
   /** Opens a card in the side panel; `fresh` for a card just added (its title is selected). */
@@ -161,13 +168,13 @@ export default function WorldOutline({
                     />
                   }
                 >
-                  <Rows cards={cards.filter((c) => areaOf(board, c)?.id === area.id)} world={world} ticked={ticked} openCardId={openCardId} onTick={tick} onOpen={onOpenCard} empty="No cards in this area yet." />
+                  <Rows cards={cards.filter((c) => areaOf(board, c)?.id === area.id)} world={world} leftOut={leftOut} ticked={ticked} openCardId={openCardId} onTick={tick} onOpen={onOpenCard} empty="No cards in this area yet." />
                 </Group>
               );
             })}
             {outside.length > 0 && (
               <Group heading="Not in an area" label="Not in an area">
-                <Rows cards={outside} world={world} ticked={ticked} openCardId={openCardId} onTick={tick} onOpen={onOpenCard} />
+                <Rows cards={outside} world={world} leftOut={leftOut} ticked={ticked} openCardId={openCardId} onTick={tick} onOpen={onOpenCard} />
               </Group>
             )}
           </BoardSection>
@@ -178,6 +185,7 @@ export default function WorldOutline({
           <Rows
             cards={world.unplaced.map((id) => world.cards.get(id)).filter((c): c is WorldCard => !!c)}
             world={world}
+            leftOut={leftOut}
             ticked={ticked}
             openCardId={openCardId}
             onTick={tick}
@@ -321,6 +329,7 @@ export function AreaMenu({
 function Rows({
   cards,
   world,
+  leftOut,
   ticked,
   openCardId,
   onTick,
@@ -329,6 +338,7 @@ function Rows({
 }: {
   cards: WorldCard[];
   world: World;
+  leftOut: ReadonlySet<string>;
   ticked: string[];
   openCardId: string | null;
   onTick(id: string, on: boolean): void;
@@ -344,7 +354,8 @@ function Rows({
         const n = out.length + into.length;
         const links = n === 0 ? '' : n === 1 ? '1 connection' : `${n.toLocaleString('en-US')} connections`;
         // The name is spelled out, so it reads the same whatever the layout: title, state, connections.
-        const said = [name, STATE_LABELS[c.state], links].filter(Boolean).join(', ');
+        const left = leftOut.has(c.id) ? LEFT_OUT_TEXT : '';
+        const said = [name, STATE_LABELS[c.state], links, left].filter(Boolean).join(', ');
         return (
           <li key={c.id} className={c.id === openCardId ? 'world-row open' : 'world-row'}>
             <input type="checkbox" aria-label={`Select “${name}”`} checked={ticked.includes(c.id)} onChange={(e) => onTick(c.id, e.target.checked)} />
@@ -356,6 +367,7 @@ function Rows({
                 </span>
               )}
               {links && <span className="world-row-links">{links}</span>}
+              {left && <span className="world-row-left-out">{left}</span>}
             </button>
           </li>
         );

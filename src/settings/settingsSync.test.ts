@@ -134,7 +134,7 @@ describe('syncSettings: settings.json', () => {
     await switchTo(b);
     await syncSettings(drive);
     for (const s of [await loadSettings(), normaliseSettings(await remoteJson('settings.json'))]) {
-      expect(s.assistant).toEqual({ fix: 'ask', continue: 'off', notes: 'on' });
+      expect(s.assistant).toEqual({ fix: 'ask', continue: 'off', notes: 'on', worldRules: 'off', worldAsk: 'off' });
       expect(s.models.deep).toBe('b-deep');
     }
   });

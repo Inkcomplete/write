@@ -17,6 +17,9 @@ import { useRoute } from './router';
 import { readWorldView, rememberWorldView } from './worldViewMemory';
 import { WorldUiContext, type WorldUi } from './worldUi';
 import { isLive } from '../world/model';
+import { buildWorldRules, worldReadsText } from '../assistant/worldRules';
+import { useSettings } from '../settings/settings';
+import { useVault } from '../vault/vault';
 import { flushPendingSave } from './autosave';
 import type { ProjectKind } from '../project/types';
 import './world.css';
@@ -63,6 +66,12 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
   const [selected, setSelected] = useState<string[]>([]);
   // A card arrived at from a line's tag: the Board brings it to the middle and focuses it.
   const [goTo, setGoTo] = useState<{ id: string; n: number } | null>(null);
+  // What Claude reads of the boards (Task 9): said only once a key is saved.
+  const settings = useSettings();
+  const { state: vault } = useVault();
+  const why = settings.perBook[projectId]?.assistantOff ? 'book-off' : settings.assistant.worldRules === 'on' ? 'on' : 'switch-off';
+  const rules = useMemo(() => (why === 'on' ? buildWorldRules(world) : null), [why, world]);
+  const leftOut = useMemo(() => new Set(rules?.leftOut.map((c) => c.cardId) ?? []), [rules]);
 
   useEffect(() => {
     if (loadedFor !== projectId) void useWorld.getState().load(projectId);
@@ -267,6 +276,7 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
             </div>
           )}
         </div>
+        {vault !== 'none' && <p className="world-claude">{worldReadsText(rules, why)}</p>}
         {notices.map((n) => (
           <p key={n} className="world-notice">
             {n}
@@ -329,7 +339,7 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
                   openCardId={panel?.cardId ?? null}
                 />
               ) : (
-                <WorldOutline world={world} openBoardId={openId} openCardId={panel?.cardId ?? null} onOpenCard={(id, fresh) => showCard(id, fresh)} />
+                <WorldOutline world={world} leftOut={leftOut} openBoardId={openId} openCardId={panel?.cardId ?? null} onOpenCard={(id, fresh) => showCard(id, fresh)} />
               )}
             </div>
           )}

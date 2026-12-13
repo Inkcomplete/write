@@ -13,6 +13,8 @@ export const GLOBAL_FIELDS = [
   'assistant.fix',
   'assistant.continue',
   'assistant.notes',
+  'assistant.worldRules',
+  'assistant.worldAsk',
   'models.fast',
   'models.deep',
   'look.font',
@@ -22,6 +24,13 @@ export const GLOBAL_FIELDS = [
 ] as const;
 export type GlobalField = (typeof GLOBAL_FIELDS)[number];
 const isLookField = (f: string) => f.startsWith('look.');
+/**
+ * Fields that came after per-field stamps: one a file has no stamp for was never changed there, so
+ * its stamp is the epoch (not the file's `updated`, which would let an older device's file switch
+ * it back).
+ */
+const LATER_FIELDS: ReadonlySet<string> = new Set(['assistant.worldRules', 'assistant.worldAsk']);
+const isLaterField = (f: string) => isLookField(f) || LATER_FIELDS.has(f);
 
 /**
  * Settings merge field by field (src/settings/settingsSync.ts): each global setting has its own
@@ -30,7 +39,15 @@ const isLookField = (f: string) => f.startsWith('look.');
  */
 export interface Settings {
   version: 1;
-  assistant: { fix: 'on' | 'ask' | 'off'; continue: 'on' | 'off'; notes: 'on' | 'off' };
+  assistant: {
+    fix: 'on' | 'ask' | 'off';
+    continue: 'on' | 'off';
+    notes: 'on' | 'off';
+    /** Rule the World: the Settled cards go with notes, questions, Continue and the whole-book check. */
+    worldRules: 'on' | 'off';
+    /** Rule the World: asking Claude about a card. */
+    worldAsk: 'on' | 'off';
+  };
   models: { fast: string; deep: string };
   /**
    * How the writing page looks (src/app/look.ts): only what was chosen, each a value this version
@@ -68,7 +85,7 @@ const stampsAt = (time: string) => Object.fromEntries(GLOBAL_FIELDS.map((f) => [
 export function defaultSettings(): Settings {
   return {
     version: 1,
-    assistant: { fix: 'off', continue: 'off', notes: 'off' },
+    assistant: { fix: 'off', continue: 'off', notes: 'off', worldRules: 'off', worldAsk: 'off' },
     models: { fast: DEFAULT_FAST_MODEL, deep: DEFAULT_DEEP_MODEL },
     look: {},
     perBook: {},
@@ -125,7 +142,7 @@ function believed(s: Settings, now = Date.now()): Settings {
 
 const KNOWN = {
   top: ['version', 'assistant', 'models', 'look', 'perBook', 'stamps', 'updated'],
-  assistant: ['fix', 'continue', 'notes'],
+  assistant: ['fix', 'continue', 'notes', 'worldRules', 'worldAsk'],
   models: ['fast', 'deep'],
   stamps: [...GLOBAL_FIELDS] as string[],
   book: ['assistantOff', 'updated'],
@@ -239,9 +256,9 @@ export function normaliseSettings(raw: unknown): Settings {
   const m = isObject(raw.models) ? raw.models : {};
   const fileStamp = isStamp(raw.updated) ? raw.updated : d.updated;
   const rawStamps = isObject(raw.stamps) ? raw.stamps : {};
-  // The look came after stamps: a look field without its own stamp was never changed.
+  // The look and the world switches came after stamps: such a field without its own stamp was never changed.
   const stamps = Object.fromEntries(
-    GLOBAL_FIELDS.map((f) => [f, isStamp(rawStamps[f]) ? rawStamps[f] : isLookField(f) ? EPOCH : fileStamp]),
+    GLOBAL_FIELDS.map((f) => [f, isStamp(rawStamps[f]) ? rawStamps[f] : isLaterField(f) ? EPOCH : fileStamp]),
   ) as Record<GlobalField, string>;
   const perBook: Settings['perBook'] = {};
   if (isObject(raw.perBook)) {
@@ -259,6 +276,8 @@ export function normaliseSettings(raw: unknown): Settings {
       fix: pick(a.fix, ['on', 'ask', 'off'], d.assistant.fix),
       continue: pick(a.continue, ['on', 'off'], d.assistant.continue),
       notes: pick(a.notes, ['on', 'off'], d.assistant.notes),
+      worldRules: pick(a.worldRules, ['on', 'off'], d.assistant.worldRules),
+      worldAsk: pick(a.worldAsk, ['on', 'off'], d.assistant.worldAsk),
     },
     models: { fast: text(m.fast, d.models.fast), deep: text(m.deep, d.models.deep) },
     look: readLook(raw.look),

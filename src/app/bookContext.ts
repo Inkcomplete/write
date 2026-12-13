@@ -4,7 +4,14 @@ import { useProject } from './useProject';
 import { pendingBibleSaveFor, pendingSaveExt, pendingSaveFor } from './autosave';
 import { getStore } from './store';
 import { NotFoundError } from '../store/projectStore';
-import { buildContext, titleOf, type BibleEntry, type ContextInput } from '../assistant/context';
+import { buildContext, titleOf, type BibleEntry, type ContextInput, type WorldSent } from '../assistant/context';
+import { buildWorldRules, type WorldRules } from '../assistant/worldRules';
+import { setWorldNotice } from '../assistant/assistantStore';
+import { getVault } from '../vault/vault';
+import { useWorld } from './useWorld';
+import { pendingCardSaveFor } from './autosave';
+import { plural } from './format';
+import type { World } from '../world/model';
 import { getSettings } from '../settings/settings';
 import type { BibleMeta, Manifest, SceneMeta } from '../project/types';
 import { sceneExt } from '../project/paths';
@@ -77,6 +84,42 @@ function ownScenes(projectId: string, manifest: Pick<Manifest, 'kind'>) {
   };
 }
 
+/** The world with each card's unsaved title and text in place of what is stored. */
+function withUnsaved(projectId: string, world: World): World {
+  const cards = new Map(world.cards);
+  for (const [id, card] of world.cards) {
+    const typed = pendingCardSaveFor(projectId, id);
+    if (typed) cards.set(id, { ...card, title: typed.meta.title, body: typed.body });
+  }
+  return { ...world, cards };
+}
+
+/**
+ * The world's rules (Rule the World) to send with a request of the open book: null unless a key is
+ * saved, the book's assistant is on, "Check against the world’s rules" is on and a Settled card is
+ * on a live board. Read fresh for every request, the latest typed text of a card first. Never used
+ * by a fix.
+ */
+export async function loadWorldRules(projectId: string): Promise<WorldRules | null> {
+  if ((await getVault()).state === 'none') return null;
+  const settings = getSettings();
+  if (settings.perBook[projectId]?.assistantOff || settings.assistant.worldRules !== 'on') return null;
+  const { projectId: loaded, world } = useWorld.getState();
+  if (loaded !== projectId) return null;
+  return buildWorldRules(withUnsaved(projectId, world));
+}
+
+/** The rules for a request, saying once per book (the panel) when some Settled cards did not fit. */
+async function worldFor(projectId: string): Promise<{ world: WorldRules } | Record<string, never>> {
+  const world = await loadWorldRules(projectId);
+  if (!world) return {};
+  const left = world.leftOut.length;
+  if (left > 0) {
+    setWorldNotice(projectId, `${plural(left, 'settled card')} did not fit and ${left === 1 ? 'was' : 'were'} not sent to Claude. Rule the World shows which.`);
+  }
+  return { world };
+}
+
 export function bookContext(projectId: string, sceneId: string): (body: string) => Promise<ReturnType<typeof buildContext>> {
   return async (body) => {
     const { manifest, scene } = useProject.getState();
@@ -84,7 +127,7 @@ export function bookContext(projectId: string, sceneId: string): (body: string) 
     const meta = pendingSaveFor(projectId, sceneId)?.meta ?? (scene?.meta.id === sceneId ? scene.meta : null);
     if (!meta) throw new Error('The scene is not open.');
     const scenes = await loadContextScenes(getStore(), projectId, manifest, { meta, body }, ownScenes(projectId, manifest));
-    return buildContext({ manifest, scenes, currentSceneId: sceneId, bible: await loadBible(projectId) });
+    return buildContext({ manifest, scenes, currentSceneId: sceneId, bible: await loadBible(projectId), ...(await worldFor(projectId)) });
   };
 }
 
@@ -98,10 +141,13 @@ async function latestScene(projectId: string, sceneId: string): Promise<{ meta: 
  * that text exactly as it goes in `scene` (each picture as its marker, F22), so the writer's notes
  * are placed against what is sent (F18).
  */
-export async function askContext(projectId: string, sceneId: string): Promise<{ stable: string[]; scene: string; title: string; body: string }> {
+export async function askContext(
+  projectId: string,
+  sceneId: string,
+): Promise<{ stable: string[]; scene: string; title: string; body: string; world?: WorldSent }> {
   const latest = await latestScene(projectId, sceneId);
-  const { stable, scene, body } = await bookContext(projectId, sceneId)(latest.body);
-  return { stable, scene, title: titleOf(latest.meta), body };
+  const { stable, scene, body, world } = await bookContext(projectId, sceneId)(latest.body);
+  return { stable, scene, title: titleOf(latest.meta), body, ...(world ? { world } : {}) };
 }
 
 /** Every scene of the open book with its full text (unsaved edits first), for the whole-book check. */
@@ -109,5 +155,5 @@ export async function wholeBookInput(projectId: string): Promise<ContextInput> {
   const { manifest } = useProject.getState();
   if (!manifest || manifest.id !== projectId) throw new Error('The book is not open.');
   const scenes = await loadContextScenes(getStore(), projectId, manifest, null, { ...ownScenes(projectId, manifest), allText: true });
-  return { manifest, scenes, currentSceneId: '', bible: await loadBible(projectId) };
+  return { manifest, scenes, currentSceneId: '', bible: await loadBible(projectId), ...(await worldFor(projectId)) };
 }

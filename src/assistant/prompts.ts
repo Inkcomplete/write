@@ -137,7 +137,46 @@ const SCREENPLAY_INSTRUCTIONS = Object.fromEntries(
   (Object.keys(NOVEL_INSTRUCTIONS) as PromptKind[]).map((k) => [k, [NOVEL_INSTRUCTIONS[k], SCREENPLAY_TEXT.conventions, SCREENPLAY_TEXT[k]].join('\n')]),
 ) as Record<PromptKind, string>;
 
-/** The standing instructions of a request in a book of this kind: the same bytes for every request of that kind. */
-export function instructionsFor(book: 'novel' | 'screenplay', kind: PromptKind): string {
+/**
+ * The world's rules (Rule the World, Task 9): the Settled cards, sent first in the stable context
+ * when "Check against the world’s rules" is on. Only then are these sentences added to a request's
+ * instructions; with the switch off no request changes by a byte.
+ */
+export const WORLD_TEXT = {
+  /** The block's heading (src/assistant/worldRules.ts). */
+  heading: 'The world’s rules: the writer’s settled world-building cards',
+  board: 'board',
+  /** A line with no label. */
+  linked: 'is linked to',
+  idea: ' (an idea, not settled)',
+  question: ' (an open question, not settled)',
+  untitledCard: 'Untitled card',
+  untitledBoard: 'Untitled board',
+  /** After every request's own instructions (and a screenplay's), when the rules go. */
+  all: 'The world’s rules, when given, are settled facts of the story’s world. Only what is listed there is a rule: a card described as an idea or an open question is not.',
+  notes:
+    'Also leave a "world" note where the scene breaks one of the world’s rules. Its "rule" is the number in square brackets of the rule it breaks, its "quote" the passage that breaks it, and its "note" says in one sentence how.',
+  wholeBook: 'A finding may name a rule of the world the book breaks: add "rule", the number in square brackets.',
+  continue: 'Stay true to them.',
+  ask: 'Stay true to them.',
+} as const;
+
+/** The requests that may carry the world's rules: never a fix. */
+type WorldKind = Exclude<PromptKind, 'fix'>;
+
+const withWorld = (base: Record<PromptKind, string>) =>
+  Object.fromEntries(
+    (['continue', 'notes', 'ask', 'wholeBook'] as WorldKind[]).map((k) => [k, [base[k], WORLD_TEXT.all, WORLD_TEXT[k]].join('\n')]),
+  ) as Record<WorldKind, string>;
+const NOVEL_WORLD = withWorld(NOVEL_INSTRUCTIONS);
+const SCREENPLAY_WORLD = withWorld(SCREENPLAY_INSTRUCTIONS);
+
+/**
+ * The standing instructions of a request in a book of this kind: the same bytes for every request of
+ * that kind. With `world` (the world's rules go with the request) the world's sentences follow; a
+ * fix never takes them. Without it the result is the very string it was before the world existed.
+ */
+export function instructionsFor(book: 'novel' | 'screenplay', kind: PromptKind, options?: { world?: boolean }): string {
+  if (options?.world && kind !== 'fix') return (book === 'screenplay' ? SCREENPLAY_WORLD : NOVEL_WORLD)[kind];
   return (book === 'screenplay' ? SCREENPLAY_INSTRUCTIONS : NOVEL_INSTRUCTIONS)[kind];
 }

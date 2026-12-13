@@ -10,6 +10,7 @@ import { BIBLE_LIMITS } from './defaults';
 import { estimateTokens } from './estimateTokens';
 import { pictureTextForClaude, withoutPictureMarkers } from '../project/pictures';
 import { countWords } from '../project/wordCount';
+import type { WorldRules } from './worldRules';
 
 export interface ContextScene {
   meta: SceneMeta;
@@ -30,7 +31,19 @@ export interface ContextInput {
   currentSceneId: string;
   /** The story bible (step 4); an empty list until then. */
   bible: BibleEntry[];
+  /**
+   * The world's rules (Rule the World), only when "Check against the world’s rules" is on and the
+   * book has a Settled card: the first stable part. Without it nothing returned changes.
+   */
+  world?: WorldRules;
 }
+
+/** What a request with the world's rules carries beside its text: the rules by number, and the cards left out. */
+export type WorldSent = Pick<WorldRules, 'rules' | 'leftOut'>;
+
+const worldOf = (input: Pick<ContextInput, 'world'>): { world: WorldSent } | Record<string, never> =>
+  input.world ? { world: { rules: input.world.rules, leftOut: input.world.leftOut } } : {};
+const worldBlock = (input: Pick<ContextInput, 'world'>): string[] => (input.world ? [input.world.block] : []);
 
 /** Code-point order: the same on every device, unlike a locale-aware comparison. */
 const byCodePoint = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -116,7 +129,7 @@ function withinLimit(found: { e: BibleEntry; at: number }[]): BibleEntry[] {
  * Every text that reaches a request passes through here or estimateWholeBook, and every picture
  * line is turned into its marker here, once.
  */
-export function buildContext(input: ContextInput): { stable: string[]; scene: string; body: string } {
+export function buildContext(input: ContextInput): { stable: string[]; scene: string; body: string; world?: WorldSent } {
   const ordered = inOrder(input);
   const current = ordered.find(({ scene }) => scene.meta.id === input.currentSceneId)?.scene;
   if (!current) throw new Error('The scene being written is not in the manuscript.');
@@ -139,22 +152,27 @@ export function buildContext(input: ContextInput): { stable: string[]; scene: st
   const synopsis = oneLine(meta.synopsis) ? [`${T.synopsis}: ${oneLine(meta.synopsis)}`] : [];
   const scene = [`# ${T.currentScene}: ${titleOf(meta)}`, ...synopsis, '', body].join('\n');
 
-  // The bible block goes last: the names used change as the writer types, the other scenes do not.
-  return { stable: [...others, ...bibleBlock(T.bible, named)], scene, body };
+  // The world's rules go first: they change least. The bible block goes last: the names used change
+  // as the writer types, the other scenes do not.
+  return { stable: [...worldBlock(input), ...others, ...bibleBlock(T.bible, named)], scene, body, ...worldOf(input) };
 }
 
 /**
- * What the whole-book check sends, and so what `countTokens` is asked to count: every bible entry
- * as the stable part, then every scene's title, synopsis and full text in manuscript order.
+ * What the whole-book check sends, and so what `countTokens` is asked to count: the world's rules
+ * (when given) and every bible entry as the stable part, then every scene's title, synopsis and full text in manuscript order.
  * `currentSceneId` is not used. Every scene in the manuscript must come with its text.
  */
-export function estimateWholeBook(input: ContextInput): { stable: string[]; volatile: string } {
+export function estimateWholeBook(input: ContextInput): { stable: string[]; volatile: string; world?: WorldSent } {
   const scenes = inOrder(input).map(({ position, scene }) => {
     if (scene.body === undefined) throw new Error('The text of every scene is needed.');
     const card = cardLines(position, { ...scene.meta, facts: [] });
     return `${card.join('\n')}\n\n${pictureTextForClaude(scene.body)}`;
   });
-  return { stable: bibleBlock(T.wholeBible, input.bible), volatile: `# ${T.wholeBook}\n\n${scenes.join('\n\n')}` };
+  return {
+    stable: [...worldBlock(input), ...bibleBlock(T.wholeBible, input.bible)],
+    volatile: `# ${T.wholeBook}\n\n${scenes.join('\n\n')}`,
+    ...worldOf(input),
+  };
 }
 
 /**

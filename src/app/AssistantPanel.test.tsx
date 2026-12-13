@@ -5,7 +5,10 @@ import { addScene, findEditor, freshStore, openApp } from './testing';
 import { flushPendingSave } from './autosave';
 import { getStore } from './store';
 import { JOURNAL_PREFIX } from './unsavedJournal';
-import { announce, resetAssistantStoreForTests } from '../assistant/assistantStore';
+import { announce, getAnnouncement, resetAssistantStoreForTests, setSceneNotes } from '../assistant/assistantStore';
+import { askContext } from './bookContext';
+import { useWorld } from './useWorld';
+import { worldHref } from './router';
 import { resetFixMemoryForTests } from '../editor/fixPlugin';
 import { bookHref, settingsHref } from './router';
 import { INSPECTOR_TAB_KEY } from './Inspector';
@@ -614,5 +617,55 @@ describe('fixes in the panel', () => {
     expect(now).not.toBe(editor);
     expect(now.getText()).toBe('teh tide came in.');
     expect(panel().getByText('No fixes in this scene yet.')).toBeVisible();
+  });
+});
+
+describe('the world’s rules in the panel (Rule the World)', () => {
+  it('a world note shows its rule and Show the rule goes to the card', async () => {
+    const store = getStore();
+    const board = await store.createBoard(pid, 'Magic');
+    const card = await store.createCard(pid, { boardId: board, title: 'Devourers', body: 'They eat salt.', x: 0, y: 0, state: 'settled' });
+    const gone = await store.createCard(pid, { boardId: board, title: 'Old law', body: 'x', x: 300, y: 0, state: 'settled' });
+    await store.trashCards(pid, [gone]);
+    await unlockedKey();
+    const user = await openAssistant();
+    await waitFor(() => expect(useWorld.getState().world.cards.size).toBe(2));
+    act(() =>
+      setSceneNotes(sceneId, {
+        notes: [
+          { id: 'w1', number: 1, kind: 'world', quote: 'The river dropped.', note: 'The machine casts a spell.', anchored: false, changed: false, rule: { cardId: card, title: 'Devourers' } },
+          { id: 'w2', number: 2, kind: 'world', quote: 'river', note: 'Against an old law.', anchored: false, changed: false, rule: { cardId: gone, title: 'Old law' } },
+        ],
+      }),
+    );
+    const notes = within(panel().getByRole('region', { name: 'Claude’s notes' }));
+    expect(notes.getAllByText('World')).toHaveLength(2);
+    expect(notes.getByText('The machine casts a spell.')).toBeVisible();
+    expect(notes.getByText('Rule: Devourers')).toBeVisible();
+    expect(notes.getByText('Rule: Old law')).toBeVisible();
+    // A rule no longer on a board says so instead of the button.
+    expect(notes.getByText('This rule is no longer on a board.')).toBeVisible();
+    expect(notes.getAllByRole('button', { name: /^Show the rule/ })).toHaveLength(1);
+    await user.click(notes.getByRole('button', { name: 'Show the rule “Devourers”' }));
+    await waitFor(() => expect(location.hash).toBe(worldHref(pid, { card })));
+  });
+
+  it('the left-out sentence is said once for a book, not again at the next request', async () => {
+    const store = getStore();
+    const board = await store.createBoard(pid, 'Magic');
+    // Two cards of about 7,000 tokens each: the second does not fit.
+    for (const title of ['A', 'B']) await store.createCard(pid, { boardId: board, title, body: 'x'.repeat(28_000), x: 0, y: 0, state: 'settled' });
+    await unlockedKey();
+    await saveSettings({ assistant: { worldRules: 'on' } });
+    await openAssistant();
+    await waitFor(() => expect(useWorld.getState().world.cards.size).toBe(2));
+    const said = '1 settled card did not fit and was not sent to Claude. Rule the World shows which.';
+    await act(() => askContext(pid, sceneId));
+    expect(await panel().findByText(said)).toBeVisible();
+    await waitFor(() => expect(getAnnouncement()?.text).toBe(said));
+    const n = getAnnouncement()!.n;
+    await act(() => askContext(pid, sceneId));
+    expect(getAnnouncement()!.n).toBe(n);
+    expect(panel().getAllByText(said)).toHaveLength(1);
   });
 });

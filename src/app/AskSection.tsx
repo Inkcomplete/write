@@ -21,7 +21,10 @@
 // change text); Stop does. Focus moves only after the writer used a control here.
 import { useEffect, useId, useReducer, useRef, useState, type KeyboardEvent } from 'react';
 import { askContext, wholeBookInput } from './bookContext';
-import { bookHref } from './router';
+import { bookHref, worldHref } from './router';
+import { useWorld } from './useWorld';
+import { isLive } from '../world/model';
+import type { WorldSent } from '../assistant/context';
 import { getAssistant } from '../assistant/claudeProvider';
 import { STATUS_TEXT, statusForReason, useAssistantStatus, type AssistantStatus } from '../assistant/status';
 import { Probe, holdProbe } from '../assistant/probe';
@@ -45,7 +48,6 @@ import {
   BOOK_CHECKING_TEXT,
   BOOK_EMPTY_TEXT,
   BOOK_STOPPED_TEXT,
-  WHOLE_BOOK_SCHEMA,
   askFailureText,
   askParts,
   bookConfirmText,
@@ -56,6 +58,7 @@ import {
   groupFindings,
   notesFittedText,
   pausedText,
+  wholeBookSchema,
   wordsSentText,
   type FindingGroup,
   type Turn,
@@ -109,6 +112,8 @@ interface Confirm {
   step: 'confirm';
   text: string;
   payload: { stable: string[]; volatile: string };
+  /** The world's rules sent with the book, when they go. */
+  world?: WorldSent;
   numbers: { position: number; id: string; title: string }[];
   /** The size the writer is agreeing to. */
   tokens: number;
@@ -235,7 +240,7 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
       const sendsNotes = notes !== null && notes.total > 0;
       const parts = askParts(context, earlier, question, sendsNotes && notes.text ? notes.text : undefined);
       updateTurn(id, { words: parts.words, sceneTitle: context.title, ...(sendsNotes ? { notes: { sent: notes.sent, total: notes.total } } : {}) });
-      const instructions = instructionsFor(bookKind(), 'ask');
+      const instructions = instructionsFor(bookKind(), 'ask', { world: context.world !== undefined });
       const texts = [instructions, ...context.stable, ...(parts.history ?? []).map((h) => h.text), parts.volatile];
       if (estimateTokens(texts) > ASK_LIMITS.maxInputTokens) throw new AssistantUnavailable('too-long');
       const result = await getAssistant().stream(
@@ -307,17 +312,18 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
         setBook({ step: 'notice', text: BOOK_EMPTY_TEXT });
         return;
       }
-      const payload = estimateWholeBook(input);
+      // The rules sent beside the request are kept apart: only `stable` and `volatile` go in it.
+      const { world, ...payload } = estimateWholeBook(input);
       const words = countWordsSent([...payload.stable, payload.volatile].join('\n'));
-      const local = estimateTokens([instructionsFor(bookKind(), 'wholeBook'), ...payload.stable, payload.volatile]);
+      const local = estimateTokens([instructionsFor(bookKind(), 'wholeBook', { world: world !== undefined }), ...payload.stable, payload.volatile]);
       const tokens = Math.ceil(local * WHOLE_BOOK_LIMITS.estimateFactor);
       if (tokens > WHOLE_BOOK_LIMITS.maxInputTokens) {
         setBook({ step: 'notice', text: bookTooLargeText(tokens) });
         return;
       }
-      const text = bookConfirmText({ words, tokens, model: settings.models.deep, cost: costOf(tokens), bible: input.bible.length > 0 });
+      const text = bookConfirmText({ words, tokens, model: settings.models.deep, cost: costOf(tokens), bible: input.bible.length > 0, world: world !== undefined });
       focusNext.current = 'confirm';
-      setBook({ step: 'confirm', text, payload, numbers: sceneNumbers(input), tokens, exact: false });
+      setBook({ step: 'confirm', text, payload, ...(world ? { world } : {}), numbers: sceneNumbers(input), tokens, exact: false });
     } catch {
       if (live.current) setBook({ step: 'notice', text: bookFailureText('other') });
     }
@@ -337,7 +343,13 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
     bookArea.current?.focus();
     setBook({ step: 'running', abort });
     announce(BOOK_CHECKING_TEXT);
-    const shape = { model: 'deep' as const, instructions: instructionsFor(bookKind(), 'wholeBook'), ...confirmed.payload, schema: WHOLE_BOOK_SCHEMA };
+    const world = confirmed.world !== undefined;
+    const shape = {
+      model: 'deep' as const,
+      instructions: instructionsFor(bookKind(), 'wholeBook', { world }),
+      ...confirmed.payload,
+      schema: wholeBookSchema(world),
+    };
     const end = (next: Book) => {
       const onStop = document.activeElement === stopBookButton.current;
       setBook(next);
@@ -377,7 +389,7 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
       } catch {
         value = null;
       }
-      const groups = groupFindings(value, confirmed.numbers);
+      const groups = groupFindings(value, confirmed.numbers, confirmed.world?.rules);
       if (!groups) return end({ step: 'notice', text: bookFailureText('other') });
       end({ step: 'done', groups });
       announce(bookFoundText(groups.reduce((n, g) => n + g.notes.length, 0)));
@@ -590,7 +602,10 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
                   <h4>{g.sceneId ? <a href={bookHref(projectId, g.sceneId)}>{g.heading}</a> : g.heading}</h4>
                   <ul>
                     {g.notes.map((note, i) => (
-                      <li key={i}>{note}</li>
+                      <li key={i}>
+                        {note.text}
+                        {note.rule && <RuleLine projectId={projectId} rule={note.rule} />}
+                      </li>
                     ))}
                   </ul>
                 </div>
@@ -599,5 +614,28 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
           ))}
       </div>
     </section>
+  );
+}
+
+/**
+ * The rule of the world a note or finding names (Rule the World): `Rule: <title>` and Show the
+ * rule, which opens the card; once the card is no longer live, a sentence says so instead.
+ */
+export function RuleLine({ projectId, rule }: { projectId: string; rule: { cardId: string; title: string } }) {
+  const live = useWorld((s) => {
+    const card = s.projectId === projectId ? s.world.cards.get(rule.cardId) : undefined;
+    return !!card && isLive(s.world, card);
+  });
+  return (
+    <span className="note-rule">
+      <span className="note-rule-name">Rule: {rule.title}</span>{' '}
+      {live ? (
+        <button type="button" aria-label={`Show the rule “${rule.title}”`} onClick={() => (location.hash = worldHref(projectId, { card: rule.cardId }))}>
+          Show the rule
+        </button>
+      ) : (
+        <span className="muted">This rule is no longer on a board.</span>
+      )}
+    </span>
   );
 }

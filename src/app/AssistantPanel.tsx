@@ -7,7 +7,7 @@
 // writer used a control in the panel (the unlock dialog).
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import UnlockDialog from './UnlockDialog';
-import AskSection from './AskSection';
+import AskSection, { RuleLine } from './AskSection';
 import { settingsHref } from './router';
 import {
   STATUS_TEXT,
@@ -29,6 +29,7 @@ import {
   useAnnouncement,
   useSceneAssist,
   useSceneNotes,
+  useWorldNotice,
   type FixItem,
   type NoteItem,
 } from '../assistant/assistantStore';
@@ -303,7 +304,10 @@ export function NotesSection({
   onCheckNow,
   onKeep,
   keepFailed,
+  projectId,
 }: {
+  /** The open book: a world note's Show the rule goes to its card there. */
+  projectId?: string;
   notes: NoteItem[];
   notice?: string | null;
   running?: boolean;
@@ -358,6 +362,11 @@ export function NotesSection({
               </p>
               <blockquote className="note-quote">“{n.quote}”</blockquote>
               <p className="note-text">{n.note}</p>
+              {n.rule && projectId && (
+                <p className="note-rule-row">
+                  <RuleLine projectId={projectId} rule={n.rule} />
+                </p>
+              )}
               {n.suggestion && (
                 <p className="note-suggestion fix-change">
                   <span className="muted">Suggestion: </span>
@@ -491,6 +500,7 @@ export default function AssistantPanel({
     MAY_SUGGEST.has(status);
   const { fixes, notice, continueNotice } = useSceneAssist(sceneId);
   const notes = useSceneNotes(sceneId);
+  const worldNotice = useWorldNotice(projectId);
   const canCheck =
     sceneId !== null && settings.assistant.notes === 'on' && !settings.perBook[projectId]?.assistantOff && MAY_SUGGEST.has(status);
   const { pending } = useVault();
@@ -541,6 +551,7 @@ export default function AssistantPanel({
         </div>
       )}
       {continueNotice && <p className="muted">{continueNotice}</p>}
+      {worldNotice && <p className="muted assistant-world-notice">{worldNotice}</p>}
       <FixesSection
         fixes={fixes}
         notice={notice}
@@ -548,6 +559,7 @@ export default function AssistantPanel({
         onAccept={(id) => sceneId && getFixActions(sceneId)?.accept(id)}
       />
       <NotesSection
+        projectId={projectId}
         notes={notes.notes}
         notice={notes.notice}
         running={notes.running}

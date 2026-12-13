@@ -12,6 +12,8 @@ import { serializeCardFile } from '../world/cardFile';
 import type { ProjectStore } from '../store/projectStore';
 
 vi.mock('../sync/syncScheduler', async (importOriginal) => ({ ...(await importOriginal<typeof import('../sync/syncScheduler')>()), requestSync: vi.fn() }));
+// Fast key derivation for the tests that save a key (Task 9).
+vi.mock('../vault/params', () => ({ PBKDF2_ITERATIONS: 1000 }));
 
 let store: ProjectStore;
 let pid: string;
@@ -119,5 +121,92 @@ describe('Rule the World', () => {
     expect(screen.getByText('3 cards were made by a newer version of Inkcomplete and are not shown. Update the app to see them.')).toBeVisible();
     await userEvent.click(within(screen.getByRole('group', { name: 'View' })).getByRole('button', { name: 'Outline' }));
     expect(await store.worldFiles(pid)).toEqual(before);
+  });
+});
+
+describe('what Claude reads (Task 9)', () => {
+  // Deferred imports: the vault's fast key derivation is mocked at the top of the file.
+  async function keySaved() {
+    const { resetVaultForTests, setApiKey } = await import('../vault/vault');
+    const { fakePasskeys, TEST_API_KEY, TEST_PASSPHRASE } = await import('../vault/testing');
+    await resetVaultForTests({ passkeys: fakePasskeys() });
+    await setApiKey(TEST_API_KEY, TEST_PASSPHRASE);
+  }
+  async function noKey() {
+    const { resetVaultForTests } = await import('../vault/vault');
+    await resetVaultForTests();
+  }
+  const settings = async (patch: Parameters<typeof import('../settings/settings').saveSettings>[0]) =>
+    (await import('../settings/settings')).saveSettings(patch);
+
+  beforeEach(async () => {
+    await (await import('../settings/settings')).resetSettingsForTests();
+  });
+  afterEach(noKey);
+
+  async function board(cards: { title: string; body: string; state: 'idea' | 'settled' | 'question' }[]) {
+    const b = await store.createBoard(pid, 'Magic');
+    for (const [i, c] of cards.entries()) await store.createCard(pid, { boardId: b, ...c, x: i * 300, y: 0 });
+  }
+
+  it('says how many settled cards and about how many tokens', async () => {
+    await keySaved();
+    await settings({ assistant: { worldRules: 'on' } });
+    await board([
+      { title: 'Devourers', body: 'x'.repeat(4 * 1000), state: 'settled' },
+      { title: 'Idea', body: 'never', state: 'idea' },
+    ]);
+    await openWorld();
+    expect(await screen.findByText('Claude reads 1 settled card, about 1,000 tokens')).toBeVisible();
+  });
+
+  it('over the limit: how many of how many, and the Outline marks the card left out', async () => {
+    await keySaved();
+    await settings({ assistant: { worldRules: 'on' } });
+    await board([
+      { title: 'A', body: 'x'.repeat(4 * 7000), state: 'settled' },
+      { title: 'B', body: 'y'.repeat(4 * 7000), state: 'settled' },
+    ]);
+    rememberWorldView(pid, { mode: 'outline' });
+    await openWorld();
+    expect(await screen.findByText('Claude reads 1 of 2 settled cards, about 7,000 tokens. The rest do not fit.')).toBeVisible();
+    const outline = await screen.findByRole('region', { name: 'Outline' });
+    expect(within(outline).getByRole('button', { name: 'B, Settled, Not sent to Claude: over the limit' })).toBeVisible();
+    expect(within(outline).getByRole('button', { name: 'A, Settled' })).toBeVisible();
+    expect(within(outline).getAllByText('Not sent to Claude: over the limit')).toHaveLength(1);
+  });
+
+  it('none settled', async () => {
+    await keySaved();
+    await settings({ assistant: { worldRules: 'on' } });
+    await board([{ title: 'Idea', body: 'x', state: 'idea' }]);
+    await openWorld();
+    expect(await screen.findByText('Claude reads nothing yet: no card is marked Settled.')).toBeVisible();
+  });
+
+  it('the switch off', async () => {
+    await keySaved();
+    await board([{ title: 'Devourers', body: 'x', state: 'settled' }]);
+    await openWorld();
+    expect(
+      await screen.findByText('Claude reads nothing from your boards. To change that, switch on “Check against the world’s rules” in Settings.'),
+    ).toBeVisible();
+  });
+
+  it('the book’s assistant off', async () => {
+    await keySaved();
+    await settings({ assistant: { worldRules: 'on' }, perBook: { [pid]: { assistantOff: true } } });
+    await board([{ title: 'Devourers', body: 'x', state: 'settled' }]);
+    await openWorld();
+    expect(await screen.findByText('Claude reads nothing from your boards: the assistant is off for this book.')).toBeVisible();
+  });
+
+  it('nothing with no key saved', async () => {
+    await noKey();
+    await settings({ assistant: { worldRules: 'on' } });
+    await board([{ title: 'Devourers', body: 'x', state: 'settled' }]);
+    await openWorld();
+    await screen.findByRole('navigation', { name: 'Boards' });
+    expect(screen.queryByText(/^Claude reads/)).toBeNull();
   });
 });

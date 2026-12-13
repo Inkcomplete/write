@@ -80,6 +80,34 @@ describe('settings screen', () => {
     await waitFor(async () => expect((await loadSettings()).assistant.notes).toBe('on'));
   });
 
+  it('shows the two world switches after Notes on my scene, with their notes, off at first, and saves them', async () => {
+    const user = userEvent.setup();
+    openApp('#/settings');
+    const rules = await screen.findByRole('radiogroup', { name: 'Check against the world’s rules' });
+    const ask = screen.getByRole('radiogroup', { name: 'Questions about your world' });
+    const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+    expect(headings.indexOf('Check against the world’s rules')).toBe(headings.indexOf('Notes on my scene') + 1);
+    expect(headings.indexOf('Questions about your world')).toBe(headings.indexOf('Notes on my scene') + 2);
+    expect(
+      screen.getByText(
+        'Sends your Settled cards from Rule the World with notes on a scene, questions about a scene, Continue from here and the whole-book check. Ideas and open questions are not sent. Never with typo fixes.',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Lets you ask Claude about a card. The card, the cards one line away and your Settled cards are sent when you ask.'),
+    ).toBeInTheDocument();
+    for (const g of [rules, ask]) {
+      expect(Array.from(g.querySelectorAll('input')).map((i) => [i.parentElement?.textContent, i.checked])).toEqual([
+        ['On', false],
+        ['Off', true],
+      ]);
+    }
+    await user.click(radioIn('Check against the world’s rules', 'On'));
+    await waitFor(async () => expect((await loadSettings()).assistant.worldRules).toBe('on'));
+    await user.click(radioIn('Questions about your world', 'On'));
+    await waitFor(async () => expect((await loadSettings()).assistant.worldAsk).toBe('on'));
+  });
+
   it('model fields show the defaults and "Reset to default" restores them', async () => {
     const user = userEvent.setup();
     await openSettings();
@@ -196,7 +224,7 @@ describe('API key', () => {
     expect(passkeys.create).toHaveBeenCalledTimes(1);
     expect((await getVault()).hasPasskey).toBe(true);
     expect(await getApiKey()).toBe(KEY);
-    expect((await loadSettings()).assistant).toEqual({ fix: 'on', continue: 'on', notes: 'on' });
+    expect((await loadSettings()).assistant).toEqual({ fix: 'on', continue: 'on', notes: 'on', worldRules: 'off', worldAsk: 'off' });
     expect(radioIn('Fix spelling and typos', 'On')).toBeChecked();
   });
 

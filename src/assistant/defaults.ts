@@ -164,3 +164,10 @@ export const BIBLE_LIMITS = {
   /** At most this many tokens (by the app's own estimate) of entries; entries are left out whole, never cut. */
   maxTokens: 6000,
 } as const;
+
+/**
+ * Bounds of the world's rules (Rule the World: the Settled cards) sent with notes, questions,
+ * continuations and the whole-book check: at most this many tokens (by the app's own estimate);
+ * cards are left out whole, never cut (plan D7).
+ */
+export const WORLD_LIMITS = { maxTokens: 12_000 } as const;

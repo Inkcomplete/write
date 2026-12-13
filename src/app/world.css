@@ -13,6 +13,8 @@
 /* The status line keeps its line when empty: what it says never moves the board under the pointer. */
 .world-said { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 1.5em; }
 .world-said p { color: var(--fg-soft); }
+/* What Claude reads of the boards (Task 9). */
+.world-claude { font-size: var(--text-sm); color: var(--fg-soft); }
 .world-empty { display: flex; flex-direction: column; gap: 8px; padding: 24px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
 .world-empty-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 
@@ -146,6 +148,7 @@
 .world-mark { flex: none; display: inline-grid; place-items: center; min-width: 1.5em; height: 1.5em; border-radius: 999px; font-weight: 700; font-size: var(--text-sm); background: var(--accent-soft); color: var(--accent-strong); }
 .world-mark-question { background: var(--warn-bg); color: var(--warn-fg); }
 .world-row-links { margin-left: auto; font-size: var(--text-sm); color: var(--muted); white-space: nowrap; }
+.world-row-left-out { font-size: var(--text-sm); color: var(--warn-fg); }
 .world-selection { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--accent); border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); }
 .world-selection p { margin-right: auto; font-weight: 600; }
 
