@@ -186,3 +186,42 @@ test('a dimmed card or tag shows in full while it has focus', async ({ page }) =
   await expect.poll(() => opacity(tagSpan)).toBe('1');
   await expect.poll(() => opacity(item(page, DEV))).toBe('0.35');
 });
+
+test('Fit pressed while the board is still easing to a new zoom fits as it does at rest, tags and all', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await seedWorld(
+    page,
+    'Salt Road',
+    worldFiles(
+      [
+        { id: MAGIC, name: 'Magic' },
+        { id: MULTI, name: 'Multiverse' },
+      ],
+      [
+        { id: DEV, title: 'Devourers', board: MAGIC, x: 80, y: 80, to: [{ id: EMPTY, label: 'feeds a long hunger across the sea' }] },
+        { id: SALT, title: 'Salt', board: MAGIC, x: 400, y: 600 },
+        { id: EMPTY, title: 'The Emptiness', board: MULTI, x: 300, y: 200 },
+      ],
+    ),
+  );
+  await openWorld(page);
+  const viewport = await showBoard(page, 'Magic');
+  await expect(page.locator(`[data-tag="${DEV}>${EMPTY}"]`)).toBeVisible();
+  const surface = page.locator('.world-surface');
+  const style = () => surface.evaluate((el: HTMLElement) => el.style.transform);
+  const settled = () =>
+    surface.evaluate((el: HTMLElement) => {
+      const [want, shown] = [new DOMMatrix(el.style.transform), new DOMMatrix(getComputedStyle(el).transform)];
+      return [want.a - shown.a, want.e - shown.e, want.f - shown.f].every((d) => Math.abs(d) < 0.01);
+    });
+  const fit = viewport.page().getByRole('button', { name: 'Fit' });
+  await fit.click();
+  await expect.poll(settled).toBe(true);
+  const atRest = await style();
+  // Zoom out twice and press Fit while the surface is still on its way.
+  await page.getByRole('button', { name: 'Zoom out' }).click();
+  await page.getByRole('button', { name: 'Zoom out' }).click();
+  await fit.click();
+  await expect.poll(settled).toBe(true);
+  expect(await style()).toBe(atRest);
+});

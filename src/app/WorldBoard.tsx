@@ -284,17 +284,21 @@ export default function WorldBoard({
     const { w, h } = size();
     setView(zoomAbout(viewRef.current, { x: w / 2, y: h / 2 }, next), true);
   };
-  /** The tags of lines to other boards, in board units: Fit shows them too. */
-  const tagBoxes = (): Rect[] => {
-    const vp = viewport.current?.getBoundingClientRect();
-    if (!vp) return [];
-    const v = viewRef.current;
-    return [...(surface.current?.querySelectorAll<HTMLElement>('.world-tag-button') ?? [])].flatMap((el) => {
-      const r = el.getBoundingClientRect();
-      if (!r.width) return [];
-      return [{ x: (r.left - vp.left - v.x) / v.zoom, y: (r.top - vp.top - v.y) / v.zoom, w: r.width / v.zoom, h: r.height / v.zoom }];
+  /**
+   * The tags of lines to other boards, in board units: Fit shows them too. From each tag's own place
+   * (its translate, in board units) and the button's layout size, never its box on the screen, which
+   * is wrong while the surface is still easing to a new view.
+   */
+  const tagBoxes = (): Rect[] =>
+    [...(surface.current?.querySelectorAll<HTMLElement>('.world-tag') ?? [])].flatMap((tag) => {
+      const button = tag.querySelector<HTMLElement>('.world-tag-button');
+      const w = button?.offsetWidth ?? 0;
+      const h = button?.offsetHeight ?? 0;
+      if (!w) return [];
+      const at = new DOMMatrix(tag.style.transform);
+      // An outgoing tag starts at its anchor, an incoming one ends there; both are centred on it across.
+      return [{ x: tag.classList.contains('in') ? at.e - w : at.e, y: at.f - h / 2, w, h }];
     });
-  };
   const fit = () => {
     const boxes: Rect[] = [...now.current.placed.map(boxOf), ...(now.current.board?.areas ?? []).map(rectOf), ...tagBoxes()];
     const content = boxes.length
