@@ -7,7 +7,9 @@
 // writer used a control in the panel (the unlock dialog).
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import UnlockDialog from './UnlockDialog';
+import type { Editor } from '@tiptap/core';
 import AskSection, { RuleLine } from './AskSection';
+import SelectionCheck from './SelectionCheck';
 import { settingsHref } from './router';
 import {
   STATUS_TEXT,
@@ -477,11 +479,14 @@ const SETTINGS_FIXES: ReadonlySet<AssistantStatus> = new Set(['no-key', 'bad-key
 export default function AssistantPanel({
   projectId,
   sceneId,
+  editor = null,
   onSuggest,
   onShowText,
 }: {
   projectId: string;
   sceneId: string | null;
+  /** The open scene's editor, whose highlighted text Check the selection reads. */
+  editor?: Editor | null;
   /** After "Suggest the next sentence": show the text, where the suggestion appears. */
   onSuggest?: () => void;
   /** Before "Show in text": make the text visible (small screens), without moving focus. */
@@ -581,6 +586,8 @@ export default function AssistantPanel({
         }}
         keepFailed={keepFailed}
       />
+      {/* Its result belongs to the scene: a different scene starts afresh. */}
+      {sceneId !== null && <SelectionCheck key={sceneId} projectId={projectId} sceneId={sceneId} editor={editor} />}
       {/* One conversation per book: a different book starts afresh. */}
       <AskSection key={projectId} projectId={projectId} sceneId={sceneId} />
       {unlocking && (

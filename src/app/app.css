@@ -894,6 +894,9 @@ button.topbar-status-action.warn:hover:not(:disabled) { background: var(--warn-b
   .manuscript .note-marker { border: 1px solid CanvasText; }
 }
 .notes-check { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+/* Check the selection: under Claude's notes. Unavailable is said in words beside it, not by the dimming alone. */
+.selection-check { display: flex; flex-direction: column; gap: 8px; }
+.selection-check button[aria-disabled="true"] { cursor: default; opacity: 0.55; }
 .note-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
 .note-row { display: flex; flex-direction: column; gap: 4px; padding-left: 10px; border-left: 3px solid var(--warn-fg); }
 .note-row p, .note-row blockquote { margin: 0; overflow-wrap: anywhere; }

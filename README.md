@@ -216,7 +216,7 @@ You need your own Claude API key from Anthropic (console.anthropic.com). Anthrop
 - **Continue my sentence** offers a few grey words after you pause at the end of the text. Tab accepts them; any other key dismisses them.
 - **Notes on my scene** leaves notes on continuity, pacing and repetition in the Assistant tab, and keeps a short list of facts on the scene card.
 - **Ask Claude** answers questions about the scene or, after you confirm, the whole book.
-- **Check against the world’s rules** and **Questions about your world** (both off until you turn them on) let Claude read your Settled cards from Rule the World with notes and questions, and answer questions about a card. Nothing on a board is sent by opening or editing it, and pictures never go, only their descriptions.
+- **Check against the world’s rules** and **Questions about your world** (both off until you turn them on) let Claude read your Settled cards from Rule the World with notes and questions, check text you highlight against them with Check the selection (only the highlighted text goes, not the rest of the scene), and answer questions about a card. Nothing on a board is sent by opening or editing it, and pictures never go, only their descriptions.
 
 ![Ask Claude on a card in Rule the World: the card's connections, the three ready questions, and Claude's answer with Keep as a card](docs/screenshots/world-ask.png)
 

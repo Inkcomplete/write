@@ -7,6 +7,7 @@ import { NotFoundError } from '../store/projectStore';
 import { buildContext, titleOf, type BibleEntry, type ContextInput, type WorldSent } from '../assistant/context';
 import { buildWorldRules, type WorldRules } from '../assistant/worldRules';
 import { buildCardAsk, type CardAskRequest } from '../assistant/worldAsk';
+import { buildSelectionCheck, type SelectionCheck } from '../assistant/worldSelection';
 import { setWorldNotice } from '../assistant/assistantStore';
 import { getVault } from '../vault/vault';
 import { readyWorld, useWorld } from './useWorld';
@@ -91,6 +92,11 @@ async function openBookWorld(projectId: string): Promise<World | null> {
   return readyWorld(projectId);
 }
 
+/** Reads the open book's world if it is not read yet (its tab may never have been opened). Reads only; sends nothing. */
+export function readBookWorld(projectId: string): void {
+  void openBookWorld(projectId);
+}
+
 /** The world with each card's unsaved title and text in place of what is stored. */
 function withUnsaved(projectId: string, world: World): World {
   const cards = new Map(world.cards);
@@ -108,16 +114,46 @@ function withUnsaved(projectId: string, world: World): World {
  * by a fix.
  */
 export async function loadWorldRules(projectId: string): Promise<WorldRules | null> {
-  const allowed = async () => {
-    if ((await getVault()).state === 'none') return false;
-    const settings = getSettings();
-    return !settings.perBook[projectId]?.assistantOff && settings.assistant.worldRules === 'on';
-  };
-  if (!(await allowed())) return null;
+  if (!(await worldRulesAllowed(projectId))) return null;
   const world = await openBookWorld(projectId);
   // Asked again once the world is read: a switch turned off meanwhile wins.
-  if (!world || !(await allowed())) return null;
+  if (!world || !(await worldRulesAllowed(projectId))) return null;
   return buildWorldRules(withUnsaved(projectId, world));
+}
+
+/** Whether the world's rules may go now: a key saved, the book's assistant on and "Check against the world’s rules" on. */
+async function worldRulesAllowed(projectId: string): Promise<boolean> {
+  if ((await getVault()).state === 'none') return false;
+  const settings = getSettings();
+  return !settings.perBook[projectId]?.assistantOff && settings.assistant.worldRules === 'on';
+}
+
+/** Why Check the selection sends nothing: a gate closed, the world could not be read, or no card is Settled. */
+export type SelectionCheckBlock = 'blocked' | 'unreadable' | 'no-settled';
+
+/**
+ * Check the selection (Rule the World): the request that checks `passage`, the text highlighted in
+ * the open book, against the world's rules, or why it cannot go. The same gates as loadWorldRules,
+ * asked again once the world is read; the latest typed title and text of each card first.
+ */
+export async function loadSelectionCheck(projectId: string, passage: string): Promise<SelectionCheck | SelectionCheckBlock> {
+  if (!(await worldRulesAllowed(projectId))) return 'blocked';
+  const world = await openBookWorld(projectId);
+  // Asked again once the world is read: a switch turned off meanwhile wins.
+  if (!(await worldRulesAllowed(projectId))) return 'blocked';
+  if (!world) return 'unreadable';
+  return buildSelectionCheck(withUnsaved(projectId, world), passage) ?? 'no-settled';
+}
+
+/**
+ * What Check the selection would send for `passage` now, for "What is sent" before pressing: the
+ * same builder, on the open book's world as read (the latest typed text of each card first). Null
+ * while the world is not read (readBookWorld reads it). Sends nothing.
+ */
+export function previewSelectionCheck(projectId: string, passage: string): SelectionCheck['sent'] | 'no-settled' | null {
+  const state = useWorld.getState();
+  if (state.projectId !== projectId || state.loaded !== 'ready') return null;
+  return buildSelectionCheck(withUnsaved(projectId, state.world), passage)?.sent ?? 'no-settled';
 }
 
 /** Why a card question cannot be asked: no key saved, "Questions about your world" off, or the book's assistant off. */

@@ -183,6 +183,8 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
   const [freshEntry, setFreshEntry] = useState<string | null>(null);
   // The open prose editor (scene or sketchpad), for the formatting buttons above it.
   const [proseEditor, setProseEditor] = useState<Editor | null>(null);
+  // The open scene's editor, prose or script, whose highlighted text Check the selection reads.
+  const [textEditor, setTextEditor] = useState<Editor | null>(null);
   const freshRef = useRef<string | null>(null);
   // The entry Move to trash asks about: from the entry editor's button or from its row's menu in the binder.
   const [confirmTrash, setConfirmTrash] = useState<{ id: string; title: string; from: 'editor' | 'menu' } | null>(null);
@@ -843,7 +845,10 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                       control={scriptControl}
                       assistant={assistant}
                       noteMarks={notes.noteMarks}
-                      onEditor={notes.onEditor}
+                      onEditor={(e) => {
+                        notes.onEditor(e);
+                        setTextEditor(e);
+                      }}
                       escapeLeaves={!focusOn}
                     />
                     <FocusHidden hidden={focusOn}>{notes.margin}</FocusHidden>
@@ -883,6 +888,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
                             notes.onEditor(e);
                             pictures.onEditor(e);
                             setProseEditor(e);
+                            setTextEditor(e);
                           }}
                         />
                         <FocusHidden hidden={focusOn}>{notes.margin}</FocusHidden>
@@ -950,6 +956,7 @@ function Book({ projectId, sceneId, bibleId = null, view = 'write', screen = 'bo
             <AssistantPanel
               projectId={projectId}
               sceneId={assisted ? draft.meta.id : null}
+              editor={assisted ? textEditor : null}
               onSuggest={() => {
                 // On small screens the panel covers the text: fold it so the suggestion shows.
                 if (panelNow.current !== 'assistant') return;

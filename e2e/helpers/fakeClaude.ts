@@ -6,7 +6,7 @@ import type { BrowserContext, Route } from '@playwright/test';
 
 export const TEST_KEY = 'sk-ant-api03-FAKE-e2e-key-0123456789abcdefABCDEF';
 
-export type CallKind = 'fix' | 'notes' | 'book' | 'stream' | 'other';
+export type CallKind = 'fix' | 'notes' | 'book' | 'selection' | 'stream' | 'other';
 
 export interface ClaudeCall {
   kind: CallKind;
@@ -30,11 +30,13 @@ const CORS = {
 };
 
 function kindOf(body: Record<string, unknown>, stream: boolean): CallKind {
-  const config = body.output_config as { format?: { schema?: { properties?: Record<string, unknown> } } } | undefined;
+  type Props = Record<string, { items?: { properties?: Record<string, unknown> } }>;
+  const config = body.output_config as { format?: { schema?: { properties?: Props } } } | undefined;
   const props = config?.format?.schema?.properties ?? {};
   if ('fixes' in props) return 'fix';
   if ('notes' in props) return 'notes';
-  if ('findings' in props) return 'book';
+  // Check the selection's findings quote the passage; the whole-book check's name a scene.
+  if ('findings' in props) return 'quote' in (props.findings?.items?.properties ?? {}) ? 'selection' : 'book';
   return stream ? 'stream' : 'other';
 }
 
@@ -75,6 +77,8 @@ export class FakeClaude {
   fixes: FixScript[] = [];
   /** What a notes request answers (its notes; no facts). */
   notes: Record<string, unknown>[] = [];
+  /** What a Check the selection request answers (its findings). */
+  selection: Record<string, unknown>[] = [];
   /** What a streamed request without a schema answers: the continuation, or the answer to a question. */
   streamText = ' and nobody came.';
   /** When set, every request is answered with this status and an Anthropic error body. */
@@ -113,7 +117,9 @@ export class FakeClaude {
           ? JSON.stringify({ notes: this.notes, facts: [] })
           : kind === 'book'
             ? JSON.stringify({ findings: [] })
-            : this.streamText;
+            : kind === 'selection'
+              ? JSON.stringify({ findings: this.selection })
+              : this.streamText;
     if (stream) {
       return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'text/event-stream' }, body: sse(text, model) });
     }

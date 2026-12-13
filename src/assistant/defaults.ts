@@ -171,3 +171,10 @@ export const BIBLE_LIMITS = {
  * cards are left out whole, never cut (plan D7).
  */
 export const WORLD_LIMITS = { maxTokens: 12_000 } as const;
+
+/**
+ * Bounds of Check the selection (Rule the World): a passage over `maxWords` is refused before
+ * anything is sent; of the findings in one answer, at most `maxFindings` are shown. The request's
+ * other limits (input size, answer room, retries) are those of "Check this scene" (NOTES_LIMITS).
+ */
+export const SELECTION_LIMITS = { maxWords: 3000, maxFindings: 10 } as const;
