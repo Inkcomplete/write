@@ -137,6 +137,8 @@ export default function WorldBoard({
   goTo = null,
   onArrived = () => {},
   openCardId = null,
+  onHeights,
+  toolsEnd = null,
 }: {
   projectId: string;
   boardId: string;
@@ -152,6 +154,10 @@ export default function WorldBoard({
   onArrived?(): void;
   /** The card open in the side panel: kept in sight beside it. */
   openCardId?: string | null;
+  /** Each card's height as drawn, whenever one changes (the board's miniature uses them). */
+  onHeights?(heights: ReadonlyMap<string, number>): void;
+  /** At the end of the toolbar (Import a document… while the column of boards shows). */
+  toolsEnd?: React.ReactNode;
 }) {
   const ui = useContext(WorldUiContext);
   const world = useWorld((s) => s.world);
@@ -878,6 +884,10 @@ export default function WorldBoard({
     // Made again only when the cards on the board change, not on every change to the world.
   }, [cardIds]);
 
+  useEffect(() => {
+    if (heights.size) onHeights?.(heights);
+  }, [heights]);
+
   // Arrived from a tag: the card in the middle of what is in sight, and focused.
   useEffect(() => {
     if (!goTo) return;
@@ -969,6 +979,7 @@ export default function WorldBoard({
         </button>
         {drawing && <span className="world-board-hint">Drag on the board to draw the area. Escape stops.</span>}
         {!drawing && many > 1 && <span className="world-board-hint">{`${cardsCount(many)} selected`}</span>}
+        {toolsEnd}
       </div>
       <div
         ref={viewport}

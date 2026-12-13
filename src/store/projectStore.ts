@@ -2574,6 +2574,39 @@ export class ProjectStore {
   }
 
   /**
+   * Sets several boards' orders in one transaction (a move in the list of boards, its undo and its
+   * redo). A change with `was` is left alone unless the board's order is `was` now (a newer change,
+   * here or from another device, is never written over); so is a board not here or unreadable. With
+   * `allOrNothing`, one left alone leaves them all. Resolves how many were written and left alone; a
+   * failure throws and writes none.
+   */
+  async changeBoardOrders(
+    projectId: string,
+    changes: readonly { boardId: string; order: number; was?: number }[],
+    opts: { allOrNothing?: boolean } = {},
+  ): Promise<{ written: number; skipped: number }> {
+    return this.tx('rw', this.worldTables, async () => {
+      const now = new Date();
+      const plan: { path: string; text: string }[] = [];
+      let skipped = 0;
+      for (const c of changes) {
+        const path = boardFilePath(c.boardId);
+        const row = await this.db.files.get([projectId, path]);
+        const r = row ? parseWorldRecord(path, row.text) : null;
+        if (!row || r === null || r === 'newer' || r.kind !== 'board' || !Number.isFinite(c.order) || (c.was !== undefined && r.value.order.v !== c.was)) {
+          skipped++;
+          continue;
+        }
+        const text = serializeWorldRecord({ kind: 'board', value: { ...r.value, order: setReg(r.value.order, c.order, now) } });
+        if (text !== row.text) plan.push({ path, text });
+      }
+      if (opts.allOrNothing && skipped > 0) return { written: 0, skipped };
+      for (const f of plan) await this.putFile(projectId, f.path, f.text);
+      return { written: changes.length - skipped, skipped };
+    });
+  }
+
+  /**
    * Names, moves, resizes or removes an area of a board; makes it when new. False when the board is
    * not here or cannot be read, or `areaId` is no app id. With `was` (an undo or a redo), false,
    * changing nothing, when the area is not there or its place and size are not `was` (a newer change).

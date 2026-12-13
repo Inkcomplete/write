@@ -159,6 +159,7 @@ test('pan, Ctrl+wheel zoom, Fit, a double-click card and a drawn area; the view 
     const [c, v] = [await middle(card(page, 'Far')), (await page.getByRole('region', { name: 'Board Magic' }).boundingBox())!];
     return { x: c.x - v.x, y: c.y - v.y };
   };
+  await expect.poll(() => settled(page)).toBe(true);
   const at = await inView();
   await expect
     .poll(() =>

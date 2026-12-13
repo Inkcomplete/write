@@ -197,6 +197,40 @@ describe('the world API', () => {
     expect(await store.changeBoard(id, 'nothere00000', { name: 'X' })).toBe(false);
   });
 
+  it('changeBoardOrders writes several orders in one go; a board whose order is not the one expected is left alone', async () => {
+    const { store, id, world } = await book();
+    const a = await store.createBoard(id, 'A');
+    const b = await store.createBoard(id, 'B');
+    const c = await store.createBoard(id, 'C');
+    expect(await store.changeBoardOrders(id, [{ boardId: c, order: 0.5 }, { boardId: a, order: 2.5 }])).toEqual({ written: 2, skipped: 0 });
+    expect((await world()).boards.map((x) => x.name)).toEqual(['C', 'B', 'A']);
+    // `was` guards each board: B is not at 7, so it stays; A is at 2.5, so it moves.
+    expect(await store.changeBoardOrders(id, [{ boardId: b, order: 9, was: 7 }, { boardId: a, order: 0, was: 2.5 }])).toEqual({ written: 1, skipped: 1 });
+    expect((await world()).boards.map((x) => x.name)).toEqual(['A', 'C', 'B']);
+    // All or nothing: one board not as expected, and nothing is written.
+    expect(await store.changeBoardOrders(id, [{ boardId: b, order: 9, was: 7 }, { boardId: a, order: 5, was: 0 }], { allOrNothing: true })).toEqual({ written: 0, skipped: 1 });
+    expect((await world()).boards.map((x) => x.name)).toEqual(['A', 'C', 'B']);
+    // A board not here is left alone.
+    expect(await store.changeBoardOrders(id, [{ boardId: 'nothere00000', order: 1 }])).toEqual({ written: 0, skipped: 1 });
+  });
+
+  it('changeBoardOrders that fails part-way writes nothing', async () => {
+    const { store, id, world } = await book();
+    const a = await store.createBoard(id, 'A');
+    const b = await store.createBoard(id, 'B');
+    const c = await store.createBoard(id, 'C');
+    const before = (await world()).boards.map((x) => [x.id, x.order]);
+    const real = (store as unknown as { putFile: (...a: unknown[]) => Promise<void> }).putFile.bind(store);
+    let calls = 0;
+    const spy = vi.spyOn(store as unknown as { putFile: (...a: unknown[]) => Promise<void> }, 'putFile').mockImplementation(async (...args) => {
+      if (++calls === 2) throw new Error('disk full');
+      return real(...args);
+    });
+    await expect(store.changeBoardOrders(id, [{ boardId: c, order: 1 }, { boardId: a, order: 2 }, { boardId: b, order: 3 }])).rejects.toThrow('disk full');
+    spy.mockRestore();
+    expect((await world()).boards.map((x) => [x.id, x.order])).toEqual(before);
+  });
+
   it('a new card has a text file and a placing file and nothing else changes', async () => {
     const { store, id, row, rows, world, card } = await book();
     await store.createScene(id, null, 'One', 'text', 'Words.');

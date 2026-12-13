@@ -11,6 +11,7 @@ import { createUndoStack, type UndoResult, type UndoStack } from './worldUndo';
 import { newId } from '../project/ids';
 import { CARD_W, GRID, areaOf, cardMiddle, freeSpot } from '../world/layout';
 import { buildWorld, cardsOn, type World, type WorldArea, type WorldBoard } from '../world/model';
+import { orderWrites } from '../world/boardOrder';
 import type { CardState, CardWidth, Rect } from '../world/types';
 import type { MergeUndo, ProjectStore } from '../store/projectStore';
 
@@ -257,6 +258,42 @@ export async function setCardsState(world: World, ids: string[], state: CardStat
 }
 
 // ---- Whole boards (Task 8): each is one undo step --------------------------------------------
+
+/**
+ * Moves a board to place `to` (0 is the first) in the list of boards: the column of miniatures and
+ * the tabs, by dragging or by Move up and Move down. Writes only the moved board's order where there
+ * is room between its new neighbours, else numbers them all again (orderWrites), in one transaction
+ * (store.changeBoardOrders), so it syncs and merges as registers. Nothing is written if a board's
+ * order is no longer the one shown (a sync meanwhile). One undo step: undo puts back each order it
+ * changed, and redo writes them again, each only while that board's order is still as the move (or
+ * the undo) left it; a newer change, here or from another device, is never written over.
+ */
+export async function moveBoard(ui: WorldUi, world: World, boardId: string, to: number): Promise<boolean> {
+  const board = world.boards.find((b) => b.id === boardId);
+  if (!board) return false;
+  const writes = orderWrites(world.boards, boardId, to);
+  if (writes.length === 0) return false;
+  const was = new Map(world.boards.map((b) => [b.id, b.order]));
+  const forward = writes.map((w) => ({ boardId: w.id, order: w.order, was: was.get(w.id)! }));
+  const back = writes.map((w) => ({ boardId: w.id, order: was.get(w.id)!, was: w.order }));
+  let changed = false;
+  const done = await withUndo(
+    ui,
+    async (s, p) => {
+      const r = await s.changeBoardOrders(p, forward, { allOrNothing: true });
+      changed = r.skipped > 0;
+      return changed ? null : true;
+    },
+    async (s, p) => checked(await s.changeBoardOrders(p, back), back.length),
+    async (s, p) => checked(await s.changeBoardOrders(p, forward), forward.length),
+  );
+  if (!done) {
+    ui.say(changed ? BOARD_CHANGED : `The board “${board.name}” could not be moved.`);
+    return false;
+  }
+  ui.say(`Moved the board “${board.name}” to place ${to + 1} of ${world.boards.length}.`, undoLatest(ui));
+  return true;
+}
 
 /**
  * Merges a board into another (store.mergeBoards): its cards move together into a new area named
