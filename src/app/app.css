@@ -2366,3 +2366,5 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
 .binder-row.sketchpad-row:has(> a[aria-current='page']), .binder-row.sketchpad-row > a[aria-current='page'] { color: var(--sketchpad-fg); }
 .binder-row.sketchpad-row .note-mark { color: var(--sketchpad-fg); }
 .binder-actions button svg[data-icon='sketchpad'], .row-menu button svg[data-icon='sketchpad'] { flex: none; }
+/* Replace picture…'s sentence on the Pictures page: no room taken while it says nothing. */
+.pictures-replaced:empty { margin: 0; }

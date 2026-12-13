@@ -8,11 +8,12 @@
 // view goes. Image files pasted or dropped go to the host (`onFile`), which runs the intake and asks
 // for a description; nothing is inserted until then.
 import { Node, mergeAttributes, type CommandProps } from '@tiptap/core';
-import { Plugin, PluginKey, Selection } from '@tiptap/pm/state';
+import { Plugin, PluginKey, Selection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { gapCursor } from '@tiptap/pm/gapcursor';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import type { NodeView } from '@tiptap/pm/view';
 import { isAppId } from '../project/ids';
+import { repointPictureLine, type PictureFile } from '../project/pictures';
 import type { PictureExt } from '../project/paths';
 import type { PictureAttrs } from './markdown';
 
@@ -83,7 +84,7 @@ export function pictureAt(doc: PMNode, pos: number): PictureAt | null {
 }
 
 /** Where the use `at` of a picture is in `doc` now, or null when it is not there any more. */
-function positionOf(doc: PMNode, at: PictureAt): number | null {
+export function positionOf(doc: PMNode, at: PictureAt): number | null {
   let seen = 0;
   let found: number | null = null;
   doc.descendants((n, p) => {
@@ -92,6 +93,23 @@ function positionOf(doc: PMNode, at: PictureAt): number | null {
     return true;
   });
   return found;
+}
+
+/**
+ * Replace picture… (2026-12-13): a transaction that points every use of picture `from` in the
+ * text at picture `to`, each keeping its description, caption and the line it was read from (with
+ * only the path changed); null when the text shows no such picture. Not added to the undo list:
+ * Ctrl+Z never brings back a picture that went to the trash.
+ */
+export function repointPictureNodes(state: EditorState, from: PictureFile, to: PictureFile): Transaction | null {
+  const tr = state.tr;
+  state.doc.descendants((n, pos) => {
+    const a = n.attrs as PictureAttrs;
+    if (n.type.name !== 'picture' || a.id !== from.id || a.ext !== from.ext) return true;
+    tr.setNodeMarkup(pos, undefined, { ...a, id: to.id, ext: to.ext, line: a.line ? repointPictureLine(a.line, from, to) : null });
+    return false;
+  });
+  return tr.docChanged ? tr.setMeta('addToHistory', false) : null;
 }
 
 const ext = (v: unknown): PictureExt | null => (v === 'jpg' || v === 'png' ? v : null);

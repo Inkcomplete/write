@@ -4,6 +4,7 @@ import ProjectList from './ProjectList';
 import { getStore } from './store';
 import { recoverUnsaved } from './unsavedJournal';
 import { useRoute } from './router';
+import { PictureLive } from './PictureLive';
 import './fonts.css';
 import './app.css';
 
@@ -77,13 +78,16 @@ export default function App() {
       ) : route.name === 'settings' ? (
         <SettingsView projectId={route.projectId} />
       ) : (
-        <ProjectView
-          projectId={route.projectId}
-          sceneId={route.name === 'book' ? route.sceneId : null}
-          bibleId={route.name === 'book' ? route.bibleId : null}
-          view={route.name === 'book' ? route.view : 'write'}
-          screen={route.name === 'book' ? 'book' : route.name}
-        />
+        <>
+          <ProjectView
+            projectId={route.projectId}
+            sceneId={route.name === 'book' ? route.sceneId : null}
+            bibleId={route.name === 'book' ? route.bibleId : null}
+            view={route.name === 'book' ? route.view : 'write'}
+            screen={route.name === 'book' ? 'book' : route.name}
+          />
+          <PictureLive />
+        </>
       )}
     </Suspense>
   );

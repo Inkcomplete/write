@@ -3215,10 +3215,10 @@ export class ProjectStore {
    *    here changes no text and no list, and the new file is taken out again;
    * 4. the old picture goes to the trash as Move to trash leaves it (restorable, with its
    *    description). Should that fail, the old file stays in images/ unlisted: nothing is lost.
-   * The caller writes what the writer typed first. Resolves the new picture, the texts written and
-   * how many there were. NotFoundError for a picture neither listed nor here.
+   * The caller writes what the writer typed first. Resolves the new picture, the old one's file
+   * (`replaced`), the texts written and how many there were. NotFoundError for a picture neither listed nor here.
    */
-  async replacePicture(projectId: string, id: string, file: NewPicture): Promise<{ picture: Picture; places: number; changed: string[] }> {
+  async replacePicture(projectId: string, id: string, file: NewPicture): Promise<{ picture: Picture; replaced: PictureFile; places: number; changed: string[] }> {
     const { bytes, ext, digest } = await this.checkedPicture(file);
     const m = await this.loadManifest(projectId);
     const row = await this.pictureRow(projectId, id);
@@ -3278,7 +3278,7 @@ export class ProjectStore {
     } catch (e) {
       console.error('The replaced picture could not be moved to the trash; it stays in images/', e);
     }
-    return { picture: { ...picture }, places: changed.length, changed };
+    return { picture: { ...picture }, replaced: from, places: changed.length, changed };
   }
 
   /**
