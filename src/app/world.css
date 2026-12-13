@@ -119,6 +119,8 @@
 .world-card-item.link-target .world-card { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent); }
 /* What one selected card does not touch. */
 .world-card-item.dim, .world-area.dim, .world-line-group.dim, .world-line-spot.dim, .world-tag.dim, .world-tag-stub.dim { opacity: 0.35; transition: opacity 120ms; }
+/* What has keyboard focus, or the pointer, is shown in full however dimmed. */
+.world-card-item.dim:focus-within, .world-card-item.dim:hover, .world-tag.dim:focus-within, .world-tag.dim:hover { opacity: 1; }
 .world-card-item, .world-area, .world-line-group, .world-line-spot, .world-tag, .world-tag-stub { transition: opacity 120ms; }
 
 /* The Outline. */

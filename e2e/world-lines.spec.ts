@@ -152,3 +152,37 @@ test('a focused tag is drawn above the card beside it, and cards come before tag
   expect(after).toBe(true);
 
 });
+
+test('a dimmed card or tag shows in full while it has focus', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await seedWorld(
+    page,
+    'Salt Road',
+    worldFiles(
+      [
+        { id: MAGIC, name: 'Magic' },
+        { id: MULTI, name: 'Multiverse' },
+      ],
+      [
+        { id: DEV, title: 'Devourers', board: MAGIC, x: 80, y: 80, to: [{ id: EMPTY, label: 'feeds' }] },
+        { id: TIDE, title: 'Tide', board: MAGIC, x: 680, y: 80 },
+        { id: EMPTY, title: 'The Emptiness', board: MULTI, x: 300, y: 200 },
+      ],
+    ),
+  );
+  await openWorld(page);
+  await showBoard(page, 'Magic');
+  const tag = page.locator(`[data-tag="${DEV}>${EMPTY}"]`);
+  await expect(tag).toBeVisible();
+  // Tide selected: Devourers and its tag are dimmed, but not while focused.
+  await card(page, 'Tide').click();
+  await expect(item(page, DEV)).toHaveClass(/\bdim\b/);
+  const opacity = (l: Locator) => l.evaluate((el) => getComputedStyle(el).opacity);
+  await card(page, 'Devourers').focus();
+  await expect.poll(() => opacity(item(page, DEV))).toBe('1');
+  const tagSpan = page.locator(`[data-tag-at="${DEV}>${EMPTY}"]`);
+  await expect(tagSpan).toHaveClass(/\bdim\b/);
+  await tag.focus();
+  await expect.poll(() => opacity(tagSpan)).toBe('1');
+  await expect.poll(() => opacity(item(page, DEV))).toBe('0.35');
+});
