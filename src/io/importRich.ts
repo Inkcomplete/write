@@ -5,7 +5,7 @@
 // break makes nothing. Plan D9: the card editor shows these as typed text. The manuscript readers
 // (importMarkdown.ts, importDocx.ts) are not changed by this file; it shares their internals.
 import mammoth from 'mammoth/mammoth.browser';
-import { docToMd } from '../editor/markdown';
+import { docToMd, escapeInline } from '../editor/markdown';
 import { STYLE_MAP, countDropped, removeFootnotes, type Dropped } from './importDocx';
 
 export type RichBlock = { kind: 'h'; level: 1 | 2 | 3 | 4 | 5 | 6; text: string } | { kind: 'p'; text: string };
@@ -18,8 +18,8 @@ const TABLE_LINE = /^\|.*\|$/;
 /** The line under a Markdown table's head: `| --- | :---: |`. */
 const TABLE_RULE = /^\|(\s*:?-+:?\s*\|)+$/;
 
-/** A code fence: three or more backticks or tildes (what follows, a language name, is ignored). */
-const FENCE = /^(`{3,}|~{3,})/;
+/** A code fence: three or more backticks or tildes, and what follows them (a language name, a title). */
+const FENCE = /^(`{3,}|~{3,})(.*)$/;
 
 const level = (n: number) => n as 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -34,17 +34,21 @@ export function markdownToRichBlocks(md: string): RichBlock[] {
   };
   for (const raw of md.replace(/^﻿/, '').replace(/\r\n?/g, '\n').split('\n')) {
     const line = raw.trim();
-    // A fenced code block: its fences are left out, and each of its lines is a paragraph of text
-    // as typed (a leading # escaped, so it is never a heading).
-    const fenceMark = FENCE.exec(line)?.[1];
-    if (fence !== null ? fenceMark !== undefined && fenceMark[0] === fence[0] && fenceMark.length >= fence.length : fenceMark !== undefined) {
+    // A fenced code block: its fences are left out (the text after an opening one is a paragraph
+    // of its own), and each of its lines is a paragraph of text exactly as typed: escaped, so no
+    // # makes a heading and no * or _ makes italic or bold.
+    const fenced = FENCE.exec(line);
+    const fenceMark = fenced?.[1];
+    const closing = fence !== null && fenceMark !== undefined && fenceMark[0] === fence[0] && fenceMark.length >= fence.length && fenced![2]!.trim() === '';
+    if (closing || (fence === null && fenceMark !== undefined)) {
       endParagraph();
+      if (fence === null && fenced![2]!.trim() !== '') blocks.push({ kind: 'p', text: escapeInline(fenced![2]!.trim()) });
       fence = fence === null ? fenceMark! : null;
       continue;
     }
     if (fence !== null) {
       endParagraph();
-      if (line !== '') blocks.push({ kind: 'p', text: line.replace(/^#/, '\\#') });
+      if (line !== '') blocks.push({ kind: 'p', text: escapeInline(line) });
       continue;
     }
     const heading = HEADING.exec(line);

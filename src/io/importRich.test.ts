@@ -73,6 +73,19 @@ describe('markdownToRichBlocks and fenced code', () => {
   });
 });
 
+describe('markdownToRichBlocks and what follows a fence', () => {
+  it('the text after an opening fence is kept as a paragraph, and lines inside a fence keep their asterisks', () => {
+    const md = ['```js', 'x = a*b*c', 'y = _z_ \\ w', '```', '', '```Devourers’ song', 'They *eat* salt.', '```'].join('\n');
+    expect(markdownToRichBlocks(md)).toEqual([
+      { kind: 'p', text: 'js' },
+      { kind: 'p', text: 'x = a\\*b\\*c' },
+      { kind: 'p', text: 'y = \\_z\\_ \\\\ w' },
+      { kind: 'p', text: 'Devourers’ song' },
+      { kind: 'p', text: 'They \\*eat\\* salt.' },
+    ]);
+  });
+});
+
 describe('textToRichBlocks', () => {
   it('reads text with no blank lines as one paragraph per line, as textToBlocks does', () => {
     expect(textToRichBlocks('First line\nSecond line\n')).toEqual([
