@@ -2,9 +2,11 @@
 // the marker-line form and comes back after a reload; typing "- " makes no list; the row wraps on a
 // narrow screen in both themes; the buttons are on scenes, sketchpads and story bible entries, not
 // on screenplays; and Tab still takes a Continue suggestion with a list in the scene. Claude is
-// faked at the network level (helpers/fakeClaude.ts); the key is made up.
+// faked at the network level (helpers/fakeClaude.ts); the key is made up. Task 7: one journey
+// through import, Find and replace, History and the Markdown export of a page with a list.
 import { expect, test as base, type Page } from '@playwright/test';
-import { addScene, binder, newBook, openScene, waitStored } from './helpers/writing';
+import { readFile } from 'node:fs/promises';
+import { addScene, binder, itemLink, newBook, openScene, storedFiles, waitStored } from './helpers/writing';
 import { FakeClaude, TEST_KEY } from './helpers/fakeClaude';
 
 const test = base.extend<{ claude: FakeClaude }>({
@@ -198,4 +200,69 @@ test('Tab accepts a Continue suggestion even with a list in the scene', async ({
   await expect(sceneText(page).locator(':scope > p').last()).toHaveText('The door opened and nobody came.');
   await expect(sceneText(page).getByRole('listitem')).toHaveText(['Knock']);
   await waitStored(page, '1. Knock\n\nThe door opened and nobody came.');
+});
+
+/** The body of the stored scene whose text holds `marker`, without its front matter. */
+async function storedBody(page: Page, marker: string): Promise<string> {
+  const file = (await storedFiles(page)).find((f) => f.path.startsWith('manuscript/') && f.text.includes(marker));
+  return file ? file.text.slice(file.text.indexOf('\n---\n') + 5).trim() : '';
+}
+
+test('a world-building page: import, edit, find, history, export', async ({ page }) => {
+  test.setTimeout(90_000);
+  await newBook(page, 'The Salt Road');
+  await page.getByLabel('Import a manuscript').setInputFiles({
+    name: 'world.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from('# The World\n\n## Gods\n\nThe gods of the road:\n\n- Aldar\n    - his hammer\n- Brea, once ~~old name~~\n\nNo more gods.\n'),
+  });
+  await expect(page.getByRole('status').filter({ hasText: 'Imported' })).toHaveText(/^Imported 1 chapter, 1 scene/);
+  await itemLink(page, 'Gods').click();
+  await expect(page.getByLabel('Scene title')).toHaveValue('Gods');
+  const items = sceneText(page).getByRole('listitem');
+  await expect(items).toHaveCount(3);
+  await expect(items.filter({ hasText: /^his hammer$/ })).toBeVisible();
+  await expect(sceneText(page).locator('li s')).toHaveText('old name');
+  const imported = await storedBody(page, 'his hammer');
+  expect(imported).toContain('<!-- list -->\n\n- Aldar\n\n    - his hammer\n\n- Brea, once ~~old name~~');
+
+  // Find and replace, Replace all: only the word changes; every other stored byte stays.
+  await binder(page).getByRole('link', { name: 'Find and replace' }).click();
+  const find = page.getByRole('region', { name: 'Find and replace' });
+  await expect(find.getByRole('textbox', { name: 'Find', exact: true })).toBeFocused();
+  await find.getByRole('textbox', { name: 'Find', exact: true }).fill('hammer');
+  await find.getByRole('button', { name: 'Find', exact: true }).click();
+  await expect(find).toContainText('1 match in 1 scene.');
+  await find.getByRole('textbox', { name: 'Replace with', exact: true }).fill('anvil');
+  await find.getByRole('button', { name: 'Replace all…' }).click();
+  await page.getByRole('dialog', { name: 'Replace all?' }).getByRole('button', { name: 'Replace all', exact: true }).click();
+  await expect(find.locator('.find-said')).toContainText('Replaced 1 match in 1 scene.');
+  await waitStored(page, '    - his anvil');
+  expect(await storedBody(page, 'his anvil')).toBe(imported.replace('his hammer', 'his anvil'));
+  await openScene(page, 'Gods');
+  await expect(items.filter({ hasText: /^his anvil$/ })).toBeVisible();
+  await expect(items).toHaveCount(3);
+
+  // History: the version kept before the replace shows the list with the old word.
+  await page.getByRole('complementary', { name: 'Inspector' }).getByRole('tab', { name: 'History' }).click();
+  const row = page.getByRole('tabpanel', { name: 'History' }).getByRole('listitem').first();
+  await expect(row).toContainText('Before find and replace');
+  await row.getByRole('button', { name: 'View' }).click();
+  const view = page.getByRole('dialog');
+  await expect(view.locator('.version-body').getByRole('listitem').filter({ hasText: /^his hammer$/ })).toBeVisible();
+  await expect(view.locator('.version-body s')).toHaveText('old name');
+  await view.getByRole('button', { name: 'Close' }).click();
+  await expect(view).toBeHidden();
+
+  // The Markdown export: a real nested list with the new word, and the strike kept as a mark.
+  await page.getByRole('button', { name: 'Export (save a copy)', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Markdown (.md)' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Export as Markdown' });
+  const download = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Export' }).click();
+  const file = test.info().outputPath((await download).suggestedFilename());
+  await (await download).saveAs(file);
+  const md = await readFile(file, 'utf8');
+  expect(md).toContain('- Aldar\n    - his anvil\n- Brea, once ~~old name~~\n');
+  expect(md).not.toContain('hammer');
 });
