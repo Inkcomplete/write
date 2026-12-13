@@ -57,6 +57,7 @@ export default function WorldAsk({ projectId, cardId }: { projectId: string; car
   const [running, setRunning] = useState<AbortController | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const keptLine = useRef<HTMLParagraphElement>(null);
+  const focusKept = useRef(false);
   const live = useRef(true);
   const aborts = useRef(new Set<AbortController>());
 
@@ -140,10 +141,16 @@ export default function WorldAsk({ projectId, cardId }: { projectId: string; car
     const card = keptCard(t.question, t.request.sent.card, t.answer);
     const made = await keepAsCard(ui, useWorld.getState().world, cardId, card);
     if (!live.current || !made) return;
+    focusKept.current = true;
     setKept(made.linked ? `Kept as a card, linked to “${t.request.sent.card}”.` : 'Kept as a card.');
-    // The button goes: focus goes to the sentence that takes its place.
-    requestAnimationFrame(() => keptLine.current?.focus());
   }
+
+  // The button went: focus goes to the sentence that took its place, once it is on screen.
+  useEffect(() => {
+    if (!kept || !focusKept.current) return;
+    focusKept.current = false;
+    keptLine.current?.focus();
+  }, [kept]);
 
   return (
     <section className="world-ask" aria-labelledby={ids.title}>
