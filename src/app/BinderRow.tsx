@@ -25,6 +25,10 @@ export interface RowContext {
   showDestinations(): void;
   destinationsFor(node: BinderNode, parentId: string | null): Destination[];
   moveInto(node: BinderNode, parentId: string | null): void;
+  /** Whether the row's menu offers Rename: folders, scenes and note pages, but not a screenplay scene (its title is its scene heading). */
+  canRename(node: BinderNode): boolean;
+  /** The name a Rename field opens with: the title itself, empty when it has none (not “Untitled scene”). */
+  renameTitleOf(node: BinderNode): string;
   startRename(id: string): void;
   finishRename(id: string, title: string | null): void;
   trash(node: BinderNode): void;
@@ -166,7 +170,13 @@ function BinderRow({ node, place, count, ctx }: { node: BinderNode; place: Place
           style={style}
           {...drag.listeners}
         >
-          {node.type === 'scene' ? (
+          {ctx.renaming === node.id ? (
+            <RenameField
+              initial={ctx.renameTitleOf(node)}
+              label={node.type === 'folder' ? `${levelLabel(node)} title` : isNote ? 'Sketchpad title' : 'Scene title'}
+              onDone={(t) => ctx.finishRename(node.id, t)}
+            />
+          ) : node.type === 'scene' ? (
             <a
               href={bookHref(ctx.projectId, node.id)}
               data-row={node.id}
@@ -176,12 +186,6 @@ function BinderRow({ node, place, count, ctx }: { node: BinderNode; place: Place
             >
               {marked}
             </a>
-          ) : ctx.renaming === node.id ? (
-            <RenameField
-              initial={node.title}
-              label={`${levelLabel(node)} title`}
-              onDone={(t) => ctx.finishRename(node.id, t)}
-            />
           ) : (
             <button
               type="button"
@@ -229,7 +233,7 @@ function BinderRow({ node, place, count, ctx }: { node: BinderNode; place: Place
             <button type="button" onClick={ctx.showDestinations}>
               Move into…
             </button>
-            {node.type === 'folder' && (
+            {ctx.canRename(node) && (
               <button type="button" onClick={() => ctx.startRename(node.id)}>
                 Rename
               </button>

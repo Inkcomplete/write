@@ -1549,6 +1549,19 @@ describe('ProjectStore sections and note pages', () => {
     expect((await store.sceneIndex(id)).find((e) => e.id === s1)!.page).toBe('text');
   });
 
+  it('setSceneTitle gives a scene a new title, text untouched; the same title writes nothing; a gone scene throws', async () => {
+    const { store, id, s1 } = await book();
+    const before = await store.readScene(id, s1);
+    expect(await store.setSceneTitle(id, s1, 'Slack water')).toBe(true);
+    expect(await store.setSceneTitle(id, s1, 'Slack water')).toBe(false);
+    const after = await store.readScene(id, s1);
+    expect(after.body).toBe(before.body);
+    expect(after.meta).toEqual({ ...before.meta, title: 'Slack water', updated: after.meta.updated });
+    expect((await store.sceneIndex(id)).find((e) => e.id === s1)!.title).toBe('Slack water');
+    await store.trash(id, s1);
+    await expect(store.setSceneTitle(id, s1, 'Gone')).rejects.toBeInstanceOf(NotFoundError);
+  });
+
   it('setPageKind throws NotFoundError for a scene that is gone', async () => {
     const { store, id, s1 } = await book();
     await store.trash(id, s1);
