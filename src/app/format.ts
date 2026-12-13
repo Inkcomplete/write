@@ -1,10 +1,11 @@
 import { ROWS_PER_PAGE } from '../screenplay/layout';
+import { plural } from '../project/plural';
 
 /** "1 word", "1,203 words". */
 export const formatWords = (n: number): string => `${n.toLocaleString('en-US')} ${n === 1 ? 'word' : 'words'}`;
 
-/** “1 scene”, “2 scenes”: the one place a count gets its plural. */
-export const plural = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+/** “1 scene”, “2 scenes”: in src/project/plural.ts, below every layer that needs it. */
+export { plural };
 
 /** A screenplay's length: “1 page”, “12 pages”. */
 export const formatPages = (n: number): string => plural(n, 'page');

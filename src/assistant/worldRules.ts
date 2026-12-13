@@ -13,7 +13,7 @@ import type { CardState } from '../world/types';
 import { WORLD_LIMITS } from './defaults';
 import { estimateTokens } from './estimateTokens';
 import { WORLD_TEXT as T } from './prompts';
-import { plural } from '../app/format';
+import { plural } from '../project/plural';
 
 export interface WorldRuleRef {
   /** Its number in the block, `[n]`. */

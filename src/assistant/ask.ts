@@ -5,7 +5,7 @@ import { countWordsSent } from './context';
 import { ASK_TEXT } from './prompts';
 import { STATUS_TEXT, statusForReason } from './status';
 import { WHOLE_BOOK_LIMITS } from './defaults';
-import { plural } from '../app/format';
+import { plural } from '../project/plural';
 import type { AssistantRequest, UnavailableReason } from './types';
 import type { WorldRuleRef } from './worldRules';
 
