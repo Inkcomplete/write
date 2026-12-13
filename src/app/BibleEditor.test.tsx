@@ -416,3 +416,26 @@ describe('an entry sent from Rule the World', () => {
     expect(screen.queryByText('Sent from Rule the World.')).toBeNull();
   });
 });
+
+describe('text formatting in a story bible entry', () => {
+  it('the six buttons sit after Aa, Move to trash stays last, and Italic works on the entry text', async () => {
+    const meta = await store.createBibleEntry(pid, 'character', 'Mara');
+    await store.writeBibleEntry(pid, meta, 'A sailor.');
+    await openApp(bookHref(pid, { bibleId: meta.id }));
+    const { box, editor } = await entryEditor();
+    const group = await screen.findByRole('group', { name: 'Text formatting' });
+    await waitFor(() => expect(within(group).getByRole('button', { name: 'Italic (Ctrl+I)' })).toBeEnabled());
+    expect(within(group).getAllByRole('button')).toHaveLength(6);
+    const bar = group.closest('.entry-notes-bar')!;
+    const kids = [...bar.children] as HTMLElement[];
+    expect(kids[1]).toBe(group);
+    expect(kids[0]!.matches('button') ? kids[0] : kids[0]!.querySelector('button')).toHaveAccessibleName('Aa, how the page looks');
+    expect(kids.at(-1)).toHaveTextContent('Move to trash');
+    act(() => {
+      editor.commands.setTextSelection({ from: 3, to: 9 });
+    });
+    const user = userEvent.setup();
+    await user.click(within(group).getByRole('button', { name: 'Italic (Ctrl+I)' }));
+    await waitFor(() => expect(box.querySelector('em')?.textContent).toBe('sailor'));
+  });
+});

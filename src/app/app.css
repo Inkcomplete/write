@@ -763,6 +763,19 @@ button.topbar-status-action.warn:hover:not(:disabled) { background: var(--warn-b
 /* Double: the manuscript look, no gap between paragraphs and an indent instead (F32). */
 .manuscript[data-spacing='double'] p { margin-bottom: 0; }
 .manuscript[data-spacing='double'] p + p { text-indent: 1.5em; }
+/* Lists (text formatting): an item has no first-line indent, whatever the spacing; nested lists step in. */
+.manuscript ul,
+.manuscript ol { margin: 0 0 var(--gap); padding-inline-start: calc(var(--gap) * 1.5); }
+.manuscript li > ul,
+.manuscript li > ol { margin: 0; padding-inline-start: var(--gap); }
+/* Two top-level lists that meet stay two (each has its own marker line): a wider gap shows it. */
+.manuscript > :is(ul, ol) + :is(ul, ol) { margin-top: calc(var(--gap) * 1.5); }
+.manuscript li > p { margin: 0 0 calc(var(--gap) / 3); text-indent: 0; }
+.manuscript li::marker { color: var(--fg-soft); }
+.manuscript ul ul { list-style-type: circle; }
+.manuscript ul ul ul { list-style-type: square; }
+.manuscript s { text-decoration: line-through currentColor; }
+.manuscript u { text-decoration: underline currentColor; text-underline-offset: 0.15em; }
 /* A screenplay page: one monospace column about 61 characters wide, each line placed by its type. */
 .manuscript.script { font-family: var(--script); font-size: var(--text-xl); line-height: 1.5; width: min(61ch, 100%); margin: 0 auto; }
 .manuscript.script p.line { margin: 0; min-height: 1.5em; white-space: pre-wrap; }
@@ -969,12 +982,18 @@ button.topbar-status-action.warn:hover:not(:disabled) { background: var(--warn-b
 
   .panel-toggles {
     display: flex;
+    /* Four toggles do not fit a 320 px screen on one line: they wrap rather than scroll sideways. */
+    flex-wrap: wrap;
     gap: 8px;
     padding: 8px 16px;
     background: var(--surface);
     border-bottom: 1px solid var(--border);
   }
   .panel-toggles button { flex: 1; }
+  /* Two by two rather than three and one (three and one appears up to about 400 px). */
+  @media (max-width: 400px) {
+    .panel-toggles button { flex-basis: calc(50% - 4px); }
+  }
   .panel-toggles button[aria-expanded='true'] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }
 
   .book-body { display: flex; flex-direction: column; }
@@ -1563,6 +1582,39 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
 .scene-header, .entry-notes-bar { position: relative; }
 .look-menu { display: inline-flex; }
 .look-button { min-height: 32px; min-width: 40px; padding: 0 10px; font-family: var(--serif); font-size: var(--text-lg); font-weight: 600; }
+/* Text formatting (Task 4): six quiet toggles as one bordered group after Aa. The group's edge
+   uses --field-border (3:1 on the page, both themes); a pressed button takes the accent's soft
+   fill, its strong colour and a bar along its foot, so it does not rest on colour alone. */
+.format-tools {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.format-tools .format-button {
+  min-height: 32px;
+  min-width: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: calc(var(--radius) - 2px);
+  background: transparent;
+  color: var(--fg-soft);
+  font-family: var(--serif);
+  font-size: var(--text-lg);
+  font-weight: 500;
+}
+.format-tools .format-button:focus-visible { outline-offset: -2px; }
+.format-tools .format-button[aria-pressed='true'],
+.format-tools .format-button[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.format-tools .format-bold b { font-weight: 700; }
+.format-tools .format-button u { text-underline-offset: 2px; }
+.format-tools .format-button svg { display: block; }
 .look-popover {
   position: absolute;
   top: calc(100% + 6px);
@@ -1797,6 +1849,10 @@ h2[tabindex="-1"]:focus, h2[tabindex="-1"]:focus-visible { outline: none; }
 .version-switch input { width: auto; min-height: 0; margin: 0; accent-color: var(--accent); }
 .version-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-sunk); font-family: var(--serif); font-size: var(--text-xl); line-height: 1.6; user-select: text; }
 .version-body p { margin: 0 0 0.8em; color: var(--fg); }
+.version-items { margin: 0 0 0.8em; padding-left: 1.6em; color: var(--fg); }
+.version-items .version-items { margin: 0.4em 0 0; }
+.version-items li + li { margin-top: 0.4em; }
+.version-items li p { margin: 0; }
 .version-body .version-script, .version-body .version-diff { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .version-body .version-script { font-family: var(--script); font-size: var(--text-md); }
 .version-picture { margin: 0 0 0.8em; padding: 10px; border: 1px dashed var(--field-border); border-radius: var(--radius-sm); font-family: var(--sans); font-size: var(--text-sm); }
@@ -2294,6 +2350,10 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
 .pin-body:focus-visible { outline-offset: -3px; }
 .pin-kind { margin: 0 0 8px; font-family: var(--sans); font-size: var(--text-sm); color: var(--muted); }
 .pin-text p { margin: 0 0 0.6em; overflow-wrap: anywhere; }
+.pin-text ul, .pin-text ol { margin: 0 0 0.6em; padding-left: 1.4em; }
+.pin-text li ul, .pin-text li ol { margin: 0.3em 0 0; }
+.pin-text li + li { margin-top: 0.3em; }
+.pin-text li p { margin: 0; }
 .pin-picture { margin: 0.6em 0; text-align: center; }
 .pin-picture img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .pin-picture.missing { padding: 10px; border: 1px dashed var(--field-border); border-radius: var(--radius-sm); }

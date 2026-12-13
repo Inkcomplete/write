@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import type { Editor } from '@tiptap/core';
 import { BIBLE_TYPE_LABELS } from './bibleLabels';
 import SceneEditor from '../editor/SceneEditor';
 import { LookButton, usePageColumn } from './LookSettings';
+import FormatTools from './FormatTools';
 import type { TextNotes } from './NotesMargin';
 import { PictureHostFor } from './InsertPicture';
 import { BIBLE_TYPES } from '../project/types';
@@ -49,6 +51,8 @@ export default function BibleEditor({
 }) {
   const title = useRef<HTMLInputElement>(null);
   const column = usePageColumn();
+  // The entry's editor, for the formatting buttons above it.
+  const [editor, setEditor] = useState<Editor | null>(null);
   // What the writer types in Also called stays as typed (a trailing comma, a space); the saved
   // list is the cleaned one. A different text (pulled from another device) remounts the editor.
   const [aliasText, setAliasText] = useState(() => meta.aliases.join(', '));
@@ -125,6 +129,7 @@ export default function BibleEditor({
             <>
               <div className="entry-notes-bar">
                 <LookButton />
+                <FormatTools editor={editor} />
                 {pictures.button}
                 {notes?.bar}
                 {/* Beside Add a note, after it (brief: sideworld-menu). */}
@@ -142,6 +147,7 @@ export default function BibleEditor({
                   onEditor={(e) => {
                     notes?.onEditor(e);
                     pictures.onEditor(e);
+                    setEditor(e);
                   }}
                 />
                 {notes?.margin}
@@ -154,13 +160,23 @@ export default function BibleEditor({
         <>
           <div className="entry-notes-bar">
             <LookButton />
+            <FormatTools editor={editor} />
             {notes?.bar}
             <button type="button" className="btn-warn-quiet" data-trash-entry onClick={onTrash}>
               Move to trash
             </button>
           </div>
           <div className="notes-columns">
-            <SceneEditor body={body} onChange={onBody} label="Entry text" noteMarks={notes?.noteMarks} onEditor={notes?.onEditor} />
+            <SceneEditor
+              body={body}
+              onChange={onBody}
+              label="Entry text"
+              noteMarks={notes?.noteMarks}
+              onEditor={(e) => {
+                notes?.onEditor(e);
+                setEditor(e);
+              }}
+            />
             {notes?.margin}
           </div>
         </>

@@ -8,6 +8,8 @@ import Text from '@tiptap/extension-text';
 import Bold from '@tiptap/extension-bold';
 import Italic from '@tiptap/extension-italic';
 import History from '@tiptap/extension-history';
+import { ListNodes } from './lists';
+import { textblocks } from './textblocks';
 import { CHANGED_TEXT, FixAsYouType, TOO_LONG_NOTICE, resetFixMemoryForTests } from './fixPlugin';
 import { FakeAssistant } from '../assistant/fakeProvider';
 import { setAssistant } from '../assistant/claudeProvider';
@@ -66,7 +68,7 @@ function makeEditor(html: string, sceneId = SID): Editor {
   document.body.append(element);
   const editor = new Editor({
     element,
-    extensions: [Document, Paragraph, Text, Bold, Italic, History, FixAsYouType.configure({ projectId: PID, sceneId })],
+    extensions: [Document, Paragraph, Text, Bold, Italic, ...ListNodes, History, FixAsYouType.configure({ projectId: PID, sceneId })],
     content: html,
   });
   editors.push(editor);
@@ -806,11 +808,48 @@ describe('fix round 1', () => {
     expect(fake.requests[0]!.volatile).toContain('Paragraph to check:\nteh three here!');
   });
 
+  it('a paste of a deep list that the editor flattens counts as one paste: nothing is checked', async () => {
+    const editor = makeEditor('<p>Start.</p><p></p>');
+    fake.script(answer(['teh', 'the']), answer(['teh', 'the']), answer(['teh', 'the']), answer(['teh', 'the']));
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    // Six paragraphs, four levels deep: the paste is skipped, and the flattening that follows it
+    // (an appended transaction without the paste's mark) must be skipped with it.
+    editor.view.pasteHTML(
+      '<ul><li>teh a<ul><li>teh b<ul><li>teh c<ul><li>teh d</li><li>teh e</li><li>teh f</li></ul></li></ul></li></ul></li></ul>',
+      new Event('paste') as ClipboardEvent,
+    );
+    // It was flattened to three levels, so the appended transaction did run.
+    expect(texts(editor).join('|')).toContain('teh f');
+    let deepest = 0;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'listItem') deepest = Math.max(deepest, editor.state.doc.resolve(pos).depth);
+    });
+    expect(deepest).toBe(5); // an item at the third level (doc > ul > li > ul > li > ul > li)
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fake.requests).toHaveLength(0);
+    expect(texts(editor).join('|')).not.toContain('the ');
+  });
+
   it('a small paste (up to 3 paragraphs) is checked like typing', async () => {
     const editor = makeEditor('<p>Start.</p>');
     fake.script(answer(), answer());
     editor.commands.setTextSelection(editor.state.doc.content.size - 1);
     editor.view.pasteHTML('<p>one two</p><p>three four</p>', new Event('paste') as ClipboardEvent);
+    await idle();
+    expect(fake.requests.length).toBeGreaterThan(0);
+  });
+
+  it('a small paste into a list that the editor then puts in shape is still checked like typing (Task 4 review, minor 2)', async () => {
+    const editor = makeEditor('<ul><li><p>Start here.</p><ul><li><p>Deep</p></li></ul></li></ul>');
+    fake.script(answer(), answer(), answer());
+    let at = 0;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === 'Deep') at = pos + 4;
+    });
+    editor.commands.setTextSelection(at);
+    // Two items in two lists of one kind: inside an item they are joined into one list after the paste.
+    editor.view.pasteHTML('<ul><li>one two</li></ul><ul><li>three four</li></ul>', new Event('paste') as ClipboardEvent);
+    expect(texts(editor).join('|')).toContain('three four');
     await idle();
     expect(fake.requests.length).toBeGreaterThan(0);
   });
@@ -878,5 +917,67 @@ describe('fix round 1', () => {
     typeAt(editor, 0, 0, 'the thorne grew ');
     await idle();
     expect(texts(editor)).toEqual(['the thorne grew Start.']);
+  });
+});
+
+describe('fixes inside list items (text formatting)', () => {
+  const LIST = '<p>Before the list.</p><ul><li><p>First item here.</p></li><li><p>Second item.</p><ol><li><p>Inner item.</p></li></ol></li></ul><p>After the list.</p>';
+
+  /** The text blocks' texts, items' paragraphs included, in reading order. */
+  const blockTexts = (editor: Editor) => textblocks(editor.state.doc).map((b) => b.node.textContent);
+
+  /** Types at the end of the text block holding `text`, leaving the caret after it. */
+  function typeAfter(editor: Editor, text: string, typed: string) {
+    const block = textblocks(editor.state.doc).find((b) => b.node.textContent === text)!;
+    const pos = block.pos + 1 + block.node.content.size;
+    const tr = editor.state.tr.insertText(typed, pos);
+    editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, pos + typed.length)));
+  }
+
+  it('checks an item as a paragraph and puts the fix in that item', async () => {
+    const editor = makeEditor(LIST);
+    fake.script(answer(['teh', 'the']));
+    typeAfter(editor, 'Second item.', ' teh end');
+    caretToEnd(editor);
+    await idle();
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0]!.volatile).toContain('Paragraph to check:\nSecond item. teh end');
+    expect(blockTexts(editor)).toEqual(['Before the list.', 'First item here.', 'Second item. the end', 'Inner item.', 'After the list.']);
+    expect(editor.state.doc.childCount).toBe(3); // the list is still one list
+  });
+
+  it('the neighbours of an item are the text blocks before and after it', async () => {
+    const editor = makeEditor(LIST);
+    fake.script(answer(), answer());
+    typeAfter(editor, 'Second item.', ' More');
+    caretToEnd(editor);
+    await idle();
+    const req = fake.requests[0]!.volatile;
+    expect(req).toContain('First item here.');
+    expect(req).toContain('Inner item.');
+    expect(req).not.toContain('Before the list.');
+    expect(req).not.toContain('After the list.');
+    typeAfter(editor, 'First item here.', ' Yes');
+    typeAfter(editor, 'Inner item.', ' Yes');
+    caretToEnd(editor);
+    await idle();
+    expect(fake.requests.map((r) => r.volatile.match(/Paragraph to check:\n(.*)/)![1])).toEqual(['Second item. More', 'First item here. Yes', 'Inner item. Yes']);
+    expect(fake.requests[1]!.volatile).toContain('Before the list.');
+    expect(fake.requests[2]!.volatile).toContain('After the list.');
+  });
+
+  it('in an item, a suggestion is accepted there and a fix is undone there from the panel', async () => {
+    await setFix('ask');
+    const editor = makeEditor(LIST);
+    fake.script(answer(['teh', 'the']));
+    typeAfter(editor, 'Inner item.', ' teh end');
+    caretToEnd(editor);
+    await idle();
+    const [item] = getSceneAssist(SID).fixes;
+    getFixActions(SID)!.accept(item!.id);
+    expect(blockTexts(editor)[3]).toBe('Inner item. the end');
+    expect(getSceneAssist(SID).fixes[0]).toMatchObject({ status: 'applied' });
+    getFixActions(SID)!.undo(item!.id);
+    expect(blockTexts(editor)[3]).toBe('Inner item. teh end');
   });
 });

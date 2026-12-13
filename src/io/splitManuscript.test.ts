@@ -88,6 +88,41 @@ describe('splitManuscript', () => {
   });
 });
 
+describe('lists', () => {
+  it('a list becomes its stored form, with the end marker before a dash paragraph', () => {
+    const blocks: Block[] = [
+      { kind: 'list', items: [{ level: 0, ordered: false, md: 'a' }] },
+      { kind: 'p', text: '- b' },
+    ];
+    expect(splitManuscript(blocks)[0]!.scenes[0]!.body).toBe('<!-- list -->\n\n- a\n\n<!-- end list -->\n\n- b');
+  });
+  it('a list with a paragraph after it, and two lists that meet, numbered from 1', () => {
+    const blocks: Block[] = [
+      { kind: 'list', items: [{ level: 0, ordered: true, md: 'a' }, { level: 1, ordered: false, md: 'b' }] },
+      { kind: 'list', items: [{ level: 0, ordered: true, md: 'c' }] },
+      { kind: 'p', text: 'After.' },
+    ];
+    expect(splitManuscript(blocks)[0]!.scenes[0]!.body).toBe('<!-- list -->\n\n1. a\n\n    - b\n\n<!-- list -->\n\n1. c\n\nAfter.');
+  });
+  it('a paragraph that is the list marker line stays text', () => {
+    const blocks: Block[] = [
+      { kind: 'p', text: '<!-- list -->' },
+      { kind: 'p', text: '- a' },
+    ];
+    expect(splitManuscript(blocks)[0]!.scenes[0]!.body).toBe('\\<!-- list -->\n\n- a');
+  });
+  it('a list before any heading starts the chapter "Imported"; a heading after it starts a new scene', () => {
+    const blocks: Block[] = [
+      { kind: 'list', items: [{ level: 0, ordered: false, md: 'a' }] },
+      { kind: 'h2', text: 'S' },
+      { kind: 'p', text: 'x' },
+    ];
+    expect(splitManuscript(blocks)).toEqual([
+      { title: 'Imported', scenes: [{ title: 'Scene 1', body: '<!-- list -->\n\n- a' }, { title: 'S', body: 'x' }] },
+    ]);
+  });
+});
+
 describe('textToBlocks', () => {
   it('treats each line as a paragraph when the text has no blank lines', () => {
     expect(textToBlocks('First line.\r\nSecond line.\n  \nThird')).toEqual([

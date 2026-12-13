@@ -1,12 +1,12 @@
 // One earlier version of a scene, note page or entry (step 8, plan Task 4, preflight F14, F36, N7):
 // its text, read-only and selectable, or what changed since then; and Restore, Copy, Close.
 // Restoring itself is the History tab's (it asks first and calls the reviewed restoreVersion).
-import { useEffect, useId, useState, type ReactNode } from 'react';
-import type { JSONContent } from '@tiptap/core';
+import { useEffect, useId, useState } from 'react';
 import Modal from './Modal';
 import { getStore } from './store';
 import { REASON_TEXT, formatWhen } from './historyWords';
 import { mdToDoc } from '../editor/markdown';
+import { ReadOnlyList, inline, isList } from './readOnlyText';
 import { diffWords } from '../history/diff';
 import { plainTextOfMarkdown } from '../notes/anchor';
 import { readFrontMatter } from '../project/sceneFile';
@@ -22,17 +22,7 @@ export const isScriptPath = (path: string): boolean => parsePath(path)?.ext === 
 /** What `Copy the text` copies and the comparison reads: the words, marks dropped, picture lines left out (N7). */
 export const plainOf = (body: string, script: boolean): string => (script ? body : plainTextOfMarkdown(body));
 
-function inline(node: JSONContent, key: number): ReactNode {
-  if (node.type !== 'text' || !node.text) return null;
-  let out: ReactNode = node.text;
-  for (const mark of node.marks ?? []) {
-    if (mark.type === 'italic') out = <em>{out}</em>;
-    else if (mark.type === 'bold') out = <strong>{out}</strong>;
-  }
-  return <span key={key}>{out}</span>;
-}
-
-/** A Markdown body as the editor shows it, read-only; a Fountain body as plain lines. */
+/** A Markdown body as the editor shows it, read-only (lists, struck and underlined text too); a Fountain body as plain lines. */
 export function ReadOnlyBody({ body, script }: { body: string; script: boolean }) {
   if (script) return <pre className="version-script">{body}</pre>;
   const blocks = mdToDoc(body).content ?? [];
@@ -44,6 +34,8 @@ export function ReadOnlyBody({ body, script }: { body: string; script: boolean }
             <p>{String(b.attrs?.description ?? '')}</p>
             {b.attrs?.caption ? <figcaption>{String(b.attrs.caption)}</figcaption> : null}
           </figure>
+        ) : isList(b) ? (
+          <ReadOnlyList key={i} node={b} className="version-items" />
         ) : (
           <p key={i}>{(b.content ?? []).map(inline)}</p>
         ),

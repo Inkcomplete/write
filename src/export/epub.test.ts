@@ -471,3 +471,27 @@ describe('details reach the e-book only through detailsOf', () => {
     expect(text(build(i), 'OEBPS/content.opf')).toContain('<dc:language>en-GB</dc:language>');
   });
 });
+
+// ---- lists, strike-through and underline (plan 2026-12-12-text-formatting, Task 5) ----
+
+describe('lists, strike-through and underline in the e-book', () => {
+  const LIST_BODY = 'Intro.\n\n<!-- list -->\n\n1. one ~~two~~\n\n    - <u>three</u>\n\n2. four\n\nAfter.';
+  const book = () => input([folder('c1', 'Lists', [scene('a')], 'chapter')], { a: LIST_BODY });
+
+  it('the chapter document holds the nested lists, s and u, and the book passes the checks of section H', () => {
+    const bytes = build(book());
+    expect(checkEpub(bytes, { identifier: IDENTIFIER, modified: MODIFIED, cover: false })).toEqual([]);
+    const chapterFile = Object.keys(files(bytes)).find((n) => n.startsWith('OEBPS/ch-') && n.endsWith('.xhtml'))!;
+    const page = text(bytes, chapterFile);
+    expect(page).toContain('<p class="first">Intro.</p>\n<ol><li>one <s>two</s><ul><li><u>three</u></li></ul></li><li>four</li></ol>\n<p>After.</p>\n');
+    const doc = new DOMParser().parseFromString(page, 'application/xhtml+xml');
+    expect(doc.getElementsByTagName('parsererror')).toHaveLength(0);
+  });
+
+  it('the CSS has rules for ol, ul and li: the writer’s spaces kept, no paragraph indent in an item', () => {
+    expect(EPUB_CSS).toContain('section ol, section ul { margin: 0.5em 0; padding-left: 2em; }');
+    expect(EPUB_CSS).toContain('li ol, li ul { margin: 0; padding-left: 1.5em; }');
+    expect(EPUB_CSS).toContain('li { white-space: pre-wrap; }');
+    expect(EPUB_CSS).toContain('ol + p, ul + p { text-indent: 0; }');
+  });
+});

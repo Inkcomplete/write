@@ -109,6 +109,15 @@ describe('conflict screen', () => {
     await waitFor(() => expect(heading).toHaveFocus());
   });
 
+  it('keeps the indent of a nested item', async () => {
+    await conflict('<!-- list -->\n\n- alpha **beta**\n\n    1. gamma\n\n<!-- end list -->\n\n- delta ~~eps~~  \n\n  Night came.');
+    openApp(`#/p/${pid}/conflicts`);
+    const scene = await screen.findByRole('article', { name: 'Low water' });
+    const other = within(scene).getByRole('region', { name: 'Other device' });
+    const paragraphs = [...other.querySelectorAll('.conflict-text p')].map((p) => p.lastChild?.textContent);
+    expect(paragraphs).toEqual(['<!-- list -->', '- alpha **beta**', '    1. gamma', '<!-- end list -->', '- delta ~~eps~~', '  Night came.']);
+  });
+
   it('marks the paragraphs that differ', async () => {
     await conflict('The river rose.\n\nShe waited.\n\nNight came.');
     openApp(`#/p/${pid}/conflicts`);

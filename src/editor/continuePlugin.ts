@@ -366,7 +366,8 @@ export class ContinueController {
       this.probeAllows(at) &&
       state.doc.textContent.trim() !== '' &&
       // A scene that ends in a picture has no text to go on from (F22): only the gap cursor is after it.
-      state.doc.lastChild?.type.name !== 'picture'
+      // Nor one that ends in a list: a next sentence is prose, not an item (text formatting).
+      !['picture', 'bulletList', 'orderedList'].includes(state.doc.lastChild?.type.name ?? '')
     );
   }
 

@@ -2,7 +2,7 @@
 // or writes a file, and nothing changes a document.
 //
 // The plain text is the text of a document's text blocks joined by "\n", without marks: for a prose
-// scene, note page or story bible entry the paragraphs `mdToDoc` builds; for a screenplay the `text`
+// scene, note page or story bible entry the paragraphs and list items `mdToBlocks` reads; for a screenplay the `text`
 // of each Fountain line, which is exactly what each `line` node of the script editor holds. Offsets
 // into the plain text are what an anchor stores (`start`) and what `findAnchor` returns.
 //
@@ -27,8 +27,6 @@
 //    of the quote's distinct words (one, for a quote of one or two);
 // 4. else null: the note is unplaced. Nothing is ever removed because of it.
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
-import type { JSONContent } from '@tiptap/core';
-import { mdToDoc } from '../editor/markdown';
 import { parseFountain } from '../screenplay/fountain';
 import type { TextAnchor } from './types';
 
@@ -135,20 +133,9 @@ export function plainTextOfDoc(doc: ProseMirrorNode): PlainText {
   return { text, toPos, toOffset };
 }
 
-function textOfBlock(node: JSONContent): string {
-  return (node.content ?? []).map((c) => (c.type === 'text' ? (c.text ?? '') : '')).join('');
-}
-
-/**
- * A Markdown scene, note page or entry body, via mdToDoc; equals plainTextOfDoc(editor doc).text.
- * A picture holds no text and gives nothing, not even a line (step 7, preflight F21).
- */
-export function plainTextOfMarkdown(body: string): string {
-  return (mdToDoc(body).content ?? [])
-    .filter((node) => node.type !== 'picture')
-    .map(textOfBlock)
-    .join('\n');
-}
+// A Markdown body's plain text is read beside the converter, so that the word count (src/project)
+// can read it without importing the notes; kept here under its old name for every other reader.
+export { plainTextOfMarkdown } from '../editor/markdown';
 
 /** A Fountain scene: each line's text, as each `line` node of the script editor holds it. */
 export function plainTextOfFountain(body: string): string {

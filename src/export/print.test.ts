@@ -522,3 +522,34 @@ describe('printFontLoads (T4 review I1)', () => {
     expect(loads.at(-1)).toEqual({ font: 'italic 400 8.5pt "Literata"', text: 'Plain Book\nPlain Book\n0123456789' });
   });
 });
+
+// ---- lists, strike-through and underline (plan 2026-12-12-text-formatting, Task 5) ----
+
+describe('lists, strike-through and underline in the printed book', () => {
+  const blocks: Block[] = [
+    { kind: 'para', runs: [{ text: 'Intro.' }], first: true },
+    { kind: 'para', runs: [{ text: 'one ' }, { text: 'two', strike: true }], first: false, list: { level: 0, ordered: true, number: 1, list: 1 } },
+    { kind: 'para', runs: [{ text: 'three', underline: true }], first: false, list: { level: 1, ordered: false, number: 1, list: 2 } },
+    { kind: 'para', runs: [{ text: 'four' }], first: false, list: { level: 0, ordered: true, number: 2, list: 1 } },
+    { kind: 'para', runs: [{ text: 'After.' }], first: false },
+  ];
+  const chapter: Chapter = { id: 'ch-l1', title: 'Lists', label: 'Lists', depth: 1, kind: 'chapter', blocks };
+
+  it('the document holds the nested lists, s and u', () => {
+    const text = html({}, { ...BOOK, chapters: [chapter] });
+    expect(text).toContain('<p class="first">Intro.</p>\n<ol><li>one <s>two</s><ul><li><u>three</u></li></ul></li><li>four</li></ol>\n<p>After.</p>\n');
+    const d = parsed(text);
+    expect(d.querySelector('section.chapter > ol > li > ul > li')!.textContent).toBe('three');
+  });
+
+  it('the CSS has rules for ol, ul and li, next to the paragraph rules; the contents list keeps its own', () => {
+    const sheet = css();
+    expect(rule(sheet, 'section ol, section ul')).toBe('\n  margin: 0.5em 0;\n  padding-left: 2em;\n');
+    expect(rule(sheet, 'li ol, li ul')).toBe('\n  margin: 0;\n  padding-left: 1.5em;\n');
+    expect(rule(sheet, 'li')).toBe('\n  white-space: pre-wrap;\n');
+    expect(rule(sheet, 'ol + p, ul + p')).toBe('\n  text-indent: 0;\n');
+    expect(sheet.indexOf('section ol, section ul {')).toBeLessThan(sheet.indexOf('h1, h2, h3'));
+    // The contents list is a nav, not a section: its own rules still apply.
+    expect(rule(sheet, 'nav.contents ol')).toContain('list-style: none;');
+  });
+});

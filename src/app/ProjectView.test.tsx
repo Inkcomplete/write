@@ -1012,3 +1012,63 @@ describe('Rule the World and time by place', () => {
     await placeTimeSettled();
   });
 });
+
+describe('text formatting buttons in the row above the text', () => {
+  const FORMAT_NAMES = [
+    'Bold (Ctrl+B)',
+    'Italic (Ctrl+I)',
+    'Underline (Ctrl+U)',
+    'Strike through (Ctrl+Shift+X)',
+    'Bullet list (Ctrl+Shift+8)',
+    'Numbered list (Ctrl+Shift+7)',
+  ];
+  /** The names of the row's buttons, in order, with the six formatting buttons as one entry. */
+  const rowOrder = () =>
+    [...document.querySelectorAll<HTMLElement>('.scene-header .scene-tools button, .scene-header .scene-tools [role="group"]')]
+      .filter((el) => !el.closest('.format-tools') || el.matches('.format-tools'))
+      .map((el) => (el.matches('.format-tools') ? 'Text formatting' : el.getAttribute('aria-label') ?? el.textContent));
+
+  it('a scene has the six buttons after Aa and before Insert picture, and Bold works on its text', async () => {
+    const id = await addScene(store, pid, null, 'Low water', 'The river dropped.');
+    openApp(bookHref(pid, id));
+    const { box, editor } = await findEditor();
+    const group = await main().findByRole('group', { name: 'Text formatting' });
+    await vi.waitFor(() => expect(within(group).getByRole('button', { name: 'Bold (Ctrl+B)' })).toBeEnabled());
+    expect(within(group).getAllByRole('button').map((b) => b.getAttribute('title'))).toEqual(FORMAT_NAMES);
+    const order = rowOrder();
+    expect(order.slice(0, 3)).toEqual(['Aa, how the page looks', 'Text formatting', 'Insert picture']);
+    expect(order.at(-1)).toBe('Focus');
+    act(() => {
+      editor.commands.setTextSelection({ from: 5, to: 10 });
+    });
+    const user = userEvent.setup();
+    await user.click(within(group).getByRole('button', { name: 'Bold (Ctrl+B)' }));
+    await vi.waitFor(() => expect(box.querySelector('strong')?.textContent).toBe('river'));
+    await vi.waitFor(() => expect(within(group).getByRole('button', { name: 'Bold (Ctrl+B)' })).toHaveAttribute('aria-pressed', 'true'));
+  });
+
+  it('a sketchpad has them too', async () => {
+    const page = await store.createScene(pid, null, 'Ideas', 'note');
+    openApp(bookHref(pid, page.id));
+    await findEditor('Sketchpad text');
+    const group = await main().findByRole('group', { name: 'Text formatting' });
+    await vi.waitFor(() => expect(within(group).getByRole('button', { name: 'Numbered list (Ctrl+Shift+7)' })).toBeEnabled());
+    expect(rowOrder().slice(0, 2)).toEqual(['Aa, how the page looks', 'Text formatting']);
+  });
+
+  it('a screenplay scene and a screenplay sketchpad have none', async () => {
+    const sp = (await store.createProject('Harbour Lights', 'screenplay')).id;
+    const id = await addScene(store, sp, null, 'Dock', 'INT. DOCK - NIGHT\n\nMara waits.');
+    const page = await store.createScene(sp, null, 'Ideas', 'note');
+    openApp(bookHref(sp, id));
+    await findEditor();
+    expect(document.querySelector('.scene-header .scene-tools')).not.toBeNull();
+    expect(screen.queryByRole('group', { name: 'Text formatting' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Bold (Ctrl+B)' })).toBeNull();
+    cleanup();
+    openApp(bookHref(sp, page.id));
+    await findEditor('Sketchpad text');
+    expect(document.querySelector('.scene-header .scene-tools')).not.toBeNull();
+    expect(screen.queryByRole('group', { name: 'Text formatting' })).toBeNull();
+  });
+});

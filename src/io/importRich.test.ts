@@ -41,7 +41,7 @@ describe('markdownToRichBlocks', () => {
   it('keeps struck-through text, bold and italics as markdownToBlocks gives them', () => {
     const md = 'They eat **salt** and *memory*. ~~They never sleep.~~';
     expect(markdownToRichBlocks(md)).toEqual([{ kind: 'p', text: md }]);
-    expect(markdownToRichBlocks(md)[0]!.text).toBe(markdownToBlocks(md)[0]!.text);
+    expect(markdownToBlocks(md)[0]).toEqual({ kind: 'p', text: markdownToRichBlocks(md)[0]!.text });
   });
 
   it('makes each line of a table a paragraph, leaving out the line under its head', () => {

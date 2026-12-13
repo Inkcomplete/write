@@ -144,3 +144,19 @@ describe('makeWordFile', () => {
     expect(requestSync).not.toHaveBeenCalled();
   });
 });
+
+describe('lists, strike-through and underline (plan 2026-12-12-text-formatting, Task 5)', () => {
+  it('the Word file (the export’s and every shared copy’s) holds real lists, struck and underlined runs', async () => {
+    const ch = await store.createFolder(pid, null, 'Lists', 'chapter');
+    await addScene(store, pid, ch, 'One', 'Intro.\n\n<!-- list -->\n\n1. one ~~two~~\n\n    - <u>three</u>\n\n2. four\n\nAfter.');
+    const file = (await makeWordFile(pid, { ...WHOLE, cover: false }))!;
+    expect(Object.keys(files(file.bytes))).toEqual([...DOCX_PARTS, 'word/numbering.xml']);
+    const doc = part(file.bytes, 'word/document.xml');
+    expect(doc).toContain('<w:numPr><w:ilvl w:val="1"/><w:numId w:val="1"/></w:numPr>');
+    expect(doc).toContain('<w:rPr><w:strike/></w:rPr><w:t xml:space="preserve">two</w:t>');
+    expect(doc).toContain('<w:rPr><w:u w:val="single"/></w:rPr><w:t xml:space="preserve">three</w:t>');
+    // The marker line is no text; every word of the list is counted.
+    expect(doc).not.toContain('list --');
+    expect(file.words).toBe(6);
+  });
+});

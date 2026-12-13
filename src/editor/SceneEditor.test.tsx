@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Editor } from '@tiptap/core';
 import SceneEditor from './SceneEditor';
+import { mdToDoc } from './markdown';
 
 afterEach(cleanup);
 
@@ -55,10 +56,54 @@ describe('SceneEditor', () => {
     expect(onChange).toHaveBeenLastCalledWith('One. Two.');
   });
 
-  it('has only paragraphs, pictures, text, bold and italic in its schema', async () => {
+  it('has paragraphs, pictures, lists, text, bold, italic, strike and underline in its schema', async () => {
     const { editor } = await setup('');
-    expect(Object.keys(editor.schema.nodes).sort()).toEqual(['doc', 'paragraph', 'picture', 'text']);
-    expect(Object.keys(editor.schema.marks).sort()).toEqual(['bold', 'italic']);
+    expect(Object.keys(editor.schema.nodes).sort()).toEqual(['bulletList', 'doc', 'listItem', 'orderedList', 'paragraph', 'picture', 'text']);
+    expect(Object.keys(editor.schema.marks).sort()).toEqual(['bold', 'italic', 'strike', 'underline']);
+    // An item holds one paragraph, then any lists inside it.
+    expect(editor.schema.nodes.listItem!.spec.content).toBe('paragraph (bulletList | orderedList)*');
+  });
+
+  it('opens a stored list, strike and underline, and reports no change', async () => {
+    // Two top-level lists of one kind side by side: each has its own marker line, and they stay two.
+    const body = '<!-- list -->\n\n- one\n\n    1. two\n\n<!-- list -->\n\n- three\n\n~~gone~~ <u>kept</u>';
+    const { box, onChange, editor } = await setup(body);
+    expect(box.querySelector('ul > li > ol > li')?.textContent).toBe('two');
+    expect(box.querySelectorAll(':scope > ul')).toHaveLength(2);
+    expect(box.querySelector('s')?.textContent).toBe('gone');
+    expect(box.querySelector('u')?.textContent).toBe('kept');
+    // The editor holds exactly what was read, and a transaction through it (no change to the text)
+    // is handled synchronously, appended transactions included: nothing was left to shape or report.
+    expect(editor.state.doc.toJSON()).toEqual(editor.schema.nodeFromJSON(mdToDoc(body)).toJSON());
+    act(() => {
+      editor.view.dispatch(editor.state.tr.setMeta('probe', true));
+    });
+    expect(editor.state.doc.toJSON()).toEqual(editor.schema.nodeFromJSON(mdToDoc(body)).toJSON());
+    expect(onChange).not.toHaveBeenCalled();
+    act(() => {
+      editor.chain().focus('end').insertContent('!').run();
+    });
+    // Typed at the end of underlined words, as at the end of bold ones, it is underlined too.
+    expect(onChange).toHaveBeenLastCalledWith('<!-- list -->\n\n- one\n\n    1. two\n\n<!-- list -->\n\n- three\n\n~~gone~~ <u>kept!</u>');
+    expect(box.querySelectorAll(':scope > ul')).toHaveLength(2);
+  });
+
+  it('typing "- " or "1. " at the start of a paragraph stays text', async () => {
+    const user = userEvent.setup();
+    const { box, onChange } = await setup('');
+    await user.click(box);
+    await user.keyboard('- one{Enter}1. two');
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith('- one\n\n1. two'));
+    expect(box.querySelector('ul, ol')).toBeNull();
+  });
+
+  it('typing ~~word~~ strikes it, as **word** bolds it', async () => {
+    const user = userEvent.setup();
+    const { box, onChange } = await setup('');
+    await user.click(box);
+    await user.keyboard('a ~~word~~ b');
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith('a ~~word~~ b'));
+    expect(box.querySelector('s')?.textContent).toBe('word');
   });
 
   it('Shift+Enter does not lose or fuse words', async () => {
@@ -75,7 +120,7 @@ describe('SceneEditor', () => {
     expect(onChange).toHaveBeenLastCalledWith('first\n\nsecond');
   });
 
-  it('reduces pasted rich content to paragraphs without fusing words', async () => {
+  it('reduces pasted rich content to what the editor holds, keeping lists and underline, without fusing words', async () => {
     const { editor, onChange } = await setup('');
     act(() => {
       editor.view.pasteHTML(
@@ -83,7 +128,7 @@ describe('SceneEditor', () => {
         new Event('paste') as ClipboardEvent, // jsdom has no ClipboardEvent
       );
     });
-    expect(onChange).toHaveBeenLastCalledWith('Title\n\none two three\n\nfour\n\n**five**\n\nsix');
+    expect(onChange).toHaveBeenLastCalledWith('Title\n\none two <u>three</u>\n\n<!-- list -->\n\n- four\n\n- **five**\n\nsix');
   });
 
   it('keeps its content when the body prop changes (content is set once per mount)', async () => {

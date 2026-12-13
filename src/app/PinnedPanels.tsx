@@ -4,9 +4,8 @@
 // shows without pinning again). Moved by its header (mouse, touch) or by the Move button's arrow
 // keys; resized by the browser's own corner handle; always kept inside the window. A view only: not
 // counted, not in History, never sent to Claude.
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { JSONContent } from '@tiptap/core';
 import { BIBLE_TYPE_LABELS, UNTITLED_ENTRY } from './bibleLabels';
 import { getStore } from './store';
 import { pictureSource } from './pictureSource';
@@ -23,6 +22,7 @@ import {
   type Pin,
 } from './pins';
 import { mdToDoc, type PictureAttrs } from '../editor/markdown';
+import { ReadOnlyList, inline, isList } from './readOnlyText';
 import type { PictureExt } from '../project/paths';
 import type { BibleMeta } from '../project/types';
 
@@ -287,7 +287,7 @@ function useEntryBody(projectId: string, meta: BibleMeta): string | null {
   return body;
 }
 
-/** The text read-only: paragraphs with their bold and italic, and pictures with their descriptions. */
+/** The text read-only: paragraphs and lists with their marks, and pictures with their descriptions. */
 function EntryText({ projectId, body }: { projectId: string; body: string }) {
   const doc = mdToDoc(body);
   return (
@@ -295,20 +295,14 @@ function EntryText({ projectId, body }: { projectId: string; body: string }) {
       {(doc.content ?? []).map((node, i) =>
         node.type === 'picture' ? (
           <PinnedPicture key={i} projectId={projectId} attrs={node.attrs as PictureAttrs} />
+        ) : isList(node) ? (
+          <ReadOnlyList key={i} node={node} />
         ) : node.content?.length ? (
           <p key={i}>{node.content.map(inline)}</p>
         ) : null,
       )}
     </div>
   );
-}
-
-function inline(node: JSONContent, i: number): ReactNode {
-  let out: ReactNode = node.text ?? '';
-  const marks = (node.marks ?? []).map((m) => m.type);
-  if (marks.includes('italic')) out = <em>{out}</em>;
-  if (marks.includes('bold')) out = <strong>{out}</strong>;
-  return <span key={i}>{out}</span>;
 }
 
 /** A picture from this device's store (a `blob:` URL, revoked when it goes), or its description in a frame. */
