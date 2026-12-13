@@ -18,11 +18,17 @@ function textOf(node: JSONContent): string {
   return (node.content ?? []).map(textOf).join('');
 }
 
-/** A card's text as plain words: emphasis marks gone, a picture as `[Picture: <description>]`, one paragraph a line. */
+/** A block's lines: a list's items one a line (nested ones after the item they are in), any other block one line. */
+function lines(node: JSONContent): string[] {
+  if (node.type === 'bulletList' || node.type === 'orderedList' || node.type === 'listItem') return (node.content ?? []).flatMap(lines);
+  return [textOf(node)];
+}
+
+/** A card's text as plain words: emphasis marks gone, a picture as `[Picture: <description>]`, one paragraph or list item a line. */
 export function cardExcerpt(body: string): string {
   if (!body.trim()) return '';
   const text = (mdToDoc(body).content ?? [])
-    .map(textOf)
+    .flatMap(lines)
     .filter((t) => t.trim() !== '')
     .join('\n');
   const chars = Array.from(text);

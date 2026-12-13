@@ -1,7 +1,7 @@
 import mammoth from 'mammoth/mammoth.browser';
 import { unzipSync, strFromU8 } from 'fflate';
 import { docToMd, LIST_START, type ListLevel } from '../editor/markdown';
-import type { Block } from './splitManuscript';
+import { manuscriptBlocks, type Block, type ReadBlock } from './splitManuscript';
 
 export interface Dropped {
   comments: number;
@@ -121,7 +121,7 @@ function listItems(list: Element, level: ListLevel, out: Item[]): void {
   }
 }
 
-function collect(parent: Element, out: Block[]): void {
+function collect(parent: Element, out: ReadBlock[]): void {
   for (const el of Array.from(parent.children)) {
     const tag = el.tagName.toLowerCase();
     if (isList(el)) {
@@ -135,7 +135,8 @@ function collect(parent: Element, out: Block[]): void {
       continue;
     }
     const text = inline([el]);
-    if (tag === 'h1' || tag === 'h2') out.push({ kind: tag, text });
+    // Every heading with its level; manuscriptBlocks keeps a deeper one than h2 as a paragraph.
+    if (tag[0] === 'h') out.push({ kind: 'h', level: Number(tag[1]) as 1 | 2 | 3 | 4 | 5 | 6, text });
     else if (!isBlank(text) && BREAK_TEXT.test((el.textContent ?? '').trim()) && tag === 'p') out.push({ kind: 'break', text: '' });
     else if (!isBlank(text)) out.push({ kind: 'p', text });
   }
@@ -155,9 +156,14 @@ export function removeFootnotes(root: Element): void {
 
 /** Walks mammoth's HTML into blocks. Exported for tests. */
 export function htmlToBlocks(html: string): Block[] {
+  return manuscriptBlocks(readHtml(html));
+}
+
+/** Walks mammoth's HTML as htmlToBlocks does, every heading kept with its level. */
+export function readHtml(html: string): ReadBlock[] {
   const root = new DOMParser().parseFromString(html, 'text/html').body;
   removeFootnotes(root);
-  const blocks: Block[] = [];
+  const blocks: ReadBlock[] = [];
   collect(root, blocks);
   return blocks;
 }

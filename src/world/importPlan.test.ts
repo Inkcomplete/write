@@ -6,6 +6,7 @@ import type { RichBlock } from '../io/importRich';
 
 const h = (level: 1 | 2 | 3 | 4 | 5 | 6, text: string): RichBlock => ({ kind: 'h', level, text });
 const p = (text: string): RichBlock => ({ kind: 'p', text });
+const list = (...md: string[]): RichBlock => ({ kind: 'list', items: md.map((m) => ({ level: 0 as const, ordered: false, md: m })) });
 const names = (plan: ReturnType<typeof planWorldImport>) => plan.boards.map((b) => [b.name, b.cards.map((c) => c.title)]);
 
 describe('planWorldImport', () => {
@@ -126,6 +127,19 @@ describe('planWorldImport', () => {
   it('an H4 under a card is a bold paragraph in its text', () => {
     const plan = planWorldImport([h(2, 'Magic'), h(3, 'Devourers'), p('Hungry.'), h(4, 'Weak*nesses*'), p('- Water'), h(2, 'Places')], 'x.md');
     expect(plan.boards[0]!.cards[0]!.body).toBe('Hungry.\n\n**Weaknesses**\n\n- Water');
+  });
+
+  it('a list is kept as a real list in the card’s text, with the end marker when the paragraph after it would read as its item (D9)', () => {
+    const plan = planWorldImport(
+      [h(2, 'Magic'), h(3, 'Devourers'), p('Hungry.'), list('Water', '~~Song~~'), p('After.'), h(3, 'Wells'), list('Deep'), p('- Not an item'), h(2, 'Places')],
+      'x.md',
+    );
+    expect(plan.boards[0]!.cards[0]!.body).toBe('Hungry.\n\n<!-- list -->\n\n- Water\n\n- ~~Song~~\n\nAfter.');
+    expect(plan.boards[0]!.cards[1]!.body).toBe('<!-- list -->\n\n- Deep\n\n<!-- end list -->\n\n- Not an item');
+  });
+
+  it('a list in a document with no repeated heading level is kept as a list too', () => {
+    expect(planWorldImport([p('One.'), list('a', 'b')], 'notes.md').boards[0]!.cards[0]!.body).toBe('One.\n\n<!-- list -->\n\n- a\n\n- b');
   });
 
   it('300 headings make 300 cards', () => {

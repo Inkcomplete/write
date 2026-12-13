@@ -1,11 +1,13 @@
-// Rule the World, Task 8: the rich readers for Import a document. They keep every heading level,
-// list items as `- item` / `1. item` paragraphs and struck-through text as `~~…~~` (plan D9); the
-// manuscript readers beside them do not change.
+// Rule the World, Task 8 (D9 as revised in Task 11): the rich readers for Import a document. They
+// read as Import a manuscript reads (real lists, `~~struck~~`, `<u>underlined</u>`) and differ from
+// its readers only in keeping every heading level, and in reading fenced code and table lines as
+// paragraphs of their own.
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { strToU8, zipSync } from 'fflate';
-import { docxToRichBlocks, markdownToRichBlocks, textToRichBlocks } from './importRich';
-import { markdownToBlocks } from './importMarkdown';
+import { docxToRichBlocks, htmlToRichBlocks, markdownToRichBlocks, textToRichBlocks } from './importRich';
+import { htmlToBlocks } from './importDocx';
+import { markdownToBlocks, textToBlocks } from './importMarkdown';
 
 function load(name: string): ArrayBuffer {
   const buf = readFileSync(`src/io/fixtures/${name}`);
@@ -25,23 +27,60 @@ describe('markdownToRichBlocks', () => {
     ]);
   });
 
-  it('makes each item of a list, nested ones too, a paragraph of its own', () => {
+  it('reads a list, nested ones too, as a real list, as Import a manuscript reads it', () => {
     const md = ['Before.', '- Hunger', '  * Thirst', '    + Cold', '- Silence', '', '1. Fresh water', '2. Song'].join('\n');
     expect(markdownToRichBlocks(md)).toEqual([
       { kind: 'p', text: 'Before.' },
-      { kind: 'p', text: '- Hunger' },
-      { kind: 'p', text: '- Thirst' },
-      { kind: 'p', text: '- Cold' },
-      { kind: 'p', text: '- Silence' },
-      { kind: 'p', text: '1. Fresh water' },
-      { kind: 'p', text: '2. Song' },
+      {
+        kind: 'list',
+        items: [
+          { level: 0, ordered: false, md: 'Hunger' },
+          { level: 1, ordered: false, md: 'Thirst' },
+          { level: 2, ordered: false, md: 'Cold' },
+          { level: 0, ordered: false, md: 'Silence' },
+        ],
+      },
+      {
+        kind: 'list',
+        items: [
+          { level: 0, ordered: true, md: 'Fresh water' },
+          { level: 0, ordered: true, md: 'Song' },
+        ],
+      },
+    ]);
+    expect(markdownToRichBlocks(md)).toEqual(markdownToBlocks(md));
+  });
+
+  it('numbered lines that do not count 1, 2, 3 stay text, and a lone item line is a paragraph', () => {
+    expect(markdownToRichBlocks('1984. The year of salt\n1985. The year after')).toEqual([{ kind: 'p', text: '1984. The year of salt 1985. The year after' }]);
+    expect(markdownToRichBlocks('- Only one')).toEqual([{ kind: 'p', text: '- Only one' }]);
+  });
+
+  it('differs from markdownToBlocks only in keeping heading levels; a break makes nothing', () => {
+    const md = ['# Magic', '## Devourers', '### Weaknesses', 'They <s>sleep</s> <u>never</u>.', '', '***', '', '- a', '- b', '', '#### Deep'].join('\n');
+    expect(markdownToRichBlocks(md)).toEqual([
+      { kind: 'h', level: 1, text: 'Magic' },
+      { kind: 'h', level: 2, text: 'Devourers' },
+      { kind: 'h', level: 3, text: 'Weaknesses' },
+      { kind: 'p', text: 'They ~~sleep~~ <u>never</u>.' },
+      { kind: 'list', items: [{ level: 0, ordered: false, md: 'a' }, { level: 0, ordered: false, md: 'b' }] },
+      { kind: 'h', level: 4, text: 'Deep' },
+    ]);
+    expect(markdownToBlocks(md)).toEqual([
+      { kind: 'h1', text: 'Magic' },
+      { kind: 'h2', text: 'Devourers' },
+      { kind: 'p', text: 'Weaknesses' },
+      { kind: 'p', text: 'They ~~sleep~~ <u>never</u>.' },
+      { kind: 'break', text: '' },
+      { kind: 'list', items: [{ level: 0, ordered: false, md: 'a' }, { level: 0, ordered: false, md: 'b' }] },
+      { kind: 'p', text: 'Deep' },
     ]);
   });
 
   it('keeps struck-through text, bold and italics as markdownToBlocks gives them', () => {
     const md = 'They eat **salt** and *memory*. ~~They never sleep.~~';
     expect(markdownToRichBlocks(md)).toEqual([{ kind: 'p', text: md }]);
-    expect(markdownToBlocks(md)[0]).toEqual({ kind: 'p', text: markdownToRichBlocks(md)[0]!.text });
+    expect(markdownToBlocks(md)).toEqual(markdownToRichBlocks(md));
   });
 
   it('makes each line of a table a paragraph, leaving out the line under its head', () => {
@@ -93,17 +132,22 @@ describe('textToRichBlocks', () => {
       { kind: 'p', text: 'Second line' },
     ]);
   });
-  it('reads text with blank lines as Markdown', () => {
-    expect(textToRichBlocks('# Magic\n\nIt costs salt.\n- one\n')).toEqual([
+  it('reads text with blank lines as Markdown, but never makes a list', () => {
+    const text = '# Magic\n\nIt costs salt.\n- one\n- two\n';
+    expect(textToRichBlocks(text)).toEqual([
       { kind: 'h', level: 1, text: 'Magic' },
-      { kind: 'p', text: 'It costs salt.' },
+      { kind: 'p', text: 'It costs salt. - one - two' },
+    ]);
+    expect(textToRichBlocks(text).slice(1)).toEqual(textToBlocks(text).slice(1));
+    expect(textToRichBlocks('- one\n- two\n')).toEqual([
       { kind: 'p', text: '- one' },
+      { kind: 'p', text: '- two' },
     ]);
   });
 });
 
 describe('docxToRichBlocks', () => {
-  it('keeps three heading levels, list items, bold, italics, struck-through text and table cells; the picture is counted', async () => {
+  it('keeps three heading levels, lists (a nested item too), bold, italics, struck-through text and table cells; the picture is counted', async () => {
     const { blocks, dropped } = await docxToRichBlocks(load('world-bible.docx'));
     expect(blocks).toEqual([
       { kind: 'h', level: 1, text: 'The Salt Road bible' },
@@ -111,12 +155,22 @@ describe('docxToRichBlocks', () => {
       { kind: 'p', text: 'How the magic of the flats works.' },
       { kind: 'h', level: 3, text: 'Devourers' },
       { kind: 'p', text: 'They eat **salt** and *memory*. ~~They never sleep.~~' },
-      { kind: 'p', text: '- Hunger' },
-      { kind: 'p', text: '- Thirst' },
-      { kind: 'p', text: '- Silence' },
+      {
+        kind: 'list',
+        items: [
+          { level: 0, ordered: false, md: 'Hunger' },
+          { level: 1, ordered: false, md: 'Thirst' },
+          { level: 0, ordered: false, md: 'Silence' },
+        ],
+      },
       { kind: 'h', level: 4, text: 'Weaknesses' },
-      { kind: 'p', text: '1. Fresh water' },
-      { kind: 'p', text: '2. Song' },
+      {
+        kind: 'list',
+        items: [
+          { level: 0, ordered: true, md: 'Fresh water' },
+          { level: 0, ordered: true, md: 'Song' },
+        ],
+      },
       { kind: 'h', level: 3, text: 'Salt wells' },
       { kind: 'p', text: 'Deep wells that sing at night.' },
       { kind: 'h', level: 2, text: 'Places' },
@@ -128,7 +182,26 @@ describe('docxToRichBlocks', () => {
       { kind: 'p', text: 'Where the road ends.' },
     ]);
     expect(dropped.images).toBe(1);
-    expect(blocks.map((b) => b.text).join('\n')).not.toMatch(/data:|<img|map of the salt/);
+    expect(JSON.stringify(blocks)).not.toMatch(/data:|<img|map of the salt/);
+  });
+
+  it('reads Word’s HTML as Import a manuscript reads it, keeping every heading level', () => {
+    const html = '<h1>Bible</h1><h3><u>Magic</u></h3><p><s>a</s> <u>b</u></p><ul><li>x<ul><li>y</li></ul></li></ul><h6>Deep</h6><p>***</p>';
+    expect(htmlToRichBlocks(html)).toEqual([
+      { kind: 'h', level: 1, text: 'Bible' },
+      { kind: 'h', level: 3, text: '<u>Magic</u>' },
+      { kind: 'p', text: '~~a~~ <u>b</u>' },
+      { kind: 'list', items: [{ level: 0, ordered: false, md: 'x' }, { level: 1, ordered: false, md: 'y' }] },
+      { kind: 'h', level: 6, text: 'Deep' },
+    ]);
+    expect(htmlToBlocks(html)).toEqual([
+      { kind: 'h1', text: 'Bible' },
+      { kind: 'p', text: '<u>Magic</u>' },
+      { kind: 'p', text: '~~a~~ <u>b</u>' },
+      { kind: 'list', items: [{ level: 0, ordered: false, md: 'x' }, { level: 1, ordered: false, md: 'y' }] },
+      { kind: 'p', text: 'Deep' },
+      { kind: 'break', text: '' },
+    ]);
   });
 
   it('refuses a file that is not a .docx with the reader’s message', async () => {
