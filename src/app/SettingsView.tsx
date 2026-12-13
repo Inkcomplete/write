@@ -319,7 +319,7 @@ function UsageSection() {
 
 const CHECK_TEXT: Record<CheckResult, string> = {
   newest: 'This is the newest version.',
-  // The plugin (registerType 'autoUpdate') installs it and reloads the page.
+  // checkForNewVersion tells it to take over; the page reloads when it has.
   newer: 'A newer version is ready. The page reloads in a moment.',
   failed: 'Could not check right now. Reload the page to get the newest version.',
 };

@@ -3,7 +3,7 @@ import { cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { freshStore, openApp } from './testing';
 import { resetSettingsForTests } from '../settings/settings';
-import { resetAppUpdate, watchForUpdates } from './appUpdate';
+import { fakeWorker, resetAppUpdate, watchForUpdates } from './appUpdate';
 import { formatDay } from './format';
 
 let pid: string;
@@ -25,11 +25,11 @@ afterEach(() => {
 /** A service-worker registration: `found` makes the check find a new version, `fail` makes it fail. */
 function registration(outcome: 'none' | 'found' | 'fail') {
   const reg = {
-    installing: null as object | null,
-    waiting: null as object | null,
+    installing: null as ReturnType<typeof fakeWorker> | null,
+    waiting: null as ReturnType<typeof fakeWorker> | null,
     update: vi.fn(async () => {
       if (outcome === 'fail') throw new TypeError('Failed to fetch');
-      if (outcome === 'found') reg.installing = {};
+      if (outcome === 'found') reg.installing = fakeWorker('installing');
     }),
   };
   stop = watchForUpdates(reg);

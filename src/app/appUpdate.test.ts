@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { UPDATE_INTERVAL_MS, checkForNewVersion, resetAppUpdate, watchForUpdates, type UpdatableRegistration } from './appUpdate';
+import { UPDATE_INTERVAL_MS, checkForNewVersion, fakeWorker, resetAppUpdate, watchForUpdates, type UpdatableRegistration } from './appUpdate';
 
 /** A service-worker registration whose update() is counted; `found` makes the next check find a new version. */
 function fakeRegistration() {
@@ -7,12 +7,12 @@ function fakeRegistration() {
     checks: 0,
     fail: false,
     found: false,
-    installing: null as object | null,
-    waiting: null as object | null,
+    installing: null as ReturnType<typeof fakeWorker> | null,
+    waiting: null as ReturnType<typeof fakeWorker> | null,
     update: vi.fn(async () => {
       reg.checks++;
       if (reg.fail) throw new TypeError('Failed to fetch');
-      if (reg.found) reg.installing = {};
+      if (reg.found) reg.installing = fakeWorker('installing');
     }),
   };
   return reg satisfies UpdatableRegistration;
@@ -141,9 +141,66 @@ describe('checking for a newer version on request', () => {
     expect(await checkForNewVersion()).toBe('newer');
   });
 
+  it('the check makes the newer version take over, then reloads the page once', async () => {
+    const reload = vi.fn();
+    resetAppUpdate(reload);
+    const reg = fakeRegistration();
+    stop = watchForUpdates(reg);
+    reg.found = true;
+    await checkForNewVersion();
+    const worker = reg.installing!;
+    // Still being installed: nothing to ask yet.
+    expect(worker.messages).toEqual([]);
+    worker.to('installed');
+    expect(worker.messages).toEqual([{ type: 'SKIP_WAITING' }]);
+    expect(reload).not.toHaveBeenCalled();
+    worker.to('activating');
+    worker.to('activated');
+    worker.to('activated');
+    expect(worker.messages).toHaveLength(1);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('a version that was already waiting is told to take over at once', async () => {
+    const reload = vi.fn();
+    resetAppUpdate(reload);
+    const reg = fakeRegistration();
+    reg.waiting = fakeWorker('installed');
+    stop = watchForUpdates(reg);
+    await checkForNewVersion();
+    expect(reg.waiting.messages).toEqual([{ type: 'SKIP_WAITING' }]);
+    reg.waiting.to('activated');
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('a version found when coming back to the tab waits: it is not told to take over', async () => {
+    const reload = vi.fn();
+    resetAppUpdate(reload);
+    const reg = fakeRegistration();
+    stop = watchForUpdates(reg);
+    reg.found = true;
+    vi.setSystemTime(Date.now() + UPDATE_INTERVAL_MS + 1);
+    window.dispatchEvent(new Event('focus'));
+    await vi.waitFor(() => expect(reg.installing).not.toBeNull());
+    reg.installing!.to('installed');
+    expect(reg.installing!.messages).toEqual([]);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('a version already waiting when the app opens takes over at once', () => {
+    const reload = vi.fn();
+    resetAppUpdate(reload);
+    const reg = fakeRegistration();
+    reg.waiting = fakeWorker('installed');
+    stop = watchForUpdates(reg);
+    expect(reg.waiting.messages).toEqual([{ type: 'SKIP_WAITING' }]);
+    reg.waiting.to('activated');
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
   it('says a waiting version is newer too', async () => {
     const reg = fakeRegistration();
-    reg.waiting = {};
+    reg.waiting = fakeWorker('installed');
     stop = watchForUpdates(reg);
     expect(await checkForNewVersion()).toBe('newer');
   });

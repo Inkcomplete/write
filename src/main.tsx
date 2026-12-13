@@ -14,8 +14,8 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 );
 
-// The plugin registers the service worker and reloads the page when a new version takes over;
-// watchForUpdates makes a long-open tab look for one when the writer comes back to it.
+// The plugin registers the service worker. watchForUpdates makes a long-open tab look for a new
+// version when the writer comes back to it, and reloads the page when one takes over.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   void import('virtual:pwa-register').then(({ registerSW }) =>
     registerSW({
