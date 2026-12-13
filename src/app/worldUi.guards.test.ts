@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshStore } from './testing';
 import { useWorld } from './useWorld';
-import { addCard, moveCardsToBoard, type WorldUi } from './worldUi';
+import { addCard, mergeBoard, moveCardsToBoard, type WorldUi } from './worldUi';
 import { createUndoStack } from './worldUndo';
 import { buildWorld } from '../world/model';
 import type { ProjectStore } from '../store/projectStore';
@@ -92,5 +92,27 @@ describe('Add a card, undone', () => {
     expect((await world()).cards.get(id)!.bin).not.toBe('no');
     expect(await ui.undo.redo()).toBe(true);
     expect((await world()).cards.get(id)!.bin).toBe('no');
+  });
+});
+
+describe('Merge, undone', () => {
+  it('every card back: the undo is done', async () => {
+    const a = await store.createCard(pid, { boardId: magic, title: 'Harbour', x: 100, y: 100 });
+    await useWorld.getState().load(pid);
+    expect(await mergeBoard(ui, current(), magic, places)).toBe(true);
+    expect(await ui.undo.undo()).toBe(true);
+    expect((await world()).cards.get(a)!.boardId).toBe(magic);
+    expect((await world()).boards.map((b) => b.id)).toContain(magic);
+  });
+
+  it('the board came back but no card did (each moved since): partly undone, not failed', async () => {
+    const a = await store.createCard(pid, { boardId: magic, title: 'Harbour', x: 100, y: 100 });
+    await useWorld.getState().load(pid);
+    expect(await mergeBoard(ui, current(), magic, places)).toBe(true);
+    // Another device moves the card on the board it was merged into.
+    await store.placeCards(pid, [{ id: a, x: 4321, y: 999 }]);
+    expect(await ui.undo.undo()).toBe('partly');
+    expect((await world()).boards.map((b) => b.id)).toContain(magic);
+    expect((await world()).cards.get(a)).toMatchObject({ boardId: places, x: 4321, y: 999 });
   });
 });

@@ -232,9 +232,9 @@ export async function mergeBoard(ui: WorldUi, world: World, fromId: string, into
     },
     async (s, p) => {
       if (!last) return false;
-      // Every card back (true), none of them ('partly' if the board came back all the same), or some.
-      const { back, left } = await s.undoMerge(p, last);
-      return left === 0 ? true : back === 0 ? false : 'partly';
+      // Every card back (true), or some or none of them ('partly': the board always comes back).
+      const { left } = await s.undoMerge(p, last);
+      return left === 0 ? true : 'partly';
     },
   );
   if (!done) {
