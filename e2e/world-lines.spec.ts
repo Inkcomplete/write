@@ -291,3 +291,41 @@ test('a line between cards placed diagonally bends at rounded corners, and runs 
   expect(straight).toHaveLength(2);
   expect(Math.abs(straight[0]!.y - straight[1]!.y)).toBeLessThan(0.5);
 });
+
+test('dragging a card whose neighbour has another line on the same side keeps the two lines at their own points on it', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await seedWorld(
+    page,
+    'Salt Road',
+    worldFiles(
+      [{ id: MAGIC, name: 'Magic' }],
+      [
+        { id: DEV, title: 'Devourers', board: MAGIC, x: 80, y: 300, to: [SALT, TIDE] },
+        { id: SALT, title: 'Salt', board: MAGIC, x: 620, y: 60 },
+        { id: TIDE, title: 'The Tide', board: MAGIC, x: 620, y: 600 },
+      ],
+    ),
+  );
+  await openWorld(page);
+  await showBoard(page, 'Magic');
+  const up = `${DEV}>${SALT}`;
+  const down = `${DEV}>${TIDE}`;
+  // Both leave Devourers' right side: at the same x, at their own heights, the upper line above.
+  const apart = async () => {
+    const [a, b] = [(await routeOf(page, up))[0]!, (await routeOf(page, down))[0]!];
+    return Math.abs(a.x - b.x) < 0.5 && b.y - a.y >= 6;
+  };
+  await expect.poll(apart).toBe(true);
+  const tide = (await card(page, 'The Tide').boundingBox())!;
+  const grab = { x: tide.x + tide.width / 2, y: tide.y + 12 };
+  await page.mouse.move(grab.x, grab.y);
+  await page.mouse.down();
+  await page.mouse.move(grab.x - 60, grab.y + 80, { steps: 8 });
+  // Already while it is being dragged...
+  expect(await apart()).toBe(true);
+  await page.mouse.up();
+  // ...and once it is dropped.
+  await expect.poll(apart).toBe(true);
+  const box = (await card(page, 'Devourers').boundingBox())!;
+  expect(Math.abs((await routeOf(page, up))[0]!.x - (box.x + box.width))).toBeLessThan(2);
+});
