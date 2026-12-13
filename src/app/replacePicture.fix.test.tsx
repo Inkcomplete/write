@@ -99,7 +99,7 @@ async function onPage(uses: number) {
 }
 async function openMenu(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await page().findByRole('button', { name: 'Actions for A heron' }));
-  return within(page().getByRole('group', { name: 'Actions for A heron' }));
+  return within(await page().findByRole('group', { name: 'Actions for A heron' }));
 }
 
 describe('I1: once the store has replaced the picture, it is done', () => {
