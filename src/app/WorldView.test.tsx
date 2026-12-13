@@ -92,7 +92,8 @@ describe('Rule the World', () => {
     cleanup();
     await openWorld();
     expect(within(await screen.findByRole('group', { name: 'View' })).getByRole('button', { name: 'Outline' })).toHaveAttribute('aria-pressed', 'true');
-    expect(await within(screen.getByRole('navigation', { name: 'Boards' })).findByRole('button', { name: 'Places' })).toHaveAttribute('aria-current', 'true');
+    // The list of boards is drawn once the world is read: wait for it, never read it in the same breath.
+    expect(await within(await screen.findByRole('navigation', { name: 'Boards' })).findByRole('button', { name: 'Places' })).toHaveAttribute('aria-current', 'true');
   });
 
   it('the document title names the module with its plain words', async () => {
