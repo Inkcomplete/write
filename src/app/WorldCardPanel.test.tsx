@@ -138,19 +138,24 @@ describe('the card panel', () => {
     };
     await userEvent.click(within(panel).getByRole('button', { name: 'Flip' }));
     await waitFor(async () => expect((await world()).lines).toEqual([{ from: salt, to: dev, label: 'feeds' }]));
+    // After each undo the panel's own row is waited for, not only the database: the panel shows the
+    // world as it reads it again, a moment later, and a click before that lands on a stale row.
+    const row = async (sentence: string) => (await within(panel).findByRole('button', { name: sentence })).closest('li')!;
     await undo();
     await waitFor(async () => expect((await world()).lines).toEqual([{ from: dev, to: salt, label: 'feeds' }]));
-    await userEvent.click(await within(panel).findByRole('button', { name: 'Remove' }));
+    await userEvent.click(within(await row('feeds → Salt')).getByRole('button', { name: 'Remove' }));
     expect(await screen.findByText('Removed the line from “Devourers” to “Salt”.')).toBeVisible();
     await waitFor(async () => expect((await world()).lines).toEqual([]));
     await undo();
     await waitFor(async () => expect((await world()).lines).toEqual([{ from: dev, to: salt, label: 'feeds' }]));
+    await row('feeds → Salt');
     const label = await within(panel).findByRole('textbox', { name: 'Label of the line to Salt' });
     await userEvent.clear(label);
     await userEvent.type(label, 'starves{Enter}');
     await waitFor(async () => expect((await world()).lines).toEqual([{ from: dev, to: salt, label: 'starves' }]));
     await undo();
     await waitFor(async () => expect((await world()).lines).toEqual([{ from: dev, to: salt, label: 'feeds' }]));
+    expect(await row('feeds → Salt')).toBeTruthy();
   });
 
   it('Remove takes the line away and Flip turns it', async () => {
