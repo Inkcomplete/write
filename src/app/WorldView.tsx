@@ -262,8 +262,8 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
         : `${world.unreadable.toLocaleString('en-US')} files in this book’s world folder could not be read and are left as they are.`),
     world.newer > 0 &&
       (world.newer === 1
-        ? '1 card was made by a newer version of Inkcomplete and is not shown. Update the app to see it.'
-        : `${world.newer.toLocaleString('en-US')} cards were made by a newer version of Inkcomplete and are not shown. Update the app to see them.`),
+        ? '1 card or board was made by a newer version of Inkcomplete and is not shown. Update the app to see it.'
+        : `${world.newer.toLocaleString('en-US')} cards or boards were made by a newer version of Inkcomplete and are not shown. Update the app to see them.`),
   ].filter((n): n is string => !!n);
 
   return (

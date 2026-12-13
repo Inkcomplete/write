@@ -109,6 +109,14 @@ describe('Rule the World', () => {
     expect(within(screen.getByRole('navigation', { name: 'Boards' })).getByRole('button', { name: 'Add a board' })).toBeVisible();
   });
 
+  it('a board made by a newer version is said as a card or board', async () => {
+    await store.createBoard(pid, 'Magic');
+    await putFile(boardFilePath('bbbbbbbbbbb9'), JSON.stringify({ formatVersion: 2, board: 'bbbbbbbbbbb9' }));
+    await openWorld();
+    await screen.findByRole('group', { name: 'View' });
+    expect(await screen.findByText('1 card or board was made by a newer version of Inkcomplete and is not shown. Update the app to see it.')).toBeVisible();
+  });
+
   it('unreadable and newer files are said, and nothing is written', async () => {
     await store.createBoard(pid, 'Magic');
     await putFile(boardFilePath('aaaaaaaaaaa1'), 'not a board');
@@ -118,7 +126,7 @@ describe('Rule the World', () => {
     await openWorld();
     await screen.findByRole('group', { name: 'View' });
     expect(await screen.findByText('2 files in this book’s world folder could not be read and are left as they are.')).toBeVisible();
-    expect(screen.getByText('3 cards were made by a newer version of Inkcomplete and are not shown. Update the app to see them.')).toBeVisible();
+    expect(screen.getByText('3 cards or boards were made by a newer version of Inkcomplete and are not shown. Update the app to see them.')).toBeVisible();
     await userEvent.click(within(screen.getByRole('group', { name: 'View' })).getByRole('button', { name: 'Outline' }));
     expect(await store.worldFiles(pid)).toEqual(before);
   });
