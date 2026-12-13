@@ -451,6 +451,29 @@ describe('Check the whole book', () => {
     expect(fake.requests[1]!.instructions).not.toContain('world’s rules');
   });
 
+  it('a finding that names a rule shows it on a line of its own, and says when the rule is no longer on a board', async () => {
+    const store = getStore();
+    const board = await store.createBoard(pid, 'Magic');
+    const card = await store.createCard(pid, { boardId: board, title: 'Devourers', body: 'They eat salt.', x: 0, y: 0, state: 'settled' });
+    await saveSettings({ assistant: { worldRules: 'on' } });
+    fake.tokens = 50;
+    fake.script({ value: { findings: [{ scene: 2, note: 'A machine works magic here.', rule: 1 }] } });
+    const { user } = await openAsk();
+    await user.click(ask().getByRole('button', { name: 'Check the whole book' }));
+    await user.click(await ask().findByRole('button', { name: 'Send the whole book' }));
+    const text = await ask().findByText('A machine works magic here.');
+    const item = text.closest('li')!;
+    expect(text.tagName).toBe('P');
+    const rule = within(item).getByText('Rule: Devourers');
+    expect(rule.closest('p')).not.toBe(text);
+    expect(rule.closest('p')).not.toBeNull();
+    expect(within(item).getByRole('button', { name: 'Show the rule “Devourers”' })).toBeVisible();
+    await store.trashCards(pid, [card]);
+    await act(() => useWorld.getState().load(pid));
+    expect(await within(item).findByText('This rule is no longer on a board.')).toBeVisible();
+    expect(within(item).queryByRole('button', { name: 'Show the rule “Devourers”' })).toBeNull();
+  });
+
   it('when the exact count is well above the estimate, the writer is asked again with the exact number', async () => {
     fake.tokens = 900;
     fake.script({ value: { findings: [] } });

@@ -620,8 +620,12 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
                   <ul>
                     {g.notes.map((note, i) => (
                       <li key={i}>
-                        {note.text}
-                        {note.rule && <RuleLine projectId={projectId} rule={note.rule} />}
+                        <p className="book-finding-text">{note.text}</p>
+                        {note.rule && (
+                          <p className="note-rule-row">
+                            <RuleLine projectId={projectId} rule={note.rule} />
+                          </p>
+                        )}
                       </li>
                     ))}
                   </ul>
