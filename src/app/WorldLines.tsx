@@ -9,14 +9,12 @@ import { useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, 
 import { WorldUiContext, flipLine, relabelLine, removeLine } from './worldUi';
 import { cardName } from './worldWords';
 import { arrowHead, hitLine, type Point, type Segment } from '../world/geometry';
-import { labelPoint, placeLabels, routeLines, routePath, type LineIn, type Route } from '../world/route';
+import { HEAD, chipRect, chipSize, labelPoint, placeLabels, routeLines, routePath, type LineIn, type Route } from '../world/route';
 import type { World, WorldCard } from '../world/model';
 import type { Rect } from '../world/types';
 
 /** A click this many pixels on the screen from a line takes it, at any zoom. */
 export const LINE_TOLERANCE = 8;
-/** An arrowhead's length, in board pixels at 100%. */
-const HEAD = 10;
 /** One of a pair of opposite lines is drawn this far to one side, the other as far to the other. */
 const PAIR = 8;
 /** A tag stands this far from its card's edge; the first one's middle is this far down; the next this far below. */
@@ -59,7 +57,6 @@ function sideOf(r: Route, partner: Route | undefined): Side {
 }
 
 /** A label chip's size, roughly, in board units (text-sm, padding 8 either side, a border; grown by the label scale when zoomed out): enough to keep chips apart. */
-const chipSize = (label: string, scale: number) => ({ w: (label.length * 7.2 + 18) * scale, h: 24 * scale });
 
 /** Where the labels go: each on its own line, moved along it where it would cover another (src/world/route.ts placeLabels). */
 function labelPlaces(lines: readonly { key: string; label: string; route: Route; side: Side }[], cards: Iterable<Rect>, scale: number): Map<string, Point> {
@@ -208,6 +205,14 @@ export default function WorldLines({
       for (const l of lines) reach.add(l.from).add(l.to);
       const pool = now.current.ins.filter(touches(reach));
       const shown = new Map(now.current.drawn.map((l) => [l.key, l]));
+      // Labels of lines not drawn again stay where they are, and the moving ones are kept off them.
+      const repainted = new Set(lines.map((l) => l.key));
+      const still = now.current.drawn
+        .filter((l) => l.label && !repainted.has(l.key))
+        .map((l) => {
+          const { w, h } = chipSize(l.label, now.current.labelScale);
+          return chipRect(l.at, w, h, l.side);
+        });
       const tagged = now.current.tags.filter((t) => moving.has(t.card));
       const find = <T extends Element>(sel: string) => (svg.current?.querySelector<T>(sel) ?? layer.current?.querySelector<T>(sel)) || null;
       const parts = lines.map((l) => ({
@@ -228,8 +233,8 @@ export default function WorldLines({
         const places = labelPlaces(placed.flatMap((l) => {
           const route = routes.get(l.key);
           const d = shown.get(l.key);
-          return route && d ? [{ key: l.key, label: d.label, route, side: d.side }] : [];
-        }), [...base.keys()].map((id) => rectOf(id)!), now.current.labelScale);
+          return route && d && repainted.has(l.key) ? [{ key: l.key, label: d.label, route, side: d.side }] : [];
+        }), [...[...base.keys()].map((id) => rectOf(id)!), ...still], now.current.labelScale);
         for (const { l, g, label } of parts) {
           const r = routes.get(l.key) ?? null;
           if (!g) continue;

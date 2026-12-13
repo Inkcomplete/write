@@ -338,4 +338,33 @@ describe('how a line runs', () => {
     expect(path(`${a}>${c}`)).toBe('M320 460 L500 460');
     expect(path(`${a}>${d}`)).toBe('M320 476 L620 476 Q630 476 630 486 L630 800');
   });
+
+  it('while a card is dragged, its line’s label keeps clear of the label of a line that is not moving', async () => {
+    const a = await card('Devourers', 60, 400);
+    const b = await card('The Emptiness', 900, 400);
+    const c = await card('Salt', 480, 80);
+    const d = await card('Iron', 480, 700);
+    await store.setLine(pid, a, b, { label: 'feeds' });
+    await store.setLine(pid, c, d, { label: 'rusts' });
+    await openBoard();
+    await waitFor(() => expect(drawn()).toHaveLength(2));
+    const at = (key: string) => {
+      const m = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(document.querySelector<HTMLElement>(`[data-line-at="${key}"]`)!.style.transform)!;
+      return { x: Number(m[1]), y: Number(m[2]) };
+    };
+    // Both chips are 54 by 24 ("feeds" and "rusts", five letters each): apart when 54 across or 24 down.
+    const apart = () => {
+      const [p, q] = [at(`${a}>${b}`), at(`${c}>${d}`)];
+      return Math.abs(p.x - q.x) >= 54 || Math.abs(p.y - q.y) >= 24;
+    };
+    expect(apart()).toBe(true);
+    fireEvent.pointerDown(item(b), { pointerId: 1, button: 0, clientX: 1000, clientY: 420, isPrimary: true });
+    fireEvent.pointerMove(viewport(), { pointerId: 1, clientX: 1010, clientY: 420, isPrimary: true });
+    fireEvent.pointerMove(viewport(), { pointerId: 1, clientX: 1020, clientY: 420, isPrimary: true });
+    await waitFor(() => expect(document.querySelector(`[data-line="${a}>${b}"] .world-line-hit`)?.getAttribute('d')).toBe('M320 460 L920 460'));
+    expect(apart()).toBe(true);
+    // Not snapped back to the middle of its line either.
+    expect(at(`${a}>${b}`).x).not.toBe(620);
+    fireEvent.pointerUp(viewport(), { pointerId: 1, clientX: 1020, clientY: 420, isPrimary: true });
+  });
 });
