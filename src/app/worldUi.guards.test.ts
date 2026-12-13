@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshStore } from './testing';
 import { useWorld } from './useWorld';
+import { flushPendingSave, scheduleSave } from './autosave';
 import { addCard, mergeBoard, moveCardsToBoard, type WorldUi } from './worldUi';
 import { createUndoStack } from './worldUndo';
 import { buildWorld } from '../world/model';
@@ -84,6 +85,16 @@ describe('Add a card, undone', () => {
     await store.writeCard(pid, meta, 'They eat salt.');
     expect(await ui.undo.undo()).toBe('failed');
     expect((await world()).cards.get(id)!.bin).toBe('no');
+  });
+
+  it('undo leaves a new card whose title was typed within the autosave delay', async () => {
+    const id = (await addCard(ui, magic, { x: 80, y: 80 }))!;
+    const { meta, body } = await store.readCard(pid, id);
+    scheduleSave({ kind: 'card', projectId: pid, meta: { ...meta, title: 'Devourers' }, body });
+    expect(await ui.undo.undo()).toBe('failed');
+    expect((await world()).cards.get(id)!.bin).toBe('no');
+    await flushPendingSave();
+    expect((await store.readCard(pid, id)).meta.title).toBe('Devourers');
   });
 
   it('undo of an untouched new card moves it to the trash, and redo brings it back', async () => {

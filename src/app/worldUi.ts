@@ -5,6 +5,7 @@
 // the undo stack (worldUndo.ts).
 import { createContext } from 'react';
 import { useWorld } from './useWorld';
+import { pendingCardSaveFor } from './autosave';
 import { cardName, cardsSaid, STATE_LABELS } from './worldWords';
 import { createUndoStack, type UndoResult, type UndoStack } from './worldUndo';
 import { newId } from '../project/ids';
@@ -270,11 +271,12 @@ export function addCard(ui: WorldUi, boardId: string, at: { x: number; y: number
       if (!id) return null;
       ui.undo.push({
         // Only the card as the step made it: once its title or text changed (here or on another
-        // device), undoing would trash the writer's words, so it is refused.
+        // device, or typed and waiting to be saved), undoing would trash the writer's words, so it is refused.
         undo: async () =>
           applied(
             await act().act(async (s, p) => {
-              const { meta, body } = await s.readCard(p, id);
+              // What is typed and not yet saved counts as written.
+              const { meta, body } = pendingCardSaveFor(p, id) ?? (await s.readCard(p, id));
               if (meta.title !== 'Untitled card' || body !== '') return false;
               await s.trashCards(p, [id]);
               return true;
@@ -436,7 +438,7 @@ export function keepAsCard(ui: WorldUi, world: World, aboutId: string, kept: { t
       const { id } = made;
       const unchanged = async (s: ProjectStore, p: string, bin: 'no' | 'trash'): Promise<boolean> => {
         if (!wrote) return false;
-        const { meta, body } = await s.readCard(p, id);
+        const { meta, body } = pendingCardSaveFor(p, id) ?? (await s.readCard(p, id));
         const card = buildWorld(await s.worldFiles(p)).cards.get(id);
         if (!card || meta.title !== wrote.title || body !== wrote.body) return false;
         if (card.boardId !== boardId || card.x !== wrote.x || card.y !== wrote.y || card.state !== 'idea' || card.bin !== bin) return false;
