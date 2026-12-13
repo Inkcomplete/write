@@ -1,0 +1,96 @@
+// Undo and redo halves never write over a newer change from another device (Task 8 review): the
+// redo of Move to board, the undo of Move to board (its board and its place), and the undo of Add a
+// card (refused once the card's title or text changed since the step made it).
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { freshStore } from './testing';
+import { useWorld } from './useWorld';
+import { addCard, moveCardsToBoard, type WorldUi } from './worldUi';
+import { createUndoStack } from './worldUndo';
+import { buildWorld } from '../world/model';
+import type { ProjectStore } from '../store/projectStore';
+
+vi.mock('../sync/syncScheduler', async (importOriginal) => ({ ...(await importOriginal<typeof import('../sync/syncScheduler')>()), requestSync: vi.fn() }));
+
+let store: ProjectStore;
+let pid: string;
+let magic: string;
+let places: string;
+let ui: WorldUi;
+
+beforeEach(async () => {
+  store = await freshStore();
+  pid = (await store.createProject('The Salt Road', 'novel')).id;
+  magic = await store.createBoard(pid, 'Magic');
+  places = await store.createBoard(pid, 'Places');
+  await useWorld.getState().load(pid);
+  ui = { say: vi.fn(), showCard() {}, focus() {}, undo: createUndoStack() };
+});
+
+afterEach(() => {
+  useWorld.setState({ projectId: null });
+});
+
+const world = async () => buildWorld(await store.worldFiles(pid));
+const current = () => useWorld.getState().world!;
+
+describe('Move to board, undone and redone', () => {
+  it('undo leaves a card another device moved on its new board (same board, new place)', async () => {
+    const a = await store.createCard(pid, { boardId: magic, title: 'Harbour', x: 100, y: 100 });
+    await useWorld.getState().load(pid);
+    await moveCardsToBoard(current(), [a], places, ui);
+    expect((await world()).cards.get(a)!.boardId).toBe(places);
+    // Another device moves it on the board it went to.
+    await store.placeCards(pid, [{ id: a, x: 1234, y: 777 }]);
+    expect(await ui.undo.undo()).toBe('failed');
+    expect((await world()).cards.get(a)).toMatchObject({ boardId: places, x: 1234, y: 777 });
+  });
+
+  it('redo leaves a card another device moved after the undo where it is', async () => {
+    const a = await store.createCard(pid, { boardId: magic, title: 'Harbour', x: 100, y: 100 });
+    await useWorld.getState().load(pid);
+    await moveCardsToBoard(current(), [a], places, ui);
+    expect(await ui.undo.undo()).toBe(true);
+    expect((await world()).cards.get(a)).toMatchObject({ boardId: magic, x: 100, y: 100 });
+    // Another device moves it on its old board.
+    await store.placeCards(pid, [{ id: a, x: 500, y: 500 }]);
+    expect(await ui.undo.redo()).toBe('failed');
+    expect((await world()).cards.get(a)).toMatchObject({ boardId: magic, x: 500, y: 500 });
+  });
+
+  it('undo then redo with nothing else changed moves the card again', async () => {
+    const a = await store.createCard(pid, { boardId: magic, title: 'Harbour', x: 100, y: 100 });
+    await useWorld.getState().load(pid);
+    await moveCardsToBoard(current(), [a], places, ui);
+    expect(await ui.undo.undo()).toBe(true);
+    expect(await ui.undo.redo()).toBe(true);
+    expect((await world()).cards.get(a)!.boardId).toBe(places);
+    expect(await ui.undo.undo()).toBe(true);
+    expect((await world()).cards.get(a)).toMatchObject({ boardId: magic, x: 100, y: 100 });
+  });
+});
+
+describe('Add a card, undone', () => {
+  it('undo leaves a new card whose title another device changed since', async () => {
+    const id = (await addCard(ui, magic, { x: 80, y: 80 }))!;
+    const { meta, body } = await store.readCard(pid, id);
+    await store.writeCard(pid, { ...meta, title: 'Devourers' }, body);
+    expect(await ui.undo.undo()).toBe('failed');
+    expect((await world()).cards.get(id)!.bin).toBe('no');
+  });
+
+  it('undo leaves a new card whose text was written since', async () => {
+    const id = (await addCard(ui, magic, { x: 80, y: 80 }))!;
+    const { meta } = await store.readCard(pid, id);
+    await store.writeCard(pid, meta, 'They eat salt.');
+    expect(await ui.undo.undo()).toBe('failed');
+    expect((await world()).cards.get(id)!.bin).toBe('no');
+  });
+
+  it('undo of an untouched new card moves it to the trash, and redo brings it back', async () => {
+    const id = (await addCard(ui, magic, { x: 80, y: 80 }))!;
+    expect(await ui.undo.undo()).toBe(true);
+    expect((await world()).cards.get(id)!.bin).not.toBe('no');
+    expect(await ui.undo.redo()).toBe(true);
+    expect((await world()).cards.get(id)!.bin).toBe('no');
+  });
+});

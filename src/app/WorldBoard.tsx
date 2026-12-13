@@ -732,6 +732,9 @@ export default function WorldBoard({
       }
     }
   };
+  /** An area half and its cards' half as one: true when both were applied, false when neither was, otherwise 'partly'. */
+  const both = (area: boolean, cards: boolean | 'partly' | null): boolean | 'partly' =>
+    cards === null ? area : area && cards === true ? true : !area && cards === false ? false : 'partly';
   /** An area's new place or size, and the cards that move with it: one write, one undo step. */
   const moveArea = async (area: WorldArea, before: Rect, rect: Rect, moves: Move[], said: string, failed: string) => {
     setAreasAt((m) => new Map(m).set(area.id, rect));
@@ -743,18 +746,10 @@ export default function WorldBoard({
         if (moves.length) await s.placeCards(p, moves.map((m) => ({ id: m.id, ...m.to, onBoard: boardId })));
         return ok;
       },
-      async (s, p) => {
-        const ok = await s.setArea(p, boardId, area.id, { rect: before });
-        if (!moves.length) return ok;
-        const r = checked(await s.placeCardsChecked(p, moves.map((m) => ({ id: m.id, ...m.from, onBoard: boardId, was: m.to }))), moves.length);
-        return ok && r === true ? true : 'partly';
-      },
-      async (s, p) => {
-        const ok = await s.setArea(p, boardId, area.id, { rect });
-        if (!moves.length) return ok;
-        const r = checked(await s.placeCardsChecked(p, moves.map((m) => ({ id: m.id, ...m.to, onBoard: boardId, was: m.from }))), moves.length);
-        return ok && r === true ? true : 'partly';
-      },
+      // Each half changes the area only while it is where the other half left it, and each card
+      // likewise (never over a newer change from another device): all of it, none, or 'partly'.
+      async (s, p) => both(await s.setArea(p, boardId, area.id, { rect: before, was: rect }), moves.length ? checked(await s.placeCardsChecked(p, moves.map((m) => ({ id: m.id, ...m.from, onBoard: boardId, was: m.to }))), moves.length) : null),
+      async (s, p) => both(await s.setArea(p, boardId, area.id, { rect, was: before }), moves.length ? checked(await s.placeCardsChecked(p, moves.map((m) => ({ id: m.id, ...m.to, onBoard: boardId, was: m.from }))), moves.length) : null),
     );
     setAreasAt((m) => {
       const n = new Map(m);

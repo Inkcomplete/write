@@ -2530,13 +2530,26 @@ export class ProjectStore {
     });
   }
 
-  /** Names, moves, resizes or removes an area of a board; makes it when new. False when the board is not here or cannot be read, or `areaId` is no app id. */
-  async setArea(projectId: string, boardId: string, areaId: string, change: { name?: string; rect?: Rect; gone?: boolean }): Promise<boolean> {
+  /**
+   * Names, moves, resizes or removes an area of a board; makes it when new. False when the board is
+   * not here or cannot be read, or `areaId` is no app id. With `was` (an undo or a redo), false,
+   * changing nothing, when the area is not there or its place and size are not `was` (a newer change).
+   */
+  async setArea(projectId: string, boardId: string, areaId: string, change: { name?: string; rect?: Rect; gone?: boolean; was?: Rect }): Promise<boolean> {
     if (!isAppId(areaId)) return false;
     return this.tx('rw', this.worldTables, async () => {
+      let other = false;
       const done = await this.updateBoardFile(projectId, boardId, (b) => {
         const at = new Date(EPOCH).toISOString();
         const prev = b.areas[areaId];
+        if (change.was !== undefined) {
+          const w = worldRect(change.was);
+          const r = prev?.rect.v;
+          if (!prev || prev.gone.v || !r || r.x !== w.x || r.y !== w.y || r.w !== w.w || r.h !== w.h) {
+            other = true;
+            return b;
+          }
+        }
         if (!prev && change.gone === true) return b; // no area to remove: nothing is written
         let area: AreaRec = prev ?? { name: { v: '', at }, rect: { v: { x: 0, y: 0, w: 0, h: 0 }, at }, gone: { v: true, at } };
         if (!prev) area = { ...area, gone: setReg(area.gone, false) };
@@ -2545,7 +2558,7 @@ export class ProjectStore {
         if (change.gone !== undefined) area = { ...area, gone: setReg(area.gone, change.gone) };
         return { ...b, areas: { ...b.areas, [areaId]: area } };
       });
-      return done !== null;
+      return done !== null && !other;
     });
   }
 
@@ -2931,15 +2944,21 @@ export class ProjectStore {
     });
   }
 
-  /** Puts a card on another live board, in free space (D5); its lines are kept. False when the card or the board is not there. */
-  async moveCardToBoard(projectId: string, id: string, boardId: string): Promise<boolean> {
+  /**
+   * Puts a card on another live board, in free space (D5); its lines are kept. Resolves its place
+   * there, or false when the card or the board is not there. With `was` (a redo), false, changing
+   * nothing, when the card is not on that board at that place (a newer change).
+   */
+  async moveCardToBoard(projectId: string, id: string, boardId: string, was?: { boardId: string; x: number; y: number }): Promise<{ x: number; y: number } | false> {
     return this.tx('rw', this.worldTables, async () => {
       const { world } = await this.worldState(projectId);
       const card = world.cards.get(id);
       if (!card || !world.boards.some((b) => b.id === boardId)) return false;
-      if (card.boardId === boardId) return true;
+      if (was && (card.bin !== 'no' || card.boardId !== was.boardId || card.x !== coord(was.x) || card.y !== coord(was.y))) return false;
+      if (card.boardId === boardId) return { x: card.x, y: card.y };
       const spot = freeSpot(world, boardId);
-      return (await this.updatePlacing(projectId, id, (p) => ({ ...p, board: setReg(p.board, boardId), place: setReg(p.place, spot) }))) !== null;
+      const done = await this.updatePlacing(projectId, id, (p) => ({ ...p, board: setReg(p.board, boardId), place: setReg(p.place, spot) }));
+      return done === null ? false : { x: spot.x, y: spot.y };
     });
   }
 

@@ -602,12 +602,24 @@ describe('the world API', () => {
     const [a, b] = [await card(magic, 'A'), await card(magic, 'B')];
     await store.setLine(id, a, b, { label: 'x' });
     const spot = freeSpot(await world(), places);
-    expect(await store.moveCardToBoard(id, a, places)).toBe(true);
+    expect(await store.moveCardToBoard(id, a, places)).toEqual(spot);
     const w = await world();
     expect(w.cards.get(a)).toMatchObject({ boardId: places, ...spot });
     expect(w.lines).toEqual([{ from: a, to: b, label: 'x' }]);
     expect(await store.moveCardToBoard(id, a, 'nothere00000')).toBe(false);
     expect(await store.moveCardToBoard(id, 'nothere00000', magic)).toBe(false);
+  });
+
+  it('moveCardToBoard with `was` leaves a card that is not where `was` says (a newer change) as it is', async () => {
+    const { store, id, world, card } = await book();
+    const magic = await store.createBoard(id, 'Magic');
+    const places = await store.createBoard(id, 'Places');
+    const a = await card(magic, 'A', 100, 100);
+    expect(await store.moveCardToBoard(id, a, places, { boardId: magic, x: 300, y: 100 })).toBe(false);
+    expect((await world()).cards.get(a)).toMatchObject({ boardId: magic, x: 100, y: 100 });
+    expect(await store.moveCardToBoard(id, a, places, { boardId: places, x: 100, y: 100 })).toBe(false);
+    expect(await store.moveCardToBoard(id, a, places, { boardId: magic, x: 100, y: 100 })).toBeTruthy();
+    expect((await world()).cards.get(a)!.boardId).toBe(places);
   });
 
   it('writeCard keeps the stored text as a version', async () => {
@@ -658,6 +670,18 @@ describe('the world API', () => {
     expect(await store.setArea(id, board, 'area00000001', { gone: true })).toBe(true);
     expect((await world()).boards[0]!.areas).toEqual([]);
     expect(await store.setArea(id, 'nothere00000', 'area00000001', { name: 'X' })).toBe(false);
+  });
+
+  it('setArea with `was` changes the area only while its place and size are what `was` says', async () => {
+    const { store, id, world } = await book();
+    const board = await store.createBoard(id, 'Magic');
+    await store.setArea(id, board, 'area00000001', { name: 'Shore', rect: { x: 10, y: 20, w: 300, h: 200 } });
+    expect(await store.setArea(id, board, 'area00000001', { rect: { x: 0, y: 0, w: 50, h: 50 }, was: { x: 10, y: 20, w: 300, h: 999 } })).toBe(false);
+    expect((await world()).boards[0]!.areas[0]).toMatchObject({ x: 10, y: 20, w: 300, h: 200 });
+    expect(await store.setArea(id, board, 'area00000009', { rect: { x: 0, y: 0, w: 50, h: 50 }, was: { x: 0, y: 0, w: 0, h: 0 } })).toBe(false);
+    expect((await world()).boards[0]!.areas).toHaveLength(1);
+    expect(await store.setArea(id, board, 'area00000001', { rect: { x: 0, y: 0, w: 50, h: 50 }, was: { x: 10, y: 20, w: 300, h: 200 } })).toBe(true);
+    expect((await world()).boards[0]!.areas[0]).toMatchObject({ x: 0, y: 0, w: 50, h: 50 });
   });
 });
 

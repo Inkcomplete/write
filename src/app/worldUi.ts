@@ -113,14 +113,31 @@ const placesOf = (world: World, ids: string[]) =>
 export async function moveCardsToBoard(world: World, ids: string[], boardId: string, ui: WorldUi): Promise<void> {
   const name = world.boards.find((b) => b.id === boardId)?.name ?? '';
   const before = placesOf(world, ids);
+  // Where the latest move (or redo) put each card: its undo applies only to a card still there.
+  let after = new Map<string, { x: number; y: number }>();
+  const move = async (s: ProjectStore, p: string, guarded: boolean) => {
+    after = new Map();
+    let moved = 0;
+    for (const b of before) {
+      // A redo moves only a card still where the undo put it (a card that had no board stays on this one).
+      const was = guarded ? { boardId: b.boardId ?? boardId, x: b.x, y: b.y } : undefined;
+      const spot = await s.moveCardToBoard(p, b.id, boardId, was);
+      if (spot) {
+        after.set(b.id, spot);
+        moved++;
+      }
+    }
+    return moved;
+  };
   const done = await withUndo(
     ui,
+    async (s, p) => (await move(s, p, false)) === before.length,
     async (s, p) => {
-      let all = true;
-      for (const id of ids) all = (await s.moveCardToBoard(p, id, boardId)) && all;
-      return all;
+      const back = before.filter((b) => after.has(b.id));
+      const r = await s.placeCardsChecked(p, back.map((b) => ({ ...b, was: { boardId, ...after.get(b.id)! } })));
+      return checked({ skipped: r.skipped + before.length - back.length }, before.length);
     },
-    async (s, p) => checked(await s.placeCardsChecked(p, before.map((b) => ({ ...b, was: { boardId } }))), before.length),
+    async (s, p) => checked({ skipped: before.length - (await move(s, p, true)) }, before.length),
   );
   if (done) ui.say(`Moved ${cardsSaid(world, ids)} to the board “${name}”.`);
 }
@@ -232,7 +249,17 @@ export function addCard(ui: WorldUi, boardId: string, at: { x: number; y: number
     .then((id) => {
       if (!id) return null;
       ui.undo.push({
-        undo: async () => void (await act().act((s, p) => s.trashCards(p, [id]))),
+        // Only the card as the step made it: once its title or text changed (here or on another
+        // device), undoing would trash the writer's words, so it is refused.
+        undo: async () =>
+          applied(
+            await act().act(async (s, p) => {
+              const { meta, body } = await s.readCard(p, id);
+              if (meta.title !== 'Untitled card' || body !== '') return false;
+              await s.trashCards(p, [id]);
+              return true;
+            }),
+          ),
         redo: async () => void (await act().act((s, p) => s.restoreCard(p, id))),
       });
       return id;

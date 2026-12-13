@@ -229,6 +229,44 @@ describe('the Board', () => {
     expect((await world()).boards[0]!.areas[0]).toMatchObject({ x: 400, y: 0 });
   });
 
+  it('Ctrl+Z after an area move leaves an area another device moved since where it is', async () => {
+    await store.setArea(pid, magic, 'area00000001', { name: 'Places', rect: { x: 400, y: 0, w: 400, h: 300 } });
+    await openBoard();
+    const bar = await waitFor(() => document.querySelector<HTMLElement>('[data-area-bar="area00000001"]')!);
+    fireEvent.pointerDown(bar, { pointerId: 1, button: 0, clientX: 500, clientY: 10, isPrimary: true });
+    fireEvent.pointerMove(bar, { pointerId: 1, clientX: 540, clientY: 40, isPrimary: true });
+    fireEvent.pointerMove(bar, { pointerId: 1, clientX: 600, clientY: 70, isPrimary: true });
+    fireEvent.pointerUp(bar, { pointerId: 1, clientX: 600, clientY: 70, isPrimary: true });
+    expect(await screen.findByText('The area “Places” moved.')).toBeVisible();
+    // Another device moves the area.
+    await useWorld.getState().act((s, p) => s.setArea(p, magic, 'area00000001', { rect: { x: 900, y: 900, w: 400, h: 300 } }));
+    screen.getByRole('region', { name: 'Board Magic' }).focus();
+    await userEvent.keyboard('{Control>}z{/Control}');
+    expect(await screen.findByText('That could not be undone.')).toBeVisible();
+    expect((await world()).boards[0]!.areas[0]).toMatchObject({ x: 900, y: 900 });
+  });
+
+  it('Shift+Ctrl+Z after an area move was undone leaves an area another device moved since where it is', async () => {
+    await store.setArea(pid, magic, 'area00000001', { name: 'Places', rect: { x: 400, y: 0, w: 400, h: 300 } });
+    await openBoard();
+    const bar = await waitFor(() => document.querySelector<HTMLElement>('[data-area-bar="area00000001"]')!);
+    fireEvent.pointerDown(bar, { pointerId: 1, button: 0, clientX: 500, clientY: 10, isPrimary: true });
+    fireEvent.pointerMove(bar, { pointerId: 1, clientX: 540, clientY: 40, isPrimary: true });
+    fireEvent.pointerMove(bar, { pointerId: 1, clientX: 600, clientY: 70, isPrimary: true });
+    fireEvent.pointerUp(bar, { pointerId: 1, clientX: 600, clientY: 70, isPrimary: true });
+    expect(await screen.findByText('The area “Places” moved.')).toBeVisible();
+    const region = screen.getByRole('region', { name: 'Board Magic' });
+    region.focus();
+    await userEvent.keyboard('{Control>}z{/Control}');
+    expect(await screen.findByText('Undone.')).toBeVisible();
+    await waitFor(async () => expect((await world()).boards[0]!.areas[0]).toMatchObject({ x: 400, y: 0 }));
+    await useWorld.getState().act((s, p) => s.setArea(p, magic, 'area00000001', { rect: { x: 900, y: 900, w: 400, h: 300 } }));
+    region.focus();
+    await userEvent.keyboard('{Shift>}{Control>}z{/Control}{/Shift}');
+    expect(await screen.findByText('That could not be redone.')).toBeVisible();
+    expect((await world()).boards[0]!.areas[0]).toMatchObject({ x: 900, y: 900 });
+  });
+
   it('a pointer capture lost mid-drag ends the drag: nothing is written, the card goes back, and the next drag works', async () => {
     const id = await card('Harbour', 100, 100);
     await openBoard();
