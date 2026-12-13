@@ -58,6 +58,8 @@ export default function WorldAsk({ projectId, cardId }: { projectId: string; car
   const field = useRef<HTMLTextAreaElement>(null);
   const keptLine = useRef<HTMLParagraphElement>(null);
   const focusKept = useRef(false);
+  /** The answer being kept, or kept: Keep acts once per answer. */
+  const keeping = useRef<Turn | null>(null);
   const live = useRef(true);
   const aborts = useRef(new Set<AbortController>());
 
@@ -137,9 +139,13 @@ export default function WorldAsk({ projectId, cardId }: { projectId: string; car
   }
 
   async function keep(t: Turn): Promise<void> {
+    // Set before anything waits: a second press while the first is being written makes nothing.
+    if (keeping.current === t) return;
+    keeping.current = t;
     if (carriesPicture(t.answer)) return setNotice(KEEP_PICTURE);
     const card = keptCard(t.question, t.request.sent.card, t.answer);
     const made = await keepAsCard(ui, useWorld.getState().world, cardId, card);
+    if (!made && keeping.current === t) keeping.current = null; // nothing was made: it may be pressed again
     if (!live.current || !made) return;
     focusKept.current = true;
     setKept(made.linked ? `Kept as a card, linked to “${t.request.sent.card}”.` : 'Kept as a card.');

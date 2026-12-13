@@ -3,7 +3,7 @@
 // Stop ends it, it never changes the card; "What is sent" lists exactly the request's cards; Keep as
 // a card makes a linked Idea card, and Ctrl+Z takes it away.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { freshStore, openApp } from './testing';
 import { flushPendingSave } from './autosave';
@@ -213,6 +213,23 @@ describe('Ask Claude on a card', () => {
     await userEvent.keyboard('{Control>}z{/Control}');
     expect(await screen.findByText('That could not be undone.')).toBeVisible();
     expect((await world()).cards.get(kept.id)!.bin).toBe('no');
+  });
+
+  it('Keep as a card pressed twice quickly makes one card and one undo step', async () => {
+    fake.script({ value: '', deltas: ['Once.'] });
+    const ask = await openAsk();
+    await userEvent.click(ask.getByRole('button', { name: 'What does this contradict?' }));
+    const keep = await ask.findByRole('button', { name: 'Keep as a card' });
+    fireEvent.click(keep);
+    fireEvent.click(keep);
+    const said = await ask.findByText('Kept as a card, linked to “Devourers”.');
+    await waitFor(() => expect(said).toHaveFocus());
+    const made = [...(await world()).cards.values()].filter((c) => c.title.startsWith('Claude on'));
+    expect(made).toHaveLength(1);
+    await userEvent.keyboard('{Control>}z{/Control}');
+    await waitFor(async () => expect((await world()).cards.get(made[0]!.id)!.bin).toBe('trash'));
+    await userEvent.keyboard('{Control>}z{/Control}');
+    expect(await screen.findByText('Nothing to undo.')).toBeVisible();
   });
 
   it('over the input limit the request is not sent', async () => {
