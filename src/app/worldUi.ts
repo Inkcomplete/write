@@ -75,6 +75,9 @@ const undoLatest = (ui: WorldUi) => {
   return async (): Promise<UndoResult> => (step ? ui.undo.undo(step) : false);
 };
 
+/** Said when a change to a board did nothing: what it was for changed meanwhile (a sync pass, another device). */
+export const BOARD_CHANGED = 'That could not be done: the board has changed.';
+
 /** `3 cards` or `1 card`. */
 export const cardsCount = (n: number): string => (n === 1 ? '1 card' : `${n.toLocaleString('en-US')} cards`);
 
@@ -167,7 +170,10 @@ export async function moveCardsToArea(world: World, ids: string[], boardId: stri
       async (s, p) => checked(await s.placeCardsChecked(p, before.map((b, i) => ({ ...b, onBoard: boardId, was: { x: after[i]!.x, y: after[i]!.y } }))), n),
       async (s, p) => checked(await s.placeCardsChecked(p, after.map((a, i) => ({ ...a, onBoard: boardId, was: { x: before[i]!.x, y: before[i]!.y } }))), n),
     );
-    if (!done) return;
+    if (!done) {
+      ui.say(BOARD_CHANGED);
+      return;
+    }
   }
   ui.say(`Moved ${cardsSaid(world, ids)} ${area ? `to the area “${area.name || UNTITLED_AREA}”` : ids.length === 1 ? 'out of its area' : 'out of their areas'}.`);
 }
@@ -177,14 +183,22 @@ export async function moveCardsToArea(world: World, ids: string[], boardId: stri
  * it again, each only on a card whose state is still what the step left (never over a newer change).
  * `onBoard`: only cards still live on that board.
  */
-function stateStep(ui: WorldUi, before: { id: string; state: CardState }[], state: CardState, onBoard?: string): Promise<true | null> {
+function stateStep(ui: WorldUi, before: { id: string; state: CardState }[], state: CardState, onBoard?: string): Promise<number | null> {
   const on = onBoard === undefined ? {} : { onBoard };
   const n = before.length;
+  // The cards it marked: its undo and redo are about those alone, not one it left as it was.
+  let marked = before;
+  // Resolves how many cards it marked (null: none, when there were any to mark).
   return withUndo(
     ui,
-    async (s, p) => doneIfAny(await s.placeCardsChecked(p, before.map((b) => ({ id: b.id, state, ...on }))), n),
-    async (s, p) => checked(await s.placeCardsChecked(p, before.map((b) => ({ id: b.id, state: b.state, ...on, was: { state } }))), n),
-    async (s, p) => checked(await s.placeCardsChecked(p, before.map((b) => ({ id: b.id, state, ...on, was: { state: b.state } }))), n),
+    async (s, p) => {
+      const r = await s.placeCardsChecked(p, before.map((b) => ({ id: b.id, state, ...on })));
+      const left = new Set(r.skippedIds);
+      marked = before.filter((b) => !left.has(b.id));
+      return doneIfAny(r, n) && marked.length;
+    },
+    async (s, p) => checked(await s.placeCardsChecked(p, marked.map((b) => ({ id: b.id, state: b.state, ...on, was: { state } }))), marked.length),
+    async (s, p) => checked(await s.placeCardsChecked(p, marked.map((b) => ({ id: b.id, state, ...on, was: { state: b.state } }))), marked.length),
   );
 }
 
@@ -223,7 +237,10 @@ export async function mergeBoard(ui: WorldUi, world: World, fromId: string, into
       return left === 0 ? true : back === 0 ? false : 'partly';
     },
   );
-  if (!done) return false;
+  if (!done) {
+    ui.say(BOARD_CHANGED);
+    return false;
+  }
   ui.say(`Merged “${name(fromId)}” into “${name(intoId)}”.`, undoLatest(ui));
   return true;
 }
@@ -237,8 +254,11 @@ export async function markAllCards(ui: WorldUi, world: World, boardId: string, s
     state,
     boardId,
   );
-  if (done === null) return false;
-  ui.say(`Marked ${cardsCount(cards.length)} as ${STATE_LABELS[state]}.`, undoLatest(ui));
+  if (done === null) {
+    ui.say(BOARD_CHANGED);
+    return false;
+  }
+  ui.say(`Marked ${cardsCount(done)} as ${STATE_LABELS[state]}.`, undoLatest(ui));
   return true;
 }
 

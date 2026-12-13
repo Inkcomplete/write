@@ -170,6 +170,20 @@ describe('Move to board… and Move to area…', () => {
   });
 });
 
+describe('Move to area… after a sync pass', () => {
+  it('a card a sync pass moved off the board meanwhile is not moved, and it says it could not be done', async () => {
+    await store.setArea(pid, magic, 'area00000001', { name: 'Souls', rect: { x: 1000, y: 1000, w: 600, h: 400 } });
+    const panel = await openPanel();
+    await userEvent.click(within(panel).getByRole('button', { name: 'Move to area…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Move “Devourers” to an area' });
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Souls' }));
+    await store.placeCards(pid, [{ id: dev, boardId: multiverse, x: 80, y: 600 }]);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
+    expect(await screen.findByText('That could not be done: the board has changed.')).toBeVisible();
+    expect((await world()).cards.get(dev)).toMatchObject({ boardId: multiverse, x: 80, y: 600 });
+  });
+});
+
 describe('Send to Sideworld', () => {
   it('Send to Sideworld makes an entry of the chosen kind with the card’s title and text, and later edits to either leave the other', async () => {
     const panel = await openPanel();
@@ -326,5 +340,48 @@ describe('Merge into… and Mark all cards as…', () => {
     expect(await screen.findByText('Undone.')).toBeVisible();
     const back = await world();
     expect([dev, salt].map((id) => back.cards.get(id)!.state)).toEqual(['idea', 'question']);
+  });
+
+  it('a merge into a board a sync pass took away meanwhile says it could not be done', async () => {
+    openApp(worldHref(pid));
+    await boardMenu('Magic');
+    await userEvent.click(await screen.findByRole('button', { name: 'Merge into…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Merge “Magic” into…' });
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Multiverse' }));
+    // Another device's change arrives while the dialog is open: the board is in the trash there.
+    await store.trashBoard(pid, multiverse);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Merge' }));
+    expect(await screen.findByText('That could not be done: the board has changed.')).toBeVisible();
+    expect((await world()).cards.get(dev)!.boardId).toBe(magic);
+  });
+
+  it('Mark all says how many cards it marked: not one a sync pass moved off the board meanwhile', async () => {
+    const salt = await store.createCard(pid, { boardId: magic, title: 'Salt', x: 400, y: 80 });
+    openApp(worldHref(pid));
+    await boardMenu('Magic');
+    await userEvent.click(await screen.findByRole('button', { name: 'Mark all cards as…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Mark all cards on “Magic” as…' });
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Settled' }));
+    await store.placeCards(pid, [{ id: salt, boardId: multiverse, x: 80, y: 600 }]);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Mark' }));
+    expect(await screen.findByText('Marked 1 card as Settled.')).toBeVisible();
+    const w = await world();
+    expect([dev, salt].map((id) => w.cards.get(id)!.state)).toEqual(['settled', 'idea']);
+    // Its Undo is about the card it marked alone: all of it is undone.
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText('Undone.')).toBeVisible();
+    expect((await world()).cards.get(dev)!.state).toBe('idea');
+  });
+
+  it('Mark all whose every card a sync pass moved off the board says it could not be done', async () => {
+    openApp(worldHref(pid));
+    await boardMenu('Magic');
+    await userEvent.click(await screen.findByRole('button', { name: 'Mark all cards as…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Mark all cards on “Magic” as…' });
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Settled' }));
+    await store.placeCards(pid, [{ id: dev, boardId: multiverse, x: 80, y: 600 }]);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Mark' }));
+    expect(await screen.findByText('That could not be done: the board has changed.')).toBeVisible();
+    expect((await world()).cards.get(dev)!.state).toBe('idea');
   });
 });

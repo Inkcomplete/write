@@ -2626,10 +2626,11 @@ export class ProjectStore {
    * not here, off `onBoard` or in the trash, or with a value other than `was` names (an undo or a redo
    * applies only to what its step wrote, never over a newer change from another device).
    */
-  async placeCardsChecked(projectId: string, changes: CardChange[]): Promise<{ written: number; skipped: number }> {
+  async placeCardsChecked(projectId: string, changes: CardChange[]): Promise<{ written: number; skipped: number; skippedIds: string[] }> {
     return this.tx('rw', this.worldTables, async () => {
       let written = 0;
       let skipped = 0;
+      const skippedIds: string[] = [];
       for (const c of changes) {
         let ok = true;
         const done = await this.updatePlacing(projectId, c.id, (p) => {
@@ -2654,9 +2655,12 @@ export class ProjectStore {
           return next;
         });
         if (done) written++;
-        if (done === null || !ok) skipped++;
+        if (done === null || !ok) {
+          skipped++;
+          skippedIds.push(c.id);
+        }
       }
-      return { written, skipped };
+      return { written, skipped, skippedIds };
     });
   }
 
