@@ -28,8 +28,8 @@ export const STRAIGHT = 24;
 export const LEG = 28;
 /** Corners are rounded with this radius, less where a segment is too short. */
 export const CORNER = 10;
-/** A Z's label sits on its middle segment when that is at least this long. */
-const LABEL_ROOM = 40;
+/** A Z's label sits on its middle segment when that is at least this long: room for the chip (about 22 high) between two corners of 10. */
+const LABEL_ROOM = 64;
 
 const len = (p: Point, q: Point) => Math.abs(q.x - p.x) + Math.abs(q.y - p.y);
 const euclid = (p: Point, q: Point) => Math.hypot(q.x - p.x, q.y - p.y);

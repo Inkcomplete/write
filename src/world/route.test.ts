@@ -191,18 +191,18 @@ describe('corners', () => {
 });
 
 describe('the label', () => {
-  it('sits at the middle of the longest segment; of a Z, the middle one when it is 40 or longer', () => {
+  it('sits at the middle of the longest segment; of a Z, the middle one when it is 64 or longer', () => {
     // An L of 270 then 40: on the first.
     const l = routeBetween(a, at(400, 90), 0)!;
     expect(labelPoint(l)).toEqual({ point: { x: 395, y: 50 }, horizontal: true });
-    // A Z whose middle is 50: on the middle, though the others are 70.
-    const z = routeBetween(at(0, 0, 260, 60), at(400, 50, 260, 60), 0)!;
-    expect(labelPoint(z)).toEqual({ point: { x: 330, y: 55 }, horizontal: false });
-    // A Z whose middle is 30: on the longest, the first of equals.
-    const short = routeBetween(at(0, 0, 260, 60), at(400, 40, 260, 40), 0)!;
+    // A Z whose middle is 67: on the middle, though the others are 70.
+    const z = routeBetween(a, at(400, 77, 260, 80), 0)!;
+    expect(pts(z)).toEqual([[260, 50], [330, 50], [330, 117], [400, 117]]);
+    expect(labelPoint(z)).toEqual({ point: { x: 330, y: 83.5 }, horizontal: false });
+    // A Z whose middle is 50: a label there would cover its corners, so on the longest, the first of equals.
+    const short = routeBetween(at(0, 0, 260, 60), at(400, 50, 260, 60), 0)!;
     expect(short.kind).toBe('Z');
-    expect(labelPoint(short).horizontal).toBe(true);
-    expect(labelPoint(short).point).toEqual({ x: 295, y: 30 });
+    expect(labelPoint(short)).toEqual({ point: { x: 295, y: 30 }, horizontal: true });
   });
 
   it('of a pair, on the same segment of each, whatever the shift does to their lengths', () => {
