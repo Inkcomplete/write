@@ -1018,6 +1018,15 @@ export class ProjectStore {
     );
   }
 
+  /**
+   * Gives a scene or note page a new title (the binder row's Rename), the same field the scene
+   * card's title edits; text and the rest of the card are written back as they are. NotFoundError
+   * if the file is gone; false when it already has that title.
+   */
+  async setSceneTitle(projectId: string, sceneId: string, title: string): Promise<boolean> {
+    return this.updateScene(projectId, sceneId, (meta) => (meta.title === title ? null : { title }));
+  }
+
   /** Sets the note for label `labelId` on folder `folderId` (trimmed; empty removes it). NotFoundError if the folder is gone. */
   async setFolderLabelNote(projectId: string, folderId: string, labelId: string, text: string): Promise<boolean> {
     const value = text.trim();

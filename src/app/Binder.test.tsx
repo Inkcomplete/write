@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { addScene, findEditor, freshStore, openApp as open, typeText } from './testing';
+import { addScene, findEditor, freshStore, openApp as open, typeAtEnd, typeText } from './testing';
+import { flushPendingSave } from './autosave';
 import { bookHref } from './router';
 import type { ProjectStore } from '../store/projectStore';
 import type { BinderNode } from '../project/types';
@@ -194,12 +195,149 @@ describe('Binder', () => {
     expect((await stored())[0]).toMatchObject({ title: 'The Ford' });
   });
 
-  it('offers Rename for folders only', async () => {
+  it('offers Rename for scenes and sketchpads too, after Move into…', async () => {
     await addScene(store, pid, null, 'A');
+    await store.createScene(pid, null, 'Scraps', 'note');
     await openApp(bookHref(pid));
     const user = userEvent.setup();
-    await user.click(await binder().findByRole('button', { name: 'Actions for A' }));
+    for (const name of ['A', 'Scraps']) {
+      await user.click(await binder().findByRole('button', { name: `Actions for ${name}` }));
+      const items = within(document.querySelector<HTMLElement>('.row-menu')!)
+        .getAllByRole('button')
+        .map((b) => b.textContent);
+      expect(items.indexOf('Rename')).toBe(items.indexOf('Move into…') + 1);
+      await user.click(binder().getByRole('button', { name: `Actions for ${name}` }));
+    }
+  });
+
+  it('renames a scene inline: Enter keeps, Escape does not, leaving keeps; focus goes back to its link', async () => {
+    const a = await addScene(store, pid, null, 'Low water', 'The river dropped.');
+    await addScene(store, pid, null, 'High tide');
+    await openApp(bookHref(pid));
+    const user = userEvent.setup();
+    await user.click(await binder().findByRole('button', { name: 'Actions for Low water' }));
+    await user.click(binder().getByRole('button', { name: 'Rename' }));
+    const field = binder().getByRole('textbox', { name: 'Scene title' });
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue('Low water');
+    await user.clear(field);
+    await user.type(field, 'Slack water{Enter}');
+    expect(await binder().findByRole('link', { name: 'Slack water' })).toHaveFocus();
+    await waitFor(async () => expect((await store.readScene(pid, a)).meta.title).toBe('Slack water'));
+    expect((await store.readScene(pid, a)).body).toBe('The river dropped.');
+
+    await user.click(binder().getByRole('button', { name: 'Actions for Slack water' }));
+    await user.click(binder().getByRole('button', { name: 'Rename' }));
+    await user.type(binder().getByRole('textbox', { name: 'Scene title' }), ' again{Escape}');
+    expect(binder().queryByRole('textbox')).toBeNull();
+    expect(binder().getByRole('link', { name: 'Slack water' })).toHaveFocus();
+    expect((await store.readScene(pid, a)).meta.title).toBe('Slack water');
+
+    await user.click(binder().getByRole('button', { name: 'Actions for Slack water' }));
+    await user.click(binder().getByRole('button', { name: 'Rename' }));
+    await user.type(binder().getByRole('textbox', { name: 'Scene title' }), ', later');
+    await user.click(binder().getByRole('link', { name: 'High tide' }));
+    await waitFor(async () => expect((await store.readScene(pid, a)).meta.title).toBe('Slack water, later'));
+    expect(await binder().findByRole('link', { name: 'Slack water, later' })).toBeVisible();
+  });
+
+  it('renames a sketchpad inline, its field named Sketchpad title', async () => {
+    const note = (await store.createScene(pid, null, 'Scraps', 'note')).id;
+    await openApp(bookHref(pid));
+    const user = userEvent.setup();
+    await user.click(await binder().findByRole('button', { name: 'Actions for Scraps' }));
+    await user.click(binder().getByRole('button', { name: 'Rename' }));
+    const field = binder().getByRole('textbox', { name: 'Sketchpad title' });
+    expect(field).toHaveFocus();
+    await user.clear(field);
+    await user.type(field, '  Harbour words  {Enter}');
+    expect(await binder().findByRole('link', { name: 'Sketchpad Harbour words' })).toHaveFocus();
+    await waitFor(async () => expect((await store.readScene(pid, note)).meta.title).toBe('Harbour words'));
+    expect((await store.readScene(pid, note)).meta.page).toBe('note');
+  });
+
+  it('an untitled scene opens an empty field; an empty or unchanged name writes nothing', async () => {
+    const a = await addScene(store, pid, null, '');
+    const b = await addScene(store, pid, null, 'Named');
+    const write = vi.spyOn(store, 'setSceneTitle');
+    await openApp(bookHref(pid));
+    const user = userEvent.setup();
+    await user.click(await binder().findByRole('button', { name: 'Actions for Untitled scene' }));
+    await user.click(binder().getByRole('button', { name: 'Rename' }));
+    const field = binder().getByRole('textbox', { name: 'Scene title' });
+    expect(field).toHaveValue('');
+    await user.type(field, '   {Enter}');
+    expect(await binder().findByRole('link', { name: 'Untitled scene' })).toHaveFocus();
+
+    await user.click(binder().getByRole('button', { name: 'Actions for Named' }));
+    await user.click(binder().getByRole('button', { name: 'Rename' }));
+    await user.keyboard('{Enter}');
+    expect(await binder().findByRole('link', { name: 'Named' })).toHaveFocus();
+    expect(write).not.toHaveBeenCalled();
+    expect((await store.readScene(pid, a)).meta.title).toBe('');
+    expect((await store.readScene(pid, b)).meta.title).toBe('Named');
+  });
+
+  it('the open scene is renamed through its draft: the card shows it, and later typing keeps it and the words', async () => {
+    const a = await addScene(store, pid, null, 'Low water', 'The river dropped.');
+    await openApp(bookHref(pid, a));
+    const { editor } = await findEditor();
+    typeAtEnd(editor, ' Then it stopped.');
+    const user = userEvent.setup();
+    await user.click(binder().getByRole('button', { name: 'Actions for Low water' }));
+    await user.click(binder().getByRole('button', { name: 'Rename' }));
+    const field = binder().getByRole('textbox', { name: 'Scene title' });
+    await user.clear(field);
+    await user.type(field, 'Slack water{Enter}');
+    const card = document.getElementById('card-title') as HTMLInputElement;
+    expect(card).toHaveValue('Slack water');
+    typeAtEnd(editor, ' Quiet.');
+    await act(() => flushPendingSave());
+    const { meta, body } = await store.readScene(pid, a);
+    expect(body).toBe('The river dropped. Then it stopped. Quiet.');
+    expect(meta.title).toBe('Slack water');
+    expect(await binder().findByRole('link', { name: 'Slack water' })).toBeVisible();
+  });
+
+  it('a scene whose last changes could not be saved is not renamed, and a banner says so', async () => {
+    const a = await addScene(store, pid, null, 'Low water', 'The river dropped.');
+    await addScene(store, pid, null, 'High tide');
+    await openApp(bookHref(pid, a));
+    const { editor } = await findEditor();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const write = vi.spyOn(store, 'writeScene').mockRejectedValue(new Error('disk full'));
+    typeAtEnd(editor, ' Then it stopped.');
+    const user = userEvent.setup();
+    await user.click(binder().getByRole('link', { name: 'High tide' }));
+    await findEditor();
+    await user.click(binder().getByRole('button', { name: 'Actions for Low water' }));
+    await user.click(binder().getByRole('button', { name: 'Rename' }));
+    const field = binder().getByRole('textbox', { name: 'Scene title' });
+    await user.clear(field);
+    await user.type(field, 'Slack water{Enter}');
+    const banner = await screen.findByText(
+      '“Low water” was not renamed: its last changes could not be saved on this device yet. Try again once they are saved.',
+    );
+    expect(banner).toHaveAttribute('role', 'alert');
+    expect((await store.readScene(pid, a)).meta.title).toBe('Low water');
+    expect(binder().getByRole('link', { name: 'Low water' })).toBeVisible();
+    write.mockRestore();
+    await act(() => flushPendingSave());
+    await waitFor(() => expect(screen.queryByText(/was not renamed/)).toBeNull());
+    expect((await store.readScene(pid, a)).body).toBe('The river dropped. Then it stopped.');
+  });
+
+  it('a screenplay scene has no Rename (its title is its scene heading); a screenplay’s sketchpad has', async () => {
+    const script = (await store.createProject('Harbour Lights', 'screenplay')).id;
+    await addScene(store, script, null, 'Dock', 'INT. DOCK - NIGHT\n\nRain.');
+    await store.createScene(script, null, 'Ideas', 'note');
+    await openApp(bookHref(script));
+    const user = userEvent.setup();
+    await user.click(await binder().findByRole('button', { name: 'Actions for INT. DOCK - NIGHT' }));
     expect(binder().queryByRole('button', { name: 'Rename' })).toBeNull();
+    await user.click(binder().getByRole('button', { name: 'Actions for Ideas' }));
+    await user.click(binder().getByRole('button', { name: 'Rename' }));
+    expect(binder().getByRole('textbox', { name: 'Sketchpad title' })).toHaveValue('Ideas');
   });
 
   it('trashing a folder asks first and removes its scenes from the binder', async () => {

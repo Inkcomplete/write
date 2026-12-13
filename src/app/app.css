@@ -2369,3 +2369,17 @@ button.btn-danger-quiet:hover:not(:disabled) { background: var(--danger-bg); col
 .binder-row.sketchpad-row:has(> a[aria-current='page']), .binder-row.sketchpad-row > a[aria-current='page'] { color: var(--sketchpad-fg); }
 .binder-row.sketchpad-row .note-mark { color: var(--sketchpad-fg); }
 .binder-actions button svg[data-icon='sketchpad'], .row-menu button svg[data-icon='sketchpad'] { flex: none; }
+
+/* ---------- Import a document onto boards ---------- */
+.world-import-file { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.world-import-name { min-width: 0; color: var(--fg-soft); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.world-import-table { max-height: min(46vh, 380px); overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+.world-import-table table { width: 100%; border-collapse: collapse; }
+.world-import-table caption { padding: 10px 12px 6px; text-align: left; font-weight: 600; }
+.world-import-table th, .world-import-table td { padding: 8px 12px; text-align: left; vertical-align: middle; border-top: 1px solid var(--border); }
+.world-import-table thead th { position: sticky; top: 0; background: var(--surface); color: var(--fg-soft); font-size: var(--text-sm); font-weight: 500; white-space: nowrap; box-shadow: inset 0 -1px 0 var(--border); }
+.world-import-table tbody th { font-weight: 500; overflow-wrap: anywhere; }
+.world-import-table td { white-space: nowrap; color: var(--fg-soft); }
+.world-import-table td:first-child, .world-import-table thead th:first-child { width: 1%; text-align: center; }
+.world-import-table input[type='checkbox'] { display: block; width: 18px; height: 18px; min-height: 0; margin: 0 auto; padding: 0; accent-color: var(--accent); }
+.world-import-table select { width: auto; min-height: 36px; padding: 0 28px 0 10px; color: var(--fg); }

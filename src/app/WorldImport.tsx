@@ -70,6 +70,7 @@ export default function WorldImport({ onImport, onClose }: { onImport(boards: Im
   const [states, setStates] = useState<CardState[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [fileName, setFileName] = useState('');
   // The latest file chosen: a slower read of an earlier one shows nothing when it ends.
   const latest = useRef(0);
 
@@ -120,16 +121,24 @@ export default function WorldImport({ onImport, onClose }: { onImport(boards: Im
         <p id={helpId}>{IMPORT_HELP}</p>
         <div className="field">
           <label htmlFor={fileId}>Document</label>
-          <input
-            id={fileId}
-            type="file"
-            accept=".docx,.md,.markdown,.txt,.text"
-            aria-describedby={helpId}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              void choose(file);
-            }}
-          />
+          <div className="world-import-file">
+            <input
+              id={fileId}
+              className="file-input"
+              type="file"
+              accept=".docx,.md,.markdown,.txt,.text"
+              aria-describedby={helpId}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) setFileName(file.name);
+                void choose(file);
+              }}
+            />
+            <label htmlFor={fileId} className="file-button">
+              Choose a file
+            </label>
+            <span className="world-import-name">{fileName || 'No file chosen yet.'}</span>
+          </div>
         </div>
         {problem && (
           <p role="alert" className="error">

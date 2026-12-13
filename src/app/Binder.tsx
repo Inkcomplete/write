@@ -189,6 +189,11 @@ export default function Binder({
       focusLater(`[data-actions="${node.id}"]`, true);
       void actions().move(node.id, parentId, end);
     },
+    // A screenplay scene's title is its first scene heading (F11): it has no title of its own to rename.
+    canRename: (node) => node.type === 'folder' || manifest?.kind !== 'screenplay' || notes.has(node.id),
+    // Unsaved typing in the open card's title counts: the field opens with what the writer sees.
+    renameTitleOf: (node) =>
+      node.type === 'folder' ? node.title : (pendingSaveFor(projectId, node.id)?.meta.title ?? titles.get(node.id) ?? ''),
     startRename: (id) => {
       setMenu(null);
       setRenaming(id);
@@ -200,6 +205,10 @@ export default function Binder({
       if (trimmed && current?.type === 'folder' && trimmed !== current.title) {
         focusLater(`[data-row="${id}"]`, true);
         void actions().renameFolder(id, trimmed);
+      } else if (trimmed && current?.type === 'scene' && trimmed !== ctx.renameTitleOf(current)) {
+        // The title lives in the scene's file, not the binder: the row is back at the next render.
+        focusLater(`[data-row="${id}"]`, false);
+        void actions().renameScene(id, trimmed);
       } else {
         focusLater(`[data-row="${id}"]`, false);
       }

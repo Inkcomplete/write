@@ -99,3 +99,26 @@ test('a section’s menu adds a scene inside that section, last, and opens it (o
   await expect(page.getByText(/^Chapter 1 · Section 1\.\d · Scene 1$/)).toBeVisible();
   await expect(page.getByLabel('Scene text')).toHaveText('Rain came.');
 });
+
+test('a scene is renamed from its row menu: the binder and the scene card show it, and a reload keeps it', async ({ page }) => {
+  await book(page);
+  await binder(page).getByRole('link', { name: /^Mist/ }).click();
+  await expect(page.getByLabel('Scene text')).toHaveText('D e.');
+
+  await binder(page).getByRole('button', { name: 'Actions for Mist' }).click();
+  await binder(page).getByRole('button', { name: 'Rename' }).click();
+  const field = binder(page).getByRole('textbox', { name: 'Scene title' });
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('Mist');
+  await field.fill('Morning fog');
+  await field.press('Enter');
+
+  const row = binder(page).getByRole('link', { name: /^Morning fog/ });
+  await expect(row).toBeFocused();
+  await expect(page.locator('#card-title')).toHaveValue('Morning fog');
+
+  await page.reload();
+  await expect(binder(page).getByRole('link', { name: /^Morning fog/ })).toBeVisible();
+  await expect(binder(page).getByRole('link', { name: /^Mist/ })).toHaveCount(0);
+  await expect(page.locator('#card-title')).toHaveValue('Morning fog');
+});

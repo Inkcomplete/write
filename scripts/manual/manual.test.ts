@@ -110,6 +110,13 @@ describe('buildManual', () => {
     expect(manual.assets).toEqual([{ from: 'docs/screenshots/books.png', to: 'screenshots/books.png' }]);
     expect(page('start.html').html).toContain('<img src="screenshots/books.png" alt="The books list"');
   });
+
+  it('a picture opens its own file full size when pressed, in the same tab', () => {
+    expect(page('start.html').html).toContain(
+      '<a class="zoom" href="screenshots/books.png" aria-label="Open the picture full size: The books list"><img src="screenshots/books.png" alt="The books list" loading="lazy"></a>',
+    );
+    expect(page('start.html').html).not.toMatch(/<a class="zoom"[^>]*target=/);
+  });
 });
 
 describe('renderDocument', () => {

@@ -141,6 +141,12 @@ export interface ProjectState {
   setDone(nodeId: string, done: boolean): Promise<boolean>;
   /** Turns a scene into a note page or back. False when it is gone. The text is never touched. */
   setPageKind(nodeId: string, page: PageKind): Promise<boolean>;
+  /**
+   * Gives a scene or note page a new title (the binder row's Rename), as its card's title field
+   * does: through the open scene's draft when it is open, else as a mark is written. False when it
+   * is gone, or refused (with a notice) while its last changes could not be saved.
+   */
+  renameScene(nodeId: string, title: string): Promise<boolean>;
   /** Sets the note for a label on a chapter (empty removes it). Resolves false when the chapter is gone. */
   setFolderLabelNote(folderId: string, labelId: string, text: string): Promise<boolean>;
 }
@@ -255,6 +261,8 @@ export const useProject = create<ProjectState>()((set, get) => {
     nodeId: string,
     draftChange: (meta: SceneMeta) => Partial<SceneMeta> | null,
     storeChange: (projectId: string) => Promise<boolean>,
+    /** What the refusal notice says was not done to the scene. */
+    verb: 'marked' | 'renamed' = 'marked',
   ): Promise<boolean> => {
     const projectId = get().manifest?.id;
     if (projectId && editOpenScene(projectId, nodeId, draftChange)) {
@@ -268,7 +276,7 @@ export const useProject = create<ProjectState>()((set, get) => {
       const title = get().index.find((e) => e.id === nodeId)?.title || 'Untitled scene';
       refused = { projectId, nodeId };
       watchSaves();
-      set({ notice: `“${title}” was not marked: its last changes could not be saved on this device yet. Try again once they are saved.` });
+      set({ notice: `“${title}” was not ${verb}: its last changes could not be saved on this device yet. Try again once they are saved.` });
       return false;
     }
     const done = await mark(storeChange);
@@ -605,6 +613,15 @@ export const useProject = create<ProjectState>()((set, get) => {
         nodeId,
         (meta) => ((meta.page === 'note') === (page === 'note') ? null : { page: page === 'note' ? 'note' : undefined }),
         (projectId) => getStore().setPageKind(projectId, nodeId, page),
+      );
+    },
+
+    async renameScene(nodeId, title) {
+      return markScene(
+        nodeId,
+        (meta) => (meta.title === title ? null : { title }),
+        (projectId) => getStore().setSceneTitle(projectId, nodeId, title),
+        'renamed',
       );
     },
 
