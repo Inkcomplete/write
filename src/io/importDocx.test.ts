@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { strToU8, zipSync } from 'fflate';
-import { docxToBlocks, htmlToBlocks } from './importDocx';
+import { docxToBlocks, htmlToBlocks, readHtml } from './importDocx';
 import { docToMd, mdToDoc } from '../editor/markdown';
 import { splitManuscript, type Block } from './splitManuscript';
 import { buildManuscript, type ManuscriptInput } from '../export/manuscript';
@@ -193,5 +193,17 @@ describe('lists, strike-through and underline', () => {
     // Word (mammoth) groups list paragraphs by kind and level, and the import drops empty items, as it drops empty paragraphs.
     expect(await roundTrip('<!-- list -->\n\n1. a\n\n2. b\n\n<!-- list -->\n\n1. c\n\n2. d')).toBe('<!-- list -->\n\n1. a\n\n2. b\n\n3. c\n\n4. d');
     expect(await roundTrip('<!-- list -->\n\n- a\n\n-\n\n- c')).toBe('<!-- list -->\n\n- a\n\n- c');
+  });
+});
+
+describe('what counts as a heading', () => {
+  it('a rule, a header or a heading group between headings is not a heading (only h1 to h6 are)', () => {
+    const blocks = readHtml('<h1>Magic</h1><hr><header><p>Kept.</p></header><hgroup><h2>Devourers</h2></hgroup><h2>Salt</h2>');
+    expect(blocks).toEqual([
+      { kind: 'h', level: 1, text: 'Magic' },
+      { kind: 'p', text: 'Kept.' },
+      { kind: 'h', level: 2, text: 'Devourers' },
+      { kind: 'h', level: 2, text: 'Salt' },
+    ]);
   });
 });

@@ -136,7 +136,7 @@ function collect(parent: Element, out: ReadBlock[]): void {
     }
     const text = inline([el]);
     // Every heading with its level; manuscriptBlocks keeps a deeper one than h2 as a paragraph.
-    if (tag[0] === 'h') out.push({ kind: 'h', level: Number(tag[1]) as 1 | 2 | 3 | 4 | 5 | 6, text });
+    if (/^h[1-6]$/.test(tag)) out.push({ kind: 'h', level: Number(tag[1]) as 1 | 2 | 3 | 4 | 5 | 6, text });
     else if (!isBlank(text) && BREAK_TEXT.test((el.textContent ?? '').trim()) && tag === 'p') out.push({ kind: 'break', text: '' });
     else if (!isBlank(text)) out.push({ kind: 'p', text });
   }
