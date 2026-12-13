@@ -3,7 +3,7 @@
 // as a tag that takes the writer to the other card; a line to a card in the trash goes, and comes
 // back with the card from the Trash screen.
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { openWorld, seedWorld, showBoard, worldFiles } from './helpers/world';
+import { lowContrastIn, openWorld, seedWorld, showBoard, worldFiles } from './helpers/world';
 import { storedFiles } from './helpers/writing';
 
 const MAGIC = 'aaaaaaaaaaa1';
@@ -66,6 +66,11 @@ test('a line drawn from the handle, labelled; what a card touches; a tag across 
   await page.keyboard.press('Enter');
   await expect(page.locator('.world-line-chip').filter({ hasText: 'feeds' })).toBeVisible();
   await expect.poll(() => storedLines(page, DEV)).toEqual({ [SALT]: 'feeds' });
+  // The label (and later the tags) read well in both themes.
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    expect(await lowContrastIn(page, '.world-board'), scheme).toEqual([]);
+  }
 
   // Devourers selected: its panel says the line; Tide, untouched, is dimmed; Salt is not.
   await card(page, 'Devourers').click();
@@ -83,6 +88,10 @@ test('a line drawn from the handle, labelled; what a card touches; a tag across 
   await expect(page.getByRole('status').filter({ hasText: 'Linked “Devourers” to “The Emptiness”.' })).toBeVisible();
   const tag = page.getByRole('region', { name: 'Board Magic' }).getByRole('button', { name: '→ The Emptiness · Multiverse' });
   await expect(tag).toBeVisible();
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    expect(await lowContrastIn(page, '.world-line-layer'), scheme).toEqual([]);
+  }
   await tag.click();
   await expect(page.getByRole('region', { name: 'Board Multiverse' })).toBeVisible();
   await expect(card(page, 'The Emptiness')).toHaveAttribute('aria-pressed', 'true');
