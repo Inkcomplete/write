@@ -218,6 +218,13 @@ describe('planWorldImport', () => {
     expect(bare.boards[1]!.cards).toEqual([{ title: bare.boards[1]!.name, body: `**${long}**` }]);
   });
 
+  it('a first heading that is not the document’s title is kept: a bold paragraph in the next card', () => {
+    const plan = planWorldImport([h(2, 'Preface'), h(1, 'Part'), h(3, 'a'), h(3, 'b')], 'x.md');
+    expect(names(plan)).toEqual([['Part', ['a', 'b']]]);
+    expect(plan.boards[0]!.cards[0]!.body).toBe('**Preface**');
+    expect(plan.boards[0]!.cards[1]!.body).toBe('');
+  });
+
   it('titles lose their struck-through and underscore emphasis markers; an underscore inside a word stays', () => {
     const plan = planWorldImport([h(1, 'Magic ~~old~~'), h(2, '_Devourers_ and __salt__'), p('x'), h(2, 'snake\\_case and a_b'), p('y')], 'bible.md');
     expect(names(plan)).toEqual([['Magic old', ['Devourers and salt', 'snake_case and a_b']]]);

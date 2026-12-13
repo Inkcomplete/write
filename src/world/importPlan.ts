@@ -5,7 +5,7 @@
 // card level is the next level present below it; deeper headings stay in a card's text as a bold
 // paragraph; a list stays a real list, joined into the card's text as Import a manuscript joins a
 // scene's (D9 as revised in Task 11). A heading above the board level (it occurs once) may name the first card or the one
-// board; that one, and a document title at the very top, make nothing. Any other heading above the
+// board; that one, and a document title at the very top (the highest heading of all), make nothing. Any other heading above the
 // board level is kept as a bold paragraph at the start of the next card (with no next card, at the
 // end of the last), so no heading of the document is lost. A title or name cut to 200 characters
 // keeps its words too: the heading in full, bold, at the start of that card's text (for a board's
@@ -122,9 +122,12 @@ export function planWorldImport(blocks: RichBlock[], fileName: string): ImportPl
     above && (cardLevel === undefined || blocks.slice(0, firstAt < 0 ? blocks.length : firstAt).some((b) => b.kind !== 'h' || b.level > cardLevel))
       ? above
       : undefined;
-  /** A heading above the board level: nothing if it names something or is the document's title at the very top. */
+  /**
+   * A heading above the board level: nothing if it names something or is the document's single top
+   * title (first in the document and the highest heading of all); any other is kept.
+   */
   const aboveBoards = (b: Heading) => {
-    if (b === named || b === blocks[0]) return;
+    if (b === named || (b === blocks[0] && b === above)) return;
     const bold = boldParagraph(b.text);
     if (bold) pending.push(bold);
   };
