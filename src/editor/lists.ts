@@ -186,10 +186,20 @@ const ListShape = Extension.create({
   },
 });
 
-/** The text blocks the selection of `tr` touches (the one holding the caret when it is empty), with their positions. */
+/**
+ * The text blocks the selection of `tr` touches (the one holding the caret when it is empty), with
+ * their positions. Only the selected stretch is walked: the format buttons ask on every transaction.
+ */
 function selectedBlocks(tr: Transaction): { node: PmNode; pos: number }[] {
   const { from, to } = tr.selection;
-  return textblocks(tr.doc).filter(({ node, pos }) => pos + node.nodeSize > from && pos < Math.max(to, from + 1) && (pos + 1 <= to || pos + node.nodeSize - 1 >= from));
+  const end = Math.min(Math.max(to, from + 1), tr.doc.content.size);
+  const out: { node: PmNode; pos: number }[] = [];
+  tr.doc.nodesBetween(from, end, (node, pos) => {
+    if (!node.isTextblock) return true;
+    if (pos + node.nodeSize > from && pos < end && (pos + 1 <= to || pos + node.nodeSize - 1 >= from)) out.push({ node, pos });
+    return false;
+  });
+  return out;
 }
 
 /** The kind of the innermost list holding the text block that starts at `pos`, or null when it is no item's paragraph. */
