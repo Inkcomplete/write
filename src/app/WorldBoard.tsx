@@ -776,6 +776,8 @@ export default function WorldBoard({
         onPointerMove={onPointerMove}
         onPointerUp={(e) => finish(e, false)}
         onPointerCancel={(e) => finish(e, true)}
+        // Capture lost with neither an up nor a cancel (the browser took it): the gesture is given up.
+        onLostPointerCapture={(e) => finish(e, true)}
         onKeyDown={onKeyDown}
         onFocus={onFocus}
       >

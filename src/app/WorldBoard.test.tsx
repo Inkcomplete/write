@@ -228,6 +228,26 @@ describe('the Board', () => {
     expect((await world()).boards[0]!.areas[0]).toMatchObject({ x: 400, y: 0 });
   });
 
+  it('a pointer capture lost mid-drag ends the drag: nothing is written, the card goes back, and the next drag works', async () => {
+    const id = await card('Harbour', 100, 100);
+    await openBoard();
+    const el = await cardButton(/^Harbour\./);
+    const item = el.closest<HTMLElement>('[data-world-card-item]')!;
+    const spy = vi.spyOn(store, 'placeCards');
+    fireEvent.pointerDown(el, { pointerId: 1, button: 0, clientX: 150, clientY: 150, isPrimary: true });
+    fireEvent.pointerMove(el, { pointerId: 1, clientX: 200, clientY: 190, isPrimary: true });
+    fireEvent.pointerMove(el, { pointerId: 1, clientX: 250, clientY: 230, isPrimary: true });
+    fireEvent.lostPointerCapture(screen.getByRole('region', { name: 'Board Magic' }), { pointerId: 1 });
+    await waitFor(() => expect(item.style.transform).toBe('translate(100px, 100px)'));
+    expect(item.classList.contains('dragging')).toBe(false);
+    expect(spy).not.toHaveBeenCalled();
+    // A second pointer later is a drag of its own, not a pinch with the lost one.
+    fireEvent.pointerDown(el, { pointerId: 2, button: 0, clientX: 150, clientY: 150, isPrimary: true });
+    fireEvent.pointerMove(el, { pointerId: 2, clientX: 170, clientY: 160, isPrimary: true });
+    fireEvent.pointerUp(el, { pointerId: 2, clientX: 190, clientY: 170, isPrimary: true });
+    await waitFor(async () => expect(await placeOf(id)).toEqual({ x: 140, y: 120 }));
+  });
+
   it('deleting an area leaves its cards where they are', async () => {
     await store.setArea(pid, magic, 'area00000001', { name: 'Places', rect: { x: 400, y: 0, w: 400, h: 300 } });
     const inside = await card('Harbour', 450, 40);
