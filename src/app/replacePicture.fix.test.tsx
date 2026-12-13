@@ -98,8 +98,13 @@ async function onPage(uses: number) {
   return { p, scenes };
 }
 async function openMenu(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await page().findByRole('button', { name: 'Actions for A heron' }));
-  return within(await page().findByRole('group', { name: 'Actions for A heron' }));
+  // The list is drawn again after a replace, which closes a menu opened a moment before: open it until it stays.
+  await waitFor(async () => {
+    const button = page().getByRole('button', { name: 'Actions for A heron' });
+    if (button.getAttribute('aria-expanded') !== 'true') await user.click(button);
+    expect(page().getByRole('group', { name: 'Actions for A heron' })).toBeInTheDocument();
+  });
+  return within(page().getByRole('group', { name: 'Actions for A heron' }));
 }
 
 describe('I1: once the store has replaced the picture, it is done', () => {
