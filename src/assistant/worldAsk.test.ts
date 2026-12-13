@@ -9,6 +9,8 @@ import { newBoardFile, newPlacing, serializeWorldRecord } from '../world/records
 import type { BoardFile, CardState, Placing } from '../world/types';
 import { READY_QUESTIONS, buildCardAsk, keptCard, sentSummary } from './worldAsk';
 import { WORLD_ASK_TEXT } from './prompts';
+import { carriesPicture } from '../project/pictures';
+import { mdToDoc } from '../editor/markdown';
 
 const AT = new Date('2026-12-12T10:00:00.000Z');
 const ISO = AT.toISOString();
@@ -223,5 +225,28 @@ describe('keptCard', () => {
     expect(long.title.endsWith('…')).toBe(true);
     expect(long.body).toBe('A'.repeat(5000));
     expect(keptCard('Line one\nline two', '', 'x').title).toBe('Claude on “Untitled card”: Line one line two');
+  });
+});
+
+describe('keptCard and pictures', () => {
+  it('a picture marker or path in the answer is kept as plain text, never as a picture, and every word stays', () => {
+    const answer = [
+      'The card shows [picture: A heron on the weir] above the door.',
+      'Another [picture] has no description, and [PICTURE: Loud] shouts.',
+      'Its source was ![A heron](images/abcdefabcdef.jpg "At dawn") once.',
+      'Or the file images/abcdefabcdef.png, or trash/0123456789ab.jpg.',
+      'An open [picture: never closed',
+    ].join('\n\n');
+    const { body } = keptCard('Q', 'Heron', answer);
+    expect(carriesPicture(answer)).toBe(true);
+    expect(carriesPicture(body)).toBe(false);
+    expect(body).toContain('(picture: A heron on the weir)');
+    expect(body).toContain('Another (picture) has no description, and (PICTURE: Loud) shouts.');
+    expect(body).toContain('(picture: never closed');
+    // Read as the card editor reads it: text, with every word, and no picture node.
+    const doc = JSON.stringify(mdToDoc(body));
+    expect(doc).not.toContain('"type":"picture"');
+    const words = (t: string) => t.match(/[\p{L}\p{N}]+/gu) ?? [];
+    expect(words(body)).toEqual(words(answer));
   });
 });

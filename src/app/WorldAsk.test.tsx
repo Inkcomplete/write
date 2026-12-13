@@ -11,6 +11,7 @@ import { worldHref } from './router';
 import { rememberWorldView } from './worldViewMemory';
 import { cardPlacingPath, cardTextPath } from '../project/paths';
 import { buildWorld } from '../world/model';
+import { carriesPicture } from '../project/pictures';
 import type { ProjectStore } from '../store/projectStore';
 import { FakeAssistant } from '../assistant/fakeProvider';
 import { setAssistant } from '../assistant/claudeProvider';
@@ -250,6 +251,17 @@ describe('Ask Claude on a card', () => {
     await waitFor(async () => expect((await world()).cards.get(made[0]!.id)!.bin).toBe('trash'));
     await userEvent.keyboard('{Control>}z{/Control}');
     expect(await screen.findByText('Nothing to undo.')).toBeVisible();
+  });
+
+  it('an answer that quotes a picture is kept with the marker as plain text', async () => {
+    fake.script({ value: '', deltas: ['It shows [picture: A heron] and ![x](images/abcdefabcdef.jpg).'] });
+    const ask = await openAsk();
+    await userEvent.click(ask.getByRole('button', { name: 'What does this contradict?' }));
+    await userEvent.click(await ask.findByRole('button', { name: 'Keep as a card' }));
+    await ask.findByText('Kept as a card, linked to “Devourers”.');
+    const kept = [...(await world()).cards.values()].find((c) => c.title.startsWith('Claude on'))!;
+    expect(kept.body).toContain('(picture: A heron)');
+    expect(carriesPicture(kept.body)).toBe(false);
   });
 
   it('over the input limit the request is not sent', async () => {

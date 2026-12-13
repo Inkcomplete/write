@@ -22,7 +22,6 @@ import { ASK_LIMITS } from '../assistant/defaults';
 import { estimateTokens } from '../assistant/estimateTokens';
 import { AssistantUnavailable } from '../assistant/types';
 import { READY_QUESTIONS, keptCard, sentSummary, type CardAskRequest } from '../assistant/worldAsk';
-import { carriesPicture } from '../project/pictures';
 import { useSettings } from '../settings/settings';
 import { useVault } from '../vault/vault';
 
@@ -32,7 +31,6 @@ const BLOCKED: Record<CardAskBlock, string> = {
   'book-off': 'The assistant is off for this book.',
 };
 const TOO_LONG = 'This card and the cards linked to it are too long to ask about in one go.';
-const KEEP_PICTURE = 'This answer names a picture, so it cannot be kept as a card.';
 /** The probe a card question shares: one for the whole world of the book. */
 const WORLD_PROBE = '\u0000world';
 
@@ -153,7 +151,6 @@ export default function WorldAsk({ projectId, cardId }: { projectId: string; car
     // Set before anything waits: a second press while the first is being written makes nothing.
     if (keeping.current === t) return;
     keeping.current = t;
-    if (carriesPicture(t.answer)) return setNotice(KEEP_PICTURE);
     const card = keptCard(t.question, t.request.sent.card, t.answer);
     const made = await keepAsCard(ui, useWorld.getState().world, cardId, card);
     if (!made && keeping.current === t) keeping.current = null; // nothing was made: it may be pressed again

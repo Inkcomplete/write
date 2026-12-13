@@ -91,9 +91,23 @@ export function sentSummary(sent: CardAskRequest['sent']): string {
 
 const TITLE_MAX = 200;
 
-/** The card Keep as a card makes: `Claude on “Devourers”: What does this contradict?` (at most 200 characters), the answer whole. */
+/**
+ * Claude's answer as a card's text: every word kept, and nothing in it able to pass for a picture
+ * (F22). A marker as pictureTextForClaude writes it, `[picture: A heron]` or `[picture]`, becomes
+ * `(picture: A heron)` or `(picture)`; a picture's Markdown `](images/…` and a bare path
+ * `images/<id>.jpg` are stored with a backslash, so they read as the same text and never as a link.
+ */
+function harmlessPictures(text: string): string {
+  return text
+    .replace(/\[(picture)(?::([^\]\n]*))?\]/gi, (_, word: string, said?: string) => `(${word}${said !== undefined ? `:${said}` : ''})`)
+    .replace(/\[(picture)(?=[:\]])/gi, '($1')
+    .replace(/\]\((images\/)/gi, ']\\($1')
+    .replace(/\b(images|trash)\/([a-z0-9]{12}\.(?:jpg|png))\b/gi, '$1\\/$2');
+}
+
+/** The card Keep as a card makes: `Claude on “Devourers”: What does this contradict?` (at most 200 characters), the answer whole, its picture markers made harmless. */
 export function keptCard(question: string, cardTitle: string, answer: string): { title: string; body: string } {
   const full = [...`Claude on “${oneLine(cardTitle) || T.untitledCard}”: ${oneLine(question)}`];
   const title = full.length <= TITLE_MAX ? full.join('') : `${full.slice(0, TITLE_MAX - 1).join('').trimEnd()}…`;
-  return { title, body: answer };
+  return { title, body: harmlessPictures(answer) };
 }
