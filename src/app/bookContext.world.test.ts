@@ -112,6 +112,12 @@ describe('a world still loading, or that could not be read', () => {
     expect(typeof ask === 'object' && ask?.sent.card).toBe('Devourers');
   });
 
+  it('the open book’s world is read for the rules even when its tab was never opened', async () => {
+    await allOn();
+    resetWorld();
+    expect((await loadWorldRules(pid))?.rules.map((r) => r.title)).toEqual(['Devourers']);
+  });
+
   it('a world that could not be read sends nothing, and says it was not read', async () => {
     await allOn();
     await saveSettings({ assistant: { worldAsk: 'on' } });

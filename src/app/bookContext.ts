@@ -9,7 +9,7 @@ import { buildWorldRules, type WorldRules } from '../assistant/worldRules';
 import { buildCardAsk, type CardAskRequest } from '../assistant/worldAsk';
 import { setWorldNotice } from '../assistant/assistantStore';
 import { getVault } from '../vault/vault';
-import { readyWorld } from './useWorld';
+import { readyWorld, useWorld } from './useWorld';
 import { pendingCardSaveFor } from './autosave';
 import { plural } from './format';
 import type { World } from '../world/model';
@@ -85,6 +85,12 @@ function ownScenes(projectId: string, manifest: Pick<Manifest, 'kind'>) {
   };
 }
 
+/** The open book's world, once read; read now when the book is open but its world tab never was. */
+async function openBookWorld(projectId: string): Promise<World | null> {
+  if (useWorld.getState().projectId !== projectId && useProject.getState().manifest?.id === projectId) void useWorld.getState().load(projectId);
+  return readyWorld(projectId);
+}
+
 /** The world with each card's unsaved title and text in place of what is stored. */
 function withUnsaved(projectId: string, world: World): World {
   const cards = new Map(world.cards);
@@ -105,7 +111,7 @@ export async function loadWorldRules(projectId: string): Promise<WorldRules | nu
   if ((await getVault()).state === 'none') return null;
   const settings = getSettings();
   if (settings.perBook[projectId]?.assistantOff || settings.assistant.worldRules !== 'on') return null;
-  const world = await readyWorld(projectId);
+  const world = await openBookWorld(projectId);
   if (!world) return null;
   return buildWorldRules(withUnsaved(projectId, world));
 }
@@ -124,7 +130,7 @@ export async function loadCardAsk(projectId: string, cardId: string, question: s
   const settings = getSettings();
   if (settings.assistant.worldAsk !== 'on') return 'switch-off';
   if (settings.perBook[projectId]?.assistantOff) return 'book-off';
-  const world = await readyWorld(projectId);
+  const world = await openBookWorld(projectId);
   if (!world) return null;
   return buildCardAsk(withUnsaved(projectId, world), cardId, question);
 }
