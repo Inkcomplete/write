@@ -60,12 +60,13 @@ describe('routeBetween: elbows otherwise', () => {
   });
 
   it('two short cards nearly level: a Z between the facing sides, its middle half-way across the gap', () => {
-    const r = routeBetween(at(0, 0, 260, 60), at(400, 50, 260, 60), 0)!;
+    // Overlapping by 8, and an L 15 units of movement away: a Z that lasts.
+    const r = routeBetween(at(0, 0, 260, 42), at(400, 34, 260, 42), 0)!;
     expect(r).toMatchObject({ kind: 'Z', radius: 10 });
-    expect(pts(r)).toEqual([[260, 30], [330, 30], [330, 80], [400, 80]]);
+    expect(pts(r)).toEqual([[260, 21], [330, 21], [330, 55], [400, 55]]);
     // And one above the other, nearly in line: the middle half-way down the gap.
-    const v = routeBetween(at(0, 0, 60, 60), at(50, 300, 60, 60), 0)!;
-    expect(pts(v)).toEqual([[30, 60], [30, 180], [80, 180], [80, 300]]);
+    const v = routeBetween(at(0, 0, 42, 42), at(34, 300, 42, 42), 0)!;
+    expect(pts(v)).toEqual([[21, 42], [21, 171], [55, 171], [55, 300]]);
   });
 
   it('too close for an elbow and not facing: today’s line between the edges along the centres', () => {
@@ -100,8 +101,13 @@ describe('routeBetween: always the same, changing only at its thresholds', () =>
     const more = routeBetween(at(0, 0, 260, 60), at(400, 59, 260, 60), 0)!;
     expect(ok.kind).toBe('L');
     expect(more.kind).toBe('L');
-    expect(routeBetween(at(0, 0, 260, 60), at(400, 57, 260, 60), 0)!.kind).toBe('Z');
-    expect(routeBetween(at(0, 0, 260, 60), at(400, 56, 260, 60), 0)!.kind).toBe('Z');
+    // Within 8 units of the L, straight (the straight band widened so no Z lasts under 8 units).
+    expect(routeBetween(at(0, 0, 260, 60), at(400, 57, 260, 60), 0)!.kind).toBe('straight');
+    expect(routeBetween(at(0, 0, 260, 60), at(400, 50, 260, 60), 0)!.kind).toBe('straight');
+    // Two 42-tall cards: straight to an overlap of 16 (26), then a Z, lasting to 48 (too little overlap
+    // for straight there), then the L from 49.
+    const t = (y: number) => routeBetween(at(0, 0, 260, 42), at(400, y, 260, 42), 0)!.kind;
+    expect([t(26), t(27), t(48), t(49)]).toEqual(['straight', 'Z', 'Z', 'L']);
   });
 });
 
@@ -202,14 +208,11 @@ describe('the label', () => {
     // An L of 270 then 40: on the first.
     const l = routeBetween(a, at(400, 90), 0)!;
     expect(labelPoint(l)).toEqual({ point: { x: 395, y: 50 }, horizontal: true });
-    // A Z whose middle is 67: on the middle, though the others are 70.
-    const z = routeBetween(at(0, 0, 260, 84), at(400, 69, 260, 80), 0)!;
-    expect(pts(z)).toEqual([[260, 42], [330, 42], [330, 109], [400, 109]]);
-    expect(labelPoint(z)).toEqual({ point: { x: 330, y: 75.5 }, horizontal: false });
-    // A Z whose middle is 50: a label there would cover its corners, so on the longest, the first of equals.
-    const short = routeBetween(at(0, 0, 260, 60), at(400, 50, 260, 60), 0)!;
+    // A Z whose middle is 34: a label there would cover its corners, so on the longest, the first of equals.
+    // (Since the second review a lone Z's middle is always under 64: a Z only lasts between short cards.)
+    const short = routeBetween(at(0, 0, 260, 42), at(400, 34, 260, 42), 0)!;
     expect(short.kind).toBe('Z');
-    expect(labelPoint(short)).toEqual({ point: { x: 295, y: 30 }, horizontal: true });
+    expect(labelPoint(short)).toEqual({ point: { x: 295, y: 21 }, horizontal: true });
   });
 
   it('of a pair, on the same segment of each, whatever the shift does to their lengths', () => {
@@ -472,8 +475,8 @@ describe('review: no blinking while a card is dragged', () => {
     expect(routeBetween(a, at(400, -78 + 1), 0)!.kind).toBe('straight');
     // Moving down past the facing sides: straight, then an L, never a Z between.
     for (let y = 60; y <= 140; y += 0.5) expect(routeBetween(a, at(400, y), 0)!.kind).not.toBe('Z');
-    // Overlapping by 15 where no L fits: a Z.
-    expect(routeBetween(at(0, 0, 260, 84), at(400, 69, 260, 80), 0)!.kind).toBe('Z');
+    // Overlapping by 8 with the L 15 units away: a Z.
+    expect(routeBetween(at(0, 0, 260, 42), at(400, 34, 260, 42), 0)!.kind).toBe('Z');
   });
 });
 
@@ -526,5 +529,101 @@ describe('review: label chips', () => {
     const fixed = { x: 280, y: -12, w: 40, h: 24 };
     const p = placeLabels([{ key: 'k', route, w: 50, h: 24, side: 'on' }], [fixed]).get('k')!;
     expect(p.x + 25 <= fixed.x || p.x - 25 >= fixed.x + fixed.w).toBe(true);
+  });
+});
+
+describe('second review: a pair is placed as one', () => {
+  /** Both lines of a pair: the same kind, each segment parallel to its partner's and at least `min` from it. */
+  const apartPair = (x: Route, y: Route, min: number) => {
+    const p = x.points;
+    const q = [...y.points].reverse();
+    if (x.kind !== y.kind || p.length !== q.length) return false;
+    for (let i = 1; i < p.length; i++) {
+      const across = p[i]!.y === p[i - 1]!.y;
+      if (across !== (q[i]!.y === q[i - 1]!.y)) return false;
+      const d = across ? Math.abs(p[i]!.y - q[i]!.y) : Math.abs(p[i]!.x - q[i]!.x);
+      if (d < min - 1e-9) return false;
+    }
+    return true;
+  };
+
+  it('the reviewer’s board: the pair is not drawn on top of itself, but 16 apart', () => {
+    const cards = { f: at(0, 0, 260, 100), s: at(304, 59, 260, 100), p0: at(900, 346, 180, 42), p1: at(910, -12, 180, 42), q0: at(-900, -49, 180, 42), q1: at(-910, 182, 180, 42) };
+    const r = routed(cards, [['f', 's'], ['s', 'f'], ['f', 'p0'], ['f', 'p1'], ['q0', 's'], ['q1', 's']]);
+    expect(r.get('f>s')!.kind).toBe('straight');
+    expect(apartPair(r.get('f>s')!, r.get('s>f')!, 16)).toBe(true);
+  });
+
+  it('a lone pair on 42-tall cards overlapping by 16 stays inside the overlap, both lines 4 or more from its ends', () => {
+    const r = routed({ f: at(0, 0, 260, 42), s: at(400, 26, 260, 42) }, [['f', 's'], ['s', 'f']]);
+    const ys = [r.get('f>s')!.points[0]!.y, r.get('s>f')!.points[0]!.y].sort((a, b) => a - b);
+    expect(ys[0]).toBeGreaterThanOrEqual(26 + 4);
+    expect(ys[1]).toBeLessThanOrEqual(42 - 4);
+    expect(ys[1]! - ys[0]!).toBeGreaterThanOrEqual(6);
+  });
+
+  it('on crowded sides, a pair’s two lines are parallel and 6 or more apart, 16 where the overlap is 24 or more', () => {
+    const pYs = [346, -12, 150, -200];
+    const qYs = [-49, 182, -260, 420];
+    const bad: string[] = [];
+    for (const hf of [42, 76, 100])
+      for (const hs of [42, 76, 100])
+        for (let nP = 0; nP <= 4; nP++)
+          for (let nQ = 0; nQ <= 4; nQ++)
+            for (let y = -hs - 40; y <= hf + 40; y += 3) {
+              const cards: Record<string, Rect> = { f: at(0, 0, 260, hf), s: at(304, y, 260, hs) };
+              const links: [string, string][] = [['f', 's'], ['s', 'f']];
+              pYs.slice(0, nP).forEach((py, k) => {
+                cards[`p${k}`] = at(900 + 10 * k, py, 180, 42);
+                links.push(['f', `p${k}`]);
+              });
+              qYs.slice(0, nQ).forEach((qy, k) => {
+                cards[`q${k}`] = at(-900 - 10 * k, qy, 180, 42);
+                links.push([`q${k}`, 's']);
+              });
+              const r = routed(cards, links);
+              const a = r.get('f>s');
+              const b = r.get('s>f');
+              if (!a || !b || a.kind === 'diagonal') continue;
+              const overlap = Math.min(hf, y + hs) - Math.max(0, y);
+              const min = a.kind === 'straight' && overlap >= 24 ? 16 : 6;
+              if (!apartPair(a, b, min)) bad.push(`${hf}/${hs} p${nP} q${nQ} y=${y}: ${JSON.stringify(pts(a))} ${JSON.stringify(pts(b))}`);
+            }
+    expect([bad.length, ...bad.slice(0, 5)]).toEqual([0]);
+  });
+});
+
+describe('second review: no shape or slot lasts under 8 units, whatever the heights', () => {
+  /** The interior runs (not cut by the sweep's ends) of equal values shorter than `min` steps: their start indices. */
+  const shortRuns = <T,>(v: readonly T[], min = 8) => {
+    const out: number[] = [];
+    let start = 0;
+    for (let i = 1; i <= v.length; i++) {
+      if (i < v.length && JSON.stringify(v[i]) === JSON.stringify(v[start])) continue;
+      if (start > 0 && i < v.length && i - start < min) out.push(start);
+      start = i;
+    }
+    return out;
+  };
+
+  it('a 42-tall card and an 80-tall one swept past each other, a unit at a time', () => {
+    const kinds: string[] = [];
+    for (let y = -200; y <= 200; y++) kinds.push(routeBetween(at(0, 0, 180, 42), at(237, y, 180, 80), 0)!.kind);
+    expect(shortRuns(kinds)).toEqual([]);
+  });
+
+  it('g→s swept beside g→d: no short shape, and g→d’s point on g moves at most once in 8 units', () => {
+    const kinds: string[] = [];
+    const starts: number[] = [];
+    for (let y = -200; y <= 300; y++) {
+      const r = routed({ g: at(0, 0, 260, 42), s: at(450, y, 260, 76), d: at(450, 400, 260, 76) }, [['g', 's'], ['g', 'd']]);
+      kinds.push(r.get('g>s')!.kind);
+      const p = r.get('g>d')!.points[0]!;
+      starts.push(p.x * 10000 + p.y);
+    }
+    expect(shortRuns(kinds)).toEqual([]);
+    const changes = starts.flatMap((s, i) => (i > 0 && s !== starts[i - 1] ? [i] : []));
+    const crowded = changes.filter((c, k) => k > 0 && c - changes[k - 1]! < 8);
+    expect(crowded).toEqual([]);
   });
 });

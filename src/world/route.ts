@@ -82,6 +82,31 @@ function plan(a: Rect, b: Rect, offset: number): Plan | null {
   return { ...p, forward: !p.forward, f: p.s, s: p.f, down: true, base: [...p.base].reverse(), label: p.base.length - 2 - p.label, fSide: p.sSide, sSide: p.fSide };
 }
 
+/** No shape lasts for fewer than this many units of a card's movement. */
+const BRIEF = 8;
+
+/** Whether an L fits between the two cards (each of its legs LEG or longer). */
+function fitsL(a: Rect, b: Rect): boolean {
+  const dx = b.x + b.w / 2 - (a.x + a.w / 2);
+  const dy = b.y + b.h / 2 - (a.y + a.h / 2);
+  const forward = dx > 0 || (dx === 0 && dy >= 0);
+  const f = forward ? a : b;
+  const s = forward ? b : a;
+  const fc = { x: f.x + f.w / 2, y: f.y + f.h / 2 };
+  const sc = { x: s.x + s.w / 2, y: s.y + s.h / 2 };
+  const down = sc.y >= fc.y;
+  const fSide = down ? f.y + f.h : f.y;
+  const sSide = down ? s.y : s.y + s.h;
+  const beyond = (p: number, q: number) => (down ? q - p : p - q) >= LEG;
+  return (sc.x - (f.x + f.w) >= LEG && beyond(fc.y, sSide)) || (s.x - fc.x >= LEG && beyond(fSide, sc.y));
+}
+
+/** How far `s` must move along `ax` (either way) before an L fits, up to 3 * BRIEF; Infinity beyond. */
+function nearestL(f: Rect, s: Rect, ax: 'x' | 'y'): number {
+  for (let t = 1; t <= 3 * BRIEF; t++) for (const d of [t, -t]) if (fitsL(f, { ...s, [ax]: s[ax] + d })) return t;
+  return Infinity;
+}
+
 /** The shape, worked out from the left-hand card (or the upper). */
 function choose(a: Rect, b: Rect, offset: number): Plan | null {
   const dx = b.x + b.w / 2 - (a.x + a.w / 2);
@@ -146,9 +171,22 @@ function choose(a: Rect, b: Rect, offset: number): Plan | null {
     candidates.push({ shape: 'ZD', kind: 'Z', points: [{ x: fc.x, y: fSide }, { x: fc.x, y: m }, { x: sc.x, y: m }, { x: sc.x, y: sSide }], fSide: vf, sSide: vs });
   }
   // Where no L fits, nearly facing cards are joined straight: a Z there would last only a few units of a drag.
+  // So also where an L would fit within BRIEF more units of movement, or where the whole stretch between
+  // straight and an L leaves a Z less than BRIEF units of its own.
   if (!candidates.some((c) => c.kind === 'L')) {
+    // Any overlap will do: routeLines places a pair's two lines together, SLOT_MIN apart at the least, about
+    // the overlap's middle (on a sliver, a line can end up to 2 past a card's corner; a Z there would flicker).
+    const room = 2;
     if (hGap > 0 && across >= STRAIGHT_NEAR) return horizontal();
     if (vGap > 0 && along >= STRAIGHT_NEAR) return vertical();
+    if (hGap > 0 && across >= room) {
+      const toL = nearestL(f, s, 'y');
+      if (toL <= BRIEF || toL + STRAIGHT_NEAR - across < 2 * BRIEF) return horizontal();
+    }
+    if (vGap > 0 && along >= room) {
+      const toL = nearestL(f, s, 'x');
+      if (toL <= BRIEF || toL + STRAIGHT_NEAR - along < 2 * BRIEF) return vertical();
+    }
   }
   let best: (typeof candidates)[number] | null = null;
   for (const c of candidates) {
@@ -255,8 +293,10 @@ export function routeLines(lines: readonly LineIn[]): Map<string, Route> {
       else ends[e.i]!.sGroup = g.ends;
     });
   }
-  const built = plans.map((p, i) => (p && p.shape !== 'diagonal' ? build(p, ends[i]!.f!, ends[i]!.s!, ends[i]!.fGroup!, ends[i]!.sGroup!) : null));
+  const fixed = placePairs(lines, plans, ends);
+  const built = plans.map((p, i) => (p && p.shape !== 'diagonal' ? build(p, ends[i]!.f!, ends[i]!.s!, ends[i]!.fGroup!, ends[i]!.sGroup!, fixed.get(i)) : null));
   for (const g of groups.values()) apart(g.ends, plans, built);
+  keepPairsApart(lines, plans, built);
   const out = new Map<string, Route>();
   plans.forEach((p, i) => {
     if (!p) return;
@@ -305,8 +345,121 @@ function apart(group: End[], plans: (Plan | null)[], built: ({ pts: Point[] } | 
   }
 }
 
-/** The plan's route through its slotted ends. */
-function build(p: Plan, F: End, S: End, fGroup: End[], sGroup: End[]): { pts: Point[]; kind: Route['kind']; label: number } {
+/**
+ * The two straight lines of a pair are placed as one: a shared centre, chosen against the other lines'
+ * points on both sides, and SLOT either side of it (closer, evenly, only where the overlap is short, never
+ * under SLOT_MIN), both SLOT_EDGE inside the overlap. Chosen from the slots alone, then written back as the
+ * pair's points, so the other straight lines keep clear of where the pair really is. Line index → coordinate.
+ */
+function placePairs(lines: readonly LineIn[], plans: (Plan | null)[], ends: { f?: End; s?: End; fGroup?: End[]; sGroup?: End[] }[]): Map<number, number> {
+  const pairs = new Map<string, number[]>();
+  plans.forEach((p, i) => {
+    if (!p || p.kind !== 'straight' || p.shape === 'diagonal' || !p.o) return;
+    const l = lines[i]!;
+    const k = l.from < l.to ? `${l.from}\u0000${l.to}` : `${l.to}\u0000${l.from}`;
+    pairs.set(k, [...(pairs.get(k) ?? []), i]);
+  });
+  const out = new Map<number, number>();
+  const moves: [End, number][] = [];
+  for (const ij of pairs.values()) {
+    if (ij.length !== 2) continue;
+    const [i, j] = ij as [number, number];
+    const P = plans[i]!;
+    const Q = plans[j]!;
+    if (P.shape !== Q.shape) continue;
+    const ax = P.shape === 'H' ? 'y' : 'x';
+    const { lo, hi } = P;
+    const g = Math.max(SLOT_MIN, Math.min(SLOT, hi - lo - 2 * SLOT_EDGE));
+    let cmin = lo + SLOT_EDGE + g / 2;
+    let cmax = hi - SLOT_EDGE - g / 2;
+    if (cmin > cmax) cmin = cmax = (lo + hi) / 2;
+    const [ei, ej] = [ends[i]!, ends[j]!];
+    const mine = new Set([ei.f, ei.s, ej.f, ej.s]);
+    const others = [...ei.fGroup!, ...ei.sGroup!].filter((o) => !mine.has(o));
+    const free = (c: number) => [c - g / 2, c + g / 2].every((v) => others.every((o) => Math.abs(o.pos - v) >= SLOT_MIN));
+    const busierF = ei.fGroup!.length >= ei.sGroup!.length;
+    const pref = clamp(busierF ? (ei.f!.pos + ej.f!.pos) / 2 : (ei.s!.pos + ej.s!.pos) / 2, cmin, cmax);
+    let c: number | undefined;
+    for (let d = 0; c === undefined && d <= cmax - cmin; d++) c = [pref - d, pref + d].find((t) => t >= cmin && t <= cmax && free(t));
+    c ??= pref;
+    // Each keeps the side its ±SLOT/2 gave it.
+    const iLow = shift(P.base, P.o)[0]![ax] <= shift(Q.base, Q.o)[0]![ax];
+    const ci = iLow ? c - g / 2 : c + g / 2;
+    const cj = iLow ? c + g / 2 : c - g / 2;
+    out.set(i, ci).set(j, cj);
+    moves.push([ei.f!, ci], [ei.s!, ci], [ej.f!, cj], [ej.s!, cj]);
+  }
+  for (const [e, v] of moves) e.pos = v;
+  return out;
+}
+
+/**
+ * A pair's two bent lines, each slotted and clamped on its own, can come closer than SLOT_MIN on a
+ * crowded short side, or be clamped onto one coordinate. Each of their legs is put back in the order
+ * the pair's shift gives, SLOT_MIN apart at least, centred where the two were, inside the leg's bounds
+ * where those leave room.
+ */
+function keepPairsApart(lines: readonly LineIn[], plans: (Plan | null)[], built: ({ pts: Point[]; kind: Route['kind'] } | null)[]) {
+  const seen = new Map<string, number>();
+  plans.forEach((P, i) => {
+    const b = built[i];
+    if (!P || !b || !P.o || b.kind === 'straight' || b.kind === 'diagonal') return;
+    const l = lines[i]!;
+    const k = l.from < l.to ? `${l.from}\u0000${l.to}` : `${l.to}\u0000${l.from}`;
+    const j = seen.get(k);
+    if (j === undefined) return void seen.set(k, i);
+    const Q = plans[j]!;
+    const c = built[j]!;
+    if (Q.shape !== P.shape || c.kind !== b.kind || c.pts.length !== b.pts.length) return;
+    const { f, s, down } = P;
+    const fR = f.x + f.w;
+    const fB = f.y + f.h;
+    const sB = s.y + s.h;
+    const E = SLOT_EDGE;
+    // Each leg's coordinate: which points carry it, on which axis, and its bounds.
+    type Leg = { ax: 'x' | 'y'; at: number[]; lo: number; hi: number };
+    const legs: Leg[] =
+      P.shape === 'LA'
+        ? [
+            { ax: 'y', at: [0, 1], lo: down ? f.y + E : Math.max(f.y + E, sB + CLEAR), hi: down ? Math.min(fB - E, s.y - CLEAR) : fB - E },
+            { ax: 'x', at: [1, 2], lo: Math.max(s.x + E, fR + CLEAR), hi: s.x + s.w - E },
+          ]
+        : P.shape === 'LU'
+          ? [
+              { ax: 'x', at: [0, 1], lo: f.x + E, hi: Math.min(fR - E, s.x - CLEAR) },
+              { ax: 'y', at: [1, 2], lo: down ? Math.max(s.y + E, fB + CLEAR) : s.y + E, hi: down ? sB - E : Math.min(sB - E, f.y - CLEAR) },
+            ]
+          : P.shape === 'ZA'
+            ? [
+                { ax: 'y', at: [0, 1], lo: f.y + E, hi: fB - E },
+                { ax: 'x', at: [1, 2], lo: fR + CLEAR, hi: s.x - CLEAR },
+                { ax: 'y', at: [2, 3], lo: s.y + E, hi: sB - E },
+              ]
+            : [
+                { ax: 'x', at: [0, 1], lo: f.x + E, hi: fR - E },
+                { ax: 'y', at: [1, 2], lo: down ? fB + CLEAR : sB + CLEAR, hi: down ? s.y - CLEAR : f.y - CLEAR },
+                { ax: 'x', at: [2, 3], lo: s.x + E, hi: s.x + s.w - E },
+              ];
+    const want = { p: shift(P.base, P.o), q: shift(Q.base, Q.o) };
+    for (const leg of legs) {
+      const n = leg.at[0]!;
+      const vi = b.pts[n]![leg.ax];
+      const vj = c.pts[n]![leg.ax];
+      const iLow = want.p[n]![leg.ax] <= want.q[n]![leg.ax];
+      if ((iLow ? vj - vi : vi - vj) >= SLOT_MIN) continue;
+      const half = SLOT_MIN / 2;
+      const mid = leg.hi - leg.lo >= SLOT_MIN ? clamp((vi + vj) / 2, leg.lo + half, leg.hi - half) : (leg.lo + leg.hi) / 2;
+      const [ni, nj] = iLow ? [mid - half, mid + half] : [mid + half, mid - half];
+      for (const m of leg.at) {
+        b.pts[m] = { ...b.pts[m]!, [leg.ax]: ni };
+        c.pts[m] = { ...c.pts[m]!, [leg.ax]: nj };
+      }
+    }
+  });
+}
+
+/** The plan's route through its slotted ends (a pair's straight line at its `fixed` coordinate). */
+function build(p: Plan, F: End, S: End, fGroup: End[], sGroup: End[], fixed?: number): { pts: Point[]; kind: Route['kind']; label: number } {
   const { f, s, down } = p;
   const fR = f.x + f.w;
   const fB = f.y + f.h;
@@ -324,6 +477,10 @@ function build(p: Plan, F: End, S: End, fGroup: End[], sGroup: End[]): { pts: Po
     case 'V': {
       const horizontal = p.shape === 'H';
       const ends = (c: number): Point[] => (horizontal ? [{ x: fR, y: c }, { x: s.x, y: c }] : [{ x: c, y: p.base[0]!.y }, { x: c, y: p.base[1]!.y }]);
+      if (fixed !== undefined) {
+        pts = ends(fixed);
+        break;
+      }
       if (fGroup.length === 1 && sGroup.length === 1) {
         pts = p.base;
         break;
