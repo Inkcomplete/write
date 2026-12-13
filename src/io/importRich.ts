@@ -36,7 +36,8 @@ function linesApart(md: string): string {
   for (const raw of md.replace(/^﻿/, '').replace(/\r\n?/g, '\n').split('\n')) {
     const line = raw.trim();
     const fenced = FENCE.exec(line);
-    const mark = fenced?.[1];
+    // Backticks with another backtick after them on the line (```inline``` code) open no fence.
+    const mark: string | undefined = fence === null && fenced?.[1]?.[0] === '`' && fenced[2]!.includes('`') ? undefined : fenced?.[1];
     const closing = fence !== null && mark !== undefined && mark[0] === fence[0] && mark.length >= fence.length && fenced![2]!.trim() === '';
     if (closing || (fence === null && mark !== undefined)) {
       out.push('');

@@ -209,3 +209,19 @@ describe('docxToRichBlocks', () => {
     await expect(docxToRichBlocks(zipSync({ 'a.txt': strToU8('x') }).buffer as ArrayBuffer)).rejects.toThrow('This file is not a valid .docx document.');
   });
 });
+
+describe('a line of backticks that is not a fence', () => {
+  it('three backticks with another backtick later on the line open no fence: the headings after it stay headings', () => {
+    const blocks = markdownToRichBlocks('# Magic\n\n```inline``` codeword\n\n## Devourers\n\nThey eat salt.\n\n## Salt\n');
+    expect(blocks.filter((b) => b.kind === 'h')).toEqual([
+      { kind: 'h', level: 1, text: 'Magic' },
+      { kind: 'h', level: 2, text: 'Devourers' },
+      { kind: 'h', level: 2, text: 'Salt' },
+    ]);
+  });
+
+  it('a real fence still opens and closes', () => {
+    const blocks = markdownToRichBlocks('# Magic\n\n```js\n# not a heading\n```\n\n## Devourers\n');
+    expect(blocks.filter((b) => b.kind === 'h').map((b) => (b.kind === 'h' ? b.text : ''))).toEqual(['Magic', 'Devourers']);
+  });
+});
