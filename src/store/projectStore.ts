@@ -418,6 +418,8 @@ export interface TrashRestore {
    */
   boardId?: string;
   boardTitle?: string;
+  /** A card's, with `other-board` or `new-board`: its own board is in the trash (not gone for good). */
+  ownBoardInTrash?: boolean;
 }
 
 /** What undoes a merge of boards: the cards' places before it and the area it made (empty when it made none). */
@@ -2810,9 +2812,10 @@ export class ProjectStore {
       } else {
         const f = await this.fallbackBoard(projectId, state.world);
         await this.updatePlacing(projectId, id, (q) => ({ ...q, board: setReg(q.board, f.boardId), place: setReg(q.place, f.spot), bin: setReg(q.bin, 'no') }));
-        to = f;
+        to = { boardId: f.boardId, boardTitle: f.boardTitle, where: f.where };
       }
-      return { kind: 'card', id, restoredTo: cardTextPath(id), title: card.title, folderId: null, folderTitle: null, asNew: false, ...to };
+      const inTrash = to.where !== 'board' && state.world.trashedBoards.some((b) => b.id === p.board.v && b.bin === 'trash');
+      return { kind: 'card', id, restoredTo: cardTextPath(id), title: card.title, folderId: null, folderTitle: null, asNew: false, ...to, ...(inTrash ? { ownBoardInTrash: true } : {}) };
     });
   }
 

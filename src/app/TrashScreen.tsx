@@ -76,8 +76,9 @@ function restoredSaid(item: { kind: TrashKind }, r: TrashRestore, cards?: number
   // Rule the World: a board comes back with its cards; a card to its board, or the first board, or a new one.
   if (r.kind === 'board') return cards ? `Restored the board “${name}” with its ${plural(cards, 'card')}.` : `Restored the board “${name}”.`;
   if (r.where === 'board') return `Restored “${name}” to the board “${r.boardTitle ?? ''}”.`;
-  if (r.where === 'other-board') return `Restored “${name}” to the board “${r.boardTitle ?? ''}”. Its own board is gone.`;
-  if (r.where === 'new-board') return `Restored “${name}” to a new board, “${r.boardTitle ?? ''}”. Its own board is gone.`;
+  const own = r.ownBoardInTrash ? 'Its own board is in the trash.' : 'Its own board is gone.';
+  if (r.where === 'other-board') return `Restored “${name}” to the board “${r.boardTitle ?? ''}”. ${own}`;
+  if (r.where === 'new-board') return `Restored “${name}” to a new board, “${r.boardTitle ?? ''}”. ${own}`;
   return `Restored “${name}” to ${placeOf(r)}.`;
 }
 

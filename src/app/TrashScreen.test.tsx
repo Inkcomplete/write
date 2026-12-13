@@ -369,6 +369,27 @@ describe('cards and boards of Rule the World in the trash', () => {
     expect(page().getByRole('link', { name: 'Open it' })).toHaveAttribute('href', `#/p/${pid}/world?board=${multiverse}&card=${card}`);
   });
 
+  it('a card whose board is in the trash (not gone) says its own board is in the trash', async () => {
+    const magic = await store.createBoard(pid, 'Magic');
+    await store.createBoard(pid, 'Multiverse');
+    const card = await store.createCard(pid, { boardId: magic, title: 'Devourers', x: 80, y: 80 });
+    await store.trashCards(pid, [card]);
+    await store.trashBoard(pid, magic);
+    await openTrash();
+    await userEvent.click(await page().findByRole('button', { name: 'Restore Devourers' }));
+    expect(await page().findByText(/^Restored “Devourers” to the board “Multiverse”\. Its own board is in the trash\.$/)).toBeVisible();
+  });
+
+  it('a card whose board is in the trash, with no other board, says a new board and that its own is in the trash', async () => {
+    const magic = await store.createBoard(pid, 'Magic');
+    const card = await store.createCard(pid, { boardId: magic, title: 'Devourers', x: 80, y: 80 });
+    await store.trashCards(pid, [card]);
+    await store.trashBoard(pid, magic);
+    await openTrash();
+    await userEvent.click(await page().findByRole('button', { name: 'Restore Devourers' }));
+    expect(await page().findByText(/^Restored “Devourers” to a new board, “Restored cards”\. Its own board is in the trash\.$/)).toBeVisible();
+  });
+
   it('a card with no board to go to makes Restored cards, and says so', async () => {
     const magic = await store.createBoard(pid, 'Magic');
     const card = await store.createCard(pid, { boardId: magic, title: 'Devourers', x: 80, y: 80 });
