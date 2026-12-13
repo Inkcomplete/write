@@ -39,7 +39,7 @@
    boards lines up with the toolbar. The open board has the active tab's accent and a thicker edge
    (and aria-current: never colour alone). Only the picture is held for a touch drag: the name
    strip scrolls the column. */
-.world-import-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.world-board-tools > .world-import-button { margin-left: auto; }
 .world-minis-show { min-height: 38px; }
 .world-frame { min-width: 0; }
 .world-frame.with-column { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -63,9 +63,8 @@
 .world-mini-card { fill: var(--border-strong); stroke: var(--muted); stroke-width: 1; }
 .world-mini-card.settled { fill: var(--accent-soft); stroke: var(--accent-strong); }
 .world-mini-card.question { fill: var(--warn-bg); stroke: var(--warn-fg); }
-.world-mini-name { display: block; min-width: 0; min-height: 30px; padding: 0 30px 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 30px; font-size: var(--text-sm); touch-action: pan-y; }
+.world-mini-name { display: block; min-width: 0; min-height: 38px; padding: 0 40px 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 38px; font-size: var(--text-sm); touch-action: pan-y; }
 .world-mini-item > .world-menu-root { position: absolute; right: 4px; bottom: 4px; }
-.world-mini-item > .world-menu-root .row-actions { min-width: 30px; min-height: 30px; }
 .world-mini-item .world-menu { left: auto; right: 0; min-width: 0; width: 100%; max-width: 156px; }
 .world-mini-item > .world-menu-root:has(.world-menu) { position: absolute; left: 0; right: 4px; justify-content: flex-end; }
 /* Near the foot of the column, the menu opens upwards (WorldMiniatures decides). */

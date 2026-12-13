@@ -378,13 +378,7 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
               </button>
             </div>
           </div>
-        ) : column ? (
-          <div className="world-import-row">
-            <button type="button" className="world-import-button" onClick={() => setImporting(true)}>
-              Import a document…
-            </button>
-          </div>
-        ) : (
+        ) : column ? null : (
           <WorldBoards
             world={world}
             openBoardId={openId}
@@ -427,6 +421,13 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
                     onArrived={() => setGoTo(null)}
                     openCardId={panel?.cardId ?? null}
                     onHeights={keepHeights}
+                    toolsEnd={
+                      column ? (
+                        <button type="button" className="world-import-button" onClick={() => setImporting(true)}>
+                          Import a document…
+                        </button>
+                      ) : null
+                    }
                   />
                 ) : (
                   <WorldOutline world={world} leftOut={leftOut} openBoardId={openId} openCardId={panel?.cardId ?? null} onOpenCard={(id, fresh) => showCard(id, fresh)} />

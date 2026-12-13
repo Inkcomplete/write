@@ -11,7 +11,7 @@ import type { CardState, CardWidth, Rect } from './types';
 export const MINI_ASPECT = 16 / 10;
 /** A card the board has not measured counts as this tall, by its width. */
 export const MINI_HEIGHT: Readonly<Record<CardWidth, number>> = { s: 100, m: 120, l: 140 };
-/** One of a pair of opposite lines runs this far to one side, as on the board (WorldLines). */
+/** One of a pair of opposite lines runs this far to one side, as on the board. A copy of PAIR in src/app/WorldLines.tsx (half of SLOT in src/world/route.ts): to be one constant once those files settle. */
 const PAIR = 8;
 
 export interface MiniCard {

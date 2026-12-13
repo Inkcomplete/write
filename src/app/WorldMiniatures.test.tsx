@@ -3,13 +3,15 @@
 // board marked, a press opening a board, each board's ⋯ menu with Move up and Move down (written,
 // said, undone, focus kept), a failed write, and Add a board at the bottom.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { freshStore, openApp } from './testing';
 import { flushPendingSave } from './autosave';
 import { worldHref } from './router';
 import { readWorldView, rememberWorldView } from './worldViewMemory';
 import { buildWorld } from '../world/model';
+import { useWorld } from './useWorld';
+import { boardAnnouncements, useBoardActions } from './WorldBoards';
 import type { ProjectStore } from '../store/projectStore';
 
 vi.mock('../sync/syncScheduler', async (importOriginal) => ({ ...(await importOriginal<typeof import('../sync/syncScheduler')>()), requestSync: vi.fn() }));
@@ -73,6 +75,8 @@ describe('the column of boards', () => {
     // Import a document… stays above the board; Add a board is the column's last control.
     expect(within(nav).queryByRole('button', { name: 'Import a document…' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Import a document…' })).toBeVisible();
+    // In the board's toolbar row, after the board's own tools.
+    expect(screen.getByRole('button', { name: 'Import a document…' }).closest('.world-board-tools')).not.toBeNull();
     const buttons = within(nav).getAllByRole('button');
     expect(buttons[buttons.length - 1]).toHaveTextContent('Add a board');
     expect(buttons[0]).toHaveTextContent('Hide boards');
@@ -145,13 +149,13 @@ describe('the column of boards', () => {
   it('Move down writes only that board’s order, says so, keeps focus on its ⋯ button, and Undo puts it back', async () => {
     windowOf(1280);
     const nav = await openWorld();
-    const spy = vi.spyOn(store, 'changeBoard');
+    const spy = vi.spyOn(store, 'changeBoardOrders');
     await userEvent.click(await within(nav).findByRole('button', { name: 'Menu for the board “Magic”' }));
     await userEvent.click(within(nav).getByRole('button', { name: 'Move down' }));
     expect(await screen.findByText('Moved the board “Magic” to place 2 of 3.')).toBeVisible();
     await waitFor(async () => expect(await names()).toEqual(['Places', 'Magic', 'People']));
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(spy).toHaveBeenCalledWith(pid, ids.Magic, { order: 2.5 });
+    expect(spy).toHaveBeenCalledWith(pid, [{ boardId: ids.Magic, order: 2.5, was: 1 }], { allOrNothing: true });
     await waitFor(() => expect(within(nav).getByRole('button', { name: 'Menu for the board “Magic”' })).toHaveFocus());
     await waitFor(() => expect(within(within(nav).getByRole('list')).getAllByRole('listitem')[1]).toHaveTextContent('Magic'));
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
@@ -164,7 +168,7 @@ describe('the column of boards', () => {
     windowOf(1280);
     const nav = await openWorld();
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const spy = vi.spyOn(store, 'changeBoard').mockRejectedValueOnce(new Error('disk full'));
+    const spy = vi.spyOn(store, 'changeBoardOrders').mockRejectedValueOnce(new Error('disk full'));
     await userEvent.click(await within(nav).findByRole('button', { name: 'Menu for the board “People”' }));
     await userEvent.click(within(nav).getByRole('button', { name: 'Move up' }));
     expect(await screen.findByText('The board “People” could not be moved.')).toBeVisible();
@@ -173,6 +177,31 @@ describe('the column of boards', () => {
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
     spy.mockRestore();
     quiet.mockRestore();
+  });
+
+  it('Undo and redo never write over a newer order from another device, and say so', async () => {
+    windowOf(1280);
+    const nav = await openWorld();
+    await userEvent.click(await within(nav).findByRole('button', { name: 'Menu for the board “Magic”' }));
+    await userEvent.click(within(nav).getByRole('button', { name: 'Move down' }));
+    expect(await screen.findByText('Moved the board “Magic” to place 2 of 3.')).toBeVisible();
+    // Another device moves Magic to the end; a sync brings it here.
+    await useWorld.getState().act((s, p) => s.changeBoard(p, ids.Magic!, { order: 10 }));
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText('That could not be undone.')).toBeVisible();
+    expect(await names()).toEqual(['Places', 'People', 'Magic']);
+
+    // Redo likewise: undone here, then changed on another device, the redo leaves it.
+    await userEvent.click(within(nav).getByRole('button', { name: 'Menu for the board “People”' }));
+    await userEvent.click(within(nav).getByRole('button', { name: 'Move up' }));
+    expect(await screen.findByText('Moved the board “People” to place 1 of 3.')).toBeVisible();
+    await waitFor(async () => expect(await names()).toEqual(['People', 'Places', 'Magic']));
+    await userEvent.keyboard('{Control>}z{/Control}');
+    expect(await screen.findByText('Undone.')).toBeVisible();
+    await useWorld.getState().act((s, p) => s.changeBoard(p, ids.People!, { order: 20 }));
+    await userEvent.keyboard('{Control>}{Shift>}z{/Shift}{/Control}');
+    expect(await screen.findByText('That could not be redone.')).toBeVisible();
+    expect(await names()).toEqual(['Places', 'Magic', 'People']);
   });
 
   it('Add a board at the bottom of the column makes a board, its name in the column to type', async () => {
@@ -184,6 +213,91 @@ describe('the column of boards', () => {
     await userEvent.keyboard('Ships{Enter}');
     expect(await within(nav).findByRole('button', { name: 'Ships' })).toHaveAttribute('aria-current', 'true');
     await waitFor(async () => expect(await names()).toEqual(['Magic', 'Places', 'People', 'Ships']));
+  });
+});
+
+describe('drawing and words', () => {
+  it('a miniature is drawn once it is near the column’s own view (the list is the observer’s root)', async () => {
+    windowOf(1280);
+    const roots: (Element | Document | null | undefined)[] = [];
+    const was = (window as { IntersectionObserver?: unknown }).IntersectionObserver;
+    (window as { IntersectionObserver?: unknown }).IntersectionObserver = class {
+      constructor(_cb: unknown, opts?: IntersectionObserverInit) {
+        roots.push(opts?.root);
+      }
+      observe() {}
+      disconnect() {}
+    };
+    try {
+      const nav = await openWorld();
+      await within(nav).findByRole('button', { name: 'Magic' });
+      expect(roots.length).toBeGreaterThan(0);
+      for (const r of roots) expect(r).toBe(nav.querySelector('.world-mini-list'));
+    } finally {
+      (window as { IntersectionObserver?: unknown }).IntersectionObserver = was;
+    }
+  });
+
+  it('while a board is dragged, a screen reader hears where it would go', () => {
+    const names: Record<string, string> = { a: 'Magic', b: 'Places', c: 'People' };
+    const place: Record<string, number> = { a: 0, b: 1, c: 2 };
+    const say = boardAnnouncements((id) => names[id]!, (id) => place[id]!);
+    const ev = (active: string, over: string | null) => ({ active: { id: active }, over: over ? { id: over } : null }) as never;
+    expect(say.onDragStart(ev('c', null))).toBe('Picked up the board “People”.');
+    expect(say.onDragOver(ev('c', 'a'))).toBe('Over the board “Magic”: it would go before it.');
+    expect(say.onDragOver(ev('a', 'b'))).toBe('Over the board “Places”: it would go after it.');
+    expect(say.onDragCancel(ev('a', null))).toBe('Cancelled. The board “Magic” has not moved.');
+  });
+});
+
+describe('one move at a time', () => {
+  it('a second drop while the first is being written is not taken; one after it is', async () => {
+    windowOf(1280);
+    // A, B, C as Magic, Places, People.
+    await openWorld();
+    await waitFor(() => expect(useWorld.getState().world.boards).toHaveLength(3));
+    const { result } = renderHook(() => useBoardActions({ world: useWorld((s) => s.world), onOpen() {}, onRename() {}, onRenamed() {}, renamedFocus: () => '' }));
+    let release!: () => void;
+    const real = store.changeBoardOrders.bind(store);
+    const spy = vi.spyOn(store, 'changeBoardOrders').mockImplementationOnce(async (...args) => {
+      await new Promise<void>((r) => (release = r));
+      return real(...args);
+    });
+    act(() => result.current.drop(ids.People!, 0));
+    expect(result.current.boards.map((b) => b.name)).toEqual(['People', 'Magic', 'Places']);
+    expect(result.current.busy).toBe(true);
+    act(() => result.current.drop(ids.Places!, 0));
+    expect(result.current.boards.map((b) => b.name)).toEqual(['People', 'Magic', 'Places']);
+    await waitFor(() => expect(release).toBeTypeOf('function'));
+    release();
+    await waitFor(() => expect(result.current.busy).toBe(false));
+    expect(await names()).toEqual(['People', 'Magic', 'Places']);
+    expect(spy).toHaveBeenCalledTimes(1);
+    act(() => result.current.drop(ids.Places!, 0));
+    await waitFor(async () => expect(await names()).toEqual(['Places', 'People', 'Magic']));
+    spy.mockRestore();
+  });
+
+  it('while a move is written, Move up and Move down are unavailable', async () => {
+    windowOf(1280);
+    const nav = await openWorld();
+    let release!: () => void;
+    const real = store.changeBoardOrders.bind(store);
+    vi.spyOn(store, 'changeBoardOrders').mockImplementationOnce(async (...args) => {
+      await new Promise<void>((r) => (release = r));
+      return real(...args);
+    });
+    await userEvent.click(await within(nav).findByRole('button', { name: 'Menu for the board “Places”' }));
+    await userEvent.click(within(nav).getByRole('button', { name: 'Move down' }));
+    await waitFor(() => expect(release).toBeTypeOf('function'));
+    await userEvent.click(within(nav).getByRole('button', { name: 'Menu for the board “Magic”' }));
+    expect(await within(nav).findByRole('button', { name: 'Move down' })).toBeDisabled();
+    release();
+    // Done: focus goes back to Places' ⋯ button (closing Magic's menu); Magic's Move down is offered again.
+    await waitFor(() => expect(within(nav).getByRole('button', { name: 'Menu for the board “Places”' })).toHaveFocus());
+    expect(await names()).toEqual(['Magic', 'People', 'Places']);
+    await userEvent.click(within(nav).getByRole('button', { name: 'Menu for the board “Magic”' }));
+    expect(await within(nav).findByRole('button', { name: 'Move down' })).toBeEnabled();
   });
 });
 

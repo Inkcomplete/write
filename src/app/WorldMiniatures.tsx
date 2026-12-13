@@ -48,12 +48,15 @@ export default function WorldMiniatures({
   onHide(): void;
 }) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: DRAG_DISTANCE } }));
-  const { boards, menuFor, dialogs, rename, drop, announcements } = useBoardActions({
+  // Which open menu goes upwards: decided once it is drawn, before it is painted.
+  const [menuDir, setMenuDir] = useState<{ id: string; up: boolean } | null>(null);
+  const { boards, busy, openMenu, menuFor, dialogs, rename, drop, announcements } = useBoardActions({
     world,
     onOpen,
     onRename,
     onRenamed,
     renamedFocus: (id) => `[data-board-button="${id}"]`,
+    menuUp: menuDir?.up ? menuDir.id : null,
   });
   const [dragging, setDragging] = useState<{ active: string; over: string | null } | null>(null);
 
@@ -96,14 +99,19 @@ export default function WorldMiniatures({
   // A board's menu opens upwards when it would run past the foot of the column and there is more room above.
   const list = useRef<HTMLUListElement>(null);
   useLayoutEffect(() => {
-    const menu = list.current?.querySelector<HTMLElement>('.world-menu');
-    if (!menu || menu.classList.contains('up') || menu.classList.contains('down')) return;
-    const box = list.current!.getBoundingClientRect();
+    if (!openMenu) {
+      if (menuDir) setMenuDir(null);
+      return;
+    }
+    if (menuDir?.id === openMenu) return;
+    const menu = list.current?.querySelector<HTMLElement>(`[data-menu-root="${CSS.escape(openMenu)}"] .world-menu`);
+    if (!menu || !list.current) return;
+    const box = list.current.getBoundingClientRect();
     const root = menu.parentElement!.getBoundingClientRect();
     const below = box.bottom - root.bottom;
     const above = root.top - box.top;
-    menu.classList.add(menu.offsetHeight > below && above > below ? 'up' : 'down');
-  });
+    setMenuDir({ id: openMenu, up: menu.offsetHeight > below && above > below });
+  }, [openMenu, menuDir]);
 
   // Up and Down go from one miniature to the next (Enter and Space open it, as any button).
   const onKeyDown = (e: React.KeyboardEvent<HTMLUListElement>) => {
@@ -138,6 +146,7 @@ export default function WorldMiniatures({
                   key={b.id}
                   board={b}
                   current={b.id === openBoardId}
+                  still={busy}
                   drop={dropSide(b.id)}
                   picture={<Miniature sig={input.sig} input={input} />}
                   renaming={renaming === b.id ? <RenameField initial={b.name} label="Name of the board" selectAll onDone={(name) => void rename(b, name)} /> : null}
@@ -160,6 +169,7 @@ export default function WorldMiniatures({
 function MiniItem({
   board,
   current,
+  still,
   drop,
   picture,
   renaming,
@@ -168,6 +178,8 @@ function MiniItem({
 }: {
   board: WorldBoard;
   current: boolean;
+  /** Not draggable meanwhile (another move is being written). */
+  still: boolean;
   /** Where the dragged board would go, beside this one. */
   drop: 'before' | 'after' | null;
   picture: React.ReactNode;
@@ -176,7 +188,7 @@ function MiniItem({
   onOpen(): void;
   menu: React.ReactNode;
 }) {
-  const sort = useSortable({ id: board.id, disabled: renaming !== null });
+  const sort = useSortable({ id: board.id, disabled: renaming !== null || still });
   const style: React.CSSProperties = {};
   if (sort.transform) style.transform = `translate(0px, ${sort.transform.y}px)`;
   if (sort.transition && !reducedMotion()) style.transition = sort.transition;
@@ -222,7 +234,7 @@ const Miniature = memo(
           setSeen(true);
           io.disconnect();
         }
-      }, { rootMargin: '300px 0px' });
+      }, { root: el.closest('.world-mini-list'), rootMargin: '300px 0px' });
       io.observe(el);
       return () => io.disconnect();
     }, [seen]);
