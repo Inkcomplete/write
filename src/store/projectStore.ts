@@ -421,6 +421,19 @@ export interface TrashRestore {
 }
 
 /** What undoes a merge of boards: the cards' places before it and the area it made (empty when it made none). */
+/** One card's change for placeCards; `was`: what it must be now for the change to apply. */
+export interface CardChange {
+  id: string;
+  boardId?: string;
+  x?: number;
+  y?: number;
+  width?: CardWidth;
+  state?: CardState;
+  sideworld?: string | null;
+  onBoard?: string;
+  was?: { boardId?: string; x?: number; y?: number; width?: CardWidth; state?: CardState };
+}
+
 export interface MergeUndo {
   fromId: string;
   intoId: string;
@@ -2589,15 +2602,34 @@ export class ProjectStore {
    * shape) is left out. With `onBoard`, a card no longer on that board, or in the trash (a sync pass
    * moved it while the writer dragged it there), is left as it is. Resolves how many placings were written.
    */
-  async placeCards(
-    projectId: string,
-    changes: { id: string; boardId?: string; x?: number; y?: number; width?: CardWidth; state?: CardState; sideworld?: string | null; onBoard?: string }[],
-  ): Promise<number> {
+  async placeCards(projectId: string, changes: CardChange[]): Promise<number> {
+    return (await this.placeCardsChecked(projectId, changes)).written;
+  }
+
+  /**
+   * placeCards, also saying how many cards were left as they are because they were not as expected:
+   * not here, off `onBoard` or in the trash, or with a value other than `was` names (an undo or a redo
+   * applies only to what its step wrote, never over a newer change from another device).
+   */
+  async placeCardsChecked(projectId: string, changes: CardChange[]): Promise<{ written: number; skipped: number }> {
     return this.tx('rw', this.worldTables, async () => {
       let written = 0;
+      let skipped = 0;
       for (const c of changes) {
+        let ok = true;
         const done = await this.updatePlacing(projectId, c.id, (p) => {
-          if (c.onBoard !== undefined && (p.board.v !== c.onBoard || p.bin.v !== 'no')) return p;
+          const w = c.was;
+          const differs =
+            !!w &&
+            ((w.boardId !== undefined && p.board.v !== w.boardId) ||
+              (w.x !== undefined && p.place.v.x !== coord(w.x)) ||
+              (w.y !== undefined && p.place.v.y !== coord(w.y)) ||
+              (w.width !== undefined && p.width.v !== w.width) ||
+              (w.state !== undefined && p.state.v !== w.state));
+          if ((c.onBoard !== undefined && (p.board.v !== c.onBoard || p.bin.v !== 'no')) || differs) {
+            ok = false;
+            return p;
+          }
           let next = p;
           if (c.boardId !== undefined && isAppId(c.boardId)) next = { ...next, board: setReg(next.board, c.boardId) };
           if (c.x !== undefined || c.y !== undefined) next = { ...next, place: setReg(next.place, { x: coord(c.x ?? next.place.v.x), y: coord(c.y ?? next.place.v.y) }) };
@@ -2607,8 +2639,9 @@ export class ProjectStore {
           return next;
         });
         if (done) written++;
+        if (done === null || !ok) skipped++;
       }
-      return written;
+      return { written, skipped };
     });
   }
 
@@ -2616,29 +2649,45 @@ export class ProjectStore {
    * Draws, relabels or removes the line from `from` to `to` (kept in `from`'s placing, keyed by
    * `to`: at most one in each direction). A label is one line of at most 40 characters. With no
    * `gone`, the line is there afterwards. 'no-card' when either card has no text file, the two are
-   * one, or `from`'s placing cannot be changed.
+   * one, or `from`'s placing cannot be changed. With `was` (the label of the line there now, null
+   * for no line), 'other', changing nothing, when the line is not so (an undo or redo never writes
+   * over a newer change).
    */
-  async setLine(projectId: string, from: string, to: string, change: { label?: string; gone?: boolean }): Promise<'set' | 'same' | 'no-card'> {
+  async setLine(projectId: string, from: string, to: string, change: { label?: string; gone?: boolean; was?: string | null }): Promise<'set' | 'same' | 'no-card' | 'other'> {
     if (from === to || !isAppId(from) || !isAppId(to)) return 'no-card';
     return this.tx('rw', this.worldTables, async () => {
       if (!(await this.db.files.get([projectId, cardTextPath(to)]))) return 'no-card';
+      let other = false;
       const done = await this.updatePlacing(projectId, from, (p) => {
         const prev = p.lines[to];
+        if (change.was !== undefined) {
+          const now = prev && !prev.gone ? prev.label : null;
+          const want = change.was === null ? null : oneLine(change.was, LABEL_MAX).trim();
+          if (now !== want) {
+            other = true;
+            return p;
+          }
+        }
         const gone = change.gone ?? false;
         if (!prev && gone) return p; // no line to remove
         const label = change.label !== undefined ? oneLine(change.label, LABEL_MAX).trim() : (prev?.label ?? '');
         return { ...p, lines: { ...p.lines, [to]: withLine(prev, label, gone) } };
       });
-      return done === null ? 'no-card' : done ? 'set' : 'same';
+      return done === null ? 'no-card' : other ? 'other' : done ? 'set' : 'same';
     });
   }
 
-  /** Turns the line from `from` to `to` round, label and all. 'taken' (nothing changes) when a line the other way is there; 'no-line' when there is no line to turn. */
-  async flipLine(projectId: string, from: string, to: string): Promise<'flipped' | 'taken' | 'no-line'> {
+  /**
+   * Turns the line from `from` to `to` round, label and all. 'taken' (nothing changes) when a line
+   * the other way is there; 'no-line' when there is no line to turn; with `was`, 'other' when its
+   * label is not `was` (an undo or redo never writes over a newer change).
+   */
+  async flipLine(projectId: string, from: string, to: string, was?: string): Promise<'flipped' | 'taken' | 'no-line' | 'other'> {
     return this.tx('rw', this.worldTables, async () => {
       const { placings, texts } = await this.worldState(projectId);
       const line = placings.get(from)?.lines[to];
       if (!line || line.gone || !texts.has(to)) return 'no-line';
+      if (was !== undefined && line.label !== oneLine(was, LABEL_MAX).trim()) return 'other';
       const back = placings.get(to)?.lines[from];
       if (back && !back.gone) return 'taken';
       if (!placings.has(to) && (await this.db.files.get([projectId, cardPlacingPath(to)]))) return 'no-line'; // a placing this version cannot write

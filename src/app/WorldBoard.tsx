@@ -12,7 +12,7 @@ import { RenameField } from './BinderRow';
 import { useDismissOutside } from './useMenu';
 import { useWorld } from './useWorld';
 import { AreaMenu } from './WorldOutline';
-import { UNTITLED_AREA, WorldUiContext, addArea, addCard, cardsCount, deleteArea, linkCards, trashCards, withUndo } from './worldUi';
+import { UNTITLED_AREA, WorldUiContext, addArea, addCard, cardsCount, checked, deleteArea, doneIfAny, linkCards, trashCards, withUndo } from './worldUi';
 import { STATE_LABELS, cardName, cardsSaid } from './worldWords';
 import { readWorldView, rememberWorldView } from './worldViewMemory';
 import { CARD_MAX_H, CARD_W, areaOf, cardMiddle, freeSpot } from '../world/layout';
@@ -329,10 +329,12 @@ export default function WorldBoard({
     });
   const commitMoves = async (moves: Move[]) => {
     holdCards(moves);
+    const n = moves.length;
     const done = await withUndo(
       ui,
-      (s, p) => s.placeCards(p, moves.map((m) => ({ id: m.id, ...m.to, onBoard: boardId }))),
-      (s, p) => s.placeCards(p, moves.map((m) => ({ id: m.id, ...m.from, onBoard: boardId }))),
+      async (s, p) => doneIfAny(await s.placeCardsChecked(p, moves.map((m) => ({ id: m.id, ...m.to, onBoard: boardId }))), n),
+      async (s, p) => checked(await s.placeCardsChecked(p, moves.map((m) => ({ id: m.id, ...m.from, onBoard: boardId, was: m.to }))), n),
+      async (s, p) => checked(await s.placeCardsChecked(p, moves.map((m) => ({ id: m.id, ...m.to, onBoard: boardId, was: m.from }))), n),
     );
     letGoCards(moves);
     if (done !== null) sayMoved(moves);
@@ -737,8 +739,16 @@ export default function WorldBoard({
         return ok;
       },
       async (s, p) => {
-        await s.setArea(p, boardId, area.id, { rect: before });
-        if (moves.length) await s.placeCards(p, moves.map((m) => ({ id: m.id, ...m.from, onBoard: boardId })));
+        const ok = await s.setArea(p, boardId, area.id, { rect: before });
+        if (!moves.length) return ok;
+        const r = checked(await s.placeCardsChecked(p, moves.map((m) => ({ id: m.id, ...m.from, onBoard: boardId, was: m.to }))), moves.length);
+        return ok && r === true ? true : 'partly';
+      },
+      async (s, p) => {
+        const ok = await s.setArea(p, boardId, area.id, { rect });
+        if (!moves.length) return ok;
+        const r = checked(await s.placeCardsChecked(p, moves.map((m) => ({ id: m.id, ...m.to, onBoard: boardId, was: m.from }))), moves.length);
+        return ok && r === true ? true : 'partly';
       },
     );
     setAreasAt((m) => {

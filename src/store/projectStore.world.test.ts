@@ -237,6 +237,37 @@ describe('the world API', () => {
     expect((await row(cardPlacingPath(ids[0]!)))!.localRev).toBe(revs[0]! + 1);
   });
 
+  it('placeCardsChecked applies a change only to a card that is as `was` says, and counts the rest', async () => {
+    const { store, id, world, card } = await book();
+    const magic = await store.createBoard(id, 'Magic');
+    const a = await card(magic, 'A', 100, 100);
+    const b = await card(magic, 'B', 400, 100);
+    expect(await store.placeCardsChecked(id, [
+      { id: a, x: 120, was: { x: 100, y: 100 } },
+      { id: b, x: 420, state: 'settled', was: { x: 999 } },
+      { id: 'nothere00001', x: 1 },
+    ])).toEqual({ written: 1, skipped: 2 });
+    const w = await world();
+    expect(w.cards.get(a)).toMatchObject({ x: 120 });
+    expect(w.cards.get(b)).toMatchObject({ x: 400, state: 'idea' });
+  });
+
+  it('setLine and flipLine with `was` change nothing when the line is not so', async () => {
+    const { store, id, world, card } = await book();
+    const magic = await store.createBoard(id, 'Magic');
+    const a = await card(magic, 'A', 100, 100);
+    const b = await card(magic, 'B', 400, 100);
+    expect(await store.setLine(id, a, b, { label: 'feeds', was: 'x' })).toBe('other');
+    expect(await store.setLine(id, a, b, { label: 'feeds', was: null })).toBe('set');
+    expect(await store.setLine(id, a, b, { gone: true, was: null })).toBe('other');
+    expect(await store.setLine(id, a, b, { label: 'starves', was: 'feeds' })).toBe('set');
+    expect(await store.flipLine(id, a, b, 'feeds')).toBe('other');
+    expect((await world()).lines).toEqual([{ from: a, to: b, label: 'starves' }]);
+    expect(await store.flipLine(id, a, b, 'starves')).toBe('flipped');
+    expect(await store.setLine(id, b, a, { gone: true, was: 'starves' })).toBe('set');
+    expect((await world()).lines).toEqual([]);
+  });
+
   it('placeCards with onBoard leaves a card that is on another board or in the trash as it is', async () => {
     const { store, id, world, card } = await book();
     const magic = await store.createBoard(id, 'Magic');

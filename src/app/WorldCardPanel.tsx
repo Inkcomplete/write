@@ -12,7 +12,7 @@ import { useProject } from './useProject';
 import { bookHref } from './router';
 import { LinkDialog, MoveAreaDialog, MoveBoardDialog, SendDialog } from './WorldDialogs';
 import { STATE_LABELS, cardName } from './worldWords';
-import { WorldUiContext, flipLine, linkCards, moveCardsToArea, moveCardsToBoard, relabelLine, removeLine, trashCards, withUndo } from './worldUi';
+import { WorldUiContext, checked, flipLine, linkCards, moveCardsToArea, moveCardsToBoard, relabelLine, removeLine, trashCards, withUndo } from './worldUi';
 import { areaOf } from '../world/layout';
 import { connectionsOf, type World, type WorldCard } from '../world/model';
 import type { CardState, CardWidth } from '../world/types';
@@ -84,10 +84,13 @@ export default function WorldCardPanel({
   /** Writes the state or width; false (said on the status line) when it could not be written. */
   const place = async (change: { state?: CardState; width?: CardWidth }): Promise<boolean> => {
     const was = card ? { state: card.state, width: card.width } : null;
+    // Undo and redo apply only while the card still has what this step left (never over a newer change).
+    const old = was ? (change.state ? { state: was.state } : { width: was.width }) : null;
     const done = await withUndo(
       ui,
       (s, p) => s.placeCards(p, [{ id: cardId, ...change }]),
-      (s, p) => (was ? s.placeCards(p, [{ id: cardId, ...(change.state ? { state: was.state } : { width: was.width }) }]) : Promise.resolve(0)),
+      async (s, p) => (old ? checked(await s.placeCardsChecked(p, [{ id: cardId, ...old, was: change }]), 1) : false),
+      async (s, p) => (old ? checked(await s.placeCardsChecked(p, [{ id: cardId, ...change, was: old }]), 1) : false),
     );
     if (done === null) ui.say(change.state ? 'The card’s state could not be changed.' : 'The card’s width could not be changed.');
     return done !== null;

@@ -5,13 +5,16 @@
 import { useEffect, useState } from 'react';
 
 export interface UndoStep {
-  /** False when it could no longer be applied (in full). */
-  undo(): Promise<boolean | void>;
-  redo(): Promise<boolean | void>;
+  /** False when it could not be applied at all; 'partly' when only some of it could. */
+  undo(): Promise<boolean | void | 'partly'>;
+  redo(): Promise<boolean | void | 'partly'>;
 }
 
-/** What an undo or redo did: true, false (nothing to do), or 'failed' (the step could not be applied; it is dropped). */
-export type UndoResult = boolean | 'failed';
+/**
+ * What an undo or redo did: true, false (nothing to do), 'failed' (the step could not be applied;
+ * it is dropped), or 'partly' (some of it could not be applied: what could was, and the step moves on).
+ */
+export type UndoResult = boolean | 'failed' | 'partly';
 
 export interface UndoStack {
   push(step: UndoStep): void;
@@ -36,16 +39,16 @@ export function createUndoStack(limit = 100): UndoStack {
       if (only && list[list.length - 1] !== only) return false;
       const step = list.pop();
       if (!step) return false;
-      let ok = true;
+      let got: boolean | void | 'partly' = true;
       try {
-        ok = (await step[half]()) !== false;
+        got = await step[half]();
       } catch (e) {
         console.error(e);
-        ok = false;
+        got = false;
       }
-      if (!ok) return 'failed';
+      if (got === false) return 'failed';
       to().push(step);
-      return true;
+      return got === 'partly' ? 'partly' : true;
     });
     queue = next;
     return next;

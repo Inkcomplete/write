@@ -6,6 +6,7 @@ import { findEditor, freshStore, openApp, typeAtEnd } from './testing';
 import { flushPendingSave } from './autosave';
 import { worldHref } from './router';
 import { rememberWorldView } from './worldViewMemory';
+import { useWorld } from './useWorld';
 import { buildWorld } from '../world/model';
 import type { ProjectStore } from '../store/projectStore';
 
@@ -102,6 +103,26 @@ describe('Link to…', () => {
     await waitFor(async () => expect((await world()).lines).toEqual([{ from: dev, to: empt, label: 'starves' }]));
   });
 
+  it('Ctrl+Z after a new label leaves a newer label from another device, and says so', async () => {
+    const empt = await store.createCard(pid, { boardId: multiverse, title: 'The Emptiness', x: 80, y: 80 });
+    await store.setLine(pid, dev, empt, { label: 'feeds' });
+    const panel = await openPanel();
+    await userEvent.click(within(panel).getByRole('button', { name: 'Link to…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Link “Devourers” to…' });
+    await userEvent.type(within(dialog).getByRole('searchbox', { name: 'Search cards' }), 'empt');
+    await userEvent.click(await within(dialog).findByRole('radio', { name: 'The Emptiness · Multiverse' }));
+    await userEvent.type(within(dialog).getByRole('textbox', { name: 'Label (optional)' }), 'starves');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Link' }));
+    await screen.findByText(/The label is now “starves”\./);
+    // Another device writes a newer label.
+    await useWorld.getState().act((s, p) => s.setLine(p, dev, empt, { label: 'devours' }));
+    await userEvent.click(screen.getByRole('heading', { level: 2, name: /Rule the World/ }));
+    screen.getByRole('heading', { level: 2, name: /Rule the World/ }).focus();
+    await userEvent.keyboard('{Control>}z{/Control}');
+    expect(await screen.findByText('That could not be undone.')).toBeVisible();
+    expect((await world()).lines).toEqual([{ from: dev, to: empt, label: 'devours' }]);
+  });
+
   it('Cancel links nothing', async () => {
     const panel = await openPanel();
     await userEvent.click(within(panel).getByRole('button', { name: 'Link to…' }));
@@ -175,6 +196,38 @@ describe('Send to Sideworld', () => {
     const e = await store.readBibleEntry(pid, entry.id);
     await store.writeBibleEntry(pid, e.meta, 'Changed in Sideworld.');
     expect((await store.readCard(pid, dev)).body).toBe('They eat salt. And iron. Later.');
+  });
+});
+
+describe('a state change undone', () => {
+  it('Ctrl+Z after a state change leaves a newer state from another device, and says so', async () => {
+    const panel = await openPanel();
+    const state = within(panel).getByRole('group', { name: 'State' });
+    await userEvent.click(within(state).getByRole('radio', { name: 'Settled' }));
+    await waitFor(async () => expect((await world()).cards.get(dev)!.state).toBe('settled'));
+    await useWorld.getState().act((s, p) => s.placeCards(p, [{ id: dev, state: 'question' }]));
+    screen.getByRole('heading', { level: 2, name: /Rule the World/ }).focus();
+    await userEvent.keyboard('{Control>}z{/Control}');
+    expect(await screen.findByText('That could not be undone.')).toBeVisible();
+    expect((await world()).cards.get(dev)!.state).toBe('question');
+  });
+});
+
+describe('part of a step undone', () => {
+  it('when one of two cards changed since, Undo puts the other back and says some of it could not be undone', async () => {
+    const salt = await store.createCard(pid, { boardId: magic, title: 'Salt', x: 400, y: 80 });
+    openApp(worldHref(pid));
+    await userEvent.click(await screen.findByRole('button', { name: 'Menu for the board “Magic”' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Mark all cards as…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Mark all cards on “Magic” as…' });
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Settled' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Mark' }));
+    await screen.findByText('Marked 2 cards as Settled.');
+    await useWorld.getState().act((s, p) => s.placeCards(p, [{ id: salt, state: 'question' }]));
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText('Some of that could not be undone.')).toBeVisible();
+    const w = await world();
+    expect([dev, salt].map((id) => w.cards.get(id)!.state)).toEqual(['idea', 'question']);
   });
 });
 

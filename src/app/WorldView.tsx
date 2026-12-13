@@ -34,6 +34,7 @@ function typing(target: EventTarget | null): boolean {
 /** What the status line says after an undo or a redo. */
 function undoSaid(half: 'undo' | 'redo', done: UndoResult): string {
   if (done === 'failed') return half === 'undo' ? 'That could not be undone.' : 'That could not be redone.';
+  if (done === 'partly') return half === 'undo' ? 'Some of that could not be undone.' : 'Some of that could not be redone.';
   if (half === 'undo') return done ? 'Undone.' : 'Nothing to undo.';
   return done ? 'Redone.' : 'Nothing to redo.';
 }

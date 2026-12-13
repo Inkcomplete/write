@@ -10,6 +10,7 @@ import { freshStore, openApp } from './testing';
 import { flushPendingSave } from './autosave';
 import { worldHref } from './router';
 import { readWorldView, rememberWorldView } from './worldViewMemory';
+import { useWorld } from './useWorld';
 import { ZOOM, fitView, nearestInDirection, zoomAbout } from './WorldBoard';
 import { buildWorld, type WorldCard } from '../world/model';
 import type { ProjectStore } from '../store/projectStore';
@@ -144,7 +145,7 @@ describe('the Board', () => {
     const id = await card('Devourers', 100, 100);
     await openBoard();
     const el = await cardButton(/^Devourers\./);
-    const spy = vi.spyOn(store, 'placeCards');
+    const spy = vi.spyOn(store, 'placeCardsChecked');
     el.focus();
     await userEvent.keyboard('{Alt>}{ArrowRight}{ArrowRight}{ArrowRight}{/Alt}');
     const status = await screen.findByText('“Devourers” moved.');
@@ -233,7 +234,7 @@ describe('the Board', () => {
     await openBoard();
     const el = await cardButton(/^Harbour\./);
     const item = el.closest<HTMLElement>('[data-world-card-item]')!;
-    const spy = vi.spyOn(store, 'placeCards');
+    const spy = vi.spyOn(store, 'placeCardsChecked');
     fireEvent.pointerDown(el, { pointerId: 1, button: 0, clientX: 150, clientY: 150, isPrimary: true });
     fireEvent.pointerMove(el, { pointerId: 1, clientX: 200, clientY: 190, isPrimary: true });
     fireEvent.pointerMove(el, { pointerId: 1, clientX: 250, clientY: 230, isPrimary: true });
@@ -279,6 +280,57 @@ describe('the Board', () => {
     expect(await placeOf(b)).toEqual({ x: 120, y: 600 });
   });
 
+  it('Ctrl+Z after a move leaves a card another device moved since where it is, and says so', async () => {
+    const a = await card('Harbour', 100, 100);
+    await openBoard();
+    const el = await cardButton(/^Harbour\./);
+    el.focus();
+    await userEvent.keyboard('{Alt>}{ArrowRight}{/Alt}');
+    await screen.findByText('“Harbour” moved.');
+    await waitFor(async () => expect(await placeOf(a)).toEqual({ x: 120, y: 100 }));
+    // Another device moves it (a newer change).
+    await useWorld.getState().act((s, p) => s.placeCards(p, [{ id: a, x: 700, y: 400 }]));
+    el.focus();
+    await userEvent.keyboard('{Control>}z{/Control}');
+    expect(await screen.findByText('That could not be undone.')).toBeVisible();
+    expect(await placeOf(a)).toEqual({ x: 700, y: 400 });
+  });
+
+  it('Ctrl+Z after a move leaves a card a sync pass put on another board there (the undo half’s onBoard)', async () => {
+    const a = await card('Harbour', 100, 100);
+    const places = await store.createBoard(pid, 'Places');
+    await openBoard();
+    const el = await cardButton(/^Harbour\./);
+    el.focus();
+    await userEvent.keyboard('{Alt>}{ArrowRight}{/Alt}');
+    await screen.findByText('“Harbour” moved.');
+    await waitFor(async () => expect(await placeOf(a)).toEqual({ x: 120, y: 100 }));
+    await useWorld.getState().act((s, p) => s.placeCards(p, [{ id: a, boardId: places }]));
+    await userEvent.click(screen.getByRole('button', { name: 'Fit' }));
+    await userEvent.keyboard('{Control>}z{/Control}');
+    expect(await screen.findByText('That could not be undone.')).toBeVisible();
+    expect((await world()).cards.get(a)).toMatchObject({ boardId: places, x: 120, y: 100 });
+  });
+
+  it('a move whose every card a sync pass took away meanwhile is no step and says nothing moved', async () => {
+    const a = await card('Harbour', 100, 100);
+    const places = await store.createBoard(pid, 'Places');
+    await openBoard();
+    const el = await cardButton(/^Harbour\./);
+    // The card leaves this board between the key and the write.
+    const real = store.placeCardsChecked.bind(store);
+    vi.spyOn(store, 'placeCardsChecked').mockImplementationOnce(async (p, changes) => {
+      await store.placeCards(p, [{ id: a, boardId: places }]);
+      return real(p, changes);
+    });
+    el.focus();
+    await userEvent.keyboard('{Alt>}{ArrowRight}{/Alt}');
+    expect(await screen.findByText('“Harbour” could not be moved.')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Fit' }));
+    await userEvent.keyboard('{Control>}z{/Control}');
+    expect(await screen.findByText('Nothing to undo.')).toBeVisible();
+  });
+
   it('Delete then Ctrl+Z at once restores that card', async () => {
     const a = await card('Harbour', 100, 100);
     const b = await card('Road', 100, 600);
@@ -310,7 +362,7 @@ describe('the Board', () => {
     await card('Harbour', 100, 100);
     await openBoard();
     const el = await cardButton(/^Harbour\./);
-    vi.spyOn(store, 'placeCards').mockRejectedValueOnce(new Error('disk full'));
+    vi.spyOn(store, 'placeCardsChecked').mockRejectedValueOnce(new Error('disk full'));
     vi.spyOn(console, 'error').mockImplementation(() => {});
     fireEvent.pointerDown(el, { pointerId: 1, button: 0, clientX: 150, clientY: 150, isPrimary: true });
     fireEvent.pointerMove(el, { pointerId: 1, clientX: 200, clientY: 190, isPrimary: true });

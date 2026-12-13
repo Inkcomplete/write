@@ -35,10 +35,11 @@ const act = useWorld.getState;
 type Change<T> = (store: ProjectStore, projectId: string) => Promise<T>;
 
 /**
- * Runs `change`; when it is done (not null), pushes a step that runs `back` to undo it and `change`
- * again to redo it. Resolves what `change` resolved, or null when it failed.
+ * Runs `change`; when it is done (not null), pushes a step that runs `back` to undo it and `again`
+ * (by default `change`) to redo it. Resolves what `change` resolved, or null when it failed. A half
+ * that resolves null or false could not be applied; 'partly', only some of it.
  */
-export function withUndo<T>(ui: WorldUi, change: Change<T>, back: Change<unknown>): Promise<T | null> {
+export function withUndo<T>(ui: WorldUi, change: Change<T>, back: Change<unknown>, again: Change<unknown> = change): Promise<T | null> {
   // A Ctrl+Z pressed before the change is written waits for its step, and undoes that one.
   const pending = act()
     .act(change)
@@ -46,7 +47,7 @@ export function withUndo<T>(ui: WorldUi, change: Change<T>, back: Change<unknown
       if (done !== null) {
         ui.undo.push({
           undo: async () => applied(await act().act(back)),
-          redo: async () => applied(await act().act(change)),
+          redo: async () => applied(await act().act(again)),
         });
       }
       return done;
@@ -55,8 +56,18 @@ export function withUndo<T>(ui: WorldUi, change: Change<T>, back: Change<unknown
   return pending;
 }
 
-/** A step's half could be applied: it did not fail (null) or say it could not (false). */
-const applied = (r: unknown): boolean => r !== null && r !== false;
+/** A step's half could be applied: not when it failed (null) or said it could not (false); 'partly' as said. */
+const applied = (r: unknown): boolean | 'partly' => (r === 'partly' ? 'partly' : r !== null && r !== false);
+
+/**
+ * What placeCardsChecked did, as a half of a step: every card as expected (true), none (false), or
+ * some ('partly'). A card not as expected (moved or changed since, here or on another device) is
+ * left as it is.
+ */
+export const checked = (r: { skipped: number }, n: number): boolean | 'partly' => (r.skipped === 0 ? true : r.skipped >= n ? false : 'partly');
+
+/** A forward change by placeCardsChecked: nothing done (null) when every card was left as it is. */
+export const doneIfAny = (r: { skipped: number }, n: number): true | null => (n > 0 && r.skipped >= n ? null : true);
 
 /** The Undo beside a sentence on the status line: the step that sentence is about (the latest now), and only that one. */
 const undoLatest = (ui: WorldUi) => {
@@ -109,7 +120,7 @@ export async function moveCardsToBoard(world: World, ids: string[], boardId: str
       for (const id of ids) all = (await s.moveCardToBoard(p, id, boardId)) && all;
       return all;
     },
-    (s, p) => s.placeCards(p, before),
+    async (s, p) => checked(await s.placeCardsChecked(p, before.map((b) => ({ ...b, was: { boardId } }))), before.length),
   );
   if (done) ui.say(`Moved ${cardsSaid(world, ids)} to the board “${name}”.`);
 }
@@ -132,9 +143,32 @@ export async function moveCardsToArea(world: World, ids: string[], boardId: stri
     const spot = freeSpot(world, boardId);
     const after = moving.map((c, i) => ({ id: c.id, ...(area ? placeIn(area, CARD_W[c.width], i) : { x: spot.x + i * 300, y: spot.y }) }));
     const before = moving.map((c) => ({ id: c.id, x: c.x, y: c.y }));
-    await withUndo(ui, (s, p) => s.placeCards(p, after), (s, p) => s.placeCards(p, before));
+    const n = moving.length;
+    const done = await withUndo(
+      ui,
+      async (s, p) => doneIfAny(await s.placeCardsChecked(p, after.map((a) => ({ ...a, onBoard: boardId }))), n),
+      async (s, p) => checked(await s.placeCardsChecked(p, before.map((b, i) => ({ ...b, onBoard: boardId, was: { x: after[i]!.x, y: after[i]!.y } }))), n),
+      async (s, p) => checked(await s.placeCardsChecked(p, after.map((a, i) => ({ ...a, onBoard: boardId, was: { x: before[i]!.x, y: before[i]!.y } }))), n),
+    );
+    if (!done) return;
   }
   ui.say(`Moved ${cardsSaid(world, ids)} ${area ? `to the area “${area.name || UNTITLED_AREA}”` : ids.length === 1 ? 'out of its area' : 'out of their areas'}.`);
+}
+
+/**
+ * One undo step that gives cards `state`: undoing puts back each card's own state, and redoing sets
+ * it again, each only on a card whose state is still what the step left (never over a newer change).
+ * `onBoard`: only cards still live on that board.
+ */
+function stateStep(ui: WorldUi, before: { id: string; state: CardState }[], state: CardState, onBoard?: string): Promise<true | null> {
+  const on = onBoard === undefined ? {} : { onBoard };
+  const n = before.length;
+  return withUndo(
+    ui,
+    async (s, p) => doneIfAny(await s.placeCardsChecked(p, before.map((b) => ({ id: b.id, state, ...on }))), n),
+    async (s, p) => checked(await s.placeCardsChecked(p, before.map((b) => ({ id: b.id, state: b.state, ...on, was: { state } }))), n),
+    async (s, p) => checked(await s.placeCardsChecked(p, before.map((b) => ({ id: b.id, state, ...on, was: { state: b.state } }))), n),
+  );
 }
 
 /** Changes the state of cards (their placing files only). */
@@ -143,7 +177,7 @@ export async function setCardsState(world: World, ids: string[], state: CardStat
     const c = world.cards.get(id);
     return c ? [{ id, state: c.state }] : [];
   });
-  const done = await withUndo(ui, (s, p) => s.placeCards(p, ids.map((id) => ({ id, state }))), (s, p) => s.placeCards(p, before));
+  const done = await stateStep(ui, before, state);
   if (done !== null) ui.say(`Marked ${cardsSaid(world, ids)} as ${STATE_LABELS[state]}.`);
   return done !== null;
 }
@@ -179,11 +213,11 @@ export async function mergeBoard(ui: WorldUi, world: World, fromId: string, into
 /** Marks every live card of a board with one state, saying how many, with an Undo that puts each card's own state back. */
 export async function markAllCards(ui: WorldUi, world: World, boardId: string, state: CardState): Promise<boolean> {
   const cards = cardsOn(world, boardId);
-  const before = cards.map((c) => ({ id: c.id, state: c.state, onBoard: boardId }));
-  const done = await withUndo(
+  const done = await stateStep(
     ui,
-    (s, p) => s.placeCards(p, cards.map((c) => ({ id: c.id, state, onBoard: boardId }))),
-    (s, p) => s.placeCards(p, before),
+    cards.map((c) => ({ id: c.id, state: c.state })),
+    state,
+    boardId,
   );
   if (done === null) return false;
   ui.say(`Marked ${cardsCount(cards.length)} as ${STATE_LABELS[state]}.`, undoLatest(ui));
@@ -232,6 +266,9 @@ export async function deleteArea(ui: WorldUi, board: WorldBoard, area: WorldArea
 
 // ---- Lines (Task 7): each change is an undo step ------------------------------------------------
 
+/** A line half was applied: the line is as asked now ('set' or 'same'), not refused or found otherwise. */
+const lineSet = (r: 'set' | 'same' | 'no-card' | 'other') => r === 'set' || r === 'same';
+
 /** The two ends' names, quoted: `“Devourers”`. */
 const quoted = (world: World, id: string) => `“${cardName(world.cards.get(id) ?? { title: '' })}”`;
 
@@ -248,10 +285,12 @@ export async function linkCards(ui: WorldUi, world: World, from: string, to: str
     ui.say(`${me} was already linked to ${other}, so nothing was added.`);
     return true;
   }
+  const was = existing ? existing.label : null;
   const done = await withUndo(
     ui,
-    async (s, p) => ((await s.setLine(p, from, to, { label })) === 'no-card' ? null : true),
-    async (s, p) => (await (existing ? s.setLine(p, from, to, { label: existing.label }) : s.setLine(p, from, to, { gone: true }))) !== 'no-card',
+    async (s, p) => (lineSet(await s.setLine(p, from, to, { label })) ? true : null),
+    async (s, p) => lineSet(await (existing ? s.setLine(p, from, to, { label: existing.label, was: clean }) : s.setLine(p, from, to, { gone: true, was: clean }))),
+    async (s, p) => lineSet(await s.setLine(p, from, to, { label, was })),
   );
   if (!done) return false;
   if (!existing) ui.say(`Linked ${me} to ${other}.`);
@@ -265,33 +304,38 @@ export async function relabelLine(ui: WorldUi, world: World, from: string, to: s
   if (!line || line.label === label.trim()) return;
   await withUndo(
     ui,
-    async (s, p) => ((await s.setLine(p, from, to, { label })) === 'no-card' ? null : true),
-    async (s, p) => (await s.setLine(p, from, to, { label: line.label })) !== 'no-card',
+    async (s, p) => (lineSet(await s.setLine(p, from, to, { label })) ? true : null),
+    async (s, p) => lineSet(await s.setLine(p, from, to, { label: line.label, was: label })),
+    async (s, p) => lineSet(await s.setLine(p, from, to, { label, was: line.label })),
   );
 }
 
 /** Removes the line, saying so; undoing it draws it again with its label. */
 export async function removeLine(ui: WorldUi, world: World, from: string, to: string): Promise<boolean> {
   const line = world.lines.find((l) => l.from === from && l.to === to);
+  const label = line?.label ?? '';
   const done = await withUndo(
     ui,
     async (s, p) => ((await s.setLine(p, from, to, { gone: true })) === 'set' ? true : null),
-    async (s, p) => (await s.setLine(p, from, to, { label: line?.label ?? '' })) !== 'no-card',
+    async (s, p) => lineSet(await s.setLine(p, from, to, { label, was: null })),
+    async (s, p) => lineSet(await s.setLine(p, from, to, { gone: true, was: label })),
   );
   if (done) ui.say(`Removed the line from ${quoted(world, from)} to ${quoted(world, to)}.`);
   return !!done;
 }
 
 /** Turns the line round, label and all, saying which way it runs now, or that a line the other way is already there. */
-export async function flipLine(ui: WorldUi, world: World, from: string, to: string): Promise<'flipped' | 'taken' | 'no-line' | null> {
-  const seen: { result: 'flipped' | 'taken' | 'no-line' | null } = { result: null };
+export async function flipLine(ui: WorldUi, world: World, from: string, to: string): Promise<'flipped' | 'taken' | 'no-line' | 'other' | null> {
+  const seen: { result: 'flipped' | 'taken' | 'no-line' | 'other' | null } = { result: null };
+  const label = world.lines.find((l) => l.from === from && l.to === to)?.label ?? '';
   await withUndo(
     ui,
     async (s, p) => {
       seen.result = await s.flipLine(p, from, to);
       return seen.result === 'flipped' ? true : null;
     },
-    async (s, p) => (await s.flipLine(p, to, from)) === 'flipped',
+    async (s, p) => (await s.flipLine(p, to, from, label)) === 'flipped',
+    async (s, p) => (await s.flipLine(p, from, to, label)) === 'flipped',
   );
   if (seen.result === 'taken') ui.say(`There is already a line from ${quoted(world, to)} to ${quoted(world, from)}.`);
   else if (seen.result === 'flipped') ui.say(`The line now runs from ${quoted(world, to)} to ${quoted(world, from)}.`);
