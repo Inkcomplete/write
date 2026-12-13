@@ -246,7 +246,7 @@ describe('the world API', () => {
       { id: a, x: 120, was: { x: 100, y: 100 } },
       { id: b, x: 420, state: 'settled', was: { x: 999 } },
       { id: 'nothere00001', x: 1 },
-    ])).toEqual({ written: 1, skipped: 2 });
+    ])).toEqual({ written: 1, skipped: 2, skippedIds: [b, 'nothere00001'] });
     const w = await world();
     expect(w.cards.get(a)).toMatchObject({ x: 120 });
     expect(w.cards.get(b)).toMatchObject({ x: 400, state: 'idea' });
