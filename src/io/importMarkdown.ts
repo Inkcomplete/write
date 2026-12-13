@@ -40,6 +40,12 @@ function inlineMd(text: string): string {
   return /~~|<\/?u>/.test(md) ? docToMd(mdToDoc(md, { lenient: true })) : md;
 }
 
+/**
+ * Spaces and tabs off both ends. Not `trim()`: a line or paragraph separator (U+2028, U+2029) at a
+ * line's end is the writer's text, and a paragraph of only U+2029 is not blank.
+ */
+const trimSpaces = (text: string) => text.replace(/^[ \t]+|[ \t]+$/g, '');
+
 /** A list item line: indent, `-`, `*`, `+`, `N.` or `N)`, then a space and the text, or nothing. */
 const ITEM = /^([ \t]*)(?:([-*+])|([0-9]{1,9})[.)])(?:[ \t]+([^\n]*))?$/;
 type Item = Extract<Block, { kind: 'list' }>['items'][number];
@@ -93,10 +99,10 @@ function listOf(lines: readonly string[]): Item[] {
     const it = reader.read(line);
     if (!it) {
       const last = items[items.length - 1]!;
-      last.md = `${last.md} ${line.trim()}`.trim();
+      last.md = trimSpaces(`${last.md} ${trimSpaces(line)}`);
       continue;
     }
-    const text = it.text.replace(/^[ \t]+|[ \t]+$/g, '');
+    const text = trimSpaces(it.text);
     // The Markdown export writes an empty item as `&nbsp;`, and one of only white space with `&nbsp;` before it.
     const md = /^&nbsp;[^\S \t]*$/u.test(text) ? text.slice('&nbsp;'.length) : text;
     items.push({ level: it.level, ordered: it.ordered, md });
@@ -136,7 +142,7 @@ export function markdownToBlocks(md: string, opts?: { lists?: boolean }): Block[
   /** After an end marker that closed a list: the next run of lines may be a list of one item. */
   let afterEnd = false;
   const paragraph = (from: string[]) => {
-    if (from.length) blocks.push({ kind: 'p', text: inlineMd(from.map((l) => l.trim()).join(' ')) });
+    if (from.length) blocks.push({ kind: 'p', text: inlineMd(from.map(trimSpaces).join(' ')) });
   };
   const endParagraph = () => {
     if (!lines.length) return;
@@ -154,7 +160,7 @@ export function markdownToBlocks(md: string, opts?: { lists?: boolean }): Block[
     afterEnd = false;
   };
   for (const raw of md.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n')) {
-    const line = raw.trim();
+    const line = trimSpaces(raw);
     const heading = HEADING.exec(line);
     if (line === '') endParagraph();
     else if (BREAK.test(line)) {
@@ -166,7 +172,7 @@ export function markdownToBlocks(md: string, opts?: { lists?: boolean }): Block[
       afterEnd = false;
       const level = heading[1].length;
       // Deeper headings than ## have no structural meaning here: keep their text.
-      blocks.push({ kind: level === 1 ? 'h1' : level === 2 ? 'h2' : 'p', text: heading[2].trim() });
+      blocks.push({ kind: level === 1 ? 'h1' : level === 2 ? 'h2' : 'p', text: trimSpaces(heading[2]) });
     } else if (lists && (line === LIST_END || line === LIST_START) && !lines.length) {
       // HTML comments a reader does not show: no text. The end marker the Markdown export writes
       // between two lists of one kind keeps them two lists.

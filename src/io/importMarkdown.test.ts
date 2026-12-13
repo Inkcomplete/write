@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { markdownToBlocks, textToBlocks } from './importMarkdown';
 import { splitManuscript } from './splitManuscript';
 import { guardBody } from '../export/markdown';
-import { mdToDoc } from '../editor/markdown';
+import { docToMd, mdToDoc } from '../editor/markdown';
 
 const item = (level: 0 | 1 | 2, ordered: boolean, md: string) => ({ level, ordered, md });
 /** The one scene body a Markdown file with no headings imports as. */
@@ -169,7 +169,7 @@ describe('markdownToBlocks: headings', () => {
 });
 
 describe('Markdown export, then import, gives the stored body back', () => {
-  it('nested lists, two lists of one kind that meet, an empty item, strike and underline', () => {
+  it('nested lists, two lists of one kind that meet, an empty item, strike and underline, separators at paragraph ends', () => {
     const stored = [
       'Before the list, ~~struck~~ and <u>underlined</u>.',
       '<!-- list -->',
@@ -187,7 +187,15 @@ describe('Markdown export, then import, gives the stored body back', () => {
       '<!-- list -->',
       '1. one',
       '2. two',
+      '\u2029',
+      '<!-- list -->',
+      '1. again one',
+      '2. again two',
+      'A line that ends in a separator\u2028',
+      'The end.',
     ].join('\n\n');
+    // The editor writes it so: the body is one the app can hold.
+    expect(docToMd(mdToDoc(stored))).toBe(stored);
     const exported = guardBody(stored);
     expect(exported).toContain('<!-- end list -->');
     expect(exported).toContain('- &nbsp;');
