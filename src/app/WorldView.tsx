@@ -118,12 +118,20 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
     [panel, openId, mode, stack],
   );
 
-  /** Goes to a card (a tag of a line to another board): its board, the card selected and open, in the middle. */
+  /**
+   * Goes to a card (a tag of a line to another board): its board, the card selected and in the
+   * middle, with focus. Its panel opens beside it on a wide screen; on a narrow one the panel would
+   * cover the card, so it stays closed (Enter on the card opens it).
+   */
   const goToCard = (id: string) => {
     const w = useWorld.getState().world;
     const card = w.cards.get(id);
     if (!card || !isLive(w, card)) return;
-    showCard(id);
+    if (wide) showCard(id);
+    else {
+      setPanel(null);
+      if (card.boardId) openBoard(card.boardId);
+    }
     setSelected([id]);
     setGoTo((g) => ({ id, n: (g?.n ?? 0) + 1 }));
   };

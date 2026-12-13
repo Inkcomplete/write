@@ -84,6 +84,26 @@ describe('lines on the Board', () => {
     expect(within(there).getByRole('button', { name: '← Devourers · Magic' })).toBeVisible();
   });
 
+  it('on a phone, a tag goes to the card on the Board without opening the panel over it, and the card has focus', async () => {
+    window.matchMedia = ((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList) as typeof window.matchMedia;
+    try {
+      const multiverse = await store.createBoard(pid, 'Multiverse');
+      const a = await card('Devourers', 60, 80);
+      const e = await card('The Emptiness', 300, 300, multiverse);
+      await store.setLine(pid, a, e, {});
+      openApp(worldHref(pid));
+      await userEvent.click(await screen.findByRole('button', { name: 'Board' }));
+      await userEvent.click(await screen.findByRole('button', { name: '→ The Emptiness · Multiverse' }));
+      const there = await screen.findByRole('region', { name: 'Board Multiverse' });
+      const target = await within(there).findByRole('button', { name: /^The Emptiness\./ });
+      await waitFor(() => expect(target).toHaveFocus());
+      expect(target).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.queryByRole('region', { name: 'Card' })).toBeNull();
+    } finally {
+      delete (window as { matchMedia?: unknown }).matchMedia;
+    }
+  });
+
   it('selecting a card dims every card that is not at the other end of one of its lines', async () => {
     const a = await card('Devourers', 60, 80);
     const out = await card('The Emptiness', 500, 80);
