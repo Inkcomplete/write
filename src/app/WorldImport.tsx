@@ -6,6 +6,7 @@ import { useId, useState } from 'react';
 import Modal from './Modal';
 import { STATE_LABELS } from './worldWords';
 import { cardsCount } from './worldUi';
+import { leftOutText } from './format';
 import { planWorldImport, type ImportPlan } from '../world/importPlan';
 import type { CardState } from '../world/types';
 
@@ -13,6 +14,8 @@ export const IMPORT_HELP = 'Choose a Word (.docx), Markdown or plain-text file. 
 const PDF_REFUSED = 'PDF files cannot be imported. Use a Word, Markdown or plain-text file.';
 const OTHER_REFUSED = 'This kind of file cannot be imported. Use a Word, Markdown or plain-text file.';
 const EMPTY = 'This file is empty.';
+/** After what a Word file left out, when that was all it held. */
+const NOTHING_ELSE = 'Nothing else is in this file.';
 const READ_FAILED = 'This file could not be read. Nothing was imported.';
 const WRITE_FAILED = 'Something went wrong. Nothing was imported.';
 
@@ -61,6 +64,7 @@ export default function WorldImport({ onImport, onClose }: { onImport(boards: Im
   const tableId = useId();
   const [plan, setPlan] = useState<ImportPlan | null>(null);
   const [pictures, setPictures] = useState(0);
+  const [left, setLeft] = useState('');
   const [ticked, setTicked] = useState<boolean[]>([]);
   const [states, setStates] = useState<CardState[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
@@ -73,9 +77,11 @@ export default function WorldImport({ onImport, onClose }: { onImport(boards: Im
     try {
       const { blocks, dropped } = await read(file);
       const next = planWorldImport(blocks, file.name);
-      if (next.boards.length === 0) throw new Refused(EMPTY);
+      const said = dropped ? leftOutText(dropped) : '';
+      if (next.boards.length === 0) throw new Refused(said ? `${said} ${NOTHING_ELSE}` : EMPTY);
       setPlan(next);
       setPictures(dropped?.images ?? 0);
+      setLeft(said);
       setTicked(next.boards.map(() => true));
       setStates(next.boards.map(() => 'idea'));
     } catch (e) {
@@ -168,7 +174,8 @@ export default function WorldImport({ onImport, onClose }: { onImport(boards: Im
                 </tbody>
               </table>
             </div>
-            <p>This adds {addsSaid(chosen.length, cards)}. It never changes or replaces a board you already have.</p>
+            <p>{chosen.length ? `This adds ${addsSaid(chosen.length, cards)}. It never changes or replaces a board you already have.` : 'Nothing is ticked.'}</p>
+            {left && <p>{left}</p>}
             {pictures > 0 && (
               <p>
                 {pictures === 1

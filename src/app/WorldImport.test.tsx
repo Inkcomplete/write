@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { freshStore, openApp } from './testing';
 import { flushPendingSave } from './autosave';
 import { worldHref } from './router';
@@ -141,5 +142,33 @@ describe('Import a document', () => {
     choose(again, new File(['# One\n\ntext'], 'one.md'));
     await userEvent.click(await within(again).findByRole('checkbox', { name: 'Import “One”' }));
     expect(within(again).getByRole('button', { name: 'Import' })).toBeDisabled();
+  });
+
+  it('a Word file: every count left out is said, with the sentence Import a manuscript uses, and the picture sentence', async () => {
+    const dialog = await openDialog();
+    choose(dialog, new File([new Uint8Array(readFileSync('src/io/fixtures/sample.docx'))], 'sample.docx'));
+    expect(await within(dialog).findByText('Left out: 1 comment, 1 tracked change, 1 footnote, 1 image.')).toBeVisible();
+    expect(within(dialog).getByText('1 picture in the document is left out. Add it to a card afterwards.')).toBeVisible();
+  });
+
+  it('a Word file holding only a picture says what was left out, not that it is empty', async () => {
+    const files = unzipSync(new Uint8Array(readFileSync('src/io/fixtures/sample.docx')));
+    const xml = strFromU8(files['word/document.xml']!);
+    const picture = xml.match(/<w:p[ >][\s\S]*?<\/w:p>/g)!.find((p) => p.includes('<w:drawing'))!;
+    const only = zipSync({ ...files, 'word/document.xml': strToU8(xml.replace(/<w:body>[\s\S]*<\/w:body>/, `<w:body>${picture}</w:body>`)) });
+    const dialog = await openDialog();
+    choose(dialog, new File([only], 'picture.docx'));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Left out: 1 image. Nothing else is in this file.');
+    expect(within(dialog).queryByText('This file is empty.')).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Import' })).toBeDisabled();
+  });
+
+  it('with nothing ticked the count sentence says so', async () => {
+    const dialog = await openDialog();
+    choose(dialog, new File([BIBLE], 'bible.md'));
+    for (const name of ['Magic', 'Places', 'People']) await userEvent.click(await within(dialog).findByRole('checkbox', { name: `Import “${name}”` }));
+    expect(within(dialog).getByText('Nothing is ticked.')).toBeVisible();
+    expect(within(dialog).queryByText(/^This adds 0 boards/)).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Import' })).toBeDisabled();
   });
 });

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { flushPendingSave } from './autosave';
+import { leftOutText } from './format';
 import { askToKeepStorage, getStore } from './store';
 import { requestSync } from '../sync/syncScheduler';
 import { useProject } from './useProject';
@@ -67,13 +68,8 @@ async function downloadZip(projectId: string, title: string): Promise<{ pictures
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
 function leftOut(d: Dropped): string {
-  const parts = [
-    d.comments && plural(d.comments, 'comment'),
-    d.trackedChanges && plural(d.trackedChanges, 'tracked change'),
-    d.footnotes && plural(d.footnotes, 'footnote'),
-    d.images && plural(d.images, 'image'),
-  ].filter(Boolean);
-  return parts.length ? ` Left out: ${parts.join(', ')}.` : '';
+  const said = leftOutText(d);
+  return said ? ` ${said}` : '';
 }
 
 function Notice({ message }: { message: Message }) {

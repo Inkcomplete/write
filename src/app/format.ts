@@ -37,3 +37,17 @@ export function formatSize(bytes: number): string {
   if (bytes < 1_000_000) return `${Math.max(1, Math.round(bytes / 1000))} kB`;
   return `${(bytes / 1_000_000).toFixed(1)} MB`;
 }
+
+/**
+ * What a Word file's import left out: `Left out: 1 comment, 1 tracked change, 1 footnote, 1 image.`,
+ * or empty when nothing was. Said by Import a manuscript and by Rule the World's Import a document.
+ */
+export function leftOutText(d: { comments: number; trackedChanges: number; footnotes: number; images: number }): string {
+  const parts = [
+    d.comments && plural(d.comments, 'comment'),
+    d.trackedChanges && plural(d.trackedChanges, 'tracked change'),
+    d.footnotes && plural(d.footnotes, 'footnote'),
+    d.images && plural(d.images, 'image'),
+  ].filter(Boolean);
+  return parts.length ? `Left out: ${parts.join(', ')}.` : '';
+}
