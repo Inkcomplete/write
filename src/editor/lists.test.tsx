@@ -189,6 +189,71 @@ describe('list keys', () => {
     key(editor, 'Backspace');
     expect(lastBody(onChange)).toBe('<!-- list -->\n\n- a\n\nbc');
   });
+
+  it('Delete at the end of an item that holds two lists joins the next item on and keeps every word in order (final review I2)', async () => {
+    const { editor, onChange } = await setup('<!-- list -->\n\n- a\n\n    1. b\n\n        - c\n\n    - d\n\n- z');
+    caret(editor, after(editor, 'a'));
+    expect(key(editor, 'Delete').defaultPrevented).toBe(true);
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n- ab\n\n    - c\n\n    - d\n\n- z');
+  });
+
+  it('Backspace at the start of the first sub-item lifts it one level when its item holds a second list (final review I2)', async () => {
+    const { editor, onChange } = await setup('<!-- list -->\n\n- a\n\n    1. b\n\n    2. c\n\n    - d');
+    caret(editor, after(editor, 'b') - 1);
+    expect(key(editor, 'Backspace').defaultPrevented).toBe(true);
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n- a\n\n- b\n\n    1. c\n\n    - d');
+    expect(editor.state.selection.from).toBe(after(editor, 'b') - 1);
+  });
+
+  it('Delete and Backspace in seeded random lists never move a word: the text in order loses at most the one character (final review I2)', async () => {
+    const RUNS = Number(process.env.LIST_KEY_RUNS ?? 1500);
+    const SEED = Number(process.env.LIST_KEY_SEED ?? 1213);
+    const { editor } = await setup('x');
+    let a = SEED >>> 0;
+    const r = () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    let word = 0;
+    const para = (): JSONContent => (r() < 0.1 ? { type: 'paragraph' } : { type: 'paragraph', content: [{ type: 'text', text: `w${++word}.` }] });
+    const list = (depth: number, kind = r() < 0.5 ? 'bulletList' : 'orderedList'): JSONContent => ({
+      type: kind,
+      content: Array.from({ length: 1 + Math.floor(r() * 3) }, (): JSONContent => {
+        const lists: JSONContent[] = [];
+        if (depth < 2 && r() < 0.45) {
+          const first = r() < 0.5 ? 'bulletList' : 'orderedList';
+          lists.push(list(depth + 1, first));
+          if (r() < 0.35) lists.push(list(depth + 1, first === 'bulletList' ? 'orderedList' : 'bulletList'));
+        }
+        return { type: 'listItem', content: [para(), ...lists] };
+      }),
+    });
+    const text = () => editor.state.doc.textBetween(0, editor.state.doc.content.size, '');
+    for (let run = 0; run < RUNS; run++) {
+      const content = Array.from({ length: 1 + Math.floor(r() * 4) }, () => (r() < 0.7 ? list(0) : para()));
+      const body = docToMd({ type: 'doc', content });
+      act(() => {
+        editor.commands.setContent(mdToDoc(body));
+      });
+      // Mostly at the start or the end of a text block, where the keys change the lists.
+      const blocks: { pos: number; size: number }[] = [];
+      editor.state.doc.descendants((n, pos) => void (n.isTextblock && blocks.push({ pos, size: n.content.size })));
+      const block = blocks[Math.floor(r() * blocks.length)]!;
+      const x = r();
+      const at = block.pos + 1 + (x < 0.45 ? 0 : x < 0.9 ? block.size : Math.floor(r() * (block.size + 1)));
+      caret(editor, at);
+      const k = r() < 0.5 ? 'Delete' : 'Backspace';
+      const before = text();
+      key(editor, k);
+      const now = text();
+      const where = `LIST_KEY_SEED=${SEED}, run ${run}: ${k} at ${at} in ${JSON.stringify(body)} gives ${JSON.stringify(docToMd(editor.getJSON()))}`;
+      const oneLess = now.length === before.length - 1 && [...before].some((_, i) => before.slice(0, i) + before.slice(i + 1) === now);
+      expect(now === before || oneLess, where).toBe(true);
+    }
+  });
 });
 
 const PIC = '![A gull](images/abcdefghijkl.jpg)';

@@ -7,9 +7,9 @@
 // lists of the same kind directly after each other inside one item (the stored form cannot tell them
 // apart there, so they are joined). At the top level each list has its own marker line, so two that
 // meet stay two. `ListShape` puts any change right, paste included.
-import { Extension } from '@tiptap/core';
+import { Extension, type Editor } from '@tiptap/core';
 import { BulletList, ListItem, ListKeymap, OrderedList } from '@tiptap/extension-list';
-import { NodeRange, type Node as PmNode, type NodeType } from '@tiptap/pm/model';
+import { Fragment, NodeRange, type Node as PmNode, type NodeType } from '@tiptap/pm/model';
 import { EditorState, Plugin, PluginKey, TextSelection, type Transaction } from '@tiptap/pm/state';
 import type { Step } from '@tiptap/pm/transform';
 import { liftListItem, sinkListItem } from '@tiptap/pm/schema-list';
@@ -48,19 +48,92 @@ const NoTypingOrderedList = OrderedList.extend({
   },
 });
 
+/**
+ * TipTap's item also brings a Delete key that hoists a nested list whose items hold lists of their
+ * own; with a second list in the item it moved that list's words ahead of the hoisted ones (final
+ * review I2). It is left out: `joinFirstSubItem` handles Delete there.
+ */
 const OneParagraphListItem = ListItem.extend({
   content: 'paragraph (bulletList | orderedList)*',
+  addExtensions() {
+    return [];
+  },
 });
+
+/**
+ * Delete at the end of an item's paragraph with a list right after it: the first item of that list
+ * joins its text onto this paragraph, and what that item held, the rest of its list and this item's
+ * later lists follow in the order they stood. Null anywhere else.
+ */
+function joinFirstSubItem(state: EditorState): Transaction | null {
+  const { empty, $from: $c } = state.selection;
+  const d = $c.depth - 1;
+  if (!empty || d < 1 || $c.parentOffset !== $c.parent.content.size) return null;
+  const item = $c.node(d);
+  if (item.type.name !== 'listItem' || $c.index(d) !== 0 || item.childCount < 2) return null;
+  const list = item.child(1);
+  const first = list.firstChild!;
+  const content: PmNode[] = [$c.parent.copy($c.parent.content.append(first.firstChild!.content))];
+  first.forEach((child, _offset, i) => void (i > 0 && content.push(child)));
+  if (list.childCount > 1) content.push(list.copy(list.content.cut(first.nodeSize)));
+  item.forEach((child, _offset, i) => void (i > 1 && content.push(child)));
+  const tr = state.tr.replaceWith($c.start(d), $c.end(d), content);
+  return tr.setSelection(TextSelection.create(tr.doc, $c.pos));
+}
+
+/**
+ * Backspace at the start of an item in a list inside an item that holds another list after it,
+ * where ProseMirror cannot lift (final review I2): the item comes out one level, after its parent
+ * item, taking along the items after it in its list and the parent's later lists, in their order.
+ * Null anywhere else, and where ProseMirror's own lift works.
+ */
+function liftPastLaterLists(state: EditorState): Transaction | null {
+  const { empty, $from: $c } = state.selection;
+  const d = $c.depth - 1;
+  if (!empty || d < 3 || $c.parentOffset !== 0 || $c.index(d) !== 0) return null;
+  const item = $c.node(d);
+  const list = $c.node(d - 1);
+  const parent = $c.node(d - 2);
+  if (item.type.name !== 'listItem' || parent.type.name !== 'listItem' || liftOne(state.doc, $c.before())) return null;
+  const k = $c.index(d - 1);
+  const j = $c.index(d - 2);
+  const itemStart = $c.posAtIndex(k, d - 1) - $c.start(d - 1);
+  const kept: PmNode[] = [];
+  const lifted: PmNode[] = [];
+  parent.forEach((child, _offset, i) => void (i < j && kept.push(child)));
+  if (k > 0) kept.push(list.copy(list.content.cut(0, itemStart)));
+  item.forEach((child) => void lifted.push(child));
+  if (k < list.childCount - 1) lifted.push(list.copy(list.content.cut(itemStart + item.nodeSize)));
+  parent.forEach((child, _offset, i) => void (i > j && lifted.push(child)));
+  const keptItem = parent.copy(Fragment.from(kept));
+  const tr = state.tr.replaceWith($c.before(d - 2), $c.after(d - 2), [keptItem, item.copy(Fragment.from(lifted))]);
+  return tr.setSelection(TextSelection.create(tr.doc, $c.before(d - 2) + keptItem.nodeSize + 2));
+}
 
 /**
  * Backspace at the start of an item takes it out of its list (one level), and in a paragraph just
  * after a list joins it to the last item; Delete likewise forwards. Its Tab, which pulls a paragraph
- * into the list before it, is left out: outside a list Tab is not the editor's.
+ * into the list before it, is left out: outside a list Tab is not the editor's. Neither key ever
+ * moves a word past another (`joinFirstSubItem`, `liftPastLaterLists`).
  */
 const ListBackspace = ListKeymap.extend({
   addKeyboardShortcuts() {
     const { Tab: _tab, ...rest } = this.parent?.() ?? {};
-    return rest;
+    const first =
+      (command: (state: EditorState) => Transaction | null, fallback: ((props: { editor: Editor }) => boolean) | undefined) =>
+      (props: { editor: Editor }) => {
+        const tr = command(props.editor.state);
+        if (!tr) return fallback?.(props) ?? false;
+        props.editor.view.dispatch(tr);
+        return true;
+      };
+    return {
+      ...rest,
+      Delete: first(joinFirstSubItem, rest.Delete),
+      'Mod-Delete': first(joinFirstSubItem, rest['Mod-Delete']),
+      Backspace: first(liftPastLaterLists, rest.Backspace),
+      'Mod-Backspace': first(liftPastLaterLists, rest['Mod-Backspace']),
+    };
   },
 }).configure({ listTypes: [{ itemName: 'listItem', wrapperNames: ['bulletList', 'orderedList'] }] });
 
