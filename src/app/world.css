@@ -147,6 +147,7 @@
 .world-row-title { overflow-wrap: anywhere; }
 .world-mark { flex: none; display: inline-grid; place-items: center; min-width: 1.5em; height: 1.5em; border-radius: 999px; font-weight: 700; font-size: var(--text-sm); background: var(--accent-soft); color: var(--accent-strong); }
 .world-mark-question { background: var(--warn-bg); color: var(--warn-fg); }
+.world-mark-idea { background: none; border: 1px solid var(--border-strong); color: var(--fg-soft); }
 .world-row-links { margin-left: auto; font-size: var(--text-sm); color: var(--muted); white-space: nowrap; }
 .world-row-left-out { font-size: var(--text-sm); color: var(--warn-fg); }
 .world-selection { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--accent); border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); }
