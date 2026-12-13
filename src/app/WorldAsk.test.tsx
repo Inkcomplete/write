@@ -131,6 +131,26 @@ describe('Ask Claude on a card', () => {
     expect(ask.queryByRole('button', { name: 'Keep as a card' })).toBeNull();
   });
 
+  it('Enter pressed twice sends one question, and Stop stops it', async () => {
+    let signal!: AbortSignal;
+    fake.stream = async (req) => {
+      fake.requests.push(req);
+      signal = req.signal;
+      await new Promise((_, reject) => req.signal.addEventListener('abort', () => reject(new DOMException('cancelled', 'AbortError'))));
+      throw new Error('unreachable');
+    };
+    const ask = await openAsk();
+    const field = ask.getByRole('textbox', { name: 'Your own question' });
+    await userEvent.type(field, 'Why salt?');
+    fireEvent.keyDown(field, { key: 'Enter' });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await userEvent.click(await ask.findByRole('button', { name: 'Stop' }));
+    expect(await ask.findByText('Stopped.')).toBeVisible();
+    expect(fake.requests).toHaveLength(1);
+    expect(signal.aborted).toBe(true);
+    expect(ask.queryByRole('button', { name: 'Stop' })).toBeNull();
+  });
+
   it('the answer is text, never HTML', async () => {
     fake.script({ value: '', deltas: ['<b>bold</b> <img src=x onerror=alert(1)>'] });
     const ask = await openAsk();

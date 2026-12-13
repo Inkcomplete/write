@@ -58,6 +58,7 @@ export default function WorldAsk({ projectId, cardId }: { projectId: string; car
   const field = useRef<HTMLTextAreaElement>(null);
   const keptLine = useRef<HTMLParagraphElement>(null);
   const focusKept = useRef(false);
+  const asking = useRef(false);
   /** The answer being kept, or kept: Keep acts once per answer. */
   const keeping = useRef<Turn | null>(null);
   const live = useRef(true);
@@ -80,7 +81,17 @@ export default function WorldAsk({ projectId, cardId }: { projectId: string; car
 
   async function ask(text: string): Promise<void> {
     const question = text.trim();
-    if (!question || !canSend) return;
+    // One question at a time: marked before anything waits, so a second Enter or press sends nothing.
+    if (!question || !canSend || asking.current) return;
+    asking.current = true;
+    try {
+      await askNow(question);
+    } finally {
+      asking.current = false;
+    }
+  }
+
+  async function askNow(question: string): Promise<void> {
     setNotice(null);
     setKept(null);
     const request = await loadCardAsk(projectId, cardId, question);
