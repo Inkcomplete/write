@@ -191,6 +191,172 @@ describe('list keys', () => {
   });
 });
 
+const PIC = '![A gull](images/abcdefghijkl.jpg)';
+const bullet = (editor: Editor) => key(editor, '8', { ctrlKey: true, shiftKey: true, keyCode: 56 });
+const numbered = (editor: Editor) => key(editor, '7', { ctrlKey: true, shiftKey: true, keyCode: 55 });
+/** Selects from the start of the text block holding `from` to the end of the one holding `to`. */
+function selectBlocks(editor: Editor, from: string, to: string) {
+  caret(editor, after(editor, from) - from.length, after(editor, to));
+}
+const undo = (editor: Editor) => key(editor, 'z', { ctrlKey: true, keyCode: 90 });
+
+describe('the list buttons and keys on a selection of several blocks (Task 4 review, Important 1)', () => {
+  it('several paragraphs become one list, one item each; again, they are paragraphs again; one undo each', async () => {
+    const { editor, onChange } = await setup('Aldar\n\nBrea\n\nCai');
+    selectBlocks(editor, 'Aldar', 'Cai');
+    bullet(editor);
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n- Aldar\n\n- Brea\n\n- Cai');
+    expect(editor.state.selection.$from.parent.textContent).toBe('Aldar');
+    expect(editor.state.selection.$to.parent.textContent).toBe('Cai');
+    undo(editor);
+    expect(lastBody(onChange)).toBe('Aldar\n\nBrea\n\nCai');
+    selectBlocks(editor, 'Aldar', 'Cai');
+    bullet(editor);
+    bullet(editor);
+    expect(lastBody(onChange)).toBe('Aldar\n\nBrea\n\nCai');
+  });
+
+  it('Ctrl+A over paragraphs, a list and a picture: one numbered list on each side of the picture', async () => {
+    const { editor, onChange } = await setup(`a\n\n<!-- list -->\n\n- b\n\n    - c\n\nd\n\n${PIC}\n\ne`);
+    act(() => {
+      editor.commands.selectAll();
+    });
+    numbered(editor);
+    expect(lastBody(onChange)).toBe(`<!-- list -->\n\n1. a\n\n2. b\n\n    1. c\n\n3. d\n\n${PIC}\n\n<!-- list -->\n\n1. e`);
+    undo(editor);
+    expect(lastBody(onChange)).toBe(`a\n\n<!-- list -->\n\n- b\n\n    - c\n\nd\n\n${PIC}\n\ne`);
+  });
+
+  it('paragraphs with a picture between them: a list on each side, the picture where it was', async () => {
+    const { editor, onChange } = await setup(`a\n\n${PIC}\n\nb`);
+    selectBlocks(editor, 'a', 'b');
+    bullet(editor);
+    expect(lastBody(onChange)).toBe(`<!-- list -->\n\n- a\n\n${PIC}\n\n<!-- list -->\n\n- b`);
+  });
+
+  it('a selection over a list of the other kind and the paragraph after it: one list of this kind', async () => {
+    const { editor, onChange } = await setup('<!-- list -->\n\n1. b\n\n2. c\n\nd');
+    selectBlocks(editor, 'b', 'd');
+    bullet(editor);
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n- b\n\n- c\n\n- d');
+  });
+
+  it('a selection from inside a list into the paragraph after it: the paragraph joins the list', async () => {
+    const { editor, onChange } = await setup('<!-- list -->\n\n- a\n\n    - b\n\n        - c\n\nd');
+    selectBlocks(editor, 'a', 'd');
+    bullet(editor);
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n- a\n\n    - b\n\n        - c\n\n- d');
+  });
+
+  it('several items turned off: each a paragraph, no word lost; the button is pressed again in the list left', async () => {
+    const { editor, onChange } = await setup('<!-- list -->\n\n- a\n\n- b\n\n- c');
+    selectBlocks(editor, 'a', 'b');
+    bullet(editor);
+    expect(lastBody(onChange)).toBe('a\n\nb\n\n<!-- list -->\n\n- c');
+    undo(editor);
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n- a\n\n- b\n\n- c');
+  });
+
+  it('nested items turned off with their parent: all paragraphs, in order', async () => {
+    const { editor, onChange } = await setup('<!-- list -->\n\n- a\n\n    - b\n\n        - c\n\n- d');
+    selectBlocks(editor, 'a', 'd');
+    bullet(editor);
+    expect(lastBody(onChange)).toBe('a\n\nb\n\nc\n\nd');
+  });
+
+  it('Shift+Tab over several items brings each out one level', async () => {
+    const { editor, onChange } = await setup('<!-- list -->\n\n- a\n\n    - b\n\n- c\n\nAfter');
+    selectBlocks(editor, 'a', 'c');
+    expect(key(editor, 'Tab', { shiftKey: true }).defaultPrevented).toBe(true);
+    expect(lastBody(onChange)).toBe('a\n\n<!-- list -->\n\n- b\n\nc\n\nAfter');
+    undo(editor);
+    expect(lastBody(onChange)).toBe('<!-- list -->\n\n- a\n\n    - b\n\n- c\n\nAfter');
+    // A whole list, from the paragraph before to the one after.
+    cleanup();
+    const whole = await setup('Before\n\n<!-- list -->\n\n1. a\n\n2. b\n\nAfter');
+    selectBlocks(whole.editor, 'Before', 'After');
+    key(whole.editor, 'Tab', { shiftKey: true });
+    expect(lastBody(whole.onChange)).toBe('Before\n\na\n\nb\n\nAfter');
+  });
+
+  it('Shift+Tab after Ctrl+A keeps the whole text selected', async () => {
+    const { editor, onChange } = await setup('<!-- list -->\n\n- a\n\n- b');
+    act(() => {
+      editor.commands.selectAll();
+    });
+    key(editor, 'Tab', { shiftKey: true });
+    expect(lastBody(onChange)).toBe('a\n\nb');
+    expect(editor.state.selection.from).toBe(0);
+    expect(editor.state.selection.to).toBe(editor.state.doc.content.size);
+  });
+});
+
+describe('the list commands over seeded random documents and selections (Task 4 review, Important 1)', () => {
+  const RUNS = Number(process.env.LIST_TOGGLE_RUNS ?? 150);
+  const SEED = Number(process.env.LIST_TOGGLE_SEED ?? 1213);
+
+  it('toggling either kind loses no word, gives a body that reads back as the editor shows it, and twice on plain paragraphs gives the body back', async () => {
+    const { editor } = await setup('x');
+    let a = SEED >>> 0;
+    const r = () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    let word = 0;
+    const w = () => `w${++word}`;
+    const item = (level: number): string[] => {
+      const out = [`${'    '.repeat(level)}${r() < 0.5 ? '-' : '1.'} ${w()}`];
+      if (level < 2 && r() < 0.3) out.push(...item(level + 1));
+      return out;
+    };
+    const words = (md: string) => plainTextOfMarkdown(md).split('\n').filter(Boolean).join(' ');
+    for (let run = 0; run < RUNS; run++) {
+      const blocks: string[] = [];
+      const plain = r() < 0.3;
+      for (let i = 0; i < 1 + Math.floor(r() * 5); i++) {
+        const k = r();
+        if (plain || k < 0.5) blocks.push(w());
+        else if (k < 0.6 && blocks.length && blocks[blocks.length - 1] !== PIC) blocks.push(PIC);
+        else blocks.push(['<!-- list -->', ...item(0)].join('\n\n'));
+      }
+      // Numbers in step: read and write once.
+      const body = docToMd(mdToDoc(blocks.join('\n\n')));
+      act(() => {
+        editor.commands.setContent(mdToDoc(body));
+      });
+      const size = editor.state.doc.content.size;
+      const from = Math.floor(r() * size);
+      const to = Math.min(size, from + Math.floor(r() * size));
+      act(() => {
+        if (r() < 0.15) editor.commands.selectAll();
+        else {
+          const doc = editor.state.doc;
+          editor.view.dispatch(editor.state.tr.setSelection(TextSelection.between(doc.resolve(from), doc.resolve(to))));
+        }
+      });
+      const where = `LIST_TOGGLE_SEED=${SEED}, run ${run}: ${JSON.stringify(body)} ${from}-${to}`;
+      const kind = r() < 0.5 ? 'toggleBulletList' : 'toggleOrderedList';
+      act(() => {
+        editor.commands[kind]();
+      });
+      const once = docToMd(editor.getJSON());
+      expect(words(once), where).toBe(words(body));
+      expect(docToMd(mdToDoc(once)), where).toBe(once);
+      expect(mdToDoc(once), where).toEqual(mdToDoc(docToMd(editor.getJSON())));
+      expect(lists(editor.state.doc).every((l) => l.level <= MAX_LEVEL), where).toBe(true);
+      if (plain && !body.includes(PIC)) {
+        act(() => {
+          editor.commands[kind]();
+        });
+        expect(docToMd(editor.getJSON()), `${where} once: ${JSON.stringify(once)} sel ${editor.state.selection.from}-${editor.state.selection.to}`).toBe(body);
+      }
+    }
+  });
+});
+
 /** Every list node of the document: its kind, its level (how many items hold it) and how many items it has. */
 function lists(doc: PmNode): { type: string; level: number; items: number }[] {
   const out: { type: string; level: number; items: number }[] = [];

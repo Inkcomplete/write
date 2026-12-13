@@ -122,6 +122,22 @@ describe('FormatTools', () => {
     await waitFor(() => expect(pressed(group)).toEqual(['false', 'false', 'false', 'false', 'true', 'false']));
   });
 
+  it('a selection over several paragraphs: Bullet list makes one list of them, and the pressed button turns it off (Task 4 review, Important 1)', async () => {
+    const user = userEvent.setup();
+    const { onChange, editor, group } = await setup('Aldar\n\nBrea\n\nCai');
+    act(() => {
+      editor.commands.setTextSelection({ from: 1, to: editor.state.doc.content.size - 1 });
+    });
+    const button = within(group).getByRole('button', { name: 'Bullet list (Ctrl+Shift+8)' });
+    await user.click(button);
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith('<!-- list -->\n\n- Aldar\n\n- Brea\n\n- Cai'));
+    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
+    await user.click(within(group).getByRole('button', { name: 'Numbered list (Ctrl+Shift+7)' }));
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith('<!-- list -->\n\n1. Aldar\n\n2. Brea\n\n3. Cai'));
+    await user.click(within(group).getByRole('button', { name: 'Numbered list (Ctrl+Shift+7)' }));
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith('Aldar\n\nBrea\n\nCai'));
+  });
+
   it('the buttons are disabled until there is an editor', () => {
     render(<FormatTools editor={null} />);
     const buttons = within(screen.getByRole('group', { name: 'Text formatting' })).getAllByRole('button');

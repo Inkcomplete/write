@@ -9,8 +9,9 @@
 // meet stay two. `ListShape` puts any change right, paste included.
 import { Extension } from '@tiptap/core';
 import { BulletList, ListItem, ListKeymap, OrderedList } from '@tiptap/extension-list';
-import type { Node as PmNode, NodeType } from '@tiptap/pm/model';
-import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
+import { NodeRange, type Node as PmNode, type NodeType } from '@tiptap/pm/model';
+import { EditorState, Plugin, PluginKey, TextSelection, type Transaction } from '@tiptap/pm/state';
+import type { Step } from '@tiptap/pm/transform';
 import { liftListItem, sinkListItem } from '@tiptap/pm/schema-list';
 import { textblocks } from './textblocks';
 
@@ -21,11 +22,17 @@ const NoTypingBulletList = BulletList.extend({
   addInputRules() {
     return [];
   },
+  addCommands() {
+    return { toggleBulletList: () => ({ tr, dispatch }) => toggleListOn(tr, 'bulletList', !!dispatch) };
+  },
 });
 
 const NoTypingOrderedList = OrderedList.extend({
   addInputRules() {
     return [];
+  },
+  addCommands() {
+    return { toggleOrderedList: () => ({ tr, dispatch }) => toggleListOn(tr, 'orderedList', !!dispatch) };
   },
   // Every numbered list counts from 1 in digits, as it is stored: a pasted `start` or `type` is not kept.
   addAttributes() {
@@ -179,6 +186,123 @@ const ListShape = Extension.create({
   },
 });
 
+/** The text blocks the selection of `tr` touches (the one holding the caret when it is empty), with their positions. */
+function selectedBlocks(tr: Transaction): { node: PmNode; pos: number }[] {
+  const { from, to } = tr.selection;
+  return textblocks(tr.doc).filter(({ node, pos }) => pos + node.nodeSize > from && pos < Math.max(to, from + 1) && (pos + 1 <= to || pos + node.nodeSize - 1 >= from));
+}
+
+/** The kind of the innermost list holding the text block that starts at `pos`, or null when it is no item's paragraph. */
+function itemKind(doc: PmNode, pos: number): string | null {
+  const $p = doc.resolve(pos);
+  return $p.depth >= 2 && $p.parent.type.name === 'listItem' ? $p.node($p.depth - 1).type.name : null;
+}
+
+/**
+ * Lifts the item whose paragraph starts at `pos` (in `state`) one level, as Shift+Tab does: steps on
+ * a state that holds only the caret in that item, so ProseMirror moves just that one.
+ */
+function liftOne(doc: PmNode, pos: number): Step[] | null {
+  const listItem = doc.type.schema.nodes.listItem!;
+  const state = EditorState.create({ doc, selection: TextSelection.create(doc, pos + 1) });
+  let steps: Step[] | null = null;
+  liftListItem(listItem)(state, (t) => (steps = t.steps));
+  return steps;
+}
+
+/**
+ * Lifts each item whose paragraph starts at one of `positions` (in `tr.doc`), from the last to the
+ * first, one level (`once`) or until it is a paragraph. One item at a time: lifting several items
+ * together would join them into one item first, which an item of one paragraph cannot hold.
+ */
+function liftEach(tr: Transaction, positions: readonly number[], once: boolean): boolean {
+  const start = tr.steps.length;
+  for (const original of [...positions].sort((x, y) => y - x)) {
+    for (let guard = 0; guard < 4; guard++) {
+      const pos = tr.mapping.slice(start).map(original);
+      if (!itemKind(tr.doc, pos)) break;
+      const steps = liftOne(tr.doc, pos);
+      if (!steps) break;
+      steps.forEach((step) => tr.step(step));
+      if (once) break;
+    }
+  }
+  return tr.steps.length > start;
+}
+
+/**
+ * The bullet and numbered list buttons and keys (`kind`), block by block. If every text block the
+ * selection touches is already an item of a `kind` list (its nearest list), each comes out of its
+ * lists and is a paragraph again. Otherwise each top-level paragraph in the selection becomes an
+ * item of a `kind` list, each list of the other kind in the selection (nested ones too) becomes a
+ * `kind` list, and new items join the `kind` lists beside them in the selection into one; pictures
+ * stay where they are, between lists. One transaction (one undo step); the selection keeps its
+ * words. `ListShape` then puts the result in the stored form's shape. False when nothing can change.
+ */
+function toggleListOn(tr: Transaction, kind: 'bulletList' | 'orderedList', dispatch: boolean): boolean {
+  const schema = tr.doc.type.schema;
+  const type = schema.nodes[kind]!;
+  const listItem = schema.nodes.listItem!;
+  const blocks = selectedBlocks(tr);
+  if (blocks.length === 0) return false;
+  const sel = tr.selection;
+  if (blocks.every((b) => itemKind(tr.doc, b.pos) === kind)) {
+    if (!dispatch) return true;
+    const before = tr.steps.length;
+    if (!liftEach(tr, blocks.map((b) => b.pos), false)) return false;
+    tr.setSelection(sel.map(tr.doc, tr.mapping.slice(before)));
+    return true;
+  }
+  // The top-level nodes and the lists (at any depth) the selection touches, in the document before any change.
+  const { from, to } = sel;
+  const paragraphs: number[] = [];
+  const others: number[] = [];
+  tr.doc.nodesBetween(from, Math.max(to, from + 1), (node, pos, parent) => {
+    if (parent === tr.doc && node.type.name === 'paragraph') {
+      // An empty paragraph among others is left as it is (it would be an empty item).
+      if (node.content.size > 0 || blocks.length === 1) paragraphs.push(pos);
+      return false;
+    }
+    if (isList(node) && node.type !== type) others.push(pos);
+    return !node.isTextblock;
+  });
+  if (paragraphs.length === 0 && others.length === 0) return false;
+  if (!dispatch) return true;
+  const start = tr.steps.length;
+  const map = (pos: number) => tr.mapping.slice(start).map(pos);
+  for (const pos of others) tr.setNodeMarkup(map(pos), type);
+  for (const pos of paragraphs) {
+    const at = map(pos);
+    const node = tr.doc.nodeAt(at)!;
+    tr.wrap(new NodeRange(tr.doc.resolve(at), tr.doc.resolve(at + node.nodeSize), 0), [{ type }, { type: listItem }]);
+  }
+  // Join the lists of this kind that now meet in the selection, when one of a pair is new.
+  const lo = map(from);
+  const hi = map(Math.max(to, from + 1));
+  /** Whether a top-level list was made here from a selected paragraph (one of its items' paragraphs was one). */
+  const fresh = (at: { node: PmNode; pos: number }) =>
+    paragraphs.some((p) => {
+      const was = tr.mapping.slice(start).map(p, 1);
+      return was > at.pos && was < at.pos + at.node.nodeSize;
+    });
+  for (let guard = 0; guard < 10_000; guard++) {
+    let joined = false;
+    let prev: { node: PmNode; pos: number } | null = null;
+    tr.doc.forEach((node, offset) => {
+      if (joined) return;
+      const here = { node, pos: offset };
+      if (prev && prev.node.type === type && node.type === type && prev.pos < hi && offset + node.nodeSize > lo && (fresh(prev) || fresh(here))) {
+        tr.join(offset);
+        joined = true;
+      }
+      prev = here;
+    });
+    if (!joined) break;
+  }
+  tr.setSelection(sel.map(tr.doc, tr.mapping.slice(start)));
+  return true;
+}
+
 /** The configured list extensions, for the prose editor's extension list. */
 export const ListNodes = [NoTypingBulletList, NoTypingOrderedList, OneParagraphListItem, ListBackspace, ListShape];
 
@@ -236,7 +360,16 @@ function onListPart(
   if (same) return made;
   const out = state.tr;
   for (const step of (made as Transaction).steps) out.step(step);
-  return out.setSelection(TextSelection.create(out.doc, out.mapping.map(sel.anchor), out.mapping.map(sel.head)));
+  // The selection as it was, mapped (an AllSelection stays one; review minor 1).
+  return out.setSelection(sel.map(out.doc, out.mapping));
+}
+
+/** Shift+Tab on the list part of the selection: each item in it one level out, from the last to the first. Null when none can move. */
+function liftPart(state: EditorState, part: { from: number; to: number }): Transaction | null {
+  const items = textblocks(state.doc).filter(({ node, pos }) => pos + node.nodeSize > part.from && pos < part.to && itemKind(state.doc, pos));
+  const tr = state.tr;
+  if (!liftEach(tr, items.map((b) => b.pos), true)) return null;
+  return tr.setSelection(state.selection.map(tr.doc, tr.mapping));
 }
 
 /**
@@ -260,7 +393,7 @@ export const ListKeys = Extension.create({
       'Shift-Tab': ({ editor }) => {
         const part = listPart(editor.state);
         if (!part) return false;
-        const next = onListPart(editor.state, part, liftListItem(editor.schema.nodes.listItem!));
+        const next = liftPart(editor.state, part);
         if (next) editor.view.dispatch(next);
         return true;
       },
