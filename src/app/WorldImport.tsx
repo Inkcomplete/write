@@ -33,9 +33,10 @@ class Refused extends Error {}
 
 /** The file's rich blocks and the pictures left out; Refused with the sentence to show. */
 async function read(file: File) {
-  const ext = /\.([^.]*)$/.exec(file.name)?.[1]?.toLowerCase();
+  // No extension, `.txt` or `.text`: plain text.
+  const ext = /\.([^.]*)$/.exec(file.name)?.[1]?.toLowerCase() ?? 'txt';
   if (ext === 'pdf') throw new Refused(PDF_REFUSED);
-  if (!['docx', 'md', 'markdown', 'txt'].includes(ext ?? '')) throw new Refused(OTHER_REFUSED);
+  if (!['docx', 'md', 'markdown', 'txt', 'text'].includes(ext)) throw new Refused(OTHER_REFUSED);
   if (file.size === 0) throw new Refused(EMPTY);
   // Loaded when used: the Word reader is large.
   const rich = await import('../io/importRich');
@@ -48,7 +49,7 @@ async function read(file: File) {
     }
   }
   const text = await file.text();
-  return { blocks: ext === 'txt' ? rich.textToRichBlocks(text) : rich.markdownToRichBlocks(text), dropped: null };
+  return { blocks: ext === 'txt' || ext === 'text' ? rich.textToRichBlocks(text) : rich.markdownToRichBlocks(text), dropped: null };
 }
 
 export interface ImportChoice {
@@ -116,7 +117,7 @@ export default function WorldImport({ onImport, onClose }: { onImport(boards: Im
           <input
             id={fileId}
             type="file"
-            accept=".docx,.md,.markdown,.txt"
+            accept=".docx,.md,.markdown,.txt,.text"
             aria-describedby={helpId}
             onChange={(e) => {
               const file = e.target.files?.[0];

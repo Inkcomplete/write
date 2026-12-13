@@ -115,6 +115,16 @@ describe('Import a document', () => {
     expect(await store.worldFiles(pid)).toEqual([]);
   });
 
+  it('a file with no extension, or .text, is read as plain text, not refused', async () => {
+    const dialog = await openDialog();
+    for (const name of ['bible', 'bible.text']) {
+      choose(dialog, new File(['Magic\n\nDevourers eat salt.'], name));
+      expect(await within(dialog).findByRole('table', { name: 'What will be made' })).toBeVisible();
+      expect(within(dialog).queryByRole('alert')).toBeNull();
+    }
+    expect(within(dialog).getByLabelText('Document')).toHaveAttribute('accept', '.docx,.md,.markdown,.txt,.text');
+  });
+
   it('pictures left out are counted', async () => {
     const buf = readFileSync('src/io/fixtures/world-bible.docx');
     const dialog = await openDialog();
