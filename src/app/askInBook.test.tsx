@@ -489,6 +489,37 @@ describe('Check the whole book', () => {
     expect(fake.requests).toHaveLength(1);
   });
 
+  it('asked again after the count, the world’s rules changed since: counted again and asked again, never sent unseen', async () => {
+    const store = getStore();
+    const board = await store.createBoard(pid, 'Magic');
+    const card = await store.createCard(pid, { boardId: board, title: 'Devourers', body: 'They eat salt.', x: 0, y: 0, state: 'settled' });
+    await saveSettings({ assistant: { worldRules: 'on' } });
+    fake.tokens = 900;
+    fake.script({ value: { findings: [] } });
+    const { user } = await openAsk();
+    await user.click(ask().getByRole('button', { name: 'Check the whole book' }));
+    await user.click(await ask().findByRole('button', { name: 'Send the whole book' }));
+    const again = await ask().findByRole('group', { name: /The exact count is higher than the estimate/ });
+    expect(fake.counted).toHaveLength(1);
+    // A rule grows after the writer saw the count.
+    const { meta } = await store.readCard(pid, card);
+    await store.writeCard(pid, meta, `They eat salt. ${'And iron. '.repeat(40)}`);
+    await useWorld.getState().load(pid);
+    fake.tokens = 950;
+    await user.click(within(again).getByRole('button', { name: 'Send the whole book' }));
+    const third = await ask().findByRole('group', { name: /The exact count is higher than the estimate/ });
+    expect(third).toHaveTextContent('about 950 tokens.');
+    expect(fake.counted).toHaveLength(2);
+    expect(fake.counted[1]!.stable.join('\n')).toContain('And iron.');
+    expect(fake.requests).toHaveLength(0);
+    // Nothing changed since: the next yes sends what was counted.
+    await user.click(within(third).getByRole('button', { name: 'Send the whole book' }));
+    await ask().findByText('Claude found nothing to point out in this book.');
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.counted).toHaveLength(2);
+    expect(fake.requests[0]!.stable.join('\n')).toContain('And iron.');
+  });
+
   it('a book whose exact count is over the limit is refused with the limit, and nothing is sent', async () => {
     fake.tokens = 1001;
     const { user } = await openAsk();

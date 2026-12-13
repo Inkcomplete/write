@@ -361,12 +361,15 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
       // again, the cards as they are now). They go only if the writer agreed to send them: a
       // switch turned on since adds nothing to what was agreed.
       let sent: Confirm = confirmed;
+      // Already counted, and the rules read now are not those the writer saw counted: count again and ask again.
+      let changed = false;
       if (confirmed.world) {
         const rules = await loadWorldRules(projectId);
         if (!live.current) return;
         const { world: fresh, ...payload } = estimateWholeBook({ ...confirmed.input, ...(rules ? { world: rules } : {}) });
         const { world: _agreed, ...rest } = confirmed;
         sent = { ...rest, payload, ...(fresh ? { world: fresh } : {}) };
+        changed = confirmed.exact && JSON.stringify(payload.stable) !== JSON.stringify(confirmed.payload.stable);
       }
       const world = sent.world !== undefined;
       const shape = {
@@ -375,7 +378,7 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
         ...sent.payload,
         schema: wholeBookSchema(world),
       };
-      if (!confirmed.exact) {
+      if (!confirmed.exact || changed) {
         let exact: number | null = null;
         try {
           exact = await getAssistant().countTokens(shape);
@@ -385,6 +388,24 @@ export default function AskSection({ projectId, sceneId }: { projectId: string; 
         if (!live.current) return;
         if (abort.signal.aborted) return end({ step: 'notice', text: BOOK_STOPPED_TEXT });
         if (exact !== null && exact > WHOLE_BOOK_LIMITS.maxInputTokens) return end({ step: 'notice', text: bookTooLargeText(exact) });
+        if (changed) {
+          // Asked again with the new size: higher than agreed is said so; otherwise the book is offered as at first.
+          const tokens = exact ?? Math.ceil(estimateTokens([shape.instructions, ...shape.stable, shape.volatile]) * WHOLE_BOOK_LIMITS.estimateFactor);
+          if (tokens > WHOLE_BOOK_LIMITS.maxInputTokens) return end({ step: 'notice', text: bookTooLargeText(tokens) });
+          const text =
+            tokens > confirmed.tokens
+              ? bookRecountText({ tokens, cost: costOf(tokens) })
+              : bookConfirmText({
+                  words: countWordsSent([...sent.payload.stable, sent.payload.volatile].join('\n')),
+                  tokens,
+                  model: settings.models.deep,
+                  cost: costOf(tokens),
+                  bible: confirmed.input.bible.length > 0,
+                  world,
+                });
+          focusNext.current = 'confirm';
+          return end({ ...sent, text, tokens, exact: exact !== null });
+        }
         if (exact !== null && exact > confirmed.tokens * WHOLE_BOOK_LIMITS.recountMargin) {
           focusNext.current = 'confirm';
           return end({ ...sent, text: bookRecountText({ tokens: exact, cost: costOf(exact) }), tokens: exact, exact: true });
