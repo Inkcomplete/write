@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { addScene, freshStore, openApp } from './testing';
-import { bookHref, picturesHref } from './router';
+import { bookHref, picturesHref, worldHref } from './router';
 import { forgetThumbnails } from './pictureThumbs';
 import { picturesChanged } from './pictureSource';
 import { BookPicturesFullError, type ProjectStore } from '../store/projectStore';
@@ -204,6 +204,29 @@ describe('the Pictures page', () => {
     await user.click((await menuOf(user, 'A heron')).getByRole('button', { name: 'Where it is used' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'Where it is used' }));
     expect(await dialog.findByRole('link', { name: 'Harbour' })).toHaveAttribute('href', bookHref(pid, sceneId));
+  });
+
+  it('Where it is used links a card to its place on the board, an untitled one as Untitled card', async () => {
+    const user = userEvent.setup();
+    const p = await add('A heron');
+    const board = await store.createBoard(pid, 'Places');
+    const named = await store.createCard(pid, { boardId: board, title: 'Harbour', body: `![A heron](images/${p.id}.jpg)`, x: 80, y: 80 });
+    const untitled = await store.createCard(pid, { boardId: board, title: '', body: `![A heron](images/${p.id}.jpg)`, x: 400, y: 80 });
+    await openPictures();
+    await user.click((await menuOf(user, 'A heron')).getByRole('button', { name: 'Where it is used' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Where it is used' }));
+    expect(await dialog.findByRole('link', { name: 'Harbour' })).toHaveAttribute('href', worldHref(pid, { card: named }));
+    expect(dialog.getByRole('link', { name: 'Untitled card' })).toHaveAttribute('href', worldHref(pid, { card: untitled }));
+    expect(dialog.queryByText('Untitled scene')).toBeNull();
+  });
+
+  it('Where it is used says so when the picture is used nowhere', async () => {
+    const user = userEvent.setup();
+    await add('A heron');
+    await openPictures();
+    await user.click((await menuOf(user, 'A heron')).getByRole('button', { name: 'Where it is used' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Where it is used' }));
+    expect(await dialog.findByText('Not used in any scene, sketchpad, entry or card yet.')).toBeVisible();
   });
 
   it('Download hands the picture’s bytes to the browser', async () => {

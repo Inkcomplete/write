@@ -13,14 +13,14 @@ import { formatSize } from './format';
 import ConfirmDialog from './ConfirmDialog';
 import { getStore } from './store';
 import { download } from './download';
-import { bookHref } from './router';
+import { bookHref, worldHref } from './router';
 import { useMenu, useDismissOutside } from './useMenu';
 import { useProject } from './useProject';
 import { onPicturesChange, picturesChanged } from './pictureSource';
 import { bookPictures, needsDescription, thumbnail, type BookPicture } from './pictureThumbs';
 import { NOT_TRASHED, PICTURE_HELP, places, typedText } from './InsertPicture';
 import { intake, LOCATION_REMOVED, PictureError, PICTURE_ERROR_SENTENCES } from '../project/imageIntake';
-import { parsePath } from '../project/paths';
+import { cardIdOf, parsePath } from '../project/paths';
 import { requestSync } from '../sync/syncScheduler';
 import { BookPicturesFullError, type PictureUse } from '../store/projectStore';
 import { exportFileName } from '../export/fileName';
@@ -30,7 +30,7 @@ export const NEEDS_A_DESCRIPTION = 'Needs a description';
 /** The accessible name of a picture with no description (a picture's name is its description). */
 export const NO_DESCRIPTION_NAME = 'Picture with no description yet';
 const NOT_HERE = 'Picture not on this device yet.';
-const NOT_USED = 'Not used in any scene, sketchpad or entry yet.';
+const NOT_USED = 'Not used in any scene, sketchpad, entry or card yet.';
 const NOT_CHANGED = 'Could not change the picture. Try again.';
 const LIST_ONLY = 'This changes the description in Pictures only. Scenes keep the description they were given.';
 
@@ -412,6 +412,14 @@ function UsesDialog({ projectId, uses, onClose }: { projectId: string; uses: Pic
       ) : (
         <ul className="picture-uses">
           {uses.map((u) => {
+            const card = cardIdOf(u.path);
+            if (card !== null) {
+              return (
+                <li key={u.path}>
+                  <a href={worldHref(projectId, { card })}>{u.title || 'Untitled card'}</a>
+                </li>
+              );
+            }
             const at = parsePath(u.path);
             const target = at?.area === 'bible' ? { bibleId: at.id } : at ? { sceneId: at.id } : null;
             const title = u.title || (at?.area === 'bible' ? 'Untitled entry' : 'Untitled scene');
