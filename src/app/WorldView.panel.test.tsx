@@ -7,6 +7,7 @@ import { freshStore, openApp } from './testing';
 import { worldHref } from './router';
 import { rememberWorldView } from './worldViewMemory';
 import { useWorld } from './useWorld';
+import { flushPendingSave } from './autosave';
 import type { ProjectStore } from '../store/projectStore';
 
 const flush = vi.hoisted(() => ({ hold: null as Promise<void> | null }));
@@ -48,8 +49,11 @@ describe('the panel of a card that goes to the trash', () => {
     await useWorld.getState().act((s, p) => s.trashCards(p, [a]));
     await userEvent.click(await within(outline).findByRole('button', { name: /^Salt/ }));
     await within(screen.getByRole('region', { name: 'Card' })).findByDisplayValue('Salt');
+    // The panel's close waits on the held save: release it and wait for that very save to end.
+    const saves = vi.mocked(flushPendingSave).mock.results;
+    expect(saves.length).toBeGreaterThan(0);
     release();
-    await new Promise((r) => setTimeout(r, 0));
+    await Promise.all(saves.map((r) => r.value));
     await waitFor(() => expect(within(screen.getByRole('region', { name: 'Card' })).getByDisplayValue('Salt')).toBeVisible());
   });
 });
