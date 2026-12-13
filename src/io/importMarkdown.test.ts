@@ -34,6 +34,19 @@ describe('markdownToBlocks: lists', () => {
     expect(markdownToBlocks('He said\n- yes\nand left.')).toEqual([{ kind: 'p', text: 'He said - yes and left.' }]);
   });
 
+  it('a list whose first item wraps onto an indented line is still a list', () => {
+    expect(markdownToBlocks('- a\n  continued here\n- b')).toEqual([{ kind: 'list', items: [item(0, false, 'a continued here'), item(0, false, 'b')] }]);
+    expect(markdownToBlocks('Intro\n- a\n  wrapped\n- b')).toEqual([
+      { kind: 'p', text: 'Intro' },
+      { kind: 'list', items: [item(0, false, 'a wrapped'), item(0, false, 'b')] },
+    ]);
+    expect(markdownToBlocks('1. a\n   more\n   and more\n2. b')).toEqual([{ kind: 'list', items: [item(0, true, 'a more and more'), item(0, true, 'b')] }]);
+    // A line that is not indented past the marker ends the try: dash dialogue in a paragraph stays text.
+    expect(markdownToBlocks('He said\n- yes\nand left.\n- no')).toEqual([{ kind: 'p', text: 'He said - yes and left. - no' }]);
+    expect(markdownToBlocks('- x')).toEqual([{ kind: 'p', text: '- x' }]);
+    expect(markdownToBlocks('- a\n  wrapped')).toEqual([{ kind: 'p', text: '- a wrapped' }]);
+  });
+
   it('a fourth level arrives at the third; a line that is not an item goes on the item before it', () => {
     expect(markdownToBlocks('1. a\n    - b\n        - c\n            - d\n    more of d\n2. e')).toEqual([
       { kind: 'list', items: [item(0, true, 'a'), item(1, false, 'b'), item(2, false, 'c'), item(2, false, 'd more of d'), item(0, true, 'e')] },

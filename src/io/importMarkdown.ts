@@ -104,17 +104,26 @@ function listOf(lines: readonly string[]): Item[] {
   return items.map((it) => ({ ...it, md: inlineMd(it.md) }));
 }
 
-/** Whether a list starts at `lines[i]`: it is a first item, and the next line is an item too. */
+/**
+ * Whether a list starts at `lines[i]`: it is a first item, and the next line that is not a
+ * continuation of it (a line indented past its marker) is an item too.
+ */
 function listStartsAt(lines: readonly string[], i: number): boolean {
   const reader = new ItemReader();
-  if (!reader.read(lines[i]!)) return false;
-  return i + 1 < lines.length && reader.read(lines[i + 1]!) !== null;
+  const first = reader.read(lines[i]!);
+  if (!first) return false;
+  for (let j = i + 1; j < lines.length; j++) {
+    if (reader.read(lines[j]!)) return true;
+    if (columns(/^[ \t]*/.exec(lines[j]!)![0]) <= first.col) return false;
+  }
+  return false;
 }
 
 /**
  * Reads Markdown into blocks. Paragraph text is passed through as inline Markdown (see inlineMd).
- * With `lists` (the default), a run of lines that holds two item lines in a row becomes a list from
- * the first of them; the lines before it are a paragraph. A numbered line is an item only when it
+ * With `lists` (the default), a run of lines that holds two item lines in a row (the first may wrap
+ * onto lines indented past its marker) becomes a list from the first of them; the lines before it
+ * are a paragraph. A numbered line is an item only when it
  * counts on from the item before it (see ItemReader). A lone item line, and items with blank
  * lines between them, stay paragraphs. A `<!-- list -->` or `<!-- end list -->` line that starts a
  * block is no text; after a list (the Markdown export writes the end marker between two lists of
