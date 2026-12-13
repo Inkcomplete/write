@@ -4,15 +4,13 @@
 // routes the board draws (routeLines). Only shapes: no text, arrowheads or labels at this size, and
 // nothing is stored. Never NaN: a place or size that is not a finite number is left out.
 import { CARD_W } from './layout';
-import { routeLines, routePath, type LineIn } from './route';
+import { PAIR, routeLines, routePath, type LineIn } from './route';
 import type { CardState, CardWidth, Rect } from './types';
 
 /** The frame's width over its height. */
 export const MINI_ASPECT = 16 / 10;
 /** A card the board has not measured counts as this tall, by its width. */
 export const MINI_HEIGHT: Readonly<Record<CardWidth, number>> = { s: 100, m: 120, l: 140 };
-/** One of a pair of opposite lines runs this far to one side, as on the board. A copy of PAIR in src/app/WorldLines.tsx (half of SLOT in src/world/route.ts): to be one constant once those files settle. */
-const PAIR = 8;
 
 export interface MiniCard {
   id: string;

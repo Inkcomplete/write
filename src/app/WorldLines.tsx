@@ -9,14 +9,12 @@ import { useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, 
 import { WorldUiContext, flipLine, relabelLine, removeLine } from './worldUi';
 import { cardName } from './worldWords';
 import { arrowHead, hitLine, type Point, type Segment } from '../world/geometry';
-import { HEAD, chipRect, chipSize, labelPoint, placeLabels, routeLines, routePath, type LineIn, type Route } from '../world/route';
+import { HEAD, PAIR, chipRect, chipSize, labelPoint, placeLabels, routeLines, routePath, type LineIn, type Route } from '../world/route';
 import type { World, WorldCard } from '../world/model';
 import type { Rect } from '../world/types';
 
 /** A click this many pixels on the screen from a line takes it, at any zoom. */
 export const LINE_TOLERANCE = 8;
-/** One of a pair of opposite lines is drawn this far to one side, the other as far to the other. */
-const PAIR = 8;
 /** A tag stands this far from its card's edge; the first one's middle is this far down; the next this far below. */
 const STUB = 24;
 const TAG_TOP = 18;

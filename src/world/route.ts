@@ -195,6 +195,8 @@ function choose(a: Rect, b: Rect, offset: number): Plan | null {
 
 /** Points on one side of a card are this far apart, closer only on a short side, never closer than SLOT_MIN. */
 export const SLOT = 16;
+/** One of a pair of opposite lines is drawn this far to one side, the other as far to the other: half a slot. */
+export const PAIR = SLOT / 2;
 const SLOT_MIN = 6;
 /** A moved leg keeps this far from the other card. */
 const CLEAR = 12;
