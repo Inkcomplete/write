@@ -13,6 +13,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "e2e": "playwright test",
+    "screenshots": "playwright test -c scripts/screenshots/playwright.config.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
