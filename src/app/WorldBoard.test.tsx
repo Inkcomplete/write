@@ -305,6 +305,35 @@ describe('the Board', () => {
     await waitFor(async () => expect(await placeOf(id)).toEqual({ x: 140, y: 120 }));
   });
 
+  it('lifting a pinching finger while a third stays down ends the pinch there', async () => {
+    await card('Harbour', 100, 100);
+    const region = await openBoard();
+    expect(await screen.findByText('100%')).toBeVisible();
+    const touch = (id: number, x: number, y: number) => ({ pointerId: id, pointerType: 'touch', button: 0, clientX: x, clientY: y });
+    fireEvent.pointerDown(region, touch(1, 100, 100));
+    fireEvent.pointerDown(region, touch(2, 300, 100));
+    fireEvent.pointerMove(region, touch(2, 500, 100));
+    fireEvent.pointerDown(region, touch(3, 50, 50));
+    fireEvent.pointerUp(region, touch(1, 100, 100));
+    // The pinch ended with the finger, the other two still down: its view is kept (remembered within a second).
+    expect(await screen.findByText('200%')).toBeVisible();
+    await waitFor(() => expect(readWorldView(pid).boards[magic]?.zoom).toBe(2), { timeout: 2500 });
+    // The fingers still down move nothing.
+    fireEvent.pointerMove(region, touch(2, 700, 300));
+    fireEvent.pointerMove(region, touch(3, 90, 400));
+    expect(screen.getByText('200%')).toBeVisible();
+    fireEvent.pointerUp(region, touch(2, 700, 300));
+    fireEvent.pointerUp(region, touch(3, 90, 400));
+    expect(screen.getByText('200%')).toBeVisible();
+    // The next pinch works from there.
+    fireEvent.pointerDown(region, touch(4, 100, 100));
+    fireEvent.pointerDown(region, touch(5, 300, 100));
+    fireEvent.pointerMove(region, touch(5, 200, 100));
+    fireEvent.pointerUp(region, touch(5, 200, 100));
+    fireEvent.pointerUp(region, touch(4, 100, 100));
+    expect(await screen.findByText('100%')).toBeVisible();
+  });
+
   it('a card a sync pass moved to another board mid-drag is not placed by the drop', async () => {
     const places = await store.createBoard(pid, 'Places');
     const id = await card('Harbour', 100, 100);

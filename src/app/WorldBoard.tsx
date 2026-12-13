@@ -610,8 +610,9 @@ export default function WorldBoard({
     if (!g) return;
     if (g.kind === 'card') for (const el of g.els) el.classList.remove('dragging');
     if (g.kind === 'pinch') {
-      // One finger lifted ends the pinch; the other does nothing more until it is lifted too.
-      if (pointers.current.size < 2) {
+      // One of its two fingers lifted ends the pinch (also with a third finger still down); the
+      // fingers left do nothing more until they are lifted too. A third finger lifted changes nothing.
+      if (pointers.current.size < 2 || g.ids.includes(e.pointerId)) {
         gesture.current = null;
         paintView();
         setView(viewRef.current);
