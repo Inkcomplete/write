@@ -434,6 +434,26 @@ describe('cards and boards of Rule the World in the trash', () => {
     await waitFor(async () => expect(await store.db.files.get([pid, cardTextPath(card)])).toBeUndefined());
   });
 
+  it('Delete for good on a board takes its cards’ text files too, and leaves other cards', async () => {
+    const magic = await store.createBoard(pid, 'Magic');
+    const kept = await store.createCard(pid, { boardId: magic, title: 'Devourers', x: 80, y: 80 });
+    const places = await store.createBoard(pid, 'Places');
+    const harbour = await store.createCard(pid, { boardId: places, title: 'Harbour', x: 80, y: 80 });
+    const road = await store.createCard(pid, { boardId: places, title: 'Road', x: 400, y: 80 });
+    await store.trashBoard(pid, places);
+    await openTrash();
+    await userEvent.click(await page().findByRole('button', { name: 'Delete Board: Places, 2 cards for good' }));
+    const ask = await screen.findByRole('dialog');
+    expect(within(ask).getByText('Delete the board “Places” and its 2 cards for good? This cannot be undone.')).toBeVisible();
+    await userEvent.click(within(ask).getByRole('button', { name: 'Delete for good' }));
+    expect(await page().findByText('The trash is empty.')).toBeVisible();
+    for (const id of [harbour, road]) expect(await store.db.files.get([pid, cardTextPath(id)])).toBeUndefined();
+    expect(await store.db.files.get([pid, cardTextPath(kept)])).toBeTruthy();
+    const w = await world();
+    expect(w.boards.map((b) => b.name)).toEqual(['Magic']);
+    expect(w.trashedBoards).toEqual([]);
+  });
+
   it('Empty trash takes cards and boards', async () => {
     const magic = await store.createBoard(pid, 'Magic');
     const card = await store.createCard(pid, { boardId: magic, title: 'Devourers', x: 80, y: 80 });
