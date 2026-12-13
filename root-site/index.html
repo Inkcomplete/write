@@ -73,6 +73,12 @@
   figure { margin: 0; }
   .shot { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 10px; }
   figcaption { margin-top: 8px; color: var(--muted); font-size: 14px; }
+  .zoom { display: block; cursor: zoom-in; border-radius: 10px; }
+  .shots figure { scroll-margin-top: 24px; }
+  .big { display: none; }
+  .big:target { display: flex; flex-direction: column; align-items: center; position: fixed; inset: 0; z-index: 10; overflow: auto; padding: 16px; background: var(--bg); cursor: zoom-out; text-decoration: none; }
+  .big img { display: block; width: max(900px, min(96vw, 160vh)); max-width: none; height: auto; margin: auto; border: 1px solid var(--border); border-radius: 10px; }
+  .big span { order: -1; position: sticky; left: 0; margin-bottom: 12px; color: var(--muted); font-size: 14px; text-decoration: underline; }
   section { padding: 36px 0 8px; }
   h2 { margin: 0 0 14px; font-size: 26px; line-height: 1.25; font-weight: 600; }
   h3 { margin: 0 0 6px; font-size: 18px; font-weight: 600; }
@@ -150,10 +156,10 @@
 <section aria-labelledby="look">
   <h2 id="look">A closer look</h2>
   <div class="shots">
-    <figure><img class="shot" loading="lazy" src="corkboard.jpg" width="1440" height="900" alt="The corkboard: scenes as index cards grouped by chapter."><figcaption>Make a Scene, the corkboard.</figcaption></figure>
-    <figure><img class="shot" loading="lazy" src="plot-grid.jpg" width="1440" height="900" alt="The plot grid: scenes as rows and plot lines as columns."><figcaption>Plotris, the plot grid.</figcaption></figure>
-    <figure><img class="shot" loading="lazy" src="world-board.jpg" width="1440" height="900" alt="A world-building board: cards in two areas joined by labelled lines, one card open beside the board."><figcaption>Rule the World, the world-building board.</figcaption></figure>
-    <figure><img class="shot" loading="lazy" src="screenplay.jpg" width="1440" height="900" alt="The script editor with a scene heading, action and dialogue."><figcaption>A screenplay in the script editor.</figcaption></figure>
+    <figure id="shot-corkboard"><a class="zoom" href="#big-corkboard" aria-label="Show the picture of the corkboard bigger"><img class="shot" loading="lazy" src="corkboard.jpg" width="1440" height="900" alt="The corkboard: scenes as index cards grouped by chapter."></a><figcaption>Make a Scene, the corkboard.</figcaption><a class="big" id="big-corkboard" href="#shot-corkboard" aria-label="Close the bigger picture"><img loading="lazy" src="corkboard.jpg" width="1440" height="900" alt="The corkboard: scenes as index cards grouped by chapter."><span>Close</span></a></figure>
+    <figure id="shot-plot-grid"><a class="zoom" href="#big-plot-grid" aria-label="Show the picture of the plot grid bigger"><img class="shot" loading="lazy" src="plot-grid.jpg" width="1440" height="900" alt="The plot grid: scenes as rows and plot lines as columns."></a><figcaption>Plotris, the plot grid.</figcaption><a class="big" id="big-plot-grid" href="#shot-plot-grid" aria-label="Close the bigger picture"><img loading="lazy" src="plot-grid.jpg" width="1440" height="900" alt="The plot grid: scenes as rows and plot lines as columns."><span>Close</span></a></figure>
+    <figure id="shot-world-board"><a class="zoom" href="#big-world-board" aria-label="Show the picture of the world-building board bigger"><img class="shot" loading="lazy" src="world-board.jpg" width="1440" height="900" alt="A world-building board: cards in two areas joined by labelled lines, one card open beside the board."></a><figcaption>Rule the World, the world-building board.</figcaption><a class="big" id="big-world-board" href="#shot-world-board" aria-label="Close the bigger picture"><img loading="lazy" src="world-board.jpg" width="1440" height="900" alt="A world-building board: cards in two areas joined by labelled lines, one card open beside the board."><span>Close</span></a></figure>
+    <figure id="shot-screenplay"><a class="zoom" href="#big-screenplay" aria-label="Show the picture of the script editor bigger"><img class="shot" loading="lazy" src="screenplay.jpg" width="1440" height="900" alt="The script editor with a scene heading, action and dialogue."></a><figcaption>A screenplay in the script editor.</figcaption><a class="big" id="big-screenplay" href="#shot-screenplay" aria-label="Close the bigger picture"><img loading="lazy" src="screenplay.jpg" width="1440" height="900" alt="The script editor with a scene heading, action and dialogue."><span>Close</span></a></figure>
   </div>
 </section>
 
