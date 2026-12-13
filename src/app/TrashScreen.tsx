@@ -22,8 +22,6 @@ import type { ProviderId } from '../store/db';
 import { pictureExtOf } from '../project/paths';
 import type { Version } from '../history/historyDb';
 import { UNTITLED_NOTE } from '../project/binder';
-import { buildWorld, type World, type WorldCard } from '../world/model';
-import { readingOrder } from '../world/layout';
 
 export const KIND_LABEL: Record<TrashKind, string> = {
   scene: 'Scene',
@@ -55,12 +53,12 @@ const UNTITLED: Record<TrashKind, string> = {
   board: 'Untitled board',
 };
 
-/** The name a row shows. */
-const nameOf = (item: { kind: TrashKind; title: string }) => item.title || UNTITLED[item.kind];
+/** An item's own name: its title, or what an untitled one of its kind is called. */
+const titleOf = (item: { kind: TrashKind; title: string }) => item.title || UNTITLED[item.kind];
 
-/** The Kind cell: a board's says how many cards went to the trash with it (`Board · 12 cards`). */
-const kindOf = (item: TrashItem): string =>
-  item.kind === 'board' && item.cards !== undefined ? `${KIND_LABEL.board} · ${plural(item.cards, 'card')}` : KIND_LABEL[item.kind];
+/** The name a row shows: a board's says how many cards went to the trash with it (`Board: Magic, 12 cards`). */
+const nameOf = (item: { kind: TrashKind; title: string; cards?: number }) =>
+  item.kind === 'board' ? `${KIND_LABEL.board}: ${titleOf(item)}, ${plural(item.cards ?? 0, 'card')}` : titleOf(item);
 
 /** Where a restored item went, for `Restored “<title>” to <place>.` */
 function placeOf(r: TrashRestore): string {
@@ -68,12 +66,19 @@ function placeOf(r: TrashRestore): string {
   if (r.where === 'end-of-folder') return `the end of “${r.folderTitle ?? ''}”`;
   if (r.where === 'bible') return 'the story bible';
   if (r.where === 'pictures') return 'the pictures';
-  // Rule the World (Task 3; the Trash screen's own wording for the world may still change).
-  if (r.kind === 'board') return 'the boards';
-  if (r.where === 'board') return `its board “${r.boardTitle ?? ''}”`;
-  if (r.where === 'other-board') return `the board “${r.boardTitle ?? ''}”`;
-  if (r.where === 'new-board') return `a new board, “${r.boardTitle ?? ''}”`;
   return 'the end of the book';
+}
+
+/** What the screen says after a restore. `cards`: how many cards a board's row listed. */
+function restoredSaid(item: { kind: TrashKind }, r: TrashRestore, cards?: number): string {
+  const name = titleOf({ kind: item.kind, title: r.title });
+  if (r.where === 'already-there') return `“${name}” is already in the book.`;
+  // Rule the World: a board comes back with its cards; a card to its board, or the first board, or a new one.
+  if (r.kind === 'board') return cards ? `Restored the board “${name}” with its ${plural(cards, 'card')}.` : `Restored the board “${name}”.`;
+  if (r.where === 'board') return `Restored “${name}” to the board “${r.boardTitle ?? ''}”.`;
+  if (r.where === 'other-board') return `Restored “${name}” to the board “${r.boardTitle ?? ''}”. Its own board is gone.`;
+  if (r.where === 'new-board') return `Restored “${name}” to a new board, “${r.boardTitle ?? ''}”. Its own board is gone.`;
+  return `Restored “${name}” to ${placeOf(r)}.`;
 }
 
 function restoredHref(projectId: string, r: TrashRestore): string {
@@ -130,11 +135,6 @@ function Thumb({ projectId, path }: { projectId: string; path: string }) {
     };
   }, [projectId, path]);
   return <span className="trash-thumb">{url && <img src={url} alt="" />}</span>;
-}
-
-/** The cards that went to the trash with a board (those not trashed on their own), in reading order. */
-function cardsOnTrashedBoard(world: World, boardId: string): WorldCard[] {
-  return readingOrder([...world.cards.values()].filter((c) => c.boardId === boardId && c.bin === 'no'));
 }
 
 const READ_FAILED = 'Could not read this text. Try again.';
@@ -217,11 +217,7 @@ export default function TrashScreen({ projectId }: { projectId: string }) {
     after('trash', index);
     try {
       const r = await store.restoreFromTrash(projectId, item.path);
-      setSaid(
-        r.where === 'already-there'
-          ? { text: `“${nameOf({ kind: item.kind, title: r.title })}” is already in the book.`, restored: r }
-          : { text: `Restored “${nameOf({ kind: item.kind, title: r.title })}” to ${placeOf(r)}.`, restored: r },
-      );
+      setSaid({ text: restoredSaid(item, r, item.cards), restored: r });
       await changed(r.kind === 'picture');
     } catch (e) {
       console.error(e);
@@ -237,7 +233,7 @@ export default function TrashScreen({ projectId }: { projectId: string }) {
     after('trash', index);
     try {
       await store.deleteForGood(projectId, item.path);
-      setSaid({ text: `Deleted “${nameOf(item)}” for good.` });
+      setSaid({ text: item.kind === 'board' ? `Deleted the board “${titleOf(item)}” for good.` : `Deleted “${nameOf(item)}” for good.` });
     } catch (e) {
       // It can fail after the file went (its earlier versions could not be deleted): the list says what is left.
       console.error(e);
@@ -269,7 +265,7 @@ export default function TrashScreen({ projectId }: { projectId: string }) {
     try {
       const r = await store.restoreRemoved(projectId, item.versionId);
       if (!r) throw new Error('not restored');
-      setSaid({ text: `Restored “${nameOf({ kind: item.kind, title: r.title })}” to ${placeOf(r)}.`, restored: r });
+      setSaid({ text: restoredSaid(item, r), restored: r });
       await changed(false);
     } catch (e) {
       console.error(e);
@@ -353,13 +349,15 @@ export default function TrashScreen({ projectId }: { projectId: string }) {
                         {item.kind === 'copy' && <span className="muted trash-help">{EXTRA_COPY_HELP}</span>}
                       </span>
                     </th>
-                    <td role="cell" data-label="Kind">{kindOf(item)}</td>
+                    <td role="cell" data-label="Kind">{KIND_LABEL[item.kind]}</td>
                     <td role="cell" data-label="Moved to trash">{item.trashedAt ? <time dateTime={item.trashedAt}>{formatWhen(item.trashedAt)}</time> : '—'}</td>
                     <td role="cell" data-label="Size">{formatSize(item.bytes)}</td>
                     <td role="cell" className="trash-actions">
-                      <button type="button" aria-label={`View ${name}`} disabled={busy === item.path || busy === 'all'} onClick={() => setDialog({ kind: 'view', item })}>
-                        View
-                      </button>
+                      {item.kind !== 'board' && (
+                        <button type="button" aria-label={`View ${name}`} disabled={busy === item.path || busy === 'all'} onClick={() => setDialog({ kind: 'view', item })}>
+                          View
+                        </button>
+                      )}
                       <button type="button" aria-label={`Restore ${name}`} disabled={busy === item.path || busy === 'all'} onClick={() => void running(item.path, () => restore(item, index))}>
                         Restore
                       </button>
@@ -447,7 +445,9 @@ export default function TrashScreen({ projectId }: { projectId: string }) {
           text={
             dialog.item.kind === 'picture'
               ? 'Delete this picture for good? This cannot be undone.'
-              : `Delete “${nameOf(dialog.item)}” for good? This cannot be undone. Its earlier versions are deleted too.`
+              : dialog.item.kind === 'board'
+                ? `Delete the board “${titleOf(dialog.item)}” and its ${plural(dialog.item.cards ?? 0, 'card')} for good? This cannot be undone.`
+                : `Delete “${nameOf(dialog.item)}” for good? This cannot be undone. Its earlier versions are deleted too.`
           }
           confirmLabel="Delete for good"
           danger
@@ -513,19 +513,14 @@ function TrashView({
   const store = getStore();
   const itemId = item?.id ?? removed!.itemId;
   const picture = item?.kind === 'picture' ? item.path : null;
-  const board = item?.kind === 'board' ? item.id : null;
-  const boardCards = useLive(
-    () => (board ? store.worldFiles(projectId).then((files) => cardsOnTrashedBoard(buildWorld(files), board)) : Promise.resolve(null)),
-    [projectId, board],
-  );
   const url = usePictureUrl(projectId, picture);
   const [text, setText] = useState<{ body: string; script: boolean } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [versionProblem, setVersionProblem] = useState<string | null>(null);
-  const versions = useLive(() => (picture || board ? Promise.resolve([] as Version[]) : store.history.listVersions(projectId, itemId)), [projectId, itemId, picture, board]);
+  const versions = useLive(() => (picture ? Promise.resolve([] as Version[]) : store.history.listVersions(projectId, itemId)), [projectId, itemId, picture]);
   const [open, setOpen] = useState<{ version: Version; body: string } | null>(null);
   useEffect(() => {
-    if (picture || board) return;
+    if (picture) return;
     let live = true;
     const read = item ? store.readTrashText(projectId, item.path).then((t) => t && { text: t, path: item.path }) : store.history.readVersion(removed!.versionId).then((v) => v && { text: v.text, path: v.version.path });
     void read
@@ -541,7 +536,7 @@ function TrashView({
     return () => {
       live = false;
     };
-  }, [projectId, item, removed, picture, board, store]);
+  }, [projectId, item, removed, picture, store]);
   const view = async (v: Version) => {
     setVersionProblem(null);
     if (open?.version.id === v.id) return setOpen(null);
@@ -570,22 +565,7 @@ function TrashView({
             {problem}
           </p>
         )}
-        {board ? (
-          boardCards && (
-            <section className="trash-board-cards" aria-labelledby={`${titleId}-cards`}>
-              <h3 id={`${titleId}-cards`}>Cards on this board</h3>
-              {boardCards.length === 0 ? (
-                <p>No cards went to the trash with it.</p>
-              ) : (
-                <ul aria-labelledby={`${titleId}-cards`}>
-                  {boardCards.map((c) => (
-                    <li key={c.id}>{c.title.trim() || 'Untitled card'}</li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          )
-        ) : picture ? (
+        {picture ? (
           <figure className="trash-picture">
             {url && <img src={url} alt={item?.title || 'Picture'} />}
             {item?.title && <figcaption>{item.title}</figcaption>}

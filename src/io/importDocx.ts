@@ -10,12 +10,12 @@ export interface Dropped {
   images: number;
 }
 
-const STYLE_MAP = ["p[style-name='Title'] => h1:fresh"];
+export const STYLE_MAP = ["p[style-name='Title'] => h1:fresh"];
 const BREAK_TEXT = /^(\*\*\*|\* \* \*|#)$/;
 
 const count = (xml: string, re: RegExp) => xml.match(re)?.length ?? 0;
 
-function countDropped(data: ArrayBuffer): Dropped {
+export function countDropped(data: ArrayBuffer): Dropped {
   let xml: string;
   try {
     const files = unzipSync(new Uint8Array(data), { filter: (f) => f.name === 'word/document.xml' });
@@ -76,7 +76,7 @@ function collect(parent: Element, out: Block[]): void {
 }
 
 /** Mammoth renders footnotes as a trailing list plus superscript links; neither belongs in the prose. */
-function removeFootnotes(root: Element): void {
+export function removeFootnotes(root: Element): void {
   for (const a of Array.from(root.querySelectorAll('a[href^="#footnote-ref-"], a[href^="#footnote-"]'))) {
     (a.closest('sup') ?? a).remove();
   }

@@ -179,3 +179,26 @@ export function SendDialog({ world, cardId, onSend, onClose }: { world: World; c
     </Shell>
   );
 }
+
+/** A board's Merge into…: the other boards to choose from. */
+export function MergeDialog({ world, boardId, onMerge, onClose }: { world: World; boardId: string; onMerge(intoId: string): void; onClose(): void }) {
+  const name = boardName(world, boardId);
+  const [to, setTo] = useState<string | null>(null);
+  const others = world.boards.filter((b) => b.id !== boardId);
+  return (
+    <Shell title={`Merge “${name}” into…`} action="Merge" disabled={!to || !others.some((b) => b.id === to)} onAction={() => to && onMerge(to)} onClose={onClose}>
+      <Choices legend="Boards" options={others.map((b) => ({ value: b.id, label: b.name }))} value={to} onChange={setTo} />
+      <p>{`Every card of “${name}” moves to the board you choose, into a new area named “${name}”. Lines are kept. The board “${name}” is then removed.`}</p>
+    </Shell>
+  );
+}
+
+/** A board's Mark all cards as…: one state for every card on it. */
+export function MarkAllDialog({ world, boardId, onMark, onClose }: { world: World; boardId: string; onMark(state: CardState): void; onClose(): void }) {
+  const [to, setTo] = useState<CardState | null>(null);
+  return (
+    <Shell title={`Mark all cards on “${boardName(world, boardId)}” as…`} action="Mark" disabled={!to} onAction={() => to && onMark(to)} onClose={onClose}>
+      <Choices<CardState> legend="State" options={(['idea', 'settled', 'question'] as const).map((s) => ({ value: s, label: STATE_LABELS[s] }))} value={to} onChange={setTo} />
+    </Shell>
+  );
+}

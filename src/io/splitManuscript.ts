@@ -10,7 +10,7 @@ export interface ImportedChapter {
  * backslash before any ASCII punctuation is an escape, as a Markdown reader and the editor read it
  * (the Markdown export escapes `<`, `[`, `|` and the like in titles too).
  */
-function plainTitle(text: string, fallback: string): string {
+export function plainTitle(text: string, fallback: string): string {
   const t = text.replace(/\\([!-/:-@[-`{-~])|\*+/g, (_m, c: string | undefined) => c ?? '').trim();
   return t || fallback;
 }

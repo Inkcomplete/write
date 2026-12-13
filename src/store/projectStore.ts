@@ -79,7 +79,7 @@ import {
 } from '../project/paths';
 import { isAppId, newId } from '../project/ids';
 import { parseCardFile, serializeCardFile } from '../world/cardFile';
-import { CARD_MAX_H, CARD_W, FREE_GAP, freeSpot } from '../world/layout';
+import { CARD_MAX_H, CARD_W, FREE_GAP, freeSpot, gridFrom } from '../world/layout';
 import { buildWorld, cardsOn, isLive, type World } from '../world/model';
 import { newBoardFile, newPlacing, parseWorldRecord, serializeWorldRecord } from '../world/records';
 import { EPOCH, setReg } from '../world/registers';
@@ -425,7 +425,10 @@ export interface MergeUndo {
   fromId: string;
   intoId: string;
   areaId: string;
+  /** Each card's place on `from` before the merge. */
   cards: { id: string; x: number; y: number }[];
+  /** Each card's place on `into` after it: undoing moves back only a card still there. */
+  to?: { id: string; x: number; y: number }[];
 }
 
 /** The world as stored: buildWorld's, the records that could be read (by card and by board id) and the cards' texts. */
@@ -2837,9 +2840,11 @@ export class ProjectStore {
         const at = new Date().toISOString();
         const area: AreaRec = { name: { v: from.name, at }, rect: { v: rect, at }, gone: { v: false, at } };
         await this.updateBoardFile(projectId, intoId, (b) => ({ ...b, areas: { ...b.areas, [undo.areaId]: area } }));
+        undo.to = [];
         for (const c of cards) {
           const place = { x: coord(spot.x + pad + c.x - minX), y: coord(spot.y + 2 * pad + c.y - minY) };
           await this.updatePlacing(projectId, c.id, (p) => ({ ...p, board: setReg(p.board, intoId), place: setReg(p.place, place) }));
+          undo.to.push({ id: c.id, ...place });
         }
       }
       await this.updateBoardFile(projectId, fromId, (b) => ({ ...b, bin: setReg(b.bin, 'gone') }));
@@ -2847,12 +2852,19 @@ export class ProjectStore {
     });
   }
 
-  /** Undoes a merge: each card still on `into` goes back to `from` at its old place, the area is removed and the board comes back. */
+  /**
+   * Undoes a merge: each card still on `into` where the merge put it, and not in the trash, goes
+   * back to `from` at its old place (one moved or trashed since, here or on another device, stays
+   * where it is now); the area is removed and the board comes back.
+   */
   async undoMerge(projectId: string, undo: MergeUndo): Promise<void> {
     await this.tx('rw', this.worldTables, async () => {
       for (const c of undo.cards) {
+        const to = undo.to?.find((t) => t.id === c.id);
         await this.updatePlacing(projectId, c.id, (p) =>
-          p.board.v === undo.intoId ? { ...p, board: setReg(p.board, undo.fromId), place: setReg(p.place, { x: coord(c.x), y: coord(c.y) }) } : p,
+          p.board.v === undo.intoId && p.bin.v === 'no' && (!to || (p.place.v.x === to.x && p.place.v.y === to.y))
+            ? { ...p, board: setReg(p.board, undo.fromId), place: setReg(p.place, { x: coord(c.x), y: coord(c.y) }) }
+            : p,
         );
       }
       if (undo.areaId) {
@@ -2874,6 +2886,37 @@ export class ProjectStore {
       if (card.boardId === boardId) return true;
       const spot = freeSpot(world, boardId);
       return (await this.updatePlacing(projectId, id, (p) => ({ ...p, board: setReg(p.board, boardId), place: setReg(p.place, spot) }))) !== null;
+    });
+  }
+
+  /**
+   * Import a document (Task 8): new boards, last in the order in the order given, each with its
+   * cards laid out from (80, 80) in the grid (gridFrom) in the order given, width `m`, all of the
+   * board's chosen state; nothing linked. One transaction; never changes an existing file.
+   * Resolves the new boards' ids. NotFoundError for a book that is not here.
+   */
+  async importWorld(projectId: string, boards: { name: string; state: CardState; cards: { title: string; body: string }[] }[]): Promise<string[]> {
+    return this.tx('rw', this.worldTables, async () => {
+      if (!(await this.db.projects.get(projectId))) throw new NotFoundError(`Project ${projectId} not found`);
+      const { world } = await this.worldState(projectId);
+      const orders = [...world.boards, ...world.trashedBoards].map((b) => b.order);
+      const first = orders.length ? Math.floor(Math.max(...orders)) + 1 : 1;
+      const at = new Date();
+      const ids: string[] = [];
+      for (const [i, board] of boards.entries()) {
+        const boardId = newId();
+        await this.putFile(projectId, boardFilePath(boardId), serializeWorldRecord({ kind: 'board', value: newBoardFile(boardId, worldName(board.name) || UNTITLED_BOARD, first + i, at) }));
+        const spots = gridFrom({ x: FREE_GAP, y: FREE_GAP }, board.cards.length);
+        for (const [j, card] of board.cards.entries()) {
+          const id = newId();
+          await this.putFile(projectId, cardTextPath(id), serializeCardFile({ id, title: worldName(card.title), updated: at.toISOString() }, card.body));
+          const p = newPlacing(id, boardId, at);
+          const value: Placing = { ...p, place: { v: spots[j]!, at: p.place.at }, width: { v: 'm', at: p.width.at }, state: { v: board.state, at: p.state.at } };
+          await this.putFile(projectId, cardPlacingPath(id), serializeWorldRecord({ kind: 'placing', value }));
+        }
+        ids.push(boardId);
+      }
+      return ids;
     });
   }
 

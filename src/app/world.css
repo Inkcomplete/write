@@ -175,6 +175,15 @@
 .world-choices { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; border: 0; }
 .world-results { max-height: 40vh; overflow-y: auto; }
 
+/* Import a document: the preview of what will be made. */
+.world-dialog.world-import { max-width: 640px; }
+.world-import-table { max-height: 40vh; overflow: auto; }
+.world-import-table table { width: 100%; border-collapse: collapse; }
+.world-import-table caption { text-align: left; font-weight: 600; padding-bottom: 4px; }
+.world-import-table th,
+.world-import-table td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.world-import-table tbody th { font-weight: normal; overflow-wrap: anywhere; }
+
 /* An entry sent from a card (Sideworld). */
 .entry-source { color: var(--fg-soft); }
 

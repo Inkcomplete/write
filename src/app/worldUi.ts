@@ -9,9 +9,9 @@ import { cardName, cardsSaid, STATE_LABELS } from './worldWords';
 import { createUndoStack, type UndoResult, type UndoStack } from './worldUndo';
 import { newId } from '../project/ids';
 import { CARD_W, areaOf, freeSpot } from '../world/layout';
-import type { World, WorldArea, WorldBoard } from '../world/model';
+import { cardsOn, type World, type WorldArea, type WorldBoard } from '../world/model';
 import type { CardState, Rect } from '../world/types';
-import type { ProjectStore } from '../store/projectStore';
+import type { MergeUndo, ProjectStore } from '../store/projectStore';
 
 export interface WorldUi {
   /** Says what happened on the status line; `undo` puts an Undo button beside it. */
@@ -146,6 +146,48 @@ export async function setCardsState(world: World, ids: string[], state: CardStat
   const done = await withUndo(ui, (s, p) => s.placeCards(p, ids.map((id) => ({ id, state }))), (s, p) => s.placeCards(p, before));
   if (done !== null) ui.say(`Marked ${cardsSaid(world, ids)} as ${STATE_LABELS[state]}.`);
   return done !== null;
+}
+
+// ---- Whole boards (Task 8): each is one undo step --------------------------------------------
+
+/**
+ * Merges a board into another (store.mergeBoards): its cards move together into a new area named
+ * after it, its lines kept, and the board is removed. Undoing it brings the board back with every
+ * card still where the merge put it (store.undoMerge); redoing merges again. Resolves whether it merged.
+ */
+export async function mergeBoard(ui: WorldUi, world: World, fromId: string, intoId: string): Promise<boolean> {
+  const name = (id: string) => world.boards.find((b) => b.id === id)?.name ?? '';
+  // The latest merge's own record: a redo makes a new area, and its undo takes that one away.
+  let last: MergeUndo | null = null;
+  const done = await withUndo(
+    ui,
+    async (s, p) => {
+      last = await s.mergeBoards(p, fromId, intoId);
+      return last;
+    },
+    async (s, p) => {
+      if (!last) return false;
+      await s.undoMerge(p, last);
+      return true;
+    },
+  );
+  if (!done) return false;
+  ui.say(`Merged “${name(fromId)}” into “${name(intoId)}”.`, undoLatest(ui));
+  return true;
+}
+
+/** Marks every live card of a board with one state, saying how many, with an Undo that puts each card's own state back. */
+export async function markAllCards(ui: WorldUi, world: World, boardId: string, state: CardState): Promise<boolean> {
+  const cards = cardsOn(world, boardId);
+  const before = cards.map((c) => ({ id: c.id, state: c.state, onBoard: boardId }));
+  const done = await withUndo(
+    ui,
+    (s, p) => s.placeCards(p, cards.map((c) => ({ id: c.id, state, onBoard: boardId }))),
+    (s, p) => s.placeCards(p, before),
+  );
+  if (done === null) return false;
+  ui.say(`Marked ${cardsCount(cards.length)} as ${STATE_LABELS[state]}.`, undoLatest(ui));
+  return true;
 }
 
 /** Adds `Untitled card` to a board at a place; undoing it moves it to the trash, redoing brings it back. Resolves its id. */

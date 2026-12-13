@@ -8,6 +8,7 @@ import WorldBoards from './WorldBoards';
 import WorldOutline from './WorldOutline';
 import WorldCardPanel from './WorldCardPanel';
 import WorldBoard from './WorldBoard';
+import WorldImport, { addsSaid, type ImportChoice } from './WorldImport';
 import { useWorldUndo, type UndoResult } from './worldUndo';
 import { useWideEnough } from './PinnedPanels';
 import { useProject } from './useProject';
@@ -49,6 +50,7 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
   const [boardId, setBoardId] = useState<string | null>(memory.boardId);
   const [panel, setPanel] = useState<{ cardId: string; fresh: boolean } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
   const root = useRef<HTMLElement>(null);
   const headingId = useId();
@@ -209,6 +211,21 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
     setRenaming(id);
   };
 
+  /** Import a document: the new boards, the first of them opened. Not an undo step (the boards can be moved to the trash). */
+  const importBoards = async (boards: ImportChoice[]): Promise<boolean> => {
+    const ids = await useWorld.getState().act((s, p) => s.importWorld(p, boards));
+    if (!ids) return false;
+    setImporting(false);
+    if (ids[0]) openBoard(ids[0]);
+    ui.say(`Added ${addsSaid(ids.length, boards.reduce((n, b) => n + b.cards.length, 0))}.`);
+    ui.focus(['[data-board-button][aria-current="true"]', '.world-board-select select', `#${CSS.escape(headingId)}`]);
+    return true;
+  };
+  const closeImport = () => {
+    setImporting(false);
+    ui.focus(['.world-import-button', `#${CSS.escape(headingId)}`]);
+  };
+
   const empty = world.boards.length === 0;
   // No board and nothing waiting for one: the empty state. A card that arrived before its board is listed instead.
   const nothing = empty && world.unplaced.length === 0;
@@ -269,7 +286,7 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
               <button type="button" className="btn-primary" onClick={() => void addBoard()}>
                 Add a board
               </button>
-              <button type="button" disabled>
+              <button type="button" className="world-import-button" onClick={() => setImporting(true)}>
                 Import a document…
               </button>
             </div>
@@ -281,6 +298,7 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
             renaming={renaming}
             onOpen={openBoard}
             onAdd={() => void addBoard()}
+            onImport={() => setImporting(true)}
             onRename={setRenaming}
             onRenamed={() => setRenaming(null)}
           />
@@ -306,6 +324,7 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
               )}
             </div>
           )}
+          {importing && <WorldImport onImport={importBoards} onClose={closeImport} />}
           {panel && <WorldCardPanel key={projectId} projectId={projectId} cardId={panel.cardId} selectTitle={panel.fresh} onClose={closePanel} />}
         </div>
       </main>

@@ -1,0 +1,147 @@
+// Rule the World, Task 8: a document's blocks into boards and cards (Review Focus 5: documents not
+// shaped like the owner's).
+import { describe, expect, it } from 'vitest';
+import { planWorldImport } from './importPlan';
+import type { RichBlock } from '../io/importRich';
+
+const h = (level: 1 | 2 | 3 | 4 | 5 | 6, text: string): RichBlock => ({ kind: 'h', level, text });
+const p = (text: string): RichBlock => ({ kind: 'p', text });
+const names = (plan: ReturnType<typeof planWorldImport>) => plan.boards.map((b) => [b.name, b.cards.map((c) => c.title)]);
+
+describe('planWorldImport', () => {
+  it('H1 once, H2 three times, H3 eight times: a board per H2, a card per H3, the H1 making nothing', () => {
+    const blocks = [
+      h(1, 'The Salt Road bible'),
+      h(2, 'Magic'),
+      h(3, 'Devourers'),
+      p('They eat salt.'),
+      p('And memory.'),
+      h(3, 'Salt wells'),
+      h(3, 'Songs'),
+      h(2, 'Places'),
+      h(3, 'Harbour'),
+      h(3, 'Flats'),
+      h(3, 'Road'),
+      h(2, 'People'),
+      h(3, 'Mara'),
+      h(3, 'Oren'),
+    ];
+    const plan = planWorldImport(blocks, 'bible.md');
+    expect(plan.shape).toBe('boards');
+    expect(names(plan)).toEqual([
+      ['Magic', ['Devourers', 'Salt wells', 'Songs']],
+      ['Places', ['Harbour', 'Flats', 'Road']],
+      ['People', ['Mara', 'Oren']],
+    ]);
+    expect(plan.boards[0]!.cards[0]!.body).toBe('They eat salt.\n\nAnd memory.');
+  });
+
+  it('text between a board’s heading and its first card is a first card named as the board', () => {
+    const plan = planWorldImport([h(2, 'Magic'), p('How it works.'), h(3, 'Devourers'), p('Hungry.'), h(2, 'Places'), h(3, 'Harbour')], 'bible.md');
+    expect(names(plan)).toEqual([
+      ['Magic', ['Magic', 'Devourers']],
+      ['Places', ['Harbour']],
+    ]);
+    expect(plan.boards[0]!.cards[0]!.body).toBe('How it works.');
+  });
+
+  it('text before the first board heading is a first card on the first board, titled with the heading above it or else the file', () => {
+    const titled = planWorldImport([h(1, 'Bible'), p('Read me first.'), h(2, 'Magic'), h(3, 'Devourers'), h(2, 'Places'), h(3, 'Harbour')], 'bible.md');
+    expect(names(titled)[0]).toEqual(['Magic', ['Bible', 'Devourers']]);
+    expect(titled.boards[0]!.cards[0]!.body).toBe('Read me first.');
+    const untitled = planWorldImport([p('Read me first.'), h(2, 'Magic'), h(3, 'Devourers'), h(2, 'Places')], 'my bible.docx');
+    expect(names(untitled)[0]).toEqual(['Magic', ['my bible', 'Devourers']]);
+  });
+
+  it('H1 three times and H2 six times: boards by H1', () => {
+    const blocks = [h(1, 'A'), h(2, 'a1'), h(2, 'a2'), h(1, 'B'), h(2, 'b1'), h(2, 'b2'), h(1, 'C'), h(2, 'c1'), h(2, 'c2')];
+    expect(names(planWorldImport(blocks, 'x.md'))).toEqual([
+      ['A', ['a1', 'a2']],
+      ['B', ['b1', 'b2']],
+      ['C', ['c1', 'c2']],
+    ]);
+  });
+
+  it('a level skipped (H1 twice, H3 four times): cards by H3', () => {
+    const blocks = [h(1, 'A'), h(3, 'a1'), h(3, 'a2'), h(1, 'B'), h(3, 'b1'), h(3, 'b2')];
+    const plan = planWorldImport(blocks, 'x.md');
+    expect(plan.shape).toBe('boards');
+    expect(names(plan)).toEqual([
+      ['A', ['a1', 'a2']],
+      ['B', ['b1', 'b2']],
+    ]);
+  });
+
+  it('H2 five times under one H1: one-level, one board named after the H1', () => {
+    const blocks = [h(1, 'Bible'), ...['a', 'b', 'c', 'd', 'e'].flatMap((t) => [h(2, t), p(`${t} text`)])];
+    const plan = planWorldImport(blocks, 'bible.docx');
+    expect(plan.shape).toBe('one-level');
+    expect(names(plan)).toEqual([['Bible', ['a', 'b', 'c', 'd', 'e']]]);
+    expect(plan.boards[0]!.cards[4]!.body).toBe('e text');
+  });
+
+  it('H2 five times with no H1: one board named after the file', () => {
+    const plan = planWorldImport(['a', 'b', 'c', 'd', 'e'].map((t) => h(2, t)), 'bible.docx');
+    expect(plan.shape).toBe('one-level');
+    expect(names(plan)).toEqual([['bible', ['a', 'b', 'c', 'd', 'e']]]);
+  });
+
+  it('one H1 and one H2: no-headings, one board and one card named after the H1 holding all the text', () => {
+    const plan = planWorldImport([h(1, 'Bible'), p('One.'), h(2, 'Magic'), p('Two.')], 'bible.md');
+    expect(plan.shape).toBe('no-headings');
+    expect(names(plan)).toEqual([['Bible', ['Bible']]]);
+    expect(plan.boards[0]!.cards[0]!.body).toBe('One.\n\n**Magic**\n\nTwo.');
+  });
+
+  it('no headings: one board and one card named after the file', () => {
+    const plan = planWorldImport([p('One.'), p('Two.')], 'notes.txt');
+    expect(plan.shape).toBe('no-headings');
+    expect(plan.boards).toEqual([{ name: 'notes', cards: [{ title: 'notes', body: 'One.\n\nTwo.' }] }]);
+  });
+
+  it('a heading with nothing under it is a card with an empty text', () => {
+    const plan = planWorldImport([h(2, 'Magic'), h(3, 'Empty'), h(3, 'Full'), p('Text.'), h(2, 'Places')], 'x.md');
+    expect(plan.boards[0]!.cards).toEqual([
+      { title: 'Empty', body: '' },
+      { title: 'Full', body: 'Text.' },
+    ]);
+    expect(plan.boards[1]).toEqual({ name: 'Places', cards: [] });
+  });
+
+  it('two cards with the same title are both kept', () => {
+    const plan = planWorldImport([h(2, 'Magic'), h(3, 'Salt'), p('One.'), h(3, 'Salt'), p('Two.'), h(2, 'Places')], 'x.md');
+    expect(plan.boards[0]!.cards).toEqual([
+      { title: 'Salt', body: 'One.' },
+      { title: 'Salt', body: 'Two.' },
+    ]);
+  });
+
+  it('a title that is only Markdown marks is Untitled; titles are plain text of at most 200 characters', () => {
+    const long = 'x'.repeat(250);
+    const plan = planWorldImport([h(2, '***'), h(3, '**Bold** \\*star'), h(3, long), h(2, 'Places')], 'x.md');
+    expect(plan.boards[0]!.name).toBe('Untitled');
+    expect(plan.boards[0]!.cards.map((c) => c.title)).toEqual(['Bold *star', 'x'.repeat(200)]);
+  });
+
+  it('an H4 under a card is a bold paragraph in its text', () => {
+    const plan = planWorldImport([h(2, 'Magic'), h(3, 'Devourers'), p('Hungry.'), h(4, 'Weak*nesses*'), p('- Water'), h(2, 'Places')], 'x.md');
+    expect(plan.boards[0]!.cards[0]!.body).toBe('Hungry.\n\n**Weaknesses**\n\n- Water');
+  });
+
+  it('300 headings make 300 cards', () => {
+    const blocks = Array.from({ length: 300 }, (_, i) => h(1, `Card ${i + 1}`));
+    const plan = planWorldImport(blocks, 'many.md');
+    expect(plan.boards).toHaveLength(1);
+    expect(plan.boards[0]!.cards).toHaveLength(300);
+    expect(plan.boards[0]!.cards[299]!.title).toBe('Card 300');
+  });
+
+  it('no blocks make nothing', () => {
+    expect(planWorldImport([], 'empty.md').boards).toEqual([]);
+  });
+
+  it('the file’s name is used without its extension', () => {
+    expect(planWorldImport([p('x')], 'The bible.v2.docx').boards[0]!.name).toBe('The bible.v2');
+    expect(planWorldImport([p('x')], 'README').boards[0]!.name).toBe('README');
+  });
+});

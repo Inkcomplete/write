@@ -46,7 +46,7 @@ describe('Rule the World', () => {
     expect(await screen.findByText('No world yet. The book has been waiting anyway.')).toBeVisible();
     expect(screen.getByText('Add a board, or import a document you already have.')).toBeVisible();
     expect(screen.getAllByRole('button', { name: 'Add a board' }).length).toBeGreaterThan(0);
-    expect(screen.getByRole('button', { name: 'Import a document…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Import a document…' })).toBeEnabled();
   });
 
   it('Add a board makes Untitled board and opens it with the name selected', async () => {

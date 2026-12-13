@@ -475,6 +475,24 @@ describe('the world API', () => {
     expect(await store.mergeBoards(id, into, from)).toBeNull();
   });
 
+  it('undoMerge leaves a card moved or trashed since the merge where it is now', async () => {
+    const { store, id, world, card } = await book();
+    const from = await store.createBoard(id, 'Magic');
+    const into = await store.createBoard(id, 'Places');
+    const a = await card(from, 'A', 100, 100);
+    const b = await card(from, 'B', 500, 100);
+    const c = await card(from, 'C', 900, 100);
+    const undo = await store.mergeBoards(id, from, into);
+    // Another device (or the writer) moved A after the merge, and trashed C.
+    await store.placeCards(id, [{ id: a, x: 2000, y: 2000 }]);
+    await store.trashCards(id, [c]);
+    await store.undoMerge(id, undo!);
+    const w = await world();
+    expect(w.cards.get(a)).toMatchObject({ boardId: into, x: 2000, y: 2000 });
+    expect(w.cards.get(b)).toMatchObject({ boardId: from, x: 500, y: 100 });
+    expect(w.cards.get(c)).toMatchObject({ boardId: into, bin: 'trash' });
+  });
+
   it('mergeBoards moves a card whose placing is here and whose text is not yet, and undoMerge puts it back', async () => {
     const { store, id, world, placing, boardRec } = await book();
     const from = await store.createBoard(id, 'Magic');

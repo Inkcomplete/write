@@ -177,3 +177,83 @@ describe('Send to Sideworld', () => {
     expect((await store.readCard(pid, dev)).body).toBe('They eat salt. And iron. Later.');
   });
 });
+
+describe('Merge into… and Mark all cards as…', () => {
+  const boardMenu = async (name: string) => {
+    await userEvent.click(await screen.findByRole('button', { name: `Menu for the board “${name}”` }));
+  };
+
+  it('Merge into… moves the cards into an area named after the board, removes it, and Undo puts everything back', async () => {
+    const salt = await store.createCard(pid, { boardId: magic, title: 'Salt', x: 400, y: 80 });
+    await store.setLine(pid, dev, salt, { label: 'craves' });
+    await store.createCard(pid, { boardId: multiverse, title: 'Stars', x: 80, y: 80 });
+    await store.createBoard(pid, 'Places');
+    openApp(worldHref(pid));
+    await boardMenu('Magic');
+    await userEvent.click(await screen.findByRole('button', { name: 'Merge into…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Merge “Magic” into…' });
+    expect(options(dialog)).toEqual(['Multiverse', 'Places']);
+    expect(
+      within(dialog).getByText('Every card of “Magic” moves to the board you choose, into a new area named “Magic”. Lines are kept. The board “Magic” is then removed.'),
+    ).toBeVisible();
+    expect(within(dialog).getByRole('button', { name: 'Merge' })).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Multiverse' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Merge' }));
+    expect(await screen.findByText('Merged “Magic” into “Multiverse”.')).toBeVisible();
+    await waitFor(async () => expect((await world()).boards.map((b) => b.name)).toEqual(['Multiverse', 'Places']));
+    const w = await world();
+    const area = w.boards[0]!.areas.find((a) => a.name === 'Magic')!;
+    expect(area).toBeTruthy();
+    for (const id of [dev, salt]) expect(w.cards.get(id)!.boardId).toBe(multiverse);
+    expect(w.lines).toEqual([{ from: dev, to: salt, label: 'craves' }]);
+    expect(await screen.findByRole('button', { name: 'Multiverse', current: true })).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText('Undone.')).toBeVisible();
+    const back = await world();
+    expect(back.boards.map((b) => b.name)).toEqual(['Magic', 'Multiverse', 'Places']);
+    expect(back.cards.get(dev)).toMatchObject({ boardId: magic, x: 80, y: 80 });
+    expect(back.cards.get(salt)).toMatchObject({ boardId: magic, x: 400, y: 80 });
+    expect(back.boards[1]!.areas).toEqual([]);
+    expect(back.lines).toEqual([{ from: dev, to: salt, label: 'craves' }]);
+  });
+
+  it('Merge into… is one undo step: Ctrl+Z undoes it and Shift+Ctrl+Z merges again', async () => {
+    openApp(worldHref(pid));
+    await boardMenu('Magic');
+    await userEvent.click(await screen.findByRole('button', { name: 'Merge into…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Merge “Magic” into…' });
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Multiverse' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Merge' }));
+    await screen.findByText('Merged “Magic” into “Multiverse”.');
+    await userEvent.keyboard('{Control>}z{/Control}');
+    expect(await screen.findByText('Undone.')).toBeVisible();
+    expect((await world()).cards.get(dev)!.boardId).toBe(magic);
+    await userEvent.keyboard('{Control>}{Shift>}z{/Shift}{/Control}');
+    expect(await screen.findByText('Redone.')).toBeVisible();
+    expect((await world()).cards.get(dev)!.boardId).toBe(multiverse);
+    await userEvent.keyboard('{Control>}z{/Control}');
+    await waitFor(async () => expect((await world()).cards.get(dev)!.boardId).toBe(magic));
+    expect((await world()).boards.find((b) => b.id === multiverse)!.areas).toEqual([]);
+  });
+
+  it('Mark all cards as Settled changes every live card of the board and no other', async () => {
+    const salt = await store.createCard(pid, { boardId: magic, title: 'Salt', x: 400, y: 80, state: 'question' });
+    const gone = await store.createCard(pid, { boardId: magic, title: 'Gone', x: 700, y: 80 });
+    await store.trashCards(pid, [gone]);
+    const stars = await store.createCard(pid, { boardId: multiverse, title: 'Stars', x: 80, y: 80 });
+    openApp(worldHref(pid));
+    await boardMenu('Magic');
+    await userEvent.click(await screen.findByRole('button', { name: 'Mark all cards as…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Mark all cards on “Magic” as…' });
+    expect(options(dialog)).toEqual(['Idea', 'Settled', 'Open question']);
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Settled' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Mark' }));
+    expect(await screen.findByText('Marked 2 cards as Settled.')).toBeVisible();
+    const w = await world();
+    expect([dev, salt, gone, stars].map((id) => w.cards.get(id)!.state)).toEqual(['settled', 'settled', 'idea', 'idea']);
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText('Undone.')).toBeVisible();
+    const back = await world();
+    expect([dev, salt].map((id) => back.cards.get(id)!.state)).toEqual(['idea', 'question']);
+  });
+});

@@ -9,7 +9,9 @@ import { RenameField } from './BinderRow';
 import { useDismissOutside, useMenu } from './useMenu';
 import { useWideEnough } from './PinnedPanels';
 import { useWorld } from './useWorld';
-import { WorldUiContext, cardsCount } from './worldUi';
+import { WorldUiContext, cardsCount, markAllCards, mergeBoard } from './worldUi';
+import { MarkAllDialog, MergeDialog } from './WorldDialogs';
+import type { CardState } from '../world/types';
 import { cardsOn, type World, type WorldBoard } from '../world/model';
 
 /** More boards than this are listed in a select. */
@@ -33,6 +35,7 @@ export default function WorldBoards({
   renaming,
   onOpen,
   onAdd,
+  onImport,
   onRenamed,
   onRename,
 }: {
@@ -42,12 +45,16 @@ export default function WorldBoards({
   renaming: string | null;
   onOpen(boardId: string): void;
   onAdd(): void;
+  /** Opens Import a document. */
+  onImport(): void;
   onRename(boardId: string): void;
   onRenamed(): void;
 }) {
   const ui = useContext(WorldUiContext);
   const wide = useWideEnough();
   const [menu, setMenu] = useState<string | null>(null);
+  // A board's Merge into… or Mark all cards as… dialog; focus goes back to its menu button after.
+  const [dialog, setDialog] = useState<{ kind: 'merge' | 'mark'; boardId: string } | null>(null);
   useDismissOutside(menu, () => setMenu(null));
   const boards = world.boards;
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
@@ -76,6 +83,23 @@ export default function WorldBoards({
       const away = document.activeElement && document.activeElement !== document.body;
       if (!away) document.querySelector<HTMLElement>(asButtons ? `[data-board-button="${board.id}"]` : `#${CSS.escape(selectId)}`)?.focus();
     });
+  };
+  const closeDialog = () => {
+    const d = dialog;
+    setDialog(null);
+    if (d) focusMenu(`board:${d.boardId}`);
+  };
+  const merge = async (fromId: string, intoId: string) => {
+    setDialog(null);
+    if (await mergeBoard(ui, world, fromId, intoId)) {
+      onOpen(intoId);
+      ui.focus(['[data-board-button][aria-current="true"]', `#${CSS.escape(selectId)}`]);
+    } else focusMenu(`board:${fromId}`);
+  };
+  const markAll = async (boardId: string, state: CardState) => {
+    setDialog(null);
+    await markAllCards(ui, world, boardId, state);
+    focusMenu(`board:${boardId}`);
   };
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
@@ -107,6 +131,16 @@ export default function WorldBoards({
         onDown={() => {
           setMenu(null);
           void move(board, at + 1).then(() => focusMenu(id));
+        }}
+        canMerge={boards.length > 1}
+        canMark={cardsOn(world, board.id).length > 0}
+        onMerge={() => {
+          setMenu(null);
+          setDialog({ kind: 'merge', boardId: board.id });
+        }}
+        onMark={() => {
+          setMenu(null);
+          setDialog({ kind: 'mark', boardId: board.id });
         }}
         onTrash={() => {
           setMenu(null);
@@ -158,6 +192,11 @@ export default function WorldBoards({
       <button type="button" className="world-add-board" onClick={onAdd}>
         Add a board
       </button>
+      <button type="button" className="world-import-button" onClick={onImport}>
+        Import a document…
+      </button>
+      {dialog?.kind === 'merge' && <MergeDialog world={world} boardId={dialog.boardId} onMerge={(into) => void merge(dialog.boardId, into)} onClose={closeDialog} />}
+      {dialog?.kind === 'mark' && <MarkAllDialog world={world} boardId={dialog.boardId} onMark={(state) => void markAll(dialog.boardId, state)} onClose={closeDialog} />}
     </nav>
   );
 }
@@ -210,6 +249,10 @@ function BoardMenu({
   onRename,
   onUp,
   onDown,
+  canMerge,
+  canMark,
+  onMerge,
+  onMark,
   onTrash,
 }: {
   id: string;
@@ -222,6 +265,10 @@ function BoardMenu({
   onRename(): void;
   onUp(): void;
   onDown(): void;
+  canMerge: boolean;
+  canMark: boolean;
+  onMerge(): void;
+  onMark(): void;
   onTrash(): void;
 }) {
   const { rootProps, menuProps } = useMenu({
@@ -248,6 +295,12 @@ function BoardMenu({
           </button>
           <button type="button" disabled={last} onClick={onDown}>
             Move down
+          </button>
+          <button type="button" disabled={!canMerge} onClick={onMerge}>
+            Merge into…
+          </button>
+          <button type="button" disabled={!canMark} onClick={onMark}>
+            Mark all cards as…
           </button>
           <button type="button" onClick={onTrash}>
             Move to trash
