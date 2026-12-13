@@ -1,6 +1,6 @@
 import mammoth from 'mammoth/mammoth.browser';
 import { unzipSync, strFromU8 } from 'fflate';
-import { docToMd, type ListLevel } from '../editor/markdown';
+import { docToMd, LIST_START, type ListLevel } from '../editor/markdown';
 import type { Block } from './splitManuscript';
 
 export interface Dropped {
@@ -66,6 +66,22 @@ function inline(nodes: readonly Node[]): string {
     .replace(/^ | $/g, '');
 }
 
+/**
+ * Inline Markdown for a list item's `nodes`, as the editor writes an item's text (which escapes
+ * less than a paragraph's: a leading `#` or `- ` cannot start anything inside an item), with
+ * white space collapsed as in `inline`.
+ */
+function itemInline(nodes: readonly Node[]): string {
+  const content = nodes.flatMap((n) => inlineNodes(n));
+  const md = docToMd({ type: 'doc', content: [{ type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'paragraph', content }] }] }] });
+  const prefix = `${LIST_START}\n\n-`;
+  if (!md.startsWith(prefix)) return inline(nodes); // not expected: the paragraph form keeps every character too
+  return md
+    .slice(prefix.length)
+    .replace(/[ \t\r\n]+/g, ' ')
+    .replace(/^ | $/g, '');
+}
+
 /** A paragraph of only (non-breaking) spaces is empty. */
 const isBlank = (text: string) => !/\S/.test(text);
 
@@ -83,7 +99,7 @@ function listItems(list: Element, level: ListLevel, out: Item[]): void {
   const ordered = list.tagName === 'OL';
   const deeper = Math.min(level + 1, 2) as ListLevel;
   const push = (nodes: readonly Node[]) => {
-    const md = inline(nodes);
+    const md = itemInline(nodes);
     if (!isBlank(md)) out.push({ level, ordered, md });
   };
   for (const child of Array.from(list.children)) {

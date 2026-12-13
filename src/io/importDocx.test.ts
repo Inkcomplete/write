@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { strToU8, zipSync } from 'fflate';
 import { docxToBlocks, htmlToBlocks } from './importDocx';
-import { mdToDoc } from '../editor/markdown';
+import { docToMd, mdToDoc } from '../editor/markdown';
 import { splitManuscript, type Block } from './splitManuscript';
 import { buildManuscript, type ManuscriptInput } from '../export/manuscript';
 import { buildDocx } from '../export/docx';
@@ -152,6 +152,14 @@ describe('lists, strike-through and underline', () => {
       { kind: 'list', items: [item(0, false, 'd')] },
     ]);
     expect(splitManuscript(blocks)[0]!.scenes[0]!.body).toBe('<!-- list -->\n\n- a\n\n    - b\n\n    - c\n\n<!-- list -->\n\n- d');
+  });
+
+  it('item text is stored as the editor writes it, so the first save changes nothing', () => {
+    const blocks = htmlToBlocks('<ul><li># heading-like</li><li>- dash</li><li>1. number</li><li>&gt; quote</li><li>*star* and _under_</li></ul><p># para</p>');
+    const stored = splitManuscript(blocks)[0]!.scenes[0]!.body;
+    expect(docToMd(mdToDoc(stored))).toBe(stored);
+    // Every character is still there.
+    expect(mdToDoc(stored).content![0]!.content!.map((li) => li.content![0]!.content![0]!.text)).toEqual(['# heading-like', '- dash', '1. number', '> quote', '*star* and _under_']);
   });
 
   it('a Word file from the Word export keeps its lists, strike-through and underline', async () => {
