@@ -115,6 +115,11 @@ describe('the importer’s escapes (step 7; preflight F43, step 6b M1)', () => {
 describe('lists, strike-through and underline', () => {
   const item = (level: 0 | 1 | 2, ordered: boolean, md: string) => ({ level, ordered, md });
 
+  it('an underlined or struck heading gives a plain chapter or scene title (final review I3)', () => {
+    const book = splitManuscript(htmlToBlocks('<h1><u>Chapter One</u></h1><h2><s>Old</s> <u>Scene</u></h2><p>Text.</p>'));
+    expect(book).toEqual([{ title: 'Chapter One', scenes: [{ title: 'Old Scene', body: 'Text.' }] }]);
+  });
+
   it('keeps lists, with nesting and kind', () => {
     expect(htmlToBlocks('<ul><li>a<ol><li>b</li></ol></li><li><strong>c</strong></li></ul><p>d</p>')).toEqual([
       { kind: 'list', items: [item(0, false, 'a'), item(1, true, 'b'), item(0, false, '**c**')] },

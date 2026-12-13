@@ -1,4 +1,4 @@
-import { LIST_END, LIST_START, listMd, type ListLevel } from '../editor/markdown';
+import { LIST_END, LIST_START, listMd, plainTextIfStruckOrUnderlined, type ListLevel } from '../editor/markdown';
 
 /** A manuscript block; `text` and each item's `md` are inline Markdown. */
 export type Block =
@@ -13,10 +13,12 @@ export interface ImportedChapter {
 /**
  * Titles are plain text: drop emphasis stars and backslash escapes from the block's Markdown. A
  * backslash before any ASCII punctuation is an escape, as a Markdown reader and the editor read it
- * (the Markdown export escapes `<`, `[`, `|` and the like in titles too).
+ * (the Markdown export escapes `<`, `[`, `|` and the like in titles too). A heading with struck or
+ * underlined words (a Word heading, `# ~~x~~`) gives its plain text, as the editor reads it.
  */
 function plainTitle(text: string, fallback: string): string {
-  const t = text.replace(/\\([!-/:-@[-`{-~])|\*+/g, (_m, c: string | undefined) => c ?? '').trim();
+  const plain = plainTextIfStruckOrUnderlined(text) ?? text.replace(/\\([!-/:-@[-`{-~])|\*+/g, (_m, c: string | undefined) => c ?? '');
+  const t = plain.trim();
   return t || fallback;
 }
 

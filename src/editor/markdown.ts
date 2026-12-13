@@ -189,6 +189,15 @@ function runsToContent(runs: Run[]): JSONContent[] {
   });
 }
 
+/**
+ * The plain text of one line of inline Markdown from a file, read as the Markdown importer reads it
+ * (lenient), when some of it is struck or underlined; null when none of it is.
+ */
+export function plainTextIfStruckOrUnderlined(line: string): string | null {
+  const { runs } = readInline(line, true);
+  return runs.some((r) => r.strike || r.underline) ? runs.map((r) => r.text).join('') : null;
+}
+
 function paragraphOf(line: string, lenient: boolean): JSONContent {
   const content = runsToContent(readInline(line, lenient).runs);
   return content.length ? { type: 'paragraph', content } : { type: 'paragraph' };

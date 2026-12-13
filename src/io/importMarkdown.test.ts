@@ -159,6 +159,12 @@ describe('markdownToBlocks: numbers that do not count 1, 2, 3 are text', () => {
 });
 
 describe('markdownToBlocks: headings', () => {
+  it('a struck or underlined heading gives a plain chapter or scene title (final review I3)', () => {
+    expect(splitManuscript(markdownToBlocks('# ~~Old~~ <u>New</u>\n\n## ~~Draft~~ **two**\n\nText.'))).toEqual([
+      { title: 'Old New', scenes: [{ title: 'Draft two', body: 'Text.' }] },
+    ]);
+  });
+
   it('a heading holding a line or paragraph separator is still a heading', () => {
     expect(markdownToBlocks('# One\u2028line\n\n## Two\u2029parts\n\nText')).toEqual([
       { kind: 'h1', text: 'One\u2028line' },
