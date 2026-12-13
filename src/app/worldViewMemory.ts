@@ -47,3 +47,22 @@ export function rememberWorldView(projectId: string, change: Partial<WorldViewMe
     // Not remembered: the view opens as usual next time.
   }
 }
+
+/** Whether the column of board miniatures is shown (Hide boards, Show boards): one choice for every book on this device, never synced. */
+const MINIATURES_KEY = 'inkcomplete.world.miniatures';
+
+export function readMiniaturesShown(): boolean {
+  try {
+    return localStorage.getItem(MINIATURES_KEY) !== 'hidden';
+  } catch {
+    return true;
+  }
+}
+
+export function rememberMiniaturesShown(shown: boolean): void {
+  try {
+    localStorage.setItem(MINIATURES_KEY, shown ? 'shown' : 'hidden');
+  } catch {
+    // Storage blocked: the choice lasts until the page is left.
+  }
+}

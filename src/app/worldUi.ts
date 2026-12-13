@@ -11,6 +11,7 @@ import { createUndoStack, type UndoResult, type UndoStack } from './worldUndo';
 import { newId } from '../project/ids';
 import { CARD_W, GRID, areaOf, cardMiddle, freeSpot } from '../world/layout';
 import { buildWorld, cardsOn, type World, type WorldArea, type WorldBoard } from '../world/model';
+import { orderWrites, type OrderWrite } from '../world/boardOrder';
 import type { CardState, CardWidth, Rect } from '../world/types';
 import type { MergeUndo, ProjectStore } from '../store/projectStore';
 
@@ -257,6 +258,33 @@ export async function setCardsState(world: World, ids: string[], state: CardStat
 }
 
 // ---- Whole boards (Task 8): each is one undo step --------------------------------------------
+
+/**
+ * Moves a board to place `to` (0 is the first) in the list of boards: the column of miniatures and
+ * the tabs, by dragging or by Move up and Move down. Writes only the moved board's order where there
+ * is room between its new neighbours, else numbers them all again (orderWrites); each write is the
+ * store's own changeBoard, so it syncs and merges as a register. One undo step: undoing writes back
+ * the orders it changed. Resolves whether it moved; one that could not be written says so.
+ */
+export async function moveBoard(ui: WorldUi, world: World, boardId: string, to: number): Promise<boolean> {
+  const board = world.boards.find((b) => b.id === boardId);
+  if (!board) return false;
+  const writes = orderWrites(world.boards, boardId, to);
+  if (writes.length === 0) return false;
+  const was = writes.map((w) => ({ id: w.id, order: world.boards.find((b) => b.id === w.id)!.order }));
+  const write = (list: OrderWrite[]) => async (s: ProjectStore, p: string) => {
+    let all = true;
+    for (const w of list) all = (await s.changeBoard(p, w.id, { order: w.order })) && all;
+    return all || null;
+  };
+  const done = await withUndo(ui, write(writes), write(was));
+  if (!done) {
+    ui.say(`The board “${board.name}” could not be moved.`);
+    return false;
+  }
+  ui.say(`Moved the board “${board.name}” to place ${to + 1} of ${world.boards.length}.`, undoLatest(ui));
+  return true;
+}
 
 /**
  * Merges a board into another (store.mergeBoards): its cards move together into a new area named

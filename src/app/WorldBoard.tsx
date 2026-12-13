@@ -137,6 +137,7 @@ export default function WorldBoard({
   goTo = null,
   onArrived = () => {},
   openCardId = null,
+  onHeights,
 }: {
   projectId: string;
   boardId: string;
@@ -152,6 +153,8 @@ export default function WorldBoard({
   onArrived?(): void;
   /** The card open in the side panel: kept in sight beside it. */
   openCardId?: string | null;
+  /** Each card's height as drawn, whenever one changes (the board's miniature uses them). */
+  onHeights?(heights: ReadonlyMap<string, number>): void;
 }) {
   const ui = useContext(WorldUiContext);
   const world = useWorld((s) => s.world);
@@ -877,6 +880,10 @@ export default function WorldBoard({
     return () => ro.disconnect();
     // Made again only when the cards on the board change, not on every change to the world.
   }, [cardIds]);
+
+  useEffect(() => {
+    if (heights.size) onHeights?.(heights);
+  }, [heights]);
 
   // Arrived from a tag: the card in the middle of what is in sight, and focused.
   useEffect(() => {

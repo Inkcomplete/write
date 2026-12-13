@@ -5,6 +5,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import ModuleName, { MODULES } from './ModuleName';
 import WorldBoards from './WorldBoards';
+import WorldMiniatures from './WorldMiniatures';
 import WorldOutline from './WorldOutline';
 import WorldCardPanel from './WorldCardPanel';
 import WorldBoard from './WorldBoard';
@@ -14,7 +15,7 @@ import { useWideEnough } from './PinnedPanels';
 import { useProject } from './useProject';
 import { useWorld } from './useWorld';
 import { useRoute } from './router';
-import { readWorldView, rememberWorldView } from './worldViewMemory';
+import { readMiniaturesShown, readWorldView, rememberMiniaturesShown, rememberWorldView } from './worldViewMemory';
 import { WorldUiContext, type WorldUi } from './worldUi';
 import { isLive } from '../world/model';
 import { buildWorldRules, worldReadsText } from '../assistant/worldRules';
@@ -32,6 +33,45 @@ function typing(target: EventTarget | null): boolean {
   if (target.isContentEditable || target.closest('[contenteditable="true"]')) return true;
   if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
   return target instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file'].includes(target.type);
+}
+
+/** Narrower than this, the boards are tabs (or a select) above the board, never the column of miniatures. */
+const NO_COLUMN = '(max-width: 899.98px)';
+/** The column's width with its gap, and the narrowest the board may be beside it (and beside a card's panel, at its narrowest with its gap). */
+const COLUMN_W = 168 + 16;
+const BOARD_MIN = 360;
+const PANEL_MIN = 340 + 16;
+
+/** Whether the window is wide enough for the column of miniatures; follows the window. False where windows cannot be asked. */
+function useColumnWindow(): boolean {
+  const query = () => (typeof window.matchMedia === 'function' ? window.matchMedia(NO_COLUMN) : null);
+  const [ok, setOk] = useState(() => {
+    const mq = query();
+    return !!mq && !mq.matches;
+  });
+  useEffect(() => {
+    const mq = query();
+    if (!mq) return;
+    const onChange = () => setOk(!mq.matches);
+    onChange();
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+  return ok;
+}
+
+/** The width of an element, followed as it changes; 0 until measured (or where it cannot be). */
+function useWidth(el: React.RefObject<HTMLElement | null>): number {
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    const node = el.current;
+    if (!node || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setW(node.clientWidth));
+    ro.observe(node);
+    setW(node.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+  return w;
 }
 
 /** What the status line says after an undo or a redo. */
@@ -62,6 +102,13 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
   const pendingFocus = useRef<string[] | null>(null);
   const [, redraw] = useState(0);
   const cameFrom = useRef<string | null>(null);
+  // The column of miniatures: wanted on this device, and with room for it beside the board.
+  const columnWindow = useColumnWindow();
+  const [miniatures, setMiniatures] = useState(readMiniaturesShown);
+  const frame = useRef<HTMLDivElement>(null);
+  const frameW = useWidth(frame);
+  // Card heights the board has measured, for the miniatures.
+  const [heights, setHeights] = useState<ReadonlyMap<string, number>>(new Map());
   const stack = useWorldUndo();
   const [selected, setSelected] = useState<string[]>([]);
   // A card arrived at from a line's tag: the Board brings it to the middle and focuses it.
@@ -253,6 +300,19 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
   };
 
   const empty = world.boards.length === 0;
+  // Room for the column: the window, and the board left at least BOARD_MIN wide beside it (and beside an open panel).
+  const room = columnWindow && mode === 'board' && !empty && (frameW === 0 || frameW - COLUMN_W - (panel ? PANEL_MIN : 0) >= BOARD_MIN);
+  const column = room && miniatures;
+  const showMiniatures = (shown: boolean) => {
+    setMiniatures(shown);
+    rememberMiniaturesShown(shown);
+    ui.focus([shown ? '.world-minis-hide' : '.world-minis-show']);
+  };
+  const keepHeights = (next: ReadonlyMap<string, number>) =>
+    setHeights((was) => {
+      if ([...next].every(([id, h]) => was.get(id) === h)) return was;
+      return new Map([...was, ...next]);
+    });
   // No board and nothing waiting for one: the empty state. A card that arrived before its board is listed instead.
   const nothing = empty && world.unplaced.length === 0;
   const notices = [
@@ -318,6 +378,12 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
               </button>
             </div>
           </div>
+        ) : column ? (
+          <div className="world-import-row">
+            <button type="button" className="world-import-button" onClick={() => setImporting(true)}>
+              Import a document…
+            </button>
+          </div>
         ) : (
           <WorldBoards
             world={world}
@@ -328,31 +394,48 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
             onImport={() => setImporting(true)}
             onRename={setRenaming}
             onRenamed={() => setRenaming(null)}
+            {...(room && !miniatures ? { onShowColumn: () => showMiniatures(true) } : {})}
           />
         )}
-        <div className={panel ? 'world-body with-panel' : 'world-body'}>
-          {(!empty || world.unplaced.length > 0) && (
-            <div className="world-main">
-              {mode === 'board' && !empty ? (
-                <WorldBoard
-                  key={openId}
-                  projectId={projectId}
-                  boardId={openId!}
-                  selected={selected}
-                  onSelect={setSelected}
-                  onOpen={(id, fresh) => showCard(id, fresh)}
-                  onGo={goToCard}
-                  goTo={goTo}
-                  onArrived={() => setGoTo(null)}
-                  openCardId={panel?.cardId ?? null}
-                />
-              ) : (
-                <WorldOutline world={world} leftOut={leftOut} openBoardId={openId} openCardId={panel?.cardId ?? null} onOpenCard={(id, fresh) => showCard(id, fresh)} />
-              )}
-            </div>
+        <div ref={frame} className={column ? 'world-frame with-column' : 'world-frame'}>
+          {column && (
+            <WorldMiniatures
+              world={world}
+              openBoardId={openId}
+              renaming={renaming}
+              heights={heights}
+              onOpen={openBoard}
+              onAdd={() => void addBoard()}
+              onRename={setRenaming}
+              onRenamed={() => setRenaming(null)}
+              onHide={() => showMiniatures(false)}
+            />
           )}
-          {importing && <WorldImport onImport={importBoards} onClose={closeImport} />}
-          {panel && <WorldCardPanel key={projectId} projectId={projectId} cardId={panel.cardId} selectTitle={panel.fresh} onClose={closePanel} />}
+          <div className={panel ? 'world-body with-panel' : 'world-body'}>
+            {(!empty || world.unplaced.length > 0) && (
+              <div className="world-main">
+                {mode === 'board' && !empty ? (
+                  <WorldBoard
+                    key={openId}
+                    projectId={projectId}
+                    boardId={openId!}
+                    selected={selected}
+                    onSelect={setSelected}
+                    onOpen={(id, fresh) => showCard(id, fresh)}
+                    onGo={goToCard}
+                    goTo={goTo}
+                    onArrived={() => setGoTo(null)}
+                    openCardId={panel?.cardId ?? null}
+                    onHeights={keepHeights}
+                  />
+                ) : (
+                  <WorldOutline world={world} leftOut={leftOut} openBoardId={openId} openCardId={panel?.cardId ?? null} onOpenCard={(id, fresh) => showCard(id, fresh)} />
+                )}
+              </div>
+            )}
+            {importing && <WorldImport onImport={importBoards} onClose={closeImport} />}
+            {panel && <WorldCardPanel key={projectId} projectId={projectId} cardId={panel.cardId} selectTitle={panel.fresh} onClose={closePanel} />}
+          </div>
         </div>
       </main>
     </WorldUiContext.Provider>
