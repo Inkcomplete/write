@@ -4,7 +4,7 @@
 // dragging (pointer only: Move up and Move down are the keyboard's way). The column of miniatures
 // (WorldMiniatures) shows the same boards with the same menu and moves (useBoardActions) instead of
 // this row while it is shown.
-import { useContext, useId, useState } from 'react';
+import { useContext, useId, useMemo, useState } from 'react';
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type Announcements, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, horizontalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { RenameField } from './BinderRow';
@@ -14,7 +14,7 @@ import { useWorld } from './useWorld';
 import { WorldUiContext, cardsCount, markAllCards, mergeBoard, moveBoard } from './worldUi';
 import { MarkAllDialog, MergeDialog } from './WorldDialogs';
 import type { CardState } from '../world/types';
-import { cardsOn, type World, type WorldBoard } from '../world/model';
+import { cardsOn, isLive, type World, type WorldBoard } from '../world/model';
 
 /** More boards than this are listed in a select. */
 const MAX_BUTTONS = 8;
@@ -60,6 +60,8 @@ export function useBoardActions({
   const [pending, setPending] = useState<{ world: World; ids: string[] } | null>(null);
   useDismissOutside(menu, () => setMenu(null));
   const boards = pending && pending.world === world ? pending.ids.map((id) => world.boards.find((b) => b.id === id)!) : world.boards;
+  // The boards with a card on them (Mark all cards as… is greyed out on the others), once per world.
+  const withCards = useMemo(() => new Set([...world.cards.values()].filter((c) => isLive(world, c)).map((c) => c.boardId)), [world]);
 
   const move = async (board: WorldBoard, to: number) => moveBoard(ui, world, board.id, to);
   /** A drop: shown at once at its new place, then written. */
@@ -131,7 +133,7 @@ export function useBoardActions({
           void move(board, at + 1).then(() => focusMenu(id));
         }}
         canMerge={boards.length > 1}
-        canMark={cardsOn(world, board.id).length > 0}
+        canMark={withCards.has(board.id)}
         onMerge={() => {
           setMenu(null);
           setDialog({ kind: 'merge', boardId: board.id });
