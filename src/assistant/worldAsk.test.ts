@@ -1,7 +1,14 @@
 // Ask Claude on a card (Rule the World, Task 10; Review Focus 4): the card, the cards one line away
 // in either direction (each marked with its state) and the settled rules are sent, nothing else; a
 // card two lines away, in the trash or on a trashed board never goes; pictures go as descriptions.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// The rules limit, made small in the tests that need cards left out; put back after each test.
+const limits = vi.hoisted(() => ({ maxTokens: 12_000 }));
+vi.mock('./defaults', async (importOriginal) => ({ ...(await importOriginal<typeof import('./defaults')>()), WORLD_LIMITS: limits }));
+afterEach(() => {
+  limits.maxTokens = 12_000;
+});
 import { boardFilePath, cardPlacingPath, cardTextPath } from '../project/paths';
 import { serializeCardFile } from '../world/cardFile';
 import { buildWorld, type World } from '../world/model';
@@ -278,5 +285,78 @@ describe('keptCard and pictures', () => {
     expect(doc).not.toContain('"type":"picture"');
     const words = (t: string) => t.match(/[\p{L}\p{N}]+/gu) ?? [];
     expect(words(body)).toEqual(words(answer));
+  });
+});
+
+describe('buildCardAsk: no card is named unless it is sent, whatever is left out for the limit', () => {
+  const at = (board: string, cid: string, title: string, body: string, state: CardState, to: string[]) =>
+    card(cid, title, body, board, state, lines(Object.fromEntries(to.map((t) => [t, 'rel']))));
+
+  it('a settled card that fits only once a line is dropped never makes a line name a card left out (re-review B1)', () => {
+    const zed = `Zed ${'long '.repeat(39)}`;
+    const world = buildWorld([
+      board(MAGIC, 'Magic', 1),
+      ...at(MAGIC, id(9), 'Xasked', 'q', 'idea', []),
+      ...at(MAGIC, id(1), 'Alpha', 'a'.repeat(1000), 'settled', [id(4)]),
+      ...at(MAGIC, id(2), 'BetaSecretTitle', 'b'.repeat(360), 'settled', []),
+      ...at(MAGIC, id(3), 'Gamma', 'c', 'settled', [id(2)]),
+      ...at(MAGIC, id(4), zed, 'z'.repeat(5000), 'settled', []),
+    ]);
+    for (let m = 200; m < 400; m++) {
+      limits.maxTokens = m;
+      const req = buildCardAsk(world, id(9), 'Why?')!;
+      const all = [req.instructions, ...req.stable, req.volatile].join('\n');
+      if (!req.sent.settled.includes('BetaSecretTitle')) expect(all, `limit ${m}`).not.toContain('BetaSecretTitle');
+    }
+    limits.maxTokens = 289;
+    const req = buildCardAsk(world, id(9), 'Why?')!;
+    expect([req.instructions, ...req.stable, req.volatile].join('\n')).not.toContain('Gamma rel BetaSecretTitle');
+  });
+
+  /** A small seeded generator, so a failure names its world. */
+  const rng = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const SIZES = [0, 1, 40, 200, 360, 700, 1000, 2000, 5000];
+  const STATES: CardState[] = ['settled', 'settled', 'settled', 'idea', 'question'];
+
+  /** A random world: the asked card (id 0) and 2 to 8 others, random sizes, states and lines; a third of them a chain like the case above. */
+  function randomWorld(seed: number) {
+    const r = rng(seed);
+    const pick = <T,>(xs: readonly T[]) => xs[Math.floor(r() * xs.length)]!;
+    const n = 2 + Math.floor(r() * 7);
+    const chain = r() < 0.34;
+    const ids = Array.from({ length: n + 1 }, (_, i) => id(100 + i));
+    const titleOf = (i: number) => `TITLE${i}K${r() < 0.2 ? ' pad'.repeat(Math.floor(r() * 49)) : ''}`;
+    const files = [board(MAGIC, 'Magic', 1), board(MULTI, 'Multiverse', 2)];
+    const titles: string[] = [];
+    for (let i = 0; i <= n; i++) {
+      const state: CardState = i === 0 ? pick(STATES) : chain ? 'settled' : pick(STATES);
+      const to = chain
+        ? i > 0 && i < n ? [ids[i + 1]!] : []
+        : ids.filter((_, j) => j !== i && r() < 0.3);
+      const title = titleOf(i);
+      titles.push(title);
+      files.push(...at(r() < 0.8 ? MAGIC : MULTI, ids[i]!, title, `BODY${i}MARK ${'x'.repeat(pick(SIZES))}`, state, to));
+    }
+    return { world: buildWorld(files), ids, titles, n, limit: 60 + Math.floor(r() * 1400) };
+  }
+
+  const WORLDS = Number(process.env.WORLD_ASK_WORLDS ?? 3000);
+  it(`over ${WORLDS} random worlds with a small limit, a card is in the request only when it is in what is sent`, () => {
+    for (let seed = 1; seed <= WORLDS; seed++) {
+      const { world, ids, titles, n, limit } = randomWorld(seed);
+      limits.maxTokens = limit;
+      const req = buildCardAsk(world, ids[0]!, 'Why?')!;
+      const all = [req.instructions, ...req.stable, req.volatile].join('\n');
+      const sent = new Set([req.sent.card, ...req.sent.neighbours, ...req.sent.settled]);
+      for (let i = 0; i <= n; i++) {
+        const shown = all.includes(`TITLE${i}K`) || all.includes(`BODY${i}MARK`);
+        if (shown) expect(sent.has(titles[i]!), `seed ${seed}: card ${i} is in the request but not in what is sent`).toBe(true);
+      }
+    }
   });
 });

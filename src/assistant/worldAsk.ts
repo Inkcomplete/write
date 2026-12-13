@@ -59,12 +59,26 @@ export function buildCardAsk(world: World, cardId: string, question: string): Ca
   const neighbours = [...new Map([...liveOut, ...liveIn].map((x) => [x.card.id, x.card])).values()].sort(d7);
 
   // A settled card's line is written only when the card at its other end is sent too: the card, a
-  // neighbour or a settled card in the block. The first pass names every settled card; lines to one
-  // that did not fit are then left out, which only makes the cards smaller, so every card kept stays.
+  // neighbour or a settled card in the block. Which settled cards fit depends on which lines are
+  // written (a dropped line can let a card fit and push out another), so the block is built again,
+  // each time naming only the settled cards the build before sent, until that set stops changing:
+  // then every line names a card that is sent. Should it not settle within a round per settled card,
+  // lines name only the card and its neighbours, which are always sent.
   const given = new Set([cardId, ...neighbours.map((c) => c.id)]);
-  const first = buildWorldRules(world, given, (to) => given.has(to.id) || to.state === 'settled');
-  const kept = new Set(first?.rules.map((r) => r.cardId) ?? []);
-  const rules = first && buildWorldRules(world, given, (to) => given.has(to.id) || kept.has(to.id));
+  const candidates = [...world.cards.values()].filter((c) => c.state === 'settled' && isLive(world, c) && !given.has(c.id)).map((c) => c.id);
+  const key = (ids: Iterable<string>) => [...ids].sort(byCodePoint).join(' ');
+  let named = new Set(candidates);
+  let rules: ReturnType<typeof buildWorldRules> = null;
+  let settled = false;
+  for (let round = 0; round <= candidates.length && !settled; round++) {
+    const allowed = named;
+    rules = buildWorldRules(world, given, (to) => given.has(to.id) || allowed.has(to.id));
+    named = new Set(rules?.rules.map((r) => r.cardId) ?? []);
+    // The same cards sent as were named: every line written names a card that is sent.
+    settled = key(named) === key(allowed);
+  }
+  if (!settled) rules = buildWorldRules(world, given, (to) => given.has(to.id));
+
   const ask = noHeadings(question.trim());
   const volatile = [
     `# ${A.card}`,
