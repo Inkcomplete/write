@@ -975,8 +975,8 @@ button.topbar-status-action.warn:hover:not(:disabled) { background: var(--warn-b
     border-bottom: 1px solid var(--border);
   }
   .panel-toggles button { flex: 1; }
-  /* Two by two rather than three and one. */
-  @media (max-width: 360px) {
+  /* Two by two rather than three and one (three and one appears up to about 400 px). */
+  @media (max-width: 400px) {
     .panel-toggles button { flex-basis: calc(50% - 4px); }
   }
   .panel-toggles button[aria-expanded='true'] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-strong); }

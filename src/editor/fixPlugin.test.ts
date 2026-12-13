@@ -839,6 +839,21 @@ describe('fix round 1', () => {
     expect(fake.requests.length).toBeGreaterThan(0);
   });
 
+  it('a small paste into a list that the editor then puts in shape is still checked like typing (Task 4 review, minor 2)', async () => {
+    const editor = makeEditor('<ul><li><p>Start here.</p><ul><li><p>Deep</p></li></ul></li></ul>');
+    fake.script(answer(), answer(), answer());
+    let at = 0;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.isText && node.text === 'Deep') at = pos + 4;
+    });
+    editor.commands.setTextSelection(at);
+    // Two items in two lists of one kind: inside an item they are joined into one list after the paste.
+    editor.view.pasteHTML('<ul><li>one two</li></ul><ul><li>three four</li></ul>', new Event('paste') as ClipboardEvent);
+    expect(texts(editor).join('|')).toContain('three four');
+    await idle();
+    expect(fake.requests.length).toBeGreaterThan(0);
+  });
+
   // Ruling 6.
   it('"ask" mode never lists the same suggestion twice', async () => {
     await setFix('ask');

@@ -138,6 +138,24 @@ describe('FormatTools', () => {
     await waitFor(() => expect(onChange).toHaveBeenLastCalledWith('Aldar\n\nBrea\n\nCai'));
   });
 
+  it('a button whose command cannot act is disabled, and comes back when it can (Task 4 review, minor 4)', async () => {
+    const { editor, group } = await setup('Words.\n\n![A gull](images/abcdefghijkl.jpg)\n\nMore.');
+    let picture = -1;
+    editor.state.doc.forEach((node, offset) => {
+      if (node.type.name === 'picture') picture = offset;
+    });
+    act(() => {
+      editor.commands.setNodeSelection(picture);
+    });
+    const bullet = within(group).getByRole('button', { name: 'Bullet list (Ctrl+Shift+8)' });
+    await waitFor(() => expect(bullet).toBeDisabled());
+    expect(within(group).getByRole('button', { name: 'Numbered list (Ctrl+Shift+7)' })).toBeDisabled();
+    act(() => {
+      editor.commands.setTextSelection(2);
+    });
+    await waitFor(() => expect(bullet).toBeEnabled());
+  });
+
   it('the buttons are disabled until there is an editor', () => {
     render(<FormatTools editor={null} />);
     const buttons = within(screen.getByRole('group', { name: 'Text formatting' })).getAllByRole('button');

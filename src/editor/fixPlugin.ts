@@ -271,7 +271,8 @@ export class FixController {
       const map = (pos: number) => textblockStart(tr.doc, tr.mapping.map(pos, 1));
       for (const p of this.paras) p.pos = map(p.pos);
       for (const w of this.waiting) w.pos = map(w.pos);
-      touchedAll = touchedAll.map(map);
+      // Two paragraphs that became one (a join while the lists are put in shape) count once (Task 4 review, minor 2).
+      touchedAll = [...new Set(touchedAll.map(map))];
       if (tr.getMeta(ownKey)) continue;
       const touched = touchedParagraphs(tr, this.unit);
       this.waiting = this.waiting.filter((w) => !touched.includes(w.pos));

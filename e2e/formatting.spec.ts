@@ -85,12 +85,17 @@ test('three lines chosen with the keyboard become three items with one press, an
   await expect(sceneText(page).locator('ul')).toHaveCount(1);
 });
 
-for (const scheme of ['light', 'dark'] as const) {
-  test(`the row does not overflow on a narrow screen (${scheme})`, async ({ page }) => {
+for (const [scheme, width] of [
+  ['light', 320],
+  ['dark', 320],
+  ['light', 375],
+  ['dark', 375],
+] as const) {
+  test(`the row does not overflow on a narrow screen (${scheme}, ${width} px)`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
     await newBook(page, 'Narrow');
     await addScene(page, 'Small', 'A short scene.');
-    await page.setViewportSize({ width: 320, height: 640 });
+    await page.setViewportSize({ width, height: 640 });
     await expectSixButtons(page);
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth))
@@ -100,8 +105,20 @@ for (const scheme of ['light', 'dark'] as const) {
       const box = await formatting(page).getByRole('button', { name, exact: true }).boundingBox();
       expect(box).not.toBeNull();
       expect(box!.x).toBeGreaterThanOrEqual(0);
-      expect(box!.x + box!.width).toBeLessThanOrEqual(320);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(width);
     }
+    // The four pane toggles sit two by two, not three and one (Task 4 review, minor 3).
+    const toggles = page.locator('.panel-toggles button');
+    await expect(toggles).toHaveCount(4);
+    const boxes = await toggles.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect));
+    const rows = new Map<number, number>();
+    for (const b of boxes) {
+      expect(b.x).toBeGreaterThanOrEqual(0);
+      expect(b.x + b.width).toBeLessThanOrEqual(width);
+      const top = Math.round(b.top);
+      rows.set(top, (rows.get(top) ?? 0) + 1);
+    }
+    expect([...rows.values()]).toEqual([2, 2]);
   });
 }
 

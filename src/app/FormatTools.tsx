@@ -61,6 +61,25 @@ function innermostList(editor: Editor): 'bulletList' | 'orderedList' | null {
   return null;
 }
 
+/** Whether the format's command can act on the selection now (a picture chosen alone takes no list). */
+function canRun(editor: Editor, format: Format): boolean {
+  const can = editor.can();
+  switch (format) {
+    case 'bold':
+      return can.toggleBold();
+    case 'italic':
+      return can.toggleItalic();
+    case 'underline':
+      return can.toggleUnderline();
+    case 'strike':
+      return can.toggleStrike();
+    case 'bulletList':
+      return can.toggleBulletList();
+    case 'orderedList':
+      return can.toggleOrderedList();
+  }
+}
+
 function isOn(editor: Editor | null, format: Format): boolean {
   if (!editor) return false;
   if (format === 'bulletList' || format === 'orderedList') return innermostList(editor) === format;
@@ -122,7 +141,8 @@ export default function FormatTools({ editor }: { editor: Editor | null }): JSX.
             title={labels[f]}
             aria-keyshortcuts={`Control+${keys} Meta+${keys}`}
             aria-pressed={usable && isOn(editor, f) ? 'true' : 'false'}
-            disabled={!usable}
+            // Read again on every transaction, as the pressed state is.
+            disabled={!usable || !canRun(editor, f)}
             // A mouse press must not take the focus or the selection from the text.
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
