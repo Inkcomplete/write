@@ -689,6 +689,11 @@ export default function WorldBoard({
         const to = cardAt(g.now, g.from);
         if (!to) return;
         const from = g.from;
+        // Already linked this way: nothing is written; the label field opens with its label.
+        if (now.current.world.lines.some((l) => l.from === from && l.to === to)) {
+          lines.current?.edit(`${from}>${to}`);
+          return;
+        }
         void linkCards(ui, now.current.world, from, to).then((ok) => {
           if (ok) lines.current?.edit(`${from}>${to}`);
         });

@@ -190,4 +190,27 @@ describe('lines on the Board', () => {
     fireEvent.pointerUp(viewport(), { pointerId: 2, clientX: 900, clientY: 900, isPrimary: true });
     expect(await lines()).toEqual([]);
   });
+
+  it('drawing again onto a card already linked keeps its label, writes nothing and adds no undo step: the label field opens with it', async () => {
+    const a = await card('Devourers', 60, 80);
+    const b = await card('The Emptiness', 500, 80);
+    await store.setLine(pid, a, b, { label: 'feeds' });
+    await openBoard();
+    const before = await store.worldFiles(pid);
+    const handle = await waitFor(() => document.querySelector<HTMLElement>(`[data-world-handle="${a}"]`)!);
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 320, clientY: 190, isPrimary: true });
+    fireEvent.pointerMove(viewport(), { pointerId: 1, clientX: 450, clientY: 160, isPrimary: true });
+    fireEvent.pointerMove(viewport(), { pointerId: 1, clientX: 600, clientY: 140, isPrimary: true });
+    fireEvent.pointerUp(viewport(), { pointerId: 1, clientX: 600, clientY: 140, isPrimary: true });
+    const field = await screen.findByRole('textbox', { name: 'Label of the line' });
+    expect(field).toHaveValue('feeds');
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Label of the line' })).toBeNull());
+    expect(await lines()).toEqual([{ from: a, to: b, label: 'feeds' }]);
+    expect(await store.worldFiles(pid)).toEqual(before);
+    await waitFor(() => expect(viewport()).toHaveFocus());
+    await userEvent.keyboard('{Control>}z{/Control}');
+    expect(await screen.findByText('Nothing to undo.')).toBeVisible();
+  });
+
 });
