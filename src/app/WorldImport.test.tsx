@@ -154,11 +154,13 @@ describe('Import a document', () => {
     expect(within(again).getByRole('button', { name: 'Import' })).toBeDisabled();
   });
 
-  it('a Word file: every count left out is said, with the sentence Import a manuscript uses, and the picture sentence', async () => {
+  it('a Word file: every count left out is said, with the sentence Import a manuscript uses, and pictures once in their own sentence', async () => {
     const dialog = await openDialog();
     choose(dialog, new File([new Uint8Array(readFileSync('src/io/fixtures/sample.docx'))], 'sample.docx'));
-    expect(await within(dialog).findByText('Left out: 1 comment, 1 tracked change, 1 footnote, 1 image.')).toBeVisible();
+    // Pictures are said once, in their own sentence, not again in the list.
+    expect(await within(dialog).findByText('Left out: 1 comment, 1 tracked change, 1 footnote.')).toBeVisible();
     expect(within(dialog).getByText('1 picture in the document is left out. Add it to a card afterwards.')).toBeVisible();
+    expect(within(dialog).queryByText(/image/)).toBeNull();
   });
 
   it('a Word file holding only a picture says what was left out, not that it is empty', async () => {

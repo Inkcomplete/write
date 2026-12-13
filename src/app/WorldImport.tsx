@@ -82,7 +82,8 @@ export default function WorldImport({ onImport, onClose }: { onImport(boards: Im
       if (next.boards.length === 0) throw new Refused(said ? `${said} ${NOTHING_ELSE}` : EMPTY);
       setPlan(next);
       setPictures(dropped?.images ?? 0);
-      setLeft(said);
+      // Pictures have their own sentence in the preview: not said again in the list.
+      setLeft(dropped ? leftOutText({ ...dropped, images: 0 }) : '');
       setTicked(next.boards.map(() => true));
       setStates(next.boards.map(() => 'idea'));
     } catch (e) {
