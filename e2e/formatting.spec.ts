@@ -67,6 +67,24 @@ test('a list made with the button is stored, survives a reload, and typing "- " 
   await expect(sceneText(page).locator(':scope > p', { hasText: '- said he' })).toBeVisible();
 });
 
+test('three lines chosen with the keyboard become three items with one press, and stay so after a reload', async ({ page }) => {
+  await newBook(page, 'Three Lines');
+  await addScene(page, 'Roll', 'Aldar');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Brea');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Cai');
+  await waitStored(page, 'Aldar\n\nBrea\n\nCai');
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.press('Control+Shift+End');
+  await formatting(page).getByRole('button', { name: NAMES[4], exact: true }).click();
+  await expect(sceneText(page).getByRole('listitem')).toHaveText(['Aldar', 'Brea', 'Cai']);
+  await waitStored(page, '<!-- list -->\n\n- Aldar\n\n- Brea\n\n- Cai');
+  await page.reload();
+  await expect(sceneText(page).getByRole('listitem')).toHaveText(['Aldar', 'Brea', 'Cai']);
+  await expect(sceneText(page).locator('ul')).toHaveCount(1);
+});
+
 for (const scheme of ['light', 'dark'] as const) {
   test(`the row does not overflow on a narrow screen (${scheme})`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
