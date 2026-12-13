@@ -82,23 +82,62 @@ export const BOARD_CHANGED = 'That could not be done: the board has changed.';
 /** `3 cards` or `1 card`. */
 export const cardsCount = (n: number): string => (n === 1 ? '1 card' : `${n.toLocaleString('en-US')} cards`);
 
-/** Moves cards to the trash, saying so with an Undo that brings them back where they were. */
+/** A card as a redo of Move to trash expects it: its words (typed and waiting to be saved count), board, place, width and state. */
+type CardAsLeft = { title: string; body: string; boardId: string | null; x: number; y: number; width: CardWidth; state: CardState };
+
+/** Each of `ids` that is live (not in the trash) as it is stored now. */
+async function cardsAsLeft(s: ProjectStore, p: string, ids: string[]): Promise<Map<string, CardAsLeft>> {
+  const world = buildWorld(await s.worldFiles(p));
+  const out = new Map<string, CardAsLeft>();
+  for (const id of ids) {
+    const c = world.cards.get(id);
+    if (!c || c.bin !== 'no') continue;
+    const typed = pendingCardSaveFor(p, id);
+    out.set(id, { title: typed?.meta.title ?? c.title, body: typed?.body ?? c.body, boardId: c.boardId, x: c.x, y: c.y, width: c.width, state: c.state });
+  }
+  return out;
+}
+
+const sameCard = (a: CardAsLeft, b: CardAsLeft) =>
+  a.title === b.title && a.body === b.body && a.boardId === b.boardId && a.x === b.x && a.y === b.y && a.width === b.width && a.state === b.state;
+
+/**
+ * Moves cards to the trash, saying so with an Undo that brings them back where they were (each on
+ * its own: 'partly' when only some could come back). Redoing trashes again only a card still as the
+ * undo left it, never one edited or moved since.
+ */
 export async function trashCards(world: World, ids: string[], ui: WorldUi): Promise<boolean> {
   const said = ids.length === 1 ? `Moved ${cardsSaid(world, ids)} to the trash.` : `Moved ${cardsCount(ids.length)} to the trash.`;
+  // The cards the latest change (or redo) trashed, and how the latest undo left the ones it brought back.
+  let trashed = ids;
+  let left = new Map<string, CardAsLeft>();
   const done = await withUndo(
     ui,
     (s, p) => s.trashCards(p, ids).then(() => true),
     async (s, p) => {
       // Each card on its own: one that cannot come back (restored meanwhile) does not keep the rest away.
-      let all = true;
-      for (const id of ids) {
+      const back: string[] = [];
+      for (const id of trashed) {
         try {
           await s.restoreCard(p, id);
+          back.push(id);
         } catch {
-          all = false;
+          // left where it is
         }
       }
-      return all;
+      left = await cardsAsLeft(s, p, back);
+      return back.length === trashed.length ? true : back.length > 0 ? 'partly' : false;
+    },
+    async (s, p) => {
+      const now = await cardsAsLeft(s, p, [...left.keys()]);
+      const still = [...left].filter(([id, was]) => {
+        const is = now.get(id);
+        return !!is && sameCard(is, was);
+      });
+      if (still.length === 0) return false;
+      trashed = still.map(([id]) => id);
+      await s.trashCards(p, trashed);
+      return still.length === left.size ? true : 'partly';
     },
   );
   if (!done) return false;

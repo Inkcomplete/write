@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshStore } from './testing';
 import { useWorld } from './useWorld';
 import { flushPendingSave, scheduleSave } from './autosave';
-import { addArea, addCard, deleteArea, mergeBoard, moveCardsToBoard, setCardsState, type WorldUi } from './worldUi';
+import { addArea, addCard, deleteArea, mergeBoard, moveCardsToBoard, setCardsState, trashCards, type WorldUi } from './worldUi';
 import { createUndoStack } from './worldUndo';
 import { buildWorld } from '../world/model';
 import { cardTextPath } from '../project/paths';
@@ -221,6 +221,53 @@ describe('Delete an area, undone and redone', () => {
     expect(await areasOf(magic)).toEqual([{ id: 'area00000001', name: 'Shore', ...rect }]);
     expect(await ui.undo.redo()).toBe(true);
     expect(await areasOf(magic)).toEqual([]);
+  });
+});
+
+describe('Move to trash, undone and redone', () => {
+  it('undo brings back the cards it can and says partly when one was deleted for good meanwhile', async () => {
+    const a = await store.createCard(pid, { boardId: magic, title: 'Harbour', x: 100, y: 100 });
+    const b = await store.createCard(pid, { boardId: magic, title: 'Quay', x: 400, y: 100 });
+    await useWorld.getState().load(pid);
+    expect(await trashCards(current(), [a, b], ui)).toBe(true);
+    await store.deleteForGood(pid, cardTextPath(b));
+    expect(await ui.undo.undo()).toBe('partly');
+    expect((await world()).cards.get(a)!.bin).toBe('no');
+  });
+
+  it('redo leaves a card moved since the undo where it is', async () => {
+    const a = await store.createCard(pid, { boardId: magic, title: 'Harbour', x: 100, y: 100 });
+    await useWorld.getState().load(pid);
+    await trashCards(current(), [a], ui);
+    expect(await ui.undo.undo()).toBe(true);
+    await store.placeCards(pid, [{ id: a, x: 700, y: 700 }]);
+    expect(await ui.undo.redo()).toBe('failed');
+    expect((await world()).cards.get(a)).toMatchObject({ bin: 'no', x: 700, y: 700 });
+  });
+
+  it('redo trashes only the cards not edited since the undo: partly', async () => {
+    const a = await store.createCard(pid, { boardId: magic, title: 'Harbour', x: 100, y: 100 });
+    const b = await store.createCard(pid, { boardId: magic, title: 'Quay', x: 400, y: 100 });
+    await useWorld.getState().load(pid);
+    await trashCards(current(), [a, b], ui);
+    expect(await ui.undo.undo()).toBe(true);
+    const { meta } = await store.readCard(pid, b);
+    await store.writeCard(pid, meta, 'Salt on the steps.');
+    expect(await ui.undo.redo()).toBe('partly');
+    expect((await world()).cards.get(a)!.bin).toBe('trash');
+    expect((await world()).cards.get(b)!.bin).toBe('no');
+    // Undoing that redo brings back the one card it trashed.
+    expect(await ui.undo.undo()).toBe(true);
+    expect((await world()).cards.get(a)!.bin).toBe('no');
+  });
+
+  it('undo and redo with nothing else changed', async () => {
+    const a = await store.createCard(pid, { boardId: magic, title: 'Harbour', x: 100, y: 100 });
+    await useWorld.getState().load(pid);
+    await trashCards(current(), [a], ui);
+    expect(await ui.undo.undo()).toBe(true);
+    expect(await ui.undo.redo()).toBe(true);
+    expect((await world()).cards.get(a)!.bin).toBe('trash');
   });
 });
 
