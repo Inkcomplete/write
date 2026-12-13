@@ -1018,7 +1018,6 @@ export default function WorldBoard({
               </div>
             );
           })}
-          <WorldLines ref={lines} world={world} boardId={boardId} rects={rects} selected={selected} onGo={onGo} />
           <ul className="world-cards" aria-label={`Cards on the board ${name}`}>
             {placed.map((c) => (
               <WorldBoardCard
@@ -1036,6 +1035,8 @@ export default function WorldBoard({
               />
             ))}
           </ul>
+          {/* After the cards, so they come first in Tab order; drawn under them by z-index (world.css). */}
+          <WorldLines ref={lines} world={world} boardId={boardId} rects={rects} selected={selected} onGo={onGo} />
         </div>
         <div ref={boxEl} className="world-select-box" aria-hidden="true" />
       </div>

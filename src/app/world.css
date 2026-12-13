@@ -51,7 +51,7 @@
 .world-viewport:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .world-surface { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; will-change: transform; }
 .world-cards { list-style: none; margin: 0; padding: 0; }
-.world-card-item { position: absolute; left: 0; top: 0; }
+.world-card-item { position: absolute; left: 0; top: 0; z-index: 1; }
 /* The cards being dragged ride above the rest. */
 .world-card-item.dragging { z-index: 2; }
 .world-card-item.dragging .world-card { box-shadow: var(--shadow-pop); }
@@ -93,6 +93,10 @@
 .world-line-layer { position: absolute; left: 0; top: 0; width: 0; height: 0; }
 .world-line-spot.editing, .world-line-spot.tools { z-index: 3; }
 .world-line-spot, .world-tag { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+/* Cards (z-index 1) cover a tag that reaches under a neighbour, until the tag is focused or pointed at.
+   The line layer has no z-index of its own, so it is no stacking context and these compare with the cards. */
+.world-tag { z-index: 0; }
+.world-tag:focus-within, .world-tag:hover { z-index: 3; }
 .world-line-chip, .world-line-input, .world-line-tools { position: absolute; left: 0; top: 0; white-space: nowrap; }
 .world-line-chip { transform: translate(-50%, -50%) scale(var(--world-kl, 1)); padding: 1px 8px; border: 1px solid var(--field-border); border-radius: 999px; background: var(--surface); color: var(--fg-soft); font-size: var(--text-sm); line-height: 1.5; cursor: pointer; }
 .world-line-spot.above .world-line-chip { transform: translate(-50%, calc(-100% - 3px)) scale(var(--world-kl, 1)); transform-origin: 50% 100%; }

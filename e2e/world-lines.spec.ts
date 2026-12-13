@@ -115,3 +115,40 @@ test('a line drawn from the handle, labelled; what a card touches; a tag across 
   await expect(page.locator(`[data-line="${DEV}>${SALT}"]`)).toHaveCount(1);
   await expect(page.locator('.world-line-chip').filter({ hasText: 'feeds' })).toBeVisible();
 });
+
+test('a focused tag is drawn above the card beside it, and cards come before tags in Tab order', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await seedWorld(
+    page,
+    'Salt Road',
+    worldFiles(
+      [
+        { id: MAGIC, name: 'Magic' },
+        { id: MULTI, name: 'Multiverse' },
+      ],
+      [
+        // The 300 px pitch of a grid: the tag at Devourers' right edge reaches over Salt.
+        { id: DEV, title: 'Devourers', board: MAGIC, x: 80, y: 80, to: [{ id: EMPTY, label: 'feeds' }] },
+        { id: SALT, title: 'Salt', board: MAGIC, x: 380, y: 80 },
+        { id: TIDE, title: 'Tide', board: MAGIC, x: 680, y: 80 },
+        { id: EMPTY, title: 'The Emptiness', board: MULTI, x: 300, y: 200 },
+      ],
+    ),
+  );
+  await openWorld(page);
+  await showBoard(page, 'Magic');
+  const tag = page.locator(`[data-tag="${DEV}>${EMPTY}"]`);
+  await expect(tag).toBeVisible();
+  const onTop = () =>
+    tag.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width * 0.75, r.top + r.height / 2);
+      return !!hit && el.contains(hit);
+    });
+  await tag.focus();
+  await expect.poll(onTop).toBe(true);
+  // Cards first, then the tags, in the order of the page (and so of Tab).
+  const after = await tag.evaluate((el) => [...document.querySelectorAll('[data-world-card]')].every((c) => !!(c.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)));
+  expect(after).toBe(true);
+
+});
