@@ -2,14 +2,14 @@
 
 What Inkcomplete does today and what is planned. This file is kept up to date with every release: a feature moves from "Planned" to "Available" only when it is live at https://inkcomplete.github.io/write/.
 
-Last updated: 12 December 2026.
+Last updated: 13 December 2026.
 
 ## Available now
 
 ### Writing
 - **Books, chapters and scenes.** A book is a tree of chapters (or acts and parts) holding scenes. Each scene is its own page.
 - **The binder.** The list of chapters and scenes on the left. Add, rename, reorder by dragging or with the keyboard, and move to the trash.
-- **The editor.** A clean page for the scene's text, with bold and italic. It saves as you type.
+- **The editor.** A clean page for the scene's text, with bold, italic, underline, strike-through, bullet lists and numbered lists. It saves as you type.
 - **The scene card.** For each scene: title, synopsis, status (To write, Outline, First draft, Revised, Final), a complete mark, labels, point of view, place and a word target.
 - **Word counts.** For the open scene, above its text, and for the whole book, at the foot of the binder. Sketchpads are not counted in the book's total. Above the total, Wordict · progress says how many words you wrote today, for example "120 of 500 words today".
 - **Light and dark.** The app follows your device's light or dark setting, or you choose Light or Dark in Settings for this device.

@@ -178,6 +178,15 @@ describe('unsaved journal', () => {
     expect(entry(meta.id)).toBeNull();
   });
 
+  it('a body with lists, struck and underlined text comes back from the journal with the same bytes', async () => {
+    const LIST = '<!-- list -->\n\n- alpha **beta**\n\n    1. gamma\n\n<!-- end list -->\n\n- delta ~~eps~~ <u>zeta</u>';
+    journalEdit(pid, meta, LIST, 1);
+    expect(entry(meta.id).body).toBe(LIST);
+    localStorage.setItem(keyFor(meta.id), JSON.stringify({ ...entry(meta.id), at: later(meta.updated, 1000) }));
+    expect(await recoverUnsaved(store)).toBe(1);
+    expect((await store.readScene(pid, meta.id)).body).toBe(LIST);
+  });
+
   it('Claude’s change recovered from the journal keeps the writer’s text first, within the ten minutes too (T2 M1)', async () => {
     await store.writeScene(pid, meta, 'The writer’s own words.');
     meta = (await store.readScene(pid, meta.id)).meta;

@@ -230,3 +230,46 @@ describe('exportNotes', () => {
     expect(exportNotes([note('note00000001', 'A.', on('s1', 'river'))], buildManuscript(BOOK, { sceneTitles: false }))).toEqual([]);
   });
 });
+
+describe('notes on list items (plan 2026-12-12-text-formatting, Task 5; Review Focus 4)', () => {
+  const S = 'Intro.\n\n<!-- list -->\n\n1. one ~~two~~\n\n    - <u>three</u>\n\n2. four\n\nAfter.';
+  const LISTS: ManuscriptInput = {
+    manifest: { ...createManifest('The Salt Road', 'novel'), binder: [{ id: 'l1', type: 'scene' }] },
+    index: [{ id: 'l1', page: 'text' }],
+    scenes: [{ meta: meta('l1', 'Lists'), body: S }],
+  };
+  const onList = (quote: string): NoteTarget => {
+    const plain = plainTextOfMarkdown(S);
+    const at = plain.indexOf(quote);
+    if (at < 0) throw new Error(`no “${quote}”`);
+    return { kind: 'scene', id: 'l1', anchor: makeAnchor(plain, at, at + quote.length) };
+  };
+
+  it('a note from one item into the next is one comment range over both', () => {
+    const blocks = buildManuscript(LISTS, { sceneTitles: false, notes: [note('note00000001', 'Across items.', onList('two\nthree'))] });
+    const [, one, three, four, after] = paras(blocks);
+    expect(marked(one!.runs)).toBe('one [0two');
+    expect(one!.runs.find((r) => r.text === 'two')).toMatchObject({ strike: true, startComments: [0] });
+    expect(marked(three!.runs)).toBe('three0]');
+    expect(three!.runs[0]).toMatchObject({ underline: true, endComments: [0] });
+    expect(one!.comments).toEqual([{ n: 0, note: 'note00000001' }]);
+    expect(one!.list).toEqual({ level: 0, ordered: true, number: 1, list: 1 });
+    expect(three!.list).toEqual({ level: 1, ordered: false, number: 1, list: 2 });
+    expect(marked(four!.runs)).toBe('four');
+    expect(marked(after!.runs)).toBe('After.');
+  });
+
+  it('a whole-scene note on a scene that starts with an empty item sits on the first item with words', () => {
+    const input: ManuscriptInput = { ...LISTS, scenes: [{ meta: meta('l1', 'Lists'), body: '<!-- list -->\n\n-\n\n- words' }] };
+    const blocks = buildManuscript(input, { sceneTitles: false, notes: [note('note00000001', 'Whole.', { kind: 'scene', id: 'l1' })] });
+    expect(paras(blocks).map((p) => marked(p.runs))).toEqual(['', '[0words0]']);
+    expect(paras(blocks)[1]!.comments).toEqual([{ n: 0, note: 'note00000001' }]);
+  });
+
+  it('a note on words after the list is found where it is (the marker lines take no room)', () => {
+    const blocks = buildManuscript(LISTS, { sceneTitles: false, notes: [note('note00000001', 'After.', onList('four\nAfter'))] });
+    const ps = paras(blocks);
+    expect(marked(ps[3]!.runs)).toBe('[0four');
+    expect(marked(ps[4]!.runs)).toBe('After0].');
+  });
+});

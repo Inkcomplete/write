@@ -41,6 +41,17 @@ describe('importChapters', () => {
     expect(files.find((f) => f.path === `manuscript/${c2.children[0].id}.md`)!.text).toContain('Delta epsilon zeta.');
   });
 
+  it('writes a list body as it is, counting the items’ words and not the marker lines', async () => {
+    const store = await fresh();
+    const m = await store.createProject('P', 'novel');
+    const body = '<!-- list -->\n\n- one two\n\n    1. three\n\n<!-- end list -->\n\n- four';
+    const result = await importChapters(store, m.id, [{ title: 'C', scenes: [{ title: 'S', body }] }]);
+    expect(result).toEqual({ chapters: 1, scenes: 1, words: 4 });
+    const [c] = (await store.loadManifest(m.id)).binder as Extract<BinderNode, { type: 'folder' }>[];
+    const files = await store.listFiles(m.id);
+    expect(files.find((f) => f.path === `manuscript/${c!.children[0]!.id}.md`)!.text).toContain(body);
+  });
+
   it('is all-or-nothing: a failed write trashes what this call created', async () => {
     const store = await fresh();
     const m = await store.createProject('P', 'novel');

@@ -6,7 +6,7 @@ import { buildManuscript, type ManuscriptInput } from './manuscript';
 import { buildDocx, xmlSafe } from './docx';
 import { markdownToBlocks } from '../io/importMarkdown';
 import { splitManuscript } from '../io/splitManuscript';
-import { docToMd, mdToDoc } from '../editor/markdown';
+import { docToMd, mdToBlocks, mdToDoc } from '../editor/markdown';
 import { Marked } from 'marked';
 import type { JSONContent } from '@tiptap/core';
 import { createManifest } from '../project/manifest';
@@ -137,6 +137,161 @@ describe('buildMarkdown (D7)', () => {
       // `\<` is `<` to the editor: the same words.
       expect(mdToDoc(chapters[1]!.scenes[0]!.body)).toEqual(mdToDoc('Dawn & dusk < noon.'));
       if (sceneTitles) expect(chapters.flatMap((c) => c.scenes.map((s) => s.title))).toEqual(['Dawn', 'Ford', 'Bank']);
+    }
+  });
+});
+
+// ---- lists, strike-through and underline (plan 2026-12-12-text-formatting, Task 5) ----
+
+/** The HTML a GFM reader (marked) makes of `markdown`, without line ends between tags. */
+const readerHtml = (markdown: string) => (new Marked({ gfm: true }).parse(markdown, { async: false }) as string).replace(/>\n+</g, '><').trim();
+
+describe('lists, strike-through and underline in the Markdown file', () => {
+  const S = 'Intro.\n\n<!-- list -->\n\n1. one ~~two~~\n\n    - <u>three</u>\n\n2. four\n\nAfter.';
+
+  it('writes real lists tight, without marker lines, and leaves live markers unescaped', () => {
+    const out = md(book([scene('a')], { a: S }));
+    expect(out).toBe('Intro.\n\n1. one ~~two~~\n    - <u>three</u>\n2. four\n\nAfter.\n');
+    expect(readerHtml(out)).toBe('<p>Intro.</p><ol><li>one <del>two</del><ul><li><u>three</u></li></ul></li><li>four</li></ol><p>After.</p>');
+  });
+
+  it('still escapes literal markers and a dash paragraph', () => {
+    expect(md(book([scene('a')], { a: 'a ~ b <i> ~~ c\n\n- d' }))).toBe('a \\~ b \\<i> \\~\\~ c\n\n\\- d\n');
+    // Literal tildes the editor stored escaped stay escaped; a lone marker line is text.
+    expect(guardBody('\\~\\~x\\~\\~ and ~~y~~\n\n<!-- list -->\n\nNot an item.')).toBe('\\~\\~x\\~\\~ and ~~y~~\n\n\\<!-- list -->\n\nNot an item.');
+    expect(readerHtml(guardBody('\\~\\~x\\~\\~ and ~~y~~'))).toBe('<p>~~x~~ and <del>y</del></p>');
+  });
+
+  it('strike-through and underline across the lines of one paragraph', () => {
+    const body = 'one ~~two\nthree~~ <u>four\nfive</u> ~ six';
+    expect(guardBody(body)).toBe('one ~~two\nthree~~ <u>four\nfive</u> \\~ six');
+    expect(readerHtml(guardBody(body))).toBe('<p>one <del>two\nthree</del> <u>four\nfive</u> ~ six</p>');
+  });
+
+  it('a strike a GFM reader would not see (punctuation inside, a letter outside) is written as <s>', () => {
+    const body = 'a~~"b"~~ and ~~c~~ and <u>"d"</u>';
+    expect(guardBody(body)).toBe('a<s>"b"</s> and ~~c~~ and <u>"d"</u>');
+    expect(readerHtml(guardBody(body))).toBe('<p>a<s>&quot;b&quot;</s> and <del>c</del> and <u>&quot;d&quot;</u></p>');
+    // The app's own importer reads it back as the editor's strike-through.
+    const back = splitManuscript(markdownToBlocks(md(book([folder('c', 'One', [scene('a')])], { a: body }))))[0]!.scenes[0]!.body;
+    expect(mdToDoc(back)).toEqual(mdToDoc(body));
+    expect(markdownToBlocks('x \\<s>y</s> <s> z</s>')[0]).toEqual({ kind: 'p', text: 'x \\<s>y</s> <s> z</s>' });
+  });
+
+  it('two lists that meet stay two lists, the second numbered from 1, with the end marker between them', () => {
+    const body = '<!-- list -->\n\n1. a\n\n2. b\n\n<!-- list -->\n\n1. c\n\n<!-- list -->\n\n- d\n\n<!-- list -->\n\n- e';
+    const out = guardBody(body);
+    expect(out).toBe('1. a\n2. b\n\n<!-- end list -->\n\n1. c\n\n- d\n\n<!-- end list -->\n\n- e');
+    expect(readerHtml(out)).toBe('<ol><li>a</li><li>b</li></ol><!-- end list --><ol><li>c</li></ol><ul><li>d</li></ul><!-- end list --><ul><li>e</li></ul>');
+  });
+
+  it('an item’s text is guarded as a line is: no item text reads as a list, heading, code or break inside the item', () => {
+    const body = '<!-- list -->\n\n- - not nested\n\n-      five spaces\n\n- # not a heading\n\n- 1986. That year\n\n- a [b] | `c` & <d> trailing\\\n\n-\n\n    1. ***\n\n- end  ';
+    const out = guardBody(body);
+    expect(out).toBe('- \\- not nested\n- five spaces\n- \\# not a heading\n- 1986\\. That year\n- a \\[b] \\| \\`c\\` & \\<d> trailing\\\\\n- &nbsp;\n    1. \\*\\*\\*\n- end');
+    expect(readerHtml(out)).toBe(
+      '<ul><li>- not nested</li><li>five spaces</li><li># not a heading</li><li>1986. That year</li><li>a [b] | `c` &amp; &lt;d&gt; trailing\\</li><li>&nbsp;<ol><li>***</li></ol></li><li>end</li></ul>',
+    );
+  });
+
+  it('an item holding U+2028 or U+2029 keeps its text', () => {
+    expect(guardBody('<!-- list -->\n\n- alpha\u2028beta\n\n- gamma\u2029delta')).toBe('- alpha\u2028beta\n- gamma\u2029delta');
+  });
+
+  it('two lists of one kind with a paragraph of only U+2029 between them stay two in a reader', () => {
+    const out = guardBody('<!-- list -->\n\n- a\n\n\u2029\n\n<!-- list -->\n\n- b');
+    expect(out).toBe('- a\n\n\u2029\n\n<!-- end list -->\n\n- b');
+    expect(readerHtml(out)).toBe('<ul><li>a</li></ul><p>\u2029</p><!-- end list --><ul><li>b</li></ul>');
+  });
+
+  it('an item of only U+2029 is not blank to a reader: &nbsp; goes before it', () => {
+    const out = guardBody('<!-- list -->\n\n- a\n\n    - \u2029\n\n- b');
+    expect(out).toBe('- a\n    - &nbsp;\u2029\n- b');
+    expect(readerHtml(out)).toMatch(/^<ul><li>a<ul><li>&nbsp;<\/li><\/ul>\s*<\/li><li>b<\/li><\/ul>$/u);
+  });
+
+  it('a list item numbered 10 or more keeps its sub-list under it in a reader', () => {
+    const items = Array.from({ length: 10 }, (_, i) => `${i + 1}. n${i + 1}`).join('\n\n');
+    const body = `<!-- list -->\n\n${items}\n\n    - under ten`;
+    const out = guardBody(body);
+    expect(out.endsWith('\n10. n10\n    - under ten')).toBe(true);
+    expect(readerHtml(out)).toContain('<li>n10<ul><li>under ten</li></ul></li></ol>');
+    const hundred = `<!-- list -->\n\n${Array.from({ length: 100 }, (_, i) => `${i + 1}. n${i + 1}`).join('\n\n')}\n\n    - under a hundred`;
+    expect(guardBody(hundred).endsWith('\n100. n100\n     - under a hundred')).toBe(true);
+    expect(readerHtml(guardBody(hundred))).toContain('<li>n100<ul><li>under a hundred</li></ul></li></ol>');
+  });
+
+  it('a paragraph after a list does not join the last item, whatever its indent', () => {
+    const out = guardBody('<!-- list -->\n\n- a\n\n  After.\n  more\n\n   And more.');
+    expect(out).toBe('- a\n\nAfter.\n  more\n\n   And more.');
+    expect(readerHtml(out)).toMatch(/^<ul><li>a<\/li><\/ul><p>After.\n\s*more<\/p><p>\s*And more.<\/p>$/);
+  });
+
+  it('a list with its end marker, a dash paragraph after it and CRLF line ends', () => {
+    const body = 'x\r\n\r\n<!-- list -->\r\n\r\n- a\r\n\r\n<!-- end list -->\r\n\r\n- b';
+    const out = guardBody(body);
+    expect(out).toBe('x\r\n\r\n- a\r\n\r\n\\- b');
+    expect(readerHtml(out)).toBe('<p>x</p><ul><li>a</li></ul><p>- b</p>');
+  });
+
+  it('a picture after a list, and the words of every item, in a reader', () => {
+    const body = `<!-- list -->\n\n- a\n\n    - b\n\n        - c\n\n${writePictureLine({ id: 'abcdefghijkl', ext: 'jpg', description: 'A heron' })}`;
+    const out = guardBody(body);
+    expect(out).toBe('- a\n    - b\n        - c\n\n![A heron](images/abcdefghijkl.jpg)');
+    expect(readerHtml(out)).toBe('<ul><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li></ul><p><img src="images/abcdefghijkl.jpg" alt="A heron"></p>');
+  });
+});
+
+describe('lists in a Markdown reader (property, 300 random bodies; MD_LIST_RUNS for more)', () => {
+  /** The texts a reader shows: each paragraph, and each list item without its sub-lists, in order. */
+  function readerTexts(markdown: string): string[] {
+    const html = new Marked({ gfm: true }).parse(markdown, { async: false }) as string;
+    const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+    const out: string[] = [];
+    const own = (el: Element) => Array.from(el.childNodes).filter((n) => !(n instanceof Element && /^(UL|OL)$/.test(n.tagName))).map((n) => n.textContent).join('');
+    const walk = (el: Element) => {
+      for (const c of Array.from(el.children)) {
+        // A paragraph of only white space shows no word (marked makes one of a U+2028 at a line end after a tight list).
+        if (c.tagName === 'P') {
+          if (/\S/.test(c.textContent ?? '')) out.push(c.textContent ?? '');
+        }
+        else if (c.tagName === 'LI') {
+          out.push(own(c));
+          walk(c);
+        } else if (c.tagName === 'UL' || c.tagName === 'OL') walk(c);
+        else if (c.tagName !== 'IMG') out.push(`<${c.tagName.toLowerCase()}>`);
+      }
+    };
+    walk(doc.body);
+    return out.map((t) => t.replace(/\s+/g, ' ').trim());
+  }
+  const WORDS = ['word', 'naïve', '<', '~', '~~', '*', '\\*', '#', '- ', '1. ', '> ', '`', '[x]', '&', ' ', 'end.', '~~s~~', '<u>u</u>', '"q"', 'a~~"b"~~', '\u2028', '\u2029'];
+  const words = (next: () => number) => Array.from({ length: 1 + Math.floor(next() * 5) }, () => pick(next, WORDS)).join('');
+
+  it('every paragraph and item shows its words, lists stay lists (counted by kind and length)', () => {
+    for (let seed = 1; seed <= Number(process.env.MD_LIST_RUNS ?? 300); seed++) {
+      const next = rng(seed);
+      const content: JSONContent[] = [];
+      const list = (depth: number): JSONContent => ({
+        type: next() < 0.5 ? 'bulletList' : 'orderedList',
+        content: Array.from({ length: 1 + Math.floor(next() * 3) }, () => ({
+          type: 'listItem',
+          content: [{ type: 'paragraph', content: [{ type: 'text', text: words(next) }] }, ...(depth < 2 && next() < 0.3 ? [list(depth + 1)] : [])],
+        })),
+      });
+      for (let i = 0; i < 1 + Math.floor(next() * 5); i++) content.push(next() < 0.5 ? list(0) : { type: 'paragraph', content: [{ type: 'text', text: words(next) }] });
+      const body = docToMd({ type: 'doc', content });
+      const out = guardBody(body);
+      const editor = mdToBlocks(body)
+        .filter((b) => b.kind === 'paragraph' || b.kind === 'item')
+        .map((b) => ('node' in b ? (b.node.content ?? []).map((n) => n.text ?? '').join('') : ''))
+        .map((t) => t.replace(/\s+/g, ' ').trim());
+      expect(readerTexts(out), `seed ${seed} ${JSON.stringify(body)}`).toEqual(editor.filter((t, i) => t !== '' || mdToBlocks(body).filter((b) => b.kind === 'paragraph' || b.kind === 'item')[i]!.kind === 'item'));
+      // As many lists as the editor holds at the top, and as many items.
+      const html = new Marked({ gfm: true }).parse(out, { async: false }) as string;
+      const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+      expect(doc.body.querySelectorAll(':scope > ul, :scope > ol').length, `seed ${seed}`).toBe(content.filter((n) => n.type !== 'paragraph').length);
+      expect(doc.body.querySelectorAll('li').length, `seed ${seed}`).toBe(mdToBlocks(body).filter((b) => b.kind === 'item').length);
     }
   });
 });

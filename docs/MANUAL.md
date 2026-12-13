@@ -2,7 +2,7 @@
 
 This manual covers what is live today at https://inkcomplete.github.io/write/. It grows with every release. For what is coming, see [FEATURES.md](FEATURES.md).
 
-Last updated: 12 December 2026.
+Last updated: 13 December 2026.
 
 ![The Inkcomplete home screen in the dark look: three books, one with its cover, then Start a new book with the choice between a novel and a screenplay, and Open a book from a zip file, Open a book from storage and Settings beside it](screenshots/overview.png)
 
@@ -61,6 +61,7 @@ Last updated: 12 December 2026.
 51. [Sharing a chapter or the book](#51-sharing-a-chapter-or-the-book)
 52. [Shared copies](#52-shared-copies)
 53. [Plotris, the game](#53-plotris-the-game)
+54. [Lists, strike-through and underline](#54-lists-strike-through-and-underline)
 
 ## 1. Start a book
 
@@ -104,7 +105,7 @@ Scene numbers such as 3.2 are worked out from the order. You never type them. Se
 
 ## 4. Writing
 
-Choose a scene in the binder and type. Use **Ctrl+B** (⌘B on a Mac) for bold and **Ctrl+I** (⌘I) for italic. **Ctrl+Z** (⌘Z) undoes.
+Choose a scene in the binder and type. Use **Ctrl+B** (⌘B on a Mac) for bold and **Ctrl+I** (⌘I) for italic. Underline, strike-through, bullet lists and numbered lists have buttons above the text and shortcuts of their own (section 54). **Ctrl+Z** (⌘Z) undoes.
 
 **You do not save.** Inkcomplete saves as you type. Each keystroke is also noted down at once, separately, so that if the tab closes or the browser crashes before the save finishes, the text is recovered when you next open the book.
 
@@ -139,7 +140,7 @@ Inside a novel, on the **Write** view, choose **Import a manuscript** in the bin
 - A line with only `***` or `#` also starts a new scene.
 - With no second-level headings, each chapter becomes one scene.
 
-Paragraphs, bold and italic are kept. Comments, tracked changes, footnotes and pictures in a Word file are left out, and the import tells you how many it left out. The imported chapters are added to the book; nothing already there is replaced.
+Paragraphs, lists, bold, italic, underline and strike-through are kept (section 54 says how a list is read). Comments, tracked changes, footnotes and pictures in a Word file are left out, and the import tells you how many it left out. The imported chapters are added to the book; nothing already there is replaced.
 
 ## 7. Back up a book or move it with a zip file
 
@@ -533,7 +534,7 @@ Sideworld (the story bible) keeps what you know about your book's world beside t
 | Title | The name the binder shows, and the name Claude looks for (see below). |
 | Type | Character, Place, Note or Research. Changing it moves the entry to that group. |
 | Also called | "Other names used in the book, separated by commas." For example "Mar, the ferrywoman". |
-| Entry text | As much as you like, with bold and italic, in the same kind of editor as a scene. |
+| Entry text | As much as you like, with bold, italic, underline, strike-through and lists, in the same kind of editor as a scene. |
 
 An entry saves as you type, exactly as a scene does: each keystroke is noted down at once, so a closed tab or a crash does not lose the last words, and they are recovered when you next open the book. While an entry is open, the **Scene card** tab says "Story bible entries have no scene card."
 
@@ -1193,7 +1194,7 @@ A novel's **Export (save a copy)** menu has five items: **Word document (.docx)*
 
 Your latest typing is saved first, so the file has what is on screen. Exporting changes nothing in the book and sends nothing anywhere: the file is made in your browser. If there is nothing to put in the file, the dialog says "There is nothing to export yet." and makes no file.
 
-**What the file holds.** Your scenes' text in the order of the binder, with bold and italic, and the names of your chapters and sections as headings. A scene with no text is left out. A scene outside any chapter is printed where it stands in the binder: after a chapter, it reads as part of that chapter, and a file imported again puts it there.
+**What the file holds.** Your scenes' text in the order of the binder, with bold, italic, underline, strike-through and lists (section 54), and the names of your chapters and sections as headings. A scene with no text is left out. A scene outside any chapter is printed where it stands in the binder: after a chapter, it reads as part of that chapter, and a file imported again puts it there.
 
 **Pictures.** The pictures in the scenes exported go into the file, where they stand in the text (below). A picture not on this device yet, or one the book does not hold, is left out, and the line beside **Export** says so, for example "1 picture not on this device yet was left out." or "2 pictures not in the book were left out." Each picture goes in exactly as it is stored in the book.
 
@@ -1561,6 +1562,10 @@ On a Mac, use ⌘ for Ctrl and Option for Alt.
 | Keys | What they do | Section |
 |---|---|---|
 | **Ctrl+B** / **Ctrl+I** | Bold / italic | 2 |
+| **Ctrl+U** | Underline | 54 |
+| **Ctrl+Shift+X** | Strike through | 54 |
+| **Ctrl+Shift+8** / **Ctrl+Shift+7** | Bullet list / numbered list | 54 |
+| **Tab** / **Shift+Tab** | In a list: makes a sub-item / brings it back out | 54 |
 | **Ctrl+Z** | Undo | 2 |
 | **Ctrl+Alt+F** | Focus mode on and off | 49 |
 | **Escape** | Leaves focus mode | 49 |
@@ -1741,3 +1746,67 @@ Under the board are buttons for a phone or tablet, which work with a mouse too: 
 **Time in the game.** While a promise of time is open today (section 48), the time you spend playing (not while paused, or while the page is hidden) is added to it: "Time in here is added to today’s promise." The promise then reads, for example, "You can pause in: 0:24:12 (Plotris: +4:12)". The time counts as game time on the Wordict page, not as time in the plot grid. With no promise open, or a promise of words only, the game says nothing about it.
 
 **What it keeps.** Only your best score, on this device: "Best on this device: 1,200 words". It is kept in your browser's local storage, never in the book, never synced and never sent anywhere. The game changes nothing in your book.
+
+## 54. Lists, strike-through and underline
+
+Above the text of a scene, a sketchpad or a story bible entry, after **Aa**, is a group of six buttons called **Text formatting**:
+
+| Button | Shortcut | What it does |
+|---|---|---|
+| **Bold (Ctrl+B)** | **Ctrl+B** | Bold |
+| **Italic (Ctrl+I)** | **Ctrl+I** | Italic |
+| **Underline (Ctrl+U)** | **Ctrl+U** | Underline |
+| **Strike through (Ctrl+Shift+X)** | **Ctrl+Shift+X** | Strikes a line through the words |
+| **Bullet list (Ctrl+Shift+8)** | **Ctrl+Shift+8** | Makes a list with a dot before each item |
+| **Numbered list (Ctrl+Shift+7)** | **Ctrl+Shift+7** | Makes a list numbered 1, 2, 3 |
+
+On a Mac the buttons say **Cmd** and the shortcuts use ⌘. A screenplay has none of them.
+
+Each button shows whether the text at the cursor has that format: it looks pressed, and a screen reader says so. In a numbered list inside a bullet item, only **Numbered list** is pressed. A click on a button does the same as its shortcut, and the cursor and your selection stay in the text. A button is greyed out when it cannot act, for example the list buttons while only a picture is chosen. If a shortcut does nothing on your keyboard (on some layouts the digits need Shift already), use the button.
+
+**Strike-through and underline.** Select the words and choose the button, or press the shortcut, as for bold. Choose it again to take the format off. **Ctrl+Shift+S** also strikes through, and typing `~~words~~` strikes them, as typing `**words**` makes them bold.
+
+**Make a list.** Choose **Bullet list** or **Numbered list** on a line, or on several lines you have selected: each line becomes an item. Choose the same button again to turn the items back into paragraphs; choose the other list button to change the kind of list. Typing a dash and a space does not start a list: use the button. Typing `1. ` does not start one either.
+
+**In a list.**
+
+- **Enter** makes the next item. **Enter** on an empty item leaves the list (or, in a sub-item, brings it out one level). **Shift+Enter** does what **Enter** does.
+- **Tab** makes the item a sub-item of the one above it; **Shift+Tab** brings it back out. They work on several selected items too.
+- A list has at most three levels. On the third level, or on a list's first item, **Tab** does nothing.
+- Inside a list, **Tab** and **Shift+Tab** stay in the text and never move you to the next button or field. To move on with **Tab**, put the cursor in a paragraph outside the list first.
+- **Backspace** at the start of an item brings it out one level. In a paragraph straight after a list, **Backspace** at its start joins the paragraph to the last item.
+- **Delete** at the end of an item that has sub-items joins the first sub-item's words on to the item. **Delete** and **Backspace** never move words past each other.
+- A numbered list always counts from 1.
+
+**Two lists next to each other.** Two lists of the same kind, one after the other, stay two lists, even when you delete the paragraph between them: a second numbered list starts again at 1. A numbered list you start on the line right under a numbered list continues it; to start a new list at 1, leave a paragraph between them. Inside an item, a sub-list joins a sub-list of the same kind next to it.
+
+**Pasting.** Lists, struck and underlined text you paste from a web page or Word keep their formatting. A pasted list deeper than three levels is brought up to the third level, with no words lost, and a pasted numbered list counts from 1. A pasted list item that holds two paragraphs shows the second paragraph as a sub-item. Plain text is pasted as paragraphs: a line starting `1.` or `- ` stays a paragraph.
+
+**Elsewhere in Inkcomplete.** Find and replace finds words inside items, but never a match that runs from one item into the next. The word count counts the words of each item; the numbers and dots of a list are not counted. History shows lists, struck and underlined text, and **Show what changed since then** compares words, so a change of format alone shows no difference. Notes stick to words in items. **Insert picture** with the cursor in a list puts the picture after the whole list. In focus mode the whole list the cursor is in stays bright. Continue (section 20) does not offer a sentence while the scene ends in a list. What is sent to Claude is the text as it is stored (below).
+
+**How a list is stored.** The scene's file stays plain text. A list starts with a line `<!-- list -->`, and each item is its own paragraph, with a blank line between items; a sub-item is indented four spaces:
+
+```
+<!-- list -->
+
+- Aldar
+
+    - his hammer
+
+- Brea
+```
+
+A numbered item is written `1. ` (then `2. `, and so on). A line `<!-- end list -->` is added only where the next paragraph would otherwise read as one more item. Struck words are written `~~words~~` and underlined ones `<u>words</u>`. Text you wrote before this version that already held `~~words~~` or `<u>words</u>` now shows struck or underlined; its file does not change. If you wanted to see the tildes, select the words and choose **Strike through** to take the format off. The screen **Needs your attention** (section 12) shows a list in this stored form, as `- ` lines.
+
+**On a device not yet updated.** An older version of Inkcomplete shows a list as paragraphs starting `- ` or `1. ` under a line `<!-- list -->`, and struck or underlined words with their `~~` or `<u>` marks. It keeps them as they are, so the list is still a list when the scene comes back to an updated device. Update every device you write on (reload the page once) to see lists. If you type `~~words~~` and take the strike off, so the tildes show, and then edit that scene on a device not yet updated, the words can come back struck.
+
+**What each export does.**
+
+- **Word** (section 37) and shared copies (section 51): real Word lists, and each numbered list starts at 1. Struck and underlined words are struck and underlined. The paragraph after a list is not indented.
+- **E-book** (section 45) and **printed book** (section 46): real lists, struck and underlined words. Two lists of the same kind that meet stay two.
+- **Markdown** (section 37): a list is written as Markdown programs expect, `- item` or `1. item`, with no blank line between items and sub-items indented under their item. `~~words~~` and `<u>words</u>` stay as marks; a strike Markdown programs would not read is written `<s>words</s>`. Two lists of the same kind that meet are kept apart by a line `<!-- end list -->`, which Markdown programs do not show. An empty item is written `- &nbsp;`.
+- A screenplay's exports are unchanged.
+
+**Importing** (section 6). A Word file keeps its lists, struck and underlined words; a list item in Word that holds two paragraphs becomes two items (where a paste makes the second a sub-item). In a Markdown file, two or more item lines in a row (`-`, `*`, `+`, `1.` or `1)`) make a list; an item may wrap onto lines indented further than its dash or number. Each two to four spaces, or a tab, of indent is one level deeper, up to three levels. A numbered line is an item only when the numbers count 1, 2, 3 in order (a sub-list from 1 too): other numbers, such as years at the start of lines or a list that starts at 5, stay ordinary text with every character: `5. five` and `6. six` on two lines arrive as one paragraph, `5. five 6. six`. A single `- ` line, and items with blank lines between them, stay paragraphs. So a list of exactly one item, exported to Markdown and imported again, comes back as a paragraph starting with a dash (a list of one empty item comes back as the paragraph `-`). The exception is Inkcomplete's own stored form: a line `<!-- list -->` followed by items with blank lines between them (as in "How a list is stored" above) is read as that list, up to a line `<!-- end list -->` or the first paragraph that is not its next item. `~~words~~`, `<s>words</s>` and `<u>words</u>` become struck and underlined words. A code block or a table in a Markdown file is read as ordinary paragraphs and lists, with no word lost. In a Word file, the text around a table inside a list item may run together. A book exported to Word and imported again has two lists of the same kind that meet joined into one list, and its empty items removed; no word is lost. A plain text (.txt) file never makes a list, and keeps a line such as `<!-- list -->` as text.
+
+**On a phone.** On a narrow phone the six buttons wrap onto a second row if there is no room, and the **Binder**, **Scene card**, **Assistant** and **History** buttons under the top bar sit two by two.

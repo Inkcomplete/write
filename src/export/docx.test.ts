@@ -511,7 +511,7 @@ describe('pictures in the Word document (F27)', () => {
     const withCover = buildDocx(blocks, { paper: 'a4', title: 'The Salt Road', pictures, cover: { path: `images/${C}.jpg`, bytes: JPG, width: 16, height: 24, description: '' } });
     const { blocks: back, dropped } = await docxToBlocks(withCover.buffer.slice(withCover.byteOffset, withCover.byteOffset + withCover.byteLength) as ArrayBuffer);
     expect(dropped.images).toBe(4);
-    expect(back.map((b) => [b.kind, b.text])).toEqual([
+    expect(back.map((b) => [b.kind, 'text' in b ? b.text : b.items])).toEqual([
       ['h1', 'The Salt Road'],
       ['h1', 'One'],
       ['p', 'Before.'],
@@ -522,5 +522,121 @@ describe('pictures in the Word document (F27)', () => {
 
   it('the same book and pictures give the same bytes', () => {
     expect(Buffer.from(buildDocx(blocks, { paper: 'a4', title: 'The Salt Road', pictures })).equals(Buffer.from(bytes))).toBe(true);
+  });
+});
+
+// ---- lists, strike-through and underline (plan 2026-12-12-text-formatting, Task 5) ----
+
+describe('lists, strike-through and underline in the Word document', () => {
+  const S = 'Intro.\n\n<!-- list -->\n\n1. one ~~two~~\n\n    - <u>three</u>\n\n2. four\n\nAfter.';
+  const LISTS = novel([
+    { title: 'One', scenes: [{ title: 'a', body: S }] },
+    { title: 'Two', scenes: [{ title: 'b', body: 'Then.\n\n<!-- list -->\n\n1. again\n\n2. more\n\n<!-- list -->\n\n1. third list\n\n<!-- list -->\n\n- dot' }] },
+  ]);
+  const bytes = buildDocx(buildManuscript(LISTS, { sceneTitles: false, titleBlock: false }), { paper: 'a4', title: 'x' });
+  const doc = () => parse(part(bytes, 'word/document.xml'));
+  const numbering = () => parse(part(bytes, 'word/numbering.xml'));
+  /** The paragraph whose text starts with `text`: its level and list instance (null when it is no item). */
+  const numOf = (text: string) => {
+    const p = Array.from(doc().getElementsByTagNameNS(W, 'p')).find((x) => Array.from(x.getElementsByTagNameNS(W, 't')).map((t) => t.textContent).join('').startsWith(text))!;
+    const numPr = p.getElementsByTagNameNS(W, 'numPr')[0];
+    if (!numPr) return null;
+    return {
+      ilvl: numPr.getElementsByTagNameNS(W, 'ilvl')[0]!.getAttributeNS(W, 'val'),
+      numId: numPr.getElementsByTagNameNS(W, 'numId')[0]!.getAttributeNS(W, 'val')!,
+      style: p.getElementsByTagNameNS(W, 'pStyle')[0]!.getAttributeNS(W, 'val'),
+      xml: new XMLSerializer().serializeToString(p),
+    };
+  };
+  /** A list instance's format at `ilvl` (decimal or bullet), its level text, and the start it is given. */
+  const formatOf = (numId: string, ilvl: string) => {
+    const n = numbering();
+    const num = Array.from(n.getElementsByTagNameNS(W, 'num')).find((x) => x.getAttributeNS(W, 'numId') === numId)!;
+    const abstractId = num.getElementsByTagNameNS(W, 'abstractNumId')[0]!.getAttributeNS(W, 'val');
+    const abstract = Array.from(n.getElementsByTagNameNS(W, 'abstractNum')).find((x) => x.getAttributeNS(W, 'abstractNumId') === abstractId)!;
+    const lvl = Array.from(abstract.getElementsByTagNameNS(W, 'lvl')).find((x) => x.getAttributeNS(W, 'ilvl') === ilvl)!;
+    const override = Array.from(num.getElementsByTagNameNS(W, 'lvlOverride')).find((x) => x.getAttributeNS(W, 'ilvl') === ilvl);
+    return {
+      fmt: lvl.getElementsByTagNameNS(W, 'numFmt')[0]!.getAttributeNS(W, 'val'),
+      text: lvl.getElementsByTagNameNS(W, 'lvlText')[0]!.getAttributeNS(W, 'val'),
+      start: override?.getElementsByTagNameNS(W, 'startOverride')[0]?.getAttributeNS(W, 'val') ?? null,
+    };
+  };
+
+  it('writes real lists: a numbering part, and numPr on each item', () => {
+    const files = unzip(bytes);
+    expect(Object.keys(files)).toEqual([...DOCX_PARTS, 'word/numbering.xml']);
+    for (const name of Object.keys(files)) parse(strFromU8(files[name]!));
+    expect(part(bytes, '[Content_Types].xml')).toContain(
+      '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>',
+    );
+    const rels = parse(part(bytes, 'word/_rels/document.xml.rels'));
+    expect(Array.from(rels.getElementsByTagName('Relationship')).filter((r) => r.getAttribute('Target') === 'numbering.xml').map((r) => r.getAttribute('Type'))).toEqual([
+      'http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering',
+    ]);
+
+    const one = numOf('one')!;
+    expect(one.ilvl).toBe('0');
+    expect(one.style).toBe('ListParagraph');
+    expect(formatOf(one.numId, '0')).toEqual({ fmt: 'decimal', text: '%1.', start: '1' });
+    const three = numOf('three')!;
+    expect(three.ilvl).toBe('1');
+    expect(formatOf(three.numId, '1').fmt).toBe('bullet');
+    expect(numOf('four')).toMatchObject({ ilvl: '0', numId: one.numId });
+    // Paragraphs are no items.
+    expect(numOf('Intro.')).toBeNull();
+    expect(numOf('After.')).toBeNull();
+    // A numbered list in another scene restarts at 1; so does a second list that meets the first.
+    const again = numOf('again')!;
+    expect(again.numId).not.toBe(one.numId);
+    expect(formatOf(again.numId, '0')).toEqual({ fmt: 'decimal', text: '%1.', start: '1' });
+    expect(numOf('more')!.numId).toBe(again.numId);
+    const third = numOf('third list')!;
+    expect(third.numId).not.toBe(again.numId);
+    expect(third.numId).not.toBe(one.numId);
+    expect(formatOf(third.numId, '0').start).toBe('1');
+    // Bullets share one list instance.
+    expect(numOf('dot')!.numId).toBe(three.numId);
+    expect(formatOf(three.numId, '0').fmt).toBe('bullet');
+  });
+
+  it('strike-through and underline are w:strike and w:u on their runs only', () => {
+    const one = numOf('one')!.xml;
+    expect(one).toMatch(/<w:r><w:rPr><w:strike\/><\/w:rPr><w:t xml:space="preserve">two<\/w:t><\/w:r>/);
+    expect(one).toMatch(/<w:r><w:t xml:space="preserve">one <\/w:t><\/w:r>/);
+    expect(numOf('three')!.xml).toMatch(/<w:rPr><w:u w:val="single"\/><\/w:rPr><w:t xml:space="preserve">three<\/w:t>/);
+    const all = buildDocx(buildManuscript(novel([{ title: 'O', scenes: [{ title: 's', body: '<u>~~***all***~~</u>' }] }]), { sceneTitles: false, titleBlock: false }), { paper: 'a4', title: 'x' });
+    expect(part(all, 'word/document.xml')).toContain('<w:rPr><w:b/><w:bCs/><w:i/><w:iCs/><w:strike/><w:u w:val="single"/></w:rPr>');
+  });
+
+  it('the list style has no first-line indent; the numbering indents each level', () => {
+    const styles = part(bytes, 'word/styles.xml');
+    expect(styles).toContain('<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:qFormat/><w:pPr><w:ind w:firstLine="0"/></w:pPr></w:style>');
+    const lefts = Array.from(numbering().getElementsByTagNameNS(W, 'abstractNum')).map((a) =>
+      Array.from(a.getElementsByTagNameNS(W, 'ind')).map((i) => [i.getAttributeNS(W, 'left'), i.getAttributeNS(W, 'hanging')]),
+    );
+    expect(lefts).toEqual([
+      [['720', '360'], ['1440', '360'], ['2160', '360']],
+      [['720', '360'], ['1440', '360'], ['2160', '360']],
+    ]);
+  });
+
+  it('a book without lists has no numbering part', () => {
+    const plain = buildDocx(buildManuscript(SAMPLE, { sceneTitles: false }), { paper: 'a4', title: 'x' });
+    expect(Object.keys(unzip(plain))).toEqual([...DOCX_PARTS]);
+    expect(part(plain, '[Content_Types].xml')).not.toContain('numbering');
+    expect(part(plain, 'word/_rels/document.xml.rels')).not.toContain('numbering');
+    expect(part(plain, 'word/styles.xml')).not.toContain('ListParagraph');
+  });
+
+  it('the same book gives the same bytes', () => {
+    expect(buildDocx(buildManuscript(LISTS, { sceneTitles: false, titleBlock: false }), { paper: 'a4', title: 'x' })).toEqual(bytes);
+  });
+
+  it('the text of every item is in the file, in order, once', () => {
+    // After a list, as after a heading, a paragraph has no first-line indent.
+    expect(paragraphs(bytes).find((p) => p.text === 'After.')!.style).toBe('FirstParagraph');
+    const texts = paragraphs(bytes).map((p) => p.text);
+    expect(texts).toEqual(['One', 'Intro.', 'one two', 'three', 'four', 'After.', 'Two', 'Then.', 'again', 'more', 'third list', 'dot']);
   });
 });

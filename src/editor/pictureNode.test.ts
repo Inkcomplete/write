@@ -14,6 +14,7 @@ import { Node as PMNode } from '@tiptap/pm/model';
 import { docToMd, mdToDoc } from './markdown';
 import { NOT_HERE, NOT_IN_BOOK, Picture, pictureAt, type PictureSource, type PictureState } from './pictureNode';
 import { NoteMarks, type NoteMarksOptions } from './noteMarksPlugin';
+import { ListNodes } from './lists';
 import { FocusedUndo } from './focusedUndo';
 import { findAnchor, makeAnchor, plainTextOfDoc, plainTextOfMarkdown } from '../notes/anchor';
 import { selectionAnchor } from '../app/NotesMargin';
@@ -59,6 +60,7 @@ function mount(body: string, more: { source?: PictureSource; onFile?: (f: File, 
       Text,
       Bold,
       Italic,
+      ...ListNodes,
       History,
       FocusedUndo,
       Picture.configure({ source: more.source ?? null, onFile: more.onFile ?? null }),
@@ -113,6 +115,28 @@ describe('the picture node in the editor', () => {
     m.editor.commands.setNodeSelection(picturePos(m.editor));
     m.editor.commands.insertPicture({ id: 'qqqqqqqqqqq1', ext: 'jpg', description: 'f', caption: null });
     expect(m.updates.at(-1)).toContain(`![e](images/${ID2}.png)\n\n![f](images/qqqqqqqqqqq1.jpg)\n\n![d]`);
+  });
+
+  it('with the caret in a list the picture goes after the whole list', () => {
+    const body = '<!-- list -->\n\n- one\n\n    - two\n\n- three\n\nAfter.';
+    for (const word of ['one', 'two', 'three']) {
+      const m = mount(body);
+      let at = -1;
+      m.editor.state.doc.descendants((n, pos) => void (n.isText && n.text === word && (at = pos + 1)));
+      m.editor.commands.setTextSelection(at);
+      m.editor.commands.insertPicture({ id: ID, ext: 'jpg', description: 'd', caption: null });
+      const types: string[] = [];
+      m.editor.state.doc.forEach((n) => types.push(n.type.name));
+      expect(types).toEqual(['bulletList', 'picture', 'paragraph']);
+      expect(m.updates.at(-1)).toBe(`<!-- list -->\n\n- one\n\n    - two\n\n- three\n\n![d](images/${ID}.jpg)\n\nAfter.`);
+    }
+    // At the end of the text, the paragraph to type in comes after the picture.
+    const m = mount('<!-- list -->\n\n- one');
+    m.editor.commands.setTextSelection(3);
+    m.editor.commands.insertPicture({ id: ID, ext: 'jpg', description: 'd', caption: null });
+    const types: string[] = [];
+    m.editor.state.doc.forEach((n) => types.push(n.type.name));
+    expect(types).toEqual(['bulletList', 'picture', 'paragraph']);
   });
 
   it('a picture at the end gets a paragraph after it to type in, which is not written while empty', () => {

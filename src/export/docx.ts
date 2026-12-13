@@ -30,6 +30,17 @@
 // document.xml a commentRangeStart before its words and a commentRangeEnd and reference run after
 // them. Only comments whose range is in the document are written, and only ranges whose comment is
 // given: without comments the file is byte for byte as before.
+//
+// Lists, strike-through and underline (plan 2026-12-12-text-formatting, Task 5): strike-through is
+// `w:strike` and underline `w:u` (single) on the run. List items are real Word list paragraphs, in
+// the `ListParagraph` style (no first-line indent), with `w:numPr` (level and list instance). Only
+// when a block is an item, `word/numbering.xml` (added after the parts above, before comments) holds
+// two three-level definitions, bullets (`•`, `◦`, `▪`) and decimal (`%1.`, `%2.`, `%3.`), one list
+// instance for every bullet list, and one for each numbered list of each scene, restarting at 1 on its
+// level (`w:startOverride`), so two numbered lists that meet stay two. Its content type and a
+// relationship of the fixed id `rIdNumbering` go with it, and the style is added to styles.xml. A
+// paragraph right after a list has no first-line indent, as after a heading. A book without lists
+// gives exactly the bytes it gave before.
 import { strToU8, zipSync } from 'fflate';
 import type { Block, ExportComment, Inline } from './manuscript';
 import { pictureExtOf, picturePath } from '../project/paths';
@@ -104,7 +115,7 @@ function runXml(run: Inline, written: ReadonlySet<number> = NONE): string {
 }
 
 function textRunXml(run: Inline): string {
-  const props = `${run.bold ? '<w:b/><w:bCs/>' : ''}${run.italic ? '<w:i/><w:iCs/>' : ''}`;
+  const props = `${run.bold ? '<w:b/><w:bCs/>' : ''}${run.italic ? '<w:i/><w:iCs/>' : ''}${run.strike ? '<w:strike/>' : ''}${run.underline ? '<w:u w:val="single"/>' : ''}`;
   const rPr = props ? `<w:rPr>${props}</w:rPr>` : '';
   // Tabs and line ends are their own elements; the rest is text.
   const parts = xmlSafe(run.text).split(/(\t|\n)/);
@@ -186,7 +197,52 @@ function drawingXml(n: number, rId: string, size: { cx: number; cy: number }, de
 /** Centred, with no first-line indent: a picture's paragraph and its caption. */
 const CENTRED = '<w:ind w:firstLine="0"/><w:jc w:val="center"/>';
 
-function documentXml(blocks: readonly Block[], opts: DocxOptions, media: Media, written: ReadonlySet<number>): string {
+type Para = Extract<Block, { kind: 'para' }>;
+
+/** The list instances of a document: `w:numId` 1 for every bullet list, then one per numbered list, in document order. */
+interface Numbering {
+  /** The numbered lists, by `listKey`, and the level each starts on. */
+  numbered: Map<string, { numId: number; level: number }>;
+}
+
+const BULLET_NUM = 1;
+const listKey = (b: Para) => `${b.scene ?? ''}\u0000${b.list!.list}`;
+
+/** The document's list instances, or null when no block is a list item (no numbering part then). */
+function numberingOf(blocks: readonly Block[]): Numbering | null {
+  const numbered: Numbering['numbered'] = new Map();
+  let any = false;
+  for (const b of blocks) {
+    if (b.kind !== 'para' || !b.list) continue;
+    any = true;
+    if (b.list.ordered && !numbered.has(listKey(b))) numbered.set(listKey(b), { numId: BULLET_NUM + 1 + numbered.size, level: b.list.level });
+  }
+  return any ? { numbered } : null;
+}
+
+/** An item's numbering: its level and list instance. */
+function numPr(b: Para, numbering: Numbering): string {
+  const numId = b.list!.ordered ? numbering.numbered.get(listKey(b))!.numId : BULLET_NUM;
+  return `<w:numPr><w:ilvl w:val="${b.list!.level}"/><w:numId w:val="${numId}"/></w:numPr>`;
+}
+
+const BULLETS = ['•', '◦', '▪'];
+/** Each level half an inch further in, the number or bullet hanging a quarter inch before the text. */
+const levelXml = (ilvl: number, fmt: 'bullet' | 'decimal') =>
+  `<w:lvl w:ilvl="${ilvl}"><w:start w:val="1"/><w:numFmt w:val="${fmt}"/><w:lvlText w:val="${fmt === 'bullet' ? BULLETS[ilvl] : `%${ilvl + 1}.`}"/><w:lvlJc w:val="left"/>` +
+  `<w:pPr><w:ind w:left="${720 * (ilvl + 1)}" w:hanging="360"/></w:pPr></w:lvl>`;
+const abstractXml = (id: number, fmt: 'bullet' | 'decimal') =>
+  `<w:abstractNum w:abstractNumId="${id}"><w:multiLevelType w:val="hybridMultilevel"/>${[0, 1, 2].map((l) => levelXml(l, fmt)).join('')}</w:abstractNum>`;
+
+/** word/numbering.xml: the two definitions, the bullet instance, and one restarting instance per numbered list. */
+function numberingXml(numbering: Numbering): string {
+  const numbered = [...numbering.numbered.values()]
+    .map(({ numId, level }) => `<w:num w:numId="${numId}"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="${level}"><w:startOverride w:val="1"/></w:lvlOverride></w:num>`)
+    .join('');
+  return `${XML_HEAD}<w:numbering xmlns:w="${W}">${abstractXml(0, 'bullet')}${abstractXml(1, 'decimal')}<w:num w:numId="${BULLET_NUM}"><w:abstractNumId w:val="0"/></w:num>${numbered}</w:numbering>`;
+}
+
+function documentXml(blocks: readonly Block[], opts: DocxOptions, media: Media, written: ReadonlySet<number>, numbering: Numbering | null): string {
   const { paper } = opts;
   const { w, h } = PAPER[paper];
   const maxW = (w - 2 * MARGIN) * EMU_PER_TWIP;
@@ -224,7 +280,9 @@ function documentXml(blocks: readonly Block[], opts: DocxOptions, media: Media, 
         out.push(paragraph('SceneBreak', [{ text: '* * *' }], breakBefore));
         break;
       case 'para':
-        out.push(paragraph(b.first ? 'FirstParagraph' : 'Normal', b.runs, breakBefore, written));
+        if (b.list && numbering) out.push(paragraph('ListParagraph', b.runs, breakBefore + numPr(b, numbering), written));
+        // Right after a list, as after a heading: no first-line indent.
+        else out.push(paragraph(b.first || (prev?.kind === 'para' && prev.list) ? 'FirstParagraph' : 'Normal', b.runs, breakBefore, written));
         break;
       case 'picture': {
         const m = media.rel.get(picturePath(b.id, b.ext));
@@ -303,6 +361,16 @@ const PACKAGE_RELS =
   `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>` +
   `</Relationships>`;
 
+const NUMBERING_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml';
+const NUMBERING_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering';
+/** The numbering part's relationship id: fixed, and never one a picture gets. */
+export const NUMBERING_REL_ID = 'rIdNumbering';
+export const NUMBERING_PART = 'word/numbering.xml';
+/** The style of a list item: Normal without the first-line indent (the numbering indents the item). */
+const LIST_STYLE =
+  `<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:qFormat/>` +
+  `<w:pPr><w:ind w:firstLine="0"/></w:pPr></w:style>`;
+
 const COMMENTS_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml';
 const COMMENTS_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments';
 /** The comments part's relationship id: fixed, and never one a picture gets (`rId<n>`, F25 4). */
@@ -358,9 +426,9 @@ function commentsXml(comments: readonly ExportComment[]): string {
   return `${XML_HEAD}<w:comments xmlns:w="${W}">${body}</w:comments>`;
 }
 
-/** `xml` with `entry` put before its closing tag `close`, when there are comments; else `xml` as it is. */
-function withComments(xml: string, comments: readonly ExportComment[], entry: string, close: string): string {
-  if (comments.length === 0) return xml;
+/** `xml` with `entry` put before its closing tag `close`, when `wanted`; else `xml` as it is. */
+function withEntry(xml: string, wanted: boolean, entry: string, close: string): string {
+  if (!wanted) return xml;
   const at = xml.lastIndexOf(close);
   return xml.slice(0, at) + entry + xml.slice(at);
 }
@@ -403,20 +471,24 @@ function commentsIn(blocks: readonly Block[], comments: readonly ExportComment[]
 export function buildDocx(blocks: readonly Block[], opts: DocxOptions): Uint8Array {
   const media = mediaOf(blocks, opts);
   const comments = commentsIn(blocks, opts.comments ?? []);
-  const document = documentXml(blocks, opts, media, new Set(comments.map((c) => c.n)));
+  const numbering = numberingOf(blocks);
+  const document = documentXml(blocks, opts, media, new Set(comments.map((c) => c.n)), numbering);
+  const types = withEntry(contentTypes(media), !!numbering, `<Override PartName="/${NUMBERING_PART}" ContentType="${NUMBERING_TYPE}"/>`, '</Types>');
+  const rels = withEntry(documentRels(media), !!numbering, `<Relationship Id="${NUMBERING_REL_ID}" Type="${NUMBERING_REL}" Target="numbering.xml"/>`, '</Relationships>');
   const parts: Record<(typeof DOCX_PARTS)[number], string> = {
-    '[Content_Types].xml': withComments(contentTypes(media), comments, `<Override PartName="/${COMMENTS_PART}" ContentType="${COMMENTS_TYPE}"/>`, '</Types>'),
+    '[Content_Types].xml': withEntry(types, comments.length > 0, `<Override PartName="/${COMMENTS_PART}" ContentType="${COMMENTS_TYPE}"/>`, '</Types>'),
     '_rels/.rels': PACKAGE_RELS,
     'word/document.xml': document,
-    'word/styles.xml': STYLES,
+    'word/styles.xml': withEntry(STYLES, !!numbering, LIST_STYLE, '</w:styles>'),
     'word/settings.xml': SETTINGS,
     'word/header1.xml': HEADER,
-    'word/_rels/document.xml.rels': withComments(documentRels(media), comments, `<Relationship Id="${COMMENTS_REL_ID}" Type="${COMMENTS_REL}" Target="comments.xml"/>`, '</Relationships>'),
+    'word/_rels/document.xml.rels': withEntry(rels, comments.length > 0, `<Relationship Id="${COMMENTS_REL_ID}" Type="${COMMENTS_REL}" Target="comments.xml"/>`, '</Relationships>'),
     'docProps/core.xml': coreXml(opts.title, opts.author?.trim() || undefined),
   };
   const mtime = zipTime();
   const entries: Record<string, [Uint8Array, { mtime: Date; level?: 0 }]> = {};
   for (const name of DOCX_PARTS) entries[name] = [strToU8(parts[name]), { mtime }];
+  if (numbering) entries[NUMBERING_PART] = [strToU8(numberingXml(numbering)), { mtime }];
   if (comments.length) entries[COMMENTS_PART] = [strToU8(commentsXml(comments)), { mtime }];
   // Pictures are JPEG or PNG, already compressed: stored as they are.
   for (const m of media.rel.values()) entries[m.part] = [m.picture.bytes, { mtime, level: 0 }];

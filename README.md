@@ -184,7 +184,7 @@ The [manual](docs/MANUAL.md) has the details and the limits.
 
 ### Bring an existing book
 
-Use Import a manuscript in a book's binder, under the story bible, to bring in a .docx or Markdown file. Headings become your structure: a top-level heading (`#`) becomes a chapter and a second-level heading (`##`) becomes a scene; deeper headings are kept as ordinary text. Inside a scene only paragraphs, bold and italic are kept. Comments, tracked changes, footnotes and images in a Word file are left out, and the import tells you how many it left out.
+Use Import a manuscript in a book's binder, under the story bible, to bring in a .docx or Markdown file. Headings become your structure: a top-level heading (`#`) becomes a chapter and a second-level heading (`##`) becomes a scene; deeper headings are kept as ordinary text. Inside a scene paragraphs, lists, bold, italic, underline and strike-through are kept. Comments, tracked changes, footnotes and images in a Word file are left out, and the import tells you how many it left out.
 
 ### Keep a book in your own storage
 

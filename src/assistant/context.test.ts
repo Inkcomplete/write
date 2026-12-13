@@ -259,6 +259,15 @@ describe('buildContext', () => {
     expect(buildContext(input({ scenes: untitled })).scene).toBe('# The scene being written: Untitled scene\n\n');
   });
 
+  it('a scene with lists reaches Claude as stored, marker lines and marks included', () => {
+    const LIST = '<!-- list -->\n\n- alpha **beta**\n\n    1. gamma\n\n<!-- end list -->\n\n- delta ~~eps~~ <u>zeta</u>';
+    const scenes = input().scenes.map((s) => (s.meta.id === 's3' ? { ...s, body: LIST } : s));
+    const built = buildContext(input({ scenes }));
+    expect(built.body).toBe(LIST);
+    expect(built.scene).toBe(['# The scene being written: Crossing', 'Synopsis: Mara crosses.', '', LIST].join('\n'));
+    expect(estimateWholeBook(input({ scenes })).volatile).toContain(LIST);
+  });
+
   it('trashed scenes are never included', () => {
     // A trashed scene has left the binder; its file may still be handed in.
     const trashed: ContextScene = { meta: meta('t1', { title: 'TRASHED', synopsis: 'TRASHED', facts: ['TRASHED'] }), body: 'TRASHED' };

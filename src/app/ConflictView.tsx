@@ -74,11 +74,16 @@ const FIELDS: { name: string; get: (m: SceneMeta, labelName: LabelNames) => stri
 /**
  * The body's paragraphs. A script keeps each line's leading spaces, which are part of what it says
  * (an indented action line, the spaces in centred text): only line ends are trimmed (final review M6).
+ * Prose keeps a paragraph's leading spaces too, so a nested list item shows its indent: only blank
+ * lines are trimmed from its start, and white space from its end.
  */
 const paragraphsOf = (body: string, script: boolean): string[] =>
   body
     .split(/\r?\n(?:[ \t]*\r?\n)+/)
-    .map((p) => (script ? p.replace(/^(?:[ \t]*\r?\n)+/, '').replace(/[ \t]+$/gm, '').replace(/\r?\n$/, '') : p.trim()))
+    .map((p) => {
+      const start = p.replace(/^(?:[ \t]*\r?\n)+/, '');
+      return script ? start.replace(/[ \t]+$/gm, '').replace(/\r?\n$/, '') : start.trimEnd();
+    })
     .filter((p) => p.trim() !== '');
 
 function formatDate(iso: string): string | null {

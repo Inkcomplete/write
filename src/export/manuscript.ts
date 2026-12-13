@@ -9,9 +9,11 @@
 //   word and number ("Chapter 3", "Section 2.1") from formatFolderNumber, never from position. A
 //   folder with no level and no title prints no heading. A folder holding nothing but note pages
 //   prints nothing; an empty folder prints its heading. Depth 1 → heading 1, depth 2 → 2, deeper → 3;
-// - each scene's text, parsed with the editor's own parser (mdToDoc), so bold and italic are what
-//   the writer sees and a literal `*` stays text. Paragraphs that are blank in the editor are left
-//   out. A picture line alone in its paragraph is a picture block (step 7, F8): a scene holding only
+// - each scene's text, read with the editor's own reader (mdToBlocks), so bold, italic, strike-
+//   through and underline are what the writer sees and a literal `*` stays text. Paragraphs that are
+//   blank in the editor are left out. A list item is a paragraph block with its place in its list
+//   (`list`: level, kind, number, which list), never `first`; an empty item stays, so the list keeps
+//   its shape; the list's marker lines give nothing (plan 2026-12-12-text-formatting, Task 5). A picture line alone in its paragraph is a picture block (step 7, F8): a scene holding only
 //   a picture is printed; a typed line of that shape (stored with `\!`) stays text. A break goes
 //   between two scenes with text or pictures, never after a heading or before the next one; an
 //   empty scene gives nothing (no doubled break). With scene titles on, a scene's title (one level
@@ -25,7 +27,7 @@
 //   blocks are exactly as before, so Markdown, the e-book and print never change.
 //
 // Novels only: a screenplay has its own exports, and buildManuscript refuses one (F8).
-import { mdToDoc } from '../editor/markdown';
+import { mdToBlocks, type ItemInfo } from '../editor/markdown';
 import { formatFolderNumber, notePageIds } from '../project/binder';
 import type { BinderNode, FolderLevel, Manifest, SceneMeta } from '../project/types';
 import type { SceneIndexEntry } from '../store/projectStore';
@@ -36,11 +38,11 @@ import type { Note } from '../notes/fold';
 import { formatNoteDate } from '../app/format';
 
 /**
- * A run of text; bold and italic as the editor shows them. `startComments` / `endComments`: the
+ * A run of text; bold, italic, strike-through and underline as the editor shows them. `startComments` / `endComments`: the
  * comment ranges (by number) that start just before / end just after this run; only with `notes`
  * (the Word file reads them; Markdown, the e-book and print ignore them).
  */
-export type Inline = { text: string; bold?: boolean; italic?: boolean; startComments?: number[]; endComments?: number[] };
+export type Inline = { text: string; bold?: boolean; italic?: boolean; strike?: boolean; underline?: boolean; startComments?: number[]; endComments?: number[] };
 
 /** A note as a Word comment (D11): its number in the document, who wrote it, when, and its paragraphs. */
 export interface ExportComment {
@@ -68,8 +70,9 @@ export type Block =
    * `first`: the paragraph follows the title, a heading, a scene title or a break (or starts the export).
    * `scene`: the id of the scene it comes from (the Markdown export prints that scene as stored).
    * `comments`: only with `notes`, the notes whose comment ranges start in this paragraph.
+   * `list`: a list item's place in its list (`list` numbers the lists of its scene); an item is never `first`.
    */
-  | { kind: 'para'; runs: Inline[]; first: boolean; scene?: string; comments?: PlacedNote[] }
+  | { kind: 'para'; runs: Inline[]; first: boolean; scene?: string; comments?: PlacedNote[]; list?: ItemInfo }
   /**
    * A picture line alone in its paragraph (F8, F27). Description and caption are the line's own
    * (F18), never the book's picture list; `scene` as for a paragraph.
@@ -80,7 +83,7 @@ export type Block =
  * What a scene shows, in order: paragraphs' runs, and pictures. `at`: where a paragraph starts in
  * the scene's plain text (plainTextOfMarkdown, the text a note's anchor is on).
  */
-type SceneItem = { kind: 'para'; runs: Inline[]; at: number } | { kind: 'picture'; id: string; ext: PictureExt; description: string; caption?: string };
+type SceneItem = { kind: 'para'; runs: Inline[]; at: number; list?: ItemInfo } | { kind: 'picture'; id: string; ext: PictureExt; description: string; caption?: string };
 
 export interface ManuscriptInput {
   manifest: Manifest;
@@ -133,28 +136,38 @@ function headingOf(tree: BinderNode[], folder: Folder, notes: ReadonlySet<string
   return number ? `${LEVEL_WORD[folder.level]} ${number}` : LEVEL_WORD[folder.level];
 }
 
-/** The paragraphs and pictures of a scene body as the editor shows them; blank paragraphs left out. */
+/**
+ * The paragraphs, list items and pictures of a scene body as the editor shows them (mdToBlocks);
+ * blank paragraphs left out, empty items kept (a list keeps its shape), marker lines give nothing.
+ */
 function itemsOf(body: string): SceneItem[] {
   const out: SceneItem[] = [];
-  /** Where the next paragraph starts in the plain text: paragraphs joined by "\n", pictures giving nothing. */
+  /** Where the next paragraph or item starts in the plain text: joined by "\n", pictures and marker lines giving nothing (plainTextOfMarkdown). */
   let at = 0;
-  for (const p of mdToDoc(body).content ?? []) {
-    if (p.type === 'picture') {
-      const a = p.attrs as PictureAttrs;
+  for (const b of mdToBlocks(body)) {
+    if (b.kind === 'listStart' || b.kind === 'listEnd') continue;
+    if (b.kind === 'picture') {
+      const a = b.node.attrs as PictureAttrs;
       out.push({ kind: 'picture', id: a.id, ext: a.ext, description: a.description, ...(a.caption ? { caption: a.caption } : {}) });
       continue;
     }
     const runs: Inline[] = [];
-    for (const node of p.content ?? []) {
+    for (const node of b.node.content ?? []) {
       if (node.type !== 'text' || !node.text) continue;
       const marks = (node.marks ?? []).map((m) => m.type);
       const run: Inline = { text: node.text };
       if (marks.includes('bold')) run.bold = true;
       if (marks.includes('italic')) run.italic = true;
+      if (marks.includes('strike')) run.strike = true;
+      if (marks.includes('underline')) run.underline = true;
       runs.push(run);
     }
     const start = at;
-    at += (p.content ?? []).reduce((n, c) => n + (c.type === 'text' ? (c.text ?? '').length : 0), 0) + 1;
+    at += (b.node.content ?? []).reduce((n, c) => n + (c.type === 'text' ? (c.text ?? '').length : 0), 0) + 1;
+    if (b.kind === 'item') {
+      out.push({ kind: 'para', runs, at: start, list: { ...b.item } });
+      continue;
+    }
     // Control characters count as blank: a Word file cannot carry them (xmlSafe drops them), so a
     // paragraph of only those would print empty (review M15).
     if (runs.every((r) => /^[ \t\u0000-\u0008\u000B-\u001F]*$/.test(r.text))) continue;
@@ -201,7 +214,8 @@ interface Range {
  * paragraph too, marked `changed` (D11). In order of where they start, then the notes' own order.
  */
 function rangesOf(body: string, paras: readonly { at: number; len: number }[], notes: readonly Note[]): Range[] {
-  const first = paras[0]!;
+  // The first paragraph with words (an empty list item has none to hold a range).
+  const first = paras.find((p) => p.len > 0) ?? paras[0]!;
   const whole = (note: string, changed: boolean): Range => ({ note, from: first.at, to: first.at + first.len, changed });
   let plain: string | null = null;
   const ranges = notes.map((n) => {
@@ -312,16 +326,20 @@ export function buildManuscript(input: ManuscriptInput, opts: ManuscriptOptions)
     if (title) push(opts.withIds ? { kind: 'sceneTitle', depth: titleDepth, text: s.meta.title, scene: id } : { kind: 'sceneTitle', depth: titleDepth, text: s.meta.title });
     else if (afterText) push({ kind: 'break' });
     for (const item of items) {
-      // A paragraph after anything but a paragraph (a heading, a break, a picture) has no indent.
+      // A paragraph after anything but a paragraph (a heading, a break, a picture) has no indent;
+      // a list item is never first.
       if (item.kind === 'para') {
-        const first = blocks[blocks.length - 1]?.kind !== 'para';
-        if (ranges.length === 0) push({ kind: 'para', runs: item.runs, first, scene: id });
+        const first = !item.list && blocks[blocks.length - 1]?.kind !== 'para';
+        const list = item.list ? { list: item.list } : {};
+        if (ranges.length === 0) push({ kind: 'para', runs: item.runs, first, scene: id, ...list });
         else {
           const len = item.runs.reduce((n, r) => n + r.text.length, 0);
-          const here = ranges.filter((r) => r.from >= item.at && r.from < item.at + len);
+          // An empty item holds a range only when the scene has no words at all (rangesOf): the
+          // range is empty, on a run of no text, so the comment is still in the file.
+          const here = ranges.filter((r) => r.from >= item.at && (r.from < item.at + len || (len === 0 && r.from === item.at)));
           const comments = here.map((r): PlacedNote => (r.changed ? { n: r.n, note: r.note, changed: true } : { n: r.n, note: r.note }));
-          const runs = markRuns(item.runs, item.at, ranges);
-          push(comments.length ? { kind: 'para', runs, first, scene: id, comments } : { kind: 'para', runs, first, scene: id });
+          const runs = len === 0 && here.length ? [{ text: '', startComments: here.map((r) => r.n), endComments: here.map((r) => r.n) }] : markRuns(item.runs, item.at, ranges);
+          push(comments.length ? { kind: 'para', runs, first, scene: id, comments, ...list } : { kind: 'para', runs, first, scene: id, ...list });
         }
       } else push({ ...item, scene: id });
     }
