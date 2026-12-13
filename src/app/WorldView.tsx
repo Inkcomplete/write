@@ -162,8 +162,9 @@ export default function WorldView({ projectId }: { projectId: string; kind?: Pro
     rememberWorldView(projectId, { mode: m });
   };
 
-  // `?board=…&card=…` (a link from Sideworld or the Trash): that board, and that card in the panel.
-  const ready = loadedFor === projectId;
+  // `?board=…&card=…` (a link from Sideworld or the Trash): that board, and that card in the panel,
+  // once the book's world has been read (the empty world shown meanwhile has neither).
+  const ready = loadedFor === projectId && loaded === 'ready';
   useEffect(() => {
     if (!ready) return;
     const q = new URLSearchParams(query);

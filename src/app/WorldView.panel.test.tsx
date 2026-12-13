@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { freshStore, openApp } from './testing';
 import { worldHref } from './router';
 import { rememberWorldView } from './worldViewMemory';
-import { useWorld } from './useWorld';
+import { resetWorld, useWorld } from './useWorld';
 import { flushPendingSave } from './autosave';
 import type { ProjectStore } from '../store/projectStore';
 
@@ -55,5 +55,24 @@ describe('the panel of a card that goes to the trash', () => {
     release();
     await Promise.all(saves.map((r) => r.value));
     await waitFor(() => expect(within(screen.getByRole('region', { name: 'Card' })).getByDisplayValue('Salt')).toBeVisible());
+  });
+});
+
+describe('a link to a card', () => {
+  it('opens that card’s panel when the view is opened fresh at the link', async () => {
+    resetWorld();
+    // The world is read after the view is on the screen (a slow device).
+    const real = store.worldFiles.bind(store);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    vi.spyOn(store, 'worldFiles').mockImplementation(async (p) => {
+      await held;
+      return real(p);
+    });
+    openApp(worldHref(pid, { card: a }));
+    await screen.findByRole('heading', { name: /Rule the World/ });
+    release();
+    const panel = await screen.findByRole('region', { name: 'Card' });
+    expect(await within(panel).findByDisplayValue('Devourers')).toBeVisible();
   });
 });
