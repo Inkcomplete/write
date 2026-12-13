@@ -164,11 +164,13 @@ export const useWorld: UseBoundStore<StoreApi<WorldState>> = create<WorldState>(
 });
 
 /**
- * The book's world once it has been read, waiting for a read in flight; null when another book is
- * loaded or the world could not be read. What is sent to Claude is read from this, never from the
- * empty world shown while the book's is read.
+ * The book's world once it has been read, waiting for a read in flight (a first read, or a read
+ * again after a change); null when another book is loaded or the world could not be read. What is
+ * sent to Claude is read from this, never from the empty world shown while the book's is read, nor
+ * from the world as it was before a change still being read.
  */
 export async function readyWorld(projectId: string): Promise<World | null> {
+  await latestLoad;
   for (let tries = 0; tries < 10; tries++) {
     const s = useWorld.getState();
     if (s.projectId !== projectId || s.loaded === 'failed') return null;

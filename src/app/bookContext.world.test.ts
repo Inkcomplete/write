@@ -112,6 +112,66 @@ describe('a world still loading, or that could not be read', () => {
     expect(typeof ask === 'object' && ask?.sent.card).toBe('Devourers');
   });
 
+  it('a reload in flight after a change is waited for: the rules hold the card it brings', async () => {
+    await allOn();
+    const board = useWorld.getState().world.boards[0]!.id;
+    await store.createCard(pid, { boardId: board, title: 'Salt', body: 'White.', x: 600, y: 0, state: 'settled' });
+    const real = store.worldFiles.bind(store);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    vi.spyOn(store, 'worldFiles').mockImplementation(async (p) => {
+      await held;
+      return real(p);
+    });
+    const reloading = useWorld.getState().load(pid);
+    const rules = loadWorldRules(pid);
+    release();
+    await reloading;
+    expect((await rules)?.rules.map((r) => r.title)).toEqual(['Devourers', 'Salt']);
+  });
+
+  it('a switch turned off while the world is read wins: nothing is built', async () => {
+    await allOn();
+    await saveSettings({ assistant: { worldAsk: 'on' } });
+    resetWorld();
+    const real = store.worldFiles.bind(store);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    vi.spyOn(store, 'worldFiles').mockImplementation(async (p) => {
+      await held;
+      return real(p);
+    });
+    const loading = useWorld.getState().load(pid);
+    const rules = loadWorldRules(pid);
+    const ask = loadCardAsk(pid, settledId, 'Why?');
+    await saveSettings({ assistant: { worldRules: 'off', worldAsk: 'off' } });
+    release();
+    await loading;
+    expect(await rules).toBeNull();
+    expect(await ask).toBe('switch-off');
+  });
+
+  it('the book’s assistant switched off while the world is read wins too', async () => {
+    await allOn();
+    await saveSettings({ assistant: { worldAsk: 'on' } });
+    resetWorld();
+    const real = store.worldFiles.bind(store);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    vi.spyOn(store, 'worldFiles').mockImplementation(async (p) => {
+      await held;
+      return real(p);
+    });
+    const loading = useWorld.getState().load(pid);
+    const rules = loadWorldRules(pid);
+    const ask = loadCardAsk(pid, settledId, 'Why?');
+    await saveSettings({ perBook: { [pid]: { assistantOff: true } } });
+    release();
+    await loading;
+    expect(await rules).toBeNull();
+    expect(await ask).toBe('book-off');
+  });
+
   it('the open book’s world is read for the rules even when its tab was never opened', async () => {
     await allOn();
     resetWorld();
