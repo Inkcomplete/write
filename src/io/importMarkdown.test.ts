@@ -158,6 +158,35 @@ describe('markdownToBlocks: numbers that do not count 1, 2, 3 are text', () => {
   });
 });
 
+describe('lines of other white space are blank; U+2028 and U+2029 are text (final review I4)', () => {
+  it('a line of only a no-break space or an ideographic space ends a paragraph', () => {
+    expect(markdownToBlocks('Para one\n\u00a0\nPara two')).toEqual([
+      { kind: 'p', text: 'Para one' },
+      { kind: 'p', text: 'Para two' },
+    ]);
+    expect(markdownToBlocks('一\n\u3000\n二')).toEqual([
+      { kind: 'p', text: '一' },
+      { kind: 'p', text: '二' },
+    ]);
+  });
+
+  it('a .txt with form-feed page breaks stores no form feed', () => {
+    expect(textToBlocks('Page one.\n\n\fPage two.\n\n\f\n\nPage three')).toEqual([
+      { kind: 'p', text: 'Page one.' },
+      { kind: 'p', text: 'Page two.' },
+      { kind: 'p', text: 'Page three' },
+    ]);
+  });
+
+  it('a .txt tells blank lines by the same test as the Markdown reader: a line of only U+2029 is a paragraph', () => {
+    expect(textToBlocks('a\n\u2029\nb')).toEqual([
+      { kind: 'p', text: 'a' },
+      { kind: 'p', text: '\u2029' },
+      { kind: 'p', text: 'b' },
+    ]);
+  });
+});
+
 describe('markdownToBlocks: headings', () => {
   it('a struck or underlined heading gives a plain chapter or scene title (final review I3)', () => {
     expect(splitManuscript(markdownToBlocks('# ~~Old~~ <u>New</u>\n\n## ~~Draft~~ **two**\n\nText.'))).toEqual([

@@ -41,10 +41,13 @@ function inlineMd(text: string): string {
 }
 
 /**
- * Spaces and tabs off both ends. Not `trim()`: a line or paragraph separator (U+2028, U+2029) at a
- * line's end is the writer's text, and a paragraph of only U+2029 is not blank.
+ * White space off both ends, as `trim()` but for the line and paragraph separators (U+2028, U+2029):
+ * at a line's end they are the writer's text, and a paragraph of only U+2029 is not blank.
  */
-const trimSpaces = (text: string) => text.replace(/^[ \t]+|[ \t]+$/g, '');
+const trimSpaces = (text: string) => text.replace(/^[^\S\u2028\u2029]+|[^\S\u2028\u2029]+$/gu, '');
+
+/** Whether a line is blank: white space only, the separators apart (one test for Markdown and .txt). */
+const isBlank = (line: string) => trimSpaces(line) === '';
 
 /** A list item line: indent, `-`, `*`, `+`, `N.` or `N)`, then a space and the text, or nothing. */
 const ITEM = /^([ \t]*)(?:([-*+])|([0-9]{1,9})[.)])(?:[ \t]+([^\n]*))?$/;
@@ -189,6 +192,6 @@ export function markdownToBlocks(md: string, opts?: { lists?: boolean }): Block[
  */
 export function textToBlocks(text: string): Block[] {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
-  const hasBlankLine = lines.some((l, i) => l.trim() === '' && i > 0 && i < lines.length - 1);
+  const hasBlankLine = lines.some((l, i) => isBlank(l) && i > 0 && i < lines.length - 1);
   return markdownToBlocks(hasBlankLine ? text : lines.join('\n\n'), { lists: false });
 }
