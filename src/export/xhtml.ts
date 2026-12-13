@@ -5,9 +5,14 @@
 // - every text and attribute value is escaped; characters XML cannot carry are removed; no named
 //   entity but the five of XML (a non-breaking space is written as the character);
 // - void elements are closed (`<br/>`, `<hr/>`, `<img/>`), so every output is well-formed XML;
-// - italic is `<i>`, bold `<b>` (the writer's marks are typographic, as in Word); a line end inside
+// - italic is `<i>`, bold `<b>`, strike-through `<s>`, underline `<u>` (the writer's marks are
+//   typographic, as in Word; `<s>` and `<u>` inside `<i>` and `<b>`); a line end inside
 //   a run is `<br/>`, a tab stays a tab: the stylesheets set `white-space: pre-wrap` on paragraphs
 //   so every space the writer typed is kept;
+// - list items (paragraph blocks with `list`) are nested `<ul>` / `<ol>` with one `<li>` per item, a
+//   sub-list inside its parent item, by `level` and `list` (plan 2026-12-12-text-formatting, Task 5):
+//   two lists that meet stay two, each numbered from 1; no white space inside a list, as the item text
+//   keeps its spaces (`white-space: pre-wrap` on `li`);
 // - a scene break is `<hr class="scene-break"/>` in print (the element's own role; the stars are
 //   styling, or nothing with Plain scene breaks). In the e-book it is real text with the same role,
 //   `<p class="scene-break" role="separator">* * *</p>`: a reader that ignores the stylesheet (or
@@ -48,6 +53,8 @@ function lines(text: string): string {
 function run(r: Inline): string {
   let html = lines(r.text);
   if (!html) return '';
+  if (r.underline) html = `<u>${html}</u>`;
+  if (r.strike) html = `<s>${html}</s>`;
   if (r.italic) html = `<i>${html}</i>`;
   if (r.bold) html = `<b>${html}</b>`;
   return html;
@@ -73,6 +80,41 @@ function picture(b: Extract<Block, { kind: 'picture' }>, ctx: RenderContext): st
   return `<figure><img src="${esc(where.href)}" ${alt}${size}/>${caption}</figure>\n`;
 }
 
+type Para = Extract<Block, { kind: 'para' }>;
+
+/**
+ * Writes list items as nested lists. `item` opens the lists it needs (one level at most deeper than
+ * the open ones, so an item deeper than that is put one level in and nothing is lost) and closes
+ * the deeper ones; `close` ends every open list. A new list starts where the kind or the list
+ * changes at a level. The keys are per scene: `list` numbers the lists of one scene.
+ */
+function listWriter() {
+  const open: { key: string; tag: 'ol' | 'ul' }[] = [];
+  const closeTo = (depth: number) => {
+    let html = '';
+    while (open.length > depth) html += `</li></${open.pop()!.tag}>`;
+    return html;
+  };
+  return {
+    item(b: Para): string {
+      const info = b.list!;
+      const level = Math.min(info.level, open.length);
+      const key = `${b.scene ?? ''}\u0000${info.list}`;
+      const tag = info.ordered ? 'ol' : 'ul';
+      let html = closeTo(level + 1);
+      const at = open[level];
+      if (at && at.key === key) html += '</li><li>';
+      else {
+        if (at) html += closeTo(level) + (level === 0 ? '\n' : '');
+        open.push({ key, tag });
+        html += `<${tag}><li>`;
+      }
+      return html + b.runs.map(run).join('');
+    },
+    close: () => (open.length ? `${closeTo(0)}\n` : ''),
+  };
+}
+
 /** A chapter as a section: its title as the heading at headingBase, then its blocks. */
 export function renderChapter(chapter: Chapter, ctx: RenderContext): string {
   const base = ctx.headingBase;
@@ -83,7 +125,13 @@ export function renderChapter(chapter: Chapter, ctx: RenderContext): string {
   if (titled) html += `<h${base}>${lines(chapter.title!)}</h${base}>\n`;
   /** The last heading level in this section (the title's, or the one it would have). */
   let last: number = base;
+  const lists = listWriter();
   for (const b of chapter.blocks) {
+    if (b.kind === 'para' && b.list) {
+      html += lists.item(b);
+      continue;
+    }
+    html += lists.close();
     switch (b.kind) {
       case 'heading':
       case 'sceneTitle': {
@@ -108,7 +156,7 @@ export function renderChapter(chapter: Chapter, ctx: RenderContext): string {
         break; // never in a chapter (the title page stands in)
     }
   }
-  return `${html}</section>\n`;
+  return `${html}${lists.close()}</section>\n`;
 }
 
 /** A front or back page as a section; every text as typed, line ends kept. */

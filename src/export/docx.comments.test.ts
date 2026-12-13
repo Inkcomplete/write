@@ -195,3 +195,42 @@ describe('buildDocx with comments', () => {
     expect(withNotes(NOTES).bytes).toEqual(withNotes(NOTES).bytes);
   });
 });
+
+describe('a note across two list items (plan 2026-12-12-text-formatting, Task 5; Review Focus 4)', () => {
+  const S = 'Intro.\n\n<!-- list -->\n\n1. one ~~two~~\n\n    - <u>three</u>\n\n2. four\n\nAfter.';
+  const LISTS: ManuscriptInput = {
+    manifest: { ...createManifest('The Salt Road', 'novel'), binder: [{ id: 'l1', type: 'scene' }] },
+    index: [{ id: 'l1', page: 'text' }],
+    scenes: [{ meta: meta('l1', 'Lists'), body: S }],
+  };
+  const plain = plainTextOfMarkdown(S);
+  const at = plain.indexOf('two\nthree');
+  const notes = [note('note00000001', 'Across two items.', { kind: 'scene', id: 'l1', anchor: makeAnchor(plain, at, at + 'two\nthree'.length) })];
+  const blocks = buildManuscript(LISTS, { sceneTitles: false, author: 'A. Writer', notes });
+  const comments = exportNotes(notes, blocks, 'A. Writer');
+  const bytes = buildDocx(blocks, { ...OPTS, comments });
+
+  it('with Include open notes: the comment covers both items’ words, and every part is well-formed', () => {
+    expect(Object.keys(files(bytes))).toEqual([...DOCX_PARTS, 'word/numbering.xml', 'word/comments.xml']);
+    for (const name of Object.keys(files(bytes))) parse(part(bytes, name));
+    const doc = parse(part(bytes, 'word/document.xml'));
+    const ps = Array.from(doc.getElementsByTagNameNS(W, 'p'));
+    const one = ps.find((p) => p.textContent === 'one two')!;
+    const three = ps.find((p) => p.textContent === 'three')!;
+    // The range starts before “two” in the first item and ends after “three” in the next.
+    const ser = (p: Element) => new XMLSerializer().serializeToString(p);
+    expect(ser(one)).toMatch(/<w:commentRangeStart w:id="0"\/><w:r><w:rPr><w:strike\/><\/w:rPr><w:t xml:space="preserve">two<\/w:t><\/w:r>/);
+    expect(ser(three)).toMatch(/<w:t xml:space="preserve">three<\/w:t><\/w:r><w:commentRangeEnd w:id="0"\/><w:r><w:commentReference w:id="0"\/><\/w:r>/);
+    expect(one.getElementsByTagNameNS(W, 'numPr')).toHaveLength(1);
+    expect(three.getElementsByTagNameNS(W, 'numPr')).toHaveLength(1);
+    const c = parse(part(bytes, 'word/comments.xml')).getElementsByTagNameNS(W, 'comment');
+    expect(Array.from(c).map((x) => x.textContent)).toEqual(['Across two items.']);
+  });
+
+  it('the file opens: the app’s own importer (mammoth) reads every word', async () => {
+    const { blocks: read } = await docxToBlocks(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+    const text = JSON.stringify(read);
+    for (const w of ['Intro.', 'one', 'two', 'three', 'four', 'After.']) expect(text).toContain(w);
+    expect(text).not.toContain('Across two items.');
+  });
+});

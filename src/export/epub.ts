@@ -53,6 +53,10 @@ const SUMMARY = 'This book has a table of contents, a heading for every titled c
 export const EPUB_CSS = `/* Inkcomplete e-book. No typeface, size or colour: the reader chooses them. */
 p { margin: 0; text-indent: 1.5em; white-space: pre-wrap; orphans: 2; widows: 2; }
 p.first { text-indent: 0; }
+section ol, section ul { margin: 0.5em 0; padding-left: 2em; }
+li ol, li ul { margin: 0; padding-left: 1.5em; }
+li { white-space: pre-wrap; }
+ol + p, ul + p { text-indent: 0; }
 h1, h2, h3, h4, h5, h6 { text-align: center; page-break-after: avoid; break-after: avoid; }
 h1 { margin: 2em 0 1.5em; }
 section.chapter, section.part { page-break-before: always; break-before: page; }

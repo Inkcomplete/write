@@ -289,3 +289,38 @@ describe('buildManuscript for the book model (step 9, F3)', () => {
     expect(strip(marked)).toEqual(plain);
   });
 });
+
+// ---- lists, strike-through and underline (plan 2026-12-12-text-formatting, Task 5) ----
+
+/** A body with a numbered list holding a bullet list, struck and underlined words, between two paragraphs. */
+const LIST_BODY = 'Intro.\n\n<!-- list -->\n\n1. one ~~two~~\n\n    - <u>three</u>\n\n2. four\n\nAfter.';
+
+describe('lists, strike-through and underline in the blocks', () => {
+  it('an item is a paragraph block with its list place; marker lines give nothing', () => {
+    const input = book([scene('a')], { a: LIST_BODY });
+    const paras = buildManuscript(input, { sceneTitles: false, titleBlock: false }).filter((b): b is Extract<Block, { kind: 'para' }> => b.kind === 'para');
+    expect(paras.map((p) => [p.runs.map((r) => r.text).join(''), p.first, p.list ?? null])).toEqual([
+      ['Intro.', true, null],
+      ['one two', false, { level: 0, ordered: true, number: 1, list: 1 }],
+      ['three', false, { level: 1, ordered: false, number: 1, list: 2 }],
+      ['four', false, { level: 0, ordered: true, number: 2, list: 1 }],
+      ['After.', false, null],
+    ]);
+    expect(paras[1]!.runs).toEqual([{ text: 'one ' }, { text: 'two', strike: true }]);
+    expect(paras[2]!.runs).toEqual([{ text: 'three', underline: true }]);
+    // The marker lines and the list numbers are no text.
+    expect(plainText(buildManuscript(input, { sceneTitles: false, titleBlock: false }))).toEqual(['Intro.', 'one two', 'three', 'four', 'After.']);
+  });
+
+  it('a body that is only a list prints; an empty item stays in its list; a lone marker line is text', () => {
+    const input = book([scene('a'), scene('b')], { a: '<!-- list -->\n\n- one\n\n-\n\n    - deep', b: '<!-- list -->\n\nNot an item.' });
+    const paras = buildManuscript(input, { sceneTitles: false, titleBlock: false }).filter((b): b is Extract<Block, { kind: 'para' }> => b.kind === 'para');
+    expect(paras.map((p) => [p.runs.map((r) => r.text).join(''), p.list?.level ?? null, p.list?.number ?? null])).toEqual([
+      ['one', 0, 1],
+      ['', 0, 2],
+      ['deep', 1, 1],
+      ['<!-- list -->', null, null],
+      ['Not an item.', null, null],
+    ]);
+  });
+});

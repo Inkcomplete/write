@@ -329,7 +329,9 @@ describe('property: generated books render to well-formed XHTML, every chapter a
         const title = r() < 0.3 ? '' : text(r, 3);
         return level ? { id, type: 'folder', title, level, children: kids } : { id, type: 'folder', title, children: kids };
       }
-      const paragraphs = Array.from({ length: Math.floor(r() * 4) }, () => (r() < 0.1 ? `![${text(r, 2)}](images/abcdefghijkl.jpg "${r() < 0.5 ? 'cap' : ''}")` : text(r)));
+      const item = () => text(r, 4).replace(/[\r\n]/g, ' ');
+      const list = () => `<!-- list -->\n\n- ${item()}\n\n    1. ~~${item()}~~\n\n        - <u>${item()}</u>\n\n- ${item()}`;
+      const paragraphs = Array.from({ length: Math.floor(r() * 4) }, () => (r() < 0.1 ? `![${text(r, 2)}](images/abcdefghijkl.jpg "${r() < 0.5 ? 'cap' : ''}")` : r() < 0.15 ? list() : text(r)));
       bodies[id] = paragraphs.join('\n\n');
       titles[id] = r() < 0.5 ? text(r, 3) : '';
       return { id, type: 'scene' };
@@ -363,5 +365,53 @@ describe('property: generated books render to well-formed XHTML, every chapter a
       expect(new Set(ids).size, `run ${run}`).toBe(ids.length);
       for (const c of book.chapters) expect(c.label.trim(), `run ${run}`).not.toBe('');
     }
+  });
+});
+
+// ---- lists, strike-through and underline (plan 2026-12-12-text-formatting, Task 5) ----
+
+describe('lists, strike-through and underline', () => {
+  const LIST_BODY = 'Intro.\n\n<!-- list -->\n\n1. one ~~two~~\n\n    - <u>three</u>\n\n2. four\n\nAfter.';
+  const blocksOf = (body: string) => buildBook({ manifest: { ...createManifest('T', 'novel'), binder: [{ id: 's1', type: 'scene' }] }, index: [{ id: 's1', page: 'text' }], scenes: [{ meta: { id: 's1', title: '', synopsis: '', status: 'first-draft', pov: '', place: '', wordTarget: null, updated: '2026-12-07T00:00:00.000Z', facts: [], factsEdited: [] }, body }] }, { sceneTitles: false, fallbackLanguage: 'en' }).chapters[0]!.blocks;
+
+  it('renders nested lists, s and u', () => {
+    for (const ctx of [EPUB, PRINT]) {
+      const html = renderChapter(chapter(blocksOf(LIST_BODY)), ctx);
+      expect(html).toContain('<p class="first">Intro.</p>\n<ol><li>one <s>two</s><ul><li><u>three</u></li></ul></li><li>four</li></ol>\n<p>After.</p>\n');
+      expect(parse(doc(html, ctx.epubTypes)).error).toBeNull();
+    }
+  });
+
+  it('s and u sit inside i and b', () => {
+    const html = renderChapter(chapter([para('x', true, { bold: true, italic: true, strike: true, underline: true })]), PRINT);
+    expect(html).toContain('<p class="first"><b><i><s><u>x</u></s></i></b></p>');
+  });
+
+  it('two lists that meet stay two: a second numbered list is its own ol, starting again at 1', () => {
+    const html = renderChapter(chapter(blocksOf('<!-- list -->\n\n1. a\n\n2. b\n\n<!-- list -->\n\n1. c\n\n<!-- list -->\n\n- d\n\n<!-- list -->\n\n- e')), EPUB);
+    expect(html).toContain('<ol><li>a</li><li>b</li></ol>\n<ol><li>c</li></ol>\n<ul><li>d</li></ul>\n<ul><li>e</li></ul>\n');
+  });
+
+  it('three levels, back out two at once, and a second list inside the same item', () => {
+    const body = '<!-- list -->\n\n- a\n\n    1. b\n\n        - c\n\n- d\n\n    - e\n\n    1. f';
+    const html = renderChapter(chapter(blocksOf(body)), EPUB);
+    expect(html).toContain('<ul><li>a<ol><li>b<ul><li>c</li></ul></li></ol></li><li>d<ul><li>e</li></ul><ol><li>f</li></ol></li></ul>\n');
+    expect(parse(doc(html)).error).toBeNull();
+  });
+
+  it('an item that comes deeper than the list allows (not made by the editor) opens one level only, so nothing is lost', () => {
+    const html = renderChapter(
+      chapter([
+        { kind: 'para', runs: [{ text: 'deep' }], first: false, list: { level: 2, ordered: false, number: 1, list: 1 } },
+        { kind: 'para', runs: [{ text: 'top' }], first: false, list: { level: 0, ordered: false, number: 1, list: 2 } },
+      ]),
+      EPUB,
+    );
+    expect(html).toContain('<ul><li>deep</li></ul>\n<ul><li>top</li></ul>\n');
+  });
+
+  it('an empty item is an empty li; text with markup characters is escaped in items too', () => {
+    const html = renderChapter(chapter(blocksOf('<!-- list -->\n\n- \\<b> & “x”\n\n-\n\n- z')), EPUB);
+    expect(html).toContain('<ul><li>&lt;b&gt; &amp; “x”</li><li></li><li>z</li></ul>\n');
   });
 });

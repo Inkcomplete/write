@@ -203,6 +203,10 @@ export function printCss(opts: PrintCssOptions): string {
     `body {\n  margin: 0;\n  color: #000;\n  background: #fff;\n  font-family: ${family};\n  font-size: ${opts.sizePt}pt;\n  line-height: 1.35;\n  font-kerning: normal;\n}\n` +
     `p {\n  margin: 0;\n  text-indent: 1.2em;\n  text-align: justify;\n  -webkit-hyphens: auto;\n  hyphens: auto;\n  orphans: 2;\n  widows: 2;\n  white-space: pre-wrap;\n}\n` +
     `p.first {\n  text-indent: 0;\n}\n` +
+    `section ol, section ul {\n  margin: 0.5em 0;\n  padding-left: 2em;\n}\n` +
+    `li ol, li ul {\n  margin: 0;\n  padding-left: 1.5em;\n}\n` +
+    `li {\n  white-space: pre-wrap;\n}\n` +
+    `ol + p, ul + p {\n  text-indent: 0;\n}\n` +
     `h1, h2, h3, h4, h5, h6 {\n  break-after: avoid;\n  break-inside: avoid;\n  font-weight: normal;\n  text-align: center;\n  -webkit-hyphens: manual;\n  hyphens: manual;\n  line-height: 1.2;\n  margin: 1.5em 0 1em;\n}\n` +
     `h1 {\n  font-size: 1.6em;\n  margin: 0 0 1.5em;\n}\n` +
     `h2 {\n  font-size: 1.2em;\n}\n` +
