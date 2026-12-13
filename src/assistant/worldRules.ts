@@ -35,8 +35,8 @@ export interface WorldRules {
 /** Code-point order: the same on every device. */
 export const byCodePoint = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-/** One line: line breaks become single spaces, so a title cannot pass for a heading of its own. */
-export const oneLine = (text: string): string => text.replace(/\s*[\r\n\u0085\u2028\u2029]+\s*/g, ' ').trim();
+/** One line: line breaks (vertical tab and form feed too, as noHeadings counts them) become single spaces, so a title cannot pass for a heading of its own. */
+export const oneLine = (text: string): string => text.replace(/\s*[\r\n\u000B\u000C\u0085\u2028\u2029]+\s*/g, ' ').trim();
 
 /**
  * A line of text that starts with `#` (after any spaces) gets a backslash before it, so it cannot
