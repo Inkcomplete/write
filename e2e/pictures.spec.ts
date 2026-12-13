@@ -312,6 +312,63 @@ test('Move to trash on the Pictures page says where the picture is used; the sce
   await expect(page.locator('.manuscript figure.picture img')).toHaveCount(0);
 });
 
+test('Replace picture… on the Pictures page: a picture used in two scenes changes in both, each keeps its description, and a reload shows the same', async ({ page }) => {
+  await newBookWithScene(page, 'Replace');
+  await page.getByLabel('Scene title').fill('Weir');
+  await page.getByLabel('Scene text').click();
+  await page.keyboard.type('The water ran high.');
+  await insertFixture(page, 'Heron at the weir', 'At dawn');
+  // A second scene uses the same picture, from the book, with a description of its own.
+  const binder = page.getByRole('navigation', { name: 'Binder' });
+  await page.getByRole('button', { name: 'Add scene' }).click();
+  await page.getByLabel('Scene title').fill('Marsh');
+  await page.getByLabel('Scene text').click();
+  await page.keyboard.type('Reeds.');
+  await page.getByRole('button', { name: 'Insert picture' }).click();
+  const insert = page.getByRole('dialog', { name: 'Insert a picture' });
+  await insert.getByRole('button', { name: 'Heron at the weir' }).click();
+  await insert.getByLabel('Describe the picture').fill('Heron in the marsh');
+  await insert.getByRole('button', { name: 'Insert' }).click();
+  await expect(insert).toBeHidden();
+  await expect(page.locator('.topbar-status')).toHaveText('Saved on this device');
+  const shown = page.locator('.manuscript figure.picture img');
+  const size = () => shown.evaluate((el: HTMLImageElement) => (el.complete && el.naturalWidth ? [el.naturalWidth, el.naturalHeight] : null));
+  await expect.poll(size).toEqual([20, 40]);
+  const before = await pictureFiles(page);
+  expect(before).toHaveLength(1);
+
+  await binder.getByRole('link', { name: 'Pictures (1)' }).click();
+  const main = page.locator('main.editor-pane');
+  await main.getByRole('button', { name: 'Actions for Heron at the weir' }).click();
+  const chooser = page.waitForEvent('filechooser');
+  await main.getByRole('button', { name: 'Replace picture…' }).click();
+  await (await chooser).setFiles(fileURLToPath(new URL('fixtures/pictures/transparent-gps.png', import.meta.url)));
+  const question = page.getByRole('dialog', { name: 'This picture is used in 2 places. Replacing it changes all of them.' });
+  await question.getByRole('button', { name: 'Replace' }).click();
+  await expect(main.getByText('Picture replaced. It changed in 2 places.')).toBeVisible();
+  await expect(main.getByRole('button', { name: 'Actions for Heron at the weir' })).toBeFocused();
+  // The new file is stored as a PNG under a new id; the old one is in the trash.
+  const after = (await pictureFiles(page)).map(([path]) => path).sort();
+  expect(after).toEqual([expect.stringMatching(/^images\/[a-z0-9]{12}\.png$/), before[0]![0].replace('images/', 'trash/')]);
+
+  const check = async () => {
+    for (const [title, description, caption] of [
+      ['Weir', 'Heron at the weir', 'At dawn'],
+      ['Marsh', 'Heron in the marsh', ''],
+    ] as const) {
+      await binder.getByRole('link', { name: title }).click();
+      await expect(page.getByLabel('Scene title')).toHaveValue(title);
+      await expect(shown).toHaveAttribute('alt', description);
+      await expect.poll(size).toEqual([40, 20]);
+      if (caption) await expect(page.locator('.manuscript figure.picture figcaption')).toHaveText(caption);
+    }
+  };
+  await check();
+  await page.reload();
+  await expect(binder).toBeVisible();
+  await check();
+});
+
 /** A book with a picture in a scene (with a caption) and the same picture as its cover. */
 async function bookWithPictureAndCover(page: Page, title: string) {
   await newBookWithScene(page, title);
