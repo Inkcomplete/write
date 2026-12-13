@@ -484,6 +484,9 @@ export function blockLine(block: TextBlock): string {
   return itemLine(block.item.level, block.item.ordered, block.item.number, inlineToMd(block.node, false));
 }
 
+/** Lines the writer's look-ahead visits, counted for the test that it stays linear (src/editor/markdown.linear.test.ts). */
+export const writerLineVisits = { count: 0 };
+
 type ListEntry = { level: number; ordered: boolean; list?: number; md: string };
 type Entry = { kind: 'paragraph' | 'other'; line: string } | { kind: 'list'; lines: string[]; state: ListState };
 
@@ -532,16 +535,38 @@ function entriesToMd(entries: Entry[]): string {
       lines.push(e.line);
     }
   }
-  // The blocks from line `from` on, as the reader sees them: an empty paragraph is no block.
-  const runsFrom = (from: number) => lines.slice(from).filter((l) => l !== '').map((l) => [l]);
+  // The next line from `i` on that the reader sees as a block (an empty paragraph is none), or
+  // `lines.length`: one backward pass, so the look-ahead below is linear in the body.
+  const next = new Array<number>(lines.length + 1);
+  next[lines.length] = lines.length;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    writerLineVisits.count++;
+    next[i] = lines[i] !== '' ? i : next[i + 1]!;
+  }
+  const blockAt = (i: number) => (i < lines.length ? lines[i]! : null);
   for (const i of paragraphs) {
-    const next = runsFrom(i + 1)[0];
-    if (lines[i] === LIST_START && next && nextItem([], next[0]!)) lines[i] = `\\${LIST_START}`;
+    if (lines[i] !== LIST_START) continue;
+    const first = blockAt(next[i + 1]!);
+    if (first !== null && nextItem([], first)) lines[i] = `\\${LIST_START}`;
   }
-  for (const { at, state } of ends.reverse()) {
-    if (endMarkerNeeded(state, runsFrom(at), 0)) lines.splice(at, 0, LIST_END);
+  // A list gets the end marker when its next block, past any literal end markers, would read as its item.
+  const endBefore = new Set<number>();
+  for (const { at, state } of ends) {
+    let j = next[at]!;
+    while (j < lines.length && lines[j] === LIST_END) {
+      writerLineVisits.count++;
+      j = next[j + 1]!;
+    }
+    const after = blockAt(j);
+    if (after !== null && nextItem(state, after)) endBefore.add(at);
   }
-  return lines.join('\n\n');
+  const out: string[] = [];
+  lines.forEach((line, i) => {
+    if (endBefore.has(i)) out.push(LIST_END);
+    out.push(line);
+  });
+  if (endBefore.has(lines.length)) out.push(LIST_END);
+  return out.join('\n\n');
 }
 
 /** Writes blocks as a body; `listStart` / `listEnd` entries are ignored and written where the grammar needs them. */
