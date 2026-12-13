@@ -158,7 +158,7 @@ export function markdownToBlocks(md: string, opts?: { lists?: boolean }): Block[
       const level = heading[1].length;
       // Deeper headings than ## have no structural meaning here: keep their text.
       blocks.push({ kind: level === 1 ? 'h1' : level === 2 ? 'h2' : 'p', text: heading[2].trim() });
-    } else if ((line === LIST_END || line === LIST_START) && !lines.length) {
+    } else if (lists && (line === LIST_END || line === LIST_START) && !lines.length) {
       // HTML comments a reader does not show: no text. The end marker the Markdown export writes
       // between two lists of one kind keeps them two lists.
       afterEnd = line === LIST_END && blocks[blocks.length - 1]?.kind === 'list';

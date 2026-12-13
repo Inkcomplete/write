@@ -64,6 +64,19 @@ describe('markdownToBlocks: lists', () => {
     ]);
   });
 
+  it('a .txt file keeps a line that reads like a list marker as text', () => {
+    expect(textToBlocks('x\n<!-- list -->\ny')).toEqual([
+      { kind: 'p', text: 'x' },
+      { kind: 'p', text: '<!-- list -->' },
+      { kind: 'p', text: 'y' },
+    ]);
+    expect(textToBlocks('x\n\n<!-- end list -->\n\ny')).toEqual([
+      { kind: 'p', text: 'x' },
+      { kind: 'p', text: '<!-- end list -->' },
+      { kind: 'p', text: 'y' },
+    ]);
+  });
+
   it('two lists of one kind kept apart by the end marker stay two; the marker is not text', () => {
     const blocks = markdownToBlocks('- a\n- b\n\n<!-- end list -->\n\n- c\n- d');
     expect(blocks).toEqual([
