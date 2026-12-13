@@ -311,12 +311,17 @@ export async function addArea(ui: WorldUi, board: WorldBoard, rect: Rect): Promi
   return id;
 }
 
-/** Deletes an area; its cards stay where they are. */
+/**
+ * Deletes an area; its cards stay where they are. Undoing brings it back and redoing deletes it
+ * again, each only while the area is as the step left it (its name, place and size).
+ */
 export async function deleteArea(ui: WorldUi, board: WorldBoard, area: WorldArea): Promise<boolean> {
+  const was = { name: area.name, rect: { x: area.x, y: area.y, w: area.w, h: area.h } };
   const done = await withUndo(
     ui,
     (s, p) => s.setArea(p, board.id, area.id, { gone: true }),
-    (s, p) => s.setArea(p, board.id, area.id, { gone: false }),
+    (s, p) => s.setArea(p, board.id, area.id, { gone: false, wasArea: { ...was, gone: true } }),
+    (s, p) => s.setArea(p, board.id, area.id, { gone: true, wasArea: { ...was, gone: false } }),
   );
   if (done) ui.say(`Deleted the area “${area.name || UNTITLED_AREA}”. Its cards stay where they are.`, undoLatest(ui));
   return !!done;

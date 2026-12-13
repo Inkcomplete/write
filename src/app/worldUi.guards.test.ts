@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshStore } from './testing';
 import { useWorld } from './useWorld';
 import { flushPendingSave, scheduleSave } from './autosave';
-import { addArea, addCard, mergeBoard, moveCardsToBoard, setCardsState, type WorldUi } from './worldUi';
+import { addArea, addCard, deleteArea, mergeBoard, moveCardsToBoard, setCardsState, type WorldUi } from './worldUi';
 import { createUndoStack } from './worldUndo';
 import { buildWorld } from '../world/model';
 import type { ProjectStore } from '../store/projectStore';
@@ -187,5 +187,38 @@ describe('Draw an area, undone and redone', () => {
     expect(spy.mock.calls[0]![3]).not.toHaveProperty('name');
     expect(spy.mock.calls[0]![3]).not.toHaveProperty('rect');
     expect(spy.mock.calls[0]![3]).toMatchObject({ gone: false });
+  });
+});
+
+describe('Delete an area, undone and redone', () => {
+  const rect = { x: 100, y: 100, w: 400, h: 300 };
+  const setUp = async () => {
+    await store.setArea(pid, magic, 'area00000001', { name: 'Shore', rect });
+    await useWorld.getState().load(pid);
+    const board = current().boards.find((b) => b.id === magic)!;
+    expect(await deleteArea(ui, board, board.areas[0]!)).toBe(true);
+  };
+
+  it('undo refuses an area another device brought back and moved since', async () => {
+    await setUp();
+    await store.setArea(pid, magic, 'area00000001', { gone: false, rect: { x: 900, y: 900, w: 400, h: 300 } });
+    expect(await ui.undo.undo()).toBe('failed');
+    expect(await areasOf(magic)).toEqual([{ id: 'area00000001', name: 'Shore', x: 900, y: 900, w: 400, h: 300 }]);
+  });
+
+  it('redo refuses an area renamed since the undo', async () => {
+    await setUp();
+    expect(await ui.undo.undo()).toBe(true);
+    await store.setArea(pid, magic, 'area00000001', { name: 'Coast' });
+    expect(await ui.undo.redo()).toBe('failed');
+    expect(await areasOf(magic)).toEqual([{ id: 'area00000001', name: 'Coast', ...rect }]);
+  });
+
+  it('undo and redo with nothing else changed', async () => {
+    await setUp();
+    expect(await ui.undo.undo()).toBe(true);
+    expect(await areasOf(magic)).toEqual([{ id: 'area00000001', name: 'Shore', ...rect }]);
+    expect(await ui.undo.redo()).toBe(true);
+    expect(await areasOf(magic)).toEqual([]);
   });
 });
