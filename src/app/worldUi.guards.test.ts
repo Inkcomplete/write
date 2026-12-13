@@ -8,6 +8,7 @@ import { flushPendingSave, scheduleSave } from './autosave';
 import { addArea, addCard, deleteArea, mergeBoard, moveCardsToBoard, setCardsState, type WorldUi } from './worldUi';
 import { createUndoStack } from './worldUndo';
 import { buildWorld } from '../world/model';
+import { cardTextPath } from '../project/paths';
 import type { ProjectStore } from '../store/projectStore';
 
 vi.mock('../sync/syncScheduler', async (importOriginal) => ({ ...(await importOriginal<typeof import('../sync/syncScheduler')>()), requestSync: vi.fn() }));
@@ -220,5 +221,14 @@ describe('Delete an area, undone and redone', () => {
     expect(await areasOf(magic)).toEqual([{ id: 'area00000001', name: 'Shore', ...rect }]);
     expect(await ui.undo.redo()).toBe(true);
     expect(await areasOf(magic)).toEqual([]);
+  });
+});
+
+describe('Add a card, redone', () => {
+  it('a card deleted for good since the undo: the redo says it could not be done', async () => {
+    const id = (await addCard(ui, magic, { x: 80, y: 80 }))!;
+    expect(await ui.undo.undo()).toBe(true);
+    await store.deleteForGood(pid, cardTextPath(id));
+    expect(await ui.undo.redo()).toBe('failed');
   });
 });

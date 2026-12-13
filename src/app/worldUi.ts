@@ -284,7 +284,8 @@ export function addCard(ui: WorldUi, boardId: string, at: { x: number; y: number
               return true;
             }),
           ),
-        redo: async () => void (await act().act((s, p) => s.restoreCard(p, id))),
+        // A card deleted for good meanwhile cannot come back: restoreCard rejects, and the redo says so.
+        redo: async () => applied(await act().act((s, p) => s.restoreCard(p, id))),
       });
       return id;
     });
