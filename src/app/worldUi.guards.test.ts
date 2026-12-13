@@ -71,6 +71,17 @@ describe('Move to board, undone and redone', () => {
   });
 });
 
+describe('Move to board, undone onto a board no longer there', () => {
+  it('undo refuses when the card’s old board went to the trash since', async () => {
+    const a = await store.createCard(pid, { boardId: magic, title: 'Harbour', x: 100, y: 100 });
+    await useWorld.getState().load(pid);
+    await moveCardsToBoard(current(), [a], places, ui);
+    await store.trashBoard(pid, magic);
+    expect(await ui.undo.undo()).toBe('failed');
+    expect((await world()).cards.get(a)!.boardId).toBe(places);
+  });
+});
+
 describe('Add a card, undone', () => {
   it('undo leaves a new card whose title another device changed since', async () => {
     const id = (await addCard(ui, magic, { x: 80, y: 80 }))!;

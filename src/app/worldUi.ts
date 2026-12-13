@@ -176,7 +176,9 @@ export async function moveCardsToBoard(world: World, ids: string[], boardId: str
     ui,
     async (s, p) => (await move(s, p, false)) === before.length,
     async (s, p) => {
-      const back = before.filter((b) => after.has(b.id));
+      // Never onto a board that is in the trash or gone now: such a card stays where it is.
+      const live = new Set(buildWorld(await s.worldFiles(p)).boards.map((b) => b.id));
+      const back = before.filter((b) => after.has(b.id) && (b.boardId === undefined || live.has(b.boardId)));
       const r = await s.placeCardsChecked(p, back.map((b) => ({ ...b, was: { boardId, ...after.get(b.id)! } })));
       return checked({ skipped: r.skipped + before.length - back.length }, before.length);
     },
