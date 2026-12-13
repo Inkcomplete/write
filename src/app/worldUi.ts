@@ -5,7 +5,7 @@
 // the undo stack (worldUndo.ts).
 import { createContext } from 'react';
 import { useWorld } from './useWorld';
-import { cardsSaid, STATE_LABELS } from './worldWords';
+import { cardName, cardsSaid, STATE_LABELS } from './worldWords';
 import { createUndoStack, type UndoResult, type UndoStack } from './worldUndo';
 import { newId } from '../project/ids';
 import { CARD_W, areaOf, freeSpot } from '../world/layout';
@@ -186,4 +186,72 @@ export async function deleteArea(ui: WorldUi, board: WorldBoard, area: WorldArea
   );
   if (done) ui.say(`Deleted the area “${area.name || UNTITLED_AREA}”. Its cards stay where they are.`, undoLatest(ui));
   return !!done;
+}
+
+// ---- Lines (Task 7): each change is an undo step ------------------------------------------------
+
+/** The two ends' names, quoted: `“Devourers”`. */
+const quoted = (world: World, id: string) => `“${cardName(world.cards.get(id) ?? { title: '' })}”`;
+
+/**
+ * Draws the line from `from` to `to` with `label`, or relabels the one there (saying nothing was
+ * added). Undoing a new line removes it; undoing a relabel puts the old label back. Resolves
+ * whether a line is there now.
+ */
+export async function linkCards(ui: WorldUi, world: World, from: string, to: string, label = ''): Promise<boolean> {
+  const existing = world.lines.find((l) => l.from === from && l.to === to);
+  const clean = label.trim();
+  const [me, other] = [quoted(world, from), quoted(world, to)];
+  if (existing && existing.label === clean) {
+    ui.say(`${me} was already linked to ${other}, so nothing was added.`);
+    return true;
+  }
+  const done = await withUndo(
+    ui,
+    async (s, p) => ((await s.setLine(p, from, to, { label })) === 'no-card' ? null : true),
+    async (s, p) => (await (existing ? s.setLine(p, from, to, { label: existing.label }) : s.setLine(p, from, to, { gone: true }))) !== 'no-card',
+  );
+  if (!done) return false;
+  if (!existing) ui.say(`Linked ${me} to ${other}.`);
+  else ui.say(`${me} was already linked to ${other}, so nothing was added. ${clean ? `The label is now “${clean}”.` : 'The line has no label now.'}`);
+  return true;
+}
+
+/** Gives the line a new label (nothing when it is the same); undone like any change. */
+export async function relabelLine(ui: WorldUi, world: World, from: string, to: string, label: string): Promise<void> {
+  const line = world.lines.find((l) => l.from === from && l.to === to);
+  if (!line || line.label === label.trim()) return;
+  await withUndo(
+    ui,
+    async (s, p) => ((await s.setLine(p, from, to, { label })) === 'no-card' ? null : true),
+    async (s, p) => (await s.setLine(p, from, to, { label: line.label })) !== 'no-card',
+  );
+}
+
+/** Removes the line, saying so; undoing it draws it again with its label. */
+export async function removeLine(ui: WorldUi, world: World, from: string, to: string): Promise<boolean> {
+  const line = world.lines.find((l) => l.from === from && l.to === to);
+  const done = await withUndo(
+    ui,
+    async (s, p) => ((await s.setLine(p, from, to, { gone: true })) === 'set' ? true : null),
+    async (s, p) => (await s.setLine(p, from, to, { label: line?.label ?? '' })) !== 'no-card',
+  );
+  if (done) ui.say(`Removed the line from ${quoted(world, from)} to ${quoted(world, to)}.`);
+  return !!done;
+}
+
+/** Turns the line round, label and all, saying which way it runs now, or that a line the other way is already there. */
+export async function flipLine(ui: WorldUi, world: World, from: string, to: string): Promise<'flipped' | 'taken' | 'no-line' | null> {
+  const seen: { result: 'flipped' | 'taken' | 'no-line' | null } = { result: null };
+  await withUndo(
+    ui,
+    async (s, p) => {
+      seen.result = await s.flipLine(p, from, to);
+      return seen.result === 'flipped' ? true : null;
+    },
+    async (s, p) => (await s.flipLine(p, to, from)) === 'flipped',
+  );
+  if (seen.result === 'taken') ui.say(`There is already a line from ${quoted(world, to)} to ${quoted(world, from)}.`);
+  else if (seen.result === 'flipped') ui.say(`The line now runs from ${quoted(world, to)} to ${quoted(world, from)}.`);
+  return seen.result;
 }

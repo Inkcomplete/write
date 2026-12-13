@@ -128,6 +128,31 @@ describe('the card panel', () => {
     expect(within(panel).getByText('No connections yet.')).toBeVisible();
   });
 
+  it('Remove, Flip and a new label are undo steps', async () => {
+    const salt = await store.createCard(pid, { boardId: magic, title: 'Salt', x: 400, y: 80 });
+    await store.setLine(pid, dev, salt, { label: 'feeds' });
+    const { panel } = await openPanel();
+    const undo = async () => {
+      screen.getByRole('heading', { level: 4, name: 'Connections' }).focus();
+      await userEvent.keyboard('{Control>}z{/Control}');
+    };
+    await userEvent.click(within(panel).getByRole('button', { name: 'Flip' }));
+    await waitFor(async () => expect((await world()).lines).toEqual([{ from: salt, to: dev, label: 'feeds' }]));
+    await undo();
+    await waitFor(async () => expect((await world()).lines).toEqual([{ from: dev, to: salt, label: 'feeds' }]));
+    await userEvent.click(await within(panel).findByRole('button', { name: 'Remove' }));
+    expect(await screen.findByText('Removed the line from “Devourers” to “Salt”.')).toBeVisible();
+    await waitFor(async () => expect((await world()).lines).toEqual([]));
+    await undo();
+    await waitFor(async () => expect((await world()).lines).toEqual([{ from: dev, to: salt, label: 'feeds' }]));
+    const label = await within(panel).findByRole('textbox', { name: 'Label of the line to Salt' });
+    await userEvent.clear(label);
+    await userEvent.type(label, 'starves{Enter}');
+    await waitFor(async () => expect((await world()).lines).toEqual([{ from: dev, to: salt, label: 'starves' }]));
+    await undo();
+    await waitFor(async () => expect((await world()).lines).toEqual([{ from: dev, to: salt, label: 'feeds' }]));
+  });
+
   it('Remove takes the line away and Flip turns it', async () => {
     const salt = await store.createCard(pid, { boardId: magic, title: 'Salt', x: 400, y: 80 });
     const iron = await store.createCard(pid, { boardId: magic, title: 'Iron', x: 700, y: 80 });

@@ -12,7 +12,7 @@ import { useProject } from './useProject';
 import { bookHref } from './router';
 import { LinkDialog, MoveAreaDialog, MoveBoardDialog, SendDialog } from './WorldDialogs';
 import { STATE_LABELS, cardName } from './worldWords';
-import { WorldUiContext, moveCardsToArea, moveCardsToBoard, trashCards, withUndo } from './worldUi';
+import { WorldUiContext, flipLine, linkCards, moveCardsToArea, moveCardsToBoard, relabelLine, removeLine, trashCards, withUndo } from './worldUi';
 import { areaOf } from '../world/layout';
 import { connectionsOf, type World, type WorldCard } from '../world/model';
 import type { CardState, CardWidth } from '../world/types';
@@ -175,19 +175,7 @@ export default function WorldCardPanel({
           onClose={() => closeDialog('link')}
           onLink={(to, label) => {
             closeDialog('link');
-            const existing = world.lines.find((l) => l.from === cardId && l.to === to);
-            const other = cardName(world.cards.get(to) ?? { title: '' });
-            const me = cardName(card ?? { title: '' });
-            void useWorld
-              .getState()
-              .act((s, p) => s.setLine(p, cardId, to, { label }))
-              .then((r) => {
-                if (r === null || r === 'no-card') return;
-                const clean = label.trim();
-                if (!existing) ui.say(`Linked “${me}” to “${other}”.`);
-                else if (existing.label === clean) ui.say(`“${me}” was already linked to “${other}”, so nothing was added.`);
-                else ui.say(`“${me}” was already linked to “${other}”, so nothing was added. ${clean ? `The label is now “${clean}”.` : 'The line has no label now.'}`);
-              });
+            void linkCards(ui, world, cardId, to, label);
           }}
         />
       )}
@@ -316,25 +304,16 @@ function Connections({ world, card }: { world: World; card: WorldCard }) {
     ...[...into].sort(byName).map((i) => ({ dir: 'in' as const, other: i.card, label: i.label, from: i.card.id, to: card.id })),
   ];
   const flip = async (r: (typeof rows)[number]) => {
-    const result = await useWorld.getState().act((s, p) => s.flipLine(p, r.from, r.to));
+    const result = await flipLine(ui, world, r.from, r.to);
     // The row's key turns round with the line: focus goes to the line, now the other way.
     ui.focus([result === 'flipped' ? `[data-connection="${r.to}>${r.from}"]` : `[data-connection="${r.from}>${r.to}"]`, `#${CSS.escape(headingId)}`]);
-    if (result === 'taken') {
-      const [a, b] = r.dir === 'out' ? [r.other, card] : [card, r.other];
-      ui.say(`There is already a line from “${cardName(a)}” to “${cardName(b)}”.`);
-    } else if (result === 'flipped') {
-      const [a, b] = r.dir === 'out' ? [r.other, card] : [card, r.other];
-      ui.say(`The line now runs from “${cardName(a)}” to “${cardName(b)}”.`);
-    }
   };
   const remove = async (r: (typeof rows)[number]) => {
-    const [a, b] = r.dir === 'out' ? [card, r.other] : [r.other, card];
     // Focus goes to the next connection (or the one before), else to the heading.
     const at = rows.indexOf(r);
     const next = [rows[at + 1], rows[at - 1]].filter((x) => !!x).map((x) => `[data-connection="${x.from}>${x.to}"]`);
-    const result = await useWorld.getState().act((s, p) => s.setLine(p, r.from, r.to, { gone: true }));
+    await removeLine(ui, world, r.from, r.to);
     ui.focus([...next, `#${CSS.escape(headingId)}`]);
-    if (result === 'set') ui.say(`Removed the line from “${cardName(a)}” to “${cardName(b)}”.`);
   };
   return (
     <div className="world-connections">
@@ -356,7 +335,7 @@ function Connections({ world, card }: { world: World; card: WorldCard }) {
                 </button>
                 <span className="world-connection-tools">
                   <LabelField key={`${r.from}>${r.to}`} label={r.label} name={r.dir === 'out' ? `Label of the line to ${name}` : `Label of the line from ${name}`} onDone={(label) => {
-                    if (label.trim() !== r.label) void useWorld.getState().act((s, p) => s.setLine(p, r.from, r.to, { label }));
+                    if (label.trim() !== r.label) void relabelLine(ui, world, r.from, r.to, label);
                   }} />
                   <button type="button" onClick={() => void flip(r)}>
                     Flip
