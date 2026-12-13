@@ -3,13 +3,14 @@
 // Nothing is sent unless a key is saved, the book's assistant is on and "Questions about your
 // world" is on; then only when the writer asks. One question at a time, and no conversation is kept
 // between questions. What goes is the card, the cards one line away and the settled rules
-// (src/assistant/worldAsk.ts); "What is sent" lists them from the very request that went. The
+// (src/assistant/worldAsk.ts); "What is sent" lists them before asking (the same pure builder, on
+// the cards as stored) and, once a question went, from the very request that went. The
 // answer is plain text in a region of its own and never changes a card: Keep as a card makes a new
 // Idea card with it, linked to this card, as one undo step.
 //
 // Requests go only when the status allows, as AskSection's do: always when it is `ok`; while Claude
 // is busy or at its limit, only once the shared probe's wait has passed.
-import { useContext, useEffect, useId, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { loadCardAsk, type CardAskBlock } from './bookContext';
 import { useMayAsk } from './AskSection';
 import { WorldUiContext, keepAsCard } from './worldUi';
@@ -21,7 +22,7 @@ import { ASK_ANSWERED_TEXT, ASK_BUSY_TEXT, ASK_STOPPED_TEXT, askFailureText, pau
 import { ASK_LIMITS } from '../assistant/defaults';
 import { estimateTokens } from '../assistant/estimateTokens';
 import { AssistantUnavailable } from '../assistant/types';
-import { READY_QUESTIONS, keptCard, sentSummary, type CardAskRequest } from '../assistant/worldAsk';
+import { READY_QUESTIONS, buildCardAsk, keptCard, sentSummary, type CardAskRequest } from '../assistant/worldAsk';
 import { useSettings } from '../settings/settings';
 import { useVault } from '../vault/vault';
 
@@ -74,6 +75,11 @@ export default function WorldAsk({ projectId, cardId }: { projectId: string; car
 
   const blocked: CardAskBlock | null =
     vault === 'none' ? 'no-key' : settings.assistant.worldAsk !== 'on' ? 'switch-off' : settings.perBook[projectId]?.assistantOff ? 'book-off' : null;
+  // What is sent: once a question went, read from that request; before, what a question would send
+  // now (the same pure builder, the question left empty). Reading it sends nothing.
+  const world = useWorld((st) => st.world);
+  const preview = useMemo(() => (blocked === null ? (buildCardAsk(world, cardId, '')?.sent ?? null) : null), [blocked, world, cardId]);
+  const sent = turn ? turn.request.sent : preview;
   const statusReason = mayAsk || status === 'ok' ? null : pausedText(STATUS_TEXT[status]);
   const canSend = blocked === null && mayAsk && running === null;
 
@@ -235,13 +241,6 @@ export default function WorldAsk({ projectId, cardId }: { projectId: string; car
             </p>
             {turn.answer !== '' ? <p className="ask-answer">{turn.answer}</p> : turn.state === 'streaming' && <p className="muted">Claude is thinking…</p>}
           </div>
-          <details className="world-ask-sent">
-            <summary>What is sent</summary>
-            <p>{sentSummary(turn.request.sent)}</p>
-            <SentList name="This card" titles={[turn.request.sent.card]} />
-            <SentList name="Cards one line away" titles={turn.request.sent.neighbours} />
-            <SentList name="Settled cards" titles={turn.request.sent.settled} />
-          </details>
           {turn.state === 'done' && turn.answer.trim() !== '' && !kept && (
             <div className="ask-actions">
               <button type="button" onClick={() => void keep(turn)}>
@@ -250,6 +249,15 @@ export default function WorldAsk({ projectId, cardId }: { projectId: string; car
             </div>
           )}
         </>
+      )}
+      {sent && (
+        <details className="world-ask-sent">
+          <summary>What is sent</summary>
+          <p>{sentSummary(sent)}</p>
+          <SentList name="This card" titles={[sent.card]} />
+          <SentList name="Cards one line away" titles={sent.neighbours} />
+          <SentList name="Settled cards" titles={sent.settled} />
+        </details>
       )}
       {notice && <p className="ask-notice">{notice}</p>}
       {kept && (

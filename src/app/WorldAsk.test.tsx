@@ -184,6 +184,26 @@ describe('Ask Claude on a card', () => {
     expect(JSON.stringify(req)).not.toContain('Far Shore');
   });
 
+  it('What is sent can be read before asking, and opening it sends nothing', async () => {
+    await store.createCard(pid, { boardId: magic, title: 'The Law', body: 'No iron at sea.', x: 600, y: 600, state: 'settled' });
+    const ask = await openAsk();
+    await userEvent.click(await ask.findByText('What is sent'));
+    expect(await ask.findByText('Sent with a question: this card, 1 card one line away and 1 settled card.')).toBeVisible();
+    const list = (name: string) => within(ask.getByRole('list', { name })).getAllByRole('listitem').map((li) => li.textContent);
+    expect(list('This card')).toEqual(['Devourers']);
+    expect(list('Cards one line away')).toEqual(['The Emptiness']);
+    expect(list('Settled cards')).toEqual(['The Law']);
+    expect(fake.requests).toHaveLength(0);
+    expect(fake.counted).toHaveLength(0);
+  });
+
+  it('with the switch off there is no What is sent', async () => {
+    await saveSettings({ assistant: { worldAsk: 'off' } });
+    const ask = await openAsk();
+    await ask.findByText('Asking about a card is off. Switch on “Questions about your world” in Settings.');
+    expect(ask.queryByText('What is sent')).toBeNull();
+  });
+
   it('the answer never changes the card', async () => {
     const text = await fileText(cardTextPath(dev));
     const placing = await fileText(cardPlacingPath(dev));
