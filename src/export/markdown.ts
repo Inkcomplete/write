@@ -44,7 +44,7 @@
 //   picture. Any other line in that shape (a typed one, stored with `\!`) is guarded as above, so no
 //   reader makes it an image. With pictures, the file goes in a zip with images/ (buildMarkdownZip).
 import { strToU8, zipSync } from 'fflate';
-import { escapeInline, formatMarkers, LIST_END, mdToBlocks, type MdBlock } from '../editor/markdown';
+import { escapeInline, formatMarkers, ITEM_LINE, LIST_END, mdToBlocks, type MdBlock } from '../editor/markdown';
 import { parsePictureLine, type PictureLine } from '../project/pictures';
 import { MARKDOWN_ZIP_TEXT, picturePath } from '../project/paths';
 import { zipTime } from './docx';
@@ -171,8 +171,6 @@ function marksByLine(lines: readonly string[]): Keep[][] {
   return out;
 }
 
-// `[^\n]`, not `.`: an item's text may hold U+2028 or U+2029, which `.` does not match.
-const ITEM_TEXT = /^((?: {4})*)(?:-|[1-9][0-9]*\.)(?: ([^\n]*))?$/;
 type Item = Extract<MdBlock, { kind: 'item' }>;
 
 /**
@@ -189,10 +187,10 @@ function listLines(items: readonly { block: Item; line: string }[]): string[] {
     const marker = ordered ? `${number}.` : '-';
     open.length = level;
     open[level] = { indent, text: indent + marker.length + 1 };
-    const match = ITEM_TEXT.exec(line);
+    const match = ITEM_LINE.exec(line);
     // mdToBlocks read this line as an item, so it has an item's shape; never write it as empty.
     if (!match) throw new Error('A list item could not be read for the Markdown file');
-    const raw = match[2] ?? '';
+    const raw = match[3] ?? '';
     // A reader drops the item text's leading white space (five spaces or more would make it code).
     const text = raw.replace(/^[ \t]+/, '');
     const shift = raw.length - text.length;

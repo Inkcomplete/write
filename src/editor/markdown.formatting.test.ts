@@ -1,7 +1,7 @@
 // The stored form of lists, strike-through and underline (design "The stored form").
 import type { JSONContent } from '@tiptap/core';
 import { describe, expect, it } from 'vitest';
-import { blockLine, blocksToMd, docToMd, formatMarkers, LIST_END, LIST_START, listMd, mdToBlocks, mdToDoc, type MdBlock } from './markdown';
+import { blockLine, blocksToMd, docToMd, formatMarkers, ITEM_LINE, LIST_END, LIST_START, listMd, mdToBlocks, mdToDoc, type MdBlock } from './markdown';
 
 const B = { type: 'bold' };
 const I = { type: 'italic' };
@@ -31,6 +31,13 @@ function marksIn(node: JSONContent): string[] {
 }
 
 describe('lists in the stored text', () => {
+  it('the item line grammar is one, exported for the Markdown export (final review M3)', () => {
+    expect(ITEM_LINE.exec('    12. some text')?.slice(1)).toEqual(['    ', '12', 'some text']);
+    expect(ITEM_LINE.exec('-')?.slice(1)).toEqual(['', undefined, undefined]);
+    expect(ITEM_LINE.exec('- a\u2028b')?.[3]).toBe('a\u2028b');
+    expect(['01. x', '  - x', '\t- x', '-x', '0. x'].filter((l) => ITEM_LINE.test(l))).toEqual([]);
+  });
+
   it('an item whose text holds a line or paragraph separator (U+2028, U+2029) comes back as an item, bytes kept', () => {
     for (const sep of ['\u2028', '\u2029']) {
       const md = `${LIST_START}\n\n- a${sep}b\n\n- c`;

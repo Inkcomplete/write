@@ -247,12 +247,16 @@ function pictureOf(lines: string[]): JSONContent | null {
 /** The lists open at each level while reading or writing one list: their kind and how many items so far. */
 type ListState = { ordered: boolean; count: number; list: number }[];
 
-// `[^\n]`, not `.`: an item's text may hold U+2028 or U+2029, which are no line end here (lineRuns).
-const ITEM = /^((?: {4})*)(?:-|([1-9][0-9]*)\.)(?: ([^\n]*))?$/;
+/**
+ * An item line of the stored form: its indent (1), its number when numbered (2), and its text (3),
+ * absent for a bare marker. The one grammar of an item line, used by the Markdown export too.
+ * `[^\n]`, not `.`: an item's text may hold U+2028 or U+2029, which are no line end here (lineRuns).
+ */
+export const ITEM_LINE = /^((?: {4})*)(?:-|([1-9][0-9]*)\.)(?: ([^\n]*))?$/;
 
 /** What `line` is as the next item of the list in `state` (empty: a list's first item), or null if it is not. */
 function nextItem(state: ListState, line: string): { level: ListLevel; ordered: boolean; number: number; text: string; fresh: boolean } | null {
-  const m = ITEM.exec(line);
+  const m = ITEM_LINE.exec(line);
   if (!m) return null;
   const level = m[1]!.length / 4;
   const text = m[3];
