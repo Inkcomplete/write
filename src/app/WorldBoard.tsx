@@ -79,6 +79,7 @@ function keptView(v: View | undefined): View {
 const transformOf = (v: View) => `translate(${v.x}px, ${v.y}px) scale(${v.zoom})`;
 /** Below 100%, line widths, arrowheads and labels grow by this much, so they stay readable when zoomed out. */
 const unzoom = (v: View) => String(Math.max(1, 1 / v.zoom));
+const unzoomLabel = (v: View) => String(Math.sqrt(Math.max(1, 1 / v.zoom)));
 const percent = (zoom: number) => `${Math.round(zoom * 100)}%`;
 /** A pointer that moves less than this many pixels has clicked, not dragged. */
 const SLOP = 4;
@@ -234,6 +235,7 @@ export default function WorldBoard({
     if (surface.current) {
       surface.current.style.transform = transformOf(viewRef.current);
       surface.current.style.setProperty('--world-k', unzoom(viewRef.current));
+      surface.current.style.setProperty('--world-kl', unzoomLabel(viewRef.current));
     }
     if (readout.current) readout.current.textContent = percent(viewRef.current.zoom);
   };
@@ -281,8 +283,19 @@ export default function WorldBoard({
     const { w, h } = size();
     setView(zoomAbout(viewRef.current, { x: w / 2, y: h / 2 }, next), true);
   };
+  /** The tags of lines to other boards, in board units: Fit shows them too. */
+  const tagBoxes = (): Rect[] => {
+    const vp = viewport.current?.getBoundingClientRect();
+    if (!vp) return [];
+    const v = viewRef.current;
+    return [...(surface.current?.querySelectorAll<HTMLElement>('.world-tag-button') ?? [])].flatMap((el) => {
+      const r = el.getBoundingClientRect();
+      if (!r.width) return [];
+      return [{ x: (r.left - vp.left - v.x) / v.zoom, y: (r.top - vp.top - v.y) / v.zoom, w: r.width / v.zoom, h: r.height / v.zoom }];
+    });
+  };
   const fit = () => {
-    const boxes: Rect[] = [...now.current.placed.map(boxOf), ...(now.current.board?.areas ?? []).map(rectOf)];
+    const boxes: Rect[] = [...now.current.placed.map(boxOf), ...(now.current.board?.areas ?? []).map(rectOf), ...tagBoxes()];
     const content = boxes.length
       ? boxes.reduce((a, b) => {
           const x = Math.min(a.x, b.x);
@@ -958,7 +971,7 @@ export default function WorldBoard({
         <div
           ref={surface}
           className="world-surface"
-          style={{ transform: transformOf(view), transition: animate && !reduced ? 'transform 160ms ease-out' : 'none', ['--world-k' as string]: unzoom(view) }}
+          style={{ transform: transformOf(view), transition: animate && !reduced ? 'transform 160ms ease-out' : 'none', ['--world-k' as string]: unzoom(view), ['--world-kl' as string]: unzoomLabel(view) }}
         >
           {areas.map((a) => {
             const menuId = `area:${a.id}`;

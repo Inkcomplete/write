@@ -38,14 +38,26 @@ export interface LinesHandle {
   removeSelected(): void;
 }
 
-type Drawn = { key: string; from: string; to: string; label: string; offset: number; s: Segment; at: Point };
+/** Which side of its line a label sits on: on the line, or (one of a pair) on its own side, away from the other. */
+type Side = 'on' | 'above' | 'below' | 'left' | 'right';
+type Drawn = { key: string; from: string; to: string; label: string; offset: number; side: Side; s: Segment; at: Point };
 type Tag = { key: string; card: string; other: WorldCard; dir: 'out' | 'in'; text: string; i: number };
 
 const keyOf = (from: string, to: string) => `${from}>${to}`;
 const lerp = (s: Segment, t: number): Point => ({ x: s.x1 + (s.x2 - s.x1) * t, y: s.y1 + (s.y2 - s.y1) * t });
 
-/** Where a line's label sits: the middle; for one of a pair, nearer its own start, so the two labels do not cover each other. */
-const labelAt = (s: Segment, offset: number): Point => lerp(s, offset === 0 ? 0.5 : 0.3);
+/** Where a line's label sits: its middle (one of a pair: on its own side of it, so the two labels never cover each other). */
+const labelAt = (s: Segment): Point => lerp(s, 0.5);
+
+/** The side of a pair's line its label goes on: the way the line is shifted from the centres' line. */
+function sideOf(a: Rect, b: Rect, s: Segment, offset: number): Side {
+  if (offset === 0) return 'on';
+  const c = segmentBetween(a, b, 0);
+  if (!c) return 'on';
+  const m = labelAt(s);
+  const o = labelAt(c);
+  return Math.abs(s.x2 - s.x1) >= Math.abs(s.y2 - s.y1) ? (m.y < o.y ? 'above' : 'below') : m.x < o.x ? 'left' : 'right';
+}
 
 /** The visible line stops a little before the tip, under its arrowhead. */
 function shaft(s: Segment): Segment {
@@ -86,7 +98,7 @@ function layout(world: World, boardId: string, rects: ReadonlyMap<string, Rect>)
     if (a && b) {
       const offset = keys.has(keyOf(l.to, l.from)) ? (l.from < l.to ? PAIR : -PAIR) : 0;
       const s = segmentBetween(a, b, offset);
-      if (s) drawn.push({ key: keyOf(l.from, l.to), from: l.from, to: l.to, label: l.label, offset, s, at: labelAt(s, offset) });
+      if (s) drawn.push({ key: keyOf(l.from, l.to), from: l.from, to: l.to, label: l.label, offset, side: sideOf(a, b, s, offset), s, at: labelAt(s) });
       continue;
     }
     // One end here, the other on another board (lines reach only live cards).
@@ -181,7 +193,7 @@ export default function WorldLines({
           if (label) label.style.display = s ? '' : 'none';
           if (!s) continue;
           paintLine(g, s);
-          if (label) label.style.transform = translate(labelAt(s, l.offset));
+          if (label) label.style.transform = translate(labelAt(s));
         }
         for (const { t, stub, el } of tagParts) {
           const r = rectOf(t.card);
@@ -255,7 +267,7 @@ export default function WorldLines({
       <div ref={layer} className="world-line-layer">
         {drawn.map((l) =>
           l.label && l.key !== editing ? (
-            <span key={l.key} data-line-at={l.key} className={`world-line-label${l.key === sel ? ' selected' : ''}${dimLine(l) ? ' dim' : ''}`} style={{ transform: translate(l.at) }} aria-hidden="true">
+            <span key={l.key} data-line-at={l.key} className={`world-line-spot ${l.side}${l.key === sel ? ' selected' : ''}${dimLine(l) ? ' dim' : ''}`} style={{ transform: translate(l.at) }} aria-hidden="true">
               <span className="world-line-chip" data-line-label={l.key}>
                 {l.label}
               </span>
@@ -263,7 +275,7 @@ export default function WorldLines({
           ) : null,
         )}
         {editLine && (
-          <span key={`edit:${editLine.key}`} data-line-at={editLine.key} className="world-line-label editing" style={{ transform: translate(editLine.at) }}>
+          <span key={`edit:${editLine.key}`} data-line-at={editLine.key} className="world-line-spot editing" style={{ transform: translate(editLine.at) }}>
             <LabelInput
               initial={editLine.label}
               onDone={(label, back) => {
@@ -275,7 +287,7 @@ export default function WorldLines({
           </span>
         )}
         {selLine && !editLine && (
-          <span key={`tools:${selLine.key}`} data-line-at={selLine.key} className="world-line-label tools" style={{ transform: translate(selLine.at) }}>
+          <span key={`tools:${selLine.key}`} data-line-at={selLine.key} className="world-line-spot tools" style={{ transform: translate(selLine.at) }}>
             <span role="group" aria-label={`The line from ${name(selLine.from)} to ${name(selLine.to)}`} className="world-line-tools">
               <button
                 type="button"
