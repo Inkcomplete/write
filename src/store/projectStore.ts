@@ -2583,16 +2583,18 @@ export class ProjectStore {
   /**
    * Moves, resizes, re-states or links cards to Sideworld, each card's placing in one write, all in
    * one transaction. A value this version could not write back (a board or entry id of another
-   * shape) is left out. Resolves how many placings were written.
+   * shape) is left out. With `onBoard`, a card no longer on that board, or in the trash (a sync pass
+   * moved it while the writer dragged it there), is left as it is. Resolves how many placings were written.
    */
   async placeCards(
     projectId: string,
-    changes: { id: string; boardId?: string; x?: number; y?: number; width?: CardWidth; state?: CardState; sideworld?: string | null }[],
+    changes: { id: string; boardId?: string; x?: number; y?: number; width?: CardWidth; state?: CardState; sideworld?: string | null; onBoard?: string }[],
   ): Promise<number> {
     return this.tx('rw', this.worldTables, async () => {
       let written = 0;
       for (const c of changes) {
         const done = await this.updatePlacing(projectId, c.id, (p) => {
+          if (c.onBoard !== undefined && (p.board.v !== c.onBoard || p.bin.v !== 'no')) return p;
           let next = p;
           if (c.boardId !== undefined && isAppId(c.boardId)) next = { ...next, board: setReg(next.board, c.boardId) };
           if (c.x !== undefined || c.y !== undefined) next = { ...next, place: setReg(next.place, { x: coord(c.x ?? next.place.v.x), y: coord(c.y ?? next.place.v.y) }) };

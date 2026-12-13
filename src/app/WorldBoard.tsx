@@ -280,8 +280,8 @@ export default function WorldBoard({
     holdCards(moves);
     const done = await withUndo(
       ui,
-      (s, p) => s.placeCards(p, moves.map((m) => ({ id: m.id, ...m.to }))),
-      (s, p) => s.placeCards(p, moves.map((m) => ({ id: m.id, ...m.from }))),
+      (s, p) => s.placeCards(p, moves.map((m) => ({ id: m.id, ...m.to, onBoard: boardId }))),
+      (s, p) => s.placeCards(p, moves.map((m) => ({ id: m.id, ...m.from, onBoard: boardId }))),
     );
     letGoCards(moves);
     if (done !== null) sayMoved(moves);
@@ -610,12 +610,12 @@ export default function WorldBoard({
       ui,
       async (s, p) => {
         const ok = await s.setArea(p, boardId, area.id, { rect });
-        if (moves.length) await s.placeCards(p, moves.map((m) => ({ id: m.id, ...m.to })));
+        if (moves.length) await s.placeCards(p, moves.map((m) => ({ id: m.id, ...m.to, onBoard: boardId })));
         return ok;
       },
       async (s, p) => {
         await s.setArea(p, boardId, area.id, { rect: before });
-        if (moves.length) await s.placeCards(p, moves.map((m) => ({ id: m.id, ...m.from })));
+        if (moves.length) await s.placeCards(p, moves.map((m) => ({ id: m.id, ...m.from, onBoard: boardId })));
       },
     );
     setAreasAt((m) => {

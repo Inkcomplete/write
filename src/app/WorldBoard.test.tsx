@@ -248,6 +248,20 @@ describe('the Board', () => {
     await waitFor(async () => expect(await placeOf(id)).toEqual({ x: 140, y: 120 }));
   });
 
+  it('a card a sync pass moved to another board mid-drag is not placed by the drop', async () => {
+    const places = await store.createBoard(pid, 'Places');
+    const id = await card('Harbour', 100, 100);
+    await openBoard();
+    const el = await cardButton(/^Harbour\./);
+    fireEvent.pointerDown(el, { pointerId: 1, button: 0, clientX: 150, clientY: 150, isPrimary: true });
+    fireEvent.pointerMove(el, { pointerId: 1, clientX: 200, clientY: 190, isPrimary: true });
+    // Another device's move arrives while the pointer is still down.
+    await store.placeCards(pid, [{ id, boardId: places, x: 900, y: 900 }]);
+    fireEvent.pointerUp(el, { pointerId: 1, clientX: 250, clientY: 230, isPrimary: true });
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Harbour\./ })).toBeNull());
+    expect((await world()).cards.get(id)).toMatchObject({ boardId: places, x: 900, y: 900 });
+  });
+
   it('deleting an area leaves its cards where they are', async () => {
     await store.setArea(pid, magic, 'area00000001', { name: 'Places', rect: { x: 400, y: 0, w: 400, h: 300 } });
     const inside = await card('Harbour', 450, 40);

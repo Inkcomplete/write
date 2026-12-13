@@ -237,6 +237,30 @@ describe('the world API', () => {
     expect((await row(cardPlacingPath(ids[0]!)))!.localRev).toBe(revs[0]! + 1);
   });
 
+  it('placeCards with onBoard leaves a card that is on another board or in the trash as it is', async () => {
+    const { store, id, world, card } = await book();
+    const magic = await store.createBoard(id, 'Magic');
+    const places = await store.createBoard(id, 'Places');
+    const moved = await card(magic, 'Moved');
+    const trashed = await card(magic, 'Trashed');
+    const stays = await card(magic, 'Stays');
+    // Another device (a sync pass) moved one to Places and trashed another meanwhile.
+    await store.placeCards(id, [{ id: moved, boardId: places, x: 900, y: 900 }]);
+    await store.trashCards(id, [trashed]);
+    const before = await world();
+    expect(
+      await store.placeCards(id, [
+        { id: moved, x: 10, y: 10, onBoard: magic },
+        { id: trashed, x: 10, y: 10, onBoard: magic },
+        { id: stays, x: 10, y: 10, onBoard: magic },
+      ]),
+    ).toBe(1);
+    const after = await world();
+    expect(after.cards.get(moved)).toMatchObject({ boardId: places, x: before.cards.get(moved)!.x, y: before.cards.get(moved)!.y });
+    expect(after.cards.get(trashed)).toMatchObject({ x: before.cards.get(trashed)!.x, bin: 'trash' });
+    expect(after.cards.get(stays)).toMatchObject({ x: 10, y: 10 });
+  });
+
   it('at most one line in each direction', async () => {
     const { store, id, world, card, row } = await book();
     const board = await store.createBoard(id, 'Magic');
