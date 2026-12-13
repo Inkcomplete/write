@@ -106,6 +106,8 @@ function normalizePath(path: string): string {
  * new tab, so the manual stays open; links between manual pages and to anchors stay in the tab.
  */
 export const leavesManual = (href: string): boolean => /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('../') || href.startsWith('/');
+// How deep the renderer is inside a link: a picture in one is not wrapped in another.
+let inLink = 0;
 export const NEW_TAB = ' target="_blank" rel="noopener noreferrer"';
 export const NEW_TAB_NOTE = '<span class="sr-only"> (opens in a new tab)</span>';
 
@@ -197,7 +199,10 @@ export function buildManual(markdown: string, options: ManualOptions): Manual {
           const out = rewrite(href);
           const t = title ? ` title="${title.replace(/"/g, '&quot;')}"` : '';
           const outward = leavesManual(out);
-          return `<a href="${out.replace(/"/g, '&quot;')}"${t}${outward ? NEW_TAB : ''}>${this.parser.parseInline(tokens)}${outward ? NEW_TAB_NOTE : ''}</a>`;
+          inLink += 1;
+          const inner = this.parser.parseInline(tokens);
+          inLink -= 1;
+          return `<a href="${out.replace(/"/g, '&quot;')}"${t}${outward ? NEW_TAB : ''}>${inner}${outward ? NEW_TAB_NOTE : ''}</a>`;
         },
         image({ href, title, text }) {
           let src = href;
@@ -210,7 +215,10 @@ export function buildManual(markdown: string, options: ManualOptions): Manual {
           }
           const t = title ? ` title="${title.replace(/"/g, '&quot;')}"` : '';
           const alt = text.replace(/"/g, '&quot;');
-          return `<img src="${src}" alt="${alt}"${t} loading="lazy">`;
+          const img = `<img src="${src}" alt="${alt}"${t} loading="lazy">`;
+          // A picture of the app is shown smaller than it is: pressing it opens the file itself, full size.
+          if (inLink || ABSOLUTE.test(href)) return img;
+          return `<a class="zoom" href="${src}" aria-label="Open the picture full size: ${alt}">${img}</a>`;
         },
       },
     });
@@ -384,6 +392,8 @@ main { min-width: 0; }
 .doc li { margin-bottom: 4px; }
 .doc ol.contents { columns: 2 280px; }
 .doc img { max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px; }
+.doc a.zoom { display: block; width: fit-content; max-width: 100%; border-radius: 8px; cursor: zoom-in; }
+.doc a.zoom img { display: block; }
 .doc code { font-size: 0.92em; padding: 1px 4px; background: var(--code-bg); border-radius: 4px; overflow-wrap: anywhere; }
 .doc pre { padding: 12px 14px; background: var(--code-bg); border-radius: 8px; overflow-x: auto; }
 .doc pre code { padding: 0; background: none; }

@@ -1893,7 +1893,7 @@ A line says how two cards are joined: Devourers *feeds* The Emptiness.
 
 ## 57. Import a document onto boards
 
-**Import a document…** turns a world bible you already have into boards and cards. It reads a Word (.docx), Markdown (.md) or plain-text (.txt) file on this device; nothing is sent anywhere. A PDF is refused: "PDF files cannot be imported. Use a Word, Markdown or plain-text file."
+**Import a document…** turns a world bible you already have into boards and cards. It reads a Word (.docx), Markdown (.md) or plain-text (.txt) file on this device; nothing is sent anywhere. Press **Choose a file**; the file's name is shown beside the button. A PDF is refused: "PDF files cannot be imported. Use a Word, Markdown or plain-text file."
 
 ![Import a document: Skerry Light notes.md chosen, and under What will be made three boards, The sea with 2 cards, The village with 3 cards and People with 1 card, each ticked, People's cards to start as Settled, and "This adds 3 boards with 6 cards. It never changes or replaces a board you already have." above Import and Cancel](screenshots/world-import.png)
 
