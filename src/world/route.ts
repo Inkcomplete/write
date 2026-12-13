@@ -30,6 +30,10 @@ export const STRAIGHT = 24;
 export const LEG = 28;
 /** Corners are rounded with this radius, less where a segment is too short. */
 export const CORNER = 10;
+/** An arrowhead's length in board units at 100%: the corners at a route's ends leave it straight. */
+export const HEAD = 10;
+/** Where no L fits, cards overlapping by this much down (or across) their facing sides are joined straight, not by a Z. */
+export const STRAIGHT_NEAR = 16;
 /** A Z's label sits on its middle segment when that is at least this long: room for the chip (about 22 high) between two corners of 10. */
 const LABEL_ROOM = 64;
 
@@ -72,6 +76,14 @@ export function routeBetween(a: Rect, b: Rect, offset: number): Route | null {
 }
 
 function plan(a: Rect, b: Rect, offset: number): Plan | null {
+  const p = choose(a, b, offset);
+  // Vertical shapes run from the upper card, so a pair's sides do not swap when the cards' middles pass each other sideways.
+  if (!p || p.down || (p.shape !== 'V' && p.shape !== 'ZD')) return p;
+  return { ...p, forward: !p.forward, f: p.s, s: p.f, down: true, base: [...p.base].reverse(), label: p.base.length - 2 - p.label, fSide: p.sSide, sSide: p.fSide };
+}
+
+/** The shape, worked out from the left-hand card (or the upper). */
+function choose(a: Rect, b: Rect, offset: number): Plan | null {
   const dx = b.x + b.w / 2 - (a.x + a.w / 2);
   const dy = b.y + b.h / 2 - (a.y + a.h / 2);
   const forward = dx > 0 || (dx === 0 && dy >= 0);
@@ -132,6 +144,11 @@ function plan(a: Rect, b: Rect, offset: number): Plan | null {
   if (vGap >= 2 * LEG && Math.abs(sc.x - fc.x) >= 2) {
     const m = down ? fB + vGap / 2 : f.y - vGap / 2;
     candidates.push({ shape: 'ZD', kind: 'Z', points: [{ x: fc.x, y: fSide }, { x: fc.x, y: m }, { x: sc.x, y: m }, { x: sc.x, y: sSide }], fSide: vf, sSide: vs });
+  }
+  // Where no L fits, nearly facing cards are joined straight: a Z there would last only a few units of a drag.
+  if (!candidates.some((c) => c.kind === 'L')) {
+    if (hGap > 0 && across >= STRAIGHT_NEAR) return horizontal();
+    if (vGap > 0 && along >= STRAIGHT_NEAR) return vertical();
   }
   let best: (typeof candidates)[number] | null = null;
   for (const c of candidates) {
@@ -267,9 +284,18 @@ function apart(group: End[], plans: (Plan | null)[], built: ({ pts: Point[] } | 
     const toward = Math.sign(p0[ax] - p1[ax]);
     const [min, max] = ax === 'x' ? [other.x + SLOT_EDGE, other.x + other.w - SLOT_EDGE] : [other.y + SLOT_EDGE, other.y + other.h - SLOT_EDGE];
     const span = (c: number) => ({ ax, c, lo: Math.min(p1[ax === 'x' ? 'y' : 'x'], p2[ax === 'x' ? 'y' : 'x']), hi: Math.max(p1[ax === 'x' ? 'y' : 'x'], p2[ax === 'x' ? 'y' : 'x']) });
+    // Moved to SLOT past (toward this card) each earlier leg it would lie on or near.
     let c = p1[ax];
-    const onAnother = (v: number) => legs.some((l) => l.ax === ax && Math.abs(l.c - v) < SLOT_MIN && Math.min(l.hi, span(v).hi) - Math.max(l.lo, span(v).lo) > 0);
-    while (onAnother(c) && c + toward * SLOT >= min && c + toward * SLOT <= max && Math.abs(c + toward * SLOT - p0[ax]) >= CLEAR) c += toward * SLOT;
+    for (let n = 0; n <= legs.length; n++) {
+      const near = legs.find((l) => l.ax === ax && Math.abs(l.c - c) < SLOT && Math.min(l.hi, span(c).hi) - Math.max(l.lo, span(c).lo) > 0);
+      if (!near) break;
+      const next = near.c + toward * SLOT;
+      if (next < min || next > max || Math.abs(next - p0[ax]) < CLEAR) {
+        c = p1[ax];
+        break;
+      }
+      c = next;
+    }
     if (c !== p1[ax]) {
       const q1 = { ...p1, [ax]: c };
       const q2 = { ...p2, [ax]: c };
@@ -316,7 +342,8 @@ function build(p: Plan, F: End, S: End, fGroup: End[], sGroup: End[]): { pts: Po
       for (let d = 1; c === undefined && d <= hi - lo; d++)
         c = [from - d, from + d].find((t) => t >= lo && t <= hi && free(fGroup, F, t) && free(sGroup, S, t));
       const gap = horizontal ? s.x - fR : p.base[1]!.y - p.base[0]!.y;
-      if (c !== undefined || Math.abs(gap) < 2 * CLEAR) {
+      // A pair's line stays straight (beside its partner) rather than turning into a Z.
+      if (c !== undefined || Math.abs(gap) < 2 * CLEAR || p.o !== 0) {
         pts = ends(c ?? clamp(tries[0]!, lo, hi));
         break;
       }
@@ -393,11 +420,17 @@ function shift(p: Point[], o: number): Point[] {
 }
 
 /** Each corner's radius: `radius`, at most half the shorter segment beside it, none beside a segment under 2. */
-export function cornerRadii(p: readonly Point[], radius: number): number[] {
+export function cornerRadii(p: readonly Point[], radius: number, head = 0): number[] {
   const out: number[] = [];
   for (let i = 1; i < p.length - 1; i++) {
-    const shorter = Math.min(euclid(p[i - 1]!, p[i]!), euclid(p[i]!, p[i + 1]!));
-    out.push(shorter < 2 ? 0 : Math.min(radius, shorter / 2));
+    const before = euclid(p[i - 1]!, p[i]!);
+    const after = euclid(p[i]!, p[i + 1]!);
+    const shorter = Math.min(before, after);
+    let r = shorter < 2 ? 0 : Math.min(radius, shorter / 2);
+    // The head (at the end) and the tail (at the start) keep their whole length on a straight stretch.
+    if (i === p.length - 2) r = Math.min(r, Math.max(0, after - head));
+    if (i === 1) r = Math.min(r, Math.max(0, before - head));
+    out.push(r);
   }
   return out;
 }
@@ -412,7 +445,7 @@ const toward = (p: Point, q: Point, d: number): Point => {
 /** The SVG path of a route: straight to each corner, a quadratic curve round it, and the end stopped `back` short of the tip (under the arrowhead). */
 export function routePath(route: Route, back = 0): string {
   const p = route.points;
-  const radii = cornerRadii(p, route.radius);
+  const radii = cornerRadii(p, route.radius, HEAD);
   let d = `M${xy(p[0]!)}`;
   for (let i = 1; i < p.length - 1; i++) {
     const r = radii[i - 1]!;
@@ -437,6 +470,12 @@ export function labelPoint(route: Route): { point: Point; horizontal: boolean } 
 /** Which side of its point a label's chip is drawn on (one of a pair: its own side of the line). */
 export type LabelSide = 'on' | 'above' | 'below' | 'left' | 'right';
 type Box = { x0: number; y0: number; x1: number; y1: number };
+
+/** The rectangle a label chip covers when drawn at `p` on `side` (for chips held still while others are placed). */
+export function chipRect(p: Point, w: number, h: number, side: LabelSide): Rect {
+  const b = chipBox(p, w, h, side);
+  return { x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0 };
+}
 
 function chipBox(p: Point, w: number, h: number, side: LabelSide): Box {
   if (side === 'above') return { x0: p.x - w / 2, y0: p.y - 3 - h, x1: p.x + w / 2, y1: p.y - 3 };
@@ -471,14 +510,20 @@ export function placeLabels(items: readonly { key: string; route: Route; w: numb
     // How far the chip reaches along its segment either side of its point.
     const reach = it.side === 'on' || (across ? it.side === 'above' || it.side === 'below' : it.side === 'left' || it.side === 'right') ? (across ? it.w : it.h) / 2 : 0;
     const room = (it.route.radius || SLOT_EDGE) + 2 + reach;
+    // Moved off the middle toward the line's start first (so it reads as its source's), toward its end only
+    // when nothing toward the start is free, and never where a card lies between it and the segment's start.
     const tries = [l / 2];
-    for (let j = 1; j <= 20 && j * (2 * reach + 4) < l / 2; j++) for (const sgn of [1, -1]) tries.push(l / 2 + sgn * j * (2 * reach + 4));
+    const step = 2 * reach + 4;
+    for (let j = 1; j <= 20 && j * step < l / 2; j++) tries.push(l / 2 - j * step);
+    for (let j = 1; j <= 20 && j * step < l / 2; j++) tries.push(l / 2 + j * step);
     let at = middle;
     for (const d of tries) {
       if (d !== l / 2 && (d < room || d > l - room)) continue;
       const p = d === l / 2 ? middle : toward(s, e, d);
       const box = chipBox(p, it.w, it.h, it.side);
-      if (!placed.some((b) => overlaps(b, box)) && !under.some((b) => overlaps(b, box))) {
+      const stretch = { x0: Math.min(s.x, p.x), y0: Math.min(s.y, p.y), x1: Math.max(s.x, p.x), y1: Math.max(s.y, p.y) };
+      const free = d === l / 2 || !under.some((c) => stretch.x0 < c.x1 && stretch.x1 > c.x0 && stretch.y0 < c.y1 && stretch.y1 > c.y0);
+      if (free && !placed.some((b) => overlaps(b, box)) && !under.some((b) => overlaps(b, box))) {
         at = p;
         break;
       }
@@ -487,4 +532,15 @@ export function placeLabels(items: readonly { key: string; route: Route; w: numb
     out.set(it.key, at);
   }
   return out;
+}
+
+/** A label chip's size, roughly, in board units: text-sm at about 7.2 a character (CJK and emoji count two), padding 8 either side and a border, grown by the zoom's label scale rounded up to a quarter. */
+export function chipSize(label: string, scale: number): { w: number; h: number } {
+  const k = Math.ceil(scale * 4) / 4;
+  let n = 0;
+  for (const ch of label) {
+    const cp = ch.codePointAt(0)!;
+    n += cp >= 0x2e80 || (cp >= 0x1100 && cp <= 0x115f) ? 2 : 1;
+  }
+  return { w: (n * 7.2 + 18) * k, h: 24 * k };
 }

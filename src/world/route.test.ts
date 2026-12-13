@@ -2,7 +2,7 @@
 // face each other, otherwise with one or two bends, the corners rounded; a pair of opposite lines
 // running parallel; where the label goes; and that a route never enters either of its cards.
 import { describe, expect, it } from 'vitest';
-import { cornerRadii, labelPoint, placeLabels, routeBetween, routeLines, routePath, type Route } from './route';
+import { HEAD, chipSize, cornerRadii, labelPoint, placeLabels, routeBetween, routeLines, routePath, type Route } from './route';
 import { distanceToRoute, type Point } from './geometry';
 import type { Rect } from './types';
 
@@ -27,9 +27,10 @@ describe('routeBetween: straight when the cards face each other', () => {
     expect(pts(routeBetween(at(100, 300), a, 0))).toEqual([[180, 300], [180, 100]]);
   });
 
-  it('overlapping by 24 is straight; by 23 it bends', () => {
+  it('overlapping by 24 is straight; by 23, where no L fits, still straight; an L once it fits', () => {
     expect(routeBetween(a, at(400, 76), 0)!.kind).toBe('straight');
-    expect(routeBetween(a, at(400, 77), 0)!.kind).not.toBe('straight');
+    expect(routeBetween(a, at(400, 77), 0)!.kind).toBe('straight');
+    expect(routeBetween(a, at(400, 78), 0)!.kind).toBe('L');
   });
 });
 
@@ -182,6 +183,12 @@ describe('corners', () => {
     expect(cornerRadii([{ x: 0, y: 0 }, { x: 100, y: 0 }], 10)).toEqual([]);
   });
 
+  it('with a head of 10, the corners at either end leave the head’s whole length straight', () => {
+    expect(cornerRadii([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 14 }], 10, 10)).toEqual([4]);
+    expect(cornerRadii([{ x: 0, y: 0 }, { x: 13, y: 0 }, { x: 13, y: 100 }], 10, 10)).toEqual([3]);
+    expect(cornerRadii([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }], 10, 10)).toEqual([10]);
+  });
+
   it('the path: straight to each corner, a curve round it, and the end drawn short of the tip when asked', () => {
     const l: Route = { kind: 'L', radius: 10, label: 0, points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }] };
     expect(routePath(l)).toBe('M0 0 L90 0 Q100 0 100 10 L100 100');
@@ -196,9 +203,9 @@ describe('the label', () => {
     const l = routeBetween(a, at(400, 90), 0)!;
     expect(labelPoint(l)).toEqual({ point: { x: 395, y: 50 }, horizontal: true });
     // A Z whose middle is 67: on the middle, though the others are 70.
-    const z = routeBetween(a, at(400, 77, 260, 80), 0)!;
-    expect(pts(z)).toEqual([[260, 50], [330, 50], [330, 117], [400, 117]]);
-    expect(labelPoint(z)).toEqual({ point: { x: 330, y: 83.5 }, horizontal: false });
+    const z = routeBetween(at(0, 0, 260, 84), at(400, 69, 260, 80), 0)!;
+    expect(pts(z)).toEqual([[260, 42], [330, 42], [330, 109], [400, 109]]);
+    expect(labelPoint(z)).toEqual({ point: { x: 330, y: 75.5 }, horizontal: false });
     // A Z whose middle is 50: a label there would cover its corners, so on the longest, the first of equals.
     const short = routeBetween(at(0, 0, 260, 60), at(400, 50, 260, 60), 0)!;
     expect(short.kind).toBe('Z');
@@ -315,6 +322,7 @@ describe('routeLines over fan-outs', () => {
       for (const l of ins) {
         const route = r.get(l.key);
         if (!route) continue;
+        if (!lastLegOk(route)) throw new Error(`${l.key}: head on a corner: ${JSON.stringify({ cards, links, route })}`);
         for (const [s, e] of segments(route.points))
           for (let t = 0.02; t < 1; t += 0.04) {
             const m = { x: s.x + (e.x - s.x) * t, y: s.y + (e.y - s.y) * t };
@@ -388,5 +396,135 @@ describe('placeLabels and cards', () => {
     const p = placeLabels([{ key: 'k', route, w: 60, h: 24, side: 'on' }], [card]).get('k')!;
     expect(p.x).toBe(600);
     expect(p.y + 12 <= card.y || p.y - 12 >= card.y + card.h).toBe(true);
+  });
+});
+
+
+// ---- Review round ----
+
+/** Whether a series ever changes and comes back within `within` steps (a blink). */
+function blinks<T>(v: readonly T[], within = 8): number | null {
+  const same = (a: T, b: T) => JSON.stringify(a) === JSON.stringify(b);
+  for (let i = 0; i < v.length; i++)
+    for (let j = i + 2; j < Math.min(v.length, i + within); j++)
+      if (same(v[i]!, v[j]!) && v.slice(i + 1, j).some((x) => !same(x, v[i]!))) return i;
+  return null;
+}
+const lastLegOk = (r: Route) => {
+  const p = r.points;
+  if (p.length < 3) return true;
+  const radii = cornerRadii(p, r.radius, HEAD);
+  const last = Math.hypot(p[p.length - 1]!.x - p[p.length - 2]!.x, p[p.length - 1]!.y - p[p.length - 2]!.y);
+  return last >= HEAD + radii[radii.length - 1]! - 1e-9;
+};
+
+describe('review: a pair between stacked cards', () => {
+  it('keeps each line on its side when one card is dragged sideways past the other’s middle', () => {
+    const a = at(0, 0, 260, 42);
+    const r40 = routeBetween(a, at(40, -700, 180, 42), 8)!;
+    const r41 = routeBetween(a, at(41, -700, 180, 42), 8)!;
+    expect(Math.abs(r41.points[0]!.x - r40.points[0]!.x)).toBeLessThanOrEqual(1);
+    let before: { kind: string; side: number } | null = null;
+    for (let x = -300; x <= 300; x++) {
+      const r = routed({ a, b: at(x, -700, 180, 42) }, [['a', 'b'], ['b', 'a']]);
+      const there = r.get('a>b')!;
+      const back = r.get('b>a')!;
+      const now = { kind: there.kind, side: Math.sign(there.points[0]!.x - back.points[back.points.length - 1]!.x) };
+      if (before && before.kind === now.kind) expect(now.side, `x=${x}`).toBe(before.side);
+      before = now;
+    }
+  });
+});
+
+describe('review: heads never sit on a corner', () => {
+  it('a short last leg after spreading leaves the head straight', () => {
+    const r = routed({ f: at(0, 0), s: at(500, 80), u: at(500, -400), v: at(500, -250), w: at(450, -100, 260, 60) }, [['f', 's'], ['f', 'u'], ['f', 'v'], ['f', 'w']]);
+    for (const [k, route] of r) expect(lastLegOk(route), k).toBe(true);
+  });
+});
+
+describe('review: no blinking while a card is dragged', () => {
+  it('a fan: dragging the middle card 1 unit at a time, no line’s shape or point comes back within 8 units', () => {
+    const series = new Map<string, unknown[]>();
+    for (let y = -120; y <= 120; y++) {
+      const r = routed({ a: at(0, 0), b: at(500, -300), c: at(500, y), d: at(500, 300) }, [['a', 'b'], ['a', 'c'], ['a', 'd']]);
+      for (const k of ['a>b', 'a>d']) series.set(k, [...(series.get(k) ?? []), [r.get(k)!.kind, r.get(k)!.points[0]]]);
+      series.set('a>c', [...(series.get('a>c') ?? []), r.get('a>c')!.kind]);
+    }
+    for (const [k, v] of series) expect(blinks(v), k).toBeNull();
+  });
+
+  it('a column: dragging one target across, the corners never blink and two down-legs are 16 apart or more', () => {
+    const corner: unknown[] = [];
+    for (let t = -20; t <= 30; t++) {
+      const r = routed({ g: at(0, 0, 260, 42), s: at(450 + t, 150, 260, 76), d: at(450, 400, 260, 76) }, [['g', 's'], ['g', 'd']]);
+      const gs = r.get('g>s')!.points;
+      const gd = r.get('g>d')!.points;
+      corner.push([gs[1], gd[1]]);
+      // Both legs go down from y 13 / 29 past 150: where they run side by side, 16 apart at least.
+      expect(Math.abs(gs[1]!.x - gd[1]!.x), `t=${t}`).toBeGreaterThanOrEqual(16);
+    }
+    expect(blinks(corner)).toBeNull();
+  });
+
+  it('two cards overlapping by 16 or more where no L fits are joined straight, not by a Z', () => {
+    // Overlap 22 down the sides, 140 apart: the L does not fit; before, a Z for 1 unit.
+    expect(routeBetween(a, at(400, -78 + 1), 0)!.kind).toBe('straight');
+    // Moving down past the facing sides: straight, then an L, never a Z between.
+    for (let y = 60; y <= 140; y += 0.5) expect(routeBetween(a, at(400, y), 0)!.kind).not.toBe('Z');
+    // Overlapping by 15 where no L fits: a Z.
+    expect(routeBetween(at(0, 0, 260, 84), at(400, 69, 260, 80), 0)!.kind).toBe('Z');
+  });
+});
+
+describe('review: the small Z', () => {
+  it('is reached for a line whose two ends have no common clear point; a pair is kept straight and apart', () => {
+    const cards = {
+      f: at(0, 0, 260, 42), s: at(384, 18, 260, 60),
+      p0: at(900, -68, 180, 42), p1: at(910, 9, 180, 42), p2: at(920, -208, 180, 42),
+      q0: at(-900, -218, 180, 42), q1: at(-910, -442, 180, 42), q2: at(-920, 187, 180, 42),
+    };
+    const links: [string, string][] = [['f', 's'], ['s', 'f'], ['f', 'p0'], ['f', 'p1'], ['p2', 'f'], ['s', 'q0'], ['s', 'q1'], ['q2', 's']];
+    const r = routed(cards, links);
+    const fs = r.get('f>s')!;
+    const sf = r.get('s>f')!;
+    expect(fs.kind).toBe('straight');
+    expect(sf.kind).toBe('straight');
+    expect(Math.abs(fs.points[0]!.y - sf.points[1]!.y)).toBeGreaterThanOrEqual(6);
+    // Without the pair's other line, with s a little lower and p1 above (so f>p1 is an L): the small Z.
+    const alone = routed({ ...cards, s: at(384, 30, 260, 60), p1: at(910, -40, 180, 42) }, links.filter(([x, y]) => !(x === 's' && y === 'f')));
+    const z = alone.get('f>s')!;
+    expect(z.kind).toBe('Z');
+    expect(z.points.every((p, i) => i === 0 || p.x === z.points[i - 1]!.x || p.y === z.points[i - 1]!.y)).toBe(true);
+  });
+});
+
+describe('review: label chips', () => {
+  it('count wide characters (CJK, emoji) as two narrow ones, and round the zoom’s scale up', () => {
+    expect(chipSize('塩', 1).w).toBe(chipSize('ab', 1).w);
+    expect(chipSize('🔥', 1).w).toBe(chipSize('ab', 1).w);
+    expect(chipSize('塩を食べる', 1).w).toBeGreaterThan(chipSize('feeds', 1).w);
+    expect(chipSize('ab', 1.12).w).toBe(chipSize('ab', 1.25).w);
+  });
+
+  it('a label moved off a card goes toward its line’s start, never past another card', () => {
+    const cards = { g: at(1300, 1450, 260, 42), so: at(1750, 1600, 260, 76), d: at(1750, 1850, 260, 76), e: at(1750, 1380, 260, 76) };
+    const r = routed(cards, [['g', 'so'], ['g', 'd'], ['g', 'e']]);
+    const hides = r.get('g>d')!;
+    const p = placeLabels([{ key: 'g>d', route: hides, w: 50, h: 24, side: 'on' }], Object.values(cards)).get('g>d')!;
+    const s = hides.points[hides.label]!;
+    const e = hides.points[hides.label + 1]!;
+    const mid = labelPoint(hides).point;
+    // On its segment, between the segment's start and its middle (or at the middle), and not past South.
+    expect(distanceToRoute(p, [s, e])).toBeLessThan(0.001);
+    expect(Math.hypot(p.x - s.x, p.y - s.y)).toBeLessThanOrEqual(Math.hypot(mid.x - s.x, mid.y - s.y) + 0.001);
+    if (p.x !== mid.x || p.y !== mid.y) expect(p.y + 12).toBeLessThanOrEqual(cards.so.y);
+  });
+
+  it('fixed boxes (labels not being moved) are kept clear like cards', () => {
+    const route: Route = { kind: 'straight', radius: 0, label: 0, points: [{ x: 0, y: 0 }, { x: 600, y: 0 }] };
+    const fixed = { x: 280, y: -12, w: 40, h: 24 };
+    const p = placeLabels([{ key: 'k', route, w: 50, h: 24, side: 'on' }], [fixed]).get('k')!;
+    expect(p.x + 25 <= fixed.x || p.x - 25 >= fixed.x + fixed.w).toBe(true);
   });
 });
