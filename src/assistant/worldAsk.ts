@@ -14,7 +14,7 @@ import { pictureTextForClaude } from '../project/pictures';
 import { connectionsOf, isLive, type World, type WorldCard } from '../world/model';
 import type { CardState } from '../world/types';
 import { WORLD_ASK_TEXT as A, WORLD_TEXT as T } from './prompts';
-import { buildWorldRules, byCodePoint, cardTitle, lineSentence, oneLine } from './worldRules';
+import { buildWorldRules, byCodePoint, cardTitle, lineSentence, noHeadings, oneLine } from './worldRules';
 
 export const READY_QUESTIONS = ['What does this contradict?', 'What is missing here?', 'What follows from this?'] as const;
 
@@ -27,9 +27,6 @@ export interface CardAskRequest {
 }
 
 const STATE_SAID: Record<CardState, string> = { settled: A.settled, idea: A.idea, question: A.openQuestion };
-
-/** A line of text that starts with `#` (after any spaces) gets a backslash before it, so it cannot pass for a heading of the request. */
-const noHeadings = (text: string): string => text.replace(/^([ \t]*)#/gm, '$1\\#');
 
 /** A card's text as sent: pictures as their descriptions, no line read as a heading. */
 const textOf = (card: WorldCard): string => noHeadings(pictureTextForClaude(card.body).trim());

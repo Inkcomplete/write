@@ -38,6 +38,9 @@ export const byCodePoint = (a: string, b: string): number => (a < b ? -1 : a > b
 /** One line: line breaks become single spaces, so a title cannot pass for a heading of its own. */
 export const oneLine = (text: string): string => text.replace(/\s*[\r\n\u0085\u2028\u2029]+\s*/g, ' ').trim();
 
+/** A line of text that starts with `#` (after any spaces) gets a backslash before it, so it cannot pass for a heading of the request. */
+export const noHeadings = (text: string): string => text.replace(/^([ \t]*)#/gm, '$1\\#');
+
 export const cardTitle = (c: Pick<WorldCard, 'title'>): string => oneLine(c.title) || T.untitledCard;
 
 /**
@@ -69,7 +72,7 @@ export function buildWorldRules(world: World, except: ReadonlySet<string> = new 
   const head = `# ${T.heading}`;
   const section = (number: number, { card, board }: { card: WorldCard; board: string }): string => {
     const title = cardTitle(card);
-    const text = pictureTextForClaude(card.body).trim();
+    const text = noHeadings(pictureTextForClaude(card.body).trim());
     // world.lines holds only lines between live cards; checked again here all the same.
     const lines = world.lines.flatMap((l) => {
       const to = l.from === card.id ? world.cards.get(l.to) : undefined;
