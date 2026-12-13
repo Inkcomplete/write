@@ -9,6 +9,7 @@ import type { WorldRecord } from '../world/records';
 import type { AreaRec, BoardFile, LineRec, Placing } from '../world/types';
 
 /** Keys this version does not know, from both sides, this device's winning; undefined when there are none. */
+// Deliberately "this device wins" for unknown fields: two devices converge after one more pass.
 function mergeExtra(local: Record<string, unknown> | undefined, remote: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
   if (!local && !remote) return undefined;
   // Object.assign onto a fresh record would treat `__proto__` as the prototype: copied as own keys instead.
