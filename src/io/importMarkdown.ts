@@ -67,8 +67,9 @@ function listOf(lines: readonly string[]): Item[] {
     if (!indents.length) indents.push(col);
     else if (col >= indents[indents.length - 1]! + 2 && indents.length < 3) indents.push(col);
     const text = (m[4] ?? '').replace(/^[ \t]+|[ \t]+$/g, '');
-    // The Markdown export writes an empty item as `&nbsp;`.
-    items.push({ level: (indents.length - 1) as ListLevel, ordered: m[3] !== undefined, md: text === '&nbsp;' ? '' : text });
+    // The Markdown export writes an empty item as `&nbsp;`, and one of only white space with `&nbsp;` before it.
+    const md = /^&nbsp;[^\S \t]*$/u.test(text) ? text.slice('&nbsp;'.length) : text;
+    items.push({ level: (indents.length - 1) as ListLevel, ordered: m[3] !== undefined, md });
   }
   return items.map((it) => ({ ...it, md: inlineMd(it.md) }));
 }

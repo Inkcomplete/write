@@ -194,6 +194,22 @@ describe('lists, strike-through and underline in the Markdown file', () => {
     );
   });
 
+  it('an item holding U+2028 or U+2029 keeps its text', () => {
+    expect(guardBody('<!-- list -->\n\n- alpha\u2028beta\n\n- gamma\u2029delta')).toBe('- alpha\u2028beta\n- gamma\u2029delta');
+  });
+
+  it('two lists of one kind with a paragraph of only U+2029 between them stay two in a reader', () => {
+    const out = guardBody('<!-- list -->\n\n- a\n\n\u2029\n\n<!-- list -->\n\n- b');
+    expect(out).toBe('- a\n\n\u2029\n\n<!-- end list -->\n\n- b');
+    expect(readerHtml(out)).toBe('<ul><li>a</li></ul><p>\u2029</p><!-- end list --><ul><li>b</li></ul>');
+  });
+
+  it('an item of only U+2029 is not blank to a reader: &nbsp; goes before it', () => {
+    const out = guardBody('<!-- list -->\n\n- a\n\n    - \u2029\n\n- b');
+    expect(out).toBe('- a\n    - &nbsp;\u2029\n- b');
+    expect(readerHtml(out)).toMatch(/^<ul><li>a<ul><li>&nbsp;<\/li><\/ul>\s*<\/li><li>b<\/li><\/ul>$/u);
+  });
+
   it('a list item numbered 10 or more keeps its sub-list under it in a reader', () => {
     const items = Array.from({ length: 10 }, (_, i) => `${i + 1}. n${i + 1}`).join('\n\n');
     const body = `<!-- list -->\n\n${items}\n\n    - under ten`;
@@ -235,7 +251,10 @@ describe('lists in a Markdown reader (property, 300 random bodies; MD_LIST_RUNS 
     const own = (el: Element) => Array.from(el.childNodes).filter((n) => !(n instanceof Element && /^(UL|OL)$/.test(n.tagName))).map((n) => n.textContent).join('');
     const walk = (el: Element) => {
       for (const c of Array.from(el.children)) {
-        if (c.tagName === 'P') out.push(c.textContent ?? '');
+        // A paragraph of only white space shows no word (marked makes one of a U+2028 at a line end after a tight list).
+        if (c.tagName === 'P') {
+          if (/\S/.test(c.textContent ?? '')) out.push(c.textContent ?? '');
+        }
         else if (c.tagName === 'LI') {
           out.push(own(c));
           walk(c);
@@ -246,7 +265,7 @@ describe('lists in a Markdown reader (property, 300 random bodies; MD_LIST_RUNS 
     walk(doc.body);
     return out.map((t) => t.replace(/\s+/g, ' ').trim());
   }
-  const WORDS = ['word', 'naïve', '<', '~', '~~', '*', '\\*', '#', '- ', '1. ', '> ', '`', '[x]', '&', ' ', 'end.', '~~s~~', '<u>u</u>', '"q"', 'a~~"b"~~'];
+  const WORDS = ['word', 'naïve', '<', '~', '~~', '*', '\\*', '#', '- ', '1. ', '> ', '`', '[x]', '&', ' ', 'end.', '~~s~~', '<u>u</u>', '"q"', 'a~~"b"~~', '\u2028', '\u2029'];
   const words = (next: () => number) => Array.from({ length: 1 + Math.floor(next() * 5) }, () => pick(next, WORDS)).join('');
 
   it('every paragraph and item shows its words, lists stay lists (counted by kind and length)', () => {

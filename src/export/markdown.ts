@@ -171,7 +171,8 @@ function marksByLine(lines: readonly string[]): Keep[][] {
   return out;
 }
 
-const ITEM_TEXT = /^((?: {4})*)(?:-|[1-9][0-9]*\.)(?: (.*))?$/;
+// `[^\n]`, not `.`: an item's text may hold U+2028 or U+2029, which `.` does not match.
+const ITEM_TEXT = /^((?: {4})*)(?:-|[1-9][0-9]*\.)(?: ([^\n]*))?$/;
 type Item = Extract<MdBlock, { kind: 'item' }>;
 
 /**
@@ -188,14 +189,18 @@ function listLines(items: readonly { block: Item; line: string }[]): string[] {
     const marker = ordered ? `${number}.` : '-';
     open.length = level;
     open[level] = { indent, text: indent + marker.length + 1 };
-    const raw = ITEM_TEXT.exec(line)?.[2] ?? '';
+    const match = ITEM_TEXT.exec(line);
+    // mdToBlocks read this line as an item, so it has an item's shape; never write it as empty.
+    if (!match) throw new Error('A list item could not be read for the Markdown file');
+    const raw = match[2] ?? '';
     // A reader drops the item text's leading white space (five spaces or more would make it code).
     const text = raw.replace(/^[ \t]+/, '');
     const shift = raw.length - text.length;
     const keep = keptMarks(raw).map((m) => ({ ...m, from: m.from - shift, to: m.to - shift }));
     // An empty item is written `&nbsp;` (a literal one in the text is escaped): a bare marker cannot start an item after a
     // line of text (a reader joins it to that line, or takes a `-` for a heading underline).
-    const guarded = BLANK.test(text) ? '&nbsp;' : guardLine(text, keep);
+    // An item of only other white space (U+2029, say) is blank to a reader too: `&nbsp;` goes before it.
+    const guarded = BLANK.test(text) ? '&nbsp;' : /\S/u.test(text) ? guardLine(text, keep) : `&nbsp;${text}`;
     return `${' '.repeat(indent)}${marker} ${guarded}`;
   });
 }
@@ -265,6 +270,9 @@ export function guardBody(body: string): string {
       const marks = marksByLine(lines.map((i) => parts[i]!));
       // A paragraph's lines keep the line ends between them as stored.
       write(lines.map((i, k) => guardLine(parts[i]!, marks[k], afterList && k === 0) + (k < lines.length - 1 ? parts[i + 1]! : '')).join(''), n);
+      // A paragraph of only white space (U+2029, say) is a blank line to a reader: the lists on its
+      // two sides still meet, so the end marker still goes between them.
+      if (lines.every((i) => !/\S/u.test(parts[i]!))) return;
     }
     afterList = false;
   });
