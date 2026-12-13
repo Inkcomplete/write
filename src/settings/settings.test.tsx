@@ -285,7 +285,8 @@ describe('look settings', () => {
     const file = settingsFile(await loadSettings());
     expect(file).toEqual({
       version: 1,
-      assistant: { fix: 'off', continue: 'off', notes: 'off', worldRules: 'off', worldAsk: 'off' },
+      // The world switches, never changed, are not written (absent reads as off).
+      assistant: { fix: 'off', continue: 'off', notes: 'off' },
       models: { fast: DEFAULT_FAST_MODEL, deep: DEFAULT_DEEP_MODEL },
       perBook: {},
       stamps: {
@@ -395,7 +396,10 @@ describe('the world switches (Rule the World)', () => {
     expect(Date.parse(saved.stamps['assistant.worldRules'])).toBeGreaterThan(Date.now() - 5000);
     expect(saved.stamps['assistant.worldAsk']).toBe(new Date(0).toISOString());
     const file = settingsFile(saved) as { assistant: Record<string, unknown> };
-    expect(file.assistant).toMatchObject({ worldRules: 'on', worldAsk: 'off' });
+    // Stored so that off sorts above on (true above false) in an older version's join.
+    expect(file.assistant).toMatchObject({ worldRulesOff: false });
+    expect(file.assistant).not.toHaveProperty('worldAskOff');
+    expect(file.assistant).not.toHaveProperty('worldRules');
     expect(normaliseSettings(JSON.parse(JSON.stringify(file)))).toEqual(saved);
     const again = await saveSettings({ assistant: { worldAsk: 'on' } });
     expect(again.assistant).toMatchObject({ worldRules: 'on', worldAsk: 'on' });
@@ -418,7 +422,7 @@ describe('the world switches (Rule the World)', () => {
     expect(mergeSettings(newerOld, mine).assistant.worldRules).toBe('on');
   });
 
-  it('merge field by field with another device, and an older version keeps them as unknown fields', () => {
+  it('merge field by field with another device', () => {
     const base = normaliseSettings(OLD_FORMAT);
     const theirs: Settings = {
       ...base,
@@ -430,9 +434,12 @@ describe('the world switches (Rule the World)', () => {
     for (const merged of [mergeSettings(mine, theirs), mergeSettings(theirs, mine)]) {
       expect(merged.assistant).toMatchObject({ worldRules: 'on', worldAsk: 'off' });
     }
-    // What an older version writes back: the two fields and their stamps kept as it found them.
-    const file = settingsFile(theirs) as { assistant: Record<string, unknown>; stamps: Record<string, unknown> };
-    expect(file.assistant.worldRules).toBe('on');
-    expect(file.stamps['assistant.worldRules']).toBe(T2);
+    // With an older version: src/settings/settingsOlderVersion.test.ts.
+  });
+
+  it('a file written with the names before release (worldRules: on) reads as off and keeps nothing of them', () => {
+    const s = normaliseSettings({ ...OLD_FORMAT, assistant: { ...OLD_FORMAT.assistant, worldRules: 'on', worldAsk: 'on' } });
+    expect(s.assistant).toMatchObject({ worldRules: 'off', worldAsk: 'off' });
+    expect(JSON.stringify(settingsFile(s))).not.toMatch(/"world(Rules|Ask)"/);
   });
 });
