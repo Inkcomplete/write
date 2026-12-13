@@ -157,6 +157,7 @@ export default function WorldBoard({
   const world = useWorld((s) => s.world);
   const board = world.boards.find((b) => b.id === boardId) ?? null;
   const cards = useMemo(() => cardsOn(world, boardId), [world, boardId]);
+  const cardIds = cards.map((c) => c.id).join(' ');
   const reduced = useReducedMotion();
   const [view, setViewState] = useState<View>(() => keptView(readWorldView(projectId).boards[boardId]));
   const [animate, setAnimate] = useState(false);
@@ -874,7 +875,8 @@ export default function WorldBoard({
     });
     for (const el of root.querySelectorAll('[data-world-card-item]')) ro.observe(el);
     return () => ro.disconnect();
-  }, [cards]);
+    // Made again only when the cards on the board change, not on every change to the world.
+  }, [cardIds]);
 
   // Arrived from a tag: the card in the middle of what is in sight, and focused.
   useEffect(() => {

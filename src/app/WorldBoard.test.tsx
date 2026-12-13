@@ -331,6 +331,33 @@ describe('the Board', () => {
     expect(await screen.findByText('Nothing to undo.')).toBeVisible();
   });
 
+  it('the board’s one ResizeObserver is made again only when its cards change, not on every change to the world', async () => {
+    const a = await card('Harbour', 100, 100);
+    let made = 0;
+    class Counting {
+      constructor() {
+        made++;
+      }
+      observe() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', Counting);
+    try {
+      await openBoard();
+      await cardButton(/^Harbour\./);
+      const first = made;
+      await useWorld.getState().act((s, p) => s.placeCards(p, [{ id: a, state: 'settled' }]));
+      await waitFor(async () => expect((await cardButton(/^Harbour\./)).getAttribute('aria-label')).toMatch(/Settled/));
+      expect(made).toBe(first);
+      await card('Road', 400, 100);
+      await useWorld.getState().load(pid);
+      await cardButton(/^Road\./);
+      await waitFor(() => expect(made).toBe(first + 1));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('Delete then Ctrl+Z at once restores that card', async () => {
     const a = await card('Harbour', 100, 100);
     const b = await card('Road', 100, 600);
