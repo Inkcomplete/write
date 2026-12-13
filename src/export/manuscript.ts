@@ -334,9 +334,11 @@ export function buildManuscript(input: ManuscriptInput, opts: ManuscriptOptions)
         if (ranges.length === 0) push({ kind: 'para', runs: item.runs, first, scene: id, ...list });
         else {
           const len = item.runs.reduce((n, r) => n + r.text.length, 0);
-          const here = ranges.filter((r) => r.from >= item.at && r.from < item.at + len);
+          // An empty item holds a range only when the scene has no words at all (rangesOf): the
+          // range is empty, on a run of no text, so the comment is still in the file.
+          const here = ranges.filter((r) => r.from >= item.at && (r.from < item.at + len || (len === 0 && r.from === item.at)));
           const comments = here.map((r): PlacedNote => (r.changed ? { n: r.n, note: r.note, changed: true } : { n: r.n, note: r.note }));
-          const runs = markRuns(item.runs, item.at, ranges);
+          const runs = len === 0 && here.length ? [{ text: '', startComments: here.map((r) => r.n), endComments: here.map((r) => r.n) }] : markRuns(item.runs, item.at, ranges);
           push(comments.length ? { kind: 'para', runs, first, scene: id, comments, ...list } : { kind: 'para', runs, first, scene: id, ...list });
         }
       } else push({ ...item, scene: id });

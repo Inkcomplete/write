@@ -234,3 +234,24 @@ describe('a note across two list items (plan 2026-12-12-text-formatting, Task 5;
     expect(text).not.toContain('Across two items.');
   });
 });
+
+describe('a whole-scene note on a scene of only empty list items', () => {
+  it('the comment is still in the file, on the first item', () => {
+    const EMPTY: ManuscriptInput = {
+      manifest: { ...createManifest('The Salt Road', 'novel'), binder: [{ id: 'e1', type: 'scene' }] },
+      index: [{ id: 'e1', page: 'text' }],
+      scenes: [{ meta: meta('e1', 'Empty'), body: '<!-- list -->\n\n-\n\n-' }],
+    };
+    const notes = [note('note00000001', 'Fill this in.', { kind: 'scene', id: 'e1' })];
+    const blocks = buildManuscript(EMPTY, { sceneTitles: false, author: 'A. Writer', notes });
+    const comments = exportNotes(notes, blocks, 'A. Writer');
+    const bytes = buildDocx(blocks, { ...OPTS, comments });
+    for (const name of Object.keys(files(bytes))) parse(part(bytes, name));
+    const c = parse(part(bytes, 'word/comments.xml')).getElementsByTagNameNS(W, 'comment');
+    expect(Array.from(c).map((x) => x.textContent)).toEqual(['Fill this in.']);
+    const items = Array.from(parse(part(bytes, 'word/document.xml')).getElementsByTagNameNS(W, 'p')).filter((p) => p.getElementsByTagNameNS(W, 'numPr').length);
+    const ser = (p: Element) => new XMLSerializer().serializeToString(p);
+    expect(ser(items[0]!)).toMatch(/<w:commentRangeStart w:id="0"\/><w:commentRangeEnd w:id="0"\/><w:r><w:commentReference w:id="0"\/><\/w:r>/);
+    expect(ser(items[1]!)).not.toMatch(/comment/);
+  });
+});
