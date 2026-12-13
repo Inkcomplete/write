@@ -2,7 +2,7 @@
 // of opposite lines drawn either side, how far a point is from a line, which line a click is on,
 // and the arrowhead at the far end.
 import { describe, expect, it } from 'vitest';
-import { arrowHead, distanceToSegment, edgePoint, hitLine, segmentBetween, type Segment } from './geometry';
+import { arrowHead, distanceToRoute, distanceToSegment, edgePoint, hitLine, segmentBetween, type Segment } from './geometry';
 
 const near = (a: number, b: number) => expect(Math.abs(a - b)).toBeLessThan(0.001);
 
@@ -76,14 +76,25 @@ describe('distanceToSegment and hitLine', () => {
 
   it('picks the nearer of two crossing lines, and none at 9 px with a tolerance of 8', () => {
     const lines = [
-      { id: 'flat', s },
-      { id: 'steep', s: { x1: 50, y1: -50, x2: 50, y2: 50 } },
+      { id: 'flat', points: [{ x: 0, y: 0 }, { x: 100, y: 0 }] },
+      { id: 'steep', points: [{ x: 50, y: -50 }, { x: 50, y: 50 }] },
     ];
     expect(hitLine({ x: 53, y: 1 }, lines, 8)).toBe('flat');
     expect(hitLine({ x: 51, y: 6 }, lines, 8)).toBe('steep');
     expect(hitLine({ x: 20, y: 9 }, lines, 8)).toBeNull();
     expect(hitLine({ x: 20, y: 8 }, lines, 8)).toBe('flat');
     expect(hitLine({ x: 20, y: 0 }, [], 8)).toBeNull();
+  });
+
+  it('a line with elbows is taken near any of its segments, round its corner, and not in the empty corner of its L', () => {
+    const l = [{ id: 'elbow', points: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }] }];
+    expect(hitLine({ x: 30, y: 6 }, l, 8)).toBe('elbow');
+    expect(hitLine({ x: 95, y: 70 }, l, 8)).toBe('elbow');
+    // On the rounded corner (radius 10), 3.5 inside the sharp one.
+    expect(hitLine({ x: 97.5, y: 2.5 }, l, 8)).toBe('elbow');
+    expect(hitLine({ x: 50, y: 50 }, l, 8)).toBeNull();
+    expect(hitLine({ x: 10, y: 90 }, l, 8)).toBeNull();
+    expect(distanceToRoute({ x: 104, y: 60 }, l[0]!.points)).toBe(4);
   });
 });
 

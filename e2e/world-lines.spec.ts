@@ -225,3 +225,69 @@ test('Fit pressed while the board is still easing to a new zoom fits as it does 
   await expect.poll(settled).toBe(true);
   expect(await style()).toBe(atRest);
 });
+
+/** A line's route on the screen: its corners (the control points of its curves) between its two ends. */
+const routeOf = (page: Page, key: string) =>
+  page.locator(`[data-line="${key}"] .world-line-hit`).evaluate((el: SVGPathElement) => {
+    const cmds = (el.getAttribute('d') ?? '').match(/[MLQ][^MLQ]*/g)!.map((c) => ({ c: c[0], n: c.slice(1).trim().split(/[ ,]+/).map(Number) }));
+    const pts = cmds.flatMap((cmd, i) => (cmd.c === 'M' || cmd.c === 'Q' || (cmd.c === 'L' && cmds[i + 1]?.c !== 'Q') ? [cmd.n.slice(0, 2) as [number, number]] : []));
+    const m = el.getScreenCTM()!;
+    return pts.map(([x, y]) => ({ x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f }));
+  });
+
+test('a line between cards placed diagonally bends at rounded corners, and runs straight once they are level', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await seedWorld(
+    page,
+    'Salt Road',
+    worldFiles(
+      [{ id: MAGIC, name: 'Magic' }],
+      [
+        { id: DEV, title: 'Devourers', board: MAGIC, x: 80, y: 80 },
+        { id: SALT, title: 'Salt', board: MAGIC, x: 620, y: 420 },
+      ],
+    ),
+  );
+  await openWorld(page);
+  await showBoard(page, 'Magic');
+  await card(page, 'Devourers').hover();
+  const from = await middle(page.locator(`[data-world-handle="${DEV}"]`));
+  const to = await middle(card(page, 'Salt'));
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 10 });
+  await page.mouse.up();
+  await expect(page.getByRole('textbox', { name: 'Label of the line' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  const key = `${DEV}>${SALT}`;
+  // Diagonal: more than one segment, each across or down.
+  await expect.poll(async () => (await routeOf(page, key)).length - 1).toBeGreaterThan(1);
+  const bent = await routeOf(page, key);
+  for (let i = 1; i < bent.length; i++) expect(Math.min(Math.abs(bent[i]!.x - bent[i - 1]!.x), Math.abs(bent[i]!.y - bent[i - 1]!.y))).toBeLessThan(0.5);
+
+  // Salt moved up beside Devourers, its top 10 above Devourers' bottom: two short cards nearly level make a Z.
+  const dev = (await card(page, 'Devourers').boundingBox())!;
+  const salt = (await card(page, 'Salt').boundingBox())!;
+  const grab = { x: salt.x + salt.width / 2, y: salt.y + 12 };
+  await page.mouse.move(grab.x, grab.y);
+  await page.mouse.down();
+  await page.mouse.move(grab.x, grab.y + (dev.y + dev.height - 10 - salt.y), { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await routeOf(page, key)).length - 1).toBe(3);
+  // Clicking the middle of its middle segment selects the line.
+  const z = await routeOf(page, key);
+  await page.mouse.click((z[1]!.x + z[2]!.x) / 2, (z[1]!.y + z[2]!.y) / 2);
+  await expect(page.getByRole('group', { name: 'The line from “Devourers” to “Salt”' })).toBeVisible();
+
+  // Dragged level with Devourers: straight, already while it is being dragged.
+  const now = (await card(page, 'Salt').boundingBox())!;
+  const hold = { x: now.x + now.width / 2, y: now.y + 12 };
+  await page.mouse.move(hold.x, hold.y);
+  await page.mouse.down();
+  await page.mouse.move(hold.x, hold.y + (dev.y - now.y), { steps: 8 });
+  await expect.poll(async () => (await routeOf(page, key)).length - 1).toBe(1);
+  await page.mouse.up();
+  const straight = await routeOf(page, key);
+  expect(straight).toHaveLength(2);
+  expect(Math.abs(straight[0]!.y - straight[1]!.y)).toBeLessThan(0.5);
+});
