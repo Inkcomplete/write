@@ -63,8 +63,10 @@ export function lineSentence(from: string, label: string, to: string, toState: C
  * within a board by title (code-point order, then id), each card whole or not at all; one that does
  * not fit is skipped and the next tried. Numbers count the cards sent. `except`: cards given
  * elsewhere in the request (a card question gives the card and its neighbours whole), left out here.
+ * `lineTo`: when given, a card's line is written only when its other card passes (a card question
+ * names only cards it sends); otherwise every line to a live card is.
  */
-export function buildWorldRules(world: World, except: ReadonlySet<string> = new Set()): WorldRules | null {
+export function buildWorldRules(world: World, except: ReadonlySet<string> = new Set(), lineTo?: (card: WorldCard) => boolean): WorldRules | null {
   const settled: { card: WorldCard; board: string }[] = [];
   for (const b of world.boards) {
     const on = [...world.cards.values()].filter((c) => c.boardId === b.id && c.state === 'settled' && isLive(world, c) && !except.has(c.id));
@@ -80,7 +82,7 @@ export function buildWorldRules(world: World, except: ReadonlySet<string> = new 
     // world.lines holds only lines between live cards; checked again here all the same.
     const lines = world.lines.flatMap((l) => {
       const to = l.from === card.id ? world.cards.get(l.to) : undefined;
-      return to && isLive(world, to) ? [lineSentence(title, l.label, cardTitle(to), to.state)] : [];
+      return to && isLive(world, to) && (!lineTo || lineTo(to)) ? [lineSentence(title, l.label, cardTitle(to), to.state)] : [];
     });
     return [`## [${number}] ${title} (${T.board}: ${board})`, ...(text ? [text] : []), ...lines].join('\n');
   };

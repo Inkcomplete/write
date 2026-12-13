@@ -67,6 +67,36 @@ function sample(): World {
 
 const RULES_HEAD = '# The world’s rules: the writer’s settled world-building cards';
 
+describe('buildCardAsk: a settled card’s lines name only cards that are sent', () => {
+  const ASKED = id(21);
+  const NEIGH = id(22);
+  const TWO = id(23);
+  const S = id(24);
+  const T2 = id(25);
+  /** Asked → Neighbour → TwoAway (an idea); S (settled, nowhere near) names TwoAway, and S rules Neighbour; T2 (settled) knows S. */
+  const world = () =>
+    buildWorld([
+      board(MAGIC, 'Magic', 1),
+      ...card(ASKED, 'Asked', 'The card asked about.', MAGIC, 'idea', lines({ [NEIGH]: 'meets' })),
+      ...card(NEIGH, 'Neighbour', 'Next door.', MAGIC, 'idea', lines({ [TWO]: 'leads to' })),
+      ...card(TWO, 'TwoAway', 'Far off.', MAGIC, 'idea'),
+      ...card(S, 'S', 'A settled rule.', MAGIC, 'settled', lines({ [TWO]: 'names', [NEIGH]: 'rules' })),
+      ...card(T2, 'T2', 'Another rule.', MAGIC, 'settled', lines({ [S]: 'knows' })),
+    ]);
+
+  it('a line from a settled card to a card that is not sent is left out: its title goes nowhere', () => {
+    const req = buildCardAsk(world(), ASKED, 'What follows?')!;
+    expect(req.sent).toEqual({ card: 'Asked', neighbours: ['Neighbour'], settled: ['S', 'T2'], leftOut: 0 });
+    for (const part of [req.instructions, ...req.stable, req.volatile]) expect(part).not.toContain('TwoAway');
+  });
+
+  it('a line from a settled card to a neighbour or another settled card sent is still written', () => {
+    const req = buildCardAsk(world(), ASKED, 'What follows?')!;
+    expect(req.stable.join('\n')).toContain('S rules Neighbour (an idea, not settled).');
+    expect(req.stable.join('\n')).toContain('T2 knows S.');
+  });
+});
+
 describe('buildCardAsk', () => {
   it('the card, each card one line away in either direction on any board, and the settled cards are sent', () => {
     const req = buildCardAsk(sample(), DEV, 'What does this contradict?')!;

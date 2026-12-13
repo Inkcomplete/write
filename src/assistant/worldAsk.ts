@@ -5,8 +5,10 @@
 // one line away in either direction (on any board, in any state, each marked with its state so an
 // idea is not taken for a rule) and the world's settled rules (within WORLD_LIMITS, whatever the
 // rules switch says: this feature has its own). A card given in full as the card or a neighbour is
-// not given again among the rules. Nothing else: a card two lines away, a card in the trash or on a
-// board in the trash is never sent. A picture goes as its description, never its path or caption.
+// not given again among the rules, and a settled card's line is written only when the card at its
+// other end is sent too. Nothing else: a card two lines away (not even its title), a card in the
+// trash or on a board in the trash is never sent. A picture goes as its description, never its
+// path or caption.
 //
 // `sent` is built from the very lists the request text is written from, so "What is sent" lists
 // exactly what goes.
@@ -56,7 +58,13 @@ export function buildCardAsk(world: World, cardId: string, question: string): Ca
   ];
   const neighbours = [...new Map([...liveOut, ...liveIn].map((x) => [x.card.id, x.card])).values()].sort(d7);
 
-  const rules = buildWorldRules(world, new Set([cardId, ...neighbours.map((c) => c.id)]));
+  // A settled card's line is written only when the card at its other end is sent too: the card, a
+  // neighbour or a settled card in the block. The first pass names every settled card; lines to one
+  // that did not fit are then left out, which only makes the cards smaller, so every card kept stays.
+  const given = new Set([cardId, ...neighbours.map((c) => c.id)]);
+  const first = buildWorldRules(world, given, (to) => given.has(to.id) || to.state === 'settled');
+  const kept = new Set(first?.rules.map((r) => r.cardId) ?? []);
+  const rules = first && buildWorldRules(world, given, (to) => given.has(to.id) || kept.has(to.id));
   const ask = noHeadings(question.trim());
   const volatile = [
     `# ${A.card}`,

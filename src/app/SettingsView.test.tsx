@@ -100,7 +100,7 @@ describe('settings screen', () => {
     expect(headings.indexOf('Questions about your world')).toBe(headings.indexOf('Notes on my scene') + 2);
     expect(
       screen.getByText(
-        'Sends your Settled cards from Rule the World with notes on a scene, questions about a scene, Continue from here and the whole-book check. Ideas and open questions are not sent. Never with typo fixes.',
+        'Sends your Settled cards from Rule the World with notes on a scene, questions about a scene, Continue from here and the whole-book check. Ideas and open questions are not sent. A card a Settled card has a line to is named by its title and state, never its text. Never with typo fixes.',
       ),
     ).toBeInTheDocument();
     expect(
