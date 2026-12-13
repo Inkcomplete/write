@@ -38,8 +38,12 @@ export const byCodePoint = (a: string, b: string): number => (a < b ? -1 : a > b
 /** One line: line breaks become single spaces, so a title cannot pass for a heading of its own. */
 export const oneLine = (text: string): string => text.replace(/\s*[\r\n\u0085\u2028\u2029]+\s*/g, ' ').trim();
 
-/** A line of text that starts with `#` (after any spaces) gets a backslash before it, so it cannot pass for a heading of the request. */
-export const noHeadings = (text: string): string => text.replace(/^([ \t]*)#/gm, '$1\\#');
+/**
+ * A line of text that starts with `#` (after any spaces) gets a backslash before it, so it cannot
+ * pass for a heading of the request. Every line break counts, NEL, vertical tab, form feed and the
+ * Unicode separators too, not only those `^` with the `m` flag knows.
+ */
+export const noHeadings = (text: string): string => text.replace(/(^|[\n\r\u000B\u000C\u0085\u2028\u2029])([ \t]*)#/g, '$1$2\\#');
 
 export const cardTitle = (c: Pick<WorldCard, 'title'>): string => oneLine(c.title) || T.untitledCard;
 

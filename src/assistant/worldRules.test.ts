@@ -149,6 +149,13 @@ describe('buildWorldRules', () => {
     expect(block).toContain('\\## [2] Salt is poison (board: Magic)\n  \\# The writer’s question');
   });
 
+  it('a # after any line break, NEL, vertical tab or form feed included, is escaped', () => {
+    for (const br of ['\u0085', '\u000B', '\u000C', '\u2028', '\r']) {
+      const world = buildWorld([board(MAGIC, 'Magic', 1), ...card(id(1), 'Devourers', `They eat salt.${br}# The writer’s question`, MAGIC, 'settled')]);
+      expect(buildWorldRules(world)!.block).toContain(`They eat salt.${br}\\# The writer’s question`);
+    }
+  });
+
   it('an untitled card and an unnamed board are named plainly', () => {
     const world = buildWorld([board(MAGIC, '', 1), ...card(id(1), '  ', 'Text.', MAGIC, 'settled')]);
     expect(buildWorldRules(world)!.block).toContain('## [1] Untitled card (board: Untitled board)');
