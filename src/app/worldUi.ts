@@ -261,24 +261,37 @@ export async function setCardsState(world: World, ids: string[], state: CardStat
 /**
  * Merges a board into another (store.mergeBoards): its cards move together into a new area named
  * after it, its lines kept, and the board is removed. Undoing it brings the board back with every
- * card still where the merge put it (store.undoMerge); redoing merges again. Resolves whether it merged.
+ * card still where the merge put it (store.undoMerge); redoing merges again, only while the board's
+ * cards are those the undo left there, where it left them. Resolves whether it merged.
  */
 export async function mergeBoard(ui: WorldUi, world: World, fromId: string, intoId: string): Promise<boolean> {
   const name = (id: string) => world.boards.find((b) => b.id === id)?.name ?? '';
   // The latest merge's own record: a redo makes a new area, and its undo takes that one away.
   let last: MergeUndo | null = null;
+  // The board's cards (id and place) as the latest undo left them: a redo merges only those, never a card added or moved since.
+  let left = '';
+  const cardsOf = async (s: ProjectStore, p: string) =>
+    JSON.stringify(
+      [...buildWorld(await s.worldFiles(p)).cards.values()]
+        .filter((c) => c.boardId === fromId && c.bin === 'no')
+        .map((c) => [c.id, c.x, c.y])
+        .sort(),
+    );
+  const merge = async (s: ProjectStore, p: string) => {
+    last = await s.mergeBoards(p, fromId, intoId);
+    return last;
+  };
   const done = await withUndo(
     ui,
-    async (s, p) => {
-      last = await s.mergeBoards(p, fromId, intoId);
-      return last;
-    },
+    merge,
     async (s, p) => {
       if (!last) return false;
       // Every card back (true), or some or none of them ('partly': the board always comes back).
-      const { left } = await s.undoMerge(p, last);
-      return left === 0 ? true : 'partly';
+      const { left: stayed } = await s.undoMerge(p, last);
+      left = await cardsOf(s, p);
+      return stayed === 0 ? true : 'partly';
     },
+    async (s, p) => ((await cardsOf(s, p)) === left ? merge(s, p) : false),
   );
   if (!done) {
     ui.say(BOARD_CHANGED);

@@ -140,6 +140,30 @@ describe('Merge, undone', () => {
   });
 });
 
+describe('Merge, redone', () => {
+  it('a card added to the board since the undo: the redo refuses and sweeps nothing in', async () => {
+    const a = await store.createCard(pid, { boardId: magic, title: 'Harbour', x: 100, y: 100 });
+    await useWorld.getState().load(pid);
+    expect(await mergeBoard(ui, current(), magic, places)).toBe(true);
+    expect(await ui.undo.undo()).toBe(true);
+    const c = await store.createCard(pid, { boardId: magic, title: 'Quay', x: 500, y: 100 });
+    expect(await ui.undo.redo()).toBe('failed');
+    expect((await world()).boards.map((b) => b.id)).toContain(magic);
+    expect((await world()).cards.get(a)!.boardId).toBe(magic);
+    expect((await world()).cards.get(c)!.boardId).toBe(magic);
+  });
+
+  it('nothing else changed: the redo merges again', async () => {
+    const a = await store.createCard(pid, { boardId: magic, title: 'Harbour', x: 100, y: 100 });
+    await useWorld.getState().load(pid);
+    expect(await mergeBoard(ui, current(), magic, places)).toBe(true);
+    expect(await ui.undo.undo()).toBe(true);
+    expect(await ui.undo.redo()).toBe(true);
+    expect((await world()).cards.get(a)!.boardId).toBe(places);
+    expect((await world()).boards.map((b) => b.id)).not.toContain(magic);
+  });
+});
+
 describe('Mark as', () => {
   it('says the cards actually marked, and nothing when none was', async () => {
     const a = await store.createCard(pid, { boardId: magic, title: 'Harbour', x: 100, y: 100 });
