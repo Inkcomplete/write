@@ -82,6 +82,8 @@ describe('the Outline', () => {
     expect(row.textContent).toContain('✓');
     expect(row.textContent).toContain('3 connections');
     expect(within(outline).getByRole('button', { name: /^Untitled card/ }).textContent).toContain('?');
+    // An idea has its own mark too: a lightbulb, named by its title.
+    expect(within(outline).getByRole('button', { name: /^Iron/ }).querySelector('.world-mark-idea[title="Idea"] svg[data-icon="idea"]')).not.toBeNull();
   });
 
   it('Add a card puts Untitled card at the board’s free spot and opens its panel with the title selected', async () => {

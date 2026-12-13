@@ -2,6 +2,7 @@
 // inside its board, the cards outside any area under `Not in an area`, every list in reading order
 // (D8), and the cards not on a board yet at the end. A row says the card's title, state and
 // connections and opens the side panel; ticked rows get a bar of actions. Nothing here drags.
+import { WorldMark } from './WorldMark';
 import { useContext, useEffect, useId, useState } from 'react';
 import { RenameField } from './BinderRow';
 import { useMenu, useDismissOutside } from './useMenu';
@@ -361,11 +362,7 @@ function Rows({
             <input type="checkbox" aria-label={`Select “${name}”`} checked={ticked.includes(c.id)} onChange={(e) => onTick(c.id, e.target.checked)} />
             <button type="button" data-world-row={c.id} aria-label={said} aria-current={c.id === openCardId ? 'true' : undefined} onClick={() => onOpen(c.id)}>
               <span className="world-row-title">{name}</span>
-              {c.state !== 'idea' && (
-                <span className={`world-mark world-mark-${c.state}`} title={STATE_LABELS[c.state]}>
-                  {c.state === 'settled' ? '✓' : '?'}
-                </span>
-              )}
+              <WorldMark state={c.state} />
               {links && <span className="world-row-links">{links}</span>}
               {left && <span className="world-row-left-out">{left}</span>}
             </button>

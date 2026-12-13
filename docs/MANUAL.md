@@ -1874,7 +1874,7 @@ Rule the World (world building) is a board for the world your book is set in: ca
 **Cards.** A card has a title, text, a state, a width and a place on its board.
 
 - **Add a card** with **Card** in the board's toolbar (the card appears in the middle of what you see) or by double-clicking empty board (it appears there). A new card is called "Untitled card", and its side panel opens with the title selected, so you can type the real one.
-- **State**, shown by a mark and a word, never by colour alone: **Idea** (the default, no mark), **Settled** (✓) and **Open question** (?). Settled cards are the rules of your world; only they can be sent to Claude as rules (section 59).
+- **State**, shown by a mark and a word, never by colour alone: **Idea** (the default, a lightbulb), **Settled** (✓) and **Open question** (?). Settled cards are the rules of your world; only they can be sent to Claude as rules (section 59).
 - **Width**: **Narrow**, **Medium** (the default) or **Wide**. A card on the board is at most 240 px tall and shows the start of its text; open it to read the rest.
 - **Move** a card by dragging it. **Shift+click** adds a card to the selection, and **Shift** and a drag on empty board draws a box that selects the cards in it; dragging one of several selected cards moves them together. The toolbar then says, for example, "3 cards selected".
 

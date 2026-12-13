@@ -1,12 +1,13 @@
 // One card on Rule the World's Board (Task 6): its title, its state mark and a plain-text excerpt of
 // its text, at most CARD_MAX_H tall; no editor (the side panel has it). It holds no handlers: the
 // Board listens on its viewport, so a card re-renders only when its own data or selection changes.
+import { WorldMark } from './WorldMark';
 import { memo, useMemo } from 'react';
 import { mdToDoc } from '../editor/markdown';
 import { CARD_MAX_H, CARD_W } from '../world/layout';
 import type { CardState, CardWidth } from '../world/types';
 import type { JSONContent } from '@tiptap/core';
-import { STATE_LABELS, cardName } from './worldWords';
+import { cardName } from './worldWords';
 
 /** The excerpt shows at most this many characters: more would be cut off by the card's height anyway. */
 const EXCERPT = 400;
@@ -57,11 +58,7 @@ function WorldBoardCard({ id, title, body, state, width, x, y, selected, dim = f
       <div role="button" tabIndex={0} aria-label={name} aria-pressed={selected} data-world-card={id} className={selected ? 'world-card selected' : 'world-card'} style={{ maxHeight: CARD_MAX_H }}>
         <div className="world-card-head">
           <span className="world-card-title">{cardName({ title })}</span>
-          {state !== 'idea' && (
-            <span className={`world-mark world-mark-${state}`} title={STATE_LABELS[state]}>
-              {state === 'settled' ? '✓' : '?'}
-            </span>
-          )}
+          <WorldMark state={state} />
         </div>
         {text && <p className="world-card-text">{text}</p>}
       </div>
